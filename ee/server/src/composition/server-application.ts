@@ -56,7 +56,7 @@ import { registerRunControlRoutes } from '../route/run-control-routes.js';
 import { registerEnvironmentSecretRoutes } from '../route/environment-secret-routes.js';
 import { prepareMysqlDatabase } from '../mysql/connection.js';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
-import type { Pool } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { MysqlEnvironmentSecretService } from '../mysql/environment-secret-service.js';
 import { lockOrganizationReference } from '../rbac/organization-reference.js';
 import { OrganizationService } from '../rbac/organization-service.js';
@@ -909,6 +909,20 @@ export async function composeServerApplication(
     const miniApps = registerMiniAppRoutes(app, {
       webRoot: options.webRoot,
       lockOrganizationTree: (db) => lockOrganizationReference(db, 1),
+      organizationDirectory: async (ids) => {
+        const [rows] = await mysqlPool.query<RowDataPacket[]>(
+          'SELECT id,name,parent_organization_id FROM organizations WHERE id IN (?) ORDER BY id',
+          [ids]
+        );
+        const visible = new Set(ids);
+        return rows.map((row) => ({
+          id: Number(row.id),
+          name: String(row.name),
+          parentOrganizationId: visible.has(Number(row.parent_organization_id))
+            ? Number(row.parent_organization_id)
+            : null
+        }));
+      },
       organizations: async (user, db) => {
         const status = await licenses.status();
         if (status.edition === 'COMMUNITY' || status.state === 'ENTERPRISE_FROZEN')

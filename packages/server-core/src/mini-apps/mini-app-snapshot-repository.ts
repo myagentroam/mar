@@ -203,7 +203,7 @@ export class MiniAppSnapshotRepository {
   async changeRelease(
     user: number,
     id: string,
-    action: 'publish' | 'discard',
+    action: 'publish' | 'unpublish' | 'discard',
     draft: string,
     published: string | null,
     audience?: 'members' | 'managers'
@@ -219,7 +219,7 @@ export class MiniAppSnapshotRepository {
       const manifest = await readMiniAppManifest(
         db,
         id,
-        action === 'publish' ? draft : (published ?? draft)
+        action === 'discard' ? (published ?? draft) : draft
       );
       if (action === 'publish') {
         compatible(manifest);
@@ -233,7 +233,11 @@ export class MiniAppSnapshotRepository {
         row.published_id = draft;
       } else {
         if (!published) throw Error('APP_NOT_PUBLISHED');
-        row.draft_id = published;
+        if (action === 'unpublish') {
+          // Old links must not regain access after a later publication.
+          await db.execute('DELETE FROM mini_app_shares WHERE app_id=?', [id]);
+          row.published_id = null;
+        } else row.draft_id = published;
       }
       await db.execute('UPDATE mini_apps SET draft_id=?,published_id=?,updated_at=? WHERE id=?', [
         row.draft_id,
@@ -319,8 +323,7 @@ export class MiniAppSnapshotRepository {
     const [row] = await this.access.visible(this.pool, user, id);
     return (
       !!row &&
-      row.enabled !== 0 &&
-      (source !== 'preview' || row.canManage) &&
+      (source === 'preview' ? row.canManage : row.enabled !== 0 && !!row.published_id) &&
       (source !== 'share' || row.canShare)
     );
   }
@@ -339,7 +342,7 @@ export class MiniAppSnapshotRepository {
   ) {
     return withMysqlTransaction(this.pool, async (db) => {
       const row = await this.access.require(db, user, id, preview ? 'manage' : 'use', true);
-      if (row.enabled === 0) throw Error('APP_DISABLED');
+      if (!preview && row.enabled === 0) throw Error('APP_DISABLED');
       const snapshot = preview ?? row.published_id;
       if (!snapshot) throw Error('APP_NOT_PUBLISHED');
       const m = await readMiniAppManifest(db, id, snapshot);

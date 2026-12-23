@@ -4,7 +4,10 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { ref, onMounted } from 'vue';
-import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
+import { MarRadioGroup, MarRadio } from '@myagentroam/mar-ui/radio';
+import { MarTag } from '@myagentroam/mar-ui/tag';
+import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import { MarMessageBox } from '../../service/message-box-service.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInputNumber } from '@myagentroam/mar-ui/input-number';
@@ -25,14 +28,16 @@ interface Grant {
   expiresAt: number;
   publicAccess: boolean;
 }
-const publicAccess = ref(false);
+const mode = ref('password');
 const items = ref<Grant[]>([]),
   days = ref(7),
   open = ref(true),
   busy = ref(false),
+  writing = ref(false),
+  readFailed = ref(false),
   error = ref(''),
   feedback = ref('');
-const published = ref(props.app.publishedSnapshotId);
+const published = props.app.publishedSnapshotId;
 const link = ({ id, publicAccess }: Grant) =>
   location.origin +
   '/apps/' +
@@ -51,20 +56,17 @@ async function copy(item: Grant) {
 async function update(action?: 'create' | 'revoke', id?: string) {
   if (busy.value) return;
   busy.value = true;
+  writing.value = !!action;
   error.value = '';
   feedback.value = '';
   try {
     if (action === 'create') {
-      if (!published.value) {
-        await catalog.release(props.app, 'publish');
-        published.value = props.app.draftSnapshotId;
-      }
       await catalog.http.request(root, {
         method: 'POST',
         body: JSON.stringify({
-          snapshotId: published.value,
+          snapshotId: published,
           days: days.value,
-          publicAccess: publicAccess.value
+          publicAccess: mode.value === 'public'
         })
       });
     } else if (action === 'revoke')
@@ -72,14 +74,31 @@ async function update(action?: 'create' | 'revoke', id?: string) {
   } catch (e) {
     error.value = errorMessage(e);
   } finally {
+    writing.value = false;
+    if (action === 'revoke') items.value = items.value.filter((item) => item.id !== id);
     try {
       items.value = (await catalog.http.request<{ items: typeof items.value }>(root)).items;
+      readFailed.value = false;
     } catch (e) {
+      // A stale grant may already be revoked. Never offer its URL or passcode.
+      items.value = [];
+      readFailed.value = true;
       error.value = errorMessage(e);
     }
     if (action) void catalog.refresh();
     busy.value = false;
   }
+}
+async function revoke(item: Grant) {
+  try {
+    await MarMessageBox.confirm(t('miniApps.revokePrompt'), t('miniApps.revoke'), {
+      type: 'danger',
+      confirmButtonText: t('miniApps.revoke')
+    });
+  } catch {
+    return;
+  }
+  await update('revoke', item.id);
 }
 onMounted(() => update());
 </script>
@@ -89,73 +108,111 @@ onMounted(() => update());
     @vue:before-unmount="unmountMobileDialogReturn"
     v-model="open"
     :title="t('miniApps.share')"
-    :width="520"
-    @closed="emit('close')"
+    :width="560"
+    :close-locked="writing"
   >
-    <MarCheckbox v-model="publicAccess" :disabled="busy">{{
-      t('miniApps.publicShare')
-    }}</MarCheckbox>
-    <p v-if="publicAccess" role="alert">
-      <strong>{{ t('miniApps.publicRisk') }}</strong>
-    </p>
-    <p>{{ t('miniApps.shareRisk') }}</p>
+    <div class="object">{{ (app.published ?? app.draft).name || app.appId }}</div>
     <p v-if="published && app.draftSnapshotId !== published">{{ t('miniApps.publishedOnly') }}</p>
-    <div class="share-actions">
-      <label>{{ t('miniApps.days') }} <MarInputNumber v-model="days" :min="1" :max="30" /></label
-      ><MarButton type="primary" :disabled="busy || !app.enabled" @click="update('create')">{{
-        t(published ? 'miniApps.newLink' : 'miniApps.publishShare')
-      }}</MarButton>
+    <p class="risk">{{ t('miniApps.shareRisk') }}</p>
+    <MarRadioGroup v-model="mode" :aria-label="t('miniApps.accessMode')" :disabled="busy"
+      ><MarRadio value="password">{{ t('miniApps.passwordMode') }}</MarRadio
+      ><MarRadio value="public">{{ t('miniApps.publicShare') }}</MarRadio></MarRadioGroup
+    >
+    <p v-if="mode === 'public'" role="alert">{{ t('miniApps.publicRisk') }}</p>
+    <div class="line">
+      <label
+        >{{ t('miniApps.days') }}
+        <MarInputNumber v-model="days" :min="1" :max="30" :disabled="busy" /></label
+      ><MarButton
+        type="primary"
+        :disabled="busy || readFailed || !app.enabled"
+        @click="update('create')"
+        >{{ t('miniApps.newLink') }}</MarButton
+      >
     </div>
-    <p v-if="error" role="alert">
-      {{ error }} <MarButton text @click="update()">{{ t('miniApps.refresh') }}</MarButton>
-    </p>
-    <p role="status">{{ feedback }}</p>
-    <section v-for="item in items" :key="item.id">
-      <a :href="link(item)" target="_blank" rel="noopener noreferrer">{{ link(item) }}</a>
-      <p>
-        <strong v-if="item.publicAccess">{{ t('miniApps.publicShare') }}</strong
-        ><template v-else
-          >{{ t('miniApps.passcode') }}: <strong>{{ item.password }}</strong></template
-        >
-        · {{ t('miniApps.expires') }} {{ new Date(item.expiresAt).toLocaleString() }}
+    <p v-if="!app.enabled">{{ t('miniApps.shareDisabled') }}</p>
+    <section>
+      <div class="object">{{ t('miniApps.shareList') }}</div>
+      <p v-if="error" role="alert">
+        {{ error }} <MarButton link @click="update()">{{ t('miniApps.refresh') }}</MarButton>
       </p>
-      <div class="share-actions">
-        <MarButton @click="copy(item)">{{ t('miniApps.copyLink') }}</MarButton
-        ><MarButton type="danger" text :disabled="busy" @click="update('revoke', item.id)">{{
-          t('miniApps.revoke')
-        }}</MarButton>
+      <p v-if="feedback" role="status">{{ feedback }}</p>
+      <MarRegionStatus
+        v-if="!items.length && !error"
+        class="mar-region-status--list"
+        role="status"
+        >{{ t(busy ? 'miniApps.loading' : 'miniApps.noShares') }}</MarRegionStatus
+      >
+      <div v-for="item in items" :key="item.id" class="grant">
+        <div class="line">
+          <MarTag effect="plain" :type="item.publicAccess ? 'warning' : 'info'">{{
+            t(item.publicAccess ? 'miniApps.publicShare' : 'miniApps.passwordMode')
+          }}</MarTag
+          ><span v-if="!item.publicAccess"
+            >{{ t('miniApps.passcode') }}: <strong>{{ item.password }}</strong></span
+          >
+        </div>
+        <a :href="link(item)" target="_blank" rel="noopener noreferrer">{{ link(item) }}</a>
+        <div class="line">
+          <span class="expiry"
+            >{{ t('miniApps.expires') }} {{ new Date(item.expiresAt).toLocaleString() }}</span
+          ><MarButton link icon="copy" @click="copy(item)">{{ t('miniApps.copyLink') }}</MarButton
+          ><MarButton link type="danger" :disabled="busy" @click="revoke(item)">{{
+            t('miniApps.revoke')
+          }}</MarButton>
+        </div>
       </div>
     </section>
+    <template #footer
+      ><MarButton :disabled="writing" @click="open = false">{{
+        t('miniApps.close')
+      }}</MarButton></template
+    >
   </MarDialog>
 </template>
 <style scoped>
-section {
-  border-top: 1px solid var(--mar-workbench-divider);
-  padding-block: 12px;
+.object {
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
+section,
+.grant + .grant {
+  border-top: 1px solid var(--mar-workbench-divider);
+  padding-top: 16px;
+  margin-top: 16px;
+}
 a {
+  display: block;
   user-select: all;
   color: var(--mar-color-accent);
-  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.risk,
+.expiry,
+a {
+  font-size: var(--mar-font-size-detail);
+}
+.risk,
+.expiry {
+  color: var(--mar-text-secondary);
 }
 p {
-  line-height: 1.55;
-  margin-block: 8px;
+  line-height: 1.6;
+  margin: 10px 0 16px;
 }
-p:empty {
-  display: none;
-}
-.share-actions label {
+.line,
+label {
   display: flex;
   align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
-.share-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.line {
+  margin: 12px 0;
+}
+.line label,
+.expiry {
+  margin-inline-end: auto;
 }
 </style>

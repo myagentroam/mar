@@ -443,7 +443,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   const manager = page.getByTestId('mini-app-management');
   await expect(manager).toBeVisible({ timeout: 15000 });
   await manager
-    .locator('article')
+    .getByRole('row')
     .filter({ hasText: 'Config' })
     .getByRole('button', { name: '配置', exact: true })
     .click();
@@ -452,10 +452,12 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(dialog.getByText('已配置', { exact: true })).toBeVisible();
   await expect(dialog.locator('input[type=password]')).toHaveValue('');
   await dialog.getByRole('button', { name: '取消' }).click();
-  const controls = manager.locator('article').filter({ hasText: 'Controls' });
+  const controls = manager.getByRole('row').filter({ hasText: 'Controls' });
   const chooser = page.waitForEvent('filechooser');
-  await controls.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('menuitem', { name: '更新 ZIP' }).click();
+  const details = page.getByRole('dialog', { name: '小程序详情' });
+  await controls.getByRole('button', { name: 'Controls', exact: true }).press('Enter');
+  await details.getByRole('button', { name: '更新 ZIP' }).click();
+  await dialog.getByRole('button', { name: '选择 ZIP 文件' }).click();
   await (
     await chooser
   ).setFiles({
@@ -468,13 +470,23 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   });
   await expect(dialog.getByRole('link', { name: '下载 ZIP' })).toBeVisible();
   await dialog.getByRole('button', { name: '另存为新应用' }).click();
-  await expect(manager.locator('article').filter({ hasText: 'Separate draft' })).toBeVisible();
+  await expect(manager.getByRole('row').filter({ hasText: 'Separate draft' })).toBeVisible();
   await expect(controls).toBeVisible();
+  await details.getByText('关闭', { exact: true }).click();
   expect((await (await request.get(api + '/' + demo.appId)).json()).draftSnapshotId).toBe(
     demo.draftSnapshotId
   );
-  const importChooser = page.waitForEvent('filechooser');
   await manager.getByRole('button', { name: '导入 ZIP', exact: true }).click();
+  const importAction = dialog.getByRole('button', { name: '导入 ZIP', exact: true });
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'broken.zip',
+    mimeType: 'application/zip',
+    buffer: Buffer.from('invalid')
+  });
+  await importAction.click();
+  await expect(dialog.getByRole('alert')).toContainText('ZIP');
+  const importChooser = page.waitForEvent('filechooser');
+  await dialog.getByRole('button', { name: '选择 ZIP 文件' }).click();
   await (
     await importChooser
   ).setFiles({
@@ -485,9 +497,29 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
       ['index.html', 'Widget content']
     ])
   });
-  const row = manager.locator('article').filter({ hasText: 'Example' });
+  await expect(manager.getByRole('row').filter({ hasText: 'Example' })).toHaveCount(0);
+  // Lose only the response: the original create already reached the server.
+  const creations: string[] = [];
+  await page.route(
+    '**/api/experimental/apps?creationId=*',
+    async (route) => {
+      creations.push(route.request().url());
+      if (creations.length === 1) {
+        expect((await route.fetch()).ok()).toBe(true);
+        await route.abort();
+      } else await route.continue();
+    },
+    { times: 2 }
+  );
+  await importAction.click();
+  await dialog.getByRole('button', { name: '重试导入' }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(creations).toHaveLength(2);
+  expect(creations[1]).toBe(creations[0]);
+  const row = manager.getByRole('row').filter({ hasText: 'Example' });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: '发布', exact: true }).click();
+  await dialog.getByRole('button', { name: '发布', exact: true }).click();
   const launcher = page
     .locator('.activity-rail')
     .getByRole('button', { name: '小程序', exact: true });
@@ -529,9 +561,10 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await appMenu('Example', '取消固定');
   await expect(railPins).toHaveCount(0);
   await page.keyboard.press('Escape');
-  await row.getByRole('button', { name: '分享', exact: true }).click();
+  await row.getByRole('button', { name: 'Example', exact: true }).click();
+  await details.getByRole('button', { name: '分享', exact: true }).click();
   const shareDialog = page.getByRole('dialog', { name: '分享' });
-  const toggle = shareDialog.getByRole('checkbox');
+  const toggle = shareDialog.getByRole('radio', { name: /公开分享/ });
   await expect(toggle).not.toBeChecked();
   await shareDialog.getByText('公开分享（免密码）').click();
   await expect(toggle).toBeChecked();
@@ -556,7 +589,19 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
       });
     expect((await visitor.request.get(new URL(api, href).href)).status()).toBe(401);
     await shareDialog.getByRole('button', { name: '撤销' }).click();
+    await expect(publicLink).toHaveCount(1);
+    await page.route('**/api/experimental/apps/*/shares', (route) => route.abort(), { times: 1 });
+    await page
+      .locator('.mar-message-box')
+      .getByRole('button', { name: '撤销', exact: true })
+      .click();
     await expect(publicLink).toHaveCount(0);
+    const retryShares = shareDialog.getByRole('button', { name: '刷新' });
+    await expect(retryShares).toBeVisible();
+    await expect(shareDialog.getByRole('button', { name: '创建链接' })).toBeDisabled();
+    await retryShares.click();
+    await expect(shareDialog.getByText('暂无分享链接')).toBeVisible();
+    await expect(shareDialog.getByRole('button', { name: '创建链接' })).toBeEnabled();
     await expect(visitor.getByRole('alert')).toBeVisible({ timeout: 6000 });
     await visitor.reload();
     await expect(visitor.getByRole('alert')).toBeVisible();
@@ -565,6 +610,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   }
   await page.keyboard.press('Escape');
   await expect(shareDialog).not.toBeVisible();
+  await details.getByText('关闭', { exact: true }).click();
   await launcher.click();
   const actions = grid.getByRole('button', { name: 'Example的更多操作' });
   await actions.click();
@@ -628,11 +674,22 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await widget.locator('input').press('Escape');
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await expect(launcher).toBeFocused();
-  await row.getByRole('button', { name: /更多操作/ }).click();
-  await page.getByRole('menuitem', { name: '停用' }).click();
-  await expect(row.getByRole('button', { name: '启用' })).toBeVisible();
+  await row.getByRole('button', { name: 'Example', exact: true }).click();
+  const personal = details.getByRole('switch', { name: '我的访问与分享' });
+  await expect(personal).toBeChecked();
+  await personal.click();
+  await expect(personal).not.toBeChecked();
+  await expect(details.getByRole('button', { name: '预览', exact: true })).toBeEnabled();
+  await details.getByText('关闭', { exact: true }).click();
+  await expect(row.getByRole('button', { name: '撤回', exact: true })).toBeVisible();
   await launcher.click();
   await expect(page.getByRole('link', { name: 'Example', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await row.getByRole('button', { name: '撤回', exact: true }).click();
+  await page.locator('.mar-message-box').getByRole('button', { name: '撤回' }).click();
+  await expect(row.getByRole('button', { name: '发布', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '撤回' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: '预览' })).toBeEnabled();
 });
 
 test('Official Notes restores edits, persists widget size and syncs with a mobile tab', async ({
@@ -647,9 +704,12 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const launcher = page
     .locator('.activity-rail')
     .getByRole('button', { name: '小程序', exact: true });
-  await manager.locator('input[type=file]').setInputFiles(notebook!);
-  const notes = manager.locator('article').filter({ hasText: '便签' });
+  await manager.getByRole('button', { name: '导入 ZIP', exact: true }).click();
+  await dialog.locator('input[type=file]').setInputFiles(notebook!);
+  await dialog.getByRole('button', { name: '导入 ZIP', exact: true }).click();
+  const notes = manager.getByRole('row').filter({ hasText: '便签' });
   await notes.getByRole('button', { name: '发布', exact: true }).click();
+  await dialog.getByRole('button', { name: '发布', exact: true }).click();
   await expect(notes.getByText('已发布', { exact: true })).toBeVisible();
   const appId = (await (await page.request.get('/api/experimental/apps')).json()).items.find(
     (item: { published?: { name: string } }) => item.published?.name === 'Notes'
@@ -969,4 +1029,205 @@ test('Chat preview navigates a fresh browser page directly for each surface with
     relay.disconnected();
     await page.request.delete(root + '/' + appId, { headers });
   }
+});
+
+test('Mini App management separates audience selection from publishing and protects drafts', async ({
+  page,
+  owner
+}) => {
+  const root = '/api/experimental/apps';
+  const draft = { name: '项目周报', description: '汇总本周进度与待办事项' };
+  const apps = [
+    {
+      appId: randomUUID(),
+      draft,
+      published: draft,
+      organizationId: 1,
+      canManage: true,
+      canShare: true,
+      enabled: true,
+      personalEnabled: null,
+      pinOrder: null,
+      members: false,
+      draftSnapshotId: 'current',
+      publishedSnapshotId: 'prior',
+      activeShares: 2
+    }
+  ];
+  let audience = '';
+  await page.route('**' + root, (route) => route.fulfill({ json: { items: apps } }));
+  await page.route('**' + root + '/organizations', (route) =>
+    route.fulfill({
+      json: {
+        managed: [8, 1],
+        member: 8,
+        directory: [
+          { id: 8, name: '研发中心', parentOrganizationId: null },
+          { id: 1, name: '产品组', parentOrganizationId: 8 }
+        ]
+      }
+    })
+  );
+  await page.route('**' + root + '/*/publish', (route) => {
+    audience = route.request().postDataJSON().audience;
+    return route.fulfill({ json: {} });
+  });
+  await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+  const manager = page.getByTestId('mini-app-management');
+  const row = manager.getByRole('row').filter({ hasText: '项目周报' });
+  const dialog = page.getByRole('dialog', { name: '发布新版' });
+  const details = page.getByRole('dialog', { name: '小程序详情' });
+  await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  const refresh = manager.getByRole('button', { name: '刷新', exact: true });
+  await expect(refresh).toHaveText('刷新');
+  const filterBox = await manager.locator('.mar-resource-filters').boundingBox();
+  expect((await refresh.boundingBox())!.y).toBeGreaterThanOrEqual(filterBox!.y + filterBox!.height);
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(row.getByRole('button', { name: '发布', exact: true })).toHaveCount(0);
+  await row.getByRole('button', { name: '撤回', exact: true }).click();
+  await expect(page.getByText(/分享链接永久失效/)).toBeVisible();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await row.getByRole('button', { name: '项目周报', exact: true }).click();
+  await details.getByRole('button', { name: '发布新版' }).click();
+  await expect(dialog.getByText(/研发中心 \/ 产品组/)).toBeVisible();
+  await expect(dialog.getByText(/2 个有效分享链接/)).toBeVisible();
+  await dialog.getByText('本组织成员', { exact: true }).click();
+  expect(audience).toBe('');
+  await page.route(
+    '**' + root + '/*/publish',
+    (route) => route.fulfill({ status: 400, json: { error: 'APP_REQUEST_INVALID' } }),
+    { times: 1 }
+  );
+  await dialog.getByRole('button', { name: '发布新版', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('alert')).not.toContainText('ZIP');
+  await expect(dialog.getByRole('radio', { name: '本组织成员' })).toBeChecked();
+  await dialog.getByRole('button', { name: '发布新版', exact: true }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(audience).toBe('members');
+  await details.getByText('关闭', { exact: true }).click();
+  const remove = row.getByRole('button', { name: '删除', exact: true });
+  await remove.click();
+  await expect(details).not.toBeVisible();
+  await expect(page.getByText(/项目周报.*所有成员数据/)).toBeVisible();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(remove).toBeFocused();
+  await row.getByText('研发中心 / 产品组', { exact: true }).click();
+  await expect(details.getByText(apps[0]!.appId)).toBeVisible();
+  await expect(details.getByText('研发中心 / 产品组')).toBeVisible();
+  await expect(details.getByRole('button', { name: /删除/ })).toHaveCount(0);
+  await expect(details.getByRole('button', { name: '配置', exact: true })).toHaveCSS(
+    'border-top-style',
+    'solid'
+  );
+  await details.getByRole('button', { name: '丢弃草稿' }).click();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(details.getByText('草稿有更改')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(details).not.toBeVisible();
+  await expect(row.getByText('草稿有更改')).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(row.getByText('研发中心 / 产品组 · 仅管理者')).toBeVisible();
+  await expect(row.getByRole('button', { name: '撤回' })).toBeInViewport({ ratio: 1 });
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  await row.getByRole('button', { name: '项目周报' }).click();
+  await expect(details.getByRole('button', { name: '发布新版', exact: true })).toBeVisible();
+});
+
+test('Mini App settings preserve linked chat labels across paging and scope changes', async ({
+  page,
+  owner
+}) => {
+  const root = '/api/experimental/apps';
+  const draft = { name: 'Reports', chat: true };
+  const app = {
+    appId: randomUUID(),
+    draft,
+    published: null,
+    organizationId: null,
+    canManage: true,
+    canShare: true,
+    enabled: true,
+    draftSnapshotId: 'current',
+    publishedSnapshotId: null
+  };
+  let member = true;
+  await page.route('**' + root, (route) => route.fulfill({ json: { items: [app] } }));
+  await page.route('**' + root + '/organizations', (route) =>
+    route.fulfill({
+      json: {
+        managed: [],
+        member: member ? 1 : null,
+        directory: member ? [{ id: 1, name: 'Team', parentOrganizationId: null }] : []
+      }
+    })
+  );
+  await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+  const manager = page.getByTestId('mini-app-management');
+  const row = manager.getByRole('row').filter({ hasText: 'Reports' });
+  const scope = manager.getByRole('combobox', { name: '归属' });
+  await scope.click();
+  await page.getByRole('option', { name: '组织', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  member = false;
+  await manager.getByRole('button', { name: '刷新' }).click();
+  await expect(scope).toHaveCount(0);
+  await expect(row).toBeVisible();
+  const chat = { nodeId: 'node', conversationId: 'old' };
+  let saved: unknown;
+  await page.route('**' + root + '/*/settings', (route) => {
+    if (route.request().method() === 'PATCH') saved = route.request().postDataJSON().chat;
+    return route.fulfill({
+      json: { chat, items: [], retained: [], revision: 0, snapshotId: 'current' }
+    });
+  });
+  await page.route('**/api/conversations/node/old', (route) =>
+    route.fulfill({ json: { conversation: { nodeId: 'node', id: 'old', title: 'Prior chat' } } })
+  );
+  let initial = 0,
+    continuation = 0;
+  await page.route('**/api/conversations?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('scope')) return route.continue();
+    if (params.get('query') === 'Budget')
+      return route.fulfill({
+        json: {
+          items: [{ nodeId: 'node', id: 'budget', title: 'Budget review' }],
+          nextCursor: null
+        }
+      });
+    const next = params.get('cursor') === 'more';
+    if (next ? ++continuation === 1 : ++initial === 1) return route.abort();
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            nodeId: 'node',
+            id: next ? 'second' : 'first',
+            title: next ? 'Second chat' : 'First chat'
+          }
+        ],
+        nextCursor: next ? null : 'more'
+      }
+    });
+  });
+  await row.getByRole('button', { name: '配置' }).click();
+  const dialog = page.getByRole('dialog', { name: '配置' });
+  const field = dialog.getByRole('combobox', { name: '关联对话' });
+  await expect(field).toHaveAttribute('placeholder', 'Prior chat');
+  await field.click();
+  const retry = page.getByRole('option', { name: '加载失败，点击重试' });
+  await retry.click();
+  await expect(page.getByRole('option', { name: 'First chat' })).toBeVisible();
+  await retry.click();
+  await expect(page.getByRole('option', { name: 'Second chat' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '保存' })).toBeDisabled();
+  await field.fill('Budget');
+  await page.getByRole('option', { name: 'Budget review' }).click();
+  await expect.poll(() => initial).toBeGreaterThan(2);
+  await expect(field).toHaveAttribute('placeholder', 'Budget review');
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(dialog).not.toBeVisible();
+  expect(saved).toEqual({ nodeId: 'node', conversationId: 'budget' });
 });

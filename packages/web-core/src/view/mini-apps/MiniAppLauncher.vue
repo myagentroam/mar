@@ -38,9 +38,7 @@ const label = (a: MiniAppSummary) => {
     (b) => (b.published?.name ?? b.published?.shortName ?? b.appId) === name
   );
   if (same.length < 2) return name;
-  const owner = a.organizationId
-    ? t('miniApps.organization') + ' #' + a.organizationId
-    : t('miniApps.personal');
+  const owner = catalog.ownerLabel(a.organizationId);
   return (
     name +
     ' · ' +

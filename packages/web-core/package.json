@@ -28,6 +28,7 @@
     "./api-error": "./src/util/api-error.ts",
     "./locale-config": "./src/i18n/locale-config.ts",
     "./locale": "./src/service/locale-preference-service.ts",
+    "./organization-label": "./src/service/organization-label.ts",
     "./management": "./src/service/management-composition.ts",
     "./watch-coordinator": "./src/service/workbench-watch-coordinator.ts",
     "./node-model": "./src/model/node.ts",

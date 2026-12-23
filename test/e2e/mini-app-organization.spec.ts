@@ -75,6 +75,13 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     const manager = await user('org-manager', 'ORG_ADMIN', parent),
       a = await user('member-a', 'MEMBER', child),
       b = await user('member-b', 'MEMBER', child);
+    expect((await manager.call(root + '/organizations')).directory).toEqual([
+      { id: parent, name: 'Team', parentOrganizationId: null },
+      { id: child, name: 'Project', parentOrganizationId: parent }
+    ]);
+    expect((await a.call(root + '/organizations')).directory).toEqual([
+      { id: child, name: 'Project', parentOrganizationId: null }
+    ]);
     const pack = zip([
       ['index.html', 'report'],
       [
@@ -227,6 +234,54 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     await open(right.id, 403);
     await manager.call(app + '/defaults', 'PATCH', { ...defaults, revision: 2 });
     await open(right.id, 403);
+    await test.step('withdrawal closes published runs and grants but preserves drafts and data', async () => {
+      const grant = await a.call(app + '/shares', 'POST', share);
+      const shared = await open(grant.id);
+      const ticket = await manager.call(app + '/preview', 'POST', { snapshotId });
+      const preview = await manager.call(app + '/runtime', 'POST', {
+        token: new URL(ticket.url, server.baseURL).hash.slice('#preview='.length)
+      });
+      const queued = await manager.call(app + '/preview', 'POST', { snapshotId });
+      await manager.call(app + '/preferences', 'PATCH', { enabled: false });
+      expect((await data(preview)).status()).toBe(200);
+      await manager.call(app + '/runtime', 'POST', {}, 403);
+      await manager.call(app + '/runtime', 'POST', {
+        token: new URL(queued.url, server.baseURL).hash.slice('#preview='.length)
+      });
+      await manager.call(app + '/preview', 'POST', { snapshotId });
+      await a.call(app + '/preview', 'POST', { snapshotId }, 404);
+      await manager.call(app + '/preferences', 'PATCH', { enabled: null });
+      const run = await manager.call(app + '/runtime', 'POST', {});
+      const body = { snapshotId, expectedPublishedSnapshotId: snapshotId };
+      await a.call(app + '/unpublish', 'POST', body, 404);
+      await manager.call(
+        app + '/unpublish',
+        'POST',
+        { ...body, expectedPublishedSnapshotId: randomUUID() },
+        409
+      );
+      expect((await data(shared)).status()).toBe(200);
+      expect(await manager.call(app + '/unpublish', 'POST', body)).toMatchObject({
+        draftSnapshotId: snapshotId,
+        publishedSnapshotId: null
+      });
+      await a.call(app, 'GET', undefined, 404);
+      expect((await data(shared)).status()).toBe(403);
+      expect((await data(run)).status()).toBe(403);
+      expect((await data(preview)).status()).toBe(200);
+      await manager.call(app + '/publish', 'POST', {
+        snapshotId,
+        expectedPublishedSnapshotId: null,
+        audience: 'members'
+      });
+      await open(grant.id, 403);
+      expect((await data(run)).status()).toBe(403);
+      const again = await a.call(app + '/runtime', 'POST', {});
+      expect(await (await data(again)).json()).toMatchObject({
+        exists: true,
+        value: 'private data'
+      });
+    });
     await test.step('logout retires web tickets and leases, not independently shared access', async () => {
       const author = await user('retiring-author', 'MEMBER', child);
       const personal = await author.call(root + '?creationId=' + randomUUID(), 'POST', pack);

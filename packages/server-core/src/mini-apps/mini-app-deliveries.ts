@@ -82,13 +82,14 @@ export class MiniAppDeliveries {
     ) => void,
     private readonly access: MiniAppAccess
   ) {}
-  async send(scope: Scope, input: Message) {
+  async send(scope: Scope & { source?: 'preview' | 'share' | 'published' }, input: Message) {
     const { userId, appId } = scope;
     const hash = digest(input);
     const winner = await withMysqlTransaction(this.pool, async (db) => {
       await lockMysqlUsers(db, [userId]);
-      const app = await this.access.require(db, userId, appId, 'use', true);
-      if (app.enabled === 0) throw Error('APP_DISABLED');
+      const preview = scope.source === 'preview';
+      const app = await this.access.require(db, userId, appId, preview ? 'manage' : 'use', true);
+      if (!preview && app.enabled === 0) throw Error('APP_DISABLED');
       const old = await lookup(db, scope, input.requestId);
       if (old) {
         if (hash !== old.digest) throw Error('REQUEST_ID_CONFLICT');

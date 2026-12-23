@@ -1,7 +1,8 @@
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
 import { localizedMiniApp, type MiniAppManifest } from '@myagentroam/protocol';
-import { currentLocale } from '../locale-preference-service.js';
+import { organizationPath, type OrganizationSummary } from '../organization-label.js';
+import { currentLocale, translate as t } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { miniAppsRoot as root, requestMiniAppPreview } from './mini-app-runtime-client.js';
 export interface MiniAppSummary {
@@ -26,6 +27,15 @@ export function miniAppUrl(app: MiniAppSummary) {
 /** One list for the launcher, pinned entries and management. A mutation never
  * patches an older list response into a newer view. */
 export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 'request'>) {
+  const directory = shallowRef<OrganizationSummary[]>([]);
+  const managed = shallowRef<number[]>([]);
+  const enterprise = computed(
+    () => directory.value.length > 0 || records.value.some((a) => a.organizationId !== null)
+  );
+  const ownerLabel = (id: number | null) =>
+    id === null
+      ? t('miniApps.personal')
+      : organizationPath(directory.value, id) || t('miniApps.organization');
   const previewGeneration = ref(0);
   const records = shallowRef<MiniAppSummary[]>([]);
   const apps = computed(() => {
@@ -41,6 +51,12 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     pendingWrites = ref(0);
   const busy = computed(() => pendingWrites.value > 0);
   let generation = 0;
+  // Import destinations are also needed when management opens with an empty catalog.
+  let needsDirectory = false;
+  async function refreshManagement() {
+    needsDirectory = true;
+    await refresh();
+  }
   async function refresh() {
     const current = ++generation;
     loading.value = true;
@@ -48,10 +64,33 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
       if (current === generation) {
         records.value = response.items;
+        if (
+          needsDirectory ||
+          response.items.some(
+            (app) =>
+              app.organizationId != null &&
+              !directory.value.some((org) => org.id === app.organizationId)
+          )
+        ) {
+          needsDirectory = true;
+          const scope = await http.request<{ managed: number[]; directory: OrganizationSummary[] }>(
+            root + '/organizations'
+          );
+          if (current !== generation) return;
+          needsDirectory = false;
+          directory.value = scope.directory;
+          managed.value = scope.managed;
+        }
         error.value = undefined;
       }
     } catch (e) {
-      if (current === generation) error.value = e;
+      if (current !== generation) return;
+      // A failed scope refresh cannot authorize a destination from an older response.
+      if (needsDirectory) {
+        managed.value = [];
+        directory.value = [];
+      }
+      error.value = e;
     } finally {
       if (current === generation) loading.value = false;
     }
@@ -93,8 +132,10 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     launchable,
     pins,
     http,
-    organizations: () =>
-      http.request<{ member: number | null; managed: number[] }>(root + '/organizations'),
+    managed,
+    enterprise,
+    ownerLabel,
+    refreshManagement,
     importZip(
       file: File,
       app?: MiniAppSummary,
@@ -110,7 +151,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     },
     release(
       app: MiniAppSummary,
-      action: 'publish' | 'discard-draft',
+      action: 'publish' | 'unpublish' | 'discard-draft',
       audience?: 'members' | 'managers'
     ) {
       return change(`/${app.appId}/${action}`, {

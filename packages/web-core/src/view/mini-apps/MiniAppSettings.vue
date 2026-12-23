@@ -3,6 +3,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
+import { MarMessageBox } from '../../service/message-box-service.js';
 import { computed, onMounted, ref, shallowRef, reactive } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -25,31 +26,78 @@ const props = defineProps<{ app: MiniAppSummary; draft: boolean; defaults?: bool
 const emit = defineEmits<{ close: [] }>();
 type Setting = NonNullable<MiniAppManifest['settings']>[string];
 type Binding = { nodeId: string; conversationId: string };
-const choices = shallowRef<{ nodeId: string; id: string; title: string }[]>([]),
+type ChatChoice = { nodeId: string; id: string; title: string };
+const choices = shallowRef<ChatChoice[]>([]),
   binding = ref<Binding | null>(),
   search = ref('');
+const searching = ref(false),
+  searchFailed = ref(false),
+  cursor = ref<string | null>(null);
+const selectedTitle = ref('');
+const chatKey = (item: ChatChoice) => item.nodeId + '/' + item.id;
+const selectedChat = computed(() => {
+  const chat = binding.value === undefined ? data.value?.chat : binding.value;
+  return chat ? chat.nodeId + '/' + chat.conversationId : '';
+});
+const missingSelection = computed(
+  () => selectedChat.value && !choices.value.some((c) => chatKey(c) === selectedChat.value)
+);
 let generation = 0;
-async function findChats() {
-  const version = ++generation;
-  const query = search.value.trim();
+function findChats(text = '') {
+  search.value = text.trim();
+  cursor.value = null;
+  choices.value = [];
+  generation++;
+  void loadChats();
+}
+async function loadChats() {
+  const version = generation;
+  searching.value = true;
+  searchFailed.value = false;
+  const query = search.value;
   const params = new URLSearchParams({ scope: query ? 'quick-open' : 'recent', limit: '50' });
   if (query) params.set('query', query);
+  if (cursor.value) params.set('cursor', cursor.value);
   try {
-    const page = await http.request<{ items: typeof choices.value }>(
+    const page = await http.request<{ items: ChatChoice[]; nextCursor: string | null }>(
       '/api/conversations?' + params
     );
-    if (version === generation) choices.value = page.items;
-  } catch (error) {
-    if (version === generation) showMessage(errorMessage(error), 'error', error);
+    if (version !== generation) return;
+    choices.value = [...choices.value, ...page.items];
+    cursor.value = page.nextCursor;
+    const selected = page.items.find((c) => chatKey(c) === selectedChat.value);
+    if (selected) selectedTitle.value = selected.title || selected.id;
+  } catch {
+    if (version === generation) searchFailed.value = true;
+  } finally {
+    if (version === generation) searching.value = false;
+  }
+}
+async function restoreTitle(chat: Binding) {
+  try {
+    const { conversation } = await http.request<{ conversation: ChatChoice }>(
+      '/api/conversations/' +
+        encodeURIComponent(chat.nodeId) +
+        '/' +
+        encodeURIComponent(chat.conversationId)
+    );
+    if (binding.value === undefined && !selectedTitle.value)
+      selectedTitle.value = conversation.title || conversation.id;
+  } catch {
+    // Keep the binding until the user explicitly changes it, even if the chat is unavailable.
   }
 }
 function link(value: unknown) {
   if (value === '') {
     binding.value = null;
+    selectedTitle.value = '';
     return;
   }
-  const item = choices.value.find((c) => c.nodeId + '/' + c.id === value);
-  if (item) binding.value = { nodeId: item.nodeId, conversationId: item.id };
+  const item = choices.value.find((c) => chatKey(c) === value);
+  if (item) {
+    selectedTitle.value = item.title || item.id;
+    binding.value = { nodeId: item.nodeId, conversationId: item.id };
+  }
 }
 interface Form {
   defaultEnabled: boolean;
@@ -68,7 +116,7 @@ interface Form {
 }
 const defaultEnabled = ref(true),
   externalSharing = ref(false);
-const { http, refresh } = useMiniAppCatalog();
+const { http, refresh, ownerLabel } = useMiniAppCatalog();
 const path = props.defaults
   ? `${miniAppsRoot}/${props.app.appId}/defaults`
   : `${miniAppsRoot}/${props.app.appId}/settings${props.draft ? '?draft=true' : ''}`;
@@ -92,7 +140,10 @@ async function load() {
     if (props.defaults) {
       defaultEnabled.value = data.value.defaultEnabled;
       externalSharing.value = data.value.externalSharing;
-    } else if (data.value.chat !== undefined) void findChats();
+    } else if (data.value.chat !== undefined) {
+      findChats();
+      if (data.value.chat) void restoreTitle(data.value.chat);
+    }
   } catch (error) {
     failure.value = error;
   } finally {
@@ -104,6 +155,16 @@ async function save() {
   if (!data.value || loading.value) return;
   loading.value = true;
   try {
+    if (props.defaults && data.value.externalSharing && !externalSharing.value) {
+      try {
+        await MarMessageBox.confirm(t('miniApps.externalRisk'), t('miniApps.stopSharing'), {
+          type: 'danger',
+          confirmButtonText: t('miniApps.stopSharing')
+        });
+      } catch {
+        return;
+      }
+    }
     const { revision, snapshotId } = data.value;
     await http.request(path, {
       method: 'PATCH',
@@ -133,11 +194,19 @@ async function save() {
     :title="
       t(defaults ? 'miniApps.defaults' : draft ? 'miniApps.draftSettings' : 'miniApps.settings')
     "
+    :close-locked="loading && !!data"
     append-to-body
     width="min(480px, calc(100vw - 32px))"
     @update:model-value="!$event && emit('close')"
   >
-    <p v-if="failure" role="alert">
+    <div class="object">
+      {{ (draft ? app.draft : (app.published ?? app.draft)).name || app.appId
+      }}<template v-if="app.organizationId"> · {{ ownerLabel(app.organizationId) }}</template>
+    </div>
+    <MarRegionStatus v-if="loading && !data" role="status">{{
+      t('miniApps.loading')
+    }}</MarRegionStatus>
+    <p v-else-if="failure" role="alert">
       {{ errorMessage(failure) }}
       <MarButton text @click="load">{{ t('miniApps.refresh') }}</MarButton>
     </p>
@@ -150,34 +219,44 @@ async function save() {
           ><MarSwitch v-model="defaultEnabled"
         /></MarFormItem>
         <MarFormItem :label="t('miniApps.externalSharing')"
-          ><MarSwitch v-model="externalSharing" /><small>{{
-            t('miniApps.externalRisk')
-          }}</small></MarFormItem
+          ><MarSwitch v-model="externalSharing" /><small
+            v-if="data.externalSharing && !externalSharing"
+            >{{ t('miniApps.externalRisk') }}</small
+          ></MarFormItem
         >
       </template>
       <MarFormItem v-else-if="data.chat !== undefined" :label="t('miniApps.chat')">
-        <MarInput
-          v-model="search"
-          :placeholder="t('miniApps.findChat')"
-          @change="findChats"
-          @keydown.enter.prevent="findChats"
-        />
         <MarSelect
-          :model-value="
-            (binding === undefined ? data.chat : binding)
-              ? (binding ?? data.chat)?.nodeId + '/' + (binding ?? data.chat)?.conversationId
-              : ''
-          "
+          filterable
+          remote
+          maxlength="256"
+          :loading="searching && !cursor"
+          :loading-more="searching && !!cursor"
+          :has-more="!!cursor"
+          @load-more="loadChats"
+          :aria-label="t('miniApps.chat')"
+          :placeholder="t('miniApps.findChat')"
+          :retry-label="searchFailed ? t('miniApps.retrySearch') : ''"
+          @search="findChats"
+          @retry="loadChats"
+          :model-value="selectedChat"
           @update:model-value="link"
         >
           <MarOption value="" :label="t('miniApps.unbound')" />
           <MarOption
+            v-if="!search && missingSelection"
+            :value="selectedChat"
+            :label="selectedTitle || t('miniApps.boundChat')"
+          />
+          <MarOption
             v-for="item in choices"
-            :key="item.nodeId + '/' + item.id"
-            :value="item.nodeId + '/' + item.id"
+            :key="chatKey(item)"
+            :value="chatKey(item)"
             :label="item.title || item.id"
           /> </MarSelect
-        ><small>{{ t('miniApps.chatRisk') }}</small>
+        ><small v-if="binding === undefined ? data.chat : binding">{{
+          t('miniApps.chatRisk')
+        }}</small>
       </MarFormItem>
       <MarFormItem
         v-for="{ key, field, configured, overridden, value } in data.items"
@@ -230,7 +309,7 @@ async function save() {
       </div>
     </MarForm>
     <template #footer
-      ><MarButton @click="emit('close')">{{
+      ><MarButton :disabled="loading && !!data" @click="emit('close')">{{
         t(empty ? 'miniApps.close' : 'miniApps.cancel')
       }}</MarButton
       ><MarButton
@@ -244,3 +323,19 @@ async function save() {
     >
   </MarDialog>
 </template>
+
+<style scoped>
+.object {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+}
+small {
+  display: block;
+  flex-basis: 100%;
+  margin-top: 6px;
+  line-height: 1.5;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+}
+</style>

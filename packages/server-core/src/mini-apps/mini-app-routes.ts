@@ -109,6 +109,9 @@ export function registerMiniAppRoutes(
     pool: Pool;
     webRoot?: string | undefined;
     organizations: MiniAppOrganizations;
+    organizationDirectory: (
+      ids: readonly number[]
+    ) => Promise<readonly { id: number; name: string; parentOrganizationId: number | null }[]>;
     lockOrganizationTree: NonNullable<MiniAppAccess['lockOrganizationTree']>;
     conversationRuntime: () => ConversationContextDependencies;
     supportsDelivery: (nodeId: string) => boolean;
@@ -253,7 +256,11 @@ export function registerMiniAppRoutes(
     );
     app.get(root + '/organizations', async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
-      if (actor) return access.organizations(actor.userId);
+      if (!actor) return;
+      const scope = await access.organizations(actor.userId);
+      const ids = new Set(scope.managed);
+      if (scope.member !== null) ids.add(scope.member);
+      return { ...scope, directory: ids.size ? await options.organizationDirectory([...ids]) : [] };
     });
     app.post(root, { bodyLimit: miniAppLimits.compressed }, async (request, reply) => {
       const actor = write(request, reply);
@@ -290,9 +297,9 @@ export function registerMiniAppRoutes(
         .header('content-disposition', 'attachment; filename="mini-app.zip"')
         .send(zip);
     });
-    for (const action of ['publish', 'discard'] as const)
+    for (const action of ['publish', 'unpublish', 'discard'] as const)
       app.post(
-        item + (action === 'publish' ? '/publish' : '/discard-draft'),
+        item + (action === 'discard' ? '/discard-draft' : '/' + action),
         async (request, reply) => {
           const actor = write(request, reply);
           if (!actor) return;
@@ -311,7 +318,10 @@ export function registerMiniAppRoutes(
             body.expectedPublishedSnapshotId,
             body.audience
           );
-          if (body.audience) await runs.recheck(id(request));
+          if (action === 'unpublish') {
+            const appId = id(request);
+            runs.revoke((target) => target.appId === appId && target.source !== 'preview');
+          } else if (body.audience) await runs.recheck(id(request));
           return result;
         }
       );
@@ -380,7 +390,10 @@ export function registerMiniAppRoutes(
         .parse(request.body);
       const appId = id(request);
       const result = await settings.preferences(actor.userId, appId, patch);
-      if (!result.enabled) invalidate(actor.userId, appId);
+      if (!result.enabled)
+        runs.revoke(
+          (t) => t.userId === actor.userId && t.appId === appId && t.source !== 'preview'
+        );
       return result;
     });
     app.delete(item, async (request, reply) => {

@@ -11,13 +11,19 @@ Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a publ
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
 
-1. In a supported chat, ask the Agent to create an app. Open the delivery card to preview that snapshot. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps**. Put the entry file at the archive root, not inside another folder.
+1. In a supported chat, ask the Agent to create an app. Open the delivery card to preview that snapshot. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
-3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
+3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
+
+Under **Admin → Mini Apps**, click the row or focus the app name and press Enter to open **Mini App details**. On narrow screens, open previews from the details. Managers can preview drafts even before publication or with personal access turned off.
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. To hand a personal app over to an organization, check the code for sensitive content, select **Copy to organization**, and choose the organization. Only the current draft code is copied. Configure and publish the new app separately. It does not inherit your data, shares, or linked chat.
 
-To update an existing app, select **Update ZIP** from that app’s menu instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. After publishing, new visits and existing share links open the new release. If versions conflict, refresh and review the latest changes before trying again. Disabling an app suspends access without erasing data. Deleting it removes its data for all affected users, including every member of an organization app.
+To update an existing app, select **Update ZIP** from that app’s details instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. Select **Publish update** in the details without unpublishing first. New visits and existing share links open the new release. If versions conflict, refresh and review the latest changes before trying again.
+
+- **Pause your access**: Switch off **My live access and sharing** in the details. This hides the app from your launcher and pauses your links without changing other members’ own access. Turning it back on restores unexpired links that have not been revoked.
+- **Take the app offline for everyone**: Select **Unpublish** in the app row and confirm. Live access ends and all share links are permanently revoked. The draft, settings and data remain. Create new links after republishing.
+- **Delete the app**: This permanently removes its data, including data for every member of an organization app. If you no longer need it, select **Delete** in the app row, check the app name and confirm.
 
 For code examples, see [Develop a Mini App](mini-app-development.md).
 
@@ -29,9 +35,9 @@ Open the published app in its own tab and choose **App options → Install on de
 
 **Visitors use your permissions through this app.** They can read and change your app data, retrieve API keys available to the app, invoke the linked chat, and view receipts. External actions and charges depend on the permissions of those keys and that chat. Visitors cannot manage your account. Share only with people you trust.
 
-Under **Share**, set the validity period, create a link, and copy it. Send the six-digit passcode separately. If you choose **Public link (no passcode)**, anyone who receives the link can open it, even if someone forwarded it. Both modes grant the same app permissions. Organization managers must allow external sharing first.
+Choose **Share** in **Mini App details**, set the validity period, create a link, and copy it. Send the six-digit passcode separately. If you choose **Public link (no passcode)**, anyone who receives the link can open it, even if someone forwarded it. Both modes grant the same app permissions. Organization managers must allow external sharing first.
 
-Revoke individual links to end access. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
+Under **Existing links**, select **Revoke** and confirm to end access. Turning off external sharing in the organization defaults and confirming the change revokes all members’ links for this app. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
 
 ## Notes
 

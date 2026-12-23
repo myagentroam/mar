@@ -45,3 +45,23 @@ it('appends after the highest visible position even when earlier pins are hidden
   await togglePin(app);
   expect(preference).toEqual({ pinOrder: 5 });
 });
+it('drops stale destinations after a directory failure and recovers on the next refresh', async () => {
+  let attempt = 0;
+  const request = async <T>(url: string) => {
+    if (!url.endsWith('/organizations')) return { items: [] } as T;
+    if (++attempt === 2) throw Error('offline');
+    return {
+      managed: [attempt],
+      directory: [{ id: attempt, name: 'Team', parentOrganizationId: null }]
+    } as T;
+  };
+  const catalog = createMiniAppCatalogService({ request });
+  await catalog.refreshManagement();
+  expect(catalog.managed.value).toEqual([1]);
+  await catalog.refreshManagement();
+  expect(catalog.error.value).toBeTruthy();
+  expect(catalog.managed.value).toEqual([]);
+  await catalog.refresh();
+  expect(catalog.managed.value).toEqual([3]);
+  expect(catalog.error.value).toBeUndefined();
+});
