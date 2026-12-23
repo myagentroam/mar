@@ -3909,10 +3909,22 @@ for (const mobile of [false, true])
     await expect(text).toHaveValue('第二个对话');
     await draft.getByRole('tab').click();
     await expect(text).toHaveValue('新建草稿');
+    if (mobile) {
+      await (
+        await actionsMenu(draft)
+      )
+        .getByRole('menuitem', { name: '关闭全部', exact: true })
+        .click();
+      await expect(workspace).toHaveCount(0);
+      await expect(draft.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+      await expect(text).toHaveValue('新建草稿');
+    }
     await draft.locator('.tab-close').click();
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    await workspace.getByRole('tab').click();
-    await workspace.locator('.tab-close').click();
+    if (!mobile) {
+      await workspace.getByRole('tab').click();
+      await workspace.locator('.tab-close').click();
+    }
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.workspace-tab')).toHaveCount(1);
     await page.reload();
@@ -3922,6 +3934,18 @@ for (const mobile of [false, true])
     await expect(page.locator('.workspace-tab')).toHaveCount(1);
     await menu();
     await row(conversation.title).click();
+    await expect(text).toHaveValue('再核对一下变更清单');
+    await other.locator('.tab-pin').click();
+    await expect(other.locator('.tab-pin')).toHaveCount(0);
+    await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    if (mobile) {
+      const actions = await actionsMenu(tab);
+      await actions.getByRole('menuitem', { name: '关闭全部', exact: true }).click();
+    } else {
+      await text.press('Alt+Shift+w');
+    }
+    await expect(other).toHaveCount(0);
+    await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await expect(text).toHaveValue('再核对一下变更清单');
     expect(errors.map((error) => error.stack ?? error.message)).toEqual([]);
   });

@@ -4746,8 +4746,16 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   await page.keyboard.press('Alt+Shift+w');
   await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(1);
   for (const index of [2, 3]) await tree.getByRole('button', { name: `project-${index}` }).click();
-  await composer.focus();
+  await composer.fill('Unsent workspace draft');
   expect(await dispatchCtrlClose(true)).toBe(true);
+  await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(2);
+  await expect(page.getByRole('tab', { name: /project-3/ })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect(composer).toHaveValue('Unsent workspace draft');
+  await expect(composer).toBeFocused();
+  expect(await dispatchCtrlClose(false)).toBe(true);
   await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(1);
   await composer.focus();
   const singleTabActivity = await page.evaluate(
@@ -4792,6 +4800,8 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   await page.getByRole('button', { name: '取消固定 project-1', exact: true }).click();
   await composer.focus();
   expect(await dispatchCtrlClose(true)).toBe(true);
+  await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(1);
+  expect(await dispatchCtrlClose(false)).toBe(true);
   await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(0);
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
@@ -4815,7 +4825,7 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   ).toBeVisible();
   await expect(
     page.getByText(
-      '工作区：关闭全部非固定标签（Aside 内不执行；Main Composer 内也生效；其他输入框、终端或弹窗除外）'
+      '工作区：关闭除当前标签外的所有非固定标签（Aside 内不执行；Main Composer 内也生效；其他输入框、终端或弹窗除外）'
     )
   ).toBeVisible();
   await expect(page.getByText('文本文件或 Diff：切换编辑/只读，或打开文本标签')).toBeVisible();
@@ -5181,13 +5191,24 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   });
   await page.reload();
   await expect(page.locator('.workspace-tab.pinned')).toHaveCount(1);
-  await page.getByRole('tab', { name: /^project-10(?:\s|$)/ }).focus();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  const more = page.locator('.workspace-tab-mobile-more');
+  const closeAll = page.getByRole('menuitem', { name: '关闭全部', exact: true });
+  await more.click();
+  await closeAll.click();
+  await expect(closeAll).toBeHidden();
+  await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(2);
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await expect(first.locator('..')).toHaveClass(/pinned/);
+  await more.click();
+  await expect(closeAll).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
+  await last.focus();
   await page.keyboard.press('Alt+Shift+w');
-  await expect(page.locator('.workspace-tab[data-tab-id]')).toHaveCount(1);
-  await expect(page.getByRole('tab', { name: /^project-1(?:\s|$)/ })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  );
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Alt+w');
+  await expect(first).toHaveAttribute('aria-selected', 'true');
 });
 
 test('Admin Workbench retains at most eight ordinary Workspace Tabs with stable positions and LRU eviction', async ({

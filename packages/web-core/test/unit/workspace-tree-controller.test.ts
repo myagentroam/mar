@@ -411,6 +411,20 @@ describe('Public Workspace tree controller', () => {
     expect(f.selectedWorkspaceId.value).toBe('workspace-1');
   });
 
+  it('retains the active workspace and its terminal when closing other unpinned tabs', () => {
+    const f = fixture();
+    f.tabs.remember('node-1', f.nodes.value[0], workspace('workspace-1'));
+    f.tabs.remember('node-1', f.nodes.value[0], workspace('extra-1'));
+    f.activeTabId.value = 'node-1:workspace-1';
+    f.controller.closeUnpinnedWorkspaceTabs(f.activeTabId.value);
+    expect(f.tabs.tabs.value.map((tab) => tab.id)).toEqual([f.activeTabId.value]);
+    expect(f.releaseTerminalDock).toHaveBeenCalledExactlyOnceWith('node-1:extra-1');
+    expect(f.deleteTerminalDock).toHaveBeenCalledExactlyOnceWith('node-1:extra-1');
+    expect(f.discardCache).toHaveBeenCalledExactlyOnceWith('node-1', 'extra-1');
+    expect(f.clearWorkspace).not.toHaveBeenCalled();
+    expect(f.activateWorkspace).not.toHaveBeenCalled();
+  });
+
   it('closes the active normal tab last and falls back to a pin only once', () => {
     const f = fixture();
     f.tabs.remember('node-1', f.nodes.value[0], workspace('workspace-1'));

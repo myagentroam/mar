@@ -38,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   activate: [tab: WorkbenchTab];
   close: [tab: WorkbenchTab];
+  closeAll: [];
   reorder: [tabId: string, targetIndex: number];
   pin: [tabId: string, pinned: boolean];
 }>();
@@ -215,13 +216,14 @@ function openContextMenu(event: MouseEvent | KeyboardEvent, tab: WorkbenchTab): 
   void openContextMenuAt(tab, source);
 }
 
-type TabCommand = 'previous' | 'next' | 'close' | 'pin';
+type TabCommand = 'previous' | 'next' | 'close' | 'closeAll' | 'pin';
 
 function contextCommand(command: TabCommand): void {
   const index = contextTabIndex.value;
   const tab = props.tabs[index];
   if (tab === undefined) return;
   if (command === 'pin') emit('pin', tab.id, tab.pinned !== true);
+  else if (command === 'closeAll') emit('closeAll');
   else if (command === 'close') {
     if (tab.pinned !== true) emit('close', tab);
   } else {
@@ -650,6 +652,13 @@ function activate(tab: WorkbenchTab): void {
           </MarDropdownItem>
           <MarDropdownItem command="close" :disabled="contextTabPinned">
             <MarIcon name="close" />{{ translate('workspaceTabs.close') }}
+          </MarDropdownItem>
+          <MarDropdownItem
+            v-if="placement === 'body' && !contextMenu"
+            command="closeAll"
+            :disabled="!tabs.some((tab) => !tab.pinned && tab.id !== activeTabId)"
+          >
+            <MarIcon name="clear" />{{ translate('workspaceTabs.closeAll') }}
           </MarDropdownItem>
         </MarDropdownMenu>
       </template>

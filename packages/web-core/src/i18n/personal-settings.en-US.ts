@@ -140,7 +140,7 @@ export const personalSettingsEnUS = {
     closeWorkspaceTab:
       'Tabs: Close the focused Aside session/Browser, otherwise the active unpinned Workspace (also in Composer; other inputs, terminal, and dialogs excluded)',
     closeAllWorkspaceTabs:
-      'Workspace: Close all unpinned tabs (not from Aside; also in Main Composer; other inputs, terminal, and dialogs excluded)',
+      'Workspace: Close all other unpinned tabs (not from Aside; also in Main Composer; other inputs, terminal, and dialogs excluded)',
     openMarkdownPreview: 'Markdown/HTML file preview: Open rendered preview in a separate window',
     quickOpenWorkspaceFile: 'Global: Quick Open',
     openGitChanges: 'Workspace: Switch the Inspector to Git Changes',

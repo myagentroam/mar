@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-24
 ---
 
 # Keyboard Shortcuts
@@ -27,7 +27,7 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | Workbench tabs                | `Ctrl+1…9` / `Ctrl+0`                                       | `Control+1…9` / `Control+0`                                       | Select workbench tab 1…9 / 10                                                  | The numbered tab exists; also in Composer; other inputs, editors, terminals, and dialogs excluded            |
 | New session                   | `Ctrl+N / Alt+N`                                            | `Control+N / Option+N`                                            | Open a new-session draft in the current Workspace                              | The Node and Workspace are ready; also in Composer; other inputs, editors, terminals, and dialogs excluded   |
 | Workbench tabs                | `Ctrl+W / Alt+W`                                            | `Ctrl+W / Option+W`                                               | Close the active unpinned tab, including any Workspace terminals               | Work, including the main Composer. Pinned tabs stay open. Aside and file windows have separate shortcuts.    |
-| Workbench tabs                | `Ctrl+Shift+W / Alt+Shift+W`                                | `Ctrl+Shift+W / Option+Shift+W`                                   | Close all unpinned tabs, including their Workspace terminals                   | In Work, including the main Composer. Pinned tabs stay open. Not available in Aside.                         |
+| Workbench tabs                | `Ctrl+Shift+W / Alt+Shift+W`                                | `Ctrl+Shift+W / Option+Shift+W`                                   | Close other unpinned tabs and their Workspace terminals                        | In Work, including the main Composer. Pinned tabs stay open. Not available in Aside.                         |
 | Global                        | `Ctrl+Shift+E`                                              | `Cmd+Shift+E`                                                     | Open or close **Sessions & notifications**                                     | Opens Notifications if there are unread items; otherwise opens Recent Runs                                   |
 | Global                        | `Ctrl+Shift+O`                                              | `Cmd+Shift+O`                                                     | Quick Open: Workspace, Session, Conversation, or File                          | Signed in to the console, even without an online Node                                                        |
 | Quick Open                    | `↑/↓`, `Enter/Esc`                                          | `↑/↓`, `Enter/Esc`                                                | Select or open a result, or close the dialog                                   | Quick Open is visible                                                                                        |

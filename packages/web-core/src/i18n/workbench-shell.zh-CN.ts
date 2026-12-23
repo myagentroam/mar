@@ -369,6 +369,7 @@ export const workbenchShellZhCN = {
     movePrevious: '前移',
     moveNext: '后移',
     close: '关闭',
+    closeAll: '关闭全部',
     scrollPrevious: '向左浏览工作区标签',
     scrollNext: '向右浏览工作区标签',
     allOpenWorkspaces: '全部已打开工作区',

@@ -24,7 +24,7 @@ export function createWorkbenchTabs(input: {
   chats: ReturnType<typeof createConversationWorkspaceService>;
   openWorkspace: (tab: WorkspaceTab) => Promise<void>;
   closeWorkspace: (tab: WorkspaceTab) => void;
-  closeWorkspaces: () => void;
+  closeWorkspaces: (keepId: string | undefined) => void;
   activateMostRecentTab: () => Promise<void>;
   chatRevision: () => number;
   selectChat: (nodeId: string, id: string) => Promise<void>;
@@ -164,12 +164,9 @@ export function createWorkbenchTabs(input: {
   }
   function closeAll() {
     const active = activeId.value;
-    const closedActiveChat = collection.all.value.some(
-      (t) => 'conversationId' in t && !t.pinned && t.id === active
-    );
-    collection.removeWhere((t) => 'conversationId' in t && !t.pinned);
-    input.closeWorkspaces();
-    if (closedActiveChat) void input.activateMostRecentTab();
+    // The selected Workspace may be in the background behind a chat or draft.
+    collection.removeWhere((t) => 'conversationId' in t && !t.pinned && t.id !== active);
+    input.closeWorkspaces(active);
   }
   function forget(nodeId: string, id: string) {
     const key = chatTab(nodeId, id).id;

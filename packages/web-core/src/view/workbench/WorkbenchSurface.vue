@@ -845,6 +845,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :unread-kind="workspaceTabUnreadKind"
       @activate="page.selection.strip.activate"
       @close="page.selection.strip.close"
+      @close-all="page.selection.strip.closeAll"
       @reorder="page.selection.strip.move"
       @pin="page.selection.strip.pin"
     >

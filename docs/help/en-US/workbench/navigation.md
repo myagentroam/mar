@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -43,7 +43,9 @@ On desktop, drag the divider at the right edge of the left sidebar to resize it.
 
 Use the tab menu for a Workspace or an existing chat to pin, unpin, move, or close it. Right-click a tab on desktop or use **More** at the end of the mobile tab strip. Pin state and order survive refresh. Pinned tabs do not count toward the limit.
 
-Use `Ctrl+W` / `Alt+W` to close the active normal tab and `Ctrl+Shift+W` / `Alt+Shift+W` to close all normal tabs; on macOS, use `Option` instead of `Alt`. Unpin a tab before closing it. Browsers may intercept Ctrl shortcuts; use Alt if needed. Closing a Workspace tab closes its page tab and terminals, but does not unregister the Workspace or stop Agent runs. Other inputs, editors, terminals, and dialogs keep their native shortcuts. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md).
+On mobile, **More → Close all** closes other unpinned tabs and keeps the active tab and pinned tabs open.
+
+Use `Ctrl+W` / `Alt+W` to close the active normal tab and `Ctrl+Shift+W` / `Alt+Shift+W` to close all other unpinned tabs; on macOS, use `Option` instead of `Alt`. Unpin a tab before closing it. Browsers may intercept Ctrl shortcuts; use Alt if needed. Closing a Workspace tab closes its page tab and terminals, but does not unregister the Workspace or stop Agent runs. Other inputs, editors, terminals, and dialogs keep their native shortcuts. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md).
 
 An offline or disabled Node keeps its registered resources visible but blocks live operations. Existing tabs still activate immediately; reconnect or enable the host before using files, sessions, or terminals.
 

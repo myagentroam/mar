@@ -379,6 +379,7 @@ export const workbenchShellEnUS = {
     movePrevious: 'Move left',
     moveNext: 'Move right',
     close: 'Close',
+    closeAll: 'Close all',
     scrollPrevious: 'Browse previous workspace tabs',
     scrollNext: 'Browse next workspace tabs',
     allOpenWorkspaces: 'All open workspaces',

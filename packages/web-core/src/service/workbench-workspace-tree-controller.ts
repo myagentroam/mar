@@ -166,9 +166,9 @@ export function createWorkbenchWorkspaceTreeController(
     }
   }
 
-  function closeUnpinnedWorkspaceTabs(): void {
+  function closeUnpinnedWorkspaceTabs(keepId?: string): void {
     const activeId = options.activeTabId.value;
-    const closing = options.tabs.tabs.value.filter((tab) => tab.pinned !== true);
+    const closing = options.tabs.tabs.value.filter((tab) => !tab.pinned && tab.id !== keepId);
     const active = closing.find((tab) => tab.id === activeId);
     closeWorkspaceTabs([
       ...closing.filter((tab) => tab.id !== activeId),
