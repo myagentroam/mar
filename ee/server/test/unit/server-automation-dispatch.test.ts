@@ -139,15 +139,15 @@ test(
         },
         {
           usageGrants: {
-            issue: () => {
-              if (paAllowed)
-                return new ModelUsageGrants(new Uint8Array(32)).issue(nodeId, 1, 'work');
+            issue: (id, userId, source) => {
+              if (paAllowed || source === 'conversation')
+                return new ModelUsageGrants(new Uint8Array(32)).issue(id, userId, source);
               throw new Error('A usage grant was not expected');
             }
           },
           gitForwarding: {
             prepare: async (_id, _op, data) => {
-              if (paAllowed) return data;
+              if (paAllowed || _op === 'conversation.runtime.message') return data;
               throw new Error('Git forwarding was not expected');
             }
           },
@@ -208,6 +208,34 @@ test(
       await expect.poll(() => control!.nodeCapabilities(nodeId)).toBeDefined();
       expect(control.automationConnection(nodeId)).toBeUndefined();
       expect(control.supportsMiniApps(nodeId)).toBe(false);
+      const message = { conversationId: 'chat', prompt: 'Build a form', attachmentIds: [] };
+      const miniAppPalette = { accent: '#ff0' };
+      const forwardMessage = async (clientMessageId: string) => {
+        const frame = new Promise<unknown>((resolve) => {
+          const receive = (raw: Buffer) => {
+            const { type, id, payload } = JSON.parse(raw.toString());
+            if (type !== 'node.request' || payload.operation !== 'conversation.runtime.message')
+              return;
+            old.off('message', receive);
+            old.send(
+              JSON.stringify(createEnvelope('node.response', { result: {} }, { replyTo: id }))
+            );
+            resolve(payload.data);
+          };
+          old.on('message', receive);
+        });
+        await control!.requestConversationNode(
+          nodeId,
+          'conversation.runtime.message',
+          { ...message, clientMessageId, miniAppPalette },
+          { userId: 1, sessionHash: 'session' }
+        );
+        return frame;
+      };
+      expect(await forwardMessage('legacy')).toStrictEqual({
+        ...message,
+        clientMessageId: 'legacy'
+      });
       const callTool = async (payload: unknown, type = 'automation.tool.call') => {
         const call = createEnvelope(type, payload);
         const response = new Promise<Record<string, unknown>>((resolve) => {
@@ -233,6 +261,11 @@ test(
       );
       await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
       expect(control.supportsMiniApps(nodeId)).toBe(true);
+      expect(await forwardMessage('current')).toStrictEqual({
+        ...message,
+        clientMessageId: 'current',
+        miniAppPalette
+      });
       const source = { source: 'MANUAL', userId: 1, conversationId: 'chat', revision: 1 };
       await expect(
         callTool(

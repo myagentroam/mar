@@ -1115,6 +1115,18 @@ export class NodeControl extends NodeIdentityControl {
     user: UserNodeAuthorization,
     timeoutMs?: number
   ): Promise<unknown> {
+    // Older hosts strictly validate message keys. Drop only the optional design hint,
+    // using the live connection that the broker pins synchronously below.
+    if (
+      operation === 'conversation.runtime.message' &&
+      typeof data === 'object' &&
+      data !== null &&
+      'miniAppPalette' in data &&
+      !this.supportsMiniApps(nodeId)
+    ) {
+      const { miniAppPalette: _palette, ...message } = data;
+      data = message;
+    }
     return this.requestBroker.requestConversation(nodeId, operation, data, user, timeoutMs);
   }
 
