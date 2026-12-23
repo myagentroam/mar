@@ -647,7 +647,18 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(body).toBeEditable();
   await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
   await expect(body).toHaveAccessibleName('速记');
+  await expect(notebookFrame.locator('footer span')).toHaveText('0/4000');
   await expect(notebookFrame.locator('#tools')).toBeHidden();
+  const selected = notebookFrame.locator('nav button[aria-pressed=true]');
+  const selectionColor = await page.evaluate(() => {
+    const sample = document.createElement('span');
+    sample.style.backgroundColor = 'var(--mar-fill-selection)';
+    document.body.append(sample);
+    const color = getComputedStyle(sample).backgroundColor;
+    sample.remove();
+    return color;
+  });
+  await expect(selected).toHaveCSS('background-color', selectionColor);
   const toolbar = page.locator('.mini-app-widget header');
   const colors = await toolbar
     .locator('button,a')
@@ -665,6 +676,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await openNotebook();
   await expect(body).toHaveValue('saved across close');
+  await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
 
   await expect(page.getByText('本次运行已结束，请从工作台重新打开。')).toHaveCount(0);
@@ -708,7 +720,24 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await notebookFrame.locator('#remove').click();
   await dialog.getByRole('button', { name: '删除', exact: true }).click();
   await expect(body).toHaveValue('saved across close');
+  await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect.poll(width).toBe(initialWidth + 16);
+  // The scratchpad and one ordinary note remain. Fill the other slots via the public SDK.
+  await body.evaluate(async () => {
+    const store = (window as any).mar.app.store;
+    for (let i = 0; i < 23; i++) {
+      const key = 'notes/' + crypto.randomUUID();
+      await store.set(
+        key,
+        { title: 'Note ' + i, body: '' },
+        { ifRevision: (await store.get(key)).revision }
+      );
+    }
+  });
+  await expect(notebookFrame.locator('nav button')).toHaveCount(25);
+  await notebookFrame.locator('#add').click();
+  await expect(dialog.getByText('便签已满，请先释放空间。')).toBeVisible();
+  await expect(dialog.getByRole('textbox')).toHaveCount(0);
 });
 
 test('Only the first five pins appear on desktop; mobile reorders the full list without rail icons', async ({

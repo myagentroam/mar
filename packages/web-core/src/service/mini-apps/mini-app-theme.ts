@@ -1,6 +1,8 @@
 const properties = {
   bg: 'bg-page',
   surface: 'bg-panel',
+  'fill-selection': 'fill-selection',
+  'fill-row-hover': 'fill-row-hover',
   text: 'text-primary',
   muted: 'text-secondary',
   border: 'border-default',
