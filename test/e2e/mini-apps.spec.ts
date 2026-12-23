@@ -531,7 +531,10 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   const grid = page.locator('.mini-app-launcher');
   const tiles = grid.locator('.mini-app-tile');
   const appMenu = async (name: string, action: string) => {
-    await grid.getByRole('button', { name: name + '的更多操作' }).click();
+    const menuButton = grid.getByRole('button', { name: name + '的更多操作' });
+    if (!(await menuButton.count()))
+      await grid.getByRole('button', { name: '编辑', exact: true }).click();
+    await menuButton.click();
     await page.getByRole('menuitem', { name: action, exact: true }).press('Enter');
   };
   await launcher.click();
@@ -623,13 +626,18 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await details.getByText('关闭', { exact: true }).click();
   await launcher.click();
   const actions = grid.getByRole('button', { name: 'Example的更多操作' });
-  await actions.click();
+  await grid.getByRole('button', { name: '编辑', exact: true }).press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(actions).toBeFocused();
+  await actions.press('Enter');
   await expect(page.getByRole('menuitem', { name: '配置' })).toBeVisible();
 
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(actions).toBeVisible();
-  await page.getByRole('link', { name: 'Example', exact: true }).click();
+  await grid.getByRole('button', { name: '完成' }).click();
+  await expect(actions).toHaveCount(0);
+  await grid.getByRole('link', { name: 'Example', exact: true }).click();
   await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
     'Widget content'
   );
@@ -871,7 +879,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
 });
 
-test('Only the first five pins appear on desktop; mobile reorders the full list without rail icons', async ({
+test('Only the first five pins appear on desktop; mobile fits pins and reorders the full list', async ({
   page,
   owner,
   browserName
@@ -934,11 +942,52 @@ test('Only the first five pins appear on desktop; mobile reorders the full list 
     const grid = page.locator('.mini-app-grid');
     const marked = grid.locator('.mini-app-tile:has(.pin-mark)');
     await expect(marked.locator('small')).toHaveText(names);
+    const more = marked.first().getByRole('button');
+    await expect(more).toHaveCount(0);
+    await marked.first().getByRole('link').click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
+    await expect(more).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(marked.first().getByRole('link')).toBeVisible();
+    const edit = page.locator('.mini-app-launcher').getByRole('button', { name: '编辑' });
+    await edit.press('Enter');
+    await expect(marked.getByRole('button')).toHaveCount(names.length);
+    await expect(grid.getByRole('button')).toHaveCount(
+      await grid.locator('.mini-app-tile').count()
+    );
+    await expect(grid.getByRole('link')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(pins).toHaveCount(0);
-    await trigger.click();
+    const overflow = rail.getByRole('button', { name: '更多固定小程序' });
+    await expect(overflow).toBeInViewport({ ratio: 1 });
+    await expect(pins.first()).toHaveAccessibleName('Calendar');
+    const count = await pins.count();
+    expect(count).toBeLessThan(names.length);
+    expect((await pins.first().boundingBox())!.x).toBeGreaterThan((await trigger.boundingBox())!.x);
+    expect((await overflow.boundingBox())!.x).toBeGreaterThan((await pins.last().boundingBox())!.x);
+    await page.setViewportSize({ width: 640, height: 390 });
+    await expect(pins).toHaveCount(names.length);
+    await expect(overflow).toHaveCount(0);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect(overflow).toBeInViewport({ ratio: 1 });
+    expect(await pins.count()).toBeLessThan(count);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(pins).toHaveCount(count);
+    await overflow.click();
+    await expect(grid).toBeVisible();
+    await overflow.click();
+    await expect(grid).toBeHidden();
+    await overflow.press('Enter');
+    await edit.focus();
+    await page.keyboard.press('Escape');
+    await expect(overflow).toBeFocused();
+    await overflow.click();
     await expect(marked.locator('small')).toHaveText(names);
+    await expect(more).toHaveCount(0);
+    await edit.click();
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
+    await page.keyboard.press('Escape');
     const handle = marked.last().locator('.pin-mark');
     const target = marked.first();
     if (browserName === 'chromium') {
@@ -956,8 +1005,11 @@ test('Only the first five pins appear on desktop; mobile reorders the full list 
       }
     } else await marked.last().locator('a').dragTo(target.locator('a'));
     await expect(marked.first()).toContainText('Travel');
+    await expect(pins.first()).toHaveAccessibleName('Travel');
+    await page.keyboard.press('Escape');
+    await expect(grid).toBeHidden();
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.reload();
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(pins).toHaveCount(5);
     await expect(pins.first()).toHaveAccessibleName('Travel');
     await expect(pins.last()).toHaveAccessibleName('Reading');

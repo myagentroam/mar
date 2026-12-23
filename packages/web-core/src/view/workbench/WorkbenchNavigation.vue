@@ -246,6 +246,24 @@ const menuFocus = createMobileSurfaceFocusService({
 });
 onBeforeUnmount(menuFocus.dispose);
 const desktopAppsId = useId();
+const mobileApps = ref<HTMLElement>();
+const mobilePinSlots = ref(0);
+// Measure only the space left after the brand and notification controls.
+watch(mobileApps, (element, _, onCleanup) => {
+  const rail = element?.parentElement;
+  const nav = rail?.querySelector('nav');
+  if (!element || !rail || !nav) return;
+  const observer = new ResizeObserver(() => {
+    if (!props.mobileViewport) return;
+    const style = getComputedStyle(rail);
+    const size = parseFloat(style.getPropertyValue('--mobile-nav-button-size'));
+    const available = rail.clientWidth - nav.offsetWidth - parseFloat(style.columnGap);
+    mobilePinSlots.value = Math.max(0, Math.floor(available / size) - 1);
+  });
+  observer.observe(rail);
+  observer.observe(nav);
+  onCleanup(() => observer.disconnect());
+});
 
 const forwardOpenWorkspace = (nodeId: string, workspaceId: string) =>
   emit('openWorkspace', nodeId, workspaceId);
@@ -407,9 +425,14 @@ function runBlankMenuCommand(command: string): void {
           </span>
         </MarLink>
       </nav>
-      <div v-if="$slots['mini-apps']" v-show="mobileViewport" class="activity-rail-mini-apps">
+      <div
+        v-if="$slots['mini-apps']"
+        v-show="mobileViewport"
+        ref="mobileApps"
+        class="activity-rail-mini-apps"
+      >
         <Teleport defer :to="`#${desktopAppsId}`" :disabled="mobileViewport"
-          ><slot name="mini-apps"
+          ><slot name="mini-apps" :pin-slots="mobilePinSlots"
         /></Teleport>
       </div>
       <div v-show="!mobileViewport" class="activity-rail-footer">
@@ -976,7 +999,9 @@ function runBlankMenuCommand(command: string): void {
   }
   .activity-rail {
     position: static;
-    flex: none;
+    flex: 1;
+    min-width: calc(3 * var(--mobile-nav-button-size) + var(--mar-activity-rail-gap));
+    justify-content: flex-end;
     margin-inline-start: auto;
     width: auto;
     height: 100%;
@@ -993,10 +1018,14 @@ function runBlankMenuCommand(command: string): void {
     overflow: visible;
   }
   .activity-rail-mini-apps {
-    width: var(--mobile-nav-button-size);
+    display: flex;
+    width: auto;
+    min-width: 0;
+    align-items: center;
   }
 
-  .activity-rail-mini-apps :deep(button.nav-menu-button) {
+  .activity-rail-mini-apps :deep(.nav-menu-button) {
+    flex: none;
     width: var(--mobile-nav-button-size);
     height: var(--mobile-nav-button-size);
     min-height: 0;

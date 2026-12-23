@@ -5,7 +5,11 @@ lastUpdated: 2026-12-23
 
 # Mini Apps
 
-Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Use the menu beside its icon to pin it, open it independently, or edit settings. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. Pinned apps appear first. The desktop rail shows only the first five pins. The mobile top bar shows none. Drag a pin in the launcher or an app icon in the desktop rail to reorder them, or choose **Move pin up** or **Move pin down** from the app’s menu. Unpinning an app does not disable it. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+
+Select **Edit** next to the search field. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Select **Done** to open apps normally again. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
+
+Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
 
 Open **Admin → Mini Apps**. Switch from **Manage** to **My apps**, select **Enable apps**, and search for the app. Switch it on here, even if you previously disabled it.
 

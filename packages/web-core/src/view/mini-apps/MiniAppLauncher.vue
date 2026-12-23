@@ -15,7 +15,13 @@ import {
   miniAppUrl,
   type MiniAppSummary
 } from '../../service/mini-apps/mini-app-catalog-service.js';
-import { MarDropdown, MarDropdownMenu, MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
+import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
+import {
+  MarDropdown,
+  MarDropdownMenu,
+  MarDropdownItem,
+  type MarDropdownInstance
+} from '@myagentroam/mar-ui/dropdown';
 import MiniAppSettings from './MiniAppSettings.vue';
 import MiniAppIcon from './MiniAppIcon.vue';
 import { openMiniAppRuntime } from '../../service/mini-apps/mini-app-runtime-client.js';
@@ -24,9 +30,19 @@ import { openMiniAppRuntime } from '../../service/mini-apps/mini-app-runtime-cli
 const resize = useMiniAppWidgetSize();
 const { size } = resize;
 const trigger = ref<HTMLButtonElement>();
-const props = defineProps<{ mobile: boolean }>();
+const overflowTrigger = ref<HTMLButtonElement>();
+const fromOverflow = ref(false);
+const props = defineProps<{ mobile: boolean; pinSlots: number }>();
 const catalog = useMiniAppCatalog();
 const { launchable, pins, loading, error } = catalog;
+const pinOverflow = computed(
+  () => props.mobile && props.pinSlots > 0 && pins.value.length > props.pinSlots
+);
+const visiblePins = computed(() => {
+  if (!props.mobile) return pins.value.slice(0, 5);
+  const limit = pinOverflow.value ? props.pinSlots - 1 : props.pinSlots;
+  return pins.value.slice(0, limit);
+});
 const open = ref(false),
   query = ref(''),
   active = shallowRef<MiniAppSummary>(),
@@ -142,7 +158,25 @@ function finishPin(event: PointerEvent) {
   );
   endDrag();
 }
-function toggle() {
+const editing = ref(false);
+const tileMenus = new Map<string, MarDropdownInstance>();
+function bindMenu(id: string, instance: MarDropdownInstance | null) {
+  if (instance) tileMenus.set(id, instance);
+  else tileMenus.delete(id);
+}
+function openTileMenu(event: MouseEvent, app: MiniAppSummary) {
+  const dropdown = tileMenus.get(app.appId);
+  if (!dropdown || !isSupportContextMenu() || !preventNativeContextMenu(event)) return;
+  const origin = event.currentTarget as HTMLElement;
+  void dropdown.handleOpenAt(event.clientX || event.clientY ? event : origin, origin);
+}
+function toggleEditing() {
+  endDrag();
+  editing.value = !editing.value;
+}
+function toggle(event: MouseEvent) {
+  // Keep the actual opener inside the popover's dismissal boundary.
+  fromOverflow.value = event.currentTarget === overflowTrigger.value;
   open.value = !open.value;
 }
 function select(event: MouseEvent, a: MiniAppSummary) {
@@ -169,6 +203,9 @@ watch(
   open,
   (value) => {
     if (!value) {
+      endDrag();
+      editing.value = false;
+      fromOverflow.value = false;
       void release();
       active.value = undefined;
       query.value = '';
@@ -244,6 +281,7 @@ onBeforeUnmount(() => {
 <template>
   <MarPopover
     :visible="open || closing"
+    :virtual-ref="fromOverflow ? overflowTrigger : undefined"
     @update:visible="open = $event"
     trigger="click"
     :hide-after="0"
@@ -329,6 +367,13 @@ onBeforeUnmount(() => {
           :placeholder="t('miniApps.search')"
           :aria-label="t('miniApps.search')"
         />
+        <MarButton
+          v-if="editing || launchable.length"
+          :icon="editing ? 'check' : 'edit'"
+          :type="editing ? 'primary' : 'default'"
+          @click="toggleEditing"
+          >{{ t(editing ? 'miniApps.finishEditing' : 'miniApps.editLauncher') }}</MarButton
+        >
       </header>
       <p v-if="error" role="alert">
         {{ errorMessage(error) }}
@@ -337,7 +382,7 @@ onBeforeUnmount(() => {
       <MarRegionStatus v-else-if="!matches.length" class="mar-region-status--list" role="status">
         {{ t(loading ? 'miniApps.loading' : searchTerm ? 'miniApps.noResults' : 'miniApps.none') }}
       </MarRegionStatus>
-      <div v-if="matches.length" class="mini-app-grid">
+      <div v-if="matches.length" class="mini-app-grid" :class="{ editing }">
         <div
           class="mini-app-tile"
           :data-pin-id="app.pinOrder !== null ? app.appId : undefined"
@@ -349,17 +394,18 @@ onBeforeUnmount(() => {
           @drop.prevent="drop(app)"
         >
           <a
-            :draggable="app.pinOrder !== null"
+            :draggable="editing && app.pinOrder !== null"
+            @contextmenu="openTileMenu($event, app)"
             @dragstart="dragging = app"
             @dragend="endDrag"
-            :href="miniAppUrl(app)"
+            :href="editing ? undefined : miniAppUrl(app)"
             :aria-label="
               [name, app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
             "
             v-tooltip="hint"
             target="_blank"
             rel="noopener"
-            @click="select($event, app)"
+            @click="!editing && select($event, app)"
             ><span><MiniAppIcon :app="app" :label="name" /></span
             ><small
               v-tooltip="{
@@ -373,6 +419,7 @@ onBeforeUnmount(() => {
           <span
             v-if="app.pinOrder !== null"
             class="pin-mark"
+            :class="{ sortable: editing && pins.length > 1 }"
             aria-hidden="true"
             @pointerdown.prevent="startPin($event, app)"
             @pointermove="trackPin"
@@ -380,7 +427,14 @@ onBeforeUnmount(() => {
             @lostpointercapture="endDrag"
             ><MarIcon name="pin"
           /></span>
-          <MarDropdown trigger="click" @command="menu(app, $event)">
+          <MarDropdown
+            :ref="(instance) => bindMenu(app.appId, instance as MarDropdownInstance | null)"
+            :virtual-triggering="!editing"
+            :persistent="false"
+            class="tile-menu"
+            trigger="click"
+            @command="menu(app, $event)"
+          >
             <button
               v-tooltip="t('miniApps.more', { name })"
               class="mar-icon-action tile-actions"
@@ -425,10 +479,10 @@ onBeforeUnmount(() => {
     </section>
   </MarPopover>
   <a
-    v-for="app in props.mobile ? [] : pins.slice(0, 5)"
+    v-for="app in visiblePins"
     :key="app.appId"
     class="nav-menu-button mar-icon-action mini-app-pin"
-    draggable="true"
+    :draggable="!props.mobile"
     @dragstart="dragging = app"
     :class="{ 'pin-target': dropTarget === app.appId }"
     @dragover="dragOver($event, app)"
@@ -438,13 +492,28 @@ onBeforeUnmount(() => {
     :aria-label="
       [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
     "
-    v-tooltip="{ content: app.indicator?.title ?? label(app), placement: 'right' }"
+    v-tooltip="{
+      content: app.indicator?.title ?? label(app),
+      placement: props.mobile ? 'bottom' : 'right'
+    }"
     :href="miniAppUrl(app)"
     target="_blank"
     rel="noopener"
     @click="select($event, app)"
     ><MiniAppIcon :app="app" :label="label(app)"
   /></a>
+  <button
+    v-if="pinOverflow"
+    ref="overflowTrigger"
+    @keydown.esc="open = false"
+    class="nav-menu-button mar-icon-action mini-app-overflow"
+    type="button"
+    :aria-label="t('miniApps.morePins')"
+    :aria-expanded="open"
+    @click="toggle"
+  >
+    <MarIcon name="more" aria-hidden="true" />
+  </button>
   <MiniAppSettings v-if="settings" :app="settings" :draft="false" @close="settings = undefined" />
 </template>
 <style scoped>
@@ -522,56 +591,87 @@ small {
 .mini-app-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-  gap: 12px 6px;
-  margin-top: 16px;
+  gap: 8px 6px;
+  margin-top: 8px;
 }
 .mini-app-tile {
   position: relative;
   min-width: 0;
   --icon-size: 48px;
-  --corner-size: 24px;
-  --corner-offset: calc(50% - (var(--icon-size) + var(--corner-size)) / 2);
+  --tile-inset: 8px;
+  --icon-radius: 12px;
+  --icon-edge: calc(50% - var(--icon-size) / 2);
 }
 .pin-mark,
 .tile-actions {
-  position: absolute;
-  inset-block-start: 0;
-  width: var(--corner-size);
-  height: var(--corner-size);
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  z-index: 1;
-}
-.mini-app-tile .tile-actions {
-  inset-inline-end: var(--corner-offset);
-  background-color: var(--mar-bg-panel);
-}
-.mini-app-tile .tile-actions:is(:hover, :focus-visible, [aria-expanded='true']) {
-  background-color: var(--mar-fill-selection);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mar-text-secondary);
+  padding: 0;
 }
 .mini-app-grid a {
   min-width: 0;
   flex-direction: column;
   color: inherit;
   text-decoration: none;
-}
-.pin-mark {
-  inset-inline-start: var(--corner-offset);
-  color: var(--mar-color-accent);
-  background: var(--mar-bg-panel);
-  touch-action: none;
-  cursor: grab;
+  -webkit-user-select: none;
   user-select: none;
 }
-.pin-mark :deep(svg),
+.tile-menu {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: calc(var(--icon-edge) - 8px);
+}
+.pin-mark {
+  position: absolute;
+  inset-block-start: var(--tile-inset);
+  inset-inline-start: var(--icon-edge);
+  width: 18px;
+  height: 18px;
+  border-radius: var(--icon-radius) 0 8px 0;
+  color: var(--mar-text-primary);
+  background: color-mix(in srgb, var(--mar-bg-panel) 78%, transparent);
+  pointer-events: none;
+  user-select: none;
+}
+.pin-mark.sortable {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.pin-mark.sortable::before {
+  content: '';
+  position: absolute;
+  inset: 0 -6px -6px 0;
+}
+.pin-mark :deep(svg) {
+  width: 12px;
+  height: 12px;
+}
+.mini-app-tile .tile-actions {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--mar-text-secondary);
+  background-color: var(--mar-fill-selection);
+  box-shadow: 0 1px 3px var(--mar-shadow-medium);
+}
+.tile-actions::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+}
 .tile-actions :deep(svg) {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 @media (pointer: coarse) {
-  .mini-app-tile {
-    --corner-size: 32px;
+  .mini-app-tile .tile-actions {
+    width: 24px;
+    height: 24px;
   }
 }
 .pin-target {
@@ -582,10 +682,10 @@ small {
   cursor: grab;
 }
 .mini-app-tile > a {
-  padding: calc(var(--corner-size) / 2) 0 6px;
+  padding: var(--tile-inset) 0 0;
   border-radius: var(--mar-radius-surface);
 }
-.mini-app-tile > a:hover,
+.mini-app-grid:not(.editing) .mini-app-tile > a:hover,
 .mini-app-tile > a:focus-visible {
   background: var(--mar-fill-row-hover);
 }
@@ -599,7 +699,7 @@ small {
 .mini-app-grid a > span {
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: var(--icon-radius);
   background: var(--mar-fill-muted);
   width: var(--icon-size);
   height: var(--icon-size);
@@ -613,9 +713,13 @@ small {
   text-decoration: none;
 }
 .mini-app-pin :deep(.symbol) {
-  border-radius: 5px;
-  width: 24px;
-  height: 24px;
+  border-radius: 25%;
+  width: var(--mar-activity-rail-icon-size);
+  height: var(--mar-activity-rail-icon-size);
   font-size: var(--mar-font-size-navigation);
+}
+.mini-app-overflow :deep(svg) {
+  width: 18px;
+  height: 18px;
 }
 </style>

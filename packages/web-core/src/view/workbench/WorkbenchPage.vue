@@ -240,8 +240,9 @@ function closeStandaloneFileWindow(): void {
         @cancel-upload="page.uploads.cancelWorkspaceUpload"
         @remove-upload="page.uploads.deleteWorkspaceUpload"
       >
-        <template #mini-apps>
+        <template #mini-apps="{ pinSlots }">
           <MiniAppLauncher
+            :pin-slots="pinSlots"
             v-if="page.identity.admin.userId !== undefined && !page.files.standaloneFileMode"
             :mobile="page.layout.mobileViewport"
           />
