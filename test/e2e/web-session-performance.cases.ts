@@ -286,6 +286,13 @@ test('Work presents a shared page only to the foreground session', async ({ page
   await page.setViewportSize({ width: 880, height: 900 });
   const back = aside.locator('.workbench-aside-back');
   await expect(back).toBeInViewport();
+  await aside.getByRole('tab', { name: /文件/ }).first().click();
+  await expect(back).toBeInViewport();
+  await aside
+    .getByRole('tab', { name: /浏览器/ })
+    .first()
+    .click();
+  await expect(aside.locator('.node-browser')).toBeInViewport();
   await back.click();
   await expect(aside).toBeHidden();
   await present('session-1');

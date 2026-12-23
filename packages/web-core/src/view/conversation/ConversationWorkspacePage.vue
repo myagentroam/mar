@@ -428,6 +428,7 @@ const html = useConversationHtmlPreview({
   }
 });
 function selectAsideTool(tool: string) {
+  if (narrowDesktop.value) narrowFilesOpen.value = true;
   if (tool === 'node-browser') browserOpen.value = true;
   browserActive.value = tool === 'node-browser';
   html.active.value = tool === 'html';
@@ -445,8 +446,7 @@ watch(
     )
       return;
     selectAsideTool('node-browser');
-    if (narrowDesktop.value) narrowFilesOpen.value = true;
-    else revealAside();
+    if (!narrowDesktop.value) revealAside();
   },
   { flush: 'sync' }
 );
@@ -468,7 +468,7 @@ const filesVisible = computed(() => {
   if (props.mobileViewport) return mobileFilesOpen.value;
   if (narrowDesktop.value && narrowFilesOpen.value) return true;
   if (collapsed.value.has(selectedConversationKey.value)) return false;
-  return !narrowDesktop.value || browserOpen.value || !!html.target.value;
+  return !narrowDesktop.value || browserActive.value || html.active.value;
 });
 function closeAsideSurface() {
   if (props.mobileViewport) {
@@ -476,8 +476,8 @@ function closeAsideSurface() {
     return;
   }
   narrowFilesOpen.value = false;
-  closeBrowser();
-  closeHtmlPreview();
+  if (browserActive.value) closeBrowser();
+  else if (html.active.value) closeHtmlPreview();
   void nextTick(() => asideToggle.value?.focus({ preventScroll: true }));
 }
 const toggleLabel = computed(() =>

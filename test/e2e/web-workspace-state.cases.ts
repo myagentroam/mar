@@ -938,6 +938,13 @@ test('Workspace HTML links from Aside sessions open the shared site', async ({ p
     aside.frameLocator('.html-preview-frame').frameLocator('iframe').getByText('saved workspace-1')
   ).toBeVisible();
   await expect(main.getByText('正文 tree-1', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 880, height: 900 });
+  await expect(aside.locator('.workbench-aside-back')).toBeInViewport();
+  const sessionTab = aside.getByRole('tab', { name: /树会话 2/ });
+  await expect(sessionTab).toBeVisible();
+  await sessionTab.click();
+  await expect(aside.getByText('正文 tree-2', { exact: true })).toBeVisible();
+  await expect(aside.locator('.workbench-aside-back')).toBeInViewport();
 });
 
 const listOnlySessionActions = /^(在侧栏打开|在主工作面打开|置顶|取消置顶|上移|下移|删除)$/u;

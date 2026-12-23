@@ -3656,6 +3656,14 @@ for (const mobile of [false, true])
       await browserMenu.click();
       await page.getByRole('menuitem', { name: '浏览器', exact: true }).click();
       await expect(aside.locator('.node-browser')).toBeVisible();
+      await aside.getByRole('tab', { name: /文件/ }).click();
+      await back.click();
+      await expect(aside).toHaveCount(0);
+      await toggle.click();
+      const browserTab = aside.getByRole('tab', { name: /浏览器/ });
+      await expect(browserTab).toBeVisible();
+      await browserTab.click();
+      await expect(aside.locator('.node-browser')).toBeVisible();
       await back.click();
       await expect(aside).toHaveCount(0);
       await resizeChat(635);

@@ -57,7 +57,11 @@ import WorkspaceSessionPane from './WorkspaceSessionPane.vue';
 import WorkbenchAside from './WorkbenchAside.vue';
 import WorkbenchAsideTransition from './WorkbenchAsideTransition.vue';
 import WorkspaceCollaborationDialog from '../workspace/WorkspaceCollaborationDialog.vue';
-import type { AsideTool, AsideWorkspace } from '../../service/workbench-aside-service.js';
+import type {
+  AsideSession,
+  AsideTool,
+  AsideWorkspace
+} from '../../service/workbench-aside-service.js';
 import {
   readBrowserLinkPreferences,
   routeWorkbenchBrowserLink,
@@ -432,6 +436,12 @@ const asideWidth = computed(() =>
     ? asideAvailableWidth.value
     : desktopAsideWidth(asideMode.value)
 );
+// Once a user switches tabs, the overlay belongs to the surface, not its opening tab.
+function selectAsideTab(target: AsideSession | (AsideWorkspace & { id: AsideTool })) {
+  if (narrowAside.value) narrowOpen.value = true;
+  if ('sessionId' in target) props.page.aside.openAsideSession(target);
+  else props.page.aside.selectAsideTool(target);
+}
 function closeAsideSurface() {
   if (!narrowAside.value) return props.page.layout.closeMobileWorkspaceSurface();
   narrowOpen.value = false;
@@ -1177,8 +1187,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   )
                 "
                 :mode="asideMode"
-                @select-tool="page.aside.selectAsideTool"
-                @select-session="page.aside.openAsideSession"
+                @select-tool="selectAsideTab"
+                @select-session="selectAsideTab"
                 @close-session="page.aside.closeAsideSession"
                 @close-html="page.aside.closeHtml"
                 @close-browser="page.aside.closeAsideBrowser"
