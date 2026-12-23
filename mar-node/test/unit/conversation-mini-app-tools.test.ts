@@ -1,0 +1,96 @@
+import { expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { createEnvelope, type NodeEnvelope, type MiniAppCommand } from '@myagentroam/protocol';
+import { conversationMiniAppTools } from '../../src/runner/mar-agent/conversation-mini-app-tools.js';
+import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
+const ctx = {
+  sessionId: 'chat',
+  executionId: 'execution',
+  mode: 'run' as const,
+  signal: new AbortController().signal
+};
+const appId = randomUUID(),
+  snapshotId = randomUUID();
+it('rejects supplied authority and incomplete updates, and keeps one ID per creation', async () => {
+  const invoke = vi.fn(async (_c: MiniAppCommand, _id: string | undefined) => ({
+    appId,
+    snapshotId
+  }));
+  const ext = conversationMiniAppTools('chat', invoke);
+  expect(ext.tools![0]!.inputSchema).toMatchObject({
+    properties: {
+      action: { enum: expect.arrayContaining(['save', 'publish', 'data.set']) },
+      files: { type: 'array' }
+    }
+  });
+  const run = (args: unknown, callId = 'call') =>
+    ext.executeTool!({ name: 'app', arguments: args, callId }, ctx);
+  const save = { action: 'save', files: [{ path: 'index.html', content: 'hello' }] };
+  await expect(run({ ...save, userId: 3 })).rejects.toThrow();
+  await expect(run({ ...save, appId })).rejects.toThrow();
+  await expect(run({ action: 'data.set', appId, key: 'key', value: 1 })).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+  await run(save);
+  await run(save);
+  await run(save, 'another');
+  expect(invoke.mock.calls[0]![1]).toBeTruthy();
+  expect(invoke.mock.calls[0]![1]).toEqual(invoke.mock.calls[1]![1]);
+  expect(invoke.mock.calls[2]![1]).not.toEqual(invoke.mock.calls[0]![1]);
+});
+it('keeps preview credentials out of transcript content and public event fields', async () => {
+  const ext = conversationMiniAppTools('chat', async () => ({
+    snapshotId,
+    url: '#preview=private'
+  }));
+  const result = await ext.executeTool!(
+    { name: 'app', arguments: { action: 'preview', appId, snapshotId } },
+    ctx
+  );
+  expect(result.content).not.toContain('private');
+  expect(result.eventData).toEqual({ snapshotId });
+});
+it('negotiates chat commands and never resends an unconfirmed write', async () => {
+  const sent: NodeEnvelope[] = [];
+  const relay = new RunAuthorizationControl((e) => {
+    sent.push(e);
+    return true;
+  });
+  relay.connected();
+  expect(relay.supportsMiniApps()).toBe(false);
+  relay.setFeatures({ miniApps: { apiVersion: 1 } });
+  const request = {
+    conversationId: 'chat',
+    templateId: 'template',
+    userId: 7,
+    command: { action: 'publish' as const, appId, snapshotId, expectedPublishedSnapshotId: null }
+  };
+  const first = relay.invokeMiniAppTool(request, ctx.signal);
+  relay.handle(
+    createEnvelope(
+      'miniApp.tool.call.response',
+      { result: { snapshotId } },
+      { replyTo: sent[0]!.id }
+    )
+  );
+  await expect(first).resolves.toEqual({ snapshotId });
+  const second = relay.invokeMiniAppTool(request, ctx.signal);
+  relay.disconnected();
+  await expect(second).rejects.toMatchObject({ code: 'APP_OUTCOME_UNKNOWN' });
+  expect(relay.supportsMiniApps()).toBe(false);
+  expect(sent).toHaveLength(2);
+});
+
+it('loads only the requested versioned Help chapter alongside Chat guidance', async () => {
+  const ext = conversationMiniAppTools('chat', async () => ({}));
+  const guidance = await ext.skills!.find((s) => s.name === 'mini-app-dev')!.load();
+  expect(guidance).toContain('mini-app-development.md#start');
+  expect(guidance).not.toContain('v-model');
+  for (const [id, example] of [
+    ['ui', 'v-model'],
+    ['store', 'ifRevision'],
+    ['chat', 'agent.subscribe']
+  ] as const) {
+    const text = await ext.skills!.find((s) => s.name === 'mini-app-' + id)!.load();
+    expect(text).toContain(example);
+  }
+});

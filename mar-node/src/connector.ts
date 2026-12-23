@@ -231,6 +231,7 @@ const CONVERSATION_OPERATIONS = [
   'conversation.runtime.unwatch',
   'conversation.runtime.message',
   'conversation.runtime.rollback',
+  'conversation.runtime.miniAppStatus',
   'conversation.runtime.queue',
   'conversation.runtime.interrupt',
   'conversation.runtime.approval',
@@ -633,6 +634,7 @@ export class NodeConnector {
     this.capabilitiesProvided = options.capabilities !== undefined;
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
+      miniAppAdmission: 1,
       automationExecution: {
         apiVersion: automationExecutionApiVersion,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -685,6 +687,12 @@ export class NodeConnector {
           this.scheduledRunAuthorization.temporaryEnvironment(target),
         personalAgentTool: (request, signal) =>
           this.scheduledRunAuthorization.invokePersonalAgent(request, signal),
+        miniApps: {
+          changed: () => this.scheduledRunAuthorization.miniAppChanged(),
+          available: () => this.scheduledRunAuthorization.supportsMiniApps(),
+          invoke: (request, signal) =>
+            this.scheduledRunAuthorization.invokeMiniAppTool(request, signal)
+        },
         automationTool: (request, signal) =>
           this.scheduledRunAuthorization.invokeAutomationTool(request, signal),
         allowedConversationCleanup: (id) =>
@@ -795,6 +803,7 @@ export class NodeConnector {
           await this.conversationHosting.project({
             ...capabilities,
             ...this.browserCapability(),
+            miniAppAdmission: 1,
             automationExecution: {
               apiVersion: automationExecutionApiVersion,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone

@@ -22,6 +22,7 @@ export function projectPreparedExecution(
   const {
     __delegatedWork: _delegated,
     __workWake: _wake,
+    __miniAppDelivery: _miniAppDelivery,
     __queueSource: _queueSource,
     __temporarySecrets: _temporarySecrets,
     __hostedProcess: _process,
@@ -93,6 +94,9 @@ export function projectPreparedExecution(
         operation === 'conversation.runtime.template.switch') &&
       prepared?.dispatchHints?.conversationDirectoryBaseline
         ? { __conversationDirectoryBaseline: prepared.dispatchHints.conversationDirectoryBaseline }
+        : {}),
+      ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.miniAppDelivery
+        ? { __miniAppDelivery: prepared.dispatchHints.miniAppDelivery }
         : {}),
       ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.queueSource
         ? { __queueSource: prepared.dispatchHints.queueSource }

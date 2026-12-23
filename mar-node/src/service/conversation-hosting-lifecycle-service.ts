@@ -33,6 +33,7 @@ interface Options {
     | 'scheduling'
     | 'personalAgentTool'
     | 'automationTool'
+    | 'miniApps'
     | 'notify'
     | 'memoryRecall'
     | 'modelUsage'

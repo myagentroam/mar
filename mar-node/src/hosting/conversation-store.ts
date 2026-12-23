@@ -1,3 +1,4 @@
+import { MiniAppAdmission } from './mini-app-admission.js';
 import { createConversationFileIndexes } from './conversation-file-index.js';
 import { ConversationFileView } from './conversation-file-page.js';
 import { upgradeConversationFiles } from './conversation-layout-upgrade.js';
@@ -117,7 +118,9 @@ export class ConversationStore {
   >();
   private readonly conversationMutations = new Map<string, Promise<void>>();
 
+  readonly miniAppAdmission: MiniAppAdmission;
   constructor(private readonly options: ConversationStoreOptions) {
+    this.miniAppAdmission = new MiniAppAdmission(options.database.raw);
     this.templatesVersionsDirectory = join(options.rootDirectory, 'templates', 'versions');
     this.templatesPublishingDirectory = join(options.rootDirectory, 'templates', 'publishing');
     this.usersDirectory = join(options.rootDirectory, 'users');

@@ -1,3 +1,4 @@
+import type { MiniAppToolRequest } from '@myagentroam/protocol';
 import { z } from 'zod';
 import { AgentError } from '@myagentroam/agent';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
@@ -66,6 +67,13 @@ export class RunAuthorizationControl {
   #temporaryEnvironment = false;
   #sessionPin = false;
   #conversation = false;
+  #miniApps = false;
+  miniAppChanged() {
+    if (this.supportsMiniApps()) this.send(createEnvelope('miniApp.delivery.changed', {}));
+  }
+  supportsMiniApps() {
+    return this.#connected && this.#miniApps;
+  }
   supportsConversation() {
     return this.#connected && this.#conversation;
   }
@@ -78,6 +86,8 @@ export class RunAuthorizationControl {
   }
 
   setFeatures(payload: unknown): void {
+    this.#miniApps =
+      (payload as { miniApps?: { apiVersion?: unknown } } | null)?.miniApps?.apiVersion === 1;
     this.#temporaryEnvironment =
       (payload as { temporaryEnvironment?: { apiVersion?: unknown } } | null)?.temporaryEnvironment
         ?.apiVersion === 1;
@@ -94,6 +104,7 @@ export class RunAuthorizationControl {
     this.#temporaryEnvironment = false;
     this.#sessionPin = false;
     this.#conversation = false;
+    this.#miniApps = false;
     this.#generation++;
     for (const pending of [...this.#pending.values()])
       pending.reject(new Error(`${pending.prefix}_SERVER_UNAVAILABLE`));
@@ -111,6 +122,7 @@ export class RunAuthorizationControl {
       envelope.type !== 'work.signal.response' &&
       envelope.type !== 'work.approval.register.response' &&
       envelope.type !== 'personal-agent.call.response' &&
+      envelope.type !== 'miniApp.tool.call.response' &&
       envelope.type !== 'automation.tool.call.response' &&
       envelope.type !== 'automation.conversation.cleanup.response' &&
       envelope.type !== 'automation.session.pin.status.response' &&
@@ -253,6 +265,33 @@ export class RunAuthorizationControl {
       },
       signal,
       missing
+    );
+  }
+
+  invokeMiniAppTool(input: MiniAppToolRequest, signal: AbortSignal) {
+    if (!this.supportsMiniApps()) throw Error('APP_SERVER_UNAVAILABLE');
+    return this.exchange(
+      'miniApp.tool.call',
+      input,
+      'APP',
+      (payload, requestId) => {
+        const reply = z
+          .union([
+            z.object({ result: z.record(z.string(), z.unknown()) }),
+            z.object({ error: z.object({ code: z.string(), message: z.string() }) })
+          ])
+          .parse(payload);
+        if ('error' in reply)
+          throw new AgentError(reply.error.code, reply.error.message, { details: { requestId } });
+        return reply.result;
+      },
+      signal,
+      (requestId) =>
+        new AgentError(
+          'APP_OUTCOME_UNKNOWN',
+          'The Mini App operation could not be confirmed. Read current state before retrying.',
+          { details: { requestId } }
+        )
     );
   }
 

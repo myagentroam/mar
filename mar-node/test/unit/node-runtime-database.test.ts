@@ -80,7 +80,7 @@ describe('Node SQLite session records', () => {
     const database = await createDatabase('node-a');
     expect(
       database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([{ version: 32 }]);
+    ).toEqual([{ version: 32 }, { version: 33 }]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     expect(database.raw.prepare('PRAGMA table_info(agent_sessions)').all()).toEqual(
       expect.arrayContaining(
@@ -270,7 +270,7 @@ describe('Node SQLite session records', () => {
     ).toBeUndefined();
     expect(
       database.prepare('SELECT max(version) AS version FROM node_schema_migrations').get()
-    ).toEqual({ version: 32 });
+    ).toEqual({ version: 33 });
     database.close();
   });
 
@@ -287,7 +287,7 @@ describe('Node SQLite session records', () => {
     const reopened = new NodeDatabase(path, 'node-a');
     expect(
       reopened.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([{ version: 32 }]);
+    ).toEqual([{ version: 32 }, { version: 33 }]);
     expect(foreignKeyList(reopened.raw)).toEqual([]);
     expect(reopened.getWorkspace(workspace.id)).toMatchObject({ path: '/reopen-workspace' });
     reopened.close();
@@ -299,7 +299,7 @@ describe('Node SQLite session records', () => {
       migrate(database.raw, [
         ...NODE_SCHEMA_MIGRATIONS,
         {
-          version: 33,
+          version: 34,
           sql: 'CREATE TABLE future_key (id TEXT PRIMARY KEY,workspace_id TEXT REFERENCES workspaces(id)) STRICT',
           assert: () => undefined
         }
@@ -310,7 +310,7 @@ describe('Node SQLite session records', () => {
     ).toBeUndefined();
     expect(
       database.raw.prepare('SELECT version FROM node_schema_migrations ORDER BY version').all()
-    ).toEqual([{ version: 32 }]);
+    ).toEqual([{ version: 32 }, { version: 33 }]);
     expect(foreignKeyList(database.raw)).toEqual([]);
     database.close();
   });

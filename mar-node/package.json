@@ -11,6 +11,7 @@
   "type": "module",
   "files": [
     "dist/**/*.js",
+    "dist/mini-app-help/**/*.md",
     "marpa/marpa",
     "marpa/SKILL.md",
     "dist/marpa-remote.mjs",

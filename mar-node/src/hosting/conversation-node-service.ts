@@ -1,3 +1,4 @@
+import { miniAppDeliveryHintSchema } from '@myagentroam/protocol';
 import { conversationBrowserCapability } from './conversation-browser-access.js';
 import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
 import { ConversationHtmlPreview } from './conversation-html-preview.js';
@@ -119,6 +120,7 @@ interface ConversationNodeServiceOptions {
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
+  readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
   readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
@@ -240,6 +242,7 @@ export class ConversationNodeService {
       scheduling: options.scheduling,
       relayServerUrl: options.relayServerUrl,
       personalAgentTool: options.personalAgentTool,
+      miniApps: options.miniApps,
       automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),
       store: options.store,
@@ -288,6 +291,21 @@ export class ConversationNodeService {
       'conversation.runtime.message': (raw) => this.message(raw),
       'conversation.runtime.rollback': (raw) => this.rollback(raw),
       'conversation.runtime.approval': (raw) => this.decideApproval(raw),
+      'conversation.runtime.miniAppStatus': async (raw) => {
+        const { userId, data } = conversationRequest(raw);
+        if (!record(data) || typeof data.conversationId !== 'string')
+          throw Error('APP_DELIVERY_INVALID');
+        return {
+          status: this.options.store.miniAppAdmission.probe(
+            {
+              ...miniAppDeliveryHintSchema.parse(data.hint),
+              userId,
+              conversationId: data.conversationId
+            },
+            this.now()
+          )
+        };
+      },
       'conversation.runtime.queue': async (raw) => {
         const payload = conversationRequest(raw);
         const { conversationId, command } = conversationQueueCommandSchema.parse(payload.data);
@@ -967,6 +985,14 @@ export class ConversationNodeService {
         conversation,
         payload.directoryBaseline
       );
+    if (
+      payload.miniAppDelivery &&
+      (payload.miniAppDelivery.deliveryId !== input.clientMessageId ||
+        input.deliveryIntent ||
+        input.attachmentIds.length ||
+        payload.automation)
+    )
+      throw Error('APP_DELIVERY_INVALID');
     return this.runs.admitMessage(
       payload.userId,
       input.conversationId,
@@ -1006,7 +1032,8 @@ export class ConversationNodeService {
           throw error;
         }
       },
-      payload.queueSource
+      payload.queueSource,
+      payload.miniAppDelivery
     );
   }
 
@@ -1612,6 +1639,7 @@ interface SnapshotContext {
 interface ConversationRequestPayload extends SnapshotContext {
   readonly directoryBaseline?: ConversationDirectoryBaseline;
   readonly queuedExecution?: boolean;
+  readonly miniAppDelivery?: import('@myagentroam/protocol').MiniAppDeliveryHint;
   readonly queueSource?: ConversationWorkSource;
   readonly automation?: ConversationAutomation;
   readonly workWake?: import('@myagentroam/protocol').WorkWake;
@@ -1645,6 +1673,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   const {
     __automation,
     __queueSource,
+    __miniAppDelivery,
     __usageGrant,
     __requestUserId,
     __template,
@@ -1697,6 +1726,9 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
   return {
     data,
     ...(__workWake ? { workWake: __workWake as import('@myagentroam/protocol').WorkWake } : {}),
+    ...(__miniAppDelivery === undefined
+      ? {}
+      : { miniAppDelivery: miniAppDeliveryHintSchema.parse(__miniAppDelivery) }),
     ...(__queueSource === undefined
       ? {}
       : { queueSource: conversationWorkSourceSchema.parse(__queueSource) }),

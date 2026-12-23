@@ -1,3 +1,4 @@
+import { conversationMiniAppTools } from './conversation-mini-app-tools.js';
 import {
   advancesVisibleResponse,
   performanceRequest,
@@ -782,6 +783,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
                 runInput.notify
               )
             ]
+          : []),
+        ...(runInput?.miniAppTool
+          ? [conversationMiniAppTools(runInput.sessionId, runInput.miniAppTool)]
           : []),
         ...('memory' in input && input.memory && input.memoryRecall
           ? [memoryTools(input.sessionId, input.memory.recallId, input.memoryRecall)]

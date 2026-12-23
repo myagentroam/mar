@@ -1,3 +1,4 @@
+import type { MiniAppDeliveryHint } from '@myagentroam/protocol';
 import type {
   ConversationQueue,
   ConversationQueueCommand,
@@ -117,6 +118,7 @@ interface ConversationRunsOptions {
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string | undefined;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
+  readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
     | undefined;
@@ -164,6 +166,7 @@ function queueSource(
   };
 }
 interface HostedInput {
+  miniApp?: boolean;
   readonly source: ConversationQueueSource;
   readonly createdAt: number;
   id: string;
@@ -330,6 +333,7 @@ export class ConversationRuns {
   async startMessage(
     payload: {
       readonly queuedExecution?: boolean;
+      readonly miniAppDelivery?: MiniAppDeliveryHint;
       readonly automation?: ConversationAutomation;
       readonly workWake?: import('@myagentroam/protocol').WorkWake;
       readonly personalAgentRevision?: number;
@@ -417,9 +421,12 @@ export class ConversationRuns {
       input.attachmentIds,
       selected.inputCapabilities.includes('IMAGE')
     );
-    const prompt = payload.automation
-      ? automationPrompt(input.prompt, payload.automation.webhookContext)
-      : sources.modelText(steerPrompt ?? input.prompt);
+    const delivery = payload.miniAppDelivery;
+    const prompt = delivery
+      ? `Mini App ${delivery.appId}. ${delivery.callback ? `Report the result with app({action:"callback",deliveryId:"${delivery.deliveryId}",status:"success" or "failed",data:...}).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
+      : payload.automation
+        ? automationPrompt(input.prompt, payload.automation.webhookContext)
+        : sources.modelText(steerPrompt ?? input.prompt);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
       conversation.sessionId
@@ -461,7 +468,7 @@ export class ConversationRuns {
     };
     try {
       const { personalAgentRevision: revision } = payload;
-      const { personalAgentTool, automationTool, notify, scheduling } = this.options;
+      const { personalAgentTool, automationTool, miniApps, notify, scheduling } = this.options;
       if (revision && personalAgentTool) {
         marpa = await acquireSandboxMarpa(
           commandRoot,
@@ -517,6 +524,32 @@ export class ConversationRuns {
                   templateId: conversation.templateId,
                   source: payload.automation ? 'SCHEDULED' : 'MANUAL'
                 })
+            }
+          : {}),
+        ...(miniApps?.available()
+          ? {
+              miniAppTool: async (command, creationId, signal) => {
+                if (
+                  command.action === 'callback' &&
+                  (!delivery?.callback || delivery.deliveryId !== command.deliveryId)
+                )
+                  throw new AgentError(
+                    'APP_CALLBACK_INVALID',
+                    'This execution does not own that delivery.'
+                  );
+                await this.options.store.waitForDirectoryBinding(conversation.id, signal);
+                signal.throwIfAborted();
+                return miniApps.invoke(
+                  {
+                    command,
+                    creationId,
+                    userId: payload.userId,
+                    conversationId: conversation.id,
+                    templateId: conversation.templateId
+                  },
+                  signal
+                );
+              }
             }
           : {}),
         ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
@@ -734,6 +767,19 @@ export class ConversationRuns {
         );
       throw error;
     }
+    if (delivery)
+      void settlementResult.then(({ status, completedAt }) => {
+        this.options.store.miniAppAdmission.finish(
+          delivery.deliveryId,
+          status === 'SUCCEEDED'
+            ? 'missing_callback'
+            : status === 'INTERRUPTED'
+              ? 'cancelled'
+              : 'failed',
+          completedAt
+        );
+        this.options.miniApps?.changed();
+      });
     conversation = accepted.conversation;
     if (upgrade !== undefined) {
       const browser = conversationBrowserCapability(
@@ -1011,6 +1057,7 @@ export class ConversationRuns {
       this.drain(id);
       return;
     }
+    if (item.miniApp) throw Error('QUEUE_ITEM_INVALID');
     if (command.action === 'edit') {
       this.inputs.update({ ...item, content: command.content });
       this.publishQueue(id, false);
@@ -1063,7 +1110,11 @@ export class ConversationRuns {
       })
       .catch((error: unknown) => {
         if (this.inputs.get(item.id) === item) {
-          if (item.automation || this.options.store.findMessage(item.userId, id, clientMessageId)) {
+          if (
+            item.miniApp ||
+            item.automation ||
+            this.options.store.findMessage(item.userId, id, clientMessageId)
+          ) {
             this.inputs.remove(item);
             this.removed(item);
           } else {
@@ -1092,11 +1143,20 @@ export class ConversationRuns {
     this.inputs.clear(conversationId, (item) => this.removed(item));
   }
   private removed(item: {
+    miniApp?: boolean;
+    clientMessageId: string;
     id: string;
     userId: number;
     automation: ConversationAutomation | undefined;
   }) {
     const { automation, userId, id } = item;
+    if (item.miniApp && !this.closed)
+      this.options.store.miniAppAdmission.finish(
+        item.clientMessageId,
+        'cancelled',
+        this.options.now()
+      );
+    if (item.miniApp && !this.closed) this.options.miniApps?.changed();
     if (automation)
       this.options.scheduling!.removeConversationQueueItem(automation.executionId, userId, id);
   }
@@ -1108,7 +1168,8 @@ export class ConversationRuns {
     replace: boolean,
     content: string,
     begin: HostedInput['begin'],
-    workSource?: ConversationWorkSource
+    workSource?: ConversationWorkSource,
+    delivery?: MiniAppDeliveryHint
   ): Promise<unknown> {
     const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
@@ -1137,6 +1198,22 @@ export class ConversationRuns {
       !this.settlement(conversationId) &&
       !this.pendingStarts.has(conversationId);
     const waiting = this.nextInput(conversationId, epoch) !== undefined;
+    const admit = () => {
+      if (!delivery) return;
+      const journal = this.options.store.miniAppAdmission;
+      content = journal.admit({ ...delivery, userId, conversationId }, content, this.options.now());
+      const launch = begin;
+      begin = async (...args) => {
+        journal.start(clientMessageId, this.options.now());
+        try {
+          return await launch(...args);
+        } catch (error) {
+          journal.finish(clientMessageId, 'failed', this.options.now());
+          this.options.miniApps?.changed();
+          throw error;
+        }
+      };
+    };
     if (!replace && (!idle || waiting)) {
       if (automation && automation.source !== 'webhook')
         return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
@@ -1145,7 +1222,9 @@ export class ConversationRuns {
         return Promise.reject(new Error('CONVERSATION_STATE_INVALID'));
       if (this.inputs.ids(conversationId).length >= 32 || this.inputs.size >= 1024)
         return Promise.reject(new Error('CONVERSATION_QUEUE_FULL'));
+      admit();
       const item: HostedInput = {
+        miniApp: !!delivery,
         source: queueSource(automation, workSource),
         createdAt: this.options.now(),
         content,
@@ -1189,6 +1268,7 @@ export class ConversationRuns {
     }
     if (this.pendingStarts.has(conversationId))
       return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
+    admit();
     const operation = begin(false, content).then((result) => {
       this.resume(conversationId, epoch);
       return result;

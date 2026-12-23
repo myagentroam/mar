@@ -1,3 +1,5 @@
+import type { Recall, MessageFollows } from '../../hosting/runtime-contracts.js';
+export type { Recall, MessageFollows } from '../../hosting/runtime-contracts.js';
 import { AgentError, type AgentSessionHistoryEntry } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
 import {
@@ -8,8 +10,6 @@ import {
   type MemoryRead,
   type NodeEnvelope
 } from '@myagentroam/protocol';
-
-export type MessageFollows = (clientMessageId: string, start: string) => boolean;
 
 /** Read the SDK catalog, never the Web projection or the model's contextual input. */
 export async function readMemoryPage(
@@ -172,7 +172,6 @@ export async function readMemoryPage(
   return { messages: output, position: input.upper };
 }
 
-export type Recall = (id: string, query: unknown, signal: AbortSignal) => Promise<unknown>;
 export function memoryTools(
   sessionId: string,
   id: string,

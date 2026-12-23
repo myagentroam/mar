@@ -1,3 +1,4 @@
+import { miniAppAdmissionMigration } from './migrations/v033.js';
 import type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 import type { NativeSessionMetadata } from './session/contracts.js';
 import { normalizeSessionPrompt } from './runner/personal-instructions.js';
@@ -27,7 +28,7 @@ import type { NodeMcpInstallation } from './mcp/model.js';
 
 type SqlRow = Record<string, string | number | bigint | Uint8Array | null>;
 // Future released migrations must be contiguous, immutable and begin at v33; Demo is excluded.
-export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [];
+export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [miniAppAdmissionMigration];
 export type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 export type {
   NativeSessionControl,

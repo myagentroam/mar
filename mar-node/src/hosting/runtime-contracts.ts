@@ -1,10 +1,31 @@
 import type { RunPerformance, MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
-import type { PreparedConnector } from '@myagentroam/protocol';
-import type { ConnectorBindingIdentity } from '../runner/contracts.js';
+import type {
+  PreparedConnector,
+  MiniAppToolRequest,
+  MiniAppCommand,
+  ConversationToolRequest,
+  ConversationNotificationRequest,
+  NotificationChannelsResult
+} from '@myagentroam/protocol';
+import type { ConnectorBindingIdentity } from '../connectors/version-reference.js';
 import type { ConnectorVersionReference } from '../connectors/sync.js';
 import type { SessionHistoryPruneResult } from '@myagentroam/agent';
 
+/** The hosting layer owns the callable surfaces. Runner adapters supply tool schemas, not authority. */
+type MiniAppResult = Record<string, unknown>;
+export interface MiniAppRelay {
+  changed(): void;
+  available(): boolean;
+  invoke(request: MiniAppToolRequest, signal: AbortSignal): Promise<MiniAppResult>;
+}
+export type MiniAppInvoke = (
+  command: MiniAppCommand,
+  creationId: string | undefined,
+  signal: AbortSignal
+) => Promise<MiniAppResult>;
+export type MessageFollows = (clientMessageId: string, start: string) => boolean;
+export type Recall = (id: string, query: unknown, signal: AbortSignal) => Promise<unknown>;
 export interface ConversationRuntimeEvent {
   readonly kind: 'RUN' | 'ITEM' | 'DELTA';
   readonly executionId: string;
@@ -25,10 +46,10 @@ interface ConversationInputAttachments {
   readonly images?: readonly import('@myagentroam/agent').RunInputImage[];
 }
 export interface ConversationRuntimeHandle {
-  readonly approvals?: Pick<
-    import('../runner/mar-agent/conversation-approvals.js').ConversationApprovals,
-    'decide' | 'pending'
-  >;
+  readonly approvals?: {
+    pending(id: string): boolean;
+    decide(id: string, decision: import('@myagentroam/agent').ToolApprovalDecision): boolean;
+  };
   readonly acceptsImages?: boolean;
   readonly steer?: (
     input: ConversationInputAttachments & {
@@ -119,14 +140,20 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
-  readonly notify?: Parameters<
-    typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools
-  >[2];
+  readonly notify?:
+    | ((
+        request: Omit<
+          ConversationNotificationRequest,
+          'userId' | 'templateId' | 'conversationId' | 'source'
+        >
+      ) => Promise<NotificationChannelsResult>)
+    | undefined;
   readonly marpa?: boolean;
-  readonly automationTool?: Parameters<
-    typeof import('../runner/mar-agent/conversation-automation-tools.js').conversationAutomationTools
-  >[1];
-  readonly memoryRecall?: import('../runner/mar-agent/memory-tools.js').Recall | undefined;
+  readonly miniAppTool?: MiniAppInvoke;
+  readonly automationTool?:
+    | ((command: ConversationToolRequest['command'], signal: AbortSignal) => Promise<unknown>)
+    | undefined;
+  readonly memoryRecall?: Recall | undefined;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly guaranteedCommands?: Readonly<Record<string, string>>;
   readonly executionEnvironment?: Readonly<Record<string, string>>;
@@ -147,7 +174,7 @@ export interface ConversationRuntime {
   memoryPage?(
     input: ConversationRuntimeHistoryInput,
     read: import('@myagentroam/protocol').MemoryRead,
-    messageFollows: import('../runner/mar-agent/memory-tools.js').MessageFollows
+    messageFollows: MessageFollows
   ): Promise<import('@myagentroam/protocol').MemoryPage>;
   invalidateWebStorage?(homeDirectory: string): void;
   readToolResultResource?(

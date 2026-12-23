@@ -1,3 +1,4 @@
+import { miniAppArtifactSchema } from '@myagentroam/protocol';
 import type { ExecutionResult, AgentEvent } from '@myagentroam/agent';
 import { parseToolResultExtensions } from '@myagentroam/agent';
 import type { ModelUsageObservation } from '@myagentroam/agent';
@@ -1224,6 +1225,18 @@ export class MarAgentConversationNormalizer {
       state?.inputTruncated,
       event.summaryTruncated === true
     );
+    if (event.toolName === 'app') {
+      const artifact = miniAppArtifactSchema.safeParse(record(event.data)?.artifact);
+      if (artifact.success) {
+        item.payload.toolPresentation = {
+          kind: 'EXTENSION',
+          name: 'mini_app_artifact',
+          data: artifact.data
+        };
+        item.payload.inputSummary = null;
+        item.payload.outputSummary = null;
+      }
+    }
     return [
       {
         ...item,

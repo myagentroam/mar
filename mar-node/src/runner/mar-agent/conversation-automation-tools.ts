@@ -1,3 +1,4 @@
+import type { ConversationRuntimeRunInput } from '../../hosting/runtime-contracts.js';
 import { randomUUID } from 'node:crypto';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { z } from 'zod';
@@ -61,13 +62,8 @@ const notification = {
 /** Only the admitted Run supplies identity. Tools share Workspace contracts, not Workspace grants. */
 export function conversationAutomationTools(
   sessionId: string,
-  invoke?: (command: ConversationToolRequest['command'], signal: AbortSignal) => Promise<unknown>,
-  notify?: (
-    request: Omit<
-      ConversationNotificationRequest,
-      'userId' | 'templateId' | 'conversationId' | 'source'
-    >
-  ) => Promise<NotificationChannelsResult>
+  invoke?: ConversationRuntimeRunInput['automationTool'],
+  notify?: ConversationRuntimeRunInput['notify']
 ): LocalAgentExecutionExtensions {
   return {
     isToolAvailable: (_name, ctx) => ctx.sessionId === sessionId,

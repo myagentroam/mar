@@ -242,9 +242,13 @@ const schema = (db: DatabaseSync) =>
     ]);
 
 export function assertNodeSchemaV32(database: DatabaseSync): void {
+  assertNodeSchemaFromV32(database, '');
+}
+export function assertNodeSchemaFromV32(database: DatabaseSync, additions: string): void {
   const reference = new DatabaseSync(':memory:');
   try {
     reference.exec(NODE_SCHEMA_V32);
+    reference.exec(additions);
     const actual = new Map(schema(database).map(([name, ddl]) => [name, ddl] as const));
     const expected = new Map(schema(reference).map(([name, ddl]) => [name, ddl] as const));
     for (const [name, ddl] of expected)
