@@ -398,6 +398,7 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
       ['compact', false, 'heartbeat'],
       ['run', true, 'heartbeat'],
       ['run', false, 'private'],
+      ['plan', false, 'private'],
       ['compact', false, 'private']
     ] as const)(
       'recovers %s from progress timeouts within the shared budget, exhausted=%s, traffic=%s',
@@ -495,6 +496,10 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
             status: exhausted ? 'failed' : 'completed',
             ...(exhausted ? { errorCode: 'MAR_AGENT_MODEL_TIMEOUT' } : {})
           });
+          for (const [, init] of fetch.mock.calls.slice(1)) {
+            const markers = String(init?.body).match(/<mar_continue\/>/gu) ?? [];
+            expect(markers).toHaveLength(privateOnly && mode !== 'compact' ? 1 : 0);
+          }
           expect(fetch).toHaveBeenCalledTimes(5);
           expect(vi.mocked(delay).mock.calls.map(([ms]) => ms)).toEqual([
             5000, 10000, 15000, 20000

@@ -1145,6 +1145,12 @@ describe('Responses retry boundaries', () => {
       expect(waitForModelRetry).toHaveBeenCalledOnce();
       expect(server.connections()).toBe(2);
       expect(JSON.stringify(server.requests[1])).not.toContain('unfinishedCellInput');
+      expect(server.requests[1]).toMatchObject({
+        input: [
+          ...(server.requests[0] as { input: unknown[] }).input,
+          { role: 'user', content: '<mar_continue/>' }
+        ]
+      });
       vi.useRealTimers();
       const store = await JsonlSessionStore.open(home);
       try {
@@ -1196,11 +1202,24 @@ describe('Responses retry boundaries', () => {
           }));
       const delays = [30_000, 90_000, 150_000, 210_000];
       if (toolInput) delays.unshift(0);
+      const call = {
+        type: 'function_call',
+        id: 'read-item',
+        call_id: 'read-call',
+        name: 'read',
+        arguments: JSON.stringify({ reads: [{ path: 'example.txt' }] })
+      };
       const server = await startResponsesWebSocketServer([], {
         responsesByRequest: [
           completed('seed', 'Seed'),
           deltas,
-          ...(stallsAgain ? [deltas] : []),
+          stallsAgain
+            ? deltas
+            : [
+                { type: 'response.created', response: { id: 'retry-tool' } },
+                { type: 'response.output_item.done', item: call },
+                { type: 'response.completed', response: { id: 'retry-tool', output: [call] } }
+              ],
           completed()
         ],
         responseFrameDelaysByRequest: [[], delays, ...(stallsAgain ? [delays] : [])]
@@ -1208,11 +1227,13 @@ describe('Responses retry boundaries', () => {
       servers.push(server.server);
       const { home, directory } = await workspace();
       const host = new LocalAgentHost({ homeDirectory: home, workspace: directory });
-      const agent = await createMarAgent({
-        mode: 'normal',
-        host,
-        models: [{ ...configuration(server.baseUrl), ...(toolInput ? { codeMode: true } : {}) }]
-      });
+      const openAgent = () =>
+        createMarAgent({
+          mode: 'normal',
+          host,
+          models: [{ ...configuration(server.baseUrl), ...(toolInput ? { codeMode: true } : {}) }]
+        });
+      let agent = await openAgent();
       try {
         const session = await agent.createSession({
           workspace: directory,
@@ -1233,11 +1254,16 @@ describe('Responses retry boundaries', () => {
           }
         };
         await stall();
-        await vi.waitFor(() => expect(server.requests).toHaveLength(3));
+        await vi.waitFor(() => expect(server.requests[2]).toBeDefined());
         expect(server.connections()).toBe(2);
         expect(server.requests[2]).not.toHaveProperty('previous_response_id');
         expect(JSON.stringify(server.requests[2])).toContain('Seed.');
         expect(JSON.stringify(server.requests[2])).toContain('Continue.');
+        const retryInput = (server.requests[2] as { input: unknown[] }).input;
+        expect(retryInput.at(-1)).toEqual({
+          role: 'user',
+          content: '<mar_continue/>'
+        });
         if (stallsAgain) await stall();
         expect(await stalled).toMatchObject(
           stallsAgain
@@ -1251,7 +1277,13 @@ describe('Responses retry boundaries', () => {
             : { status: 'completed', finalAnswer: 'Recovered' }
         );
         await vi.waitFor(() => expect(server.closedConnections()).toBe(stallsAgain ? 2 : 1));
-        expect(server.requests).toHaveLength(3);
+        expect(server.requests).toHaveLength(stallsAgain ? 3 : 4);
+        if (!stallsAgain) {
+          expect(server.requests[3]).toMatchObject({
+            previous_response_id: 'retry-tool',
+            input: [{ type: 'function_call_output', call_id: 'read-call' }]
+          });
+        }
         expect(waitForModelRetry).toHaveBeenCalledOnce();
         vi.useRealTimers();
         const store = await JsonlSessionStore.open(home);
@@ -1299,13 +1331,37 @@ describe('Responses retry boundaries', () => {
         } finally {
           await store.close();
         }
+        const history = await agent.sessionHistory(session.id);
+        expect(history.entries.filter((entry) => entry.kind === 'user')).toHaveLength(2);
+        expect(JSON.stringify(history.entries)).not.toContain('<mar_continue');
         if (!stallsAgain) return;
-        expect(await session.run({ prompt: 'Try again.' }).result()).toMatchObject({
+        let resumed = session;
+        if (toolInput) {
+          await agent.dispose();
+          agent = await openAgent();
+          resumed = await agent.openSession(session.id);
+        }
+        const prompt = toolInput ? '<mar_continue/>' : 'Try again.';
+        expect(await resumed.run({ prompt }).result()).toMatchObject({
           status: 'completed',
           finalAnswer: 'Recovered'
         });
         expect(server.connections()).toBe(3);
         expect(server.requests[3]).not.toHaveProperty('previous_response_id');
+        const replay = (server.requests[3] as { input: unknown[] }).input;
+        expect(replay.slice(0, retryInput.length)).toEqual(retryInput);
+        expect(replay.slice(retryInput.length)).toContainEqual(
+          expect.objectContaining({ role: 'user', content: expect.stringContaining(prompt) })
+        );
+        // A real input with the same text is still a public user message.
+        expect(
+          replay.filter((item) => (item as { content?: unknown }).content === '<mar_continue/>')
+        ).toHaveLength(1);
+        const users = (await agent.sessionHistory(session.id)).entries.filter(
+          (entry) => entry.kind === 'user'
+        );
+        expect(users).toHaveLength(3);
+        expect(users.at(-1)).toMatchObject({ text: prompt });
       } finally {
         vi.useRealTimers();
         await agent.dispose();

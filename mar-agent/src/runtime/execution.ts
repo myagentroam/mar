@@ -464,6 +464,21 @@ export class ExecutionLoop<TScope = unknown> {
           } else if (!streaming && pendingTools.length > 0) await persistToolCalls(pendingTools);
           if (pendingTools.length === 0) {
             await stopTools?.();
+            const reason = error instanceof AgentError ? error.details?.reason : undefined;
+            if (
+              mode !== 'compact' &&
+              (reason === 'MODEL_VISIBLE_PROGRESS_TIMEOUT' || reason === 'MODEL_TOOL_INPUT_STALL')
+            ) {
+              input.signal.throwIfAborted();
+              // Keep the retry in the replayable prefix without creating a public user turn.
+              const retry: ModelMessage = {
+                role: 'user',
+                contextKind: 'contextual',
+                content: '<mar_continue/>'
+              };
+              await input.appendContext(retry);
+              messages.push(retry);
+            }
             // Runtime recovery continues the same logical request unless it runs a tool.
             retryTpsStartedAt = tpsStartedAt;
             continue;
