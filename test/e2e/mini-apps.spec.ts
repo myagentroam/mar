@@ -799,20 +799,26 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(notebookFrame.locator('footer span')).toHaveText('0/4000');
   await expect(notebookFrame.getByRole('menu')).toBeHidden();
   const selected = notebookFrame.getByRole('tab', { selected: true });
-  const activeColors = await page.evaluate(() => {
+  const theme = await page.evaluate(() => {
     const sample = document.createElement('span');
     sample.style.backgroundColor = 'var(--mar-fill-selection)';
-    sample.style.color = 'var(--mar-conversation-activity-fg)';
+    sample.style.color = 'var(--mar-text-primary)';
+    sample.style.borderColor = 'var(--mar-conversation-activity-fg)';
     document.body.append(sample);
-    const { backgroundColor, color } = getComputedStyle(sample);
+    const { backgroundColor, color, borderTopColor } = getComputedStyle(sample);
     sample.remove();
-    return { backgroundColor, color };
+    return { selection: backgroundColor, text: color, activeBorder: borderTopColor };
   });
-  await expect(selected.locator('..')).toHaveCSS('background-color', activeColors.backgroundColor);
-  await expect(selected).toHaveCSS('color', activeColors.color);
-  expect(await selected.locator('..').evaluate((el) => getComputedStyle(el).boxShadow)).toContain(
-    activeColors.color
-  );
+  await expect(selected.locator('..')).toHaveCSS('background-color', theme.selection);
+  await expect(selected).toHaveCSS('color', theme.text);
+  await expect(selected.locator('..')).toHaveCSS('box-shadow', 'none');
+  await selected.focus();
+  const idleBorder = await body.evaluate((el) => getComputedStyle(el).borderTopColor);
+  expect(idleBorder).not.toBe(theme.activeBorder);
+  await body.click();
+  await expect(body).toHaveCSS('border-top-color', theme.activeBorder);
+  await selected.focus();
+  await expect(body).toHaveCSS('border-top-color', idleBorder);
   const toolbar = page.locator('.mini-app-widget header');
   const colors = await toolbar
     .locator('button,a')
@@ -884,15 +890,12 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await dialog.getByRole('textbox').fill('second');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
   await expect(selected).toHaveText('second');
-  await expect(selected.locator('..')).toHaveCSS('background-color', activeColors.backgroundColor);
-  await expect(selected).toHaveCSS('color', activeColors.color);
+  await expect(selected.locator('..')).toHaveCSS('background-color', theme.selection);
+  await expect(selected).toHaveCSS('color', theme.text);
   const scratchTab = notebookFrame.getByRole('tab', { name: '速记' });
-  await expect(scratchTab).not.toHaveCSS('color', activeColors.color);
-  await expect(scratchTab.locator('..')).not.toHaveCSS(
-    'background-color',
-    activeColors.backgroundColor
-  );
+  await expect(scratchTab.locator('..')).not.toHaveCSS('background-color', theme.selection);
   await body.fill('first draft');
+  await expect(body).toHaveCSS('border-top-color', theme.activeBorder);
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
   const more = notebookFrame.getByRole('button', { name: '更多操作' });
   const refresh = notebookFrame.locator('#refresh');
