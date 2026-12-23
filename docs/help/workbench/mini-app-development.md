@@ -11,11 +11,14 @@ lastUpdated: 2026-12-23
 
 把 `index.html` 放在 ZIP 根目录，使用相对路径，无需构建或下载外部 SDK。页面在隔离环境中运行，不要依赖账号 Cookie、上层页面 DOM 或浏览器原生存储。只[导入和预览](mini-apps.md)可信代码，预览能改动真实数据并调用关联对话。
 
-在入口旁放置 `app.json` 声明名称、参数和可选小窗。把引用的文件一起打包，`icon` 可指向 SVG 或 PNG。两种形态共用页面时，把小窗入口设为 `index.html`，读取 `(await mar.app.context.get()).surface` 区分 `widget` 和 `standalone`。
+在入口旁放置 `app.json` 声明名称、参数和可选小窗。把引用的文件一起打包，`icon` 可指向 SVG 或 PNG。建议使用直角正方形原图，不要预先裁圆角。工作台会按展示位置应用圆角。两种形态共用页面时，把小窗入口设为 `index.html`，读取 `(await mar.app.context.get()).surface` 区分 `widget` 和 `standalone`。
+
+双语应用把英文 `name`、`shortName` 和 `description` 写在顶层，在 `locales` 中填写翻译。工作台按当前语言显示，缺少的字段逐项回退到 `en-US`，再使用顶层值。
 
 ```json
 {
   "name": "Brief",
+  "locales": { "zh-CN": { "name": "简报" } },
   "apiRevision": 1,
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
   "settings": { "region": { "type": "string", "default": "North" } }
@@ -64,4 +67,4 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 用 `await mar.app.config.get('region')` 读取参数。密钥字段声明为 `type: 'secret'`，不要把实值放进源码、ZIP、网址或日志。分享访客可读取应用能读取的密钥。调用对话可能产生费用或触发外部操作，应在用户明确操作后发送。
 
-用 `crypto.randomUUID()` 生成唯一的 `requestId`，结果确认前保留该标识。先用 `mar.app.agent.subscribe(receive)` 订阅，再调用 `mar.app.agent.send({requestId, text, callback:true})`，按标识匹配回执。接纳不等于完成。重连、收到 `resync` 或响应丢失时，用 `mar.app.agent.get(requestId)` 补查，不要为取回回执重复执行。任务结束或关闭页面时取消订阅。
+用 `crypto.randomUUID()` 生成唯一的 `requestId`，结果确认前保留该标识。先用 `mar.app.agent.subscribe(receive)` 订阅，再调用 `mar.app.agent.send({requestId, text, callback:true})`，按标识匹配回执。接纳不等于完成。重连、收到 `resync` 或响应丢失时，用 `mar.app.agent.get(requestId)` 补查。暂时查不到记录或查询中断时，SDK 会短暂重试。仍不确定时保留原 ID，稍后再查，不要为取回回执重复执行。任务结束或关闭页面时取消订阅。
