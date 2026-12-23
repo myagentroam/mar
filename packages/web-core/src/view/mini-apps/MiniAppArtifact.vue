@@ -24,7 +24,11 @@ const href = computed(
   () => `/apps/${props.artifact.appId}/snapshots/${props.artifact.snapshotId}/`
 );
 const identity = ref<{ name: string; icon: string | undefined }>();
-const title = computed(() => props.artifact.name ?? t('miniApps.title'));
+const manifest = computed(() =>
+  published.value ? current.value?.published : draft.value ? current.value?.draft : undefined
+);
+const title = computed(() => manifest.value?.name ?? props.artifact.name ?? t('miniApps.title'));
+const description = computed(() => manifest.value?.description ?? props.artifact.description);
 const visible = ref(false),
   full = ref(false),
   sharing = ref(false),
@@ -68,7 +72,7 @@ async function act(kind: 'pin' | 'publish') {
                 ? 'miniApps.historical'
                 : 'miniApps.preview'
         )
-      }}<small v-if="artifact.description">{{ artifact.description }}</small></a
+      }}<small v-if="description">{{ description }}</small></a
     >
     <a :href="href" target="_blank" rel="noopener">{{ t('miniApps.independent') }} ↗</a>
     <template v-if="current && catalog">
@@ -150,6 +154,7 @@ async function act(kind: 'pin' | 'publish') {
   border-radius: 22%;
 }
 .artifact .artifact-icon {
+  border-radius: 5px;
   float: inline-start;
   width: 40px;
   height: 40px;

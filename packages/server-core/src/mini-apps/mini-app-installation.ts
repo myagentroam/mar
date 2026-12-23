@@ -1,3 +1,4 @@
+import { localizedMiniApp } from '@myagentroam/protocol';
 import type { FastifyInstance } from 'fastify';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -20,8 +21,20 @@ export function registerMiniAppInstallation(
   webRoot?: string,
   render = createMiniAppIcons()
 ) {
-  async function identity(id: string) {
-    const released = await read(id);
+  async function identity(id: string, languages = 'en-US') {
+    // Browser preferences may be weighted. Preserve list order for equal weights.
+    let language = 'en-US',
+      best = 0;
+    for (const preference of languages.split(',')) {
+      const [tag, weight = '1'] = preference.trim().split(/\s*;\s*q\s*=\s*/iu);
+      const quality = Number(weight);
+      if (tag && /^(zh|en)(?:-|$)/iu.test(tag) && quality > best && quality <= 1) {
+        language = tag;
+        best = quality;
+      }
+    }
+    const original = await read(id);
+    const released = original && localizedMiniApp(original, language);
     const path = '/apps/' + id + '/';
     const name = released?.name ?? released?.shortName ?? 'MAR Mini App';
     const { icons, digest } = await render(released?.icon, released?.bytes);
@@ -47,7 +60,10 @@ export function registerMiniAppInstallation(
     return { manifest, src, icons };
   }
   app.get('/apps/:appId/manifest.webmanifest', async (request, reply) => {
-    const { manifest } = await identity(params.parse(request.params).appId);
+    const { manifest } = await identity(
+      params.parse(request.params).appId,
+      request.headers['accept-language']
+    );
     return reply
       .header('Cache-Control', 'no-store')
       .type('application/manifest+json')
@@ -68,7 +84,10 @@ export function registerMiniAppInstallation(
   });
   if (webRoot) {
     app.get('/apps/:appId/', async (request, reply) => {
-      const { manifest, src } = await identity(params.parse(request.params).appId);
+      const { manifest, src } = await identity(
+        params.parse(request.params).appId,
+        request.headers['accept-language']
+      );
       const html = (await readFile(resolve(webRoot, 'mini-app.html'), 'utf8'))
         .replace(
           '<title>MAR Mini App</title>',

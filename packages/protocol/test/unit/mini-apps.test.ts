@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { it, expect } from 'vitest';
 import {
+  localizedMiniApp,
   miniAppArtifactSchema,
   miniAppCommandSchema,
   miniAppManifestSchema
@@ -28,5 +29,17 @@ it('keeps explicit static pages independent of settings and defaults the entry',
   expect(
     miniAppManifestSchema.safeParse({ apiRevision: null, settings: { key: { type: 'secret' } } })
       .success
+  ).toBe(false);
+});
+
+it('selects translated labels by field with an English fallback and no executable overrides', () => {
+  const app = miniAppManifestSchema.parse({
+    name: 'Default',
+    locales: { 'en-US': { name: 'Notes', description: 'Drafts' }, 'zh-CN': { name: '便签' } }
+  });
+  expect(localizedMiniApp(app, 'zh-CN')).toMatchObject({ name: '便签', description: 'Drafts' });
+  expect(localizedMiniApp(app, 'fr')).toMatchObject({ name: 'Notes' });
+  expect(
+    miniAppManifestSchema.safeParse({ locales: { 'zh-CN': { entry: 'other.html' } } }).success
   ).toBe(false);
 });

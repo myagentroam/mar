@@ -5,6 +5,7 @@ import {
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 const app = {
   appId: 'report',
+  draft: {},
   published: {},
   draftSnapshotId: 'draft',
   publishedSnapshotId: null,
@@ -36,10 +37,10 @@ it('appends after the highest visible position even when earlier pins are hidden
   let preference: unknown;
   const request = async <T>(_url: string, init?: RequestInit) => {
     if (init?.method === 'PATCH') preference = JSON.parse(String(init.body));
-    return { items: [] } as T;
+    return { items: [{ ...app, appId: 'pinned', pinOrder: 4 }, app] } as T;
   };
   const catalog = createMiniAppCatalogService({ request });
-  catalog.apps.value = [{ ...app, appId: 'pinned', pinOrder: 4 }, app];
+  await catalog.refresh();
   const { togglePin } = catalog;
   await togglePin(app);
   expect(preference).toEqual({ pinOrder: 5 });

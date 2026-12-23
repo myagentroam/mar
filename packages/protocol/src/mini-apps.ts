@@ -28,12 +28,21 @@ const setting = z.discriminatedUnion('type', [
     default: label.optional()
   })
 ]);
+const displayFields = {
+  name: label.optional(),
+  shortName: label.optional(),
+  description: z.string().max(2048).optional()
+};
 export const miniAppManifestSchema = z
   .strictObject({
     apiRevision: z.number().int().positive().safe().nullable().optional(),
-    name: label.optional(),
-    shortName: label.optional(),
-    description: z.string().max(2048).optional(),
+    ...displayFields,
+    locales: z
+      .strictObject({
+        'zh-CN': z.strictObject(displayFields).optional(),
+        'en-US': z.strictObject(displayFields).optional()
+      })
+      .optional(),
     entry: path.default('index.html'),
     icon: path.optional(),
     maskableIcon: path.optional(),
@@ -63,3 +72,16 @@ export const miniAppManifestSchema = z
 export type MiniAppManifest = z.infer<typeof miniAppManifestSchema> & {
   apiRevision: number | null;
 };
+
+// Only presentation fields vary. Routes, permissions and settings always use the original manifest.
+export function localizedMiniApp<T extends Pick<MiniAppManifest, 'locales'>>(
+  app: T,
+  locale: string
+): T {
+  if (!app.locales) return app;
+  return {
+    ...app,
+    ...app.locales['en-US'],
+    ...(/^zh(?:-|$)/i.test(locale) ? app.locales['zh-CN'] : undefined)
+  };
+}

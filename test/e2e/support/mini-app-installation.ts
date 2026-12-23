@@ -15,6 +15,7 @@ export async function startMiniAppInstallation() {
       if (!release) return;
       return {
         name: release.name,
+        locales: undefined,
         shortName: 'App ' + id.slice(0, 6),
         themeColor: '#123456',
         backgroundColor: '#ffffff',

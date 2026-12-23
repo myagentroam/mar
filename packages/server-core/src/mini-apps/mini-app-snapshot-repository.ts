@@ -307,6 +307,7 @@ export class MiniAppSnapshotRepository {
     const { name, shortName, themeColor, backgroundColor, icon } = m;
     return {
       name,
+      locales: m.locales,
       shortName,
       themeColor,
       backgroundColor,

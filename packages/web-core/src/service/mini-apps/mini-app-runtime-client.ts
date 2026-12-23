@@ -2,7 +2,8 @@ import {
   connectStandaloneMiniAppEvents,
   type createMiniAppLiveClient
 } from './mini-app-live-client.js';
-import type { MiniAppManifest } from '@myagentroam/protocol';
+import { localizedMiniApp, type MiniAppManifest } from '@myagentroam/protocol';
+import { currentLocale } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { ApiError } from '../../util/api-error.js';
 import { createMiniAppLocalStorage } from './mini-app-local-storage.js';
@@ -72,6 +73,7 @@ export async function openMiniAppRuntime(
       options.share ?? (options.preview ? { token: options.preview } : { surface: options.surface })
     )
   });
+  run.manifest = localizedMiniApp(run.manifest, currentLocale());
   const base = `/api/experimental/app-runtime/${run.runtimeId}`;
   const lifetime = new AbortController();
   let timer: number | undefined,

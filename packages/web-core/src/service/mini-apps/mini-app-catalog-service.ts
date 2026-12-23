@@ -1,6 +1,7 @@
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
-import type { MiniAppManifest } from '@myagentroam/protocol';
+import { localizedMiniApp, type MiniAppManifest } from '@myagentroam/protocol';
+import { currentLocale } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { miniAppsRoot as root, requestMiniAppPreview } from './mini-app-runtime-client.js';
 export interface MiniAppSummary {
@@ -26,8 +27,16 @@ export function miniAppUrl(app: MiniAppSummary) {
  * patches an older list response into a newer view. */
 export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 'request'>) {
   const previewGeneration = ref(0);
-  const apps = shallowRef<MiniAppSummary[]>([]),
-    loading = ref(false),
+  const records = shallowRef<MiniAppSummary[]>([]);
+  const apps = computed(() => {
+    const locale = currentLocale();
+    return records.value.map((app) => ({
+      ...app,
+      draft: localizedMiniApp(app.draft, locale),
+      published: app.published && localizedMiniApp(app.published, locale)
+    }));
+  });
+  const loading = ref(false),
     error = shallowRef<unknown>(),
     pendingWrites = ref(0);
   const busy = computed(() => pendingWrites.value > 0);
@@ -38,7 +47,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     try {
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
       if (current === generation) {
-        apps.value = response.items;
+        records.value = response.items;
         error.value = undefined;
       }
     } catch (e) {
