@@ -799,15 +799,20 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(notebookFrame.locator('footer span')).toHaveText('0/4000');
   await expect(notebookFrame.getByRole('menu')).toBeHidden();
   const selected = notebookFrame.getByRole('tab', { selected: true });
-  const selectionColor = await page.evaluate(() => {
+  const activeColors = await page.evaluate(() => {
     const sample = document.createElement('span');
     sample.style.backgroundColor = 'var(--mar-fill-selection)';
+    sample.style.color = 'var(--mar-conversation-activity-fg)';
     document.body.append(sample);
-    const color = getComputedStyle(sample).backgroundColor;
+    const { backgroundColor, color } = getComputedStyle(sample);
     sample.remove();
-    return color;
+    return { backgroundColor, color };
   });
-  await expect(selected.locator('..')).toHaveCSS('background-color', selectionColor);
+  await expect(selected.locator('..')).toHaveCSS('background-color', activeColors.backgroundColor);
+  await expect(selected).toHaveCSS('color', activeColors.color);
+  expect(await selected.locator('..').evaluate((el) => getComputedStyle(el).boxShadow)).toContain(
+    activeColors.color
+  );
   const toolbar = page.locator('.mini-app-widget header');
   const colors = await toolbar
     .locator('button,a')
@@ -878,7 +883,15 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(source.locator('svg')).toHaveCount(0);
   await dialog.getByRole('textbox').fill('second');
   await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('second');
+  await expect(selected).toHaveText('second');
+  await expect(selected.locator('..')).toHaveCSS('background-color', activeColors.backgroundColor);
+  await expect(selected).toHaveCSS('color', activeColors.color);
+  const scratchTab = notebookFrame.getByRole('tab', { name: '速记' });
+  await expect(scratchTab).not.toHaveCSS('color', activeColors.color);
+  await expect(scratchTab.locator('..')).not.toHaveCSS(
+    'background-color',
+    activeColors.backgroundColor
+  );
   await body.fill('first draft');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
   const more = notebookFrame.getByRole('button', { name: '更多操作' });
