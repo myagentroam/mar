@@ -1264,6 +1264,69 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(row).toBeVisible();
 });
 
+test('A member revokes a paused link without enabling the app', async ({ page, owner }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const root = '/api/experimental/apps',
+    appId = randomUUID(),
+    id = randomUUID();
+  const published = { name: 'Weekly' };
+  const app = {
+    appId,
+    organizationId: 1,
+    draft: published,
+    published,
+    canManage: false,
+    canShare: true,
+    enabled: false,
+    personalEnabled: false,
+    pinOrder: null,
+    draftSnapshotId: 'live',
+    publishedSnapshotId: 'live'
+  };
+  const writes: string[] = [];
+  let revoked = false;
+  await page.route('**' + root, (route) => route.fulfill({ json: { items: [app] } }));
+  await page.route('**' + root + '/organizations', (route) =>
+    route.fulfill({
+      json: {
+        managed: [],
+        member: 1,
+        directory: [{ id: 1, name: 'Team', parentOrganizationId: null }]
+      }
+    })
+  );
+  await page.route('**' + root + '/' + appId + '/**', (route) => {
+    const request = route.request(),
+      path = new URL(request.url()).pathname;
+    if (request.method() !== 'GET') writes.push(request.method() + ' ' + path);
+    if (request.method() === 'DELETE') {
+      revoked = true;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({
+      json: { items: revoked ? [] : [{ id, publicAccess: true, expiresAt: Date.now() + 60000 }] }
+    });
+  });
+  await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+  const manager = page.getByTestId('mini-app-management');
+  await manager.getByRole('tab', { name: '我的应用' }).click();
+  await manager.getByRole('button', { name: '启用应用' }).click();
+  const picker = page.getByRole('dialog', { name: '启用应用' });
+  const links = picker.getByRole('button', { name: '已有链接' });
+  await links.click();
+  const dialog = page.getByRole('dialog', { name: '分享', exact: true });
+  const revoke = dialog.getByRole('button', { name: '撤销' });
+  await expect(revoke).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: '创建链接' })).toBeDisabled();
+  await revoke.click();
+  await page.locator('.mar-message-box').getByRole('button', { name: '撤销', exact: true }).click();
+  await expect(dialog.getByText('暂无分享链接')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(links).toBeFocused();
+  await expect(picker.getByRole('switch')).not.toBeChecked();
+  expect(writes).toEqual(['DELETE ' + root + '/' + appId + '/shares/' + id]);
+});
+
 test('Mini App settings preserve linked chat labels across paging and scope changes', async ({
   page,
   owner

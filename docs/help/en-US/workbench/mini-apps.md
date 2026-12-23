@@ -45,6 +45,8 @@ Open the published app in its own tab and choose **App options → Install on de
 
 Choose **Share** under **My apps**, set the validity period, create a link, and copy it. Send the six-digit passcode separately. If you choose **Public link (no passcode)**, anyone who receives the link can open it, even if someone forwarded it. Both modes grant the same app permissions. Organization managers must allow external sharing first.
 
+If the app is disabled, go to **My apps → Enable apps** and select **Existing links** for that app. You do not need to enable it again.
+
 Under **Existing links**, select **Revoke** and confirm to end access. Turning off external sharing in the organization defaults and confirming the change revokes all members’ links for this app. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
 
 ## Notes

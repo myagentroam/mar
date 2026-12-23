@@ -8,7 +8,7 @@ export const miniAppsEnUS = {
   noEnabled: 'No enabled apps',
   noAvailable: 'No apps available',
   personalHint: 'Disabling an app affects only you and your share links.',
-  shareDisabled: 'Select Enable apps under My apps first.',
+  shareDisabled: 'This app is disabled. Existing links are paused and can still be revoked.',
   details: 'Mini App details',
   objectId: 'Object ID',
   description: 'Description',

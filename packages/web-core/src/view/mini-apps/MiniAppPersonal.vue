@@ -157,6 +157,14 @@ const choices = computed(() => matching(filter.value));
         <div class="summary">
           {{ row.name }}
           <div class="meta">{{ row.owner }}</div>
+          <MarButton
+            v-if="!row.app.enabled && row.app.canShare"
+            link
+            icon="share"
+            :disabled="pending.has(row.appId)"
+            @click="emit('share', row.app)"
+            >{{ t('miniApps.shareList') }}</MarButton
+          >
         </div>
         <MarButton
           v-if="row.app.organizationId && row.app.personalEnabled !== null"

@@ -8,7 +8,7 @@ export const miniAppsZhCN = {
   noEnabled: '暂无已启用的应用',
   noAvailable: '暂无可启用的应用',
   personalHint: '停用只影响你和你创建的分享链接。',
-  shareDisabled: '请在「我的应用」中点击「启用应用」。',
+  shareDisabled: '应用已停用。已有链接暂停访问，仍可撤销。',
   details: '小程序详情',
   objectId: '对象 ID',
   description: '描述',

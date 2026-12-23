@@ -224,11 +224,17 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     });
     expect(write.status()).toBe(200);
     expect(await (await data(second)).json()).toMatchObject({ exists: false });
+    const revoked = await a.call(app + '/shares', 'POST', share);
     await a.call(app + '/preferences', 'PATCH', { enabled: false });
     expect((await data(first)).status()).toBe(403);
     expect((await data(second)).status()).toBe(200);
     await open(left.id, 403);
+    await a.call(app + '/shares', 'POST', share, 403);
+    expect((await a.call(app + '/shares')).items).toHaveLength(2);
+    await a.call(app + '/shares/' + revoked.id, 'DELETE', undefined, 204);
+    await open(left.id, 403);
     await a.call(app + '/preferences', 'PATCH', { enabled: true });
+    await open(revoked.id, 403);
     const fresh = await open(left.id);
     const move = (organizationId: number) =>
       admin('/api/enterprise/users/' + a.id + '/membership', 'PATCH', {
