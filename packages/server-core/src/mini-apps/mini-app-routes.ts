@@ -277,7 +277,6 @@ export function registerMiniAppRoutes(
             .send(result.zip);
         }
         if (c.action === 'upload' || c.action === 'publish') {
-          if (c.action === 'publish' && c.audience) await runs.recheck(c.appId);
           if (result && typeof result === 'object' && 'appId' in result)
             events.changed(
               { userId: request.userId, appId: String(result.appId) },

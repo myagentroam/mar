@@ -2277,6 +2277,40 @@ test('Mini App artifact opens only on demand and switches surface without changi
   );
   const card = page.getByRole('link', { name: /Delivery probe/ });
   await expect(card).toBeVisible();
+  await expect(page.locator('.artifact')).toHaveCount(1);
+  await expect(card.locator('.artifact-icon svg')).toBeVisible({ timeout: 2000 });
+  await expect(card.locator('.artifact-icon')).toHaveText('');
+  const tile = card.locator('.artifact-icon');
+  const panel = page.locator('.artifact');
+  const themed = await panel.evaluate((el) => {
+    const style = getComputedStyle(el);
+    return [
+      '--mar-reply-emphasis',
+      '--mar-conversation-process',
+      '--mar-conversation-surface',
+      '--mar-conversation-border'
+    ].map((token) => style.getPropertyValue(token).trim());
+  });
+  const actual = await panel.evaluate((el) => {
+    const tile = el.querySelector('.artifact-icon')!;
+    return [
+      getComputedStyle(tile.querySelector('svg')!).color,
+      getComputedStyle(tile).backgroundColor,
+      getComputedStyle(el).backgroundColor,
+      getComputedStyle(el).borderTopColor
+    ];
+  });
+  expect(actual.map(resolvedColorToHex)).toEqual(themed);
+  await panel.evaluate((el) => el.style.setProperty('--mar-conversation-process', '#283450'));
+  await expect(tile).toHaveCSS('background-color', 'rgb(40, 52, 80)');
+  await panel.evaluate((el) => el.style.removeProperty('--mar-conversation-process'));
+  const actions = page.locator('.delivery-actions');
+  await expect(actions.locator('a > svg:first-child')).toHaveCount(1);
+  await expect(actions.getByRole('button', { name: /固定/u })).toHaveCount(0);
+  await expect(actions.getByRole('button', { name: '分享' }).locator('svg')).toBeVisible();
+  const reply = page.getByText('The command finished.', { exact: true });
+  await expect(reply).toBeVisible();
+  expect((await card.boundingBox())!.y).toBeGreaterThan((await reply.boundingBox())!.y);
   await expect(card).toHaveAttribute('href', `/apps/${appId}/snapshots/${snapshotId}/`);
   expect(refs).toEqual([]);
   await card.click();

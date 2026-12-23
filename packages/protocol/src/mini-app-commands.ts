@@ -26,8 +26,7 @@ export const miniAppCommandSchema = z.union([
   z.strictObject({ action: z.literal('download'), appId: id, snapshotId: id.optional() }),
   z.strictObject({
     action: z.literal('upload'),
-    creationId: id,
-    organizationId: z.number().int().positive().safe().optional()
+    creationId: id
   }),
   z.strictObject({
     action: z.literal('upload'),
@@ -35,21 +34,12 @@ export const miniAppCommandSchema = z.union([
     expectedDraftSnapshotId: id,
     adaptToCurrent: z.boolean().optional()
   }),
-  z
-    .strictObject({
-      action: z.literal('publish'),
-      appId: id,
-      snapshotId: id,
-      expectedPublishedSnapshotId: id.nullable(),
-      audience: z.enum(['members', 'managers']).optional(),
-      expectedAudience: z.enum(['members', 'managers']).optional()
-    })
-    .refine(
-      ({ audience, expectedAudience, expectedPublishedSnapshotId }) =>
-        (expectedAudience !== undefined) ===
-        (audience !== undefined && expectedPublishedSnapshotId !== null),
-      'Supply the reviewed audience only for an existing organization release.'
-    ),
+  z.strictObject({
+    action: z.literal('publish'),
+    appId: id,
+    snapshotId: id,
+    expectedPublishedSnapshotId: id.nullable()
+  }),
   z.strictObject({
     action: z.literal('preview'),
     appId: id,

@@ -41,19 +41,18 @@ export function createMiniAppCommands(
                 zip,
                 c.adaptToCurrent
               )
-            : await snapshots.create(userId, c.creationId, zip, c.organizationId);
+            : await snapshots.create(userId, c.creationId, zip);
         return { ...result, snapshotId: result.draftSnapshotId };
       }
       case 'publish':
+        // Chat has no audience. The release transaction requires one for organization apps.
         return {
           ...(await snapshots.changeRelease(
             userId,
             c.appId,
             'publish',
             c.snapshotId,
-            c.expectedPublishedSnapshotId,
-            c.audience,
-            c.expectedAudience
+            c.expectedPublishedSnapshotId
           )),
           snapshotId: c.snapshotId
         };

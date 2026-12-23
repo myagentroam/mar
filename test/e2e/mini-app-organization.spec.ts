@@ -114,6 +114,18 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
         await admin('/api/organizations/' + race, 'DELETE', undefined, 204);
       }
     });
+    await test.step('managing an organization does not grant access to member drafts', async () => {
+      const draft = await a.call(root + '?creationId=' + randomUUID(), 'POST', pack);
+      const personal = root + '/' + draft.appId;
+      const source = personal + '/snapshots/' + draft.draftSnapshotId + '/source';
+      await manager.call(personal, 'GET', undefined, 404);
+      await manager.call(source, 'GET', undefined, 404);
+      const copy = await manager.call(create(child), 'POST', await a.call(source));
+      expect(copy.appId).not.toBe(draft.appId);
+      expect(copy.publishedSnapshotId).toBeNull();
+      await manager.call(root + '/' + copy.appId, 'DELETE', undefined, 204);
+      await a.call(personal, 'DELETE', undefined, 204);
+    });
     await test.step('copy a personal draft to the organization without its settings or release', async () => {
       const original = await manager.call(root + '?creationId=' + randomUUID(), 'POST', pack);
       const personal = root + '/' + original.appId;
@@ -143,6 +155,15 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     const { appId, draftSnapshotId: snapshotId } = await manager.call(create(child), 'POST', pack);
     const app = root + '/' + appId;
     await a.call(app, 'GET', undefined, 404);
+    await test.step('organization releases require an audience unavailable to Chat', async () => {
+      await manager.call(
+        app + '/publish',
+        'POST',
+        { snapshotId, expectedPublishedSnapshotId: null },
+        400
+      );
+      expect((await manager.call(app)).publishedSnapshotId).toBeNull();
+    });
     await manager.call(app + '/publish', 'POST', {
       snapshotId,
       expectedPublishedSnapshotId: null,

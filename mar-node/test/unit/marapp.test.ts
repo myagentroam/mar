@@ -23,6 +23,10 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(guidance).toContain('mar:ui');
   expect(guidance).toContain('/mar-app/references/ui.md');
   expect(guidance).toContain('index.html');
+  expect(guidance).toContain('New apps are personal');
+  expect(guidance).toContain('only if you manage the target organization');
+  expect(guidance).toContain('cannot access your personal draft');
+  expect(guidance).toContain('Managers can update and preview organization drafts');
   expect(guidance).not.toContain('MarCascader');
   expect(guidance).toContain('ifRevision');
   expect(guidance).toContain('agent.subscribe');
@@ -123,6 +127,17 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       await symlink('input.zip', join(paths.scratchDirectory, 'link.zip'));
       await symlink('/tmp', join(paths.scratchDirectory, 'outside'));
       for (const args of [
+        ['upload', 'input.zip', '--request-id', id, '--organization', '2'],
+        [
+          'publish',
+          appId,
+          '--snapshot',
+          snapshotId,
+          '--published',
+          'null',
+          '--audience',
+          'members'
+        ],
         ['upload', 'input.zip', '--app', appId],
         ['upload', 'input.zip', '--user', '1'],
         ['upload', 'link.zip', '--request-id', id],

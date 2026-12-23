@@ -21,6 +21,47 @@ import { localePreferenceService } from '../../src/service/locale-preference-ser
 const sessionId = 'session-1';
 const runId = 'run-1';
 
+describe('Mini App delivery at the end of a reply', () => {
+  const appId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  function delivery(id: string, app = appId) {
+    return item(id, 'tool_call', {
+      payload: {
+        toolPresentation: {
+          kind: 'EXTENSION',
+          name: 'mini_app_artifact',
+          data: { appId: app, snapshotId: second }
+        }
+      }
+    });
+  }
+  const reply = item('final', 'assistant_message', { payload: { text: 'Ready' } });
+  const ids = (turns: ConversationTurn[]) =>
+    conversationWorkProcessBlocks(turns).flatMap((b) => b.entries.map((e) => e.displayItem.id));
+  it('waits for the owner turn to finish even after upload and streamed reply text', () => {
+    expect(
+      ids([turn([delivery('upload'), reply], { status: 'SUCCEEDED', ownerTurnStatus: 'RUNNING' })])
+    ).toEqual(['final']);
+  });
+  it('keeps the last delivery per app across segments, after the reply and before the footer', () => {
+    const turns = [
+      turn([delivery('old'), delivery('other', second)], { turnId: 't', status: 'SUCCEEDED' }),
+      turn([delivery('new'), delivery('publish'), reply], {
+        id: 'end',
+        turnId: 't',
+        status: 'SUCCEEDED'
+      })
+    ];
+    expect(ids(turns)).toEqual(['final', 'other', 'publish']);
+    expect(conversationWorkProcessBlocks(turns, [], new Set(['end'])).at(-1)?.footerTurnId).toBe(
+      'end'
+    );
+    expect(
+      ids([turns[0]!, turn([delivery('next')], { id: 'later', status: 'SUCCEEDED' })])
+    ).toEqual(['old', 'other', 'next']);
+  });
+});
+
 describe('Latest completed reply file changes', () => {
   const changes = (id: string, group: string) =>
     item(id, 'file_change', {

@@ -25,7 +25,7 @@ const source = computed(() => {
       alt=""
       @error="failed = source"
     />
-    <template v-else>{{ Array.from(label)[0] }}</template>
+    <slot v-else>{{ Array.from(label)[0] }}</slot>
     <b v-if="!snapshot && app.indicator" :data-status="app.indicator.status">{{
       app.indicator.text
     }}</b>

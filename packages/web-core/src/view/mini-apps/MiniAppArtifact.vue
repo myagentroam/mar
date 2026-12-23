@@ -5,6 +5,7 @@ import {
 } from '../../service/mobile-dialog-return-service.js';
 import { computed, inject, ref } from 'vue';
 import type { MiniAppArtifactReference } from '@myagentroam/protocol';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { translate as t } from '../../service/locale-preference-service.js';
@@ -41,12 +42,11 @@ function open(e: MouseEvent) {
   identity.value = undefined;
   visible.value = true;
 }
-async function act(kind: 'pin' | 'publish') {
+async function publish() {
   const app = current.value;
   if (!catalog || !app) return;
   try {
-    if (kind === 'publish') await catalog.release(app, 'publish');
-    else await catalog.togglePin(app);
+    await catalog.release(app, 'publish');
   } catch (e) {
     showMessage(errorMessage(e), 'error', e);
   }
@@ -54,54 +54,68 @@ async function act(kind: 'pin' | 'publish') {
 </script>
 <template>
   <section class="artifact">
-    <a :href="href" target="_blank" rel="noopener" @click="open"
-      ><MiniAppIcon
+    <a
+      class="identity"
+      :href="href"
+      target="_blank"
+      rel="noopener"
+      @click="open"
+      :title="t('miniApps.preview')"
+    >
+      <MiniAppIcon
         v-if="current && (published || current.canManage)"
         class="artifact-icon"
         :app="current"
         :snapshot="artifact.snapshotId"
         :label="title"
-      /><strong>{{ title }}</strong> ·
-      {{
-        t(
-          published
-            ? 'miniApps.published'
-            : draft
-              ? 'miniApps.unpublished'
-              : current
-                ? 'miniApps.historical'
-                : 'miniApps.preview'
-        )
-      }}<small v-if="description">{{ description }}</small></a
-    >
-    <a :href="href" target="_blank" rel="noopener">{{ t('miniApps.independent') }} ↗</a>
-    <template v-if="current && catalog">
-      <MarButton
-        v-if="draft && !published && current.canManage && !current.organizationId"
-        text
-        :disabled="catalog.busy.value"
-        @click="act('publish')"
-        >{{ t('miniApps.publish') }}</MarButton
+        ><MarIcon name="mini-apps"
+      /></MiniAppIcon>
+      <span v-else class="artifact-icon"><MarIcon name="mini-apps" aria-hidden="true" /></span>
+      <span class="summary">
+        <span class="kind"
+          >{{ t('miniApps.title') }} ·
+          {{
+            t(
+              published
+                ? 'miniApps.published'
+                : draft
+                  ? 'miniApps.unpublished'
+                  : current
+                    ? 'miniApps.historical'
+                    : 'miniApps.preview'
+            )
+          }}</span
+        >
+        <strong>{{ title }}</strong>
+        <span v-if="description" class="description" :title="description">{{ description }}</span>
+      </span>
+    </a>
+    <div class="delivery-actions">
+      <a :href="href" target="_blank" rel="noopener"
+        ><MarIcon name="external-link" />{{ t('miniApps.independent') }}</a
       >
-      <MarButton
-        v-if="published && current.enabled"
-        :disabled="catalog.busy.value"
-        text
-        @click="act('pin')"
-        >{{ t(current.pinOrder === null ? 'miniApps.pin' : 'miniApps.unpin') }}</MarButton
-      >
-      <MarButton v-if="published && current.canShare" text @click="sharing = true">{{
-        t('miniApps.share')
-      }}</MarButton>
-      <a
-        v-if="current.published && !published"
-        :href="miniAppUrl(current)"
-        target="_blank"
-        rel="noopener"
-        >{{ t('miniApps.currentRelease') }}</a
-      >
-      <MiniAppShares v-if="sharing && published" :app="current" @close="sharing = false" />
-    </template>
+      <template v-if="current && catalog">
+        <MarButton
+          v-if="draft && !published && current.canManage && !current.organizationId"
+          text
+          :disabled="catalog.busy.value"
+          icon="upload"
+          @click="publish"
+          >{{ t('miniApps.publish') }}</MarButton
+        >
+        <MarButton v-if="published && current.canShare" icon="share" text @click="sharing = true">{{
+          t('miniApps.share')
+        }}</MarButton>
+        <a
+          v-if="current.published && !published"
+          :href="miniAppUrl(current)"
+          target="_blank"
+          rel="noopener"
+          ><MarIcon name="external-link" />{{ t('miniApps.currentRelease') }}</a
+        >
+        <MiniAppShares v-if="sharing && published" :app="current" @close="sharing = false" />
+      </template>
+    </div>
     <MarDialog
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
@@ -127,11 +141,16 @@ async function act(kind: 'pin' | 'publish') {
       <div class="actions">
         <MarButton
           v-if="artifact.widget"
+          icon="mini-apps"
           text
           @click="surface = surface === 'widget' ? 'standalone' : 'widget'"
           >{{ t(surface === 'widget' ? 'miniApps.mainView' : 'miniApps.previewWidget') }}</MarButton
-        ><MarButton text @click="full = !full">{{ t('miniApps.fullscreen') }}</MarButton
-        ><a :href="href" target="_blank" rel="noopener">{{ t('miniApps.independent') }} ↗</a>
+        ><MarButton :icon="full ? 'restore' : 'fullscreen'" text @click="full = !full">{{
+          t('miniApps.fullscreen')
+        }}</MarButton
+        ><a :href="href" target="_blank" rel="noopener"
+          ><MarIcon name="external-link" />{{ t('miniApps.independent') }}</a
+        >
       </div>
       <div class="preview" :class="{ full }">
         <MiniAppPage
@@ -153,34 +172,76 @@ async function act(kind: 'pin' | 'publish') {
   margin-inline-end: 8px;
   border-radius: 22%;
 }
-.artifact .artifact-icon {
-  border-radius: 5px;
-  float: inline-start;
-  width: 40px;
-  height: 40px;
-  margin-inline-end: 12px;
-}
 .artifact,
-.actions {
+.actions,
+.delivery-actions {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
 .artifact {
-  padding-block: 12px;
-  border-block: 1px solid var(--mar-workbench-divider);
+  padding: 12px 16px;
+  border: 1px solid var(--mar-conversation-border);
+  border-radius: var(--mar-radius-surface);
+  background: var(--mar-conversation-surface);
 }
-.artifact > a:first-child {
-  flex: 1 1 12rem;
-  min-width: 0;
+.artifact .artifact-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--mar-conversation-process);
+  color: var(--mar-reply-emphasis);
+  font-size: 1.5rem;
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 15rem;
+  min-inline-size: 0;
+  color: var(--mar-text-primary);
+  text-decoration: none;
+}
+.summary {
+  display: grid;
+  min-inline-size: 0;
+  gap: 2px;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
-small {
-  display: block;
-  white-space: nowrap;
+.kind,
+.description {
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
+}
+.description {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.delivery-actions {
+  margin-inline-start: auto;
+  justify-content: flex-end;
+  font-size: var(--mar-font-size-body);
+}
+.delivery-actions a,
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 32px;
+  text-decoration: none;
+  color: var(--mar-text-secondary);
+}
+.identity:hover strong,
+.delivery-actions a:hover,
+.actions a:hover {
+  color: var(--mar-color-accent);
+  text-decoration: underline;
 }
 .preview {
   height: 65dvh;

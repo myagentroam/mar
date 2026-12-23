@@ -149,7 +149,9 @@ export function conversationWorkProcessProjection(
       executing: boolean;
     }
   >();
-  for (const turn of turns) {
+  // Segments share a delivery area. Keep only the latest snapshot of each app in the view.
+  const deliveries = new Map<string, ConversationProcessBlock['entries'][number]>();
+  for (const [index, turn] of turns.entries()) {
     let forkMarkerId: string | undefined;
     for (const item of turn.items) {
       const compaction = item.kind === 'context_compaction';
@@ -166,6 +168,12 @@ export function conversationWorkProcessProjection(
       const displayItem = mounted
         ? (itemFacts.reasoning ?? conversationDisplayItems([item])[0])
         : undefined;
+      if (displayItem?.type === 'item' && displayItem.miniApp) {
+        const { appId } = displayItem.miniApp;
+        deliveries.delete(appId);
+        deliveries.set(appId, { turn, displayItem });
+        continue;
+      }
       if (!compaction && item.processGroup !== undefined) {
         const key = `${turn.sessionId}:${item.processGroup.id}`;
         let group = groups.get(key);
@@ -256,6 +264,24 @@ export function conversationWorkProcessProjection(
             active: false
           });
       }
+    }
+    const next = turns[index + 1];
+    if (
+      deliveries.size &&
+      (next?.sessionId !== turn.sessionId || (next.turnId ?? next.id) !== (turn.turnId ?? turn.id))
+    ) {
+      if (isTerminalRunStatus(turn.ownerTurnStatus ?? turn.status)) {
+        for (const entry of deliveries.values()) {
+          blocks.push({
+            id: `${turn.sessionId}:${entry.displayItem.id}`,
+            entries: [entry],
+            partial: false,
+            sealed: true,
+            active: false
+          });
+        }
+      }
+      deliveries.clear();
     }
     if (visibleTurns.has(JSON.stringify([turn.sessionId, turn.id])) && footerTurnIds.has(turn.id))
       blocks.push({

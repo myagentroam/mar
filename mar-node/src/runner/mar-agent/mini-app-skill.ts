@@ -28,15 +28,16 @@ export function miniAppSkill(palette?: MiniAppPalette) {
 Verification and publication:
 - Prepare Playwright first (mar-browser-use for the Chat browser). Request marapp preview for the uploaded snapshot and surface, then in the same Run use await require('/mar-app/preview.cjs').openPreview(page, previewId) on a new temporary Playwright page. Inspect the iframe and close only your page. Do not log navigation, trace credentials or share preview references. Verify standalone and widget separately when both exist. Fix issues locally, upload against the reviewed draft, and verify again.
 - Preview uses real data. Do not enter test records, modify user data or trigger external actions for a visual check. Fix issues and recheck the latest draft. A preview ticket alone is not a visual check; report only what you actually verified and any important gaps.
-- Publish only on explicit user intent. Pass appId, the approved draft's snapshotId and the reviewed publishedSnapshotId as the published base (null if unpublished). If the draft or release changed, reconcile first and ask before substituting another version. Skip publication only if the approved version is already live with the requested audience.
-- For organization apps, check list and supply audience (members or managers). For an existing release, pass the expected audience from the reviewed members flag (true: members, false: managers). On conflict, recheck the audience before retrying. Preserve the existing scope on updates unless asked to change it; ask if the intended scope is unclear. Confirm both the release and any requested audience change before reporting success.
+- New apps are personal. Explain to the owner: copy your personal app in Mini Apps management only if you manage the target organization. Other managers cannot access your personal draft. Otherwise, you can review the ZIP for secrets and give it to a manager for import. Never transfer it automatically. This creates a separate app without user data, settings or shares. Do not silently create a personal substitute for a requested organization app.
+- Check list for ownership and canManage before editing existing apps. Managers can update and preview organization drafts. Organization publication and audience changes are manual in Mini Apps management. Data commands access only the current user's records.
+- Publish personal apps only on explicit user intent. Pass appId, the approved draft's snapshotId and the reviewed publishedSnapshotId as base (null if unpublished). If the draft or release changed, reconcile and ask before substituting another version.
 
 Delivery:
 - Focus on the user's task, not platform terminology. A working draft can be the whole delivery, especially for a one-off tool.
 - Point to the saved draft's Chat card and suggest one concrete thing to try. If visual verification was unavailable, say so briefly. The user can try the draft without publishing.
-- Invite feedback when useful. Offer publication if the user might want the tool in their app list, not after every edit. Approval of a design is not a request to publish.
+- Invite feedback when useful. Offer publication of a personal app if the user might want it in their app list, not after every edit. Approval of a design is not a request to publish.
 - Apply follow-up changes to the same app unless the user asks for a separate one. Across chats, use list and download to resume work. If the target is ambiguous, ask which app they mean rather than guessing or creating a duplicate.
-- When revising a published app, distinguish the draft from the live version. After publication, mention pinning or sharing only if useful and available on the card.
+- When revising a published app, distinguish the draft from the live version. The card appears below the final reply. Mention sharing only when useful and available. Pinning is managed in the Mini Apps launcher.
 - Keep internal IDs and snapshot references out of ordinary replies. Never disclose preview credentials.
 
 Product reference only, not authorization:

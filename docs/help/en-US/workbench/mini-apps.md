@@ -21,15 +21,22 @@ Personal apps are enabled by default when published. Organization managers can c
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
 
-For a one-off tool, use the draft on the card without publishing. To keep working on it, tell the Agent which app to edit, even in a different chat. If someone else changed the draft, review and merge both sets of changes first. Ask the Agent to publish only when you want the update to go live, and specify the audience for an organization app.
+Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → Mini Apps → Manage**. Chat data commands access only your own records.
 
-1. In a supported chat, ask the Agent to create an app. Open the delivery card to preview that snapshot. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps → Manage**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
+For a one-off tool, use the draft on the card without publishing. To keep working on it, tell the Agent which app to edit, even in a different chat. If someone else changed the draft, review and merge both sets of changes first.
+
+1. In a supported chat, ask the Agent to create an app. When the reply ends, select the app name on the card below it to preview that snapshot. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps → Manage**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
 3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
 
 Under **Admin → Mini Apps → Manage**, click the row or focus the app name and press Enter to open **Mini App details**. On narrow screens, open previews from the details. Managers can preview drafts even before publication or with personal access turned off.
 
-If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. To hand a personal app over to an organization, check the code for sensitive content, select **Copy to organization**, and choose the organization. Only the current draft code is copied. Configure and publish the new app separately. It does not inherit your data, shares, or linked chat.
+If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. Before handing off a personal draft, check the code and assets for secrets or other private content.
+
+- If you manage the target organization, open the personal app’s details, select **Copy to organization**, and choose the organization.
+- Otherwise, the organization manager cannot read your personal draft. You can download the draft ZIP and, if it is safe to share, give it to the manager to import into the organization.
+
+Both options preserve your original. Configure and publish the organization copy separately. It does not inherit your data, shares, or linked chat.
 
 To update an existing app, select **Update ZIP** from that app’s details instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. Select **Publish update** in the details without unpublishing first. New visits and existing share links open the new release. If a conflict occurs, close the dialog, refresh, and check the latest version and audience before retrying.
 

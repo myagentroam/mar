@@ -9,10 +9,10 @@ async function main() {
   const usage = `marapp list
 marapp info APP_ID [--snapshot ID]
 marapp download APP_ID -o NEW.zip [--snapshot ID]
-marapp upload FILE.zip --request-id UUID [--organization NUMBER]
+marapp upload FILE.zip --request-id UUID
 marapp upload FILE.zip --app APP_ID --base DRAFT_ID [--adapt]
 marapp preview APP_ID --snapshot ID [--surface standalone|widget]
-marapp publish APP_ID --snapshot DRAFT_ID --published ID|null [--audience members|managers] [--expected-audience members|managers]
+marapp publish APP_ID --snapshot DRAFT_ID --published ID|null
 marapp data get APP_ID KEY
 marapp data list APP_ID [--prefix TEXT] [--order asc|desc] [--limit 1-200] [--cursor TEXT] [--values]
 marapp data set APP_ID KEY --revision NUMBER --stdin
@@ -22,7 +22,7 @@ marapp callback DELIVERY_ID --status success|failed [--stdin] [--error TEXT]
 JSON results. --stdin reads one JSON value. Use the revision returned by get, even when a key is missing.
 Create: generate a UUID once, reuse only for the identical retry. Update: merge against the reviewed draft. --adapt explicitly migrates an unsupported revision.
 Download refuses overwrites. Paths must be in the Workspace. Preview: await require('/mar-app/preview.cjs').openPreview(page, result.previewId) on a new Playwright page in this Run. Never log navigation credentials.
-Publish only on explicit request. Organization releases require audience and, if published, expected-audience. Re-read on conflict; never blindly retry.`;
+New apps are personal. Publish personal apps only on explicit request. Managers can edit organization drafts here. Use Mini Apps management to copy your own app to an organization you manage or publish an organization app. Re-read on conflict; never blindly retry.`;
   const args = process.argv.slice(2);
   const separator = args.indexOf('--');
   const optionsOnly = separator < 0 ? args : args.slice(0, separator);
@@ -35,9 +35,9 @@ Publish only on explicit request. Organization releases require audience and, if
     list: [0],
     info: [1, 'snapshot'],
     download: [1, 'snapshot', 'output'],
-    upload: [1, 'app', 'base', 'request-id', 'organization', 'adapt'],
+    upload: [1, 'app', 'base', 'request-id', 'adapt'],
     preview: [1, 'snapshot', 'surface'],
-    publish: [1, 'snapshot', 'published', 'audience', 'expected-audience'],
+    publish: [1, 'snapshot', 'published'],
     'data.get': [2],
     'data.list': [1, 'prefix', 'order', 'limit', 'cursor', 'values'],
     'data.set': [2, 'revision', 'stdin'],
@@ -96,7 +96,6 @@ Publish only on explicit request. Organization releases require audience and, if
         appId: v.app,
         expectedDraftSnapshotId: v.base,
         creationId: v['request-id'],
-        organizationId: number(v.organization),
         adaptToCurrent: v.adapt
       };
       break;
@@ -112,9 +111,7 @@ Publish only on explicit request. Organization releases require audience and, if
         action,
         appId,
         snapshotId,
-        expectedPublishedSnapshotId: v.published === 'null' ? null : v.published,
-        audience: v.audience,
-        expectedAudience: v['expected-audience']
+        expectedPublishedSnapshotId: v.published === 'null' ? null : v.published
       };
       break;
     case 'callback':

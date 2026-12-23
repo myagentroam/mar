@@ -45,28 +45,23 @@ it('selects translated labels by field with an English fallback and no executabl
   ).toBe(false);
 });
 
-it('checks the audience reviewed for an organization release', () => {
-  const command = {
-    action: 'publish',
-    appId: randomUUID(),
-    snapshotId: randomUUID(),
-    expectedPublishedSnapshotId: randomUUID(),
-    audience: 'members',
-    expectedAudience: 'managers'
-  };
-  expect(miniAppCommandSchema.parse(command)).toEqual(command);
-  const { expectedAudience: _, ...missing } = command;
-  expect(miniAppCommandSchema.safeParse(missing).success).toBe(false);
-  expect(
-    miniAppCommandSchema.safeParse({ ...missing, expectedPublishedSnapshotId: null }).success
-  ).toBe(true);
-  expect(
-    miniAppCommandSchema.safeParse({ ...command, expectedPublishedSnapshotId: null }).success
-  ).toBe(false);
-  expect(miniAppCommandSchema.safeParse({ ...command, audience: undefined }).success).toBe(false);
-  expect(miniAppCommandSchema.safeParse({ ...command, expectedAudience: 'everyone' }).success).toBe(
-    false
-  );
+it('allows personal publication and rejects all Chat audience fields', () => {
+  for (const expectedPublishedSnapshotId of [null, randomUUID()]) {
+    const command = {
+      action: 'publish',
+      appId: randomUUID(),
+      snapshotId: randomUUID(),
+      expectedPublishedSnapshotId
+    };
+    expect(miniAppCommandSchema.parse(command)).toEqual(command);
+    for (const extra of [
+      { audience: 'members' },
+      { expectedAudience: 'managers' },
+      { audience: 'members', expectedAudience: 'managers' },
+      { expectedAudience: 'everyone' }
+    ])
+      expect(miniAppCommandSchema.safeParse({ ...command, ...extra }).success).toBe(false);
+  }
 });
 it('requires an explicit Chat declaration and rejects it for static pages', () => {
   expect(miniAppManifestSchema.parse({}).chat).toBeUndefined();
@@ -84,13 +79,11 @@ it('requires distinct creation and draft bases for binary uploads', () => {
     { appId },
     { appId, creationId },
     { creationId, expectedDraftSnapshotId },
+    { creationId, organizationId: 2 },
     { creationId, userId: 1 }
   ])
     expect(miniAppCommandSchema.safeParse({ ...upload, ...extra }).success).toBe(false);
-  for (const extra of [
-    { appId, expectedDraftSnapshotId },
-    { creationId, organizationId: 2 }
-  ])
+  for (const extra of [{ appId, expectedDraftSnapshotId }, { creationId }])
     expect(miniAppCommandSchema.parse({ ...upload, ...extra })).toEqual({ ...upload, ...extra });
 });
 
