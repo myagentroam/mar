@@ -1,3 +1,4 @@
+import { registerZipBody } from './zip-body.js';
 import { Readable } from 'node:stream';
 import { resourceAuditEvent, emitAudit, type AuditObserver } from './audit.js';
 import { maxZipBytes } from './connector-upload.js';
@@ -136,11 +137,7 @@ export function registerConnectorRoutes(input: ConnectorRoutes) {
   }
   const uploads = input.uploads;
   if (uploads) {
-    app.addContentTypeParser(
-      'application/zip',
-      { parseAs: 'buffer', bodyLimit: maxZipBytes },
-      (_request, body, done) => done(null, body)
-    );
+    registerZipBody(app);
     app.get(
       `${root}/uploads`,
       management(async (actor) => ({

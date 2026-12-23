@@ -36,6 +36,31 @@ function schemaConnection() {
 }
 
 describe('Core MySQL schema', () => {
+  it('installs Mini App tables after v65 without modifying previous baselines', async () => {
+    const db = schemaConnection();
+    const connection = { query: db.query, execute: vi.fn(), release: vi.fn() };
+    const migration = CORE_MYSQL_MIGRATIONS.find((item) => Number(item.version) === 66)!;
+    expect(CORE_MYSQL_SCHEMA_V64).not.toHaveProperty('mini_apps');
+    await migration.up(connection);
+    await migration.up(connection);
+    expect(db.definitions.get('mini_apps')).toContain('draft_id');
+    expect(db.definitions.get('mini_app_files')).toContain('snapshot_id');
+    expect(db.definitions.get('mini_app_data')).toContain('revision');
+    const deliveries = CORE_MYSQL_MIGRATIONS.find((item) => Number(item.version) === 67)!;
+    await deliveries.up(connection);
+    await deliveries.up(connection);
+    expect(db.definitions.get('mini_app_bindings')).toContain('conversation_id');
+    expect(db.definitions.get('mini_app_deliveries')).toContain('mini_app_request');
+    expect(db.definitions.get('mini_app_deliveries')).not.toContain('prompt');
+    for (const version of [68, 69]) {
+      const entry = CORE_MYSQL_MIGRATIONS.find((item) => Number(item.version) === version)!;
+      await entry.up(connection);
+      await entry.up(connection);
+    }
+    expect(db.definitions.get('mini_app_shares')).toContain('passcode');
+    expect(db.definitions.get('mini_app_policies')).toContain('default_enabled');
+    expect(db.definitions.get('mini_app_retention')).toContain('expires_at');
+  });
   it('adds temporary secrets after the frozen baseline and safely retries DDL', async () => {
     const db = schemaConnection();
     const connection = { query: db.query, execute: vi.fn(), release: vi.fn() };

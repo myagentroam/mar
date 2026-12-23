@@ -1,3 +1,4 @@
+import type { PoolConnection } from 'mysql2/promise';
 import {
   emitAuditAfterCommit,
   emitAudit,
@@ -28,7 +29,11 @@ export class EnterpriseUserService {
   constructor(
     private readonly database: MysqlServerDatabase,
     private readonly authorization: AuthorizationProvider,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly miniApps?: {
+      move(db: PoolConnection, user: number, from: number, to: number): Promise<string[]>;
+      removed(user: number, ids: string[]): void;
+    }
   ) {}
 
   async list(
@@ -182,6 +187,7 @@ export class EnterpriseUserService {
     );
     const connection = await this.database.raw.getConnection();
     let membershipChanged: boolean;
+    let removed: string[] = [];
     try {
       await connection.beginTransaction();
       await lockOrganizationReference(connection, 1, true);
@@ -226,6 +232,9 @@ export class EnterpriseUserService {
       );
       if (result.affectedRows !== 1) throw new Error('USER_NOT_FOUND_OR_PROTECTED');
       if (membershipChanged) await revokeOutOfScopeResourceGrants(connection);
+      const previous = Number(before[0]?.['organization_id']);
+      if (this.miniApps && previous !== organizationId)
+        removed = await this.miniApps.move(connection, targetUserId, previous, organizationId);
       emitAuditAfterCommit(this.database, connection, {
         eventType: 'user.updated',
         actorUserId,
@@ -247,6 +256,7 @@ export class EnterpriseUserService {
     } finally {
       connection.release();
     }
+    this.miniApps?.removed(targetUserId, removed);
     return { user: await this.get(targetUserId), membershipChanged };
   }
 

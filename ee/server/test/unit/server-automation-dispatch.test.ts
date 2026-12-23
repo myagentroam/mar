@@ -102,6 +102,7 @@ test(
               'node'
             );
           },
+          miniAppTool: async (id, input) => ({ nodeId: id, action: input.command.action }),
           automationTool: async (id, request) => {
             toolCalls.push({ nodeId: id, ...request });
             return { items: [] };
@@ -205,15 +206,6 @@ test(
       );
       await expect.poll(() => control!.nodeCapabilities(nodeId)).toBeDefined();
       expect(control.automationConnection(nodeId)).toBeUndefined();
-      old.send(
-        JSON.stringify(
-          createEnvelope('capabilities', {
-            ...capabilities,
-            automationExecution: { apiVersion: automationExecutionApiVersion }
-          })
-        )
-      );
-      await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
       const callTool = async (payload: unknown, type = 'automation.tool.call') => {
         const call = createEnvelope(type, payload);
         const response = new Promise<Record<string, unknown>>((resolve) => {
@@ -228,6 +220,28 @@ test(
         old.send(JSON.stringify(call));
         return response;
       };
+      const appRequest = {
+        userId: 1,
+        conversationId: 'chat',
+        templateId: 'template',
+        command: { action: 'list' }
+      };
+      await expect(callTool(appRequest, 'miniApp.tool.call')).resolves.toEqual({
+        result: { nodeId, action: 'list' }
+      });
+      await expect(
+        callTool({ ...appRequest, command: { action: 'list', userId: 2 } }, 'miniApp.tool.call')
+      ).resolves.toMatchObject({ error: { code: 'APP_REQUEST_INVALID' } });
+
+      old.send(
+        JSON.stringify(
+          createEnvelope('capabilities', {
+            ...capabilities,
+            automationExecution: { apiVersion: automationExecutionApiVersion }
+          })
+        )
+      );
+      await expect.poll(() => control!.automationConnection(nodeId)).toBeDefined();
       const source = { source: 'MANUAL', userId: 1, conversationId: 'chat', revision: 1 };
       await expect(
         callTool(

@@ -8,7 +8,6 @@ import {
   validateCoreMysqlDatabase
 } from '../../packages/server-core/src/mysql-schema.js';
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
-import { WorkbenchNotesStore } from '../../packages/server-core/src/workbench-notes-store.js';
 import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import {
@@ -187,32 +186,30 @@ test('Core baseline preserves work and conversation instructions on retry', asyn
   });
 });
 
-test('Core baseline stores account notes and accepts only one concurrent writer', async () => {
-  await withDatabase('workbench-notes', async (pool) => {
-    await runServerMysqlMigrations(pool, personalPlan);
-    await pool.execute(`INSERT INTO users
-      (id,username,enabled,must_change_password,notification_preferences,created_at,updated_at)
-      VALUES (61,'notes-first',TRUE,FALSE,JSON_OBJECT('push', TRUE),1,1),
-             (62,'notes-second',TRUE,FALSE,NULL,1,1)`);
-
-    const store = new WorkbenchNotesStore(pool);
-    const initial = { revision: 0, scratchpad: '', notes: [] };
-    expect(await store.read(61)).toEqual(initial);
-    const outcomes = await Promise.all([
-      store.write(61, { ...initial, scratchpad: 'first device' }),
-      store.write(61, { ...initial, scratchpad: 'second device' })
-    ]);
-    const saved = outcomes.filter(Boolean);
-    expect(saved).toHaveLength(1);
-    expect(saved[0]?.revision).toBe(1);
-    expect(await store.read(62)).toEqual(initial);
-
-    await runServerMysqlMigrations(pool, personalPlan);
-    expect(await store.read(61)).toEqual(saved[0]);
-    const [rows] = await pool.query<mysql.RowDataPacket[]>(
-      "SELECT JSON_UNQUOTE(JSON_EXTRACT(notification_preferences, '$.push')) AS push FROM users WHERE id=61"
+test('Core v70 drops only legacy notes, including after an interrupted DDL', async () => {
+  await withDatabase('retire-notes', async (pool) => {
+    await runServerMysqlMigrations(pool, {
+      ...personalPlan,
+      core: CORE_MYSQL_MIGRATIONS.filter((step) => step.version < 70),
+      validate: async () => {}
+    });
+    await pool.execute(
+      "INSERT INTO users(id,username,enabled,must_change_password,notification_preferences,workbench_notes,created_at,updated_at) VALUES(61,'previous',TRUE,FALSE,JSON_OBJECT('push',TRUE),JSON_OBJECT('scratchpad','obsolete'),1,1)"
     );
-    expect(rows[0]?.push).toBe('true');
+    await runServerMysqlMigrations(pool, personalPlan);
+    const connection = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 70)!.up(connection);
+    } finally {
+      connection.release();
+    }
+    await runServerMysqlMigrations(pool, personalPlan);
+    const [rows] = await pool.query<mysql.RowDataPacket[]>('SELECT * FROM users WHERE id=61');
+    expect(rows[0]).not.toHaveProperty('workbench_notes');
+    expect(rows[0]).toMatchObject({
+      username: 'previous',
+      notification_preferences: { push: true }
+    });
   });
 });
 

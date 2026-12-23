@@ -27,6 +27,7 @@ export function registerRealtimeRoutes(input: {
   readonly nodeControl: NodeControl;
   readonly publicOrigin: string | undefined;
   readonly sessionShares?: SessionShares;
+  readonly registerMiniAppLive?: (routes: FastifyInstance) => void;
   readonly relayAccess?: {
     readonly credentials: Pick<MarctlUserCredentials, 'authenticateContext'>;
     readonly canUseNode: (userId: number, nodeId: string) => Promise<boolean>;
@@ -50,6 +51,7 @@ export function registerRealtimeRoutes(input: {
     await routes.register(websocket, {
       options: { perMessageDeflate }
     });
+    input.registerMiniAppLive?.(routes);
     const desktopWebSockets = new DesktopWebSocketDispatcher(routes.websocketServer);
     const nodeRelayWebSockets = new DesktopWebSocketDispatcher(
       routes.websocketServer,

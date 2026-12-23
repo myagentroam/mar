@@ -82,7 +82,11 @@ export function registerWebStaticRoutes(app: FastifyInstance, directory: string)
       );
     }
 
-    const name = path.slice(1);
+    const miniApp = /^[/]apps[/][a-f0-9-]{36}([/](?:snapshots|shares)[/][a-f0-9-]{36})?[/]?$/u.exec(
+      path
+    );
+    if (miniApp && !path.endsWith('/')) return reply.redirect(path + '/', 308);
+    const name = miniApp ? (miniApp[1] ? 'mini-app-preview.html' : 'mini-app.html') : path.slice(1);
     let file = await distributionFile(root, name);
     if (file === undefined && path.startsWith('/docs/')) {
       file =
@@ -99,6 +103,7 @@ export function registerWebStaticRoutes(app: FastifyInstance, directory: string)
     }
     if (file === undefined) return sendError(reply, 404, 'ROUTE_NOT_FOUND');
 
+    if (path === '/mini-app-ui.js') reply.header('access-control-allow-origin', '*');
     const etag = `W/"${file.metadata.size.toString(16)}-${Math.trunc(file.metadata.mtimeMs).toString(16)}"`;
     const lastModified = file.metadata.mtime.toUTCString();
     const immutable = path.startsWith('/assets/') && /[-.][\w-]{8}\.[a-z0-9]+$/iu.test(path);

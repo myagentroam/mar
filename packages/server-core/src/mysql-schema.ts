@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto';
+import { miniAppPolicySchema } from './mini-apps/mini-app-organization-policy.js';
+import { miniAppShareSchema } from './mini-apps/mini-app-shares.js';
+import { miniAppDeliverySchema } from './mini-apps/mini-app-delivery-schema.js';
+import { miniAppMysqlSchema } from './mini-apps/mini-app-mysql-schema.js';
 import { mailTemplatesEnUS } from './i18n/mail-templates.en-US.js';
 import { mailTemplatesZhCN } from './i18n/mail-templates.zh-CN.js';
 import type { MysqlMigrationConnection } from './mysql-migration-contracts.js';
@@ -12,6 +17,14 @@ import releasedHistory from './released-history-v64.json' with { type: 'json' };
 
 // Physical keys are not installed. These logical links are still checked on every startup.
 const coreReferences = [
+  ['mini_app_policies', 'app_id', 'mini_apps', 'id'],
+  ['mini_apps', 'owner_user_id', 'users', 'id'],
+  ['mini_app_snapshots', 'app_id', 'mini_apps', 'id'],
+  ['mini_app_files', 'snapshot_id', 'mini_app_snapshots', 'id'],
+  ['mini_app_users', 'user_id', 'users', 'id'],
+  ['mini_app_users', 'app_id', 'mini_apps', 'id'],
+  ['mini_app_data', 'user_id', 'users', 'id'],
+  ['mini_app_data', 'app_id', 'mini_apps', 'id'],
   ['temporary_secrets', 'user_id', 'users', 'id'],
   ['mar_agent_models', 'owner_user_id', 'users', 'id'],
   ['mar_agent_models', 'created_by', 'users', 'id'],
@@ -59,7 +72,15 @@ const temporarySchema = {
   temporary_secrets:
     "CREATE TABLE `temporary_secrets` (\n  `id` char(36) NOT NULL,\n  `user_id` bigint unsigned NOT NULL,\n  `kind` enum('workspace','chat','draft') NOT NULL,\n  `node_id` varbinary(512) NOT NULL,\n  `target_id` varbinary(1024) NOT NULL,\n  `name` varchar(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  `secret_value` mediumtext NOT NULL,\n  `expires_at` bigint NOT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `temporary_scope_name` (`user_id`,`kind`,`node_id`,`target_id`,`name`),\n  KEY `temporary_expiry` (`expires_at`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
 };
-export const CORE_MYSQL_SCHEMA: MysqlSchema = { ...CORE_MYSQL_SCHEMA_V64, ...temporarySchema };
+export const CORE_MYSQL_SCHEMA: MysqlSchema = {
+  ...CORE_MYSQL_SCHEMA_V64,
+  users: baseline.users.replace('  `workbench_notes` json DEFAULT NULL,\n', ''),
+  ...temporarySchema,
+  ...miniAppMysqlSchema,
+  ...miniAppDeliverySchema,
+  ...miniAppShareSchema,
+  ...miniAppPolicySchema
+};
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -136,6 +157,7 @@ const installationTemplates = [
   ['notification-zh-CN', 'NOTIFICATION', 'zh-CN', mailTemplatesZhCN.notification, 2]
 ] as const;
 
+const retireNotes = 'ALTER TABLE `users` DROP COLUMN `workbench_notes`';
 export const CORE_MYSQL_MIGRATIONS = [
   {
     ...coreInstallation,
@@ -162,5 +184,23 @@ export const CORE_MYSQL_MIGRATIONS = [
     },
     releasedHistory
   },
-  createMysqlBaselineMigration('core_temporary_secrets', temporarySchema, undefined, 65)
+  createMysqlBaselineMigration('core_temporary_secrets', temporarySchema, undefined, 65),
+  createMysqlBaselineMigration('core_mini_apps', miniAppMysqlSchema, undefined, 66),
+  createMysqlBaselineMigration('core_mini_app_deliveries', miniAppDeliverySchema, undefined, 67),
+  createMysqlBaselineMigration('core_mini_app_shares', miniAppShareSchema, undefined, 68),
+  createMysqlBaselineMigration('core_mini_app_policies', miniAppPolicySchema, undefined, 69),
+  {
+    version: 70,
+    name: 'core_retire_workbench_notes',
+    checksum: createHash('sha256').update(retireNotes).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      // ALTER may have committed before the migration ledger was updated.
+      const [columns] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='workbench_notes'"
+      );
+      if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (columns.length) await connection.query(retireNotes);
+      await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
+    }
+  }
 ] as const;

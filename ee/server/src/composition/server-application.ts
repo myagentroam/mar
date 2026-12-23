@@ -58,6 +58,7 @@ import { prepareMysqlDatabase } from '../mysql/connection.js';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { Pool } from 'mysql2/promise';
 import { MysqlEnvironmentSecretService } from '../mysql/environment-secret-service.js';
+import { lockOrganizationReference } from '../rbac/organization-reference.js';
 import { OrganizationService } from '../rbac/organization-service.js';
 import { registerOrganizationRoutes } from '../route/organization-routes.js';
 import { EnterpriseUserService } from '../rbac/enterprise-user-service.js';
@@ -90,8 +91,7 @@ import { registerMarctlRoutes, openCliTerminal } from '@myagentroam/server-core/
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
-import { registerWorkbenchNotesRoutes } from '@myagentroam/server-core/workbench-notes-routes';
-import { WorkbenchNotesStore } from '@myagentroam/server-core/workbench-notes-store';
+import { registerMiniAppRoutes } from '@myagentroam/server-core/mini-apps';
 import { registerPersonalInstructionRoutes } from '../route/personal-instruction-routes.js';
 import { PersonalInstructionService } from '../service/personal-instruction-service.js';
 import { PersonalGitService } from '@myagentroam/server-core/personal-git-service';
@@ -388,6 +388,23 @@ export async function composeServerApplication(
         workSignal: async (nodeId, id) => workWake.subscriptions.signal(nodeId, id),
         workApproval: async (nodeId, registration) => workWake.approval(nodeId, registration),
         personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
+        invalidateMiniAppLogin: (hash) => miniApps.invalidateLogin(hash),
+        miniAppRecovery: (nodeId) => miniApps.chat.schedule(nodeId),
+        miniAppTool: async (nodeId, input) => {
+          const chat = await conversationDirectory.readItem(
+            input.userId,
+            nodeId,
+            input.conversationId
+          );
+          if (
+            !chat ||
+            chat.templateId !== input.templateId ||
+            !(await authorizeConversation(input.userId, nodeId, chat.templateId))
+          )
+            throw Error('CONVERSATION_NOT_FOUND');
+          if (input.command.action === 'callback') return miniApps.chat.callback(nodeId, input);
+          return miniApps.invoke(input);
+        },
         automationTool: (nodeId, input) =>
           'conversationId' in input
             ? automationCommands.invokeConversation(nodeId, input)
@@ -422,7 +439,7 @@ export async function composeServerApplication(
           const { userId } = target;
           if (
             'conversationId' in target &&
-            !(await authorizeSecretChat(userId, nodeId, target.conversationId))
+            !(await authorizeOwnedConversation(userId, nodeId, target.conversationId))
           )
             throw new Error('CONVERSATION_NOT_FOUND');
           const base =
@@ -889,7 +906,34 @@ export async function composeServerApplication(
       marAgentRuntimeModels,
       audits
     });
+    const miniApps = registerMiniAppRoutes(app, {
+      webRoot: options.webRoot,
+      lockOrganizationTree: (db) => lockOrganizationReference(db, 1),
+      organizations: async (user, db) => {
+        const status = await licenses.status();
+        if (status.edition === 'COMMUNITY' || status.state === 'ENTERPRISE_FROZEN')
+          return { member: null, managed: [] };
+        const actor = await authorization.actorContext(user, db);
+        return {
+          member: actor?.organizationId ?? null,
+          managed:
+            actor && actor.role !== 'MEMBER'
+              ? await authorization.managedOrganizationIds(user, db)
+              : []
+        };
+      },
+      conversationRuntime: () => conversationRuntime,
+      supportsDelivery: (nodeId) => nodeControl.nodeCapabilities(nodeId)?.miniAppAdmission === 1,
+      canBind: authorizeOwnedConversation,
+      settingsKey: runtimeCredentialHmacKey,
+      pool: mysqlPool,
+      database,
+      now,
+      publicOrigin,
+      push: (user, event) => nodeControl.pushUserWorkbench(user, event)
+    });
     registerRealtimeRoutes({
+      registerMiniAppLive: miniApps.registerLive,
       app,
       database,
       nodeControl,
@@ -1154,7 +1198,11 @@ export async function composeServerApplication(
       publicOrigin,
       marctlServerUrlForNode
     });
-    async function authorizeSecretChat(userId: number, nodeId: string, conversationId: string) {
+    async function authorizeOwnedConversation(
+      userId: number,
+      nodeId: string,
+      conversationId: string
+    ) {
       const item = await conversationDirectory.readItem(userId, nodeId, conversationId);
       return !!item && authorizeConversation(userId, nodeId, item.templateId);
     }
@@ -1164,7 +1212,7 @@ export async function composeServerApplication(
       secrets: environmentSecrets,
       composer: {
         resolver: environmentSecrets,
-        authorizeChat: authorizeSecretChat
+        authorizeChat: authorizeOwnedConversation
       },
       publicOrigin
     });
@@ -1179,7 +1227,7 @@ export async function composeServerApplication(
       registerEnterpriseUserRoutes({
         app,
         database,
-        users: new EnterpriseUserService(database, authorization, now),
+        users: new EnterpriseUserService(database, authorization, now, miniApps.membership),
         publicOrigin,
         nodeControl
       });
@@ -1315,13 +1363,6 @@ export async function composeServerApplication(
       database,
       prompts: quickPrompts,
       publicOrigin
-    });
-    registerWorkbenchNotesRoutes({
-      app,
-      sessions: database,
-      store: new WorkbenchNotesStore(mysqlPool),
-      publicOrigin,
-      databaseError
     });
     registerPersonalInstructionRoutes({
       app,

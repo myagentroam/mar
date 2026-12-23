@@ -21,6 +21,7 @@ export type HostedInput = {
 };
 type Admission = HostedInput &
   (
+    | { miniAppDelivery: import('@myagentroam/protocol').MiniAppDeliveryHint }
     | {
         automation: ConversationAutomation;
         templateId: string;
@@ -56,6 +57,12 @@ export async function sendHostedInput(runtime: ConversationContextDependencies, 
       throw new Error('CONVERSATION_TEMPLATE_NOT_PUBLISHED');
     input.signal.throwIfAborted();
     input.authorize();
+  } else if ('miniAppDelivery' in input) {
+    if (!prepared.available) throw Error('CONVERSATION_TEMPLATE_NOT_PUBLISHED');
+    prepared.preparedExecution.dispatchHints = {
+      ...prepared.preparedExecution.dispatchHints,
+      miniAppDelivery: input.miniAppDelivery
+    };
   } else {
     const hints = prepared.preparedExecution.dispatchHints;
     if (
@@ -84,7 +91,7 @@ export async function sendHostedInput(runtime: ConversationContextDependencies, 
     }
   ).catch((error: unknown) => {
     if (
-      !('automation' in input) &&
+      'queueSource' in input &&
       !input.wake &&
       definiteNodeRejection(error) === 'CONVERSATION_RUN_ACTIVE'
     )

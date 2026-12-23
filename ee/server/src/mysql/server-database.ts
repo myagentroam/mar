@@ -432,6 +432,21 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM user_git_configurations WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM web_push_clients WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM session_shares WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_retention WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_shares WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_bindings WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_deliveries WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_data WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_users WHERE user_id=?', [userId]);
+      await connection.execute(
+        'DELETE f FROM mini_app_files f JOIN mini_app_snapshots s ON f.snapshot_id=s.id JOIN mini_apps a ON a.id=s.app_id WHERE a.owner_user_id=?',
+        [userId]
+      );
+      await connection.execute(
+        'DELETE s FROM mini_app_snapshots s JOIN mini_apps a ON a.id=s.app_id WHERE a.owner_user_id=?',
+        [userId]
+      );
+      await connection.execute('DELETE FROM mini_apps WHERE owner_user_id=?', [userId]);
       await connection.execute('DELETE FROM temporary_secrets WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM user_sessions WHERE user_id=?', [userId]);
       for (const table of [

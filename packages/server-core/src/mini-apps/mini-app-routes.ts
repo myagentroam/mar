@@ -1,0 +1,595 @@
+import { registerMiniAppInstallation } from './mini-app-installation.js';
+import { createMiniAppIcons } from './mini-app-icon.js';
+import { createMiniAppMembership } from './mini-app-membership.js';
+import { MiniAppAccess, readMiniAppManifest } from './mini-app-access.js';
+import type { MiniAppOrganizations } from './mini-app-organization-policy.js';
+import { requestIp } from '../auth.js';
+import { MiniAppShares } from './mini-app-shares.js';
+import { createMiniAppChat } from './mini-app-chat.js';
+import { miniAppChatSchema, miniAppSendSchema, miniAppRequestId } from './mini-app-deliveries.js';
+import type { ConversationContextDependencies } from '../conversation-context.js';
+import { createMiniAppCommands } from './mini-app-commands.js';
+import { exportMiniAppPackage } from './mini-app-package.js';
+import { MiniAppSnapshotConflict, MiniAppRevisionConflict } from './mini-app-access.js';
+import { MiniAppSettingsRepository } from './mini-app-settings-repository.js';
+import { createMiniAppEventHub } from './mini-app-event-hub.js';
+import { MiniAppDataStore, miniAppDataKey, miniAppListQuery } from './mini-app-data-store.js';
+import { registerZipBody } from '../zip-body.js';
+import { randomBytes } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Pool } from 'mysql2/promise';
+import { z } from 'zod';
+import { miniAppLimits, type MiniAppManifest } from '@myagentroam/protocol';
+import { protectedAdmin, type SessionLookup } from '../session.js';
+import { writableActor } from '../conversation-http-support.js';
+import { sendError } from '../http-errors.js';
+import { MiniAppSnapshotRepository } from './mini-app-snapshot-repository.js';
+import {
+  createMiniAppRuntimeLeases,
+  type MiniAppRuntimeTarget
+} from './mini-app-runtime-leases.js';
+import { registerMiniAppResourceRoutes } from './mini-app-resource-routes.js';
+
+const root = '/api/experimental/apps',
+  item = root + '/:appId',
+  runtime = '/api/experimental/app-runtime/:runtimeId';
+const uuid = z.string().uuid();
+const surface = z.enum(['standalone', 'widget']).default('standalone');
+const errors: Record<string, number> = {
+  APP_SHARE_RATE_LIMITED: 429,
+  APP_SHARE_INVALID: 403,
+  APP_CHAT_REQUIRED: 409,
+  APP_REQUEST_NOT_FOUND: 404,
+  APP_RECEIPT_EXPIRED: 410,
+  APP_PAYLOAD_LIMIT: 413,
+  REQUEST_ID_CONFLICT: 409,
+  ACCEPTANCE_UNCONFIRMED: 503,
+  ACCEPTANCE_REJECTED: 409,
+  ACCEPTANCE_UNRECOVERABLE: 410,
+  CONFIG_INVALID: 400,
+  CONFIG_UNDECLARED: 400,
+  CONFIG_REQUIRED: 409,
+  CONFIG_INCOMPATIBLE: 409,
+  APP_REQUEST_INVALID: 400,
+  APP_DATA_LIMIT: 413,
+  APP_NOT_FOUND: 404,
+  APP_SNAPSHOT_NOT_FOUND: 404,
+  APP_PACKAGE_INVALID: 400,
+  APP_PACKAGE_LIMIT: 413,
+  APP_CONFLICT: 409,
+  APP_CREATION_CONFLICT: 409,
+  APP_NOT_PUBLISHED: 409,
+  ADAPTATION_REQUIRED: 409,
+  APP_DISABLED: 403,
+  APP_ENTRY_UNAVAILABLE: 409,
+  APP_RUNTIME_EXPIRED: 403,
+  APP_PREVIEW_INVALID: 403
+};
+type MiniAppPreviewTicket = {
+  sessionHash: string | undefined;
+  user: number;
+  app: string;
+  snapshot: string;
+  surface: z.infer<typeof surface>;
+  expiresAt: number;
+  exchanging?: boolean;
+};
+function entry(m: MiniAppManifest, surface: string) {
+  if (surface === 'widget' && !m.widget) throw Error('APP_ENTRY_UNAVAILABLE');
+  return surface === 'widget' ? (m.widget?.entry ?? m.entry) : m.entry;
+}
+function id(request: FastifyRequest) {
+  return uuid.parse((request.params as { appId: string }).appId);
+}
+
+/** The HTTP composition binds account and guest-free preview admission to one
+ * snapshot repository. Resource and SDK calls consume the resulting fixed run, not caller IDs. */
+export function registerMiniAppRoutes(
+  server: FastifyInstance,
+  options: {
+    pool: Pool;
+    webRoot?: string | undefined;
+    organizations: MiniAppOrganizations;
+    lockOrganizationTree: NonNullable<MiniAppAccess['lockOrganizationTree']>;
+    conversationRuntime: () => ConversationContextDependencies;
+    supportsDelivery: (nodeId: string) => boolean;
+    canBind: (user: number, nodeId: string, conversationId: string) => Promise<boolean>;
+    settingsKey: Buffer;
+    now: () => number;
+    database: SessionLookup & { isSessionHashActive(user: number, hash: string): boolean };
+    publicOrigin: string | undefined;
+    push: (user: number, event: object) => void;
+  }
+) {
+  const { pool, now, database, publicOrigin } = options;
+  const access = new MiniAppAccess(options.organizations, options.lockOrganizationTree);
+  const events = createMiniAppEventHub(options.push);
+  const chat = createMiniAppChat(
+    pool,
+    now,
+    options.conversationRuntime,
+    events.changed,
+    options.supportsDelivery,
+    access
+  );
+  const shares = new MiniAppShares(pool, options.settingsKey, now, access);
+  const tickets = new Map<string, MiniAppPreviewTicket>();
+  const settings = new MiniAppSettingsRepository(pool, options.settingsKey, access);
+  const membership = createMiniAppMembership(pool, settings, now);
+  const snapshots = new MiniAppSnapshotRepository(
+    pool,
+    now,
+    (snapshot): boolean =>
+      runs.pins(snapshot) ||
+      Array.from(tickets.values()).some((t) => t.snapshot === snapshot && t.expiresAt > now()),
+    access
+  );
+  const runs = createMiniAppRuntimeLeases({
+    now,
+    onDrop: events.end,
+    authorize: async (t) =>
+      (t.source !== 'share' || (await shares.active(t.shareId))) &&
+      (t.source === 'share' ||
+        t.sessionHash === undefined ||
+        database.isSessionHashActive(t.userId, t.sessionHash)) &&
+      (await snapshots.available(t.userId, t.appId, t.source)),
+    read: (t, path): Promise<Buffer | undefined> => snapshots.file(t.snapshotId, path)
+  });
+  const store = new MiniAppDataStore(pool, now, events.changed);
+  function preview(
+    user: number,
+    appId: string,
+    snapshotId: string,
+    mode: z.infer<typeof surface>,
+    sessionHash?: string
+  ) {
+    return snapshots.admit(user, appId, snapshotId, (snapshot, m) => {
+      entry(m, mode);
+      const token = randomBytes(32).toString('base64url');
+      const expiresAt = now() + 60000;
+      tickets.set(token, {
+        sessionHash,
+        user: user,
+        app: appId,
+        snapshot,
+        surface: mode,
+        expiresAt
+      });
+      return {
+        snapshotId: snapshot,
+        surface: mode,
+        expiresAt,
+        url: `/apps/${appId}/snapshots/${snapshot}/#preview=${token}`
+      };
+    });
+  }
+  function write(request: FastifyRequest, reply: FastifyReply) {
+    return writableActor(database, request, reply, publicOrigin);
+  }
+  function invalidate(user: number | null, appId: string) {
+    runs.revoke((target) => target.appId === appId && (user === null || target.userId === user));
+    for (const [key, ticket] of tickets)
+      if (ticket.app === appId && (user === null || ticket.user === user)) tickets.delete(key);
+  }
+  server.register(async (app) => {
+    const timer = setInterval(() => {
+      runs.sweep();
+      void Promise.all([membership.sweep(), chat.ledger.prune()]).catch(() =>
+        app.log.warn('Mini App retention cleanup failed')
+      );
+      for (const [key, ticket] of tickets) if (ticket.expiresAt <= now()) tickets.delete(key);
+    }, 60000);
+    timer.unref();
+    app.addHook('onReady', async () => chat.start());
+    app.addHook('preClose', async () => {
+      chat.close();
+      clearInterval(timer);
+      tickets.clear();
+      runs.revoke(() => true);
+    });
+    app.addHook('onRequest', async (_req, reply) => {
+      reply.header('cache-control', 'no-store');
+    });
+    app.setErrorHandler((error, request, reply) => {
+      if (error instanceof z.ZodError) return sendError(reply, 400, 'APP_REQUEST_INVALID');
+      if (error instanceof MiniAppRevisionConflict)
+        return sendError(reply, 409, 'REVISION_CONFLICT', {
+          parameters: { currentRevision: String(error.currentRevision) }
+        });
+      if (error instanceof MiniAppSnapshotConflict)
+        return sendError(reply, 409, 'APP_CONFLICT', {
+          parameters: {
+            draftSnapshotId: error.current.draftSnapshotId,
+            publishedSnapshotId: error.current.publishedSnapshotId ?? ''
+          }
+        });
+      if (error instanceof Error && Object.hasOwn(errors, error.message))
+        return sendError(reply, errors[error.message]!, error.message);
+      throw error;
+    });
+    registerMiniAppResourceRoutes(app, runs.resource);
+
+    registerZipBody(app);
+    for (const path of [root, item])
+      app.get(path, async (request, reply) => {
+        const actor = protectedAdmin(database, request, reply);
+        if (!actor) return;
+        const list = await snapshots.list(actor.userId, path === root ? undefined : id(request));
+        return path === root ? { items: list } : list[0];
+      });
+    const renderIcon = createMiniAppIcons();
+    async function snapshotIcon(snapshot: string, manifest: MiniAppManifest) {
+      if (!manifest.icon) return;
+      const data = await snapshots.file(snapshot, manifest.icon);
+      return (await renderIcon(manifest.icon, data)).icons.get(180);
+    }
+    app.get(item + '/icon', async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (!actor) return;
+      const row = await access.require(pool, actor.userId, id(request), 'use');
+      const { v } = z.strictObject({ v: uuid }).parse(request.query);
+      if (!row.canManage && row.published_id !== v) return reply.code(404).send();
+      const manifest = await readMiniAppManifest(pool, row.id, v);
+      const png = await snapshotIcon(v, manifest);
+      if (!png) return reply.code(404).send();
+      return reply.header('X-Content-Type-Options', 'nosniff').type('image/png').send(png);
+    });
+    registerMiniAppInstallation(
+      app,
+      (id) => snapshots.installation(id),
+      options.webRoot,
+      renderIcon
+    );
+    app.get(root + '/organizations', async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (actor) return access.organizations(actor.userId);
+    });
+    app.post(root, { bodyLimit: miniAppLimits.compressed }, async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const { creationId, organizationId } = z
+        .strictObject({
+          creationId: uuid,
+          organizationId: z.coerce.number().int().positive().optional()
+        })
+        .parse(request.query);
+      if (!Buffer.isBuffer(request.body)) return sendError(reply, 400, 'APP_PACKAGE_INVALID');
+      return snapshots.create(actor.userId, creationId, request.body, organizationId);
+    });
+    app.post(
+      item + '/snapshots',
+      { bodyLimit: miniAppLimits.compressed },
+      async (request, reply) => {
+        const actor = write(request, reply);
+        if (!actor) return;
+        const { expectedDraftSnapshotId } = z
+          .strictObject({ expectedDraftSnapshotId: uuid })
+          .parse(request.query);
+        if (!Buffer.isBuffer(request.body)) return sendError(reply, 400, 'APP_PACKAGE_INVALID');
+        return snapshots.save(actor.userId, id(request), expectedDraftSnapshotId, request.body);
+      }
+    );
+    app.get(item + '/snapshots/:snapshotId/source', async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (!actor) return;
+      const { snapshotId } = z.object({ snapshotId: uuid }).parse(request.params);
+      const zip = exportMiniAppPackage(await snapshots.read(actor.userId, id(request), snapshotId));
+      return reply
+        .type('application/zip')
+        .header('content-disposition', 'attachment; filename="mini-app.zip"')
+        .send(zip);
+    });
+    for (const action of ['publish', 'discard'] as const)
+      app.post(
+        item + (action === 'publish' ? '/publish' : '/discard-draft'),
+        async (request, reply) => {
+          const actor = write(request, reply);
+          if (!actor) return;
+          const body = z
+            .strictObject({
+              snapshotId: uuid,
+              expectedPublishedSnapshotId: uuid.nullable(),
+              audience: z.enum(['members', 'managers']).optional()
+            })
+            .parse(request.body);
+          const result = await snapshots.changeRelease(
+            actor.userId,
+            id(request),
+            action,
+            body.snapshotId,
+            body.expectedPublishedSnapshotId,
+            body.audience
+          );
+          if (body.audience) await runs.recheck(id(request));
+          return result;
+        }
+      );
+    app.route({
+      method: ['GET', 'PATCH'],
+      url: item + '/settings',
+      handler: async (request, reply) => {
+        const editing = request.method === 'PATCH';
+        const actor = editing ? write(request, reply) : protectedAdmin(database, request, reply);
+        if (!actor) return;
+        const { draft } = z
+          .strictObject({ draft: z.literal('true').optional() })
+          .parse(request.query);
+        const patch = editing
+          ? z
+              .strictObject({
+                snapshotId: uuid,
+                revision: z.number().int().safe().nonnegative(),
+                chat: miniAppChatSchema.nullable().optional(),
+                changes: z.record(z.unknown())
+              })
+              .parse(request.body)
+          : undefined;
+        if (patch?.chat && !options.supportsDelivery(patch.chat.nodeId))
+          throw Error('APP_CHAT_REQUIRED');
+        if (
+          patch?.chat &&
+          !(await options.canBind(actor.userId, patch.chat.nodeId, patch.chat.conversationId))
+        )
+          throw Error('APP_CHAT_REQUIRED');
+        return settings.settings(actor.userId, id(request), !!draft, patch);
+      }
+    });
+    app.route({
+      method: ['GET', 'PATCH'],
+      url: item + '/defaults',
+      handler: async (request, reply) => {
+        const editing = request.method === 'PATCH';
+        const actor = editing ? write(request, reply) : protectedAdmin(database, request, reply);
+        if (!actor) return;
+        const patch = editing
+          ? z
+              .strictObject({
+                revision: z.number().int().nonnegative(),
+                snapshotId: uuid,
+                changes: z.record(z.unknown()),
+                defaultEnabled: z.boolean(),
+                externalSharing: z.boolean()
+              })
+              .parse(request.body)
+          : undefined;
+        const appId = id(request),
+          result = await settings.defaults(actor.userId, appId, patch);
+        if (patch) await runs.recheck(appId);
+        return result;
+      }
+    });
+    app.patch(item + '/preferences', async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const patch = z
+        .strictObject({
+          enabled: z.boolean().nullable().optional(),
+          pinOrder: z.number().int().min(0).max(100000).nullable().optional()
+        })
+        .parse(request.body);
+      const appId = id(request);
+      const result = await settings.preferences(actor.userId, appId, patch);
+      if (!result.enabled) invalidate(actor.userId, appId);
+      return result;
+    });
+    app.delete(item, async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const appId = id(request);
+      await snapshots.remove(actor.userId, appId);
+      invalidate(null, appId);
+      return reply.code(204).send();
+    });
+    app.post(item + '/preview', async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const appId = id(request);
+      const body = z.strictObject({ snapshotId: uuid, surface }).parse(request.body);
+      return preview(actor.userId, appId, body.snapshotId, body.surface, actor.sessionHash);
+    });
+    app.get(item + '/shares', async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (actor) return { items: await shares.list(actor.userId, id(request)) };
+    });
+    app.post(item + '/shares', async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const { snapshotId, days, publicAccess } = z
+        .strictObject({
+          snapshotId: uuid,
+          days: z.number().int().min(1).max(30),
+          publicAccess: z.boolean().default(false)
+        })
+        .parse(request.body);
+      return shares.create(actor.userId, id(request), snapshotId, days, publicAccess);
+    });
+    app.delete(item + '/shares/:shareId', async (request, reply) => {
+      const actor = write(request, reply);
+      if (!actor) return;
+      const { appId, shareId } = z.object({ appId: uuid, shareId: uuid }).parse(request.params);
+      if (await shares.revoke(actor.userId, appId, shareId))
+        runs.revoke((t) => t.source === 'share' && t.shareId === shareId);
+      return reply.code(204).send();
+    });
+    app.post(item + '/runtime', async (request, reply) => {
+      const appId = id(request);
+      const body = z
+        .union([
+          z.strictObject({ token: z.string().min(1).max(128) }),
+          z.strictObject({ surface }),
+          z.strictObject({
+            shareId: uuid,
+            password: z
+              .string()
+              .regex(/^[0-9]{6}$/u)
+              .optional()
+          })
+        ])
+        .parse(request.body);
+      let userId: number,
+        snapshotId: string | undefined,
+        mode: z.infer<typeof surface>,
+        source: Pick<MiniAppRuntimeTarget, 'source'> &
+          (
+            | { source: 'preview'; sessionHash: string | undefined }
+            | { source: 'published'; sessionHash: string }
+            | { source: 'share'; shareId: string; shareExpiresAt: number }
+          );
+      if ('shareId' in body) {
+        const access = await shares.authenticate(
+          appId,
+          body.shareId,
+          body.password,
+          requestIp(request)
+        );
+        userId = access.userId;
+        mode = 'standalone';
+        source = { source: 'share', shareId: body.shareId, shareExpiresAt: access.shareExpiresAt };
+      } else if ('token' in body) {
+        const ticket = tickets.get(body.token);
+        if (!ticket || ticket.exchanging || ticket.app !== appId || ticket.expiresAt <= now())
+          throw Error('APP_PREVIEW_INVALID');
+        ticket.exchanging = true;
+        userId = ticket.user;
+        snapshotId = ticket.snapshot;
+        mode = ticket.surface;
+        source = { source: 'preview', sessionHash: ticket.sessionHash };
+      } else {
+        const actor = write(request, reply);
+        if (!actor) return;
+        userId = actor.userId;
+        mode = body.surface;
+        source = { source: 'published', sessionHash: actor.sessionHash };
+      }
+      const admission = await snapshots
+        .admit(userId, appId, snapshotId, (snapshot, m) => {
+          if (
+            source.source !== 'share' &&
+            source.sessionHash !== undefined &&
+            !database.isSessionHashActive(userId, source.sessionHash)
+          )
+            throw Error('APP_RUNTIME_EXPIRED');
+          if ('token' in body && (tickets.get(body.token)?.expiresAt ?? 0) <= now())
+            throw Error('APP_PREVIEW_INVALID');
+          const file = entry(m, mode);
+          const run = runs.open({
+            ...source,
+            appId,
+            userId,
+            snapshotId: snapshot,
+            entry: file,
+            sdk: m.apiRevision !== null
+          });
+          return {
+            ...run,
+            entry: `/api/experimental/app-resources/${run.resourceId}/${file.split('/').map(encodeURIComponent).join('/')}`,
+            appId,
+            userId: String(userId),
+            manifest: m,
+            snapshotId: snapshot,
+            surface: mode,
+            mode: source.source
+          };
+        })
+        .finally(() => {
+          if ('token' in body) tickets.delete(body.token);
+        });
+      // Preview and guest pages have no authenticated catalog URL. Bind the
+      // image to this admission rather than publishing a draft or a lease URL.
+      if (source.source !== 'published') {
+        const png = await snapshotIcon(admission.snapshotId, admission.manifest);
+        if (png) return { ...admission, icon: 'data:image/png;base64,' + png.toString('base64') };
+      }
+      return admission;
+    });
+
+    async function operation(request: FastifyRequest) {
+      const { runtimeId } = z.object({ runtimeId: z.string() }).parse(request.params);
+      const target = await runs.resolve(
+        runtimeId,
+        String(request.headers['x-mar-app-runtime'] ?? '')
+      );
+      if (!target || !target.sdk) throw Error('APP_RUNTIME_EXPIRED');
+      return target;
+    }
+    app.post(runtime + '/agent', async (request) =>
+      chat.ledger.send(await operation(request), miniAppSendSchema.parse(request.body))
+    );
+    app.get(runtime + '/agent', async (request) =>
+      chat.ledger.get(
+        await operation(request),
+        z.strictObject({ requestId: miniAppRequestId }).parse(request.query).requestId
+      )
+    );
+    app.get(runtime + '/config', async (request) => {
+      const target = await operation(request);
+      const { key } = z.strictObject({ key: miniAppDataKey }).parse(request.query);
+      return settings.config(target, key);
+    });
+    app.get(runtime + '/data', async (request) => {
+      const target = await operation(request);
+      const query = z
+        .union([z.strictObject({ key: miniAppDataKey }), miniAppListQuery])
+        .parse(request.query);
+      return 'key' in query ? store.get(target, query.key) : store.list(target, query);
+    });
+    app.route({
+      method: ['PUT', 'DELETE'],
+      url: runtime + '/data',
+      handler: async (request) => {
+        const target = await operation(request);
+        const { key } = z.strictObject({ key: miniAppDataKey }).parse(request.query);
+        const base = z.number().int().safe().nonnegative();
+        if (request.method === 'DELETE') {
+          const { ifRevision } = z.strictObject({ ifRevision: base }).parse(request.body);
+          return store.write(target, key, ifRevision, null);
+        }
+        const { ifRevision, value } = z
+          .strictObject({ ifRevision: base, value: z.unknown().refine((v) => v !== undefined) })
+          .parse(request.body);
+        return store.write(target, key, ifRevision, { value });
+      }
+    });
+    app.post(runtime + '/renew', async (request, reply) => {
+      const { runtimeId } = z.object({ runtimeId: z.string() }).parse(request.params);
+      const expiresAt = await runs.renew(
+        runtimeId,
+        String(request.headers['x-mar-app-runtime'] ?? '')
+      );
+      return expiresAt ? { expiresAt } : sendError(reply, 403, 'APP_RUNTIME_EXPIRED');
+    });
+    app.delete(runtime, async (request, reply) => {
+      const { runtimeId } = z.object({ runtimeId: z.string() }).parse(request.params);
+      runs.close(runtimeId, String(request.headers['x-mar-app-runtime'] ?? ''));
+      return reply.code(204).send();
+    });
+  });
+  const invoke = createMiniAppCommands(snapshots, store, preview);
+  return {
+    chat,
+    invalidateLogin(hash: string) {
+      runs.revoke((t) => t.source !== 'share' && t.sessionHash === hash);
+      for (const [key, ticket] of tickets) if (ticket.sessionHash === hash) tickets.delete(key);
+    },
+    membership: {
+      move: membership.move,
+      removed: (user: number, ids: string[]) => {
+        for (const id of ids) invalidate(user, id);
+      }
+    },
+    async invoke(request: Parameters<typeof invoke>[0]) {
+      const result = await invoke(request);
+      if (request.command.action === 'save' || request.command.action === 'publish') {
+        if (request.command.action === 'publish' && request.command.audience)
+          await runs.recheck(request.command.appId);
+        if (result && typeof result === 'object' && 'appId' in result)
+          events.changed(
+            { userId: request.userId, appId: String(result.appId) },
+            { type: 'resync' }
+          );
+      }
+      return result;
+    },
+    registerLive: (routes: FastifyInstance) => events.register(routes, runs, publicOrigin)
+  };
+}

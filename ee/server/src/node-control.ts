@@ -1,3 +1,4 @@
+import { miniAppToolRequestSchema, type MiniAppToolRequest } from '@myagentroam/protocol';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import type { ModelUsageStore } from '@myagentroam/server-core/model-usage-store';
@@ -171,6 +172,9 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     nodeId: string,
     input: import('@myagentroam/protocol').PersonalAgentRequest
   ) => Promise<unknown>;
+  readonly invalidateMiniAppLogin?: (hash: string) => void;
+  readonly miniAppRecovery?: (nodeId: string) => void;
+  readonly miniAppTool?: (nodeId: string, input: MiniAppToolRequest) => Promise<unknown>;
   readonly automationTool?: (
     nodeId: string,
     input: AutomationToolRequest | ConversationToolRequest
@@ -228,6 +232,7 @@ export class NodeControl extends NodeIdentityControl {
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
       conversationRecentRuns: true,
+      ...(this.consumers.miniAppTool ? { miniApps: { apiVersion: 1 } } : {}),
       conversationAutomation: { apiVersion: 1 },
       ...(this.consumers.temporaryEnvironment ? { temporaryEnvironment: { apiVersion: 1 } } : {}),
       notificationChannels: {
@@ -401,6 +406,7 @@ export class NodeControl extends NodeIdentityControl {
   }
 
   protected override onNodeConnected(nodeId: string, replaced: boolean): void {
+    this.consumers.miniAppRecovery?.(nodeId);
     if (replaced) {
       this.consumers.clearConversationActivity(nodeId);
       this.dataRelay.disconnectNode(nodeId);
@@ -877,6 +883,7 @@ export class NodeControl extends NodeIdentityControl {
     // Retire the login's admission, not the shared carrier or unrelated credentials.
     for (const [socket, user] of this.dataClients)
       if (user.sessionHash === sessionHash) this.dataClients.delete(socket);
+    this.consumers.invalidateMiniAppLogin?.(sessionHash);
     this.terminalRelay.closeSession(sessionHash);
     this.terminalDirect.revokeSession(sessionHash);
     this.workbenchRelay.closeSession(sessionHash);
@@ -1388,6 +1395,29 @@ export class NodeControl extends NodeIdentityControl {
               ? safePublicError(error)
               : { code, message: publicErrorMessage(code) }
         });
+      }
+      return true;
+    }
+    if (envelope.type === 'miniApp.delivery.changed') {
+      if (socket === this.sockets.get(nodeId)) this.consumers.miniAppRecovery?.(nodeId);
+      return true;
+    }
+    if (envelope.type === 'miniApp.tool.call') {
+      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
+      const respond = (payload: unknown) => {
+        if (socket === this.sockets.get(nodeId))
+          this.send(socket, 'miniApp.tool.call.response', payload, envelope.id);
+      };
+      const parsed = miniAppToolRequestSchema.safeParse(envelope.payload);
+      if (!parsed.success || !this.consumers.miniAppTool) {
+        respond({ error: { code: 'APP_REQUEST_INVALID', message: 'Invalid Mini App command.' } });
+        return true;
+      }
+      try {
+        respond({ result: await this.consumers.miniAppTool(nodeId, parsed.data) });
+      } catch (error) {
+        const code = safeErrorCode(error, 'APP_COMMAND_FAILED');
+        respond({ error: { code, message: publicErrorMessage(code) } });
       }
       return true;
     }

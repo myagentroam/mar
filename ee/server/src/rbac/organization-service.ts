@@ -212,6 +212,11 @@ export class OrganizationService {
         throw new Error('ORGANIZATION_NOT_EMPTY');
       }
       const parentId = Number(organization['parent_organization_id']);
+      const [apps] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM mini_apps WHERE organization_id=? AND deleted_at IS NULL LIMIT 1 FOR UPDATE',
+        [organizationId]
+      );
+      if (apps.length) throw new Error('ORGANIZATION_NOT_EMPTY');
       const [tokenRows] = await connection.execute<RowDataPacket[]>(
         'SELECT token_hash FROM node_registration_tokens WHERE owner_organization_id=? LIMIT 1 FOR UPDATE',
         [organizationId]

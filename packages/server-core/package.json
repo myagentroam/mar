@@ -25,15 +25,10 @@
       "types": "./dist/memory/memory-service.d.ts",
       "import": "./dist/memory/memory-service.js"
     },
-    "./workbench-notes-routes": {
-      "development": "./src/workbench-notes-routes.ts",
-      "types": "./dist/workbench-notes-routes.d.ts",
-      "import": "./dist/workbench-notes-routes.js"
-    },
-    "./workbench-notes-store": {
-      "development": "./src/workbench-notes-store.ts",
-      "types": "./dist/workbench-notes-store.d.ts",
-      "import": "./dist/workbench-notes-store.js"
+    "./mini-apps": {
+      "development": "./src/mini-apps/mini-app-routes.ts",
+      "types": "./dist/mini-apps/mini-app-routes.d.ts",
+      "import": "./dist/mini-apps/mini-app-routes.js"
     },
     "./node-relay-channel": {
       "development": "./src/node-relay-channel.ts",
@@ -815,6 +810,7 @@
     "js-yaml": "4.3.2",
     "mysql2": "^3.23.4",
     "nodemailer": "^10.0.11",
+    "sharp": "0.35.5",
     "undici": "7.30.2",
     "web-push": "^3.6.7",
     "ws": "^8.23.1",
