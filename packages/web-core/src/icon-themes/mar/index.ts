@@ -25,6 +25,10 @@ function icon(id: string, light: boolean): FileIcon {
 export const marIconTheme = {
   id: 'mar',
   labelKey: 'settings.iconThemeMar',
-  resolveFile: (name, light) => icon(resolveMarIconId(mapping, name, false), light),
+  resolveFile: (name, light, kind) => {
+    // Image dialogs can supply a caption instead of a filename. Keep vector artwork when known.
+    const id = resolveMarIconId(mapping, name, false);
+    return icon(kind === 'IMAGE' && id !== 'vector' ? 'image' : id, light);
+  },
   resolveFolder: (light, name = '') => icon(resolveMarIconId(mapping, name, true), light)
 } satisfies FileIconTheme;

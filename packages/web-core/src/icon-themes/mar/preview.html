@@ -148,8 +148,9 @@
         --mar-color-diff-del-text: #b42332;
         --mar-radius-marker: 4px;
         --mar-radius-control: 6px;
-        --mar-radius-selection: 6px;
+        --mar-radius-selection: 8px;
         --mar-radius-surface: 12px;
+        --mar-radius-dialog: 16px;
 
         --mar-control-bg-color-overlay: #ffffff;
         --mar-font-size-detail: 12px;
@@ -206,7 +207,7 @@
         --mar-shadow-soft: #0000000a;
         --mar-shadow-medium: #0000001f;
         --mar-overlay-scrim: #00000040;
-        --mar-overlay-border: #b9cadf;
+        --mar-overlay-border: #00000012;
       }
 
       html.console-ui[data-theme='dark'],
@@ -228,7 +229,7 @@
         --mar-table-row-hover-bg: #2e2e2e;
         --mar-border-default: #3d3d3d;
         --mar-border-subtle: #343434;
-        --mar-workbench-divider: #303030;
+        --mar-workbench-divider: #323232;
         --mar-border-medium: #474747;
         --mar-border-strong: #606060;
         --mar-text-primary: #eaeaea;
@@ -320,7 +321,7 @@
         --mar-shadow-soft: #00000029;
         --mar-shadow-medium: #00000052;
         --mar-overlay-scrim: #00000099;
-        --mar-overlay-border: #474747;
+        --mar-overlay-border: #ffffff1a;
 
         --mar-control-bg-color-overlay: #2b2b2b;
         --mar-overlay-row-hover: color-mix(
@@ -330,6 +331,12 @@
         );
 
         --mar-scrollbar-thumb: #707070;
+      }
+
+      /* Brighten small Daylight markers without changing text or control colors. */
+      html.console-ui:not([data-theme='dark'], [data-custom-theme]) {
+        --mar-marker-success-tint: #16bb6459;
+        --mar-marker-warning-tint: #ffb41069;
       }
 
       /* Custom palettes own their text and surfaces; derive accents without new preference fields. */
@@ -397,6 +404,10 @@
       @media (max-width: 767px) {
         :root,
         .mar-theme-preview {
+          --mar-radius-control: 8px;
+          --mar-radius-selection: 10px;
+          --mar-radius-surface: 16px;
+          --mar-radius-dialog: 18px;
           --mar-mobile-header-height: 46px;
           --mar-sidebar-header-height: var(--mar-mobile-header-height);
           --mar-font-size-title: 0.875rem;

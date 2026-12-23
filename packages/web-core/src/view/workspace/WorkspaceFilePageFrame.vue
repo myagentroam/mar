@@ -10,11 +10,13 @@ import { translate } from '../../service/locale-preference-service.js';
 import WorkspaceFloatingActions from '../common/WorkspaceFloatingActions.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import FilePreviewState from './FilePreviewState.vue';
+import type { FileIconKind } from '../../icon-themes/index.js';
 import FileTypeIcon from './FileTypeIcon.vue';
 
 // The frame anchors the mobile actions to the preview; disclosure belongs to the shared toolbar.
 const props = defineProps<{
   readonly fileName: string;
+  readonly iconKind?: FileIconKind;
   readonly path: string;
   readonly sourceLabel?: string | undefined;
   readonly loading?: boolean;
@@ -90,7 +92,11 @@ defineExpose({ root });
     :aria-busy="props.loading || undefined"
   >
     <header class="file-preview-header workspace-file-page-frame-header">
-      <FileTypeIcon class="file-preview-kind" :name="props.fileName" />
+      <FileTypeIcon
+        class="file-preview-kind"
+        :name="props.fileName"
+        :kind="props.iconKind ?? 'FILE'"
+      />
       <div class="workspace-file-page-frame-title">
         <div class="workspace-file-page-frame-heading">
           <h2

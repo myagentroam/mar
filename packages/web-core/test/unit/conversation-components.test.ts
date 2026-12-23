@@ -3291,6 +3291,22 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       conversation: undefined
     });
 
+    for (const [name, icon] of [
+      ['七类分组最新动态', 'image'],
+      ['pasted-text.TXT', 'image'],
+      ['diagram.svg', 'vector']
+    ] as const) {
+      const preview = await render(ImagePreviewDialogs, {
+        attachmentOpen: false,
+        attachment: undefined,
+        conversationOpen: true,
+        conversation: { name, url: '/runs/generated.png' }
+      });
+      expect(preview).toContain(`data-dialog-title="${name}"`);
+      expect(preview).toContain(`#mar-file-${icon}`);
+    }
+    expect(emptyUpload).toContain('#mar-file-image');
+    expect(empty).toContain('#mar-file-image');
     expect(previews.match(/data-dialog-title=/gu)).toHaveLength(1);
     expect(upload).toContain('data-dialog-title="upload.png"');
     expect(upload).toContain('data-source="/uploads/upload.png" data-name="upload.png"');

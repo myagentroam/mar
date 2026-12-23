@@ -1,7 +1,7 @@
 import { marIconTheme } from './mar/index.js';
 import type { FileIconTheme, IconThemeId } from './types.js';
 
-export type { FileIcon, FileIconTheme, IconThemeId } from './types.js';
+export type { FileIcon, FileIconKind, FileIconTheme, IconThemeId } from './types.js';
 
 export const DEFAULT_ICON_THEME_ID: IconThemeId = 'mar';
 
