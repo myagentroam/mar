@@ -1,4 +1,5 @@
 import { miniAppSkill, miniAppReferences } from './mini-app-skill.js';
+import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { AgentError } from '@myagentroam/agent';
@@ -6,6 +7,28 @@ import type { LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
 import { miniAppCommandSchema, miniAppArtifactSchema } from '@myagentroam/protocol';
 
 import type { MiniAppInvoke } from '../../hosting/runtime-contracts.js';
+// Only recovery pointers may leave the tool; transport correlation stays private.
+const revisionConflict = z.object({ currentRevision: z.number().int().nonnegative().safe() });
+const snapshotConflict = z.object({
+  draftSnapshotId: z.string().uuid(),
+  publishedSnapshotId: z.string().uuid().nullable()
+});
+function projectConflict(error: unknown): never {
+  if (!(error instanceof AgentError)) throw error;
+  const schema =
+    error.code === 'REVISION_CONFLICT'
+      ? revisionConflict
+      : error.code === 'APP_CONFLICT'
+        ? snapshotConflict
+        : undefined;
+  const result = schema?.safeParse(error.details);
+  if (!result?.success) throw error;
+  throw new AgentError(error.code, error.publicMessage, {
+    details: error.details!,
+    retryable: error.retryable,
+    publicToolData: result.data
+  });
+}
 const properties = Object.assign(
   {},
   ...miniAppCommandSchema.options.map(
@@ -55,7 +78,7 @@ export function conversationMiniAppTools(
         creationId = attempts.get(key) ?? randomUUID();
         attempts.set(key, creationId);
       }
-      const data = await invoke(command, creationId, ctx.signal);
+      const data = await invoke(command, creationId, ctx.signal).catch(projectConflict);
       if (command.action === 'save' || command.action === 'publish') {
         const artifact = miniAppArtifactSchema.parse(data);
         return { content: JSON.stringify(data), data, eventData: { artifact } };

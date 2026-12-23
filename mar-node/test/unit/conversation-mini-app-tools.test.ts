@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { AgentError } from '@myagentroam/agent';
 import { randomUUID } from 'node:crypto';
 import { createEnvelope, type NodeEnvelope, type MiniAppCommand } from '@myagentroam/protocol';
 import { conversationMiniAppTools } from '../../src/runner/mar-agent/conversation-mini-app-tools.js';
@@ -131,5 +132,38 @@ it('keeps only typed conflict details and the correlated request ID', async () =
     const failure = await pending.catch((e) => e);
     expect(failure.code).toBe(code);
     expect(failure.details).toEqual({ ...expected, requestId });
+    const ext = conversationMiniAppTools('chat', async () => {
+      throw failure;
+    });
+    const projected = await ext.executeTool!(
+      { name: 'app', arguments: { action: 'list' } },
+      ctx
+    ).catch((e) => e);
+    expect(projected.code).toBe(code);
+    expect(projected.publicToolData).toEqual(expected);
+    expect(projected.details.requestId).toBe(requestId);
+  }
+});
+
+it('does not publish unrelated, malformed or private conflict fields', async () => {
+  for (const [code, details, expected] of [
+    ['APP_CONFLICT', { currentRevision: 2 }, undefined],
+    ['OTHER', { currentRevision: 2 }, undefined],
+    ['REVISION_CONFLICT', { currentRevision: 'private' }, undefined],
+    [
+      'REVISION_CONFLICT',
+      { currentRevision: 0, private: 'hidden', draftSnapshotId: snapshotId },
+      { currentRevision: 0 }
+    ]
+  ] as const) {
+    const ext = conversationMiniAppTools('chat', async () => {
+      throw new AgentError(code, 'Failed', { details });
+    });
+    const failure = await ext.executeTool!(
+      { name: 'app', arguments: { action: 'list' } },
+      ctx
+    ).catch((e) => e);
+    expect(failure.code).toBe(code);
+    expect(failure.publicToolData).toEqual(expected);
   }
 });
