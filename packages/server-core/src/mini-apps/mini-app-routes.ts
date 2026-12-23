@@ -19,7 +19,13 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
-import { miniAppLimits, type MiniAppManifest } from '@myagentroam/protocol';
+import {
+  marappRequestSchema,
+  marappEndpoint,
+  type MarappRequest,
+  miniAppLimits,
+  type MiniAppManifest
+} from '@myagentroam/protocol';
 import { protectedAdmin, type SessionLookup } from '../session.js';
 import { writableActor } from '../conversation-http-support.js';
 import { sendError } from '../http-errors.js';
@@ -55,6 +61,7 @@ const root = '/api/experimental/apps',
 const uuid = z.string().uuid();
 const surface = z.enum(['standalone', 'widget']).default('standalone');
 const errors: Record<string, number> = {
+  APP_CALLBACK_INVALID: 409,
   APP_SHARE_RATE_LIMITED: 429,
   APP_SHARE_INVALID: 403,
   APP_CHAT_REQUIRED: 409,
@@ -118,7 +125,11 @@ export function registerMiniAppRoutes(
     canBind: (user: number, nodeId: string, conversationId: string) => Promise<boolean>;
     settingsKey: Buffer;
     now: () => number;
-    database: SessionLookup & { isSessionHashActive(user: number, hash: string): boolean };
+    authorizeCommand: (nodeId: string, input: MarappRequest) => Promise<boolean>;
+    database: SessionLookup & {
+      authenticateNode(id: string, credential: string): Promise<unknown>;
+      isSessionHashActive(user: number, hash: string): boolean;
+    };
     publicOrigin: string | undefined;
     push: (user: number, event: object) => void;
   }
@@ -224,6 +235,58 @@ export function registerMiniAppRoutes(
     registerMiniAppResourceRoutes(app, runs.resource);
 
     registerZipBody(app);
+    // One authenticated Node entry. ZIP metadata is bounded independently of the binary body;
+    // ordinary commands (including Store JSON) never travel in headers or request URLs.
+    app.post(
+      marappEndpoint,
+      {
+        bodyLimit: miniAppLimits.compressed,
+        onRequest: async (req, reply) => {
+          const nodeId = req.headers['x-mar-node-id'],
+            auth = req.headers.authorization;
+          if (
+            typeof nodeId !== 'string' ||
+            !auth?.startsWith('Bearer ') ||
+            !(await database.authenticateNode(nodeId, auth.slice(7)))
+          )
+            return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+        }
+      },
+      async (req, reply) => {
+        const nodeId = String(req.headers['x-mar-node-id']);
+        const zip = Buffer.isBuffer(req.body) ? req.body : undefined;
+        let metadata = req.body;
+        if (zip) {
+          try {
+            metadata = JSON.parse(decodeURIComponent(String(req.headers['x-mar-command'])));
+          } catch {
+            return sendError(reply, 400, 'APP_REQUEST_INVALID');
+          }
+        }
+        const request = marappRequestSchema.parse(metadata);
+        const c = request.command;
+        if ((c.action === 'upload') !== !!zip) return sendError(reply, 400, 'APP_REQUEST_INVALID');
+        if (!(await options.authorizeCommand(nodeId, request)))
+          return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+        if (c.action === 'callback') return chat.callback(nodeId, request);
+        const result = await invoke(request, zip);
+        if ('zip' in result) {
+          return reply
+            .type('application/zip')
+            .header('x-mar-result', encodeURIComponent(JSON.stringify(result.metadata)))
+            .send(result.zip);
+        }
+        if (c.action === 'upload' || c.action === 'publish') {
+          if (c.action === 'publish' && c.audience) await runs.recheck(c.appId);
+          if (result && typeof result === 'object' && 'appId' in result)
+            events.changed(
+              { userId: request.userId, appId: String(result.appId) },
+              { type: 'resync' }
+            );
+        }
+        return result;
+      }
+    );
     for (const path of [root, item])
       app.get(path, async (request, reply) => {
         const actor = protectedAdmin(database, request, reply);
@@ -608,19 +671,6 @@ export function registerMiniAppRoutes(
       removed: (user: number, ids: string[]) => {
         for (const id of ids) invalidate(user, id);
       }
-    },
-    async invoke(request: Parameters<typeof invoke>[0]) {
-      const result = await invoke(request);
-      if (request.command.action === 'save' || request.command.action === 'publish') {
-        if (request.command.action === 'publish' && request.command.audience)
-          await runs.recheck(request.command.appId);
-        if (result && typeof result === 'object' && 'appId' in result)
-          events.changed(
-            { userId: request.userId, appId: String(result.appId) },
-            { type: 'resync' }
-          );
-      }
-      return result;
     },
     registerLive: (routes: FastifyInstance) => events.register(routes, runs, publicOrigin)
   };

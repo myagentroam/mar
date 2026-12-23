@@ -16,7 +16,7 @@ describe('Mini App website package', () => {
     expect(next.manifest).toEqual(app.manifest);
     expect(next.files).toEqual(app.files);
   });
-  test('uses the same normalized package for a Chat bundle and ZIP, including separate widget and binary assets', () => {
+  test('round trips a normalized ZIP with separate widget and icon assets', () => {
     const files: [string, string][] = [
       entry,
       ['widget.html', '<b>widget</b>'],
@@ -34,10 +34,8 @@ describe('Mini App website package', () => {
         })
       ]
     ];
-    const app = prepareMiniAppPackage(
-      files.map(([path, data]) => ({ path, bytes: Buffer.from(data) }))
-    );
-    expect(app).toEqual(prepareMiniAppPackage(zip(files)));
+    const app = prepareMiniAppPackage(zip(files));
+    expect(prepareMiniAppPackage(exportMiniAppPackage(app))).toEqual(app);
     expect(app.manifest.widget?.entry).toBe('widget.html');
   });
   test('keeps unsupported revisions readable, preserves no-SDK and requires explicit adaptation', () => {
@@ -66,18 +64,15 @@ describe('Mini App website package', () => {
     expect(() => prepareMiniAppPackage(bundle('mar:ui'))).toThrow('APP_PACKAGE_INVALID');
     expect(() => prepareMiniAppPackage(bundle('example'))).not.toThrow();
   });
-  test('rejects traversal, colliding paths and duplicate files from both sources', () => {
+  test('rejects traversal, colliding paths and duplicate files in ZIP packages', () => {
     for (const bad of [['../x'], ['x', 'x/y'], ['a', 'A'], ['x', 'x'], ['app.json/x'], ['a\\b']]) {
       const files: [string, string][] = [entry, ...bad.map((s): [string, string] => [s, ''])];
       expect(() => prepareMiniAppPackage(zip(files))).toThrow('APP_PACKAGE_INVALID');
-      expect(() =>
-        prepareMiniAppPackage(files.map(([path, s]) => ({ path, bytes: Buffer.from(s) })))
-      ).toThrow('APP_PACKAGE_INVALID');
     }
   });
   test('enforces entry and aggregate limits before accepting a package', () => {
     expect(() =>
-      prepareMiniAppPackage([{ path: 'index.html', bytes: Buffer.alloc(8 * 1024 * 1024 + 1) }])
+      prepareMiniAppPackage(zip([['index.html', 'a'.repeat(8 * 1024 * 1024 + 1)]]))
     ).toThrow('APP_PACKAGE_LIMIT');
     expect(() => prepareMiniAppPackage(Buffer.alloc(16 * 1024 * 1024 + 1))).toThrow(
       'APP_PACKAGE_LIMIT'

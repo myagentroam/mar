@@ -5,40 +5,22 @@ import {
   miniAppManifestSchema,
   type MiniAppManifest
 } from '@myagentroam/protocol';
-import { createArchiveIndex, readZipFiles } from '../zip-files.js';
+import { readZipFiles } from '../zip-files.js';
 
-interface SourceFile {
-  path: string;
-  bytes: Buffer;
-}
 function invalid(): never {
   throw Error('APP_PACKAGE_INVALID');
 }
 function limit(): never {
   throw Error('APP_PACKAGE_LIMIT');
 }
-function collect(input: readonly SourceFile[]) {
-  if (input.length > limits.files) limit();
-  const register = createArchiveIndex();
-  const files = new Map<string, Buffer>();
-  let total = 0;
-  for (const { path, bytes } of input) {
-    if (!Buffer.isBuffer(bytes) || typeof path !== 'string') invalid();
-    if (bytes.length > limits.fileBytes || (total += bytes.length) > limits.bytes) limit();
-    register(path);
-    files.set(path, bytes);
-  }
-  return files;
-}
-/** A single normalization boundary for imported ZIPs and Chat file sets. Never
- * execute uploaded files. Retain unknown revision numbers for explicit adaptation. */
+/** ZIP is the only input, regardless of the caller. Normalize once before storage. */
 export function prepareMiniAppPackage(
-  input: Buffer | readonly SourceFile[],
+  input: Buffer,
   baseRevision: number | null = miniAppApiRevision,
   adaptToCurrent = false
 ) {
   try {
-    const files = Buffer.isBuffer(input) ? readZipFiles(input, limits) : collect(input);
+    const files = readZipFiles(input, limits);
     let size = 0;
     for (const [path, data] of files) {
       if (Buffer.byteLength(path) > limits.path) limit();

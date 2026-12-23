@@ -390,21 +390,6 @@ export async function composeServerApplication(
         personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
         invalidateMiniAppLogin: (hash) => miniApps.invalidateLogin(hash),
         miniAppRecovery: (nodeId) => miniApps.chat.schedule(nodeId),
-        miniAppTool: async (nodeId, input) => {
-          const chat = await conversationDirectory.readItem(
-            input.userId,
-            nodeId,
-            input.conversationId
-          );
-          if (
-            !chat ||
-            chat.templateId !== input.templateId ||
-            !(await authorizeConversation(input.userId, nodeId, chat.templateId))
-          )
-            throw Error('CONVERSATION_NOT_FOUND');
-          if (input.command.action === 'callback') return miniApps.chat.callback(nodeId, input);
-          return miniApps.invoke(input);
-        },
         automationTool: (nodeId, input) =>
           'conversationId' in input
             ? automationCommands.invokeConversation(nodeId, input)
@@ -907,6 +892,19 @@ export async function composeServerApplication(
       audits
     });
     const miniApps = registerMiniAppRoutes(app, {
+      authorizeCommand: async (nodeId, input) => {
+        if (!nodeControl.supportsMiniApps(nodeId)) return false;
+        const chat = await conversationDirectory.readItem(
+          input.userId,
+          nodeId,
+          input.conversationId
+        );
+        return (
+          !!chat &&
+          chat.templateId === input.templateId &&
+          !!(await authorizeConversation(input.userId, nodeId, chat.templateId))
+        );
+      },
       webRoot: options.webRoot,
       lockOrganizationTree: (db) => lockOrganizationReference(db, 1),
       organizationDirectory: async (ids) => {
@@ -937,7 +935,7 @@ export async function composeServerApplication(
         };
       },
       conversationRuntime: () => conversationRuntime,
-      supportsDelivery: (nodeId) => nodeControl.nodeCapabilities(nodeId)?.miniAppAdmission === 1,
+      supportsDelivery: (nodeId) => nodeControl.supportsMiniApps(nodeId),
       canBind: authorizeOwnedConversation,
       settingsKey: runtimeCredentialHmacKey,
       pool: mysqlPool,

@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// The sandbox, never the Node host, opens Workspace paths. Only ZIP bytes cross the socket.
+async function main() {
+  const { parseArgs } = await import('node:util');
+  const { realpath, open, unlink } = await import('node:fs/promises');
+  const { constants } = await import('node:fs');
+  const { resolve, dirname, basename, join, relative, isAbsolute } = await import('node:path');
+  const { request } = await import('node:http');
+  const usage = `marapp list
+marapp info APP_ID [--snapshot ID]
+marapp download APP_ID -o NEW.zip [--snapshot ID]
+marapp upload FILE.zip --request-id UUID [--organization NUMBER]
+marapp upload FILE.zip --app APP_ID --base DRAFT_ID [--adapt]
+marapp preview APP_ID --snapshot ID [--surface standalone|widget]
+marapp publish APP_ID --snapshot DRAFT_ID --published ID|null [--audience members|managers] [--expected-audience members|managers]
+marapp data get APP_ID KEY
+marapp data list APP_ID [--prefix TEXT] [--order asc|desc] [--limit 1-200] [--cursor TEXT] [--values]
+marapp data set APP_ID KEY --revision NUMBER --stdin
+marapp data delete APP_ID KEY --revision NUMBER
+marapp callback DELIVERY_ID --status success|failed [--stdin] [--error TEXT]
+
+JSON results. --stdin reads one JSON value. Use the revision returned by get, even when a key is missing.
+Create: generate a UUID once, reuse only for the identical retry. Update: merge against the reviewed draft. --adapt explicitly migrates an unsupported revision.
+Download refuses overwrites. Paths must be in the Workspace. Preview: await require('/mar-app/preview.cjs').openPreview(page, result.previewId) on a new Playwright page in this Run. Never log navigation credentials.
+Publish only on explicit request. Organization releases require audience and, if published, expected-audience. Re-read on conflict; never blindly retry.`;
+  const args = process.argv.slice(2);
+  const separator = args.indexOf('--');
+  const optionsOnly = separator < 0 ? args : args.slice(0, separator);
+  if (!args.length || optionsOnly.includes('--help') || optionsOnly.includes('-h')) {
+    console.log(usage);
+    return;
+  }
+  const action = args[0] === 'data' ? args.splice(0, 2).join('.') : args.shift();
+  const specs = {
+    list: [0],
+    info: [1, 'snapshot'],
+    download: [1, 'snapshot', 'output'],
+    upload: [1, 'app', 'base', 'request-id', 'organization', 'adapt'],
+    preview: [1, 'snapshot', 'surface'],
+    publish: [1, 'snapshot', 'published', 'audience', 'expected-audience'],
+    'data.get': [2],
+    'data.list': [1, 'prefix', 'order', 'limit', 'cursor', 'values'],
+    'data.set': [2, 'revision', 'stdin'],
+    'data.delete': [2, 'revision'],
+    callback: [1, 'status', 'stdin', 'error']
+  };
+  const invalid = () => {
+    throw new Error('arguments');
+  };
+  if (!Object.hasOwn(specs, action)) invalid();
+  const [count, ...flags] = specs[action];
+  const options = Object.fromEntries(
+    flags.map((k) => [
+      k,
+      {
+        type: ['adapt', 'stdin', 'values'].includes(k) ? 'boolean' : 'string',
+        ...(k === 'output' ? { short: 'o' } : {})
+      }
+    ])
+  );
+  const {
+    values: v,
+    positionals: p,
+    tokens
+  } = parseArgs({ args, options, allowPositionals: true, tokens: true });
+  const supplied = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+  if (p.length !== count || new Set(supplied).size !== supplied.length) invalid();
+  const [appId, key] = p;
+  const number = (x) => (x === undefined ? undefined : /^\d+$/u.test(x) ? Number(x) : invalid());
+  const snapshotId = v.snapshot;
+  let value;
+  if (v.stdin) {
+    let text = '';
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    let bytes = 0;
+    for await (const part of process.stdin) {
+      bytes += part.length;
+      if (bytes > 1024 * 1024) invalid();
+      text += decoder.decode(part, { stream: true });
+    }
+    text += decoder.decode();
+    // JSON.stringify would silently replace an overflowing number with null.
+    value = JSON.parse(text, (_, item) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) invalid();
+      return item;
+    });
+  }
+  let command;
+  switch (action) {
+    case 'list':
+      command = { action };
+      break;
+    case 'upload':
+      command = {
+        action,
+        appId: v.app,
+        expectedDraftSnapshotId: v.base,
+        creationId: v['request-id'],
+        organizationId: number(v.organization),
+        adaptToCurrent: v.adapt
+      };
+      break;
+    case 'info':
+    case 'download':
+      command = { action, appId, snapshotId };
+      break;
+    case 'preview':
+      command = { action, appId, snapshotId, surface: v.surface };
+      break;
+    case 'publish':
+      command = {
+        action,
+        appId,
+        snapshotId,
+        expectedPublishedSnapshotId: v.published === 'null' ? null : v.published,
+        audience: v.audience,
+        expectedAudience: v['expected-audience']
+      };
+      break;
+    case 'callback':
+      command = { action, deliveryId: appId, status: v.status, data: value, error: v.error };
+      break;
+    case 'data.list':
+      command = {
+        action,
+        appId,
+        prefix: v.prefix,
+        order: v.order,
+        limit: number(v.limit),
+        cursor: v.cursor,
+        includeValues: v.values
+      };
+      break;
+    default:
+      command = { action, appId, key, ifRevision: number(v.revision), value };
+  }
+  const socketPath = process.env.MARAPP_SOCKET || '/mar-app/relay.sock';
+  async function file(path) {
+    if (!path || !path.toLowerCase().endsWith('.zip')) invalid();
+    const target = resolve(path);
+    const parent = await realpath(dirname(target));
+    const rel = relative('/workspace', parent);
+    if (rel === '..' || rel.startsWith('../') || isAbsolute(rel)) invalid();
+    return join(parent, basename(target));
+  }
+  let body = Buffer.from(JSON.stringify(command));
+  const headers = {};
+  if (action === 'upload') {
+    const handle = await open(
+      await file(p[0]),
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+    );
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 16 * 1024 * 1024) invalid();
+      body = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < body.length) {
+        const { bytesRead } = await handle.read(body, offset, body.length - offset);
+        if (!bytesRead) invalid();
+        offset += bytesRead;
+      }
+    } finally {
+      await handle.close();
+    }
+    headers['x-mar-command'] = encodeURIComponent(JSON.stringify(command));
+  }
+  const output = action === 'download' ? await file(v.output) : undefined;
+  const response = await new Promise((ok, fail) => {
+    const req = request(
+      {
+        socketPath,
+        method: 'POST',
+        agent: false,
+        headers: { ...headers, 'content-length': body.length }
+      },
+      ok
+    );
+    req.on('error', fail);
+    req.end(body);
+  });
+  const parts = [];
+  for await (const part of response) parts.push(part);
+  const data = Buffer.concat(parts);
+  if (response.statusCode !== 200) {
+    process.exitCode = 1;
+    console.log(JSON.stringify(JSON.parse(data)));
+    return;
+  }
+  if (output) {
+    if (response.headers['content-type'] !== 'application/zip') invalid();
+    const meta = JSON.parse(decodeURIComponent(response.headers['x-mar-result']));
+    const handle = await open(output, 'wx', 0o600);
+    try {
+      await handle.writeFile(data);
+    } catch (error) {
+      await unlink(output);
+      throw error;
+    } finally {
+      await handle.close();
+    }
+    console.log(JSON.stringify({ ...meta, path: v.output, bytes: data.length }));
+  } else console.log(JSON.stringify(JSON.parse(data)));
+}
+main().catch((error) => {
+  process.exitCode = 1;
+  console.log(
+    JSON.stringify(
+      error.code === 'EEXIST'
+        ? { error: 'OUTPUT_EXISTS', message: 'Choose a new ZIP path.' }
+        : ['ECONNRESET', 'ECONNREFUSED', 'EPIPE'].includes(error.code)
+          ? { error: 'APP_OUTCOME_UNKNOWN', message: 'Check current state before retrying.' }
+          : {
+              error: 'MARAPP_INPUT_INVALID',
+              message: 'Check Workspace ZIP path, arguments and JSON input. See marapp --help.'
+            }
+    )
+  );
+});

@@ -1,12 +1,11 @@
-import { sandboxCommandDirectory } from './sandbox-command-directory.js';
-import { open, copyFile, chmod } from 'node:fs/promises';
+import { mountCommand } from './sandbox-command-server.js';
+import { copyFile } from 'node:fs/promises';
 import { relayPersonalTerminal } from './personal-terminal.js';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AgentError } from '@myagentroam/agent';
 import { createMarpa, type Marpa } from '../hosting/marpa.js';
 import { safeErrorCode } from '../util/safe-error.js';
-import { nodeLog } from '../operational.js';
 
 /** Each admitted Run gets its own read-only command and Unix endpoint, including offline sandboxes. */
 export async function acquireSandboxMarpa(
@@ -14,9 +13,6 @@ export async function acquireSandboxMarpa(
   invoke: Marpa,
   serverUrl?: string
 ) {
-  const mount = await sandboxCommandDirectory(transientRoot, 'marpa');
-  const { directory } = mount;
-  const source = join(directory, 'marpa');
   const execute = createMarpa(invoke);
   const server = createServer(async (req, res) => {
     const controller = new AbortController();
@@ -57,16 +53,7 @@ export async function acquireSandboxMarpa(
   });
   // A terminal's chunked request stays open for stdin until the remote process exits.
   server.requestTimeout = 0;
-  let handle: import('node:fs/promises').FileHandle | undefined;
-  const close = async () => {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    await handle?.close();
-    await mount
-      .close()
-      .catch(() => nodeLog('marpa.sandbox.cleanup.failed', { code: 'MARPA_CLEANUP_FAILED' }));
-  };
-  try {
+  return mountCommand(transientRoot, 'marpa', '/mar-pa', server, async (directory, source) => {
     await copyFile(new URL('../../marpa/marpa', import.meta.url), source);
     await copyFile(
       new URL('../../dist/marpa-remote.mjs', import.meta.url),
@@ -76,24 +63,5 @@ export async function acquireSandboxMarpa(
       new URL(import.meta.resolve('@myagentroam/marctl/src/scp-worker.cjs')),
       join(directory, 'scp-worker.cjs')
     );
-    await chmod(source, 0o700);
-    // Bind via a directory descriptor to keep long storage roots below the AF_UNIX path limit.
-    handle = await open(directory, 'r');
-    const socket = '/proc/self/fd/' + handle.fd + '/relay.sock';
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(socket, () => resolve());
-    });
-
-    return {
-      profile: {
-        mount: { source: directory, destination: '/mar-pa', access: 'READ_ONLY' as const },
-        command: { name: 'marpa', source }
-      },
-      close
-    };
-  } catch (error) {
-    await close();
-    throw error;
-  }
+  });
 }

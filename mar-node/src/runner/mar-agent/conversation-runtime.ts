@@ -1,4 +1,4 @@
-import { conversationMiniAppTools } from './conversation-mini-app-tools.js';
+import { miniAppSkill, miniAppReferences } from './mini-app-skill.js';
 import {
   advancesVisibleResponse,
   performanceRequest,
@@ -442,6 +442,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         permissionMode: 'auto',
         images: input.images ?? []
       });
+      input.marapp?.bind((artifact) => execution.publishArtifact!('mini_app_artifact', artifact));
     } catch (error) {
       await (sandbox ?? agent).dispose().catch(() => undefined);
       await closeConnectors();
@@ -784,9 +785,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
               )
             ]
           : []),
-        ...(runInput?.miniAppTool
-          ? [conversationMiniAppTools(runInput.sessionId, runInput.miniAppTool)]
-          : []),
+        ...(runInput?.marapp ? [{ skills: [miniAppSkill, ...miniAppReferences] }] : []),
         ...('memory' in input && input.memory && input.memoryRecall
           ? [memoryTools(input.sessionId, input.memory.recallId, input.memoryRecall)]
           : []),

@@ -1,8 +1,9 @@
-import { type MiniAppToolRequest } from '@myagentroam/protocol';
+import { exportMiniAppPackage } from './mini-app-package.js';
+import { type MarappRequest } from '@myagentroam/protocol';
 import { miniAppDataKey, miniAppListQuery, type MiniAppDataStore } from './mini-app-data-store.js';
 import type { MiniAppSnapshotRepository } from './mini-app-snapshot-repository.js';
 
-/** Chat maps files and results, not authorization or alternate write semantics. */
+/** Chat maps package operations and results, not authorization or alternate write semantics. */
 export function createMiniAppCommands(
   snapshots: MiniAppSnapshotRepository,
   store: MiniAppDataStore,
@@ -11,43 +12,36 @@ export function createMiniAppCommands(
     appId: string,
     snapshotId: string,
     surface: 'widget' | 'standalone'
-  ) => Promise<unknown>
+  ) => Promise<{ url: string }>
 ) {
-  return async ({ userId, command: c, creationId }: MiniAppToolRequest) => {
+  return async ({ userId, command: c }: MarappRequest, zip?: Buffer) => {
     switch (c.action) {
       case 'callback':
         throw Error('APP_CALLBACK_INVALID');
       case 'list':
         return { apps: await snapshots.list(userId) };
-      case 'read': {
-        const { files, ...info } = await snapshots.read(userId, c.appId, c.snapshotId);
+      case 'info':
+        return snapshots.info(userId, c.appId, c.snapshotId);
+      case 'download': {
+        const pack = await snapshots.read(userId, c.appId, c.snapshotId);
+        const { appId, snapshotId, draftSnapshotId, publishedSnapshotId, needsAdaptation } = pack;
         return {
-          ...info,
-          files: Array.from(files, ([path, data]) => {
-            const content = data.toString('utf8');
-            return Buffer.from(content).equals(data)
-              ? { path, content }
-              : { path, encoding: 'base64', content: data.toString('base64') };
-          })
+          metadata: { appId, snapshotId, draftSnapshotId, publishedSnapshotId, needsAdaptation },
+          zip: exportMiniAppPackage(pack)
         };
       }
-      case 'save': {
-        const files = c.files.map(({ path, content, encoding }) => {
-          const bytes = Buffer.from(content, encoding ?? 'utf8');
-          if (bytes.toString(encoding ?? 'utf8') !== content) throw Error('APP_PACKAGE_INVALID');
-          return { path, bytes };
-        });
-        if (!('appId' in c) && !creationId) throw Error('APP_REQUEST_INVALID');
+      case 'upload': {
+        if (!zip) throw Error('APP_PACKAGE_INVALID');
         const result =
           'appId' in c
             ? await snapshots.save(
                 userId,
                 c.appId,
                 c.expectedDraftSnapshotId,
-                files,
+                zip,
                 c.adaptToCurrent
               )
-            : await snapshots.create(userId, creationId!, files, c.organizationId);
+            : await snapshots.create(userId, c.creationId, zip, c.organizationId);
         return { ...result, snapshotId: result.draftSnapshotId };
       }
       case 'publish':

@@ -17,6 +17,7 @@ export interface CompactSnapshotAnchor {
 }
 export type AgentEvent = AgentEventBase &
   (
+    | { type: 'host.artifact'; name: string; data: Readonly<Record<string, unknown>> }
     | {
         /** The durable initial user input was admitted to the execution context. */
         type: 'input.committed';

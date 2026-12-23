@@ -276,6 +276,20 @@ export class MarAgentConversationNormalizer {
     event: AgentEvent,
     options: { readonly publicItemIdPrefix?: string; readonly nodeExecutionId?: string } = {}
   ): readonly MarAgentNormalizedItem[] {
+    if (event.type === 'host.artifact' && event.name === 'mini_app_artifact') {
+      const artifact = miniAppArtifactSchema.safeParse(event.data);
+      if (!artifact.success) return [];
+      const item = genericToolItem(
+        itemId('tool', event.eventId),
+        'marapp',
+        'COMPLETED',
+        undefined,
+        null,
+        null
+      );
+      item.payload.toolPresentation = { kind: 'EXTENSION', name: event.name, data: artifact.data };
+      return [item];
+    }
     if (event.type === 'tool.output') return this.#toolOutput(event);
     if (event.type === 'execution.started') {
       this.#blockingCompaction = undefined;
@@ -1225,18 +1239,6 @@ export class MarAgentConversationNormalizer {
       state?.inputTruncated,
       event.summaryTruncated === true
     );
-    if (event.toolName === 'app') {
-      const artifact = miniAppArtifactSchema.safeParse(record(event.data)?.artifact);
-      if (artifact.success) {
-        item.payload.toolPresentation = {
-          kind: 'EXTENSION',
-          name: 'mini_app_artifact',
-          data: artifact.data
-        };
-        item.payload.inputSummary = null;
-        item.payload.outputSummary = null;
-      }
-    }
     return [
       {
         ...item,

@@ -147,6 +147,27 @@ async function waitForGate(
   ]);
 }
 
+it('persists trusted host artifacts in the live turn only before termination', async () => {
+  const f = await fixture();
+  const run = f.session.run({ prompt: 'report' });
+  const live: AgentEvent[] = [];
+  const reading = (async () => {
+    for await (const event of run) live.push(event);
+  })();
+  await f.started;
+  await run.publishArtifact!('report', { label: 'verified' });
+  f.release();
+  await reading;
+  await run.result();
+  const event = live.find((e) => e.type === 'host.artifact');
+  expect(event).toMatchObject({ turnId: run.turnId, name: 'report', data: { label: 'verified' } });
+  const page = await f.catalog.history(f.session.id, { limit: 100 });
+  expect(page.entries).toContainEqual(expect.objectContaining({ event }));
+  await expect(run.publishArtifact!('late', {})).rejects.toMatchObject({
+    code: 'MAR_AGENT_CANCELLED'
+  });
+});
+
 describe('initial input commit evidence on cancellation', () => {
   it('persists public text and restores the separate model text on a later execution', async () => {
     const f = await fixture();

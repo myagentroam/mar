@@ -262,19 +262,29 @@ export class MiniAppSnapshotRepository {
       };
     });
   }
+  private async metadata(db: PoolConnection, user: number, id: string, selected?: string) {
+    const row = await this.access.require(db, user, id, 'manage');
+    const snapshotId = selected ?? row.draft_id;
+    const manifest = await readMiniAppManifest(db, id, snapshotId);
+    return {
+      ...miniAppPointers(row),
+      ...display(manifest),
+      snapshotId,
+      needsAdaptation: needsAdaptation(manifest)
+    };
+  }
+  async info(user: number, id: string, selected?: string) {
+    return withMysqlTransaction(this.pool, (db) => this.metadata(db, user, id, selected));
+  }
   async read(user: number, id: string, selected?: string) {
     return withMysqlTransaction(this.pool, async (db) => {
-      const row = await this.access.require(db, user, id, 'manage');
-      const snapshot = selected ?? row.draft_id;
-      const manifest = await readMiniAppManifest(db, id, snapshot);
+      const metadata = await this.metadata(db, user, id, selected);
       const [rows] = await db.execute<RowDataPacket[]>(
         'SELECT path,content FROM mini_app_files WHERE snapshot_id=? ORDER BY path',
-        [snapshot]
+        [metadata.snapshotId]
       );
       return {
-        ...miniAppPointers(row),
-        snapshotId: snapshot,
-        needsAdaptation: needsAdaptation(manifest),
+        ...metadata,
         files: new Map<string, Buffer>(rows.map((r) => [r.path.toString(), r.content]))
       };
     });

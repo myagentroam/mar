@@ -1542,7 +1542,7 @@ export function createSessionExecutionFactory(ports: {
         sessionRuntime.unregisterExecution(executionOwner);
       }
     });
-    return executionOwner.handle();
+    return executionOwner.handle(eventPorts);
   };
   return execution;
 }

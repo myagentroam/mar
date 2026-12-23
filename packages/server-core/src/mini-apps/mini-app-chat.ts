@@ -1,7 +1,7 @@
 import type { MiniAppAccess } from './mini-app-access.js';
 import { type Pool } from 'mysql2/promise';
 import { z } from 'zod';
-import { type MiniAppToolRequest } from '@myagentroam/protocol';
+import { type MarappRequest } from '@myagentroam/protocol';
 import type { ConversationContextDependencies } from '../conversation-context.js';
 import { sendHostedInput } from '../conversation-channel.js';
 import { requestConversationNode } from '../conversation-http-support.js';
@@ -107,7 +107,7 @@ export function createMiniAppChat(
       for (const timer of scheduled.values()) clearTimeout(timer);
       scheduled.clear();
     },
-    async callback(nodeId: string, input: MiniAppToolRequest) {
+    async callback(nodeId: string, input: MarappRequest) {
       const { userId, conversationId, command } = input;
       if (command.action !== 'callback') throw Error('APP_CALLBACK_INVALID');
       const { deliveryId, action: _, ...outcome } = command;

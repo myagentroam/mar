@@ -1,3 +1,7 @@
+import {
+  prepareMiniAppPackage,
+  exportMiniAppPackage
+} from '../../packages/server-core/src/mini-apps/mini-app-package.js';
 import { miniAppConflict } from '../../packages/server-core/src/mini-apps/mini-app-routes.js';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
@@ -56,50 +60,57 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       throw Error('Unexpected preview');
     });
     const creationId = randomUUID();
-    const call = (command: MiniAppCommand, userId = 1, conversationId = 'a') =>
-      invoke({ userId, conversationId, templateId: 't', command, creationId });
-    const files = [
-      { path: 'index.html', content: 'one' },
-      {
-        path: 'app.json',
-        content: JSON.stringify({ chat: true, settings: { token: { type: 'secret' } } })
-      },
-      { path: 'binary.dat', content: '/w==', encoding: 'base64' as const }
-    ];
-    const create = { action: 'save' as const, files };
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      'base64'
+    );
+    const bundle = (html: string) =>
+      exportMiniAppPackage({
+        files: new Map([
+          ['index.html', Buffer.from(html)],
+          ['style.css', Buffer.from('body{}')],
+          ['app.js', Buffer.from('void 0')],
+          ['icon.png', png],
+          [
+            'app.json',
+            Buffer.from(JSON.stringify({ chat: true, settings: { token: { type: 'secret' } } }))
+          ]
+        ])
+      });
+    const call = (command: MiniAppCommand, userId = 1, conversationId = 'a', zip = bundle('one')) =>
+      invoke(
+        { userId, conversationId, templateId: 't', command },
+        command.action === 'upload' ? zip : undefined
+      );
+    const create = { action: 'upload' as const, creationId };
     const first = (await call(create)) as { appId: string; snapshotId: string };
     const { appId, snapshotId } = first;
     expect(await call(create)).toEqual(first);
-    await expect(call({ action: 'read', appId }, 2)).rejects.toThrow('APP_NOT_FOUND');
-    const read = (await call({ action: 'read', appId }, 1, 'b')) as {
-      files: typeof files;
-      snapshotId: string;
+    await expect(call(create, 1, 'a', bundle('different'))).rejects.toThrow(
+      'APP_CREATION_CONFLICT'
+    );
+    await expect(call({ action: 'download', appId }, 2)).rejects.toThrow('APP_NOT_FOUND');
+    const read = (await call({ action: 'download', appId }, 1, 'b')) as {
+      zip: Buffer;
+      metadata: { snapshotId: string };
     };
-    expect(read.files).toContainEqual(files[2]);
-    const edited = (await call(
-      {
-        action: 'save',
-        appId,
-        files: read.files.map((f) => (f.path === 'index.html' ? { ...f, content: 'two' } : f)),
-        expectedDraftSnapshotId: read.snapshotId
-      },
-      1,
-      'b'
-    )) as { snapshotId: string };
-    expect(await call({ action: 'read', appId, snapshotId })).toMatchObject({
-      snapshotId,
-      draftSnapshotId: edited.snapshotId,
-      files: expect.arrayContaining([files[0]])
-    });
-    await expect(
-      call({ action: 'save', appId, files, expectedDraftSnapshotId: snapshotId })
-    ).rejects.toThrow('APP_CONFLICT');
-    const stale = await call({
-      action: 'save',
+    expect(prepareMiniAppPackage(read.zip).files).toEqual(
+      prepareMiniAppPackage(bundle('one')).files
+    );
+    const update = {
+      action: 'upload' as const,
       appId,
-      files,
-      expectedDraftSnapshotId: snapshotId
-    }).catch(miniAppConflict);
+      expectedDraftSnapshotId: read.metadata.snapshotId
+    };
+    const edited = (await call(update, 1, 'b', bundle('two'))) as { snapshotId: string };
+    expect(await call({ action: 'info', appId, snapshotId })).toMatchObject({
+      snapshotId,
+      draftSnapshotId: edited.snapshotId
+    });
+    const original = (await call({ action: 'download', appId, snapshotId })) as { zip: Buffer };
+    expect(prepareMiniAppPackage(original.zip).files.get('index.html')?.toString()).toBe('one');
+    await expect(call(update)).rejects.toThrow('APP_CONFLICT');
+    const stale = await call(update).catch(miniAppConflict);
     expect(stale).toEqual({
       code: 'APP_CONFLICT',
       parameters: { draftSnapshotId: edited.snapshotId, publishedSnapshotId: '' }
@@ -154,9 +165,11 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       snapshotId: edited.snapshotId,
       chat
     });
-    const plain = await snapshots.create(1, randomUUID(), [
-      { path: 'index.html', bytes: Buffer.from('plain') }
-    ]);
+    const plain = await snapshots.create(
+      1,
+      randomUUID(),
+      exportMiniAppPackage({ files: new Map([['index.html', Buffer.from('plain')]]) })
+    );
     await expect(
       settings.settings(1, plain.appId, true, {
         revision: 0,
@@ -309,7 +322,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       });
     await settings.preferences(1, appId, { enabled: false });
     await expect(call({ action: 'data.get', appId, key: 'keep' })).rejects.toThrow('APP_DISABLED');
-    expect(await call({ action: 'read', appId })).toMatchObject({ snapshotId: edited.snapshotId });
+    expect(await call({ action: 'info', appId })).toMatchObject({ snapshotId: edited.snapshotId });
     await test.step('organization distribution keeps source, overrides, secrets and grants separate', async () => {
       let time = Date.now();
       const now = () => time;
@@ -321,15 +334,17 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       const prefs = new MiniAppSettingsRepository(pool, key, access);
       const grants = new MiniAppShares(pool, key, now, access);
       const membership = createMiniAppMembership(pool, prefs, now);
-      const pack = [
-        { path: 'index.html', bytes: Buffer.from('org') },
-        {
-          path: 'app.json',
-          bytes: Buffer.from(
-            JSON.stringify({ settings: { key: { type: 'secret' }, flag: { type: 'boolean' } } })
-          )
-        }
-      ];
+      const pack = exportMiniAppPackage({
+        files: new Map([
+          ['index.html', Buffer.from('org')],
+          [
+            'app.json',
+            Buffer.from(
+              JSON.stringify({ settings: { key: { type: 'secret' }, flag: { type: 'boolean' } } })
+            )
+          ]
+        ])
+      });
       await expect(repository.create(2, randomUUID(), pack, 7)).rejects.toThrow('APP_NOT_FOUND');
       const { appId: id, draftSnapshotId: version } = await repository.create(
         1,
@@ -339,7 +354,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       );
       await expect(repository.list(2, id)).rejects.toThrow('APP_NOT_FOUND');
       await repository.changeRelease(1, id, 'publish', version, null, 'members');
-      await repository.save(1, id, version, [{ path: 'index.html', bytes: Buffer.from('hidden') }]);
+      await repository.save(1, id, version, bundle('hidden'));
       expect((await repository.list(2, id))[0]).toMatchObject({
         canManage: false,
         draftSnapshotId: version,

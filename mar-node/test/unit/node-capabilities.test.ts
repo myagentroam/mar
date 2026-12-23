@@ -234,7 +234,7 @@ describe('Node capability version reporting', () => {
         expect(sent).toHaveLength(1);
         expect(sent[0]?.payload).toEqual({
           ...initial,
-          miniAppAdmission: 1,
+          miniApps: { apiVersion: 2 },
           systemStatus: { apiVersion: 1 },
           connectors: { apiVersion: 1, packages: [] },
           automationExecution: {

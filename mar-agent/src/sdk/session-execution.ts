@@ -628,7 +628,7 @@ export class SessionExecution {
     return this.completion.promise;
   }
 
-  handle(): InternalExecutionHandle {
+  handle(ports: ExecutionEventPorts): InternalExecutionHandle {
     const owner = this;
     return {
       get persistedEvents() {
@@ -640,6 +640,21 @@ export class SessionExecution {
       executionId: this.executionId,
       turnId: this.turnId,
       initialInputCommit: () => this.initialInputReceipt.promise,
+      // Use the same ordered writer as native events, including its terminal fence.
+      ...(this.kind === 'compact'
+        ? {}
+        : {
+            publishArtifact: async (name: string, data: Readonly<Record<string, unknown>>) => {
+              await this.emit(
+                { type: 'host.artifact', name, data: structuredClone(data) },
+                ports,
+                () => {
+                  if (!this.hasLease || this.terminalAdmitted || this.controller.signal.aborted)
+                    throw new AgentError('MAR_AGENT_CANCELLED', 'Execution is not active.');
+                }
+              );
+            }
+          }),
       [Symbol.asyncIterator]: () => this.events[Symbol.asyncIterator](),
       result: () => {
         this.events.discardIfUnobserved();

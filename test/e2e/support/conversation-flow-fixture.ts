@@ -1,3 +1,4 @@
+import { miniAppRoundTripCommand } from './mini-app-chat.js';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { chmod, lstat, readdir } from 'node:fs/promises';
@@ -118,50 +119,33 @@ export async function startResponsesServer(
             `cp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `cmp ${shellQuote(`${generatedImagesLogicalPath}/previous.png`)} /workspace/files/copied-previous.png && ` +
             `printf 'HOSTED_GENERATED_IMAGE_COPY=ok\\n'`;
-      const delivery = /deliveryId:\\"([0-9a-f-]{36})/u.exec(serialized)?.[1];
-      const createApp =
+      const delivery = /marapp callback ([0-9a-f-]{36})/u.exec(serialized)?.[1];
+      const appCommand = (id: string, command: string) =>
         delivery &&
         serialized.includes('mini-app-callback-fixture') &&
-        !serialized.includes('mini-app-fixture-save') &&
-        serialized.includes('"name":"app"')
+        !serialized.includes(id) &&
+        serialized.includes('"name":"run_command"')
           ? {
               type: 'response.output_item.done',
               item: {
                 id: 'function-' + requests.length,
                 type: 'function_call',
-                call_id: 'mini-app-fixture-save',
-                name: 'app',
-                arguments: JSON.stringify({
-                  action: 'save',
-                  files: [
-                    { path: 'index.html', content: '<main>Chat delivery</main>' },
-                    { path: 'app.json', content: JSON.stringify({ name: 'Chat delivery' }) }
-                  ]
-                })
+                call_id: id,
+                name: 'run_command',
+                arguments: JSON.stringify({ command })
               }
             }
           : undefined;
-      const callback =
-        delivery &&
-        serialized.includes('mini-app-callback-fixture') &&
-        !serialized.includes('mini-app-fixture-result') &&
-        serialized.includes('"name":"app"')
-          ? {
-              type: 'response.output_item.done',
-              item: {
-                id: 'function-' + requests.length,
-                type: 'function_call',
-                call_id: 'mini-app-fixture-result',
-                name: 'app',
-                arguments: JSON.stringify({
-                  action: 'callback',
-                  deliveryId: delivery,
-                  status: 'success',
-                  data: { ok: true }
-                })
-              }
-            }
-          : undefined;
+      const createApp = appCommand(
+        'mini-app-fixture-save',
+        miniAppRoundTripCommand(delivery ?? '')
+      );
+      const callback = serialized.includes('MARAPP_ROUNDTRIP_OK')
+        ? appCommand(
+            'mini-app-fixture-result',
+            `printf '{"ok":true}' | marapp callback ${delivery} --status success --stdin`
+          )
+        : undefined;
       const memoryTool = serialized.includes('"name":"submit_cues"')
         ? 'submit_cues'
         : serialized.includes('"name":"finish_profile"')
@@ -257,7 +241,7 @@ export async function startResponsesServer(
         !serialized.includes('"call_id":"chat-schedule"') &&
         !serialized.includes('删除后保留轮');
       const report =
-        notify && briefing.appId && toolList.includes('"name":"app"')
+        notify && briefing.appId && toolList.includes('"name":"run_command"')
           ? [
               { key: 'report/today', value: { title: 'Daily report' } },
               { key: '$indicator', value: { text: '1', status: 'info' } }
@@ -270,12 +254,9 @@ export async function startResponsesServer(
               id: 'function-' + requests.length,
               type: 'function_call',
               call_id: 'report-' + report.key,
-              name: 'app',
+              name: 'run_command',
               arguments: JSON.stringify({
-                action: 'data.set',
-                appId: briefing.appId,
-                ifRevision: 0,
-                ...report
+                command: `printf %s ${shellQuote(JSON.stringify(report.value))} | marapp data set ${briefing.appId} ${shellQuote(report.key)} --revision 0 --stdin`
               })
             }
           }

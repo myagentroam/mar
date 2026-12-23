@@ -1,5 +1,3 @@
-import { miniAppConflict } from '@myagentroam/server-core/mini-apps';
-import { miniAppToolRequestSchema, type MiniAppToolRequest } from '@myagentroam/protocol';
 import type { ConversationCleanupCandidate } from '@myagentroam/protocol';
 import { randomUUID } from 'node:crypto';
 import type { ModelUsageStore } from '@myagentroam/server-core/model-usage-store';
@@ -28,6 +26,7 @@ import {
   automationSessionRemovedSchema,
   automationSessionPinCheckSchema,
   conversationRetentionCheckSchema,
+  miniAppsApiVersion,
   automationExecutionApiVersion,
   automationPrepareSchema,
   publicErrorMessage,
@@ -175,7 +174,7 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
   ) => Promise<unknown>;
   readonly invalidateMiniAppLogin?: (hash: string) => void;
   readonly miniAppRecovery?: (nodeId: string) => void;
-  readonly miniAppTool?: (nodeId: string, input: MiniAppToolRequest) => Promise<unknown>;
+
   readonly automationTool?: (
     nodeId: string,
     input: AutomationToolRequest | ConversationToolRequest
@@ -233,7 +232,7 @@ export class NodeControl extends NodeIdentityControl {
         ? {}
         : { nodeUpgradeProgress: { apiVersion: 1 } }),
       conversationRecentRuns: true,
-      ...(this.consumers.miniAppTool ? { miniApps: { apiVersion: 1 } } : {}),
+      ...(this.consumers.miniAppRecovery ? { miniApps: { apiVersion: miniAppsApiVersion } } : {}),
       conversationAutomation: { apiVersion: 1 },
       ...(this.consumers.temporaryEnvironment ? { temporaryEnvironment: { apiVersion: 1 } } : {}),
       notificationChannels: {
@@ -570,6 +569,16 @@ export class NodeControl extends NodeIdentityControl {
     void this.messageProjector
       .enqueueSessionProjection(nodeId, () => this.consumers.recentRunDisconnected(nodeId))
       .catch(() => undefined);
+  }
+
+  supportsMiniApps(nodeId: string) {
+    const socket = this.sockets.get(nodeId);
+    return (
+      !!socket &&
+      socket.readyState === socket.OPEN &&
+      this.allowsNodeBusiness(socket) &&
+      this.nodeCapabilities(nodeId)?.miniApps?.apiVersion === miniAppsApiVersion
+    );
   }
 
   attachFileRelay(socket: WebSocket): void {
@@ -1401,28 +1410,6 @@ export class NodeControl extends NodeIdentityControl {
     }
     if (envelope.type === 'miniApp.delivery.changed') {
       if (socket === this.sockets.get(nodeId)) this.consumers.miniAppRecovery?.(nodeId);
-      return true;
-    }
-    if (envelope.type === 'miniApp.tool.call') {
-      if (socket !== this.sockets.get(nodeId) || !this.allowsNodeBusiness(socket)) return true;
-      const respond = (payload: unknown) => {
-        if (socket === this.sockets.get(nodeId))
-          this.send(socket, 'miniApp.tool.call.response', payload, envelope.id);
-      };
-      const parsed = miniAppToolRequestSchema.safeParse(envelope.payload);
-      if (!parsed.success || !this.consumers.miniAppTool) {
-        respond({ error: { code: 'APP_REQUEST_INVALID', message: 'Invalid Mini App command.' } });
-        return true;
-      }
-      try {
-        respond({ result: await this.consumers.miniAppTool(nodeId, parsed.data) });
-      } catch (error) {
-        const conflict = miniAppConflict(error);
-        const code = conflict?.code ?? safeErrorCode(error, 'APP_COMMAND_FAILED');
-        respond({
-          error: { code, message: publicErrorMessage(code), parameters: conflict?.parameters }
-        });
-      }
       return true;
     }
     if (envelope.type === 'automation.tool.call') {

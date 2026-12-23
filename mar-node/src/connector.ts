@@ -1,3 +1,4 @@
+import { invokeMarapp } from './service/marapp-relay.js';
 import { MemoryRecallChannel } from './runner/mar-agent/memory-tools.js';
 import { composeWorkspaceApplication } from './application/workspace-application.js';
 import { CuaDriverAdapter } from './computer-use/cua-adapter.js';
@@ -26,6 +27,7 @@ import {
   directNodeCommandSchema,
   remoteDesktopDescriptionSchema,
   remoteDesktopDescribeInputSchema,
+  miniAppsApiVersion,
   automationExecutionApiVersion,
   type NodeCapabilities,
   type NodeEnvelope,
@@ -642,7 +644,7 @@ export class NodeConnector {
     this.capabilitiesProvided = options.capabilities !== undefined;
     this.capabilities = {
       ...(options.capabilities ?? unavailableCapabilities()),
-      miniAppAdmission: 1,
+      miniApps: { apiVersion: miniAppsApiVersion },
       automationExecution: {
         apiVersion: automationExecutionApiVersion,
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -698,12 +700,8 @@ export class NodeConnector {
         miniApps: {
           changed: () => this.scheduledRunAuthorization.miniAppChanged(),
           available: () => this.scheduledRunAuthorization.supportsMiniApps(),
-          invoke: (request, signal) =>
-            this.scheduledRunAuthorization.invokeMiniAppTool(
-              request,
-              signal,
-              this.serverHttpOrigin()
-            )
+          invoke: (request, signal, zip) =>
+            invokeMarapp(this.config, this.serverHttpOrigin(), request, signal, zip)
         },
         automationTool: (request, signal) =>
           this.scheduledRunAuthorization.invokeAutomationTool(request, signal),
@@ -815,7 +813,7 @@ export class NodeConnector {
           await this.conversationHosting.project({
             ...capabilities,
             ...this.browserCapability(),
-            miniAppAdmission: 1,
+            miniApps: { apiVersion: miniAppsApiVersion },
             automationExecution: {
               apiVersion: automationExecutionApiVersion,
               timezone: Intl.DateTimeFormat().resolvedOptions().timeZone

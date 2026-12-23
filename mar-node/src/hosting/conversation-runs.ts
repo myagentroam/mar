@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
 import { automationPrompt } from '../service/automation-prompt.js';
+import { acquireSandboxMarapp } from '../service/sandbox-marapp.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import {
   conversationBrowserCapability,
@@ -423,7 +424,7 @@ export class ConversationRuns {
     );
     const delivery = payload.miniAppDelivery;
     const prompt = delivery
-      ? `Mini App ${delivery.appId}. ${delivery.callback ? `Report the result with app({action:"callback",deliveryId:"${delivery.deliveryId}",status:"success" or "failed",data:...}).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
+      ? `Mini App ${delivery.appId}. ${delivery.callback ? `Report using marapp callback ${delivery.deliveryId} --status success|failed [--stdin] (JSON data).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
       : payload.automation
         ? automationPrompt(input.prompt, payload.automation.webhookContext)
         : sources.modelText(steerPrompt ?? input.prompt);
@@ -446,6 +447,7 @@ export class ConversationRuns {
       generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
+    let marapp: Awaited<ReturnType<typeof acquireSandboxMarapp>> | undefined;
     let marpa: Awaited<ReturnType<typeof acquireSandboxMarpa>> | undefined;
     let handle: ConversationRuntimeHandle;
     let restoreQuota: (() => Promise<void>) | undefined;
@@ -464,7 +466,7 @@ export class ConversationRuns {
     const browserLifetime = new AbortController();
     const releaseResources = async () => {
       browserLifetime.abort();
-      await Promise.all([git?.close(), marpa?.close()]);
+      await Promise.all([git?.close(), marpa?.close(), marapp?.close()]);
     };
     try {
       const { personalAgentRevision: revision } = payload;
@@ -492,6 +494,30 @@ export class ConversationRuns {
           },
           this.options.relayServerUrl
         );
+      }
+      if (miniApps?.available()) {
+        marapp = await acquireSandboxMarapp(commandRoot, async (command, signal, zip) => {
+          if (
+            command.action === 'callback' &&
+            (!delivery?.callback || delivery.deliveryId !== command.deliveryId)
+          )
+            throw new AgentError(
+              'APP_CALLBACK_INVALID',
+              'This execution does not own that delivery.'
+            );
+          await this.options.store.waitForDirectoryBinding(conversation.id, signal);
+          signal.throwIfAborted();
+          return miniApps.invoke(
+            {
+              command,
+              userId: payload.userId,
+              conversationId: conversation.id,
+              templateId: conversation.templateId
+            },
+            signal,
+            zip
+          );
+        });
       }
       // Preparation can yield to deletion; check once after all resources are ready.
       this.assertRuntimeAdmission(conversation.id);
@@ -526,32 +552,7 @@ export class ConversationRuns {
                 })
             }
           : {}),
-        ...(miniApps?.available()
-          ? {
-              miniAppTool: async (command, creationId, signal) => {
-                if (
-                  command.action === 'callback' &&
-                  (!delivery?.callback || delivery.deliveryId !== command.deliveryId)
-                )
-                  throw new AgentError(
-                    'APP_CALLBACK_INVALID',
-                    'This execution does not own that delivery.'
-                  );
-                await this.options.store.waitForDirectoryBinding(conversation.id, signal);
-                signal.throwIfAborted();
-                return miniApps.invoke(
-                  {
-                    command,
-                    creationId,
-                    userId: payload.userId,
-                    conversationId: conversation.id,
-                    templateId: conversation.templateId
-                  },
-                  signal
-                );
-              }
-            }
-          : {}),
+        ...(marapp ? { marapp } : {}),
         ...(!payload.automation && scheduling?.supportsAutomation() && automationTool
           ? {
               automationTool: async (command, signal) => {
@@ -615,7 +616,7 @@ export class ConversationRuns {
           generatedImagesLogicalPath,
           ...(connectorMounts.length ? { connectorMounts } : {}),
           ...(packageRuntime ? { packageRuntime } : {}),
-          mountedCommands: [git, marpa].flatMap((lease) => (lease ? [lease.profile] : [])),
+          mountedCommands: [git, marpa, marapp].flatMap((lease) => (lease ? [lease.profile] : [])),
           bundled
         }),
         webAccess: version.draft.networkMode !== 'NONE',

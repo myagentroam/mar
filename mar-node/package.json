@@ -13,6 +13,8 @@
     "dist/**/*.js",
     "dist/mini-app-help/**/*.md",
     "marpa/marpa",
+    "marapp/marapp",
+    "marapp/preview.cjs",
     "marpa/SKILL.md",
     "dist/marpa-remote.mjs",
     "dist/terminal-pty-host.mjs",

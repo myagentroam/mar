@@ -1,3 +1,4 @@
+import { miniAppsApiVersion } from './mini-app-commands.js';
 import { conversationWorkSourceSchema } from './personal-agent.js';
 export * from './personal-agent.js';
 export * from './system-status-delta.js';
@@ -479,7 +480,7 @@ export const nodeCapabilitiesSchema = z
     claudeCode: runnerAvailabilitySchema,
     openCode: runnerAvailabilitySchema.optional(),
     marAgent: runnerAvailabilitySchema.optional(),
-    miniAppAdmission: z.literal(1).optional(),
+    miniApps: z.object({ apiVersion: z.literal(miniAppsApiVersion) }).optional(),
     conversationHosting: conversationHostingCapabilitySchema.optional(),
     computerUse: computerUseCapabilitySchema.optional(),
     marAgentRuntimeCredentials: marAgentRuntimeCredentialCapabilitySchema.optional(),

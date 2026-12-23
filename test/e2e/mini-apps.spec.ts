@@ -1,6 +1,9 @@
-import { conversationMiniAppTools } from '../../mar-node/src/runner/mar-agent/conversation-mini-app-tools.js';
-import { RunAuthorizationControl } from '../../mar-node/src/service/run-authorization-control.js';
-import { createEnvelope, type NodeEnvelope } from '../../packages/protocol/src/index.js';
+import { acquireSandboxMarapp } from '../../mar-node/src/service/sandbox-marapp.js';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { test as base, expect } from '@playwright/test';
 import { playwrightAdminPassword } from '../support/initial-admin-password.js';
@@ -1035,48 +1038,38 @@ test('Chat preview navigates a fresh browser page directly for each surface with
   });
   expect(saved.ok()).toBe(true);
   const { appId, draftSnapshotId: snapshotId } = await saved.json();
-  const sent: NodeEnvelope[] = [];
-  const relay = new RunAuthorizationControl((envelope) => {
-    sent.push(envelope);
-    return true;
-  });
-  relay.connected();
-  relay.setFeatures({ miniApps: { apiVersion: 1 } });
-  // Substitute only the control socket: the same admission operation issues each fresh ticket.
-  const tools = conversationMiniAppTools('chat', async (command, _, signal) => {
-    if (command.action !== 'preview') throw Error('Unexpected command');
-    const pending = relay.invokeMiniAppTool(
-      { command, userId: 1, conversationId: 'chat', templateId: 'template' },
-      signal,
-      owner.origin
-    );
+  // Substitute only Node transport. Exercise the real CLI and one-use Playwright helper.
+  const lease = await acquireSandboxMarapp(tmpdir(), async (command) => {
+    if (command.action !== 'preview') throw Error();
     const ticket = await page.request.post(root + '/' + command.appId + '/preview', {
       headers,
       data: { snapshotId: command.snapshotId, surface: command.surface }
     });
-    relay.handle(
-      createEnvelope(
-        'miniApp.tool.call.response',
-        { result: await ticket.json() },
-        { replyTo: sent.at(-1)!.id }
-      )
-    );
-    return pending;
+    const metadata = await ticket.json();
+    metadata.url = owner.origin + metadata.url;
+    return { metadata };
   });
+  const directory = lease.profile.mount.source;
+  const socket = join(directory, 'relay.sock');
+  const { openPreview } = createRequire(import.meta.url)(join(directory, 'preview.cjs'));
+  const previous = process.env['MARAPP_SOCKET'];
+  process.env['MARAPP_SOCKET'] = socket;
   try {
     for (const surface of ['standalone', 'widget'] as const) {
-      const result = await tools.executeTool!(
-        { name: 'app', arguments: { action: 'preview', appId, snapshotId, surface } },
-        { sessionId: 'chat', executionId: 'run', mode: 'run', signal: new AbortController().signal }
-      );
-      expect(JSON.stringify([result.content, result.eventData]).includes('#preview=')).toBe(false);
-      const url = String((result.data as { url: string }).url);
-      expect(url.startsWith(owner.origin + '/apps/')).toBe(true);
+      const { stdout, stderr } = await promisify(execFile)(lease.profile.command.source, [
+        'preview',
+        appId,
+        '--snapshot',
+        snapshotId,
+        '--surface',
+        surface
+      ]);
+      expect((stdout + stderr).includes('#preview=')).toBe(false);
+      const { previewId } = JSON.parse(stdout);
       const temp = await browser.newPage();
       try {
-        await temp.goto(url).catch(() => {
-          throw Error('Could not open temporary preview');
-        });
+        await openPreview(temp, previewId);
+        await expect(openPreview(temp, previewId)).rejects.toThrow('Preview unavailable');
         const body = temp.frameLocator('iframe').locator('body');
         await expect(body).toHaveText(
           surface === 'widget' ? 'Widget preview' : 'Standalone preview'
@@ -1091,7 +1084,9 @@ test('Chat preview navigates a fresh browser page directly for each surface with
       }
     }
   } finally {
-    relay.disconnected();
+    if (previous === undefined) delete process.env['MARAPP_SOCKET'];
+    else process.env['MARAPP_SOCKET'] = previous;
+    await lease.close();
     await page.request.delete(root + '/' + appId, { headers });
   }
 });

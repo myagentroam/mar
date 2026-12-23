@@ -2,8 +2,8 @@ import type { RunPerformance, MarAgentRuntimeModelConfiguration } from '@myagent
 import type { LocalProcessExecutor, WorkspacePathMount } from '@myagentroam/agent/host';
 import type {
   PreparedConnector,
-  MiniAppToolRequest,
-  MiniAppCommand,
+  MarappRequest,
+  MiniAppArtifactReference,
   ConversationToolRequest,
   ConversationNotificationRequest,
   NotificationChannelsResult
@@ -13,17 +13,12 @@ import type { ConnectorVersionReference } from '../connectors/sync.js';
 import type { SessionHistoryPruneResult } from '@myagentroam/agent';
 
 /** The hosting layer owns the callable surfaces. Runner adapters supply tool schemas, not authority. */
-type MiniAppResult = Record<string, unknown>;
+export type MiniAppResult = { metadata: Record<string, unknown>; zip?: Buffer };
 export interface MiniAppRelay {
   changed(): void;
   available(): boolean;
-  invoke(request: MiniAppToolRequest, signal: AbortSignal): Promise<MiniAppResult>;
+  invoke(request: MarappRequest, signal: AbortSignal, zip?: Buffer): Promise<MiniAppResult>;
 }
-export type MiniAppInvoke = (
-  command: MiniAppCommand,
-  creationId: string | undefined,
-  signal: AbortSignal
-) => Promise<MiniAppResult>;
 export type MessageFollows = (clientMessageId: string, start: string) => boolean;
 export type Recall = (id: string, query: unknown, signal: AbortSignal) => Promise<unknown>;
 export interface ConversationRuntimeEvent {
@@ -149,7 +144,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
       ) => Promise<NotificationChannelsResult>)
     | undefined;
   readonly marpa?: boolean;
-  readonly miniAppTool?: MiniAppInvoke;
+  readonly marapp?: { bind(publish: (artifact: MiniAppArtifactReference) => Promise<void>): void };
   readonly automationTool?:
     | ((command: ConversationToolRequest['command'], signal: AbortSignal) => Promise<unknown>)
     | undefined;

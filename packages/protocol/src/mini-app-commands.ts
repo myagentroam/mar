@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { miniAppLimits } from './mini-apps.js';
+export const miniAppsApiVersion = 2;
+export const marappEndpoint = '/api/node/mini-apps/command';
 const id = z.string().uuid();
 export const miniAppArtifactSchema = z.object({
   appId: id,
@@ -9,19 +10,9 @@ export const miniAppArtifactSchema = z.object({
   widget: z.boolean().optional()
 });
 export type MiniAppArtifactReference = z.infer<typeof miniAppArtifactSchema>;
-const files = z
-  .array(
-    z.strictObject({
-      path: z.string().min(1).max(miniAppLimits.path),
-      content: z.string(),
-      encoding: z.enum(['utf8', 'base64']).optional()
-    })
-  )
-  .min(1)
-  .max(miniAppLimits.files);
 const key = z.string().min(1).max(512);
 const revision = z.number().int().nonnegative().safe();
-/** Chat supplies code and reviewed pointers. Never accept a caller-selected principal. */
+/** Chat supplies metadata and reviewed pointers. Never accept a caller-selected principal. */
 export const miniAppCommandSchema = z.union([
   z.strictObject({
     action: z.literal('callback'),
@@ -31,27 +22,34 @@ export const miniAppCommandSchema = z.union([
     error: z.string().max(4096).optional()
   }),
   z.strictObject({ action: z.literal('list') }),
-  z.strictObject({ action: z.literal('read'), appId: id, snapshotId: id.optional() }),
+  z.strictObject({ action: z.literal('info'), appId: id, snapshotId: id.optional() }),
+  z.strictObject({ action: z.literal('download'), appId: id, snapshotId: id.optional() }),
   z.strictObject({
-    action: z.literal('save'),
-    organizationId: z.number().int().positive().optional(),
-    files
+    action: z.literal('upload'),
+    creationId: id,
+    organizationId: z.number().int().positive().safe().optional()
   }),
   z.strictObject({
-    action: z.literal('save'),
+    action: z.literal('upload'),
     appId: id,
     expectedDraftSnapshotId: id,
-    adaptToCurrent: z.boolean().optional(),
-    files
+    adaptToCurrent: z.boolean().optional()
   }),
-  z.strictObject({
-    action: z.literal('publish'),
-    appId: id,
-    snapshotId: id,
-    expectedPublishedSnapshotId: id.nullable(),
-    audience: z.enum(['members', 'managers']).optional(),
-    expectedAudience: z.enum(['members', 'managers']).optional()
-  }),
+  z
+    .strictObject({
+      action: z.literal('publish'),
+      appId: id,
+      snapshotId: id,
+      expectedPublishedSnapshotId: id.nullable(),
+      audience: z.enum(['members', 'managers']).optional(),
+      expectedAudience: z.enum(['members', 'managers']).optional()
+    })
+    .refine(
+      ({ audience, expectedAudience, expectedPublishedSnapshotId }) =>
+        (expectedAudience !== undefined) ===
+        (audience !== undefined && expectedPublishedSnapshotId !== null),
+      'Supply the reviewed audience only for an existing organization release.'
+    ),
   z.strictObject({
     action: z.literal('preview'),
     appId: id,
@@ -78,14 +76,13 @@ export const miniAppCommandSchema = z.union([
   z.strictObject({ action: z.literal('data.delete'), appId: id, key, ifRevision: revision })
 ]);
 export type MiniAppCommand = z.infer<typeof miniAppCommandSchema>;
-export const miniAppToolRequestSchema = z.strictObject({
+export const marappRequestSchema = z.strictObject({
   userId: z.number().int().positive(),
   conversationId: z.string().min(1).max(256),
   templateId: z.string().min(1).max(256),
-  creationId: id.optional(),
   command: miniAppCommandSchema
 });
-export type MiniAppToolRequest = z.infer<typeof miniAppToolRequestSchema>;
+export type MarappRequest = z.infer<typeof marappRequestSchema>;
 
 export const miniAppDeliveryHintSchema = z.strictObject({
   appId: id,
