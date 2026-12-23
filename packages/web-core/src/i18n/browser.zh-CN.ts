@@ -19,7 +19,9 @@ export const browserZhCN = {
   pageMode: '切换页面模式',
   desktopSite: '桌面版',
   mobileSite: '移动版',
-  modeWarning: '将为此域名记住所选模式并重新加载当前网页。未提交的内容可能丢失。',
+  applyMode: '切换',
+  modeWarning:
+    '将为此域名记住所选模式。网页可能刷新，未提交的内容可能丢失。为避免重复提交，表单直接返回的提交结果不会自动刷新。',
   zoomIn: '放大网页',
   zoom: '缩放',
   zoomOut: '缩小网页',

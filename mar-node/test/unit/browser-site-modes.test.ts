@@ -11,15 +11,25 @@ import { BrowserSiteModes } from '../../src/browser/browser-site-modes.js';
 it('shares a live page and applies the saved host mode to user and Agent navigations without replay', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'mar-modes-'));
   const platforms = new Map<string, string | undefined>();
+  let posts = 0;
+  const hits = new Map<string, number>();
   const cookies: string[] = [];
   const server = createServer((request, response) => {
+    if (request.method === 'POST') posts++;
+    hits.set(request.url!, (hits.get(request.url!) ?? 0) + 1);
     if (request.url === '/redirect')
       return response.writeHead(302, { Location: base + '/end' }).end();
     platforms.set(request.url!, request.headers['sec-ch-ua-platform']?.toString());
     cookies.push(request.headers.cookie ?? '');
     response.setHeader('Content-Type', 'text/html');
     response.end(
-      `<meta name="viewport" content="width=device-width"><input><p>${request.headers['user-agent']}</p>`
+      `<meta name="viewport" content="width=device-width">
+       <script>
+         ${request.url === '/debugger' ? `debugger; eval('debugger;');` : ''}
+         document.title = JSON.stringify([innerWidth, navigator.maxTouchPoints > 0, navigator.userAgent.includes('Mobile')]);
+       </script>
+       <form method="post" action="/result"><input><button>Submit</button></form>
+       <p>${request.headers['user-agent']}</p>`
     );
   });
   server.listen(0, '127.0.0.1');
@@ -93,9 +103,11 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     await page.goto(other + '/desktop');
     expect(desktopPlatform).toBeTruthy();
     expect.soft(platforms.get('/desktop')).toBe(desktopPlatform);
+    expect.soft(await page.title()).toBe('[1100,false,false]');
     await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(1100));
     expect(await page.locator('p').textContent()).not.toContain('Mobile');
     await page.goto(other + '/redirect');
+    expect.soft(await page.title()).toBe('[390,true,true]');
     await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
     expect(await page.locator('p').textContent()).toContain('Mobile');
     await page.goBack();
@@ -104,9 +116,44 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
     await vi.waitFor(async () => expect(await page.evaluate(() => innerWidth)).toBe(390));
     const agentPage = await context.newPage();
     await agentPage.goto(base + '/agent');
+    expect.soft(await agentPage.title()).toBe('[390,true,true]');
+    expect(hits.get('/agent')).toBe(1);
     expect.soft(platforms.get('/agent')).toBe('"Android"');
     expect(await agentPage.locator('p').textContent()).toContain('Mobile');
+    await Promise.all(
+      [0, 1].map(async (i) => {
+        const next = await context.newPage();
+        try {
+          await next.goto(base + '/parallel' + i);
+          expect.soft(await next.title()).toBe('[390,true,true]');
+          expect(hits.get('/parallel' + i)).toBe(1);
+        } finally {
+          await next.close();
+        }
+      })
+    );
+    // An independent debugging client owns its own breakpoints.
+    const debug = await context.newCDPSession(agentPage);
+    await debug.send('Debugger.enable');
+    await debug.send('Debugger.setBreakpointByUrl', {
+      url: 'fixture://independent',
+      lineNumber: 0
+    });
+    const paused = new Promise<void>((resolve) => debug.once('Debugger.paused', () => resolve()));
+    const result = agentPage.evaluate('1+2\n//# sourceURL=fixture://independent');
+    await paused;
+    await debug.send('Runtime.getIsolateId');
+    try {
+      await debug.send('Debugger.resume');
+    } finally {
+      await debug.detach();
+    }
+    expect(await result).toBe(3);
+    await agentPage.goto(base + '/debugger', { timeout: 3000 });
+    expect(await agentPage.title()).toBe('[390,true,true]');
     await tabs.open(base + '/new');
+    await context.pages().at(-1)!.waitForLoadState();
+    expect.soft(await context.pages().at(-1)!.title()).toBe('[390,true,true]');
     expect(await context.pages().at(-1)!.locator('p').textContent()).toContain('Mobile');
     tabs.select(activeId!);
     await expect(tabs.setPageMode(viewVersion, 'desktop')).rejects.toThrow();
@@ -140,6 +187,19 @@ it('shares a live page and applies the saved host mode to user and Agent navigat
       ])
     ).toEqual([1100, 0, false]);
     expect((await BrowserSiteModes.open(dir)).get(base)).toBe('desktop');
+    await page.getByRole('button').click();
+    await page.waitForURL(base + '/result');
+    expect(posts).toBe(1);
+    await tabs.setPageMode(activeId!, 'mobile');
+    await page.waitForLoadState();
+    expect(posts).toBe(1);
+    await page.evaluate(() => history.replaceState({}, '', '/receipt'));
+    await tabs.setPageMode(activeId!, 'desktop');
+    expect(posts).toBe(1);
+    expect(hits.has('/receipt')).toBe(false);
+    await tabs.setPageMode(activeId!, 'mobile');
+    expect((await BrowserSiteModes.open(dir)).get(base)).toBe('mobile');
+    expect(await page.evaluate(() => innerWidth)).toBe(390);
     expect(failed).not.toHaveBeenCalled();
   } finally {
     await context.close();

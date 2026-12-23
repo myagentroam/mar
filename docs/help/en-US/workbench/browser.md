@@ -17,7 +17,9 @@ When the Agent shows you a page, the browser opens in the active Session. If you
 
 ## Switch between desktop and mobile sites {#site-mode}
 
-Save unfinished work first. In the browser toolbar, select **… → Desktop site → Mobile site** and confirm the reload. To switch back, choose **… → Mobile site → Desktop site**. This changes the website view, not your workbench layout. Not every site provides a mobile layout.
+The page may reload, so save unfinished work first. In the browser toolbar, select **… → Desktop site → Mobile site**, then **Switch**. To switch back, choose **… → Mobile site → Desktop site**. This changes the website view, not your workbench layout. Not every site provides a mobile layout.
+
+To avoid duplicate submissions, the browser won’t automatically reload a page returned directly by a POST form. If the layout hasn’t changed, use the site’s navigation to revisit the page instead of submitting the form again.
 
 The browser remembers the choice for that hostname, including when an Agent opens it. Subdomains and other browser profiles have separate settings. Temporary browsers forget the choice when closed. If the menu is missing, open a website and wait for it to load, then check that the Node supports site modes.
 

@@ -632,7 +632,7 @@ async function changePageMode(mode: 'desktop' | 'mobile') {
   const browserId = props.browser.browserId();
   try {
     await MarMessageBox.confirm(t('browser.modeWarning'), t('browser.pageMode'), {
-      confirmButtonText: t('browser.reload'),
+      confirmButtonText: t('browser.applyMode'),
       cancelButtonText: t('browser.cancel'),
       signal: lifetime.signal
     });

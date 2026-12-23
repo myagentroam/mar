@@ -724,7 +724,7 @@ test('Browser site mode submenu supports touch in a phone viewport', async ({ br
     await page.getByRole('button', { name: 'Browser commands' }).tap();
     await page.getByRole('menuitem', { name: 'Desktop site', exact: true }).tap();
     await page.getByRole('menuitemradio', { name: 'Mobile site' }).tap();
-    await page.locator('.mar-message-box').getByRole('button', { name: 'Reload' }).tap();
+    await page.locator('.mar-message-box').getByRole('button', { name: 'Switch' }).tap();
     await page.getByRole('button', { name: 'Browser commands' }).tap();
     await expect(page.getByRole('menuitem', { name: 'Mobile site', exact: true })).toBeInViewport();
   } finally {
@@ -733,7 +733,7 @@ test('Browser site mode submenu supports touch in a phone viewport', async ({ br
   }
 });
 
-test('Browser site mode confirms reload and reflects the Node selection', async ({
+test('Browser site mode confirms the switch and reflects the Node selection', async ({
   page
 }, testInfo) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html');
@@ -751,6 +751,7 @@ test('Browser site mode confirms reload and reflects the Node selection', async 
     await mobile.click();
     const box = page.locator('.mar-message-box');
     await expect(box).toContainText('未提交');
+    await expect(box).toContainText('避免重复提交');
     await page.screenshot({
       path: testInfo.outputPath('site-confirm.png'),
       animations: 'disabled'
@@ -760,7 +761,7 @@ test('Browser site mode confirms reload and reflects the Node selection', async 
     await desktop.click();
     await expect(mobile).not.toBeChecked();
     await mobile.click();
-    await box.getByRole('button', { name: '刷新' }).click();
+    await box.getByRole('button', { name: '切换' }).click();
     await trigger.click();
     await page.getByRole('menuitem', { name: '移动版', exact: true }).click();
     await expect(mobile).toBeChecked();

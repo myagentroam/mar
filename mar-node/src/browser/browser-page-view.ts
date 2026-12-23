@@ -122,6 +122,14 @@ export class BrowserPageView {
     return operation;
   }
 
+  async targetId() {
+    const { targetInfo } = await (await this.navigation()).send('Target.getTargetInfo');
+    return targetInfo.targetId;
+  }
+  get viewportReady() {
+    return this.pendingViewport;
+  }
+
   async reload(): Promise<void> {
     await this.load(() => this.page.reload({ waitUntil: 'commit' }));
   }

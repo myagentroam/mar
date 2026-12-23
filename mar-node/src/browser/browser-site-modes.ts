@@ -22,6 +22,12 @@ function key(address: string) {
 /** One owner per browser profile. Temporary instances never touch disk. */
 export class BrowserSiteModes {
   private session: CDPSession | undefined;
+  private readonly documents = new Map<string, () => Promise<void>>();
+  registerDocument(page: Page, targetId: string, ready: () => Promise<void>) {
+    if (page.isClosed()) return;
+    this.documents.set(targetId, ready);
+    page.once('close', () => this.documents.delete(targetId));
+  }
   private hosts = new Set<string>();
   constructor(private readonly file?: string) {}
   static async open(directory: string | undefined) {
@@ -91,6 +97,11 @@ export class BrowserSiteModes {
           .send('Fetch.continueRequest', { requestId, ...(headers && { headers }) })
           .catch(() => undefined);
       });
+      installDocumentGate(session, (id) => this.documents.get(id)?.());
+      await session.send('Target.setDiscoverTargets', {
+        discover: true,
+        filter: [{ type: 'page' }]
+      });
       await session.send('Fetch.enable', { patterns: [{ resourceType: 'Document' }] });
     } catch (error) {
       await session.detach().catch(() => undefined);
@@ -122,6 +133,63 @@ export class BrowserSiteModes {
       if (!this.enabled) await this.observe(context);
     }
   }
+}
+
+// Page events are too late for immediate newPage().goto(). Arm the target at creation.
+// Waiting for emulation inside Fetch.requestPaused deadlocks Chromium until commit.
+function installDocumentGate(
+  session: CDPSession,
+  ready: (targetId: string) => Promise<void> | undefined
+) {
+  const targets = new Map<string, string>();
+  const gateName = 'marDocumentStart_' + randomUUID().replaceAll('-', '_');
+  let id = 0;
+  function send(sessionId: string, method: string, params?: object) {
+    return session.send('Target.sendMessageToTarget', {
+      sessionId,
+      message: JSON.stringify({ id: ++id, method, params })
+    });
+  }
+  session.on('Target.targetCreated', ({ targetInfo }) => {
+    if (targetInfo.type !== 'page') return;
+    void session
+      .send('Target.attachToTarget', { targetId: targetInfo.targetId, flatten: false })
+      .then(async ({ sessionId }) => {
+        targets.set(sessionId, targetInfo.targetId);
+        await Promise.all([
+          send(sessionId, 'Page.enable'),
+          send(sessionId, 'Debugger.enable'),
+          // Ignore page-authored debugger statements; only our isolated start script may pause.
+          send(sessionId, 'Debugger.setBlackboxPatterns', {
+            skipAnonymous: true,
+            patterns: [`^(?!mar-mode://${gateName}$).*`]
+          }),
+          send(sessionId, 'Page.addScriptToEvaluateOnNewDocument', {
+            worldName: 'mar-document-mode',
+            source: `if (self === top && /^https?:$/.test(location.protocol)) (function ${gateName}(){ debugger; })();\n//# sourceURL=mar-mode://${gateName}`
+          })
+        ]);
+      })
+      .catch(() => undefined);
+  });
+  session.on('Target.detachedFromTarget', ({ sessionId }) => targets.delete(sessionId));
+  session.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
+    const target = targets.get(sessionId);
+    if (!target || !message.includes(gateName)) return;
+    // Never resume an independent DevTools client's breakpoint.
+    const event = JSON.parse(message) as {
+      method: string;
+      params?: { callFrames?: { functionName: string }[] };
+    };
+    if (
+      event.method !== 'Debugger.paused' ||
+      event.params?.callFrames?.[0]?.functionName !== gateName
+    )
+      return;
+    void Promise.resolve(ready(target))
+      .finally(() => send(sessionId, 'Debugger.resume'))
+      .catch(() => undefined);
+  });
 }
 
 /** Page-local emulation: no new context, no cookie copying and no automatic reload on redirect. */

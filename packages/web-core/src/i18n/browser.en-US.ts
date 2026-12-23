@@ -19,8 +19,9 @@ export const browserEnUS = {
   pageMode: 'Change site mode',
   desktopSite: 'Desktop site',
   mobileSite: 'Mobile site',
+  applyMode: 'Switch',
   modeWarning:
-    'Remember this mode for this hostname and reload the current page? Unsaved changes may be lost.',
+    'Remember this mode for this hostname? The page may reload and unsaved changes may be lost. Direct POST results won’t reload automatically to avoid resubmitting the form.',
   zoomIn: 'Zoom in',
   zoom: 'Zoom',
   zoomOut: 'Zoom out',

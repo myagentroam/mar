@@ -25,6 +25,8 @@ type Tab = {
   canGoBack: boolean;
   canGoForward: boolean;
   navigation: Request | undefined;
+  // A document without a witnessed GET (including restored history) is never auto-reloaded.
+  reloadable: boolean;
   errorUrl: string;
   revision: number;
   restoreOnClose?: string;
@@ -478,6 +480,7 @@ export class BrowserTabs {
       this.changed(false);
       await Promise.all([...this.tabs.values()].map((item) => this.followSiteMode(item)));
       if (tab.page.isClosed() || tab.page.url() !== address || tab.navigation) return;
+      if (!tab.reloadable) return;
       const reload = tab.view.reload();
       if (track) track(reload, tab.view);
       else commit = reload;
@@ -530,16 +533,24 @@ export class BrowserTabs {
       canGoBack: false,
       canGoForward: false,
       navigation: undefined,
+      reloadable: false,
       errorUrl: '',
       revision: 0
     };
     this.tabs.set(id, tab);
+    void tab.view
+      .targetId()
+      .then((targetId) => this.modes.registerDocument(page, targetId, () => tab.view.viewportReady))
+      .catch((error) => {
+        if (!page.isClosed()) this.options.failed(error);
+      });
     this.files.listen(page);
     if (!this.options.downloads) this.downloads.listen(page, this.options.remoteDownloads);
     this.activeId = id;
     if (this.modes.enabled) void this.followSiteMode(tab);
     page.on('request', (request) => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+      tab.reloadable = false;
       tab.navigation = request;
       this.changed(false);
     });
@@ -556,6 +567,7 @@ export class BrowserTabs {
     });
     page.on('framenavigated', (frame: Frame) => {
       if (frame !== page.mainFrame()) return;
+      tab.reloadable = tab.navigation?.method() === 'GET';
       tab.errorUrl = '';
       void this.followSiteMode(tab);
       this.changed(this.activeId === id);
