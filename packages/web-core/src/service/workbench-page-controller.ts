@@ -425,6 +425,12 @@ export function createWorkbenchPageController<
     asidePaneController.restoreVisibleWatch();
   }
 
+  const activeTarget = computed(() => {
+    if (view.value !== 'conversations') return workspaceTarget.value;
+    const nodeId = conversationWorkspace.selectedNodeId.value;
+    const conversationId = conversationWorkspace.selectedConversationId.value;
+    return nodeId && conversationId ? { nodeId, conversationId } : undefined;
+  });
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
@@ -459,7 +465,7 @@ export function createWorkbenchPageController<
       workbenchCapabilityService.applyUpgrade(nodeId, progress);
     },
     onNodeReplaced: (nodeId) => {
-      if (nodeId !== workspaceNodeId.value) return;
+      if (nodeId !== activeTarget.value?.nodeId) return;
       showMessage(
         translate('generated.workbenchPageController.aNewerInstanceWithTheSameIdentity'),
         'warning'
@@ -524,12 +530,13 @@ export function createWorkbenchPageController<
   const directTransport = createWorkbenchDirectTransportCoordinator({
     http: workbenchHttpService.request,
     nodes: () => nodes.value,
-    selectedNode: () => (view.value === 'conversations' ? undefined : workspaceNodeId.value),
+    selectedNode: () => {
+      const target = activeTarget.value;
+      return target && 'workspaceId' in target ? target.nodeId : undefined;
+    },
     conversation: () => {
-      if (view.value !== 'conversations') return;
-      const nodeId = conversationWorkspace.selectedNodeId.value;
-      const conversationId = conversationWorkspace.selectedConversationId.value;
-      return nodeId && conversationId ? { nodeId, conversationId } : undefined;
+      const target = activeTarget.value;
+      return target && 'conversationId' in target ? target : undefined;
     },
     onLeaseExpired: (nodeId) => nodeConnections.expireNode(nodeId),
     onDirectReady: (nodeId) => void nodeConnections.directReady(nodeId),

@@ -711,6 +711,29 @@ describe('Workbench controller composition behavior', () => {
     expect(captured.waitForReady).not.toHaveBeenCalled();
   });
 
+  it('warns only for the foreground Node when switching between Workspace and Chat', () => {
+    const { page, navigation } = controller();
+    captured.setTarget!({ nodeId: node.id, workspaceId: 'workspace-a' });
+    navigation.selectView('conversations');
+    page.conversation.conversationWorkspace.selectConversation('node-b', 'chat-b');
+    const show = vi.spyOn(feedback, 'showMessage').mockImplementation(() => {});
+    const replaced = captured.live!.onNodeReplaced!;
+    const warning = translate(
+      'generated.workbenchPageController.aNewerInstanceWithTheSameIdentity'
+    );
+    replaced(node.id);
+    expect(show).not.toHaveBeenCalled();
+    replaced('node-b');
+    expect(show).toHaveBeenCalledExactlyOnceWith(warning, 'warning');
+
+    navigation.selectView('nodes');
+    show.mockClear();
+    replaced('node-b');
+    expect(show).not.toHaveBeenCalled();
+    replaced(node.id);
+    expect(show).toHaveBeenCalledExactlyOnceWith(warning, 'warning');
+  });
+
   it('clears conversation activity when the same Node reconnects without an offline frame', () => {
     const { page } = controller(undefined, 'conversations');
     const clear = vi.spyOn(page.conversation.conversationWorkspace, 'clearActivity');
