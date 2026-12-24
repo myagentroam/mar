@@ -47,8 +47,7 @@ const visiblePins = computed(() => {
 });
 const open = ref(false),
   query = ref(''),
-  active = shallowRef<MiniAppSummary>(),
-  target = ref<HTMLElement>();
+  active = shallowRef<MiniAppSummary>();
 const searchTerm = computed(() => query.value.trim().toLowerCase());
 const label = (a: MiniAppSummary) => {
   const name = a.published?.name ?? a.published?.shortName ?? a.appId;
@@ -81,11 +80,21 @@ const matches = computed(() =>
     })
 );
 
-let instance: Awaited<ReturnType<typeof openMiniAppRuntime>> | undefined;
-// Keep the inert frame mounted until its SDK acknowledges the last local edit.
-// The next surface may be requested meanwhile but cannot replace the old frame.
-const retiring = shallowRef<{ app: MiniAppSummary; handoff: Promise<void> | undefined }>();
-const closing = computed(() => !!retiring.value);
+// Keep insertion order stable: moving a connected iframe reloads its document.
+// Recency is independent of DOM order and includes the visible widget.
+type Widget = {
+  app: MiniAppSummary;
+  id: number;
+  used: number;
+  draining?: Promise<void>;
+  element?: HTMLElement;
+  runtime?: Awaited<ReturnType<typeof openMiniAppRuntime>>;
+};
+const widgets = shallowRef<Widget[]>([]);
+const current = shallowRef<Widget>();
+let clock = 0;
+const closing = ref(false);
+const gridLeaving = ref(false);
 const pending = ref(false);
 const showLoading = ref(false);
 const deferPopup = ref(false);
@@ -104,22 +113,44 @@ watch(
 const deferred = computed(
   () => !closing.value && deferPopup.value && pending.value && !showLoading.value
 );
-const displayed = computed(() => retiring.value?.app ?? active.value);
-let generation = 0;
-let mountId = 0;
-function release() {
-  generation++;
-  if (!target.value || !active.value || closing.value) return;
-  // Stop new SDK actions immediately, even if the browser pauses the fade.
-  retiring.value = { app: active.value, handoff: instance?.close({ retainForExit: true }) };
+const displayed = computed(() => current.value?.app);
+function remove(widget: Widget, revoke = false) {
+  const detach = () => {
+    widgets.value = widgets.value.filter((item) => item !== widget);
+  };
+  if (revoke || !widget.runtime) {
+    widget.runtime?.revoke();
+    detach();
+    return;
+  }
+  // Removing the DOM first would discard the SDK's final ordered acknowledgement.
+  return (widget.draining ??= widget.runtime.close().finally(detach));
 }
-async function finishRelease() {
-  if (!retiring.value) return;
-  // A new document needs both the old frame's exit and its last local write.
-  await retiring.value.handoff;
-  instance = undefined;
-  mountId++;
-  retiring.value = undefined;
+function release() {
+  const widget = current.value;
+  if (!widget || closing.value) return;
+  closing.value = true;
+  widget.runtime?.setVisible(false);
+  if (pending.value) widget.runtime?.revoke();
+}
+function finishRelease() {
+  gridLeaving.value = false;
+  const widget = current.value;
+  if (!widget || !closing.value) return;
+  if (pending.value || !widget.runtime?.reusable() || !matchesRelease(widget)) remove(widget);
+  current.value = undefined;
+  pending.value = false;
+  closing.value = false;
+}
+function matchesRelease(widget: Widget) {
+  const app = launchable.value.find((a) => a.appId === widget.app.appId);
+  return (
+    widget.runtime &&
+    app?.published?.widget &&
+    app.publishedSnapshotId === widget.runtime.snapshotId &&
+    app.releaseGeneration === widget.app.releaseGeneration &&
+    widget.runtime.userId === props.userId
+  );
 }
 const settings = shallowRef<MiniAppSummary>();
 function menu(app: MiniAppSummary, action: unknown) {
@@ -227,6 +258,7 @@ function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
 watch(
   open,
   (value) => {
+    gridLeaving.value = !value && !current.value;
     if (!value) {
       endDrag();
       release();
@@ -242,81 +274,105 @@ watch(
   },
   { flush: 'sync' }
 );
-// A queued pin must not resize the exiting document or start its loading indicator early.
+// Wait for the previous fade before changing the visible document or its size.
 watch(
   () => (closing.value ? undefined : active.value),
-  (app) => {
-    pending.value = !!app;
-    if (app) resize.reset(app.published?.widget, props.userId, app.appId);
+  async (app) => {
+    if (!app) return;
+    resize.reset(app.published?.widget, props.userId, app.appId);
+    const cached = widgets.value.find((item) => !item.draining && item.app.appId === app.appId);
+    if (cached && matchesRelease(cached) && cached.runtime?.reusable()) {
+      cached.used = ++clock;
+      cached.app = app;
+      pending.value = false;
+      current.value = cached;
+      cached.runtime.setVisible(true);
+      return;
+    }
+    const retiring =
+      cached ??
+      (widgets.value.length >= 3
+        ? widgets.value.reduce((a, b) => (a.used < b.used ? a : b))
+        : undefined);
+    const handoff = retiring && remove(retiring);
+    const widget: Widget = { app, used: ++clock, id: clock };
+    widgets.value = [...widgets.value, widget];
+    current.value = widget;
+    pending.value = true;
+    const visible = () => current.value === widget && !closing.value;
+    await handoff;
+    await nextTick();
+    if (!visible() || !widget.element) return;
+    try {
+      const next = await openMiniAppRuntime(catalog.http, widget.element, {
+        appId: app.appId,
+        surface: 'widget',
+        live: catalog.live,
+        onReady() {
+          if (visible()) pending.value = false;
+        },
+        dismiss() {
+          if (!visible()) return;
+          const opener =
+            pinTrigger.value ?? (fromOverflow.value ? overflowTrigger.value : trigger.value);
+          open.value = false;
+          (opener?.isConnected ? opener : trigger.value)?.focus({ preventScroll: true });
+        },
+        title: label(app),
+        onFailure(code) {
+          if (code === 'APP_RUNTIME_EXPIRED') {
+            if (!visible()) {
+              remove(widget, true);
+              return;
+            }
+            open.value = false;
+          }
+          showMessage(
+            t(
+              code === 'LOCAL_WRITE_FAILED'
+                ? 'miniApps.draftFailed'
+                : code === 'HANDOFF_UNCONFIRMED'
+                  ? 'miniApps.handoffFailed'
+                  : 'miniApps.expired'
+            ),
+            'error'
+          );
+        }
+      });
+      if (!visible() || next.userId !== props.userId) {
+        next.revoke();
+        if (visible()) open.value = false;
+      } else {
+        widget.runtime = next;
+        const initial = app.published?.widget;
+        if (
+          initial?.width !== next.manifest.widget?.width ||
+          initial?.height !== next.manifest.widget?.height
+        )
+          resize.reset(next.manifest.widget, next.userId, app.appId);
+      }
+    } catch (e) {
+      if (visible()) {
+        open.value = false;
+        showMessage(errorMessage(e), 'error', e);
+      }
+    }
   },
   { flush: 'sync' }
 );
-watch(target, async (element) => {
-  const app = active.value;
-  if (!element || !app) return;
-  const current = generation;
-  await nextTick();
-  if (current !== generation) return;
-  try {
-    const next = await openMiniAppRuntime(catalog.http, element, {
-      appId: app.appId,
-      surface: 'widget',
-      live: catalog.live,
-      onReady() {
-        if (current === generation) pending.value = false;
-      },
-      dismiss() {
-        if (current !== generation) return;
-        const opener =
-          pinTrigger.value ?? (fromOverflow.value ? overflowTrigger.value : trigger.value);
-        open.value = false;
-        (opener?.isConnected ? opener : trigger.value)?.focus({ preventScroll: true });
-      },
-      title: label(app),
-      onFailure(code) {
-        showMessage(
-          t(
-            code === 'LOCAL_WRITE_FAILED'
-              ? 'miniApps.draftFailed'
-              : code === 'HANDOFF_UNCONFIRMED'
-                ? 'miniApps.handoffFailed'
-                : 'miniApps.expired'
-          ),
-          'error'
-        );
-      }
-    });
-    if (current !== generation) next.revoke();
-    else {
-      instance = next;
-      const initial = app.published?.widget;
-      if (
-        next.userId !== props.userId ||
-        initial?.width !== next.manifest.widget?.width ||
-        initial?.height !== next.manifest.widget?.height
-      )
-        resize.reset(next.manifest.widget, next.userId, app.appId);
-    }
-  } catch (e) {
-    if (current === generation) {
-      open.value = false;
-      showMessage(errorMessage(e), 'error', e);
-    }
-  }
-});
 // A narrower rail can remove the opener without ending the running widget.
 // Fall back to the launcher before the popover measures a detached anchor.
 watch(visiblePins, (items) => {
   if (pinTrigger.value && !items.some((app) => app.appId === active.value?.appId))
     pinTrigger.value = undefined;
 });
-watch(catalog.apps, (items) => {
-  if (
-    active.value &&
-    !items.some((a) => a.enabled && a.published && a.appId === active.value?.appId)
-  ) {
-    instance?.revoke();
-    open.value = false;
+watch([launchable, () => props.userId], ([items, user], [, previousUser]) => {
+  const allowed = (app: MiniAppSummary) =>
+    user === previousUser && items.some((a) => a.appId === app.appId && a.published?.widget);
+  if (active.value && !allowed(active.value)) open.value = false;
+  for (const widget of widgets.value) {
+    if (!allowed(widget.app)) remove(widget, true);
+    else if (widget !== current.value && !matchesRelease(widget)) remove(widget);
   }
 });
 watch(catalog.previewGeneration, () => {
@@ -332,14 +388,14 @@ onMounted(mobileReturn.start);
 onBeforeUnmount(mobileReturn.dispose);
 
 onBeforeUnmount(() => {
-  generation++;
-  instance?.revoke();
+  for (const widget of widgets.value) widget.runtime?.revoke();
+  current.value = undefined;
 });
 </script>
 <template>
   <MarPopover
     :visible="open && !closing"
-    :keep-mounted="closing"
+    :keep-mounted="widgets.length > 0 || closing"
     @after-leave="finishRelease"
     :virtual-ref="fromOverflow ? overflowTrigger : pinTrigger"
     @update:visible="open = $event"
@@ -369,22 +425,22 @@ onBeforeUnmount(() => {
         <MarIcon name="mini-apps" aria-hidden="true" /></button
     ></template>
     <section
-      v-if="displayed"
-      :key="`${displayed.appId}:${mountId}`"
-      class="mini-app-widget"
-      :class="{ 'from-list': !deferPopup }"
+      v-for="widget in widgets"
+      v-show="widget === current"
+      :key="widget.id"
+      :class="{ 'mini-app-widget': widget === current, 'from-list': !deferPopup }"
       :style="{ width: props.mobile ? '100vw' : size.width + 'px' }"
-      :aria-label="label(displayed)"
+      :aria-label="label(widget.app)"
     >
-      <header>
+      <header v-if="widget === current">
         <MiniAppIcon
-          v-if="displayed.published?.icon"
+          v-if="widget.app.published?.icon"
           class="widget-icon"
-          :app="displayed"
-          :snapshot="displayed.publishedSnapshotId!"
-          :label="label(displayed)"
+          :app="widget.app"
+          :snapshot="widget.app.publishedSnapshotId!"
+          :label="label(widget.app)"
         />
-        <strong>{{ label(displayed) }}</strong
+        <strong>{{ label(widget.app) }}</strong
         ><span
           v-if="!props.mobile"
           class="mini-app-resize"
@@ -397,10 +453,10 @@ onBeforeUnmount(() => {
           class="mar-icon-action"
           v-tooltip="t('miniApps.open')"
           v-if="
-            displayed.published?.app &&
-            launchable.find((a) => a.appId === displayed?.appId)?.published?.app
+            widget.app.published?.app &&
+            launchable.find((a) => a.appId === widget.app.appId)?.published?.app
           "
-          :href="miniAppUrl(displayed)"
+          :href="miniAppUrl(widget.app)"
           target="_blank"
           rel="noopener"
           :aria-label="t('miniApps.open')"
@@ -417,16 +473,24 @@ onBeforeUnmount(() => {
         </button>
       </header>
       <div class="widget-body" :aria-busy="pending">
-        <span v-if="pending && showLoading" role="progressbar" :aria-label="t('miniApps.loading')">
+        <span
+          v-if="widget === current && pending && showLoading"
+          role="progressbar"
+          :aria-label="t('miniApps.loading')"
+        >
           <MarBusyIndicator class="mar-read-loading-indicator" />
         </span>
         <div
-          ref="target"
+          :ref="
+            (el) => {
+              if (el) widget.element = el as HTMLElement;
+            }
+          "
           class="mini-app-document"
           :style="{ height: props.mobile ? '100dvh' : size.height + 'px' }"
         />
       </div>
-      <template v-if="!props.mobile">
+      <template v-if="widget === current && !props.mobile">
         <span
           v-for="corner in ['top', 'bottom']"
           :key="corner"
@@ -439,7 +503,11 @@ onBeforeUnmount(() => {
         />
       </template>
     </section>
-    <section v-else class="mini-app-launcher" :aria-label="t('miniApps.title')">
+    <section
+      v-if="!displayed && (open || gridLeaving)"
+      class="mini-app-launcher"
+      :aria-label="t('miniApps.title')"
+    >
       <header>
         <MarInput
           class="mar-quick-filter"

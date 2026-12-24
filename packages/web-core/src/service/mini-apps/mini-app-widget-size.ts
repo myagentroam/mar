@@ -48,7 +48,7 @@ export function useMiniAppWidgetSize() {
     if (drag || e.button !== 0 || !e.isPrimary) return;
     const handle = e.currentTarget as HTMLElement;
     const popup = handle.closest('[popover]');
-    const frame = popup?.querySelector('.mini-app-document');
+    const frame = handle.closest('.mini-app-widget')?.querySelector('.mini-app-document');
     if (!popup || !frame) return;
     handle.setPointerCapture(e.pointerId);
     const bounds = popup.getBoundingClientRect();

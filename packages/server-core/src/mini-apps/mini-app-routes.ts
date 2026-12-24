@@ -621,13 +621,10 @@ export function registerMiniAppRoutes(
             },
             mode
           );
-          const { assetId, ...admitted } = run;
           const path = file.split('/').map(encodeURIComponent).join('/');
           return {
-            ...admitted,
-            entry:
-              `/api/experimental/app-resources/${assetId ?? run.resourceId}/${path}` +
-              (assetId ? `?lease=${run.resourceId}` : ''),
+            ...run,
+            entry: `/api/experimental/app-resources/${run.resourceId}/${path}`,
             appId,
             userId: String(userId),
             manifest: m,

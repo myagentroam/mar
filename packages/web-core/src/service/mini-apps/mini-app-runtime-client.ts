@@ -216,9 +216,13 @@ export async function openMiniAppRuntime(
       },
       { signal: lifetime.signal }
     );
+  let visible = true;
+  let needsSync = false;
   const unsubscribe = options.live
     ? options.live.subscribe(run.appId, (event) => {
-        if (event.type !== 'receipt' || run.manifest.chat) frame.notify(event);
+        if (event.type === 'receipt' && !run.manifest.chat) return;
+        if (visible) frame.notify(event);
+        else needsSync = true;
       })
     : connectStandaloneMiniAppEvents(base + '/live', run.credential, frame.notify, expire);
   function schedule(delay: number) {
@@ -228,12 +232,16 @@ export async function openMiniAppRuntime(
   function scheduleRenewal() {
     const remaining = expiresAt - Date.now();
     // The final two minutes of a share cannot be extended beyond the grant.
-    schedule(remaining > 120000 ? remaining - 120000 : remaining);
+    schedule(visible && remaining > 120000 ? remaining - 120000 : remaining);
   }
   async function renew() {
     if (lifetime.signal.aborted) return;
     if (Date.now() >= expiresAt) {
       expire();
+      return;
+    }
+    if (!visible) {
+      scheduleRenewal();
       return;
     }
     try {
@@ -270,9 +278,23 @@ export async function openMiniAppRuntime(
     surface: run.surface,
     manifest: run.manifest,
     icon: run.icon,
+    snapshotId: run.snapshotId,
+    reusable: () => expiresAt > Date.now() && frame.reusable(),
+    setVisible(value: boolean) {
+      if (lifetime.signal.aborted || visible === value) return;
+      visible = value;
+      frame.setVisible(visible);
+      if (visible && needsSync) {
+        needsSync = false;
+        frame.notify({ type: 'resync' });
+      }
+      // Hidden widgets expire naturally. Resume renewal if reopened near expiry.
+      if (visible && expiresAt - Date.now() <= 120000) schedule(0);
+      else scheduleRenewal();
+    },
     revoke: dispose,
-    async close(options?: { retainForExit?: boolean }) {
-      await frame.close(options);
+    async close() {
+      await frame.close();
       dispose();
     }
   };

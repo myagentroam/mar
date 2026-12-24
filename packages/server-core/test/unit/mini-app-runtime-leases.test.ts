@@ -60,9 +60,9 @@ describe('Mini App resource leases', () => {
     const open = () => runs.open(target, 'widget');
     try {
       const first = open();
-      expect(first.assetId).toBeTruthy();
-      const base = '/api/experimental/app-resources/' + first.assetId + '/';
-      const entry = base + 'index.html?lease=' + first.resourceId;
+      expect(first.resourceId).toBeTruthy();
+      const base = '/api/experimental/app-resources/' + first.resourceId + '/';
+      const entry = base + 'index.html';
       const html = await app.inject(entry);
       expect(html.body).toContain(first.bridgeId);
       expect(html.headers['cache-control']).toContain('no-store');
@@ -74,10 +74,15 @@ describe('Mini App resource leases', () => {
         app.inject({ url, headers: { 'if-none-match': asset.headers.etag! } });
       runs.close(first.runtimeId, first.credential);
       expect((await revalidate()).statusCode).toBe(403);
-      const next = open();
-      expect(next.assetId).toBe(first.assetId);
       expect((await app.inject(entry)).statusCode).toBe(403);
-      expect((await app.inject(base + 'index.html')).statusCode).toBe(403);
+      const next = open();
+      expect(next.resourceId).toBe(first.resourceId);
+      expect(next.runtimeId).not.toBe(first.runtimeId);
+      expect(next.credential).not.toBe(first.credential);
+      expect(await runs.resolve(first.runtimeId, first.credential)).toBeNull();
+      expect(await runs.resolve(next.runtimeId, first.credential)).toBeNull();
+      expect((await app.inject(entry)).body).toBe(html.body);
+      expect((await app.inject(entry + '?lease=old')).statusCode).toBe(403);
       expect((await revalidate()).statusCode).toBe(304);
       for (const validator of [`W/${asset.headers.etag}`, `"stale", ${asset.headers.etag}`, '*']) {
         const hit = await app.inject({ url, headers: { 'if-none-match': validator } });
@@ -85,13 +90,6 @@ describe('Mini App resource leases', () => {
         expect(hit.body).toBe('');
       }
       expect((await app.inject(url + '?lease=custom')).body).toBe('v1:lazy.js');
-      expect((await app.inject(base + 'index.html?lease=' + next.resourceId)).body).toContain(
-        next.bridgeId
-      );
-      expect(
-        (await app.inject('/api/experimental/app-resources/' + next.resourceId + '/index.html'))
-          .statusCode
-      ).toBe(403);
       expect(
         (
           await app.inject({
@@ -113,9 +111,12 @@ describe('Mini App resource leases', () => {
         { snapshotId: 'v2' },
         { entry: 'other.html' }
       ])
-        expect(runs.open({ ...target, ...change }, 'widget').assetId).not.toBe(first.assetId);
-      expect(runs.open({ ...target, source: 'preview' }, 'widget').assetId).toBeUndefined();
-      expect(runs.open(target, 'standalone').assetId).toBeUndefined();
+        expect(runs.open({ ...target, ...change }, 'widget').resourceId).not.toBe(first.resourceId);
+      const preview = () => runs.open({ ...target, source: 'preview' }, 'widget').resourceId;
+      expect(preview()).not.toBe(preview());
+      expect(runs.open(target, 'standalone').resourceId).not.toBe(
+        runs.open(target, 'standalone').resourceId
+      );
       open();
       deny();
       expect((await revalidate()).statusCode).toBe(403);
@@ -123,7 +124,7 @@ describe('Mini App resource leases', () => {
       await app.close();
     }
   });
-  test('reuses only snapshot bytes on unconditional widget reloads, never admission or bridge state', async () => {
+  test('reuses only snapshot bytes on unconditional widget reloads, never runtime authority', async () => {
     let reads = 0,
       checks = 0,
       allowed = true;
@@ -142,23 +143,23 @@ describe('Mini App resource leases', () => {
     registerMiniAppResourceRoutes(app, runs.resource);
     try {
       const first = runs.open(target, 'widget');
-      const base = '/api/experimental/app-resources/' + first.assetId + '/';
-      const entry = base + 'index.html?lease=';
-      expect((await app.inject(entry + first.resourceId)).body).toContain(first.bridgeId);
+      const base = '/api/experimental/app-resources/' + first.resourceId + '/';
+      const entry = base + 'index.html';
+      expect((await app.inject(entry)).body).toContain(first.bridgeId);
       expect((await app.inject(base + 'lazy.js')).body).toBe('v1:lazy.js');
       runs.close(first.runtimeId, first.credential);
       expect((await app.inject(base + 'lazy.js')).statusCode).toBe(403);
       const next = runs.open(target, 'widget');
-      expect((await app.inject(entry + first.resourceId)).statusCode).toBe(403);
-      const html = await app.inject(entry + next.resourceId);
+      expect(next.resourceId).toBe(first.resourceId);
+      const html = await app.inject(entry);
       expect(html.body).toContain(next.bridgeId);
-      expect(html.body).not.toContain(first.bridgeId);
+      expect(html.body).not.toContain(first.credential);
       expect(html.headers['cache-control']).toContain('no-store');
       expect((await app.inject(base + 'lazy.js')).body).toBe('v1:lazy.js');
       expect(checks).toBe(4);
       expect(reads).toBe(2);
       const other = runs.open({ ...target, sessionHash: 'other' }, 'widget');
-      await runs.resource(other.assetId!, 'lazy.js');
+      await runs.resource(other.resourceId, 'lazy.js');
       expect(reads).toBe(3);
       allowed = false;
       expect((await app.inject(base + 'lazy.js')).statusCode).toBe(403);
@@ -178,8 +179,8 @@ describe('Mini App resource leases', () => {
         return path === 'large' ? Buffer.alloc(65537) : Buffer.from(path);
       }
     });
-    const { assetId } = runs.open(target, 'widget');
-    const get = (path: string) => runs.resource(assetId!, path);
+    const { resourceId } = runs.open(target, 'widget');
+    const get = (path: string) => runs.resource(resourceId, path);
     for (let i = 0; i < 128; i++) await get(String(i));
     await get('0');
     await get('128');
@@ -203,8 +204,8 @@ describe('Mini App resource leases', () => {
         return Buffer.from(path);
       }
     });
-    const { assetId } = runs.open(target, 'widget');
-    const get = (path: string) => runs.resource(assetId!, path);
+    const { resourceId } = runs.open(target, 'widget');
+    const get = (path: string) => runs.resource(resourceId, path);
     for (let i = 0; i < 128; i++) await get(String(i));
     await Promise.all([get('new'), get('new')]);
     const filled = reads;
@@ -223,7 +224,7 @@ describe('Mini App resource leases', () => {
     });
     const first = runs.open(target, 'widget');
     const second = runs.open(target, 'widget');
-    const pending = runs.resource(first.assetId!, 'lazy.js');
+    const pending = runs.resource(first.resourceId, 'lazy.js');
     runs.close(first.runtimeId, first.credential);
     const fresh = runs.open(target, 'widget');
     gate.resolve(false);
@@ -249,15 +250,15 @@ describe('Mini App resource leases', () => {
     });
     const first = runs.open(target, 'widget');
     const second = runs.open(target, 'widget');
-    const pending = runs.resource(first.assetId!, 'lazy.js');
+    const pending = runs.resource(first.resourceId, 'lazy.js');
     await started.promise;
     runs.close(first.runtimeId, first.credential);
     done.resolve();
     expect(await pending).toMatchObject({ bytes: Buffer.from('module') });
     expect(reads).toBe(1);
-    expect(await runs.resource(second.assetId!, 'missing.js', undefined, '*')).toBeUndefined();
+    expect(await runs.resource(second.resourceId, 'missing.js', '*')).toBeUndefined();
     runs.close(second.runtimeId, second.credential);
-    expect(await runs.resource(second.assetId!, 'lazy.js', undefined, '*')).toBeNull();
+    expect(await runs.resource(second.resourceId, 'lazy.js', '*')).toBeNull();
   });
   test('invalidates a revoked run even after authorization is restored', async () => {
     const { runs, deny } = fixture();

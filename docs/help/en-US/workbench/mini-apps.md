@@ -7,6 +7,8 @@ lastUpdated: 2026-12-24
 
 Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
 
+When you reopen a widget in the same tab, you can usually pick up where you left off. The workbench keeps up to three recently used widgets open. A widget may reload after a page refresh, an app update, or a long period of inactivity. Save important changes as you go.
+
 On desktop, drag the top-right or bottom-right corner to resize a widget. You can also press Tab to focus **Resize widget** in the title bar, then use the arrow keys. Your browser remembers the size for that app.
 
 Select **Edit** next to the search field. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Select **Done** to open apps normally again. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.

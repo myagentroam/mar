@@ -189,12 +189,14 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     await expect(signedOut).toHaveURL(
       new RegExp('/console[?]miniApp=' + first.appId + '#/record/5$')
     );
-    const loginPage = signedOut.url();
+    await expect(signedOut.getByRole('textbox', { name: '账户' })).toBeVisible();
     const authResult = await signedOut.request.post('/api/auth/login', {
       data: { username: 'admin', password }
     });
     expect(authResult.ok()).toBe(true);
-    await signedOut.goto(loginPage);
+    // API login changes the cookie, not the loaded page. Navigating to the
+    // same fragment can stay in the signed-out document without bootstrapping.
+    await signedOut.reload();
     await expect(signedOut.frameLocator('iframe').locator('body')).toHaveText('first', {
       timeout: 15000
     });
@@ -647,7 +649,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   );
   await expect(launcher).toHaveAttribute('aria-expanded', 'false');
   await expect(railPins.last()).toHaveAttribute('aria-expanded', 'true');
-  // Reopening during outside dismissal must admit a fresh, visible document.
+  // Reopening during outside dismissal must restore the same visible document.
   const running = page.frameLocator('.mini-app-widget iframe').locator('body');
   await expect(running).toBeVisible();
   // The uploaded entry contains only text. It receives the same SDK and theme as scripted apps.
@@ -664,7 +666,8 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     (pin as HTMLElement).click();
   });
-  await expect(running).toHaveText('Widget content');
+  await expect(running).toHaveText('Widget content unsaved UI');
+  await running.evaluate((el) => el.lastChild!.remove());
   await expect(running).toBeVisible();
   await railPins.last().click();
   await expect(railPins.last()).toHaveAttribute('aria-expanded', 'false');
@@ -894,7 +897,10 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await openNotebook();
   const notebookFrame = page.frameLocator('.mini-app-widget iframe');
   const body = notebookFrame.locator('#body');
+  const widgetEntry = () => page.locator('.mini-app-widget iframe').getAttribute('src');
   await expect(body).toBeEditable();
+  const firstEntry = await widgetEntry();
+  expect(firstEntry).toMatch(/^\/api\/experimental\/app-resources\/[\w-]+\/index\.html$/);
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'enter');
   await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
   await expect(body).toHaveAccessibleName('速记');
@@ -967,6 +973,13 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'exit');
+  await openNotebook();
+  await expect(body).toHaveValue('saved across close');
+  expect(await widgetEntry()).toBe(firstEntry);
+  await expect(widget.getByRole('progressbar')).toHaveCount(0);
+  // A fresh page discards the warm document. Exercise both cold admission paths.
+  await page.reload();
+  await expect(notes).toBeVisible();
   const cancelled = Promise.withResolvers<void>();
   await page.route(
     '**/api/experimental/apps/*/runtime',
@@ -1012,6 +1025,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   }
   await expect.poll(width).toBe(initialWidth + 56);
   await expect(body).toHaveValue('saved across close');
+  expect(await widgetEntry()).toBe(firstEntry);
   await expect(widget.getByRole('progressbar')).toHaveCount(0);
   await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
@@ -1105,7 +1119,12 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await phone.evaluate(() => window.history.back());
     await expect(sheet).not.toBeVisible();
     await expect(mobile.getByRole('tab', { selected: true })).toHaveText('renamed');
+    await widget.getByRole('button', { name: '关闭' }).click();
+    await expect(widget).toHaveCount(0);
     await mobile.locator('#body').fill('from mobile');
+    await expect(mobile.locator('output')).toHaveText('已同步');
+    await openNotebook();
+    await expect(selected).toHaveText('renamed');
     await expect(body).toHaveValue('from mobile');
   } finally {
     await phone.close();
@@ -1187,6 +1206,87 @@ async function withPinnedWidgets(
   }
 }
 
+test('Widget LRU preserves three documents and evicts only the least recently used one', async ({
+  page,
+  owner
+}) => {
+  const names = ['Calendar', 'Weather', 'Tasks', 'Travel'];
+  await withPinnedWidgets(page, owner, names, async () => {
+    const pins = page.locator('.activity-rail .mini-app-pin');
+    const body = page.frameLocator('.mini-app-widget iframe').locator('body');
+    const admissions: string[] = [];
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && /\/apps\/[^/]+\/runtime$/.test(request.url()))
+        admissions.push(request.url());
+    });
+    const show = async (i: number, warm = false) => {
+      await pins.nth(i).click();
+      await expect(body).toHaveText(names[i]! + (warm ? ' draft' : ''));
+      await expect(body).toBeVisible();
+      if (!warm) await body.evaluate((el) => el.append(' draft'));
+    };
+    await show(0);
+    const first = await body.elementHandle();
+    await first.evaluate(() => {
+      location.hash = '/draft';
+    });
+    await show(1);
+    expect(
+      await first.evaluate(async () => {
+        try {
+          await (window as MiniAppFrame).mar.app.ui.confirm({
+            title: 'Hidden',
+            message: 'Hidden widget'
+          });
+          return 'unexpected';
+        } catch (error) {
+          return (error as { code: string }).code;
+        }
+      })
+    ).toBe('UI_UNAVAILABLE');
+    await show(2);
+    await show(0, true);
+    expect(await first.evaluate((el) => el.isConnected)).toBe(true);
+    expect(await first.evaluate(() => location.hash)).toBe('#/draft');
+    const released = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        response.url().includes('/api/experimental/app-runtime/')
+    );
+    await show(3);
+    expect((await released).ok()).toBe(true);
+    await expect(page.getByText(/未确认小窗/)).toHaveCount(0);
+    await expect(page.locator('.mini-app-document iframe')).toHaveCount(3);
+    await show(2, true);
+    await show(0, true);
+    expect(admissions).toHaveLength(4);
+    await show(1);
+    expect(admissions).toHaveLength(5);
+    await expect(page.locator('.mini-app-document iframe')).toHaveCount(3);
+    // A document navigation drops the original SDK port, unlike a hash change.
+    await body.evaluate(() => location.replace('about:blank'));
+    await expect(body).toHaveText('');
+    await pins.nth(1).click();
+    await expect(page.locator('.mini-app-widget')).toHaveCount(0);
+    expect(admissions).toHaveLength(5);
+    await pins.nth(1).click();
+    await expect(body).toHaveText('Weather');
+    expect(admissions).toHaveLength(6);
+    // The preference fixture rotates CSRF, so check admission counts before it.
+    await body.evaluate((el) => el.append(' draft'));
+    const preferences = new URL(admissions[0]!);
+    preferences.pathname = preferences.pathname.replace(/runtime$/, 'preferences');
+    const disabled = await page.request.patch(preferences.href, {
+      headers: await owner.headers(),
+      data: { enabled: false }
+    });
+    expect(disabled.ok()).toBe(true);
+    await expect(pins).toHaveCount(3);
+    await expect(page.locator('.mini-app-document iframe')).toHaveCount(2);
+    await expect(body).toHaveText('Weather draft');
+  });
+});
+
 test('Switching pinned widgets preserves the exiting size and mounts a fresh document', async ({
   page,
   owner
@@ -1220,6 +1320,14 @@ test('Switching pinned widgets preserves the exiting size and mounts a fresh doc
     await expect(desktopWidget.locator('strong')).toHaveText('Weather');
     await expect(desktopBody).toHaveText('Weather');
     await expect(desktopWidget).toHaveCSS('width', `${originalWidth}px`);
+    const handle = (await desktopWidget.locator('.resize-bottom').boundingBox())!;
+    const x = handle.x + handle.width / 2,
+      y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(desktopWidget).toHaveCSS('width', `${originalWidth + 20}px`);
     await desktopWidget.getByRole('button', { name: '关闭' }).click();
     await expect(desktopWidget).toHaveCount(0);
   });

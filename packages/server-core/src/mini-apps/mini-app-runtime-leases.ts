@@ -14,7 +14,7 @@ export type MiniAppRuntimeTarget = {
   | { readonly source: 'share'; readonly shareId: string; readonly shareExpiresAt: number }
 );
 interface MiniAppRuntimeLease {
-  readonly assetId: string | undefined;
+  readonly widget: boolean;
   readonly runtimeId: string;
   readonly resourceId: string;
   readonly credential: string;
@@ -32,11 +32,9 @@ export function createMiniAppRuntimeLeases(options: {
   authorize: (target: MiniAppRuntimeTarget) => Promise<boolean>;
   read: (target: MiniAppRuntimeTarget, path: string) => Promise<Buffer | undefined>;
 }) {
-  const byRuntime = new Map<string, MiniAppRuntimeLease>(),
-    byResource = new Map<string, MiniAppRuntimeLease>();
-  // Sandboxed modules have no session cookie. A scoped, unguessable asset URL can
-  // revalidate immutable bytes only while a matching widget is actually running.
-  const assets = new Map<string, Set<MiniAppRuntimeLease>>();
+  const byRuntime = new Map<string, MiniAppRuntimeLease>();
+  // The resource HMAC indexes live admissions, never a cached permission.
+  const byResource = new Map<string, Set<MiniAppRuntimeLease>>();
   // Opaque frames may never revalidate. Retain at most 8 MiB of immutable
   // source bytes, never an injected document, credential or access decision.
   const widgetFiles = new Map<string, Buffer>();
@@ -65,12 +63,9 @@ export function createMiniAppRuntimeLeases(options: {
   }
   function drop(run: MiniAppRuntimeLease) {
     if (!byRuntime.delete(run.runtimeId)) return;
-    byResource.delete(run.resourceId);
-    if (run.assetId) {
-      const active = assets.get(run.assetId);
-      active?.delete(run);
-      if (!active?.size) assets.delete(run.assetId);
-    }
+    const active = byResource.get(run.resourceId)!;
+    active.delete(run);
+    if (!active.size) byResource.delete(run.resourceId);
     options.onDrop?.(run.runtimeId);
   }
   function live(run: MiniAppRuntimeLease) {
@@ -86,28 +81,28 @@ export function createMiniAppRuntimeLeases(options: {
     sweep();
     const expiresAt = expiry(target);
     if (expiresAt <= options.now()) throw Error('APP_RUNTIME_EXPIRED');
-    const assetId =
-      surface === 'widget' && target.source === 'published'
-        ? opaque([target.sessionHash, target.userId, target.appId, target.snapshotId, target.entry])
-        : undefined;
+    const widget = surface === 'widget' && target.source === 'published';
+    const resourceId = widget
+      ? opaque([target.sessionHash, target.userId, target.appId, target.snapshotId, target.entry])
+      : token();
+    // The marker identifies the admitted document, not an API credential. The
+    // host binds each port to its own iframe WindowProxy, even for identical URLs.
+    const bridgeId = widget ? opaque(['bridge', resourceId]) : token();
     const run = {
-      assetId,
+      widget,
       runtimeId: token(),
-      resourceId: token(),
+      resourceId,
       credential: token(),
-      bridgeId: token(),
+      bridgeId,
       target,
       expiresAt
     };
-    if (assetId) {
-      const active = assets.get(assetId) ?? new Set<MiniAppRuntimeLease>();
-      active.add(run);
-      assets.set(assetId, active);
-    }
+    const active = byResource.get(resourceId) ?? new Set<MiniAppRuntimeLease>();
+    active.add(run);
+    byResource.set(resourceId, active);
     byRuntime.set(run.runtimeId, run);
-    byResource.set(run.resourceId, run);
-    const { runtimeId, resourceId, credential, bridgeId } = run;
-    return { runtimeId, resourceId, credential, bridgeId, expiresAt, assetId };
+    const { runtimeId, credential } = run;
+    return { runtimeId, resourceId, credential, bridgeId, expiresAt };
   }
   async function checked(run?: MiniAppRuntimeLease) {
     if (!run || !live(run)) return null;
@@ -148,41 +143,35 @@ export function createMiniAppRuntimeLeases(options: {
       run.expiresAt = expiry(run.target);
       return run.expiresAt;
     },
-    async resource(id: string, path: string, lease?: string, validator?: string) {
-      const group = assets.get(id);
-      if (group && group.values().next().value?.target.entry !== path) {
-        // Every member has the same principal and immutable snapshot. Authorize once;
-        // a later admission must neither revive this request nor inherit its denial.
-        const candidates = [...group].filter(live);
-        const target = candidates[0]?.target;
-        if (!target) return null;
-        if (!(await options.authorize(target))) {
-          for (const candidate of candidates) drop(candidate);
-          return null;
-        }
-        if (!candidates.some(live)) return null;
-        const key = opaque([id, path]);
-        const etag = '"' + key + '"';
-        // Only a previously issued tag proves this path exists in the immutable snapshot.
-        // A wildcard still requires the file lookup so a missing file remains a 404.
-        if (validator?.split(',').some((value) => value.trim().replace(/^W\//u, '') === etag))
-          return { notModified: true as const, etag };
-        const bytes = await readWidget(target, path, key);
-        if (!candidates.some(live)) return null;
-        if (!bytes) return undefined;
-        if (validator?.trim() === '*') return { notModified: true as const, etag };
-        return { bytes, entry: false, etag };
+    async resource(id: string, path: string, validator?: string) {
+      // Only the original live siblings can authorize this read. A new admission
+      // must neither revive a pending request nor inherit an earlier denial.
+      const candidates = [...(byResource.get(id) ?? [])].filter(live);
+      const run = candidates[0];
+      if (!run) return null;
+      if (!(await options.authorize(run.target))) {
+        for (const candidate of candidates) drop(candidate);
+        return null;
       }
-      const run = byResource.get(group && lease ? lease : id);
-      if (!run || (group ? run.assetId !== id : run.assetId !== undefined)) return null;
-      if (!(await checked(run))) return null;
-      const bytes = run.assetId
-        ? await readWidget(run.target, path, opaque([run.assetId, path]))
-        : await options.read(run.target, path);
-      if (!live(run)) return null;
-      if (!bytes) return undefined;
+      if (!candidates.some(live)) return null;
       const entry = path === run.target.entry;
-      return { bytes, entry, ...(entry ? { bridgeId: run.bridgeId } : {}) };
+      const key = run.widget ? opaque([id, path]) : undefined;
+      const etag = key && !entry ? '"' + key + '"' : undefined;
+      // A wildcard still requires a lookup so a missing file remains a 404.
+      if (etag && validator?.split(',').some((value) => value.trim().replace(/^W\//u, '') === etag))
+        return { notModified: true as const, etag };
+      const bytes = key
+        ? await readWidget(run.target, path, key)
+        : await options.read(run.target, path);
+      if (!candidates.some(live)) return null;
+      if (!bytes) return undefined;
+      if (etag && validator?.trim() === '*') return { notModified: true as const, etag };
+      return {
+        bytes,
+        entry,
+        ...(entry ? { bridgeId: run.bridgeId } : {}),
+        ...(etag ? { etag } : {})
+      };
     }
   };
 }

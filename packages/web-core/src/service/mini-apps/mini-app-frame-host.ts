@@ -22,6 +22,7 @@ interface MiniAppFrameOptions {
  * ordered port; revocation instead invalidates the handle synchronously. */
 export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameOptions) {
   const lifetime = new AbortController();
+  let interaction = new AbortController();
   const frame = document.createElement('iframe');
   frame.sandbox.add('allow-scripts');
   frame.referrerPolicy = 'no-referrer';
@@ -30,6 +31,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   let revealTimer: ReturnType<typeof setTimeout> | undefined;
   // A theme acknowledgement can arrive before the entry module has even loaded.
   let loaded = false;
+  let replaced = false;
   let themed = false;
   function reveal() {
     if (lifetime.signal.aborted || frame.style.visibility !== 'hidden') return;
@@ -41,17 +43,22 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.addEventListener(
     'load',
     () => {
+      // A second document load leaves the iframe connected but strands the
+      // original SDK port. Hash navigation does not fire another load.
+      if (loaded) {
+        replaced = true;
+        return;
+      }
       loaded = true;
       if (themed) reveal();
       // Older SDKs may never acknowledge appearance.
       else if (frame.style.visibility === 'hidden') revealTimer = setTimeout(reveal, 1000);
     },
-    { once: true, signal: lifetime.signal }
+    { signal: lifetime.signal }
   );
   let port: MessagePort | undefined,
     closed = false,
-    closing = false,
-    leaveMounted = false;
+    closing = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const finished = Promise.withResolvers<void>();
   const observer = new MutationObserver(() =>
@@ -65,14 +72,14 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     observer.disconnect();
     if (closed) return;
     closed = true;
+    interaction.abort();
     lifetime.abort();
     clearTimeout(revealTimer);
     clearTimeout(timer);
     window.removeEventListener('message', connect);
     port?.close();
     options.local.close();
-    // A fading widget owns removal of its inert DOM, never the lifetime of its port.
-    if (!leaveMounted) frame.remove();
+    frame.remove();
     finished.resolve();
   }
   function connect(event: MessageEvent) {
@@ -113,6 +120,8 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
       const { id, method, key, value } = data;
       if (!Number.isSafeInteger(id)) return;
       try {
+        if (frame.inert && (method === 'ui' || method === 'open' || method === 'agent.send'))
+          throw Error('UI_UNAVAILABLE');
         if (!closing && method === 'open' && options.open) {
           port?.postMessage({ id, result: options.open(value) });
           return;
@@ -123,7 +132,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
           options.context?.surface === 'widget' &&
           options.feedback
         ) {
-          void options.feedback(key, value, lifetime.signal).then(
+          void options.feedback(key, value, interaction.signal).then(
             (result) => port?.postMessage({ id, result }),
             (error) =>
               port?.postMessage({
@@ -197,8 +206,19 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.src = options.entry;
   container.append(frame);
   return {
+    setVisible(visible: boolean) {
+      frame.inert = !visible;
+      if (!visible) interaction.abort();
+      else if (interaction.signal.aborted) interaction = new AbortController();
+    },
+    reusable: () =>
+      !replaced &&
+      !closed &&
+      !closing &&
+      !!port &&
+      frame.isConnected &&
+      frame.style.visibility !== 'hidden',
     revoke() {
-      leaveMounted = false;
       dispose();
     },
     navigate(path: string) {
@@ -207,17 +227,16 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     notify(event: unknown) {
       if (!closed && !closing) port?.postMessage({ type: 'store', event });
     },
-    close({ retainForExit = false } = {}) {
+    close() {
       if (!closed && !closing) {
         closing = true;
-        leaveMounted = retainForExit;
-        if (leaveMounted) frame.inert = true;
-        else frame.hidden = true;
-        // An unopened widget has no interactive editor or connected SDK to flush.
-        if (options.onReady && !port && frame.style.visibility === 'hidden') {
+        frame.hidden = true;
+        // Neither a replaced document nor an unopened widget can acknowledge.
+        if (replaced || (options.onReady && !port && frame.style.visibility === 'hidden')) {
           dispose();
           return finished.promise;
         }
+        interaction.abort();
         lifetime.abort();
         clearTimeout(revealTimer);
         port?.postMessage({ type: 'close' });

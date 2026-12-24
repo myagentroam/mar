@@ -17,7 +17,6 @@ export function registerMiniAppResourceRoutes(
   read: (
     id: string,
     path: string,
-    lease?: string,
     validator?: string
   ) => Promise<MiniAppResource | { notModified: true; etag: string } | null | undefined>
 ) {
@@ -33,13 +32,10 @@ export function registerMiniAppResourceRoutes(
       });
       const path = htmlPreviewResourcePath(request.params['*']);
       if (!path) return reply.code(404).send();
-      const resource = await read(
-        request.params.lease,
-        path,
-        request.query.lease,
-        request.headers['if-none-match']
-      );
+      const resource = await read(request.params.lease, path, request.headers['if-none-match']);
       if (!resource) return reply.code(resource === null ? 403 : 404).send();
+      if (!('notModified' in resource) && resource.entry && request.query.lease !== undefined)
+        return reply.code(403).send();
       reply.header('access-control-allow-origin', '*');
       if (resource.etag)
         reply
