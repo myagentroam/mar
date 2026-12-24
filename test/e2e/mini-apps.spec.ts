@@ -152,6 +152,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
         JSON.stringify({
           name: v === 'next' ? 'Config 2' : 'Config',
           icon: 'brand.svg',
+          ...(v === 'next' ? { iconMode: 'template' } : {}),
           chat: v === 'next',
           settings: {
             key: { type: 'secret', required: true },
@@ -671,6 +672,16 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
   // Before reload the browser can reuse the larger candidate from the open grid.
   await expect.poll(() => selectedSize(railPins.first().locator('img'))).toBe(expectedSize(24));
+  const pinMask = railPins.first().locator('.mask');
+  for (const forcedColors of ['active', 'none'] as const) {
+    await page.emulateMedia({ forcedColors });
+    await expect(pinMask).toHaveCSS(
+      'background-color',
+      await railPins.first().evaluate((el) => getComputedStyle(el).color)
+    );
+  }
+  expect(await pinMask.evaluate((el) => getComputedStyle(el).maskImage)).toContain('/icon?v=');
+  await expect(railPins.last().locator('.mask')).toHaveCount(0);
   await railPins.last().click();
   await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
     'Widget content'

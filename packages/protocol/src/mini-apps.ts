@@ -103,6 +103,7 @@ export const miniAppManifestSchema = z
     app: z.strictObject({ entry: path }).optional(),
     extension: z.strictObject({ entry: path }).optional(),
     icon: path.optional(),
+    iconMode: z.enum(['original', 'template']).optional(),
     maskableIcon: path.optional(),
     themeColor: color.optional(),
     backgroundColor: color.optional(),

@@ -126,6 +126,14 @@ it('carries only named color values in a Chat palette', () => {
   expect(parse({ custom: '#fff' })).toBe(false);
 });
 
+it('only opts into menu tinting with an explicit template icon mode', () => {
+  const app = { app: { entry: 'index.html' }, icon: 'notes.png' };
+  expect(miniAppManifestSchema.parse(app)).not.toHaveProperty('iconMode');
+  for (const iconMode of ['original', 'template'])
+    expect(miniAppManifestSchema.parse({ ...app, iconMode })).toMatchObject({ iconMode });
+  expect(miniAppManifestSchema.safeParse({ ...app, iconMode: 'auto' }).success).toBe(false);
+});
+
 it('shares one optional semantic version across all entries and delivered snapshots', () => {
   const entries = {
     app: { entry: 'index.html' },
