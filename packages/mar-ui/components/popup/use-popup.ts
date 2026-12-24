@@ -212,18 +212,24 @@ export function usePopup(
     if (!open.value) return;
     listeners = new AbortController();
     const { signal } = listeners;
+    const dismissIfOutside = (event: MouseEvent) => {
+      const path = event.composedPath();
+      const source = anchor && anchorElement(anchor);
+      const trigger = outsideDismissTrigger === undefined ? source : outsideDismissTrigger;
+      if (!dismissOutside || path.includes(popup) || (trigger && path.includes(trigger))) return;
+      // A second right-click on the source can reposition the same context menu in place.
+      if (event.button === 2 && source && path.includes(source)) return;
+      close();
+    };
+    const capture = { capture: true, signal };
+    popup.ownerDocument.addEventListener('pointerdown', dismissIfOutside, capture);
     popup.ownerDocument.addEventListener(
-      'pointerdown',
+      'click',
       (event) => {
-        const path = event.composedPath();
-        const source = anchor && anchorElement(anchor);
-        const trigger = outsideDismissTrigger === undefined ? source : outsideDismissTrigger;
-        if (!dismissOutside || path.includes(popup) || (trigger && path.includes(trigger))) return;
-        // A second right-click on the source can reposition the same context menu in place.
-        if (event.button === 2 && source && path.includes(source)) return;
-        close();
+        // Keyboard activation skips pointerdown. Ignore script clicks and pointer follow-ups.
+        if (event.isTrusted && event.detail === 0) dismissIfOutside(event);
       },
-      { capture: true, signal }
+      capture
     );
     const view = popup.ownerDocument.defaultView;
     view?.addEventListener('resize', place, { signal });

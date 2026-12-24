@@ -53,7 +53,7 @@ for (const scheme of ['Light', 'Dark']) {
           const colors = {
             secondary: color('--mar-text-secondary'),
             primary: color('--mar-text-primary'),
-            hover: color('--mar-overlay-row-hover, var(--mar-fill-row-hover)'),
+            hover: color('--mar-ui-overlay-row-hover'),
             disabled: color('--mar-text-disabled'),
             focus: color('--mar-control-focus')
           };

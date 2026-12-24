@@ -43,6 +43,38 @@ const test = base.extend<{
     }
   }
 });
+
+test.describe('Mobile launcher', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test('Dismisses on outside taps and keyboard clicks but not inside actions', async ({
+    page,
+    owner
+  }) => {
+    await page.goto(owner.origin + '/console');
+    const trigger = page
+      .locator('.activity-rail')
+      .getByRole('button', { name: '小程序', exact: true });
+    const launcher = page.locator('.mini-app-launcher');
+    const activity = page.locator('.activity-center-trigger');
+    await trigger.tap();
+    await launcher.getByPlaceholder('搜索小程序').tap();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await page.touchscreen.tap(195, 740);
+    await expect(launcher).toBeHidden();
+    await trigger.tap();
+    await expect(launcher).toBeVisible();
+    await trigger.press('Enter');
+    await expect(launcher).toBeHidden();
+    await trigger.press('Enter');
+    await expect(launcher).toBeVisible();
+    await activity.press('Enter');
+    await expect(activity).toHaveAttribute('aria-expanded', 'true');
+    await expect(launcher).toBeHidden();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
 test('Launcher distinguishes an empty catalog from an unmatched search', async ({
   page,
   owner
