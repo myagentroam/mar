@@ -89,6 +89,32 @@ describe('Node hosted conversation files', () => {
     }
   });
 
+  it('reads a standalone conversation site without a Watch and resolves the current file', async () => {
+    const fixture = await fileFixture();
+    try {
+      const conversationId = await createConversation(fixture);
+      const root = fixture.store.pathsForConversation(7, conversationId).filesDirectory;
+      const op = fixture.service.operations()['conversation.runtime.html.read']!;
+      const read = (path: string, userId = 7) =>
+        op({
+          previewId: 'site-preview',
+          conversationId,
+          __requestUserId: userId,
+          path,
+          offset: 0,
+          limit: 128
+        });
+      await expect(read('app.js')).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
+      await writeFile(join(root, 'app.js'), 'restored');
+      await expect(read('app.js')).resolves.toMatchObject({ bytes: Buffer.from('restored') });
+      await expect(read('app.js', 8)).rejects.toThrow();
+      await expect(read('AGENTS.md')).rejects.toThrow();
+      await expect(read('../private')).rejects.toThrow();
+    } finally {
+      fixture.database.close();
+    }
+  });
+
   it('serves granted HTML, observes shell writes and atomic replacement, then releases the preview', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);
@@ -96,16 +122,8 @@ describe('Node hosted conversation files', () => {
     await writeFile(join(root, 'index.html'), '<title>Test</title>');
     await writeFile(join(root, 'app.js'), 'initial');
     const operations = fixture.service.operations();
-    const identity = {
-      conversationId,
-      workbenchConnectionId: 'connection-1',
-      watchId: 'watch-123',
-      __requestUserId: 7,
-      __workspaceWatchSessionHash: 'session-1'
-    };
-    const { events } = fixture;
-    const preview = { ...identity, previewId: 'preview-123' };
-    const open = operations['conversation.runtime.html.preview']!;
+    const preview = { conversationId, previewId: 'preview-123', __requestUserId: 7 };
+    const changes = () => operations['conversation.runtime.html.preview']!(preview);
     const read = (path: string, offset = 0) =>
       operations['conversation.runtime.html.read']!({
         ...preview,
@@ -115,12 +133,6 @@ describe('Node hosted conversation files', () => {
         extra: true
       }) as Promise<{ bytes: Uint8Array; size: number }>;
     try {
-      await operations['conversation.runtime.watch']!({
-        ...identity,
-        mode: 'initial',
-        __marAgentModels: [model]
-      });
-      await open({ ...preview, action: 'open', path: 'index.html', extra: true });
       const first = await read('index.html');
       const parts = [first.bytes];
       for (let offset = first.bytes.length; offset < first.size; offset += 1024)
@@ -139,34 +151,29 @@ describe('Node hosted conversation files', () => {
       await expect(read('over.bin')).rejects.toThrow('CONVERSATION_FILE_TOO_LARGE');
       await expect(read('../secret')).rejects.toThrow();
       await expect(read('AGENTS.md')).rejects.toThrow();
-      await expect(
-        open({ ...preview, action: 'open', watchId: 'other-watch', path: 'index.html' })
-      ).rejects.toThrow();
-      await expect(
-        open({ ...preview, previewId: 'missing-preview', action: 'open', path: 'missing.html' })
-      ).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
-      expect(Buffer.from((await read('app.js')).bytes).toString()).toBe('initial');
-      const changes = () =>
-        events.filter(
-          (item) =>
-            (item as { event?: { payload: { kind: string } } }).event?.payload.kind ===
-            'html-preview-changed'
-        );
+      await expect(read('missing.html')).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
+      const waiting = changes();
       await writeFile(join(root, 'unrelated.txt'), 'ignored');
       execFileSync(
         process.execPath,
         ['-e', "require('node:fs').writeFileSync('app.js','generated')"],
         { cwd: root }
       );
-      await expect.poll(() => changes().length, { timeout: 4000 }).toBe(1);
+      await expect(waiting).resolves.toEqual({ changed: true });
+      const second = { ...preview, previewId: 'preview-456' };
+      await operations['conversation.runtime.html.read']!({
+        ...second,
+        path: 'app.js',
+        offset: 0,
+        limit: 100
+      });
       await writeFile(join(root, 'new.tmp'), 'replacement');
       await rename(join(root, 'new.tmp'), join(root, 'app.js'));
-      await expect.poll(() => changes().length, { timeout: 4000 }).toBe(2);
+      await expect(operations['conversation.runtime.html.preview']!(second)).resolves.toEqual({
+        changed: true
+      });
       expect(Buffer.from((await read('app.js')).bytes).toString()).toBe('replacement');
-      await open({ ...preview, action: 'close' });
-      await expect(read('app.js')).rejects.toThrow();
     } finally {
-      await operations['conversation.runtime.unwatch']!(identity);
       fixture.database.close();
     }
   });

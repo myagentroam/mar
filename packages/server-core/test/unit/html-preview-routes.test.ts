@@ -65,7 +65,7 @@ describe('Executable HTML preview', () => {
     const app = Fastify();
     let active = true;
     let configured = '';
-    let boundaryVerified = true;
+
     let relayBusy = false;
     const seen: string[] = [];
     const content: Record<string, string> = {
@@ -83,18 +83,15 @@ describe('Executable HTML preview', () => {
           limit: number;
         };
         seen.push(input.path);
-        expect(input.previewDirectory).toBe('');
+        expect(_op).toBe('workspace.html.read');
         const bytes = Buffer.from(content[input.path] ?? '');
         if (!Object.hasOwn(content, input.path)) throw new Error('FILE_NOT_FOUND');
         if (relayBusy && input.limit > 1) throw new Error('FILE_RELAY_BUSY');
         return {
-          previewBoundaryVerified: boundaryVerified,
-          file: {
-            size: bytes.length,
-            sourceRevision: 'a'.repeat(64),
-            offset: input.offset,
-            bytes: bytes.subarray(input.offset, input.offset + input.limit)
-          }
+          revision: 1,
+          size: bytes.length,
+          offset: input.offset,
+          bytes: bytes.subarray(input.offset, input.offset + input.limit)
         };
       })
     };
@@ -120,43 +117,31 @@ describe('Executable HTML preview', () => {
     });
     app.get('/api/auth/me', async () => ({ userId: 1 }));
     try {
-      const denied = await app.inject({
-        method: 'POST',
-        url: '/api/html-preview/grants',
-        headers: { cookie: 'mar_user_session=session' },
-        payload: { nodeId: 'node', workspaceId: 'workspace', path: 'pages/demo/index.html' }
-      });
-      expect(denied.statusCode).toBe(403);
-      boundaryVerified = false;
-      const olderNode = await app.inject({
-        method: 'POST',
-        url: '/api/html-preview/grants',
-        headers: { cookie: 'mar_user_session=session', 'x-csrf-token': 'csrf' },
-        payload: { nodeId: 'node', workspaceId: 'workspace', path: 'pages/demo/index.html' }
-      });
-      expect(olderNode.statusCode).not.toBe(200);
-      boundaryVerified = true;
-      const granted = await app.inject({
-        method: 'POST',
-        url: '/api/html-preview/grants',
-        headers: { cookie: 'mar_user_session=session', 'x-csrf-token': 'csrf' },
-        payload: { nodeId: 'node', workspaceId: 'workspace', path: 'pages/demo/index.html' }
-      });
+      const address = '/api/nodes/node/workspaces/workspace/html-preview/pages/demo/index.html';
+      const navigate = () =>
+        app.inject({ url: address, headers: { cookie: 'mar_user_session=session' } });
+      expect((await app.inject({ url: address })).statusCode).toBe(401);
+      const granted = await navigate();
       expect(granted.statusCode).toBe(200);
-      const url = new URL(granted.json().url as string);
-      const html = await app.inject({ method: 'GET', url: url.pathname });
+      const url = new URL(granted.body.match(/src="([^"]+)"/u)![1]!);
+      const html = await app.inject({
+        headers: { host: url.host },
+        method: 'GET',
+        url: url.pathname
+      });
       expect(html.statusCode).toBe(200);
       expect(html.headers['content-type']).toContain('text/html');
-      expect(html.headers['content-security-policy']).toContain('sandbox;');
+      expect(html.headers['content-security-policy']).toContain('sandbox allow-scripts');
       expect(html.headers['content-security-policy']).not.toContain('allow-same-origin');
       expect(html.body).toContain('type="module"');
       relayBusy = true;
-      const busy = await app.inject({ url: url.pathname });
+      const busy = await app.inject({ headers: { host: url.host }, url: url.pathname });
       expect(busy.statusCode).toBe(429);
       expect(busy.json()).toMatchObject({ error: { code: 'FILE_RELAY_BUSY' } });
       expect(busy.headers['content-type']).toContain('application/json');
       relayBusy = false;
       const script = await app.inject({
+        headers: { host: url.host },
         method: 'GET',
         url: url.pathname.replace('index.html', 'js/app.mjs')
       });
@@ -164,11 +149,15 @@ describe('Executable HTML preview', () => {
       expect(script.headers['content-type']).toContain('text/javascript');
       expect(script.body).toContain('import');
       for (const relative of ['../../shared/style.css', '..\\..\\shared\\style.css?v=1']) {
-        const style = await app.inject({ url: new URL(relative, url).pathname });
+        const style = await app.inject({
+          headers: { host: url.host },
+          url: new URL(relative, url).pathname
+        });
         expect(style.headers['content-type']).toContain('text/css');
         expect(style.body).toBe(content['shared/style.css']);
       }
       const forbidden = await app.inject({
+        headers: { host: url.host },
         method: 'GET',
         url: url.pathname.replace('index.html', '%2e%2e%2fsecret.txt')
       });
@@ -184,33 +173,28 @@ describe('Executable HTML preview', () => {
         ).statusCode
       ).toBe(403);
       expect((await app.inject({ url: '/api/auth/me' })).statusCode).toBe(200);
-      const separate = await app.inject({
-        method: 'POST',
-        url: '/api/html-preview/grants',
-        headers: { cookie: 'mar_user_session=session', 'x-csrf-token': 'csrf' },
-        payload: { nodeId: 'node', workspaceId: 'workspace', path: 'pages/demo/index.html' }
-      });
+      const separate = await navigate();
       expect(separate.statusCode).toBe(200);
-      const resource = new URL(separate.json().url as string).pathname;
+      const resource = new URL(separate.body.match(/src="([^"]+)"/u)![1]!).pathname;
       const cors = async (origin: string, url = resource) =>
         (await app.inject({ url, headers: { host: 'preview.example.test', origin } })).headers[
           'access-control-allow-origin'
         ];
-      expect(await cors('http://localhost')).toBe('http://localhost');
+      expect(await cors('http://localhost')).toBeUndefined();
       expect(await cors('https://other.invalid')).toBeUndefined();
-      expect(await cors('null')).toBeUndefined();
+      expect(await cors('null')).toBe('null');
       expect(await cors('null', resource.replace('index.html', 'js/app.mjs'))).toBe('null');
       expect(
         (
           await app.inject({
-            url: new URL(separate.json().url as string).pathname,
+            url: resource,
             headers: { host: 'preview.example.test' }
           })
         ).statusCode
       ).toBe(200);
       configured = '';
       active = false;
-      expect((await app.inject({ method: 'GET', url: url.pathname })).statusCode).toBe(401);
+      expect((await app.inject({ method: 'GET', url: url.pathname })).statusCode).toBe(403);
       expect(seen).toContain('pages/demo/js/app.mjs');
     } finally {
       await app.close();

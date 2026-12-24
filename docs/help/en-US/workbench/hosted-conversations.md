@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 ---
 
 # Choose an Environment and Start a Chat
@@ -82,11 +82,11 @@ You can preview files yourself even if the environment has no browser.
 
 Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
 
-On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The link is temporary. If it stops working, reopen the preview in the side panel and select **Open in browser** again. Temporary files and attachments have no **Open in browser** button.
+On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The new tab reloads when the page or a loaded resource changes, even after you close the side panel. Reloading discards unsaved input on the page. The address bar link has no separate expiration date. Anyone opening it must sign in and have access to the file. If images or styles are missing, check the relative paths and files, then refresh. Temporary files and attachments have no **Open in browser** button.
 
 Save your input before switching tabs at the top of the workbench. When you return to the chat, the same side panel tab stays selected. If it was the HTML preview, the page reloads from the original file and **you lose unsaved input**. A preview you closed stays closed.
 
-When the current HTML file or a local file it loaded changes, the side panel reloads the page. **You lose any unsaved input on the page.** If you are on another tab, the update waits until you return. Select **Reload** if the page still looks out of date. Temporary HTML files and attachments open as single documents without access to neighboring files. They and separate windows do not reload automatically.
+When the current HTML file or a local file it loaded changes, the side panel reloads the page. **You lose any unsaved input on the page.** If you are on another tab, the update waits until you return. Select **Reload** if the page still looks out of date. Previews opened from a separate source window also update automatically. Temporary HTML files and attachments open as single documents. They cannot load neighboring files and do not reload automatically.
 
 To inspect the source first, select the filename in **Related files**. Choose **Run HTML preview** or press `Ctrl/⌘ + Shift + V` to run it. Hold `Ctrl` (`⌘` on macOS) while clicking a file link in a message to open the file in a separate window.
 

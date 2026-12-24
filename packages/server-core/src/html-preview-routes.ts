@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { isAllowedOrigin, parseCookies, SESSION_COOKIE_NAME } from './auth.js';
-import { protectedAdmin, validCsrf, type SessionLookup } from './session.js';
+import { isAllowedOrigin, parseCookies } from './auth.js';
+import { type SessionLookup } from './session.js';
 import { sendError, safeErrorCode } from './http-errors.js';
 import type { WorkspaceNodeControl } from './workspace-route-contracts.js';
 import {
@@ -11,7 +11,6 @@ import {
   sendFileContentHead,
   type FileContentChunk
 } from './file-content-stream.js';
-import { isSafeResourceText } from './workspace-http-support.js';
 import type { HtmlPreviewOrigin } from './html-preview-origin.js';
 import type { SessionShares } from './session-shares.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
@@ -20,14 +19,11 @@ import { SESSION_SHARE_COOKIE } from './session-share-routes.js';
 import { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 export { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 import { registerHtmlPreviewSite } from './html-preview-site.js';
-import { workspacePreviewSchema, workspacePreviewIdentitySchema } from '@myagentroam/protocol';
 const GRANT_LIFETIME_MS = 30 * 60 * 1000;
 const CHUNK_BYTES = 512 * 1024;
 
 interface Grant {
-  readonly authorization:
-    | { readonly kind: 'ACCOUNT'; readonly sessionId: string }
-    | { readonly kind: 'SHARE'; readonly shareId: string };
+  readonly shareId: string;
   readonly nodeId: string;
   readonly workspaceId: string;
   readonly origin: string;
@@ -49,18 +45,11 @@ export function registerHtmlPreviewRoutes(input: {
 }): void {
   const { app, database, nodeControl, originSetting, publicOrigin, databaseError } = input;
   registerHtmlPreviewSite(
-    { app, database, publicOrigin, htmlPreviewOrigin: originSetting, nodeControl },
+    { app, database, publicOrigin, htmlPreviewOrigin: originSetting },
     {
       collection: 'workspaces',
       id: 'workspaceId',
-      parse(body, id) {
-        if (!body || typeof body !== 'object' || 'workspaceId' in body)
-          throw new Error('FILE_RANGE_INVALID');
-        const data = workspacePreviewSchema.safeParse({ ...body, workspaceId: id });
-        if (!data.success) throw new Error('FILE_RANGE_INVALID');
-        return data.data;
-      },
-      identity: (data) => workspacePreviewIdentitySchema.parse(data),
+      target: (workspaceId) => ({ workspaceId }),
       send: (actor, nodeId, operation, data) =>
         nodeControl.requestNode(nodeId, `workspace.html.${operation}`, data, {
           userId: actor.userId,
@@ -71,19 +60,14 @@ export function registerHtmlPreviewRoutes(input: {
   );
   const grants = new Map<string, Grant>();
   async function grantActor(grant: Grant): Promise<UserNodeAuthorization> {
-    if (grant.authorization.kind === 'SHARE') {
-      if (input.shares === undefined) throw new Error('SESSION_SHARE_NOT_FOUND');
-      return (await input.shares.resolvePreview(grant.authorization.shareId)).context.user;
-    }
-    const actor = database.findCurrentUserSession(grant.authorization.sessionId);
-    if (actor === undefined || actor.mustChangePassword) throw new Error('UNAUTHENTICATED');
-    return { userId: actor.userId, sessionHash: actor.sessionHash };
+    if (!input.shares) throw new Error('SESSION_SHARE_NOT_FOUND');
+    return (await input.shares.resolvePreview(grant.shareId)).context.user;
   }
   async function createGrant(
     request: FastifyRequest,
     reply: FastifyReply,
     actor: UserNodeAuthorization,
-    authorization: Grant['authorization'],
+    shareId: string,
     nodeId: string,
     workspaceId: string,
     requestedPath: unknown
@@ -105,7 +89,7 @@ export function registerHtmlPreviewRoutes(input: {
     for (const [key, grant] of grants) if (grant.expiresAt <= Date.now()) grants.delete(key);
     const ticket = randomBytes(32).toString('hex');
     grants.set(ticket, {
-      authorization,
+      shareId,
       nodeId,
       workspaceId,
       origin,
@@ -131,7 +115,7 @@ export function registerHtmlPreviewRoutes(input: {
             request,
             reply,
             context.user,
-            { kind: 'SHARE', shareId: request.params.shareId },
+            request.params.shareId,
             context.nodeId,
             context.workspaceId,
             request.body?.path
@@ -160,41 +144,12 @@ export function registerHtmlPreviewRoutes(input: {
       return;
     if (
       !['GET', 'HEAD'].includes(request.method) ||
-      !/^\/api\/html-preview\/(?:grants\/[a-f0-9]{64}\/files\/[^?]+|(?:conversations|workspaces)\/[a-f0-9]{64}\/(?:frame|files\/[^?]+))(?:\?|$)/u.test(
+      !/^\/api\/html-preview\/(?:grants\/[a-f0-9]{64}\/files\/[^?]+|(?:conversations|workspaces)\/[a-f0-9]{64}\/files\/[^?]+)(?:\?|$)/u.test(
         request.url
       )
     )
       return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
   });
-  app.post<{ Body: { nodeId?: unknown; workspaceId?: unknown; path?: unknown } }>(
-    '/api/html-preview/grants',
-    async (request, reply) => {
-      if (!isAllowedOrigin(request, publicOrigin))
-        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-      const actor = protectedAdmin(database, request, reply);
-      if (actor === undefined) return;
-      if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
-      const { nodeId, workspaceId, path } = request.body ?? {};
-      if (!isSafeResourceText(nodeId) || !isSafeResourceText(workspaceId))
-        return sendError(reply, 400, 'FILE_RANGE_INVALID');
-      try {
-        const sessionId = parseCookies(request)[SESSION_COOKIE_NAME];
-        if (sessionId === undefined) return sendError(reply, 401, 'UNAUTHENTICATED');
-        return await createGrant(
-          request,
-          reply,
-          actor,
-          { kind: 'ACCOUNT', sessionId },
-          nodeId,
-          workspaceId,
-          path
-        );
-      } catch (error) {
-        return databaseError(reply, error);
-      }
-    }
-  );
-
   app.get<{ Params: { ticket: string; '*': string } }>(
     '/api/html-preview/grants/:ticket/files/*',
     async (request, reply) => {

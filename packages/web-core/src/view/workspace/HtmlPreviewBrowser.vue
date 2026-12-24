@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { apiErrorFromResponse } from '../../util/api-error.js';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import HtmlPreviewFrame from './HtmlPreviewFrame.vue';
@@ -27,7 +28,9 @@ const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>
 const surface = ref<HTMLElement>();
 const downloading = ref(false);
 function openExternal(url: string) {
-  window.open(url, '_blank', 'noopener,noreferrer');
+  const site = new URL(url);
+  site.hash = encodeURIComponent(current.value.hash);
+  window.open(site.href, '_blank', 'noopener,noreferrer');
 }
 async function downloadCurrent() {
   if (!props.download || downloading.value) return;
@@ -102,7 +105,7 @@ async function reload() {
     const next = await props.load(current.value.path, controller.signal);
     if (controller.signal.aborted) return;
     if ('url' in next) {
-      const site = new URL(next.url);
+      const site = new URL(next.url, location.href);
       site.search = current.value.search;
       page.value = { url: site.href };
     } else {
@@ -150,7 +153,17 @@ function loaded(element: HTMLIFrameElement) {
   if (!page.value) return;
   // A missing index on a cross-origin window throws instead of returning undefined.
   const shell = element.contentWindow;
-  if (!shell?.length) return failLoad(new Error('FILE_PREVIEW_UNAVAILABLE'));
+  if (!shell?.length) {
+    const body = element.contentDocument?.body?.textContent;
+    if (body?.startsWith('{')) {
+      try {
+        return failLoad(apiErrorFromResponse(JSON.parse(body), 500));
+      } catch {
+        /* A non-API document is not a usable preview. */
+      }
+    }
+    return failLoad(new Error('FILE_PREVIEW_UNAVAILABLE'));
+  }
   const child = shell.frames[0]!;
   disconnect();
   const channel = new MessageChannel();

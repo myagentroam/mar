@@ -1,5 +1,5 @@
 import { miniAppPalette } from './mini-apps/mini-app-theme.js';
-import { createHtmlSiteOpener } from './html-preview-site.js';
+import { htmlSiteUrl } from './html-preview-site.js';
 import { receiveRunPerformance } from './workbench-performance-service.js';
 import { composerSecretClient, type SecretTarget } from './composer-secret-service.js';
 import { createUuid } from '../util/uuid.js';
@@ -452,12 +452,8 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     return operation;
   }
 
-  const previewChange = ref<{ id: string }>();
-  const openHtmlPreview = createHtmlSiteOpener(options.request, () => ({
-    url: conversationBasePath(requireSelectedContext()) + '/html-preview',
-    workbenchConnectionId: options.workbenchConnectionId(),
-    watchId: selectedWatchId()
-  }));
+  const openHtmlPreview = (path: string) =>
+    htmlSiteUrl(conversationBasePath(requireSelectedContext()), path);
 
   function applyConversationPayload(
     payload: Record<string, unknown>,
@@ -465,10 +461,6 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
   ): void {
     const current = snapshot.value;
     if (current === undefined) return;
-    if (payload.kind === 'html-preview-changed' && typeof payload.previewId === 'string') {
-      previewChange.value = { id: payload.previewId };
-      return;
-    }
     if (payload.kind === 'template-changed' && payload.conversationId === current.conversation.id) {
       void refreshTemplateBinding(requireSelectedContext(), selectedWatchId());
       return;
@@ -1174,7 +1166,6 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     watchReady,
     watchFailureCode,
     selectedWatchId,
-    previewChange,
     openHtmlPreview,
     watchFailure,
     watchLoading,

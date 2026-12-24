@@ -31,7 +31,7 @@ function onLoad(frame: Frame, event: Event): void {
   if (frame === pending.value) {
     visible.value = frame;
     pending.value = undefined;
-  } else if (frame !== visible.value) return;
+  } else if (pending.value || frame !== visible.value) return;
   emit('load', event.target);
 }
 </script>
@@ -47,7 +47,7 @@ function onLoad(frame: Frame, event: Event): void {
       v-bind="'url' in frame ? { src: frame.url } : { srcdoc: frame.document }"
       :title="title"
       :inert="frame === pending"
-      sandbox="allow-scripts"
+      :sandbox="'url' in frame ? undefined : 'allow-scripts'"
       referrerpolicy="no-referrer"
       @load="onLoad(frame, $event)"
     />

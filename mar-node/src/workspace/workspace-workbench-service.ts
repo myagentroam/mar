@@ -1,3 +1,4 @@
+import { HtmlPreviewPages } from '../service/html-preview-site.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
 import { createHash } from 'node:crypto';
 import { isAbsolute, win32 } from 'node:path';
@@ -76,6 +77,7 @@ export class WorkspaceWorkbenchService {
   private readonly contentSearch: WorkspaceContentSearchService;
   private readonly codeNavigation: WorkspaceCodeNavigationService;
   private readonly snapshots: WorkspaceWatchSnapshotService;
+  private readonly htmlPages = new HtmlPreviewPages();
   private readonly watchController: WorkspaceWatchController;
 
   constructor(private readonly options: WorkspaceWorkbenchServiceOptions) {
@@ -115,7 +117,7 @@ export class WorkspaceWorkbenchService {
   operations(): Readonly<Record<string, NodeOperationHandler>> {
     return {
       ...this.watchController.operations(),
-      ...workspaceHtmlOperations(this.options),
+      ...workspaceHtmlOperations(this.options, this.htmlPages),
       'workspace.files.list': (data) => this.listFiles(record(data)),
       'workspace.file.read': (data) => this.readFile(record(data)),
       'workspace.file.write': (data) => this.writeFile(record(data)),
@@ -175,10 +177,12 @@ export class WorkspaceWorkbenchService {
   /** Removes all Workspace state after the Workspace itself is unregistered. */
   clearWorkspace(workspaceId: string): void {
     this.releaseWorkspace(workspaceId);
+    this.htmlPages.clear(workspaceId);
     this.codeNavigation.forget(workspaceId);
   }
 
   clear(): void {
+    this.htmlPages.clear();
     this.snapshots.clearAll();
   }
 

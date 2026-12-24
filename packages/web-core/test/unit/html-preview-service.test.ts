@@ -45,7 +45,7 @@ describe('HTML preview paths', () => {
   });
 });
 
-describe('HTML preview grants', () => {
+describe('Shared HTML preview grants', () => {
   it.each(['NETWORK_UNAVAILABLE', 'PERMISSION_DENIED'])(
     'uses the shared HTTP owner for %s and recovers on reload',
     async (code) => {
@@ -71,6 +71,7 @@ describe('HTML preview grants', () => {
             provide(WORKBENCH_HTTP_KEY, http);
             return () =>
               h(Browser, {
+                shared: true,
                 nodeId: 'node',
                 workspaceId: 'workspace',
                 path: 'index.html',

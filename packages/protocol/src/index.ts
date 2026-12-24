@@ -2013,13 +2013,6 @@ const watchFailedEventSchema = watchEventIdentitySchema
 
 const previewIdSchema = z.string().regex(/^[A-Za-z0-9_-]{8,128}$/u);
 export const watchEventSchema = z.union([
-  watchEventIdentitySchema
-    .extend({
-      type: z.literal('watch.workspace.html.changed'),
-      workspaceId: z.string().min(1).max(160),
-      previewId: previewIdSchema
-    })
-    .strip(),
   watchEventIdentitySchema.extend({
     type: z.literal('watch.workspace.snapshot'),
     workspaceId: z.string().min(1).max(160),
@@ -3952,16 +3945,6 @@ export const conversationUnwatchInputSchema = z
 export type ConversationUnwatchInput = z.infer<typeof conversationUnwatchInputSchema>;
 
 const htmlPreviewPath = conversationRelativePathSchema.refine((path) => !/[\p{Cc}:]/u.test(path));
-const previewIdentity = {
-  workbenchConnectionId: watchEventIdentitySchema.shape.workbenchConnectionId,
-  watchId: watchEventIdentitySchema.shape.watchId,
-  previewId: previewIdSchema
-};
-const previewOpen = {
-  action: z.literal('open'),
-  path: htmlPreviewPath.refine((path) => /\.html?$/iu.test(path))
-};
-const previewClose = { action: z.literal('close') };
 const previewRange = {
   path: htmlPreviewPath,
   offset: z.number().int().nonnegative(),
@@ -3971,25 +3954,22 @@ const previewRange = {
     .positive()
     .max(512 * 1024)
 };
-export const conversationPreviewIdentitySchema = z.object({
-  ...previewIdentity,
+// A document owns its dependency set, independently of a Workbench subscription.
+const preview = { previewId: previewIdSchema, close: z.literal(true).optional() };
+export const conversationPreviewSchema = z.object({
+  ...preview,
   conversationId: conversationUnwatchInputSchema.shape.conversationId
 });
-export type ConversationPreviewIdentity = z.infer<typeof conversationPreviewIdentitySchema>;
-export const conversationPreviewSchema = z.discriminatedUnion('action', [
-  conversationPreviewIdentitySchema.extend(previewOpen),
-  conversationPreviewIdentitySchema.extend(previewClose)
-]);
-export const conversationPreviewReadSchema = conversationPreviewIdentitySchema.extend(previewRange);
-export const workspacePreviewIdentitySchema = z.object({
-  ...previewIdentity,
+export const workspacePreviewSchema = z.object({
+  ...preview,
   workspaceId: z.string().min(1).max(160)
 });
-export const workspacePreviewSchema = z.discriminatedUnion('action', [
-  workspacePreviewIdentitySchema.extend(previewOpen),
-  workspacePreviewIdentitySchema.extend(previewClose)
-]);
-export const workspacePreviewReadSchema = workspacePreviewIdentitySchema.extend(previewRange);
+export const conversationPreviewReadSchema = conversationPreviewSchema
+  .omit({ close: true })
+  .extend(previewRange);
+export const workspacePreviewReadSchema = workspacePreviewSchema
+  .omit({ close: true })
+  .extend(previewRange);
 
 const conversationUploadFileSchema = z
   .object({

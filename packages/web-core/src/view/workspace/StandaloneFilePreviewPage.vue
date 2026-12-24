@@ -20,6 +20,7 @@ import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import HtmlPreviewBrowser from './HtmlPreviewBrowser.vue';
+import { htmlSiteUrl } from '../../service/html-preview-site.js';
 import WorkspaceHtmlBrowser from './WorkspaceHtmlBrowser.vue';
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import MarkdownFilePreview from './MarkdownFilePreview.vue';
@@ -357,7 +358,12 @@ onMounted(async () => {
   if (htmlPreviewMode) {
     loading.value = true;
     if (isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
-      htmlTarget.value = { nodeId, workspaceId, path };
+      const logical = conversationMode ? query.get('logicalPath') : undefined;
+      // Navigation history uses the same site-relative paths as the Aside.
+      const entry = logical?.startsWith('/workspace/files/')
+        ? logical.slice('/workspace/files/'.length)
+        : path;
+      htmlTarget.value = { nodeId, workspaceId, path: entry };
     } else {
       errorKey.value = 'htmlPreview.unavailable';
     }
@@ -448,12 +454,16 @@ function conversationTarget(nodeId: string): ConversationFileTarget | undefined 
   if (fileId && path === null) return { nodeId, conversationId, fileId };
 }
 
-// The detached window owns its stream. It never replaces the active sidebar Watch's site.
+// Only temporary attachments render as single documents.
 async function loadConversationHtml(path: string, signal: AbortSignal) {
   const entry = htmlTarget.value;
   const target = entry && conversationTarget(entry.nodeId);
-  if (!entry || !target || !conversationFiles || path !== entry.path)
-    throw new Error('CONVERSATION_FILE_INVALID');
+  if (!entry || !target || !conversationFiles) throw new Error('CONVERSATION_FILE_INVALID');
+  if ('path' in target && target.path?.startsWith('/workspace/files/')) {
+    const base = `/api/nodes/${encodeURIComponent(entry.nodeId)}/conversations/${encodeURIComponent(target.conversationId)}`;
+    return { url: htmlSiteUrl(base, path) };
+  }
+  if (path !== entry.path) throw new Error('CONVERSATION_FILE_INVALID');
   const file = await conversationFiles.describe(target, signal);
   if (!isHtmlFile(file.relativePath)) throw new Error('CONVERSATION_FILE_INVALID');
   if (file.size > 16 * 1024 * 1024) throw new Error('CONVERSATION_FILE_TOO_LARGE');
@@ -741,6 +751,7 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
       <WorkspaceHtmlBrowser
         v-else-if="htmlTarget"
         v-bind="htmlTarget"
+        :shared="!!shareAccess"
         :http="http"
         :csrf-token="csrfToken"
         :renew-csrf-token="renewCsrfToken"

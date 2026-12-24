@@ -8,36 +8,29 @@ import {
   FILE_RELAY_CHUNK_BYTES,
   isFileRelayOperation,
   nodeEnvelopeSchema,
-  workspacePreviewSchema,
+  conversationPreviewReadSchema,
   workspacePreviewReadSchema,
-  watchEventSchema,
   restoreFileRelayBody
 } from '../../src/index.js';
 
 describe('binary file relay', () => {
-  it('binds the Workspace site to a single watch and rejects unsafe resources', () => {
-    const identity = {
-      workspaceId: 'w',
-      workbenchConnectionId: 'connection-1',
-      watchId: 'watch-123',
-      previewId: 'preview-123'
-    };
-    const open = { ...identity, action: 'open', path: 'pages/demo.htm' };
-    expect(workspacePreviewSchema.parse({ ...open, extra: true })).toEqual(open);
-    expect(workspacePreviewSchema.safeParse({ ...open, path: '../test.html' }).success).toBe(false);
-    const read = { ...identity, path: 'assets/app.js', offset: 0, limit: FILE_RELAY_CHUNK_BYTES };
-    expect(workspacePreviewReadSchema.parse({ ...read, extra: true })).toEqual(read);
-    expect(workspacePreviewReadSchema.safeParse({ ...read, limit: read.limit + 1 }).success).toBe(
-      false
-    );
-    const event = {
-      ...identity,
-      type: 'watch.workspace.html.changed',
-      nodeId: 'n',
-      nodeGeneration: 'generation-1'
-    };
-    expect(watchEventSchema.parse({ ...event, extra: true })).toEqual(event);
-    expect(watchEventSchema.safeParse({ ...event, previewId: '' }).success).toBe(false);
+  it('reads only safe scoped resources without a workbench identity', () => {
+    for (const [schema, target] of [
+      [workspacePreviewReadSchema, { workspaceId: 'w' }],
+      [conversationPreviewReadSchema, { conversationId: 'conversation-1' }]
+    ] as const) {
+      const data = {
+        ...target,
+        previewId: 'preview-123',
+        path: 'pages/app.js',
+        offset: 0,
+        limit: FILE_RELAY_CHUNK_BYTES
+      };
+      expect(schema.parse({ ...data, watchId: 'old', extra: true })).toEqual(data);
+      expect(schema.safeParse({ ...data, previewId: '' }).success).toBe(false);
+      expect(schema.safeParse({ ...data, limit: data.limit + 1 }).success).toBe(false);
+      expect(schema.safeParse({ ...data, path: '../outside' }).success).toBe(false);
+    }
   });
   it.each(['conversation.runtime.html.read', 'workspace.html.read'] as const)(
     'relays %s bytes separately from the control grant',

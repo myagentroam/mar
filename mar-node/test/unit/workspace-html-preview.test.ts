@@ -1,6 +1,6 @@
-import { WorkspaceWatchService } from '../../src/workspace/workspace-watch-service.js';
+import { HtmlPreviewPages } from '../../src/service/html-preview-site.js';
 import { workspaceHtmlOperations } from '../../src/workspace/workspace-html-preview.js';
-import { mkdtemp, mkdir, rm, symlink, writeFile, rename, utimes } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, symlink, writeFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -73,7 +73,7 @@ describe('Workspace HTML preview physical directory boundary', () => {
   });
 });
 
-it('scopes each site to its Workspace Watch and releases it on replacement or removal', async () => {
+it('isolates page subscriptions and releases their listeners independently of workbench watches', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workspace-site-'));
   directories.push(root);
   const outside = await mkdtemp(join(tmpdir(), 'workspace-other-'));
@@ -82,111 +82,48 @@ it('scopes each site to its Workspace Watch and releases it on replacement or re
   await writeFile(join(root, 'data.txt'), 'content');
   await writeFile(join(outside, 'outside.txt'), 'private');
   await symlink(join(outside, 'outside.txt'), join(root, 'escape.txt'));
-  const watch = new WorkspaceWatchService(
-    () => undefined,
-    () => undefined,
-    () => undefined
+  const pages = new HtmlPreviewPages();
+  const site = workspaceHtmlOperations(
+    { requireWorkspace: (id) => ({ id, path: root }) as never },
+    pages
   );
-  const site = workspaceHtmlOperations({
-    watch,
-    nodeId: () => 'node',
-    emitWatchEvent: () => undefined,
-    requireWorkspace: () => ({ id: 'w', path: root }) as never
-  });
-  const identity = {
+  const read = {
+    __requestUserId: 7,
     workspaceId: 'w',
-    watchId: 'watch-site',
-    workbenchConnectionId: 'page-site',
-    previewId: 'preview-site',
-    __workspaceWatchSessionHash: 'actor',
-    __requestUserId: 7
+    previewId: 'page-123',
+    path: 'data.txt',
+    offset: 1,
+    limit: 3
   };
-  const page = { ...identity, action: 'open', path: 'index.html' };
-  const read = { ...identity, path: 'data.txt', offset: 1, limit: 3 };
-  const lease = watch.create(
-    'w',
-    identity.watchId,
-    'actor',
-    identity.workbenchConnectionId,
-    'generation',
-    { sessions: true, changes: false, files: undefined },
-    false,
-    7
-  );
   try {
-    await site['workspace.html.preview'](page);
-    expect(() =>
-      site['workspace.html.read']({ ...read, __workspaceWatchSessionHash: 'other' })
-    ).toThrow('WORKSPACE_WATCH_NOT_FOUND');
-    expect(() => site['workspace.html.read']({ ...read, __requestUserId: 8 })).toThrow(
-      'WORKSPACE_WATCH_NOT_FOUND'
-    );
-    expect(() => site['workspace.html.read']({ ...read, workspaceId: 'other' })).toThrow(
-      'WORKSPACE_WATCH_NOT_FOUND'
-    );
-    await expect(site['workspace.html.read']({ ...read, path: 'escape.txt' })).rejects.toThrow(
-      'FILE_PATH_ESCAPE'
-    );
-    await expect(
-      site['workspace.html.preview']({ ...page, path: 'missing.html', previewId: 'missing-site' })
-    ).rejects.toThrow('FILE_NOT_FOUND');
     await expect(site['workspace.html.read'](read)).resolves.toMatchObject({
       bytes: Buffer.from('ont')
     });
-    const resource = await lease.preview!.get(identity.previewId).resolve('data.txt');
-    await writeFile(join(root, 'replacement.txt'), 'changed');
-    await utimes(join(root, 'replacement.txt'), 1000, 1000);
-    await rename(join(root, 'replacement.txt'), join(root, 'data.txt'));
-    await expect(resource.read(0, 7)).rejects.toThrow('FILE_PREVIEW_UNAVAILABLE');
-    const next = 'preview-next';
-    await site['workspace.html.preview']({ ...page, previewId: next });
-    await site['workspace.html.preview']({ ...identity, action: 'close' });
-    expect(() => site['workspace.html.read'](read)).toThrow('FILE_PREVIEW_UNAVAILABLE');
-    await expect(site['workspace.html.read']({ ...read, previewId: next })).resolves.toMatchObject({
+    await expect(site['workspace.html.read']({ ...read, path: 'escape.txt' })).rejects.toThrow(
+      'FILE_PATH_ESCAPE'
+    );
+    expect(() => site['workspace.html.read']({ ...read, workspaceId: 'other' })).toThrow(
+      'FILE_PREVIEW_UNAVAILABLE'
+    );
+    const other = { ...read, previewId: 'page-456' };
+    await site['workspace.html.read'](other);
+    // A reconnect can arrive before the previous long poll times out.
+    const notifications = Promise.all(
+      [read, read, other].map((input) => site['workspace.html.preview'](input))
+    );
+    await writeFile(join(root, 'temp'), 'changed');
+    await rename(join(root, 'temp'), join(root, 'data.txt'));
+    await expect(notifications).resolves.toEqual([
+      { changed: true },
+      { changed: true },
+      { changed: true }
+    ]);
+    await expect(site['workspace.html.read'](read)).resolves.toMatchObject({
       bytes: Buffer.from('han')
     });
-    const slot = lease.preview!;
-    const handover = (
-      id: string,
-      user = 7,
-      generation = 'generation',
-      receipt = identity.watchId
-    ) =>
-      watch.create(
-        'w',
-        id,
-        'actor',
-        identity.workbenchConnectionId,
-        generation,
-        lease.topics,
-        false,
-        user,
-        receipt
-      );
-    handover('watch-two');
-    const current = handover('watch-three');
-    expect(current.preview).toBe(slot);
-    await expect(site['workspace.html.read']({ ...read, previewId: next })).resolves.toMatchObject({
-      bytes: Buffer.from('han')
-    });
-    watch.remove('w', watch.key(identity));
-    expect(() => slot.get(next)).toThrow('FILE_PREVIEW_UNAVAILABLE');
-    for (const reason of ['user', 'generation', 'expiry', 'receipt']) {
-      const original = handover(identity.watchId);
-      await site['workspace.html.preview'](page);
-      const old = original.preview!;
-      if (reason === 'expiry') original.expiresAt = 0;
-      const replacement = handover(
-        'watch-other',
-        reason === 'user' ? 8 : 7,
-        reason === 'generation' ? 'new' : 'generation',
-        reason === 'receipt' ? 'unrelated' : identity.watchId
-      );
-      expect(replacement.preview).toBeUndefined();
-      expect(() => old.get(identity.previewId)).toThrow('FILE_PREVIEW_UNAVAILABLE');
-      expect(() => site['workspace.html.read'](read)).toThrow('WORKSPACE_WATCH_NOT_FOUND');
-    }
+    pages.clear('w');
+    await expect(site['workspace.html.preview'](read)).resolves.toEqual({ changed: true });
   } finally {
-    watch.clearAll();
+    pages.clear();
   }
 });

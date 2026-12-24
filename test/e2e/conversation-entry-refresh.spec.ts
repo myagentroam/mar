@@ -960,14 +960,16 @@ downloadTest(
     const popup = page.waitForEvent('popup');
     await preview.getByRole('button', { name: 'Open in browser' }).click();
     const external = await popup;
-    expect(external.url() === address).toBe(true);
+    expect(external.url()).toBe(address);
+    expect(new URL(external.url()).pathname).toBe(
+      '/api/nodes/node-1/conversations/conversation-1/html-preview/two.htm'
+    );
     expect(await external.evaluate(() => window.opener === null)).toBe(true);
     await expect(external.frameLocator('iframe').getByText('Second')).toBeVisible();
-    await external.close();
 
-    // A grant may expire after the URL is issued but before its frame loads.
+    // Session access can be lost between navigations.
     await page.route(
-      '**/frame',
+      '**/html-preview/two.htm',
       (route) => route.fulfill({ status: 403, json: { code: 'FILE_PREVIEW_UNAVAILABLE' } }),
       {
         times: 1
@@ -984,6 +986,13 @@ downloadTest(
     await expect(frame.getByText('Second')).toBeVisible();
     await expect(download).toBeEnabled();
     await expect(open).toBeEnabled();
+    await external.reload();
+    await expect(external.frameLocator('iframe').getByText('Second')).toBeVisible();
+    await external.goto(address!.replace('two.htm', 'one.html'));
+    await external.frameLocator('iframe').getByText('Next').click();
+    await expect(external.frameLocator('iframe').getByText('Second')).toBeVisible();
+    await expect(external).toHaveURL(address!);
+    await external.close();
   }
 );
 
@@ -4905,14 +4914,13 @@ test('Conversation HTML serves a nested site over HTTP and coalesces burst edits
     kind: 'assistant_message',
     payload: { text: '[Site](/workspace/files/demo/start.html)', format: 'markdown', model: null }
   });
-  const chat = await openHostedSend(page, {
+  await openHostedSend(page, {
     previewFiles: source.projections,
     historyTurns: [turn]
   });
   const changes: number[] = [];
-  source.onChange(async (previewId) => {
+  source.onChange(async () => {
     changes.push(performance.now());
-    await chat.emit({ kind: 'html-preview-changed', previewId });
   });
   await page.getByText('Site', { exact: true }).click();
   const frame = page
@@ -4945,6 +4953,23 @@ test('Conversation HTML serves a nested site over HTTP and coalesces burst edits
   await expect(frame.locator('output')).toHaveText('总计 70');
   await expect(frame.locator('#result')).toHaveText('7:中文');
   expect(changes).toHaveLength(2);
+  const popup = page.waitForEvent('popup');
+  await aside.getByRole('button', { name: 'Open in browser' }).click();
+  const external = await popup;
+  const url = new URL(external.url());
+  expect(url.pathname).toBe(
+    '/api/nodes/node-1/conversations/conversation-1/html-preview/demo/start.html'
+  );
+  expect(url.searchParams.get('name')).toBe('中文');
+  expect(url.hash).toBe('#note');
+  const content = external.frameLocator('iframe');
+  await expect(content.locator('#result')).toHaveText('7:中文');
+  await expect(content.locator('output')).toHaveText('总计 70');
+  await expect(content.getByAltText('sample')).toHaveJSProperty('naturalWidth', 23);
+  await source.update('demo/数据.json', '{"value":21}');
+  await expect(content.locator('output')).toHaveText('总计 71');
+  await expect(frame.locator('output')).toHaveText('总计 71');
+  await external.close();
 });
 
 test('Conversation HTML streams resources and reloads changes without resetting unchanged pages or navigation', async ({
@@ -4965,11 +4990,10 @@ test('Conversation HTML streams resources and reloads changes without resetting 
     checks.push(new URL(route.request().url()).searchParams.get('path')!);
     return route.fallback();
   });
-  const chat = await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  await openHostedSend(page, { paged: true, historyTurns: [turn] });
   const notifications: string[] = [];
   source.onChange(async (previewId) => {
     notifications.push(previewId);
-    await chat.emit({ kind: 'html-preview-changed', previewId });
   });
   const aside = page.locator('#conversation-aside');
   await page.getByText('Report', { exact: true }).click();
@@ -4983,7 +5007,7 @@ test('Conversation HTML streams resources and reloads changes without resetting 
   expect(checks).toHaveLength(0);
   await expect(aside.locator('iframe:not([inert])')).toHaveAttribute(
     'src',
-    /html-preview\/conversations\//u
+    /conversations\/conversation-1\/html-preview\/one.html/u
   );
   await expect(aside.locator('iframe:not([inert])')).not.toHaveAttribute('srcdoc');
   await expect(tab).toBeVisible();
@@ -5009,6 +5033,47 @@ test('Conversation HTML streams resources and reloads changes without resetting 
   await expect(frame.getByText('Edited')).toHaveCSS('color', 'rgb(7, 8, 9)');
   await aside.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(frame.getByText('Next')).toBeVisible();
+});
+
+test('Conversation HTML ignores a previous frame reloading during navigation', async ({ page }) => {
+  await previewFiles(page);
+  const turn = conversationHistoryTurn('session-1', 'Preview');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'preview',
+    kind: 'assistant_message',
+    payload: { text: '[Report](/workspace/files/one.html)', format: 'markdown', model: null }
+  });
+  await openHostedSend(page, { paged: true, historyTurns: [turn] });
+  const preview = page.locator('#conversation-aside .html-browser');
+  const shell = preview.locator('.html-preview-frame:not([inert])');
+  const content = shell.contentFrame().frameLocator('iframe');
+  const ready = Promise.withResolvers<void>();
+  await page.route('**/files/two.htm', async (route) => {
+    await ready.promise;
+    await route.fallback();
+  });
+  await page.getByText('Report', { exact: true }).click();
+  try {
+    await content.getByText('Next').click();
+    await expect(preview.locator('.html-preview-frame[inert]')).toHaveCount(1);
+    await shell.evaluate(async (element) => {
+      const frame = element as HTMLIFrameElement;
+      const loaded = new Promise<void>((resolve) =>
+        frame.addEventListener('load', () => resolve(), { once: true })
+      );
+      frame.contentWindow!.location.reload();
+      await loaded;
+    });
+    await expect(preview.getByRole('button', { name: 'Download file' })).toBeDisabled({
+      timeout: 1500
+    });
+    await expect(preview.getByRole('button', { name: 'Open in browser' })).toBeDisabled();
+  } finally {
+    ready.resolve();
+  }
+  await expect(content.getByText('Second')).toBeVisible();
+  await expect(preview.getByRole('button', { name: 'Download file' })).toBeEnabled();
 });
 
 test('Closing a conversation HTML tab cancels a pending replacement lookup', async ({ page }) => {
@@ -5060,7 +5125,7 @@ test('Closing a conversation HTML tab cancels a pending replacement lookup', asy
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   await page.route(
-    '**/conversations/conversation-1/html-preview',
+    '**/conversations/conversation-1/html-preview/one.html',
     async (route) => {
       started.resolve();
       await finish.promise;
@@ -5232,7 +5297,10 @@ for (const width of [1280, 800, 390])
         }
       })
     ).toBe(false);
-    await expect(aside.locator('iframe:not([inert])')).toHaveAttribute('sandbox', 'allow-scripts');
+    await expect(aside.frameLocator('iframe:not([inert])').locator('iframe')).toHaveAttribute(
+      'sandbox',
+      'allow-scripts'
+    );
     expect(await frame.locator('body').getAttribute('data-foreign-channel')).toBeNull();
     await frame.getByText('External').click();
     await expect(change).toBeVisible();
@@ -5355,9 +5423,9 @@ for (const width of [1280, 800, 390])
       const pending = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       await page.route(
-        '**/conversations/conversation-1/html-preview',
+        '**/conversations/conversation-1/html-preview/one.html',
         async (route) => {
-          if (route.request().postDataJSON().action === 'open') {
+          {
             pending.resolve();
             await release.promise;
           }

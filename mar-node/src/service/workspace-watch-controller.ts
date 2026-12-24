@@ -59,8 +59,7 @@ export class WorkspaceWatchController {
         Number.isSafeInteger(input.__requestUserId) &&
         input.__requestUserId > 0
         ? input.__requestUserId
-        : undefined,
-      handoff?.previewWatchId
+        : undefined
     );
     void this.options.snapshots.initial(
       workspace,
@@ -102,13 +101,11 @@ export class WorkspaceWatchController {
 
   private accepted(watch: {
     readonly watchId: string;
-    readonly previewWatchId: string;
     readonly nodeGeneration: string;
     readonly expiresAt: number;
   }): unknown {
     return {
       accepted: true,
-      ...(watch.previewWatchId === watch.watchId ? {} : { previewWatchId: watch.previewWatchId }),
       watchId: watch.watchId,
       nodeGeneration: watch.nodeGeneration,
       expiresAt: watch.expiresAt

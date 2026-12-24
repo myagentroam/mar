@@ -1,10 +1,7 @@
-import type { HtmlPreviewSlot } from '../service/html-preview-site.js';
 import { posix } from 'node:path';
 import { workspaceSessionNavigationQuerySchema } from '@myagentroam/protocol';
 
 export interface WorkspaceWatch {
-  preview?: HtmlPreviewSlot;
-  readonly previewWatchId: string;
   readonly workspaceId: string;
   readonly watchId: string;
   readonly sessionHash: string;
@@ -26,19 +23,11 @@ export interface WorkspaceWatch {
 
 export type WorkspaceSnapshotHandoff = Partial<
   Record<'sessions' | 'files' | 'changes', { watchId: string; revision: number }>
-> & { previewWatchId?: string };
+>;
 
 function parseHandoff(value: unknown): WorkspaceSnapshotHandoff {
   if (!plain(value)) throw new Error('WORKSPACE_WATCH_INVALID');
   const handoff: WorkspaceSnapshotHandoff = {};
-  if (value.previewWatchId !== undefined) {
-    if (
-      typeof value.previewWatchId !== 'string' ||
-      !/^[A-Za-z0-9_-]{8,128}$/.test(value.previewWatchId)
-    )
-      throw new Error('WORKSPACE_WATCH_INVALID');
-    handoff.previewWatchId = value.previewWatchId;
-  }
   for (const topic of ['sessions', 'files', 'changes'] as const) {
     const receipt = value[topic];
     if (receipt === undefined) continue;
@@ -144,24 +133,14 @@ export class WorkspaceWatchService {
     nodeGeneration: string,
     topics: WorkspaceWatch['topics'],
     prepareFiles = false,
-    userId?: number,
-    previewWatchId?: string
+    userId?: number
   ): WorkspaceWatch {
     const key = `${sessionHash}:${workbenchConnectionId}`;
     for (const [activeWorkspaceId, watches] of this.watches)
       if (activeWorkspaceId !== workspaceId && watches.has(key))
         this.remove(activeWorkspaceId, key);
     const previous = this.watches.get(workspaceId)?.get(key);
-    // The page ticket names the original lease. Transfer its slot, never the
-    // old snapshot revisions or timer, only along an uninterrupted owner chain.
-    const inherit =
-      previous !== undefined &&
-      previous.expiresAt > Date.now() &&
-      previous.userId === userId &&
-      previous.nodeGeneration === nodeGeneration &&
-      previous.previewWatchId === previewWatchId;
     const watch: WorkspaceWatch = {
-      previewWatchId: inherit ? previous.previewWatchId : watchId,
       workspaceId,
       watchId,
       sessionHash,
@@ -178,10 +157,6 @@ export class WorkspaceWatchService {
     watches.set(key, watch);
     this.watches.set(workspaceId, watches);
     if (previous !== undefined) {
-      if (inherit && previous.preview) {
-        watch.preview = previous.preview;
-        delete previous.preview;
-      }
       clearTimeout(previous.timer);
       this.release(previous);
       if (
@@ -254,7 +229,6 @@ export class WorkspaceWatchService {
   }
 
   private release(watch: WorkspaceWatch) {
-    watch.preview?.close();
     this.onWatchRemoved(watch);
   }
 

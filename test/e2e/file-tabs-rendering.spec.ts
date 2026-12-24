@@ -1,3 +1,4 @@
+import { mockSiteShell } from './support/workspace-html-site.js';
 import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -194,7 +195,8 @@ test('HTML preview waits for a pending save without handing off the editor', asy
       await route.fulfill({ json: { file: { revision: 'r2', size: 20 } } });
     });
     let grants = 0;
-    await page.route('**/api/html-preview/grants', (route) => {
+    await mockSiteShell(page, '/rendered-html');
+    await page.route('**/workspaces/*/html-preview/**', (route) => {
       grants += 1;
       return grants === 1
         ? route.fulfill({
@@ -209,7 +211,7 @@ test('HTML preview waits for a pending save without handing off the editor', asy
               }
             }
           })
-        : route.fulfill({ json: { url: `${fixture.url}rendered-html` } });
+        : route.fallback();
     });
     await page.route('**/rendered-html', (route) =>
       route.fulfill({ contentType: 'text/html', body: 'Recovered' })
@@ -330,9 +332,7 @@ test('restored unmounted drafts reject close until the user confirms', async ({ 
         }
       });
     });
-    await page.route('**/api/html-preview/grants', (route) =>
-      route.fulfill({ json: { url: `${fixture.url}rendered-html` } })
-    );
+    await mockSiteShell(page, '/rendered-html');
     await page.route('**/rendered-html', (route) =>
       route.fulfill({ contentType: 'text/html', body: 'saved disk' })
     );
@@ -382,11 +382,7 @@ for (const width of [1280, 390]) {
           }
         })
       );
-      await page.route('**/api/html-preview/grants', (route) =>
-        route.fulfill({
-          json: { url: `${fixture.url}rendered-html` }
-        })
-      );
+      await mockSiteShell(page, '/rendered-html');
       await page.route('**/rendered-html', (route) =>
         route.fulfill({ contentType: 'text/html', body: '<h1>saved disk</h1>' })
       );

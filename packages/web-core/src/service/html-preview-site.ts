@@ -1,36 +1,12 @@
-/** The caller supplies the current Watch and domain endpoint. Each browser load
- * owns exactly one site, including its release on navigation or unmount. */
-export type OpenHtmlSite = (
-  path: string,
-  previewId: string,
-  signal: AbortSignal
-) => Promise<{ url: string }>;
-export function createHtmlSiteOpener(
-  request: <T>(path: string, init: RequestInit) => Promise<T>,
-  target: () => {
-    url: string;
-    workbenchConnectionId: string | undefined;
-    watchId: string | undefined;
-  }
-): OpenHtmlSite {
-  return async (path, previewId, signal) => {
-    const { url, workbenchConnectionId, watchId } = target();
-    if (!workbenchConnectionId || !watchId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-    const identity = { workbenchConnectionId, watchId, previewId };
-    signal.addEventListener(
-      'abort',
-      () => {
-        void request(url, {
-          method: 'POST',
-          body: JSON.stringify({ ...identity, action: 'close' })
-        }).catch(() => undefined);
-      },
-      { once: true }
-    );
-    return request<{ url: string }>(url, {
-      method: 'POST',
-      body: JSON.stringify({ ...identity, action: 'open', path }),
-      signal
-    });
-  };
+/** The Aside and a top-level tab navigate to exactly the same authenticated URL. */
+export type OpenHtmlSite = (path: string) => string;
+export function htmlSiteUrl(base: string, path: string): string {
+  return base + '/html-preview/' + path.split('/').map(encodeURIComponent).join('/');
+}
+
+export function workspaceHtmlSite(nodeId: string, workspaceId: string, path: string) {
+  return htmlSiteUrl(
+    `/api/nodes/${encodeURIComponent(nodeId)}/workspaces/${encodeURIComponent(workspaceId)}`,
+    path
+  );
 }

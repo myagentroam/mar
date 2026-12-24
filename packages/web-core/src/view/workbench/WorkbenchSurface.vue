@@ -1208,8 +1208,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :key="htmlKey"
                     :entry="htmlPath"
                     :visible="visible && asideDisplayed && !workspacePaused"
-                    :change="page.aside.previewChange"
-                    :watch-id="page.aside.previewWatchId"
                     :open="page.aside.openHtmlPreview"
                     :download="page.files.downloadWorkspaceFile"
                     :error-message="filePreviewErrorMessage"

@@ -1,11 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { FILE_RELAY_CHUNK_BYTES } from '@myagentroam/protocol';
-import { writableActor } from './conversation-http-support.js';
 import { databaseError } from './domain-errors.js';
 import { sendError } from './http-errors.js';
 import { parseCookies, SESSION_COOKIE_NAME } from './auth.js';
-import type { SessionLookup, CurrentUserSession } from './session.js';
+import { protectedAdmin, type SessionLookup, type CurrentUserSession } from './session.js';
 import { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 import {
   openFileContentStream,
@@ -14,50 +13,131 @@ import {
   type FileContentChunk
 } from './file-content-stream.js';
 
-type Identity = { workbenchConnectionId: string; watchId: string; previewId: string };
-type Command = Identity & ({ action: 'open'; path: string } | { action: 'close' });
-type Grant<I extends Identity> = {
-  owner: string;
-  identity: I;
+type PageContext = {
   nodeId: string;
   session: string;
   origin: string;
-  expires: number;
   path: string;
+  target: string;
+  templateId: string | undefined;
 };
-/** Both domains share the ticket lifecycle and opaque frame policy. Only their
- * adapters can authorize and address resources in the corresponding Node root. */
-export function registerHtmlPreviewSite<I extends Identity, C extends I & Command>(
+
+// Only the server-generated shell subscribes. Untrusted HTML remains in an
+// opaque child, with no access to the login cookie or application APIs.
+const live = `
+const frame = document.querySelector('iframe');
+let visible=false,dirty=false;
+function refresh(){if(visible && !document.hidden && dirty) location.reload()}
+new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;refresh()}).observe(frame);
+document.addEventListener('visibilitychange',refresh);
+async function subscribe(){
+  while(!dirty){
+    try {
+      const response=await fetch(location.href,{cache:'no-store',headers:{'X-Mar-Preview':frame.dataset.page}});
+      if(response.status===401 || response.status===403) return;
+      if(!response.ok) throw Error();
+      dirty=(await response.json()).changed;
+      refresh();
+    } catch {await new Promise(resolve=>setTimeout(resolve,3000))}
+  }
+}
+// Embedded pages get their navigation channel from the workbench. The top-level
+// shell can only follow relative HTML links under its original target.
+if(window===window.top){
+  frame.addEventListener('load',()=>{
+    const channel=new MessageChannel();
+    channel.port1.onmessage=({data})=>{
+      if(data?.type==='title' && typeof data.value==='string')document.title=data.value;
+      if(data?.type!=='navigate'||typeof data.value!=='string')return;
+      const link=data.value.trim().replaceAll('\\\\','/');
+      if(!link || /^(?:\\/|[a-z][a-z0-9+.-]*:)/i.test(link))return;
+      const next=new URL(link,location.href);
+      const root=location.pathname.split('/').slice(0,7).join('/')+'/';
+      if(next.origin!==location.origin || !next.pathname.startsWith(root) || !/\\.html?$/i.test(next.pathname))return;
+      location.assign(next.href);
+    };
+    frame.contentWindow.postMessage('mar-html-preview','*',[channel.port2]);
+    function scroll(){channel.port1.postMessage({type:'scroll',value:decodeURIComponent(location.hash.slice(1))})}
+    window.addEventListener('hashchange',scroll);
+    if(location.hash)scroll();
+  },{once:true});
+}
+frame.addEventListener('load',subscribe,{once:true});
+window.addEventListener('pagehide',event=>{
+  if(!event.persisted) fetch(location.href,{keepalive:true,cache:'no-store',headers:{'X-Mar-Preview':frame.dataset.page,'X-Mar-Preview-Close':'1'}}).catch(()=>{});
+});
+`;
+
+function frame(
+  reply: FastifyReply,
+  root: string,
+  path: string,
+  request: FastifyRequest,
+  pageId: string
+) {
+  const nonce = randomBytes(16).toString('base64');
+
+  const search = new URL(request.url, root).search
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;');
+  const src = root + path.split('/').map(encodeURIComponent).join('/') + search;
+  return reply
+    .type('text/html; charset=utf-8')
+    .header(
+      'content-security-policy',
+      `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; style-src 'unsafe-inline'; frame-src ${root}; base-uri 'none'`
+    )
+    .send(
+      `<!doctype html><meta name="color-scheme" content="light dark"><style>:root{color-scheme:light dark}body{margin:0}iframe{display:block;border:none;width:100vw;height:100vh}</style><iframe title="HTML" sandbox="allow-scripts" referrerpolicy="no-referrer" data-page="${pageId}" src="${src}"></iframe><script nonce="${nonce}">${live}</script>`
+    );
+}
+
+/** The Console path is the only entry point, embedded or in a new tab.
+ * A sandbox page id maps relative requests back to the authenticated scope. */
+export function registerHtmlPreviewSite<T extends object>(
   input: {
     app: FastifyInstance;
     database: SessionLookup;
     publicOrigin: string | undefined;
     htmlPreviewOrigin: { read(): Promise<string> };
-    nodeControl: { ownsWorkbenchConnection(sessionHash: string, connectionId: string): boolean };
   },
   adapter: {
     collection: 'workspaces' | 'conversations';
     id: 'workspaceId' | 'conversationId';
-    parse: (body: unknown, id: string) => C;
-    identity: (data: C) => I;
+    target: (id: string) => T;
     authorize?: (
       actor: CurrentUserSession,
       nodeId: string,
-      id: string
-    ) => Promise<Record<string, unknown>>;
+      id: string,
+      templateId?: string
+    ) => Promise<string>;
     send: (
       actor: CurrentUserSession,
       nodeId: string,
       op: 'preview' | 'read',
-      data: I & (Command | { path: string; offset: number; limit: number })
+      data: T & Record<string, unknown>
     ) => Promise<unknown>;
   }
 ) {
   const prefix = `/api/html-preview/${adapter.collection}/`;
-  const { app, database, nodeControl, publicOrigin } = input;
-  const grants = new Map<string, Grant<I>>();
-  // A slower authorization must not replace a newer document on the same Watch.
-  const opening = new Map<string, string>();
+  const { app, database, publicOrigin } = input;
+  const pages = new Map<string, PageContext>();
+  // The initial request establishes ownership. Reuse that identity on later
+  // requests, but check current template access once per operation, not per chunk.
+  async function scope(
+    actor: CurrentUserSession,
+    page: PageContext,
+    previewId: string,
+    close = false
+  ) {
+    if (!close && adapter.authorize)
+      page.templateId = await adapter.authorize(actor, page.nodeId, page.target, page.templateId);
+    return {
+      ...adapter.target(page.target),
+      previewId,
+      ...(page.templateId !== undefined ? { __sourceTemplateId: page.templateId } : {})
+    };
+  }
   async function origin(request: FastifyRequest) {
     const configured = await input.htmlPreviewOrigin.read();
     if (configured && !publicOrigin) throw new Error('HTML_PREVIEW_ORIGIN_INVALID');
@@ -65,65 +145,61 @@ export function registerHtmlPreviewSite<I extends Identity, C extends I & Comman
       configured || publicOrigin || new URL(`${request.protocol}://${request.headers.host}`).origin
     );
   }
-  app.post<{ Params: Record<string, string> }>(
-    `/api/nodes/:nodeId/${adapter.collection}/:${adapter.id}/html-preview`,
+  app.get<{ Params: Record<string, string> }>(
+    `/api/nodes/:nodeId/${adapter.collection}/:${adapter.id}/html-preview/*`,
     async (request, reply) => {
-      const actor = writableActor(database, request, reply, publicOrigin);
+      reply
+        .header('cache-control', 'private, no-store')
+        .header('referrer-policy', 'no-referrer')
+        .header('x-content-type-options', 'nosniff');
+      const actor = protectedAdmin(database, request, reply);
       if (!actor) return;
+      const nodeId = request.params.nodeId!,
+        id = request.params[adapter.id]!;
+      const path = htmlPreviewResourcePath(request.params['*']);
+      if (!path || !/\.html?$/iu.test(path)) return sendError(reply, 400, 'FILE_RANGE_INVALID');
       try {
-        const nodeId = request.params.nodeId!,
-          id = request.params[adapter.id]!;
-        const data = adapter.parse(request.body, id);
         const session = parseCookies(request)[SESSION_COOKIE_NAME]!;
-        if (!nodeControl.ownsWorkbenchConnection(actor.sessionHash, data.workbenchConnectionId))
-          throw new Error('SESSION_WATCH_NOT_FOUND');
-        const owner = JSON.stringify([
-          actor.sessionHash,
-          nodeId,
-          id,
-          data.workbenchConnectionId,
-          data.watchId
-        ]);
-        if (data.action === 'close') {
-          for (const [ticket, grant] of grants) {
-            if (grant.owner === owner && grant.identity.previewId === data.previewId)
-              grants.delete(ticket);
-          }
-          if (opening.get(owner) === data.previewId) opening.delete(owner);
-          await adapter.send(actor, nodeId, 'preview', { ...data });
-          return reply.code(204).send();
-        }
-        opening.set(owner, data.previewId);
-        try {
-          const site = await origin(request);
-          const authorization = await adapter.authorize?.(actor, nodeId, id);
-          if (opening.get(owner) !== data.previewId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-          const result = (await adapter.send(actor, nodeId, 'preview', {
-            ...data,
-            ...authorization
-          })) as { previewId?: string };
-          if (opening.get(owner) !== data.previewId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-          if (result?.previewId !== data.previewId) throw new Error('NODE_RESPONSE_INVALID');
-          // Replace the previous grant only once Node has accepted this Watch and document.
-          for (const [key, grant] of grants) {
-            if (grant.expires <= Date.now() || grant.owner === owner) grants.delete(key);
-          }
-          const ticket = randomBytes(32).toString('hex');
-          grants.set(ticket, {
-            owner,
-            identity: adapter.identity(data),
-            session,
-            nodeId,
-            path: data.path,
-            origin: site,
-            expires: Date.now() + 30 * 60_000
+        const subscription = request.headers['x-mar-preview'];
+        if (typeof subscription === 'string') {
+          const page = pages.get(subscription);
+          // If a server restart discarded the rendering context, reload through
+          // the authenticated path. Never treat a permission denial as a restart.
+          if (!page) return { changed: true };
+          if (
+            page.session !== session ||
+            page.target !== id ||
+            page.nodeId !== nodeId ||
+            page.path !== path
+          )
+            return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
+          const close = request.headers['x-mar-preview-close'] === '1';
+          if (close) pages.delete(subscription);
+          return await adapter.send(actor, nodeId, 'preview', {
+            ...(await scope(actor, page, subscription, close)),
+            ...(close ? { close: true } : {})
           });
-          return reply
-            .header('cache-control', 'private, no-store')
-            .send({ url: site + prefix + ticket + '/frame' });
-        } finally {
-          if (opening.get(owner) === data.previewId) opening.delete(owner);
         }
+        const site = await origin(request);
+        const ticket = randomBytes(32).toString('hex');
+        const context = {
+          nodeId,
+          target: id,
+          origin: site,
+          session,
+          path,
+          templateId: undefined
+        };
+        // Check the entry once before showing a frame so errors still expose Retry.
+        await adapter.send(actor, nodeId, 'read', {
+          ...(await scope(actor, context, ticket)),
+          path,
+          offset: 0,
+          limit: 1
+        });
+        if (pages.size >= 1024) pages.delete(pages.keys().next().value!);
+        pages.set(ticket, context);
+        return frame(reply, site + prefix + ticket + '/files/', path, request, ticket);
       } catch (error) {
         return databaseError(reply, error);
       }
@@ -133,53 +209,31 @@ export function registerHtmlPreviewSite<I extends Identity, C extends I & Comman
     prefix + ':ticket/*',
     async (request, reply) => {
       const { ticket, '*': resource } = request.params;
-      const grant = grants.get(ticket);
+      const page = pages.get(ticket);
       reply
         .header('cache-control', 'private, no-store')
         .header('referrer-policy', 'no-referrer')
         .header('x-content-type-options', 'nosniff');
-      if (!grant || grant.expires <= Date.now())
-        return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
+      if (!page) return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
       try {
-        const actor = database.findCurrentUserSession(grant.session);
-        if (
-          !actor ||
-          actor.mustChangePassword ||
-          !nodeControl.ownsWorkbenchConnection(
-            actor.sessionHash,
-            grant.identity.workbenchConnectionId
-          )
-        )
+        const actor = database.findCurrentUserSession(page.session);
+        if (!actor || actor.mustChangePassword)
           return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
         if (
-          grant.origin !== (await origin(request)) ||
-          new URL(grant.origin).host !== request.headers.host
+          page.origin !== (await origin(request)) ||
+          new URL(page.origin).host !== request.headers.host
         )
           return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
-        const root = grant.origin + prefix + ticket + '/files/';
-        if (resource === 'frame') {
-          // A separate, script-free frame restricts navigations initiated by the document itself.
-          const path = grant.path.split('/').map(encodeURIComponent).join('/');
-          // Keep page parameters separate from the path used for Node lookups.
-          const search = new URL(request.url, grant.origin).search
-            .replaceAll('&', '&amp;')
-            .replaceAll('"', '&quot;');
-          return reply
-            .type('text/html; charset=utf-8')
-            .header(
-              'content-security-policy',
-              `sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; frame-src ${root}; base-uri 'none'`
-            )
-            .send(
-              `<!doctype html><meta name="color-scheme" content="light dark"><style>:root{color-scheme:light dark}body{margin:0}iframe{display:block;border:none;width:100vw;height:100vh}</style><iframe sandbox="allow-scripts" referrerpolicy="no-referrer" src="files/${path}${search}"></iframe>`
-            );
-        }
+        const root = page.origin + prefix + ticket + '/files/';
+        if (request.headers.origin === 'null')
+          reply.header('access-control-allow-origin', 'null').header('vary', 'Origin');
         const path = resource.startsWith('files/') && htmlPreviewResourcePath(resource.slice(6));
         if (!path) return sendError(reply, 400, 'FILE_RANGE_INVALID');
+        const resourceScope = await scope(actor, page, ticket);
         const type = resourceContentType(path);
         const read = async (offset: number, limit: number) => {
-          const chunk = (await adapter.send(actor, grant.nodeId, 'read', {
-            ...grant.identity,
+          const chunk = (await adapter.send(actor, page.nodeId, 'read', {
+            ...resourceScope,
             path,
             offset,
             limit
@@ -219,8 +273,6 @@ export function registerHtmlPreviewSite<I extends Identity, C extends I & Comman
                 FILE_RELAY_CHUNK_BYTES
               );
         reply.type(type).header('accept-ranges', 'bytes');
-        if (request.headers.origin === 'null')
-          reply.header('access-control-allow-origin', 'null').header('vary', 'Origin');
         reply.header(
           'content-security-policy',
           type.startsWith('text/html')

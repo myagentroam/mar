@@ -1,3 +1,4 @@
+import { workspaceHtmlSite } from './html-preview-site.js';
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
 import { conversationTitle } from '../util/conversation-title.js';
 import { mountWorkbenchServices } from './workbench-services.js';
@@ -2875,9 +2876,11 @@ export function createWorkbenchPageController<
       closeAsideSession: workbenchSessionSelectionService.closeAsideSession,
       closeAsideBrowser: workbenchAsideService.closeBrowser,
       closeHtml: workbenchAsideService.closeHtml,
-      openHtmlPreview: workspaceWatchService.openHtmlPreview,
-      previewChange: workspaceWatchService.previewChange,
-      previewWatchId: workspaceWatchService.previewWatchId,
+      openHtmlPreview: (path: string) => {
+        const target = workspaceTarget.value;
+        if (!target) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+        return workspaceHtmlSite(target.nodeId, target.workspaceId, path);
+      },
       closeAsideTerminal,
       terminalSessionsEnded: selectAfterTerminalClose,
       terminalTabOpen: (target: AsideWorkspace) =>

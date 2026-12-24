@@ -2782,8 +2782,6 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             :file="htmlEntry.file"
             :open="workspace.openHtmlPreview"
             :download="downloadRelatedFile"
-            :change="workspace.previewChange.value"
-            :watch-id="workspace.watchReady.value ? workspace.selectedWatchId() : undefined"
             :read="workspace.readFile"
             @title="html.setTitle"
           />

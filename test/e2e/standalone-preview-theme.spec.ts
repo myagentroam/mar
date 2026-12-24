@@ -1,3 +1,4 @@
+import { mockSiteShell } from './support/workspace-html-site.js';
 import { downloadTest } from './support/file-download-test.js';
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
@@ -311,7 +312,7 @@ for (const locale of ['en-US', 'zh-CN']) {
   test(`Standalone HTML reports a missing file with diagnostics in ${locale}`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 640 });
     await page.addInitScript((value) => localStorage.setItem('mar.locale.v2', value), locale);
-    await page.route('**/api/html-preview/grants', (route) =>
+    await page.route('**/workspaces/*/html-preview/**', (route) =>
       route.fulfill({
         status: 404,
         json: {
@@ -389,15 +390,11 @@ test('Standalone Markdown prints complete pages without the console viewport cli
 test('Standalone HTML handles close shortcuts inside the sandbox without stealing nested Escape', async ({
   page
 }) => {
-  await page
-    .context()
-    .route('**/api/html-preview/grants', (route) =>
-      route.fulfill({ json: { url: new URL('/preview-keys', fixture.url).href } })
-    );
+  const bridge = await mockSiteShell(page, '/preview-keys', true);
   await page.context().route('**/preview-keys', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<input aria-label="Page"><dialog open><input aria-label="Nested"></dialog><script>document.addEventListener('keydown',e=>{if(e.key==='Escape')e.target.closest('dialog')?.remove()})</script>`
+      body: `<script>${bridge}</script><input aria-label="Page"><dialog open><input aria-label="Nested"></dialog><script>document.addEventListener('keydown',e=>{if(e.key==='Escape')e.target.closest('dialog')?.remove()})</script>`
     })
   );
   await page.goto(fixture.url + 'standalone-preview.html');
@@ -422,15 +419,41 @@ test('Standalone HTML handles close shortcuts inside the sandbox without stealin
   }
 });
 
+test('Standalone conversation HTML resolves the logical path relative to its own files root', async ({
+  page
+}) => {
+  const path = '/workspace/files/demo/one report.html';
+  const query = new URLSearchParams({
+    htmlPreview: '1',
+    nodeId: 'node',
+    source: 'conversation',
+    workspaceId: 'chat',
+    conversationId: 'chat',
+    logicalPath: path,
+    path
+  });
+  await page.route(
+    '**/api/nodes/node/conversations/chat/html-preview/demo/one%20report.html',
+    (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<iframe sandbox="allow-scripts" srcdoc="Report"></iframe>'
+      })
+  );
+  await page.goto(`${fixture.url}standalone-preview.html?${query}`);
+  await expect(
+    page.frameLocator('.html-preview-frame').frameLocator('iframe').getByText('Report')
+  ).toBeVisible();
+});
+
 test('Standalone HTML resolves modules and links in a separate preview origin', async ({
   page
 }) => {
   const root = 'https://preview.example.test/api/html-preview/grants/' + 'a'.repeat(64) + '/files/';
   const requested: string[] = [];
-  await page.route('**/api/html-preview/grants', (route) => {
-    const { path } = route.request().postDataJSON();
+  const bridge = await mockSiteShell(page, (path) => {
     requested.push(path);
-    return route.fulfill({ json: { url: root + path } });
+    return root + path;
   });
   await page.route(root + '**', (route) => {
     const path = route.request().url().slice(root.length);
@@ -447,9 +470,10 @@ test('Standalone HTML resolves modules and links in a separate preview origin', 
       headers,
       contentType: 'text/html',
       body:
-        path === 'pages/index.html'
+        `<script>${bridge}</script>` +
+        (path === 'pages/index.html'
           ? '<h1>Start</h1><a href="../second.html">Next</a><a href="..\\second.html">Sibling</a><script type="module" src="../assets/view.js"></script>'
-          : '<h1>Second</h1>'
+          : '<h1>Second</h1>')
     });
   });
   await page.goto(
@@ -471,16 +495,12 @@ test('Standalone HTML fills desktop and mobile widths without changing document 
 }) => {
   await page.setViewportSize({ width: 1280, height: 844 });
   const documentReady = Promise.withResolvers<void>();
-  await page.route('**/api/html-preview/grants', (route) =>
-    route.fulfill({
-      json: { url: new URL('/preview-document', fixture.url).href }
-    })
-  );
+  const bridge = await mockSiteShell(page, '/preview-document');
   await page.route('**/preview-document', async (route) => {
     await documentReady.promise;
     await route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+      body: `<!doctype html><script>${bridge}</script><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>.wide { display: none } @media (min-width: 768px) {
           .wide { display: block } .narrow { display: none }
         }</style>

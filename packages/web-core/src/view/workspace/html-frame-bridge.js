@@ -91,6 +91,7 @@
   window.addEventListener(
     'contextmenu',
     (event) => {
+      if (parent === top) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.isTrusted) return;

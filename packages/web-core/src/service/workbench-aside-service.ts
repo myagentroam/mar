@@ -447,8 +447,6 @@ export interface WorkbenchAsideView {
   closeAsideSession: (target: AsideSession) => void;
   closeHtml: (target: AsideWorkspace) => void;
   openHtmlPreview: import('./html-preview-site.js').OpenHtmlSite;
-  previewWatchId: string | undefined;
-  previewChange: { id: string } | undefined;
   closeAsideBrowser: (target: AsideWorkspace) => void;
   closeAsideTerminal: (target: AsideWorkspace) => Promise<void>;
   terminalSessionsEnded: (target: AsideWorkspace) => void;

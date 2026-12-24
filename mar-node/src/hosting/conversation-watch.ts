@@ -1,6 +1,5 @@
 import type {
   RunPerformance,
-  ConversationPreviewIdentity,
   MarAgentRuntimeModelConfiguration,
   WorkbenchEvent
 } from '@myagentroam/protocol';
@@ -10,8 +9,6 @@ import type {
   SessionWatchSlotCoordinator,
   SessionWatchSlotToken
 } from '../service/session-watch-slot-coordinator.js';
-
-import { HtmlPreviewSlot, type HtmlPreviewSite } from '../service/html-preview-site.js';
 
 interface WatchInput {
   readonly mode?: string;
@@ -34,7 +31,6 @@ interface WatchLease {
   readonly pendingEvents: WorkbenchEvent[];
   expiresAt: number;
   ready: boolean;
-  preview?: HtmlPreviewSlot;
   pendingSettlement?: string;
   timer: NodeJS.Timeout;
 }
@@ -135,46 +131,6 @@ export class ConversationWatch {
     )
       this.remove(key);
     return { unwatched: true };
-  }
-
-  /** Preview lifetime is a child of the existing Watch, never a second subscription. */
-  private previewOwner(input: ConversationPreviewIdentity, sessionHash: string, userId: number) {
-    const lease = this.leases.get(sessionHash + ':' + input.workbenchConnectionId);
-    if (
-      !lease ||
-      lease.userId !== userId ||
-      lease.conversationId !== input.conversationId ||
-      lease.watchId !== input.watchId ||
-      lease.expiresAt <= Date.now() ||
-      !this.options.slots.owns(lease.ownerKey, lease.slotToken)
-    )
-      throw new Error('SESSION_WATCH_NOT_FOUND');
-    return lease;
-  }
-
-  preview(input: ConversationPreviewIdentity, sessionHash: string, userId: number) {
-    const { preview } = this.previewOwner(input, sessionHash, userId);
-    if (!preview) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-    return preview.get(input.previewId);
-  }
-
-  async setPreview(
-    input: ConversationPreviewIdentity,
-    sessionHash: string,
-    userId: number,
-    open?: { path: string; create: (changed: () => void) => HtmlPreviewSite }
-  ) {
-    const lease = this.previewOwner(input, sessionHash, userId);
-    const slot = (lease.preview ??= new HtmlPreviewSlot());
-    if (!open) return slot.close(input.previewId);
-    return slot.open(open.path, open.create, (previewId) => {
-      const event = this.options.nextEvent({
-        kind: 'html-preview-changed',
-        conversationId: lease.conversationId,
-        previewId
-      });
-      if (event) this.emitEvent(lease, event);
-    });
   }
 
   hasConversation(id: string): boolean {
@@ -324,7 +280,6 @@ export class ConversationWatch {
     const lease = this.leases.get(key);
     if (!lease) return;
     clearTimeout(lease.timer);
-    lease.preview?.close();
     this.leases.delete(key);
     this.options.slots.release(key, lease.slotToken);
   }

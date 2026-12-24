@@ -1,3 +1,4 @@
+import { HtmlPreviewPages } from '../../../mar-node/src/service/html-preview-site.js';
 import { createRequire } from 'node:module';
 import { mkdtemp, writeFile, rm, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -77,7 +78,7 @@ export async function previewFiles(page: Page) {
   const app: Parameters<typeof registerConversationPreview>[0]['app'] = createRequire(
     new URL('../../../packages/server-core/package.json', import.meta.url)
   )('fastify')();
-  let preview: ConversationHtmlPreview | undefined;
+  const pages = new HtmlPreviewPages();
   let changed: ((previewId: string) => Promise<void>) | undefined;
   const resolveSiteFile = async (path: string) => {
     const file = projections.find((f) => f.relativePath === path);
@@ -85,7 +86,7 @@ export async function previewFiles(page: Page) {
     return { file: { ...file, sitePath: path }, path: join(root, path) };
   };
   page.once('close', () => {
-    preview?.close();
+    pages.clear();
     void app.close().then(() => rm(root, { recursive: true, force: true }));
   });
   await mkdir(join(root, 'demo'));
@@ -94,6 +95,9 @@ export async function previewFiles(page: Page) {
       writeFile(join(root, file.relativePath), files.get(file.displayName)!)
     )
   );
+  app.addHook('onRequest', async (request) => {
+    request.headers.cookie = 'mar_user_session=fixture';
+  });
   registerConversationPreview(
     {
       app,
@@ -112,28 +116,27 @@ export async function previewFiles(page: Page) {
       nodeControl: {
         ownsWorkbenchConnection: () => true,
         async requestConversationNode(_, op, raw) {
-          const { previewId, action, path, offset, limit } = raw as {
+          const { previewId, path, offset, limit } = raw as {
             previewId: string;
-            action: string;
             path: string;
             offset: number;
             limit: number;
           };
-          if (op === 'conversation.runtime.html.preview') {
-            if (action === 'close') {
-              if (preview?.id === previewId) preview.close();
-              return { closed: true };
-            }
-            preview?.close();
-            preview = new ConversationHtmlPreview(previewId, resolveSiteFile, () => {
-              void changed?.(previewId);
-            });
-            await preview.resolve(path);
-            return { previewId };
-          }
-          if (preview?.id !== previewId) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-          const chunk = await preview.read(path, offset, limit);
-          if (!offset) reads.push(projections.find((f) => f.relativePath === path)!.id);
+          if (op === 'conversation.runtime.html.preview')
+            return pages.wait('conversation-1', 7, previewId, (raw as { close?: boolean }).close);
+          const site = pages.open(
+            'conversation-1',
+            7,
+            previewId,
+            (notify) =>
+              new ConversationHtmlPreview(previewId, resolveSiteFile, () => {
+                void changed?.(previewId);
+                notify();
+              })
+          );
+          const chunk = await site.read(path, offset, limit);
+          if (!offset && limit !== 1)
+            reads.push(projections.find((f) => f.relativePath === path)!.id);
           return chunk;
         }
       }
@@ -142,23 +145,25 @@ export async function previewFiles(page: Page) {
   );
   // Use a real second origin for iframe navigation, script, fetch, and CSS requests.
   const site = await app.listen({ host: '127.0.0.1', port: 0 });
-  await page.route(site + '/**', (route) => route.continue());
-  await page.route('**/conversations/conversation-1/html-preview', async (route) => {
-    const result = await app.inject({
-      method: 'POST',
-      url: new URL(route.request().url()).pathname,
-      headers: {
-        host: new URL(site).host,
-        cookie: 'mar_user_session=fixture',
-        'x-csrf-token': 'fixture'
-      },
-      payload: route.request().postDataJSON()
-    });
-    await route.fulfill({
-      status: result.statusCode,
-      contentType: 'application/json',
-      body: result.rawPayload
-    });
+  await page.context().route(site + '/**', async (route) => {
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await page.context().route('**/conversations/conversation-1/html-preview/**', async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().headers()['x-mar-preview']) {
+      const result = await app.inject({
+        method: 'GET',
+        url: url.pathname + url.search,
+        headers: route.request().headers()
+      });
+      return route.fulfill({
+        status: result.statusCode,
+        contentType: 'application/json',
+        body: result.rawPayload
+      });
+    }
+    const response = await route.fetch({ url: site + url.pathname + url.search });
+    await route.fulfill({ response });
   });
   await page.route('**/conversations/conversation-1/files/metadata?*', (route) => {
     const logicalPath = new URL(route.request().url()).searchParams.get('path');

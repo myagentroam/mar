@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { workspaceHtmlSite } from '../../service/html-preview-site.js';
+
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import { inject, onBeforeUnmount } from 'vue';
 import { createHtmlPreviewService } from '../../service/html-preview-service.js';
@@ -16,6 +18,7 @@ const props = defineProps<{
   csrfToken: string;
   renewCsrfToken: () => Promise<string>;
   standalone?: boolean;
+  shared?: boolean;
   http?: Pick<ScopedHttpService, 'request'>;
 }>();
 const emit = defineEmits<{ close: [] }>();
@@ -29,6 +32,7 @@ const service = createHtmlPreviewService(
 );
 onBeforeUnmount(service.release);
 async function load(path: string, signal: AbortSignal) {
+  if (!props.shared) return { url: workspaceHtmlSite(props.nodeId, props.workspaceId, path) };
   await service.open({ nodeId: props.nodeId, workspaceId: props.workspaceId, path });
   signal.throwIfAborted();
   const { url, error } = service.state.value;

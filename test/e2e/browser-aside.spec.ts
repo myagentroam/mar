@@ -99,7 +99,7 @@ test('Browser Use defaults to enabled and saves the account preference', async (
   }
 });
 
-test('Workspace HTML site runs relative resources, reloads edits and revokes its URL on close', async ({
+test('Workspace HTML site runs relative resources, reloads edits and survives closing the Aside', async ({
   page,
   baseURL
 }, testInfo) => {
@@ -659,12 +659,56 @@ async function browserAsideJourney(
       await expect(frame.locator('output')).toHaveText('Site: updated', { timeout: 10000 });
       await page.screenshot({ path: testInfo.outputPath('workspace-site.png') });
       const url = await panel.locator('.html-preview-frame:not([inert])').getAttribute('src');
-      expect(url).toContain('/api/html-preview/workspaces/');
+      expect(url).toContain('/html-preview/workspace-preview.html');
+      // Headless tabs do not reliably background their opener. Force the race
+      // by delaying the new tab's frame until the foreground Watch is gone.
+      const stopped = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          response.url().includes('/workspaces/') &&
+          response.url().endsWith('/watch')
+      );
+      await page.context().route(
+        '**/html-preview/workspace-preview.html',
+        async (route) => {
+          await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', {
+              configurable: true,
+              value: 'hidden'
+            });
+            document.dispatchEvent(new Event('visibilitychange'));
+          });
+          await (await stopped).finished();
+          await route.continue();
+        },
+        { times: 1 }
+      );
+      const popup = page.waitForEvent('popup');
+      await panel.getByRole('button', { name: /^(Open in browser|在浏览器中打开)$/u }).click();
+      const external = await popup;
+      expect((await stopped).ok()).toBe(true);
+      expect(new URL(external.url()).pathname).toMatch(
+        /\/workspaces\/[^/]+\/html-preview\/workspace-preview\.html$/u
+      );
+      await expect(external.frameLocator('iframe').locator('output')).toHaveText('Site: updated');
+      await external.reload();
+      await expect(external.frameLocator('iframe').locator('output')).toHaveText('Site: updated');
+      await page.evaluate(() => {
+        Reflect.deleteProperty(document, 'visibilityState');
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect(panel.locator('.html-preview-frame:not([inert])')).toHaveAttribute('src', url!);
       await panel
         .getByRole('button', { name: /^(Close|关闭) Workspace preview fixture$/u })
         .click();
       await expect(tab).toHaveCount(0);
-      await expect.poll(async () => (await page.request.get(url!)).status()).toBe(403);
+      await external.reload();
+      await expect(external.frameLocator('iframe').locator('output')).toHaveText('Site: updated');
+      await writeFile(join(directory, 'data.txt'), 'independent');
+      await expect(external.frameLocator('iframe').locator('output')).toHaveText(
+        'Site: independent'
+      );
+      await external.close();
       return;
     }
     await addAside.click();

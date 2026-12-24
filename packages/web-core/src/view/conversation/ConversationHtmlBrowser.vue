@@ -18,8 +18,6 @@ const props = defineProps<{
   open: Workspace['openHtmlPreview'];
   download: (reference: ConversationFileReference) => Promise<void>;
   read: Workspace['readFile'];
-  change: { id: string } | undefined;
-  watchId: string | undefined;
 }>();
 const emit = defineEmits<{
   title: [value: string];
@@ -51,9 +49,9 @@ function downloadPage(path: string) {
     path === entry.value ? fileReference(props.file) : { path: '/workspace/' + path }
   );
 }
-const open: Workspace['openHtmlPreview'] = async (path, id, signal) => {
+const open: Workspace['openHtmlPreview'] = (path) => {
   if (!path.startsWith('files/')) throw new Error('CONVERSATION_FILE_INVALID');
-  return props.open(path.slice(6), id, signal);
+  return props.open(path.slice(6));
 };
 </script>
 <template>
@@ -64,8 +62,6 @@ const open: Workspace['openHtmlPreview'] = async (path, id, signal) => {
     :entry="entry"
     :open="open"
     :download="downloadPage"
-    :change="change"
-    :watch-id="watchId"
     @presentation="present"
   />
   <HtmlPreviewBrowser

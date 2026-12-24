@@ -4,8 +4,7 @@ import { createUuid } from '../util/uuid.js';
  * Accepted snapshots leave through onSnapshot; cross-domain projection belongs to its receiver.
  * The shared coordinator controls activation/pausing. Do not add Pane/UI state or another socket.
  */
-import { reactive, readonly, shallowRef } from 'vue';
-import { createHtmlSiteOpener } from './html-preview-site.js';
+import { reactive, readonly } from 'vue';
 import type { Ref } from 'vue';
 import { createWatchLeaseLifecycleService } from './watch-lease-lifecycle-service.js';
 
@@ -21,11 +20,10 @@ export interface WorkspaceWatchSnapshotPayload {
 
 type SnapshotHandoff = Partial<
   Record<Exclude<WorkspaceWatchTopic, 'sessionNavigation'>, { watchId: string; revision: number }>
-> & { previewWatchId?: string };
+>;
 
 interface WatchAcceptance {
   readonly nodeGeneration?: string;
-  readonly previewWatchId?: string;
 }
 
 interface WatchContext {
@@ -78,16 +76,6 @@ export function createWorkspaceWatchService(options: {
     sessionNavigation: -1
   };
   let context: WatchContext | undefined;
-  const previewChange = shallowRef<{ id: string }>();
-  const previewWatchId = shallowRef<string>();
-  const openHtmlPreview = createHtmlSiteOpener(options.request, () => {
-    if (!context || !ownsWorkspace(context)) throw new Error('WORKSPACE_WATCH_NOT_FOUND');
-    return {
-      url: `/api/nodes/${encodeURIComponent(context.nodeId)}/workspaces/${encodeURIComponent(context.workspaceId)}/html-preview`,
-      workbenchConnectionId: context.connectionId,
-      watchId: previewWatchId.value
-    };
-  });
   let topicRetryTimer: ReturnType<typeof setTimeout> | undefined;
   const topicFailures: Record<WorkspaceWatchTopic, number> = {
     sessions: 0,
@@ -107,7 +95,6 @@ export function createWorkspaceWatchService(options: {
     return `${value.connectionId}:${value.nodeId}:${value.workspaceId}:${value.directory}:${value.git ? 'git' : 'directory'}:${value.sessionGroup ?? 'ALL'}`;
   }
 
-  // Preview changes and loads share the Workspace owner, not the navigation query.
   function ownsWorkspace(current: WatchContext): boolean {
     return (
       options.enabled?.() !== false &&
@@ -197,7 +184,6 @@ export function createWorkspaceWatchService(options: {
       throw new Error('WORKSPACE_WATCH_GENERATION_CHANGED');
     if (typeof accepted.nodeGeneration === 'string')
       current.nodeGeneration = accepted.nodeGeneration;
-    if (!paused) previewWatchId.value = accepted.previewWatchId ?? current.watchId;
     leaseFailures = 0;
   }
 
@@ -261,10 +247,7 @@ export function createWorkspaceWatchService(options: {
       previous !== undefined &&
       targetKey(previous) === nextKey &&
       !sameNavigation(previous.sessionNavigation, sessionNavigation);
-    // Keep the iframe and its existing resource URL live while Node decides
-    // whether the next lease can inherit this preview.
-    const preview = sameOwner ? previewWatchId.value : undefined;
-    let handoff: SnapshotHandoff | undefined = preview ? { previewWatchId: preview } : undefined;
+    let handoff: SnapshotHandoff | undefined;
     // Inherited receipts survive consecutive switches, but never gate the new lease's revisions.
     if (navigationOnly) {
       handoff ??= {};
@@ -277,7 +260,7 @@ export function createWorkspaceWatchService(options: {
         if (receipt !== undefined) handoff[topic] = receipt;
       }
     }
-    replaceLocally(preview);
+    replaceLocally();
     if (resetFailures) {
       leaseFailures = 0;
       topicFailures.sessions = 0;
@@ -303,7 +286,6 @@ export function createWorkspaceWatchService(options: {
       await lifecycle.start(targetKey(next));
     } catch {
       if (context?.watchId !== next.watchId) return;
-      previewWatchId.value = undefined;
       if (topicStatus.sessions !== 'ready') topicStatus.sessions = 'failed';
       if (topicStatus.files !== 'ready') topicStatus.files = 'failed';
       if (next.git && topicStatus.changes !== 'ready') topicStatus.changes = 'failed';
@@ -353,14 +335,12 @@ export function createWorkspaceWatchService(options: {
     paused = true;
     if (topicRetryTimer !== undefined) clearTimeout(topicRetryTimer);
     topicRetryTimer = undefined;
-    previewWatchId.value = undefined;
     lifecycle.pause();
   }
 
-  function replaceLocally(preview?: string): void {
+  function replaceLocally(): void {
     if (topicRetryTimer !== undefined) clearTimeout(topicRetryTimer);
     topicRetryTimer = undefined;
-    previewWatchId.value = preview;
     lifecycle.stop();
     context = undefined;
   }
@@ -388,21 +368,18 @@ export function createWorkspaceWatchService(options: {
 
   function identity(event: Record<string, unknown>): WatchContext | undefined {
     const current = context;
-    const preview = event.type === 'watch.workspace.html.changed';
     if (
       current === undefined ||
       event.workbenchConnectionId !== current.connectionId ||
-      event.watchId !== (preview ? previewWatchId.value : current.watchId) ||
+      event.watchId !== current.watchId ||
       event.nodeId !== current.nodeId ||
       event.workspaceId !== current.workspaceId ||
-      (!preview &&
-        (options.sessionGroup?.() !== current.sessionGroup ||
-          !sameNavigation(options.sessionNavigation?.(), current.sessionNavigation))) ||
+      options.sessionGroup?.() !== current.sessionGroup ||
+      !sameNavigation(options.sessionNavigation?.(), current.sessionNavigation) ||
       typeof event.nodeGeneration !== 'string' ||
       (current.nodeGeneration !== undefined && event.nodeGeneration !== current.nodeGeneration)
     )
       return undefined;
-    if (preview) return previewWatchId.value && ownsWorkspace(current) ? current : undefined;
     current.nodeGeneration ??= event.nodeGeneration;
     lifecycle.confirm(targetKey(current));
     return current;
@@ -496,21 +473,10 @@ export function createWorkspaceWatchService(options: {
     retryFailed,
     pause,
     stop,
-    previewChange,
-    previewWatchId,
-    openHtmlPreview,
     topicStatus: readonly(topicStatus),
     handleEvent(value: unknown): boolean {
       if (typeof value !== 'object' || value === null) return false;
       const event = value as Record<string, unknown>;
-      if (
-        event.type === 'watch.workspace.html.changed' &&
-        typeof event.previewId === 'string' &&
-        identity(event)
-      ) {
-        previewChange.value = { id: event.previewId };
-        return true;
-      }
       return applyFailure(event) || applySnapshot(event);
     }
   };

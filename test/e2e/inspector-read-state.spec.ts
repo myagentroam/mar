@@ -727,8 +727,8 @@ for (const width of [1280, 390]) {
         }
       });
     });
-    await page.route('**/api/**/html-preview**', (route) =>
-      route.fulfill({ json: { url: '/fixture-preview.html' } })
+    await page.route('**/workspaces/*/html-preview/**', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<iframe srcdoc="Preview"></iframe>' })
     );
     await page.goto(
       `${fixture.url}inspector-read-state.html?theme=${theme}&refresh-controls&empty-directory`
@@ -906,6 +906,11 @@ for (const theme of ['daylight', 'dark']) {
       await page.route('**/api/**', async (route) => {
         const path = new URL(route.request().url()).pathname;
         await pending;
+        if (!failed && path.includes('/html-preview/'))
+          return route.fulfill({
+            contentType: 'text/html',
+            body: '<iframe sandbox="allow-scripts" src="/fixture-preview.html"></iframe>'
+          });
         await route.fulfill({
           status: failed ? 503 : 200,
           json: failed

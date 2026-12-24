@@ -85,47 +85,81 @@ export class HtmlPreviewSite {
   }
 }
 
-/** A replacement only takes ownership after its entry resolves. A late close
- * must never detach the listeners of a newer page. */
-export class HtmlPreviewSlot {
-  private active: HtmlPreviewSite | undefined;
-  private pending: HtmlPreviewSite | undefined;
-  get(id: string) {
-    if (this.active?.id !== id) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-    return this.active;
-  }
-  async open(
-    path: string,
-    create: (changed: () => void) => HtmlPreviewSite,
-    notify: (id: string) => void
+/** Each rendered page tracks just the resources it reads. A change is latched
+ * between waits. Idle cleanup releases native listeners, not URL permissions. */
+export class HtmlPreviewPages {
+  private readonly pages = new Map<
+    string,
+    {
+      target: string;
+      userId: number;
+      site: HtmlPreviewSite;
+      dirty: boolean;
+      waiting?: PromiseWithResolvers<boolean>;
+      idle: NodeJS.Timeout;
+    }
+  >();
+
+  open(
+    target: string,
+    userId: number,
+    id: string,
+    create: (notify: () => void) => HtmlPreviewSite
   ) {
-    this.pending?.close();
-    const site = create(() => {
-      if (this.active === site) notify(site.id);
-    });
-    this.pending = site;
+    let page = this.pages.get(id);
+    if (!page) {
+      const site = create(() => {
+        const current = this.pages.get(id);
+        if (current?.site !== site) return;
+        current.dirty = true;
+        current.waiting?.resolve(true);
+      });
+      page = {
+        target,
+        userId,
+        site,
+        dirty: false,
+        idle: setTimeout(() => this.release(id), 60_000).unref()
+      };
+      this.pages.set(id, page);
+    }
+    if (page.target !== target || page.userId !== userId)
+      throw new Error('FILE_PREVIEW_UNAVAILABLE');
+    page.idle.refresh();
+    return page.site;
+  }
+  async wait(target: string, userId: number, id: string, close = false) {
+    const page = this.pages.get(id);
+    if (!page) return { changed: true };
+    if (page.target !== target || page.userId !== userId)
+      throw new Error('FILE_PREVIEW_UNAVAILABLE');
+    if (close) {
+      this.release(id);
+      return { changed: false };
+    }
+    page.idle.refresh();
+    if (page.dirty) return { changed: true };
+    // A retry can overlap the previous poll. Share its deadline and result.
+    if (page.waiting) return { changed: await page.waiting.promise };
+    const waiting = Promise.withResolvers<boolean>();
+    page.waiting = waiting;
+    const timer = setTimeout(() => waiting.resolve(false), 8000).unref();
     try {
-      await site.resolve(path);
-      if (this.pending !== site) throw new Error('FILE_PREVIEW_UNAVAILABLE');
-      this.active?.close();
-      this.active = site;
-      return { previewId: site.id };
-    } catch (error) {
-      site.close();
-      throw error;
+      return { changed: await waiting.promise };
     } finally {
-      if (this.pending === site) this.pending = undefined;
+      clearTimeout(timer);
+      delete page.waiting;
     }
   }
-  close(id?: string) {
-    if (!id || this.pending?.id === id) {
-      this.pending?.close();
-      this.pending = undefined;
-    }
-    if (!id || this.active?.id === id) {
-      this.active?.close();
-      this.active = undefined;
-    }
-    return { closed: true };
+  private release(id: string) {
+    const page = this.pages.get(id)!;
+    this.pages.delete(id);
+    clearTimeout(page.idle);
+    page.site.close();
+    page.waiting?.resolve(true);
+  }
+  clear(target?: string) {
+    for (const [id, page] of this.pages)
+      if (target === undefined || page.target === target) this.release(id);
   }
 }

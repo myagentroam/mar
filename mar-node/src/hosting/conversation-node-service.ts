@@ -1,3 +1,4 @@
+import { HtmlPreviewPages } from '../service/html-preview-site.js';
 import { miniAppDeliveryHintSchema } from '@myagentroam/protocol';
 import { conversationBrowserCapability } from './conversation-browser-access.js';
 import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
@@ -183,6 +184,7 @@ export class ConversationNodeService {
   private readonly historyEpoch = randomUUID();
   private disablePrepared = false;
   private workbenchSequence = 0;
+  private readonly htmlPages = new HtmlPreviewPages();
   private readonly conversationWatch: ConversationWatch;
 
   constructor(private readonly options: ConversationNodeServiceOptions) {
@@ -858,6 +860,7 @@ export class ConversationNodeService {
     this.fileStreamGrants.clear();
     this.fileStreamLifetime.abort();
     const runs = this.runs.close();
+    this.htmlPages.clear();
     this.conversationWatch.close();
     this.closing = (async () => {
       const results = await Promise.allSettled([
@@ -1282,6 +1285,7 @@ export class ConversationNodeService {
         } catch {
           // Committed configuration does not depend on best-effort Watch delivery.
         } finally {
+          this.htmlPages.clear(saved.id);
           this.conversationWatch.removeConversation(saved.id);
         }
       }
@@ -1400,36 +1404,31 @@ export class ConversationNodeService {
 
   private async htmlPreview(raw: unknown) {
     const payload = conversationRequest(raw);
-    const input = conversationPreviewSchema.parse(payload.data);
-    const { userId } = payload;
-    const session = requireWatchSessionHash(payload.sessionHash);
-    if (input.action === 'close') return this.conversationWatch.setPreview(input, session, userId);
-    const { store } = this.options;
-    this.assertTemplateContext(payload, store.requireConversation(userId, input.conversationId));
-    return this.conversationWatch.setPreview(input, session, userId, {
-      path: input.path,
-      create: (changed) =>
-        new ConversationHtmlPreview(
-          input.previewId,
-          (path) =>
-            this.fileSource(payload, {
-              conversationId: input.conversationId,
-              path: '/workspace/files/' + path
-            }),
-          changed
-        )
-    });
+    const { conversationId, previewId, close } = conversationPreviewSchema.parse(payload.data);
+    this.assertTemplateContext(
+      payload,
+      this.options.store.requireConversation(payload.userId, conversationId)
+    );
+    return this.htmlPages.wait(conversationId, payload.userId, previewId, close);
   }
 
   private async readHtmlPreview(raw: unknown) {
     const payload = conversationRequest(raw);
-    const input = conversationPreviewReadSchema.parse(payload.data);
-    const preview = this.conversationWatch.preview(
-      input,
-      requireWatchSessionHash(payload.sessionHash),
-      payload.userId
+    const { conversationId, previewId, path, offset, limit } = conversationPreviewReadSchema.parse(
+      payload.data
     );
-    return preview.read(input.path, input.offset, input.limit);
+    const site = this.htmlPages.open(
+      conversationId,
+      payload.userId,
+      previewId,
+      (changed) =>
+        new ConversationHtmlPreview(
+          previewId,
+          (file) => this.fileSource(payload, { conversationId, path: '/workspace/files/' + file }),
+          changed
+        )
+    );
+    return site.read(path, offset, limit);
   }
 
   private async fileSource(payload: ConversationRequestPayload, target: ConversationFileSource) {
@@ -1574,6 +1573,7 @@ export class ConversationNodeService {
         })
         .catch(() => undefined);
       await this.runs.settlement(conversation.id)?.catch(() => undefined);
+      this.htmlPages.clear(conversation.id);
       this.conversationWatch.removeConversation(conversation.id);
       await this.options.browser?.close(conversation.id);
       await this.options.store.permanentDeleteConversation(conversation.id);

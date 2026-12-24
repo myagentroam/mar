@@ -31,20 +31,11 @@ describe('Server hosted conversation routes', () => {
       publicOrigin: 'https://console.example.test'
     });
     const url = '/api/nodes/node-1/conversations/conversation-1/html-preview';
-    const payload = {
-      action: 'open',
-      path: 'reports/a b.html',
-      workbenchConnectionId: 'connection-id',
-      watchId: 'watch-001',
-      previewId: 'preview-id'
-    };
-    const post = { method: 'POST' as const, url, headers, payload };
     const content = Buffer.from('hello');
     fixture.nodeControl.requestConversationNode.mockImplementation(
       async (_: string, operation: string, data: { offset: number; limit: number }) => {
         if (operation === 'conversation.runtime.get') return conversationSnapshot();
-        if (operation === 'conversation.runtime.html.preview')
-          return { previewId: payload.previewId };
+        if (operation === 'conversation.runtime.html.preview') return { changed: true };
         if (operation === 'conversation.runtime.html.read')
           return {
             revision: 1,
@@ -56,39 +47,37 @@ describe('Server hosted conversation routes', () => {
       }
     );
     try {
-      expect((await app.inject({ ...post, headers: { cookie: headers.cookie } })).statusCode).toBe(
-        403
-      );
+      const address = url + '/reports/a%20b.html?q=one&lang=zh';
+      expect((await app.inject({ url: address })).statusCode).toBe(401);
+      const navigate = () => app.inject({ url: address, headers: { cookie: headers.cookie } });
       expect(
-        (await app.inject({ ...post, payload: { ...payload, path: '../private.html' } })).statusCode
+        (await app.inject({ url: url + '/reports/a.js', headers: { cookie: headers.cookie } }))
+          .statusCode
       ).toBe(400);
       fixture.templates.assertCanUse.mockRejectedValueOnce(
         new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
       );
-      expect((await app.inject(post)).statusCode).toBe(403);
-      const grant = await app.inject(post);
-      expect(grant.statusCode).toBe(200);
-      const frame = new URL(grant.json().url);
-      expect(frame.origin).toBe(origin);
+      expect((await navigate()).statusCode).toBe(403);
+      fixture.nodeControl.ownsWorkbenchConnection.mockReturnValue(false);
+      const shell = await navigate();
+      expect(shell.statusCode).toBe(200);
+      expect(shell.body).not.toContain('srcdoc');
+      expect(shell.body).toContain('files/reports/a%20b.html?q=one&amp;lang=zh');
+      const source = new URL(shell.body.match(/src="([^"]+)"/u)![1]!);
+      expect(source.origin).toBe(origin);
+      const frame = new URL('../../', source);
       const load = (path: string, host = frame.host) =>
         app.inject({
           url: new URL(path, frame).pathname,
           headers: { host, origin: 'null', range: 'bytes=1-3' }
         });
-      const shell = await load('frame');
-      expect(shell.body).toContain('files/reports/a%20b.html');
-      expect(shell.body).not.toContain('srcdoc');
-      // A rejected open and late close from another Watch cannot invalidate this site.
-      fixture.templates.assertCanUse.mockRejectedValueOnce(
-        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
-      );
-      const stale = { ...payload, watchId: 'old-watch' };
+      const subscription = { 'x-mar-preview': frame.pathname.split('/').at(-2)! };
+      expect((await app.inject({ url: address, headers: subscription })).statusCode).toBe(401);
       expect(
-        (await app.inject({ ...post, payload: { ...stale, previewId: 'old-preview' } })).statusCode
-      ).toBe(403);
-      expect((await load('frame')).statusCode).toBe(200);
-      await app.inject({ ...post, payload: { ...stale, action: 'close' } });
-      expect((await load('frame')).statusCode).toBe(200);
+        (
+          await app.inject({ url: address, headers: { ...subscription, cookie: headers.cookie } })
+        ).json()
+      ).toEqual({ changed: true });
       const resource = await load('files/reports/main.mjs');
       expect(resource.statusCode).toBe(206);
       expect(resource.body).toBe('ell');
@@ -102,12 +91,40 @@ describe('Server hosted conversation routes', () => {
       origin = 'https://different.example.test';
       expect((await load('files/main.js')).statusCode).toBe(403);
       origin = frame.origin;
-      fixture.nodeControl.ownsWorkbenchConnection.mockReturnValueOnce(false);
-      expect((await load('files/main.js')).statusCode).toBe(403);
-      expect(
-        (await app.inject({ ...post, payload: { ...payload, action: 'close' } })).statusCode
-      ).toBe(204);
-      expect((await load('files/main.js')).statusCode).toBe(403);
+      const asset = new URL('../main.js', source);
+      expect((await load(asset.pathname)).statusCode).toBe(206);
+      expect(fixture.nodeControl.requestConversationNode).toHaveBeenLastCalledWith(
+        'node-1',
+        'conversation.runtime.html.read',
+        expect.objectContaining({
+          previewId: expect.any(String),
+          conversationId: 'conversation-1',
+          path: 'main.js'
+        }),
+        expect.objectContaining({ userId: 7 }),
+        undefined
+      );
+      fixture.templates.assertCanUse.mockRejectedValueOnce(
+        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+      );
+      expect((await load(asset.pathname)).statusCode).toBe(403);
+      const observe = (extra: Record<string, string>) =>
+        app.inject({
+          url: address,
+          headers: { ...subscription, cookie: headers.cookie, ...extra }
+        });
+      fixture.templates.assertCanUse.mockRejectedValueOnce(
+        new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED')
+      );
+      expect((await observe({})).statusCode).toBe(403);
+      expect((await observe({ 'x-mar-preview-close': '1' })).statusCode).toBe(200);
+      expect((await load(asset.pathname)).statusCode).toBe(403);
+      expect((await observe({})).json()).toEqual({ changed: true });
+      const recovered = await navigate();
+      expect(recovered.statusCode).toBe(200);
+      const fresh = new URL(recovered.body.match(/src="([^"]+)"/u)![1]!);
+      fixture.findCurrentUserSession.mockReturnValueOnce(undefined as never);
+      expect((await load(fresh.pathname)).statusCode).toBe(403);
       expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
     } finally {
       await app.close();

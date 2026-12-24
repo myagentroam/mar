@@ -1,4 +1,4 @@
-import { mockWorkspaceSite } from './support/workspace-html-site.js';
+import { mockWorkspaceSite, mockSiteShell } from './support/workspace-html-site.js';
 import { expect, test, type Page } from '@playwright/test';
 import {
   emitMockSessionEvent,
@@ -97,18 +97,6 @@ test('Workspace HTML conversation links and Files preview use a single site with
   page.on('pageerror', (error) => console.error('Browser error:', error.message));
   await prepareFiles(page, ['index.html', 'second.htm'], undefined, true);
   const sites = await mockWorkspaceSite(page);
-  const grants: string[] = [];
-  await page.context().route('**/api/html-preview/grants', async (route) => {
-    const path = route.request().postDataJSON().path as string;
-    grants.push(path);
-    const url = new URL(`/html-preview-external-${grants.length}`, page.url());
-    await page
-      .context()
-      .route(url.href, (preview) =>
-        preview.fulfill({ contentType: 'text/html', body: `<h1>External preview: ${path}</h1>` })
-      );
-    await json(route, { url: url.href });
-  });
   await page.locator('.session-list button').first().click();
   await emitMockSessionEvent(page, 'conversation', {
     sessionId: 'session-1',
@@ -177,8 +165,7 @@ test('Workspace HTML conversation links and Files preview use a single site with
   await expectSharedSite();
   await second.click();
   await expectSharedSite('second.htm');
-  expect(grants).toEqual([]);
-  // External previews still need a fresh, path-specific grant for each open.
+  // Each external preview resolves its own path independently.
   for (const [link, path] of [
     [first, 'index.html'],
     [first, 'index.html'],
@@ -193,12 +180,13 @@ test('Workspace HTML conversation links and Files preview use a single site with
       popup
         .frameLocator('.html-preview-frame')
         .frameLocator('iframe[title]')
-        .getByText(`External preview: ${path}`)
+        .getByText('saved workspace-1')
     ).toBeVisible();
+    const src = await popup.locator('.html-preview-frame').getAttribute('src');
+    expect(decodeURIComponent(src!.split('/html-preview/')[1]!)).toBe(path);
     await popup.close();
     await expectSharedSite('second.htm');
   }
-  expect(grants).toEqual(['index.html', 'index.html', 'second.htm', 'sales%20report.html']);
   await page.getByRole('tab', { name: '文件', exact: true }).click();
   const row = page.locator('.file-tree-row[data-file-path="index.html"]');
   await row.hover();
@@ -233,7 +221,6 @@ test('Workspace HTML conversation links and Files preview use a single site with
   });
   await expect(aside).not.toHaveAttribute('inert');
   await expectSharedSite();
-  expect(grants).toEqual(['index.html', 'index.html', 'second.htm', 'sales%20report.html']);
   await page
     .locator('.workbench-aside')
     .getByRole('button', { name: '关闭 index.html', exact: true })
@@ -889,15 +876,11 @@ test('Standalone rendered HTML supports content shortcuts and mobile Back to clo
   page
 }) => {
   await prepareFiles(page);
-  await page
-    .context()
-    .route('**/api/html-preview/grants', (route) =>
-      json(route, { url: new URL('/html-preview-test/index.html', page.url()).href })
-    );
+  const bridge = await mockSiteShell(page, '/html-preview-test/index.html', true);
   await page.context().route('**/html-preview-test/index.html', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<input aria-label="Preview input">
+      body: `<script>${bridge}</script><input aria-label="Preview input">
           <div class="mar-ui-dialog-overlay" open><input aria-label="Nested input"></div>
           <script>document.addEventListener('keydown', (event) => {
             if (event.key === 'Escape') event.target.closest('.mar-ui-dialog-overlay[open]')?.remove();

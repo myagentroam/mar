@@ -104,8 +104,17 @@ export async function authorizeConversationRelayTarget(
     (!browser || browserTemplateId !== conversation.templateId)
   )
     throw new Error('BROWSER_NOT_AUTHORIZED');
-  const template = await input.templates.assertCanUse(actor.userId, conversation.templateId);
-  if (template.id !== conversation.templateId || template.nodeId !== target.nodeId)
+  return requireConversationTemplate(input, actor.userId, target.nodeId, conversation.templateId);
+}
+
+async function requireConversationTemplate(
+  input: Pick<ConversationRouteDependencies, 'templates'>,
+  userId: number,
+  nodeId: string,
+  templateId: string
+): Promise<string> {
+  const template = await input.templates.assertCanUse(userId, templateId);
+  if (template.id !== templateId || template.nodeId !== nodeId)
     throw new Error('CONVERSATION_TEMPLATE_NOT_AUTHORIZED');
   return template.id;
 }
@@ -204,7 +213,10 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
   if (input.htmlPreviewOrigin)
     registerConversationPreview(
       { ...input, htmlPreviewOrigin: input.htmlPreviewOrigin },
-      (actor, target) => authorizeConversationRelayTarget(input, actor, target)
+      (actor, target, templateId) =>
+        templateId === undefined
+          ? authorizeConversationRelayTarget(input, actor, target)
+          : requireConversationTemplate(input, actor.userId, target.nodeId, templateId)
     );
   const {
     app,

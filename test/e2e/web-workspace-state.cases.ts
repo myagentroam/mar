@@ -889,15 +889,6 @@ test('Workspace HTML links from Aside sessions open the shared site', async ({ p
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await prepareNetwork(page, true, undefined, { browser: true });
-  await page.context().route('**/api/html-preview/grants', (route) => {
-    expect(route.request().postDataJSON()).toMatchObject({ path: 'aside.html' });
-    return json(route, { url: new URL('/html-preview-aside', page.url()).href });
-  });
-  await page
-    .context()
-    .route('**/html-preview-aside', (route) =>
-      route.fulfill({ contentType: 'text/html', body: '<h1>Aside document</h1>' })
-    );
   const main = page.locator('.conversation-panel').filter({ hasText: '正文 tree-1' });
   await main.getByRole('button', { name: '查看协作网络' }).click();
   await chooseNetworkSession(page);
@@ -925,7 +916,7 @@ test('Workspace HTML links from Aside sessions open the shared site', async ({ p
     preview
       .frameLocator('.html-preview-frame')
       .frameLocator('iframe[title]')
-      .getByText('Aside document')
+      .getByText('saved workspace-1')
   ).toBeVisible();
   await preview.close();
   await link.click();
