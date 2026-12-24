@@ -1202,9 +1202,7 @@ for (const action of ['accept', 'cancel', 'image', 'locked', 'confirmation', 'ne
   });
 }
 
-test('Official Bot redirects only current notification previews and releases the page on abort', async ({
-  page
-}) => {
+async function loadOfficialBot(page: Page, scale?: number) {
   const directory = process.env['MAR_TEST_EXTENSION_DIR'];
   test.skip(!directory, 'Provide the official Bot package');
   const { execFileSync } = await import('node:child_process');
@@ -1219,16 +1217,178 @@ test('Official Bot redirects only current notification previews and releases the
     })
   );
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run`);
-  await page.evaluate(async () => {
+  if (scale)
+    await page.route('**/api/experimental/apps/bot/settings', (route) =>
+      route.fulfill({ json: { snapshotId: 'test', items: [{ key: 'size', value: scale + 'x' }] } })
+    );
+  await activateBot(page, !scale);
+}
+async function activateBot(page: Page, preview: boolean) {
+  await page.evaluate(async (preview) => {
     const module = await import(location.origin + '/fixture-bot/extension.js');
     const controller = new AbortController();
     module.default({
       signal: controller.signal,
-      preview: true,
+      preview,
+      appId: 'bot',
+      snapshotId: 'test',
+      accountScope: 'test',
       workbench: { getState: () => ({ locale: 'en-US' }), subscribe: () => {} }
     });
     window.addEventListener('end-preview', () => controller.abort(), { once: true });
+  }, preview);
+}
+
+for (const scale of [1, 3])
+  test(`Official Bot passes transparent hits through and restores its dragged position at ${scale}x`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 960, height: 740 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await loadOfficialBot(page, scale);
+    const pet = page.locator('[data-mar-bot] #pet');
+    const bubble = page.locator('[data-mar-bot] output');
+    await expect(pet).toHaveCSS('width', `${112 * scale}px`);
+    const box = (await pet.boundingBox())!;
+    await page.evaluate(() => {
+      const under = document.createElement('button');
+      under.id = 'under-bot';
+      under.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;z-index:4';
+      under.onclick = () => (under.textContent += '!');
+      document.body.append(under);
+    });
+    const x = box.x + 56 * scale;
+    await page.mouse.click(x, box.y + 13 * scale);
+    await expect(page.locator('#under-bot')).toHaveText('!', { timeout: 1500 });
+    await page.touchscreen.tap(x, box.y + 13 * scale);
+    await expect(page.locator('#under-bot')).toHaveText('!!');
+    await expect(bubble).toBeHidden();
+    const y = box.y + 48 * scale;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 80, y - 20);
+    await page.mouse.up();
+    await expect(bubble).toBeHidden();
+    await page.reload();
+    await activateBot(page, false);
+    await expect(pet).toHaveCSS('width', `${112 * scale}px`);
+    expect(await pet.boundingBox()).toMatchObject({ x: box.x - 80, y: box.y - 20 });
+    await page.mouse.click(x - 80, y - 20);
+    await expect(bubble).toBeVisible();
+    await pet.press('Escape');
+    await expect(bubble).toBeHidden();
+    await pet.press('Enter');
+    await expect(bubble).toBeVisible();
   });
+
+test('Official Bot shows cached usage while refreshing and retains it after a failed refresh', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1100, height: 780 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const pending = Promise.withResolvers<void>();
+  let calls = 0;
+  await page.route('**/api/me/usage/overview?*', async (route) => {
+    const n = ++calls;
+    if (n === 2) await pending.promise;
+    if (n === 3) return route.fulfill({ status: 503 });
+    if (n === 4)
+      return route.fulfill({ json: { last24Hours: { requests: '0', unknownRequests: '0' } } });
+    const row = {
+      requests: n === 5 ? '0' : '38',
+      unknownRequests: '0',
+      inputTokens: '1000',
+      cacheReadTokens: '846',
+      totalTokens: n === 1 ? '1832640' : '1954012'
+    };
+    await route.fulfill({
+      json: {
+        last24Hours: row,
+        last7Days: { ...row, totalTokens: '12469738', cacheReadTokens: '802' }
+      }
+    });
+  });
+  await loadOfficialBot(page);
+  const bot = page.locator('[data-mar-bot]');
+  const pet = bot.locator('#pet'),
+    bubble = bot.locator('output');
+  const refresh = bubble.getByRole('progressbar');
+  await pet.click();
+  await expect(bubble).toContainText('1.83M');
+  await expect(bubble).toContainText('12.5M');
+  await pet.click();
+  await pet.click();
+  try {
+    await expect(refresh).toBeVisible({ timeout: 1500 });
+    await expect(bubble).toContainText('1.83M');
+    await pet.click();
+    await pet.click();
+    await expect(bubble).toContainText('1.83M');
+  } finally {
+    pending.resolve();
+  }
+  await expect(bubble).toContainText('1.95M');
+  await expect(refresh).toHaveCount(0);
+  await pet.click();
+  await pet.click();
+  await expect(bubble).toContainText('Refresh failed');
+  await expect(bubble).toContainText('1.95M');
+  await pet.click();
+  await pet.click();
+  await expect(bubble).toContainText('Refresh failed', { timeout: 1500 });
+  await expect(bubble).toContainText('1.95M');
+  await expect(bubble).toContainText('12.5M');
+  await pet.click();
+  await pet.click();
+  await expect(bubble.locator('span')).toHaveText(['24h', '—', '—', '7d', '—', '—']);
+  await expect(bubble).not.toContainText('Refresh failed');
+  expect(calls).toBe(5);
+});
+
+test('Official Bot retries stalled usage and rounds across token units', async ({ page }) => {
+  await page.clock.install();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const stall = Promise.withResolvers<void>();
+  let calls = 0;
+  await page.route('**/api/me/usage/overview?*', async (route) => {
+    const n = ++calls;
+    if (n === 1) {
+      await stall.promise;
+      return route.abort();
+    }
+    const row = {
+      requests: '1',
+      unknownRequests: '0',
+      inputTokens: '0',
+      totalTokens: n === 2 ? '12500' : '999500000'
+    };
+    await route.fulfill({
+      json: { last24Hours: row, last7Days: { ...row, totalTokens: '1250000000' } }
+    });
+  });
+  await loadOfficialBot(page);
+  const pet = page.locator('[data-mar-bot] #pet'),
+    bubble = page.locator('[data-mar-bot] output');
+  await pet.click();
+  try {
+    await expect.poll(() => calls).toBe(1);
+    await page.clock.fastForward(5500);
+    await expect(bubble).toContainText('Usage unavailable', { timeout: 1200 });
+    await pet.click();
+    await pet.click();
+    await expect(bubble.locator('span')).toHaveText(['24h', '12.5K', '—', '7d', '1.25B', '—']);
+    await pet.click();
+    await pet.click();
+    await expect(bubble.locator('span').nth(1)).toHaveText('1B');
+  } finally {
+    stall.resolve();
+  }
+});
+
+test('Official Bot redirects only current notification previews and releases the page on abort', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
   await page.getByRole('button', { name: 'Preview notification' }).click();
   const bubble = page.locator('[data-mar-bot] output button');
   await expect(bubble).toHaveText('Workspace: Background session');

@@ -13,7 +13,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { invokeMarapp } from '../../src/service/marapp-relay.js';
-import { miniAppSkill, workbenchOperatorSkill } from '../../src/runner/mar-agent/mini-app-skill.js';
+import {
+  miniAppSkill,
+  workbenchOperatorSkill,
+  chatWorkbenchSkill
+} from '../../src/runner/mar-agent/mini-app-skill.js';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
 it('loads one discovery guide without inlining the component catalog', async () => {
@@ -27,38 +31,30 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(withoutPalette).not.toContain('#aaccff');
   expect(withoutPalette).not.toContain('Use this snapshot for reference');
   expect(guidance).toContain('Use this snapshot for reference');
-  expect(guidance).toContain('mar:ui');
-  expect(guidance).toContain('/mar-app/references/ui.md');
-  // The attached guide must not mask missing instructions in the execution prompt.
-  const [instructions] = guidance.split('Product reference only');
-  expect(instructions).toMatch(
-    /Widget: Prefer standard MAR UI controls and the workbench theme by default/
-  );
-  expect(instructions).toMatch(
-    /Standalone: Prioritize the user's intent.*MAR UI controls when they fit/
-  );
-  expect(instructions).toContain('Before using MAR UI controls');
-  expect(instructions).toContain('(await mar.app.context.get()).surface');
-  expect(instructions).toContain('not viewport size');
-  expect(instructions).toContain('not internal workbench tokens');
-  expect(guidance).not.toContain('Start with a summary and one primary action');
-  expect(guidance).toContain('index.html');
+  for (const name of ['app', 'ui', 'extension', 'api', 'theme', 'workbench'])
+    expect(guidance).toContain('/mar-app/references/' + name + '.md');
+  expect(guidance).not.toContain('agent.subscribe');
+  expect(guidance).not.toContain('## Build a widget');
+  expect(guidance).toContain('fetch');
   expect(guidance).toContain('New apps are personal');
   expect(guidance).toContain('only if you manage the target organization');
   expect(guidance).toContain('cannot access your personal draft');
   expect(guidance).toContain('Managers can update and preview organization drafts');
   expect(guidance).not.toContain('MarCascader');
-  expect(guidance).toContain('ifRevision');
-  expect(guidance).toContain('agent.subscribe');
-  expect(guidance).toContain('## Build a widget');
+
   expect(guidance).not.toContain('ui-forms.md');
   expect(guidance).not.toContain('](mini-apps');
-  expect(guidance).toContain('# Develop a Mini App');
-  expect(instructions).toMatch(/APP_ARTIFACT_FAILED.*draftSnapshotId.*publishedSnapshotId/);
+
+  expect(guidance).toMatch(/APP_ARTIFACT_FAILED.*draftSnapshotId.*publishedSnapshotId/);
   const debug = await workbenchOperatorSkill.load();
   expect(debug).toContain('describe.authorized');
   expect(debug).toContain('--instance');
   expect(debug).not.toContain('/mar-app/references/');
+  expect(debug).toContain('mar:notification-preview');
+  const chat = await chatWorkbenchSkill.load();
+  expect(chat).toContain('/mar-app/references/workbench.md');
+  expect(chat).not.toContain('mar:notification-preview');
+  expect(chat).toContain('--instance');
 });
 it('negotiates the hosted CLI only on the active connection', () => {
   const relay = new RunAuthorizationControl(() => true);
@@ -117,14 +113,32 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         })
       });
       const shell = (session = await executor.openSession(workspaceDirectory));
+      const guide = await readFile(join(lease.profile.mount.source, 'references/app.md'), 'utf8');
+      expect(guide).toMatch(
+        /Widget: Prefer standard MAR UI controls and the workbench theme by default/
+      );
+      expect(guide).toMatch(
+        /Standalone: Prioritize the user's intent.*MAR UI controls when they fit/
+      );
+      expect(guide).toContain('Before using MAR UI controls');
+      expect(guide).toContain('(await mar.app.context.get()).surface');
+      expect(guide).toContain('not viewport size');
+      expect(guide).toContain('not internal workbench tokens');
+      expect(guide).not.toContain('Start with a summary and one primary action');
+      expect(guide).toContain('index.html');
+      expect(guide).toContain('agent.subscribe');
+      expect(guide).toContain('ifRevision');
+      expect(guide).toContain('## Build a widget');
+      expect(guide).toContain('# Develop a Mini App');
+      expect(guide).not.toContain('](mini-apps');
       const check = await shell.spawn({
         cwd: workspaceDirectory,
         command: '/bin/bash',
         args: [
           '-ec',
           `cd /mar-app/references
-        test "$(ls -A | paste -sd ' ')" = 'api.md extension.md theme.md ui.md workbench.md'
-        for doc in api.md extension.md theme.md workbench.md; do test -s "$doc" && test ! -w "$doc" || exit 1; done
+        test "$(ls -A | paste -sd ' ')" = 'api.md app.md extension.md theme.md ui.md workbench.md'
+        for doc in api.md app.md extension.md theme.md workbench.md; do test -s "$doc" && test ! -w "$doc" || exit 1; done
         grep -q '^# MAR UI catalog' ui.md
         grep -q '^## Theme and custom colors' ui.md
         grep -q 'MarInputNumber' ui.md && grep -q 'MarTableColumn' ui.md || exit 1
