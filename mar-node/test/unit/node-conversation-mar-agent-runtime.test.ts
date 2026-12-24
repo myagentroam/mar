@@ -1597,7 +1597,7 @@ describe('MAR Agent hosted conversation runtime', () => {
   });
 
   it.each([true, false])(
-    'routes hosted automation tools with Code Mode enabled: %s',
+    'scopes hosted automation discovery and calls to the admitted run, Code Mode=%s',
     async (codeMode) => {
       const root = await mkdtemp(join(tmpdir(), 'mar-chat-schedule-'));
       const taskId = '1e220739-a856-447a-92f5-079538844253';
@@ -1655,6 +1655,7 @@ describe('MAR Agent hosted conversation runtime', () => {
                 return;
               }
               if (round === 1) {
+                expect(JSON.stringify(request.messages)).toContain('Hourly takes minutes');
                 expect(
                   request.messages.some((message) =>
                     codeMode
@@ -1677,7 +1678,14 @@ describe('MAR Agent hosted conversation runtime', () => {
                 yield { type: 'completed', reason: 'tool_use' };
                 return;
               }
-              expect(JSON.stringify(request.messages)).toContain('Morning digest');
+              const messages = JSON.stringify(request.messages);
+              expect(messages).toContain('Morning digest');
+              if (round === 3) {
+                // History can retain calls and results, but not the old grant or schema.
+                expect(JSON.stringify(request.tools)).not.toContain('automation');
+                expect(messages).not.toContain('Tool automation: [deferred]');
+                expect(messages).not.toContain('Hourly takes minutes');
+              }
               yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
               yield { type: 'completed', reason: 'completed' };
             }
@@ -1702,20 +1710,31 @@ describe('MAR Agent hosted conversation runtime', () => {
           }
         };
         const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
-        const handle = await runtime.startRun({
+        const run = {
           ...base,
           sessionId,
+          attachmentIds: [],
+          access: 'auto' as const,
+          modelId: model.id,
+          temporaryDirectory: root,
+          webAccess: false
+        };
+        const handle = await runtime.startRun({
+          ...run,
           clientMessageId: 'list-message',
           prompt: 'List tasks',
           userPrompt: 'List tasks',
-          attachmentIds: [],
-          access: 'auto',
-          modelId: model.id,
-          temporaryDirectory: root,
-          webAccess: false,
           automationTool
         });
         await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+        const next = await runtime.startRun({
+          ...run,
+          clientMessageId: 'follow-up',
+          prompt: 'Summarize the previous answer.',
+          userPrompt: 'Summarize the previous answer.'
+        });
+        await expect(next.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+        expect(calls).toBe(4);
         expect(automationTool.mock.calls).toEqual(
           (codeMode ? commands : commands.slice(0, 1)).map((command) => [
             command,
