@@ -16,9 +16,20 @@ import {
   createMiniAppCatalogService,
   MINI_APP_CATALOG
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
-const artifactProbe = new URL(location.href).searchParams.has('mini-app-artifact');
+import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
+const artifactMode = new URL(location.href).searchParams.get('mini-app-artifact');
+const artifactProbe = artifactMode !== null;
 if (artifactProbe) {
-  const draftOnly = new URL(location.href).searchParams.get('mini-app-artifact') === 'draft';
+  const draftOnly = artifactMode === 'draft' || artifactMode === 'extension';
+  const manifest = {
+    name: 'Delivery probe',
+    ...(artifactMode === 'extension'
+      ? { extension: { entry: 'extension.js' } }
+      : {
+          ...(artifactMode !== 'widget' && { app: { entry: 'index.html' } }),
+          widget: { entry: 'widget.html' }
+        })
+  };
   const catalog = createMiniAppCatalogService({
     request: async <T,>(path: string) =>
       ({
@@ -29,8 +40,8 @@ if (artifactProbe) {
                   appId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
                   publishedSnapshotId: draftOnly ? null : 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
                   draftSnapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-                  draft: { name: 'Delivery probe' },
-                  published: draftOnly ? null : { name: 'Delivery probe' },
+                  draft: manifest,
+                  published: draftOnly ? null : manifest,
                   canManage: draftOnly,
                   organizationId: null,
                   canShare: true,
@@ -42,7 +53,15 @@ if (artifactProbe) {
       }) as T
   });
   provide(MINI_APP_CATALOG, catalog);
-  void catalog.refresh();
+  if (artifactMode === 'extension') {
+    installExtensions(
+      catalog,
+      ref('fixture'),
+      () => 'connection',
+      ref({}),
+      () => {}
+    );
+  } else void catalog.refresh();
 }
 const integrated = new URL(location.href).searchParams.has('timeline');
 const compactProbe = new URL(location.href).searchParams.get('compact-probe');
@@ -1042,7 +1061,9 @@ const regularTurns = computed<ConversationTurn[]>(() => [
                   data: {
                     appId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
                     snapshotId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-                    widget: true,
+                    ...(artifactMode === 'extension'
+                      ? { app: false, extension: true }
+                      : { app: artifactMode !== 'widget', widget: true }),
                     name: 'Delivery probe'
                   }
                 }

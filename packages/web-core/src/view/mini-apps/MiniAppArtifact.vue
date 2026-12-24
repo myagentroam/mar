@@ -39,9 +39,8 @@ const visible = ref(false),
   full = ref(false),
   sharing = ref(false),
   surface = ref<'standalone' | 'widget'>('standalone');
-function open(e: MouseEvent) {
-  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0 || !catalog) return;
-  e.preventDefault();
+function open() {
+  if (!catalog) return;
   catalog.previewGeneration.value++;
   surface.value = main.value ? 'standalone' : 'widget';
   identity.value = undefined;
@@ -59,15 +58,7 @@ async function publish() {
 </script>
 <template>
   <section class="artifact">
-    <component
-      :is="main ? 'a' : widget ? 'button' : 'div'"
-      class="identity"
-      :href="main ? href : undefined"
-      target="_blank"
-      rel="noopener"
-      @click="(main || widget) && open($event)"
-      :title="t('miniApps.preview')"
-    >
+    <div class="identity">
       <MiniAppIcon
         v-if="current && (published || current.canManage)"
         class="artifact-icon"
@@ -94,10 +85,14 @@ async function publish() {
         <strong>{{ title }}</strong>
         <span v-if="description" class="description" :title="description">{{ description }}</span>
       </span>
-    </component>
+    </div>
     <div class="delivery-actions">
+      <MarButton v-if="main || widget" link icon="play" :disabled="!catalog" @click="open">
+        {{ t(main ? 'miniApps.preview' : 'miniApps.previewWidget') }}
+      </MarButton>
       <MarButton
         v-if="extension"
+        icon="play"
         link
         :disabled="!extensions?.available.value || !current?.canManage"
         @click="extensions?.previewCard(artifact.appId, artifact.snapshotId, title)"
@@ -240,7 +235,6 @@ async function publish() {
   flex: 1 1 15rem;
   min-inline-size: 0;
   color: var(--mar-text-primary);
-  text-decoration: none;
 }
 .summary {
   display: grid;
@@ -266,11 +260,6 @@ async function publish() {
 .delivery-actions :deep(.mar-ui-button + .mar-ui-button),
 .actions :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;
-}
-.identity:is(:hover, :focus-visible) strong {
-  color: var(--mar-link-hover);
-  text-decoration: underline;
-  text-underline-offset: 0.125em;
 }
 .preview {
   height: 65dvh;

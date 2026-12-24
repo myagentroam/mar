@@ -2237,6 +2237,46 @@ for (const width of [1280, 390]) {
   }
 }
 
+test('Mini App artifact starts extension confirmation only from its preview action', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact=extension&locale=zh-CN&theme=dark`
+  );
+  const card = page.locator('.artifact');
+  const title = card.getByText('Delivery probe', { exact: true });
+  await title.hover();
+  await expect(title).toHaveCSS('text-decoration-line', 'none');
+  await expect(card.locator('.identity')).not.toHaveAttribute('title');
+  const confirm = page.getByRole('button', { name: '开始预览' });
+  await title.click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const preview = card.getByRole('button', { name: '预览扩展' });
+  await expect(preview.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
+  await expect(preview).toBeEnabled();
+  await card.getByRole('button', { name: '发布', exact: true }).focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(preview).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(confirm).toBeVisible();
+});
+
+test('Mini App artifact offers widget-only preview without a title link', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact=widget&locale=en-US`
+  );
+  const card = page.locator('.artifact');
+  await expect(card.getByRole('link')).toHaveCount(0);
+  await card.getByText('Delivery probe', { exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const preview = card.getByRole('button', { name: 'Preview widget' });
+  await expect(preview.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
+  await preview.click();
+  await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
+});
+
 test('Mini App artifact uses theme links and matching preview and publish controls', async ({
   page
 }) => {
@@ -2245,35 +2285,30 @@ test('Mini App artifact uses theme links and matching preview and publish contro
       `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact=draft&locale=zh-CN&theme=${theme}`
     );
     const card = page.locator('.artifact');
-    const title = card.getByRole('link', { name: /Delivery probe/ });
+    const title = card.getByText('Delivery probe', { exact: true });
+    const embedded = card.getByRole('button', { name: '预览', exact: true });
     const preview = card.getByRole('link', { name: '独立预览' });
     const publish = card.getByRole('button', { name: '发布', exact: true });
     await expect(publish).toBeVisible();
+    const color = await title.evaluate((el) => getComputedStyle(el).color);
     await title.hover();
-    const linkHover = await title.evaluate((el) =>
-      getComputedStyle(el).getPropertyValue('--mar-link-hover').trim()
-    );
-    await expect
-      .poll(() =>
-        title
-          .locator('strong')
-          .evaluate((el) => getComputedStyle(el).color)
-          .then(resolvedColorToHex)
-      )
-      .toBe(linkHover);
-    await expect(preview).toHaveAttribute('href', (await title.getAttribute('href'))!);
+    await expect(title).toHaveCSS('color', color);
+    await expect(title).toHaveCSS('text-decoration-line', 'none');
+    await title.click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(preview).toHaveAttribute('target', '_blank');
     await page.mouse.move(1, 1);
-    await title.focus();
-    for (const action of [preview, publish]) {
+    await preview.focus();
+    await page.keyboard.press('Shift+Tab');
+    for (const action of [embedded, preview, publish]) {
       await expect(action).toHaveClass(/mar-ui-button--inline/);
       await expect(action.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
-      await page.keyboard.press('Tab');
+      if (action !== embedded) await page.keyboard.press('Tab');
       await expect(action).toBeFocused();
       await expect(action).not.toHaveCSS('outline-style', 'none');
     }
-    await title.focus();
-    for (const action of [preview, publish]) {
+    await title.click();
+    for (const action of [embedded, preview, publish]) {
       const idle = await action.evaluate((el) => getComputedStyle(el).color);
       await action.hover();
       await expect(action).not.toHaveCSS('color', idle);
@@ -2337,7 +2372,7 @@ test('Mini App artifact opens only on demand and switches surface without changi
   await page.goto(
     `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact&locale=zh-CN&theme=dark`
   );
-  const card = page.getByRole('link', { name: /Delivery probe/ });
+  const card = page.locator('.artifact .identity');
   await expect(card).toBeVisible();
   await expect(page.locator('.artifact')).toHaveCount(1);
   await expect(card.locator('.artifact-icon svg')).toBeVisible({ timeout: 2000 });
@@ -2376,9 +2411,13 @@ test('Mini App artifact opens only on demand and switches surface without changi
   const reply = page.getByText('The command finished.', { exact: true });
   await expect(reply).toBeVisible();
   expect((await card.boundingBox())!.y).toBeGreaterThan((await reply.boundingBox())!.y);
-  await expect(card).toHaveAttribute('href', `/apps/${appId}/snapshots/${snapshotId}/`);
-  expect(refs).toEqual([]);
+  await expect(actions.getByRole('link', { name: '独立预览' })).toHaveAttribute(
+    'href',
+    `/apps/${appId}/snapshots/${snapshotId}/`
+  );
   await card.click();
+  expect(refs).toEqual([]);
+  await actions.getByRole('button', { name: '预览', exact: true }).click();
   const modal = page.getByRole('dialog', { name: 'Delivery probe' });
   const preview = modal.frameLocator('iframe');
   async function checkSurface(surface: string) {
