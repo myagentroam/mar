@@ -1604,3 +1604,22 @@ test('Official Bot keeps the focused notification across read confirmations', as
   await expect(bot.locator('#inbox')).toHaveCount(0);
   await expect(bot.locator('#pet')).toBeFocused();
 });
+
+test('Official Bot releases preview actions on unload without disabling the native notification', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  const link = page.locator('[data-mar-bot] output .post');
+  await expect(link).toBeVisible();
+  const previous = await link.elementHandle();
+  await page.evaluate(() => window.dispatchEvent(new Event('end-preview')));
+  const native = page.locator('.activity-preview .workbench-notification-message');
+  await expect(native).toBeVisible();
+  await previous!.evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('', {
+    timeout: 1000
+  });
+  await native.click();
+  await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('run-preview');
+});
