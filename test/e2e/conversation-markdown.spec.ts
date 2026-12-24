@@ -1750,6 +1750,23 @@ for (const [name, theme, width] of [
     await expect(emphasis.first()).toHaveCSS('font-weight', '600');
     await expect(emphasis.first()).toHaveCSS('font-synthesis-weight', 'auto');
     const inlineCode = reply.locator('p > code').filter({ hasText: /^title$/u });
+    const proseFont = await reply.evaluate((el) => getComputedStyle(el).fontFamily);
+    await expect(inlineCode).toHaveCSS('font-family', proseFont);
+    const snippet = await reply
+      .locator('pre code')
+      .first()
+      .evaluate((el) => {
+        const style = getComputedStyle(el);
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.font = style.font;
+        return {
+          family: style.fontFamily,
+          narrow: context.measureText('iiii').width,
+          wide: context.measureText('WWWW').width
+        };
+      });
+    expect(snippet.family).not.toContain('Courier New');
+    expect(snippet.narrow).toBeCloseTo(snippet.wide, 1);
     const inline = await inlineCode.evaluate((element) => {
       const code = getComputedStyle(element);
       return {

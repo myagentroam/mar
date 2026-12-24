@@ -1005,6 +1005,7 @@ async function deleteUntracked(repository: ChangeRepository, entry: ChangeEntry)
                       .join(' / ')
                   "
                   class="change-layer-status"
+                  :data-multiple="entry.states.length > 1 || undefined"
                   >{{ entry.states.map(shortState).join(' ') }}</small
                 >
               </span>
@@ -1362,7 +1363,6 @@ button.repository-sync-tag:enabled:active > .mar-ui-tag {
   height: auto;
   padding: 0;
   color: var(--mar-text-primary);
-  font-family: var(--mar-font-mono);
   font-size: var(--mar-font-size-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1425,7 +1425,6 @@ button.repository-sync-tag:enabled:active > .mar-ui-tag {
 
 .change-directory-path {
   color: var(--mar-text-primary);
-  font-family: var(--mar-font-mono);
   font-size: var(--mar-font-size-meta);
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -1549,12 +1548,17 @@ button.repository-sync-tag:enabled:active > .mar-ui-tag {
   line-height: 1;
 }
 
+.change-list:has(.change-layer-status[data-multiple]) {
+  --change-layer-width: 2.25em;
+}
+
 .change-status-group {
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 1em var(--change-layer-width, 1em);
+  text-align: center;
   align-items: center;
   gap: 0.4em;
   color: var(--mar-text-secondary);
-  font-family: var(--mar-font-mono);
   font-size: var(--mar-font-size-meta);
   line-height: 1;
   white-space: nowrap;

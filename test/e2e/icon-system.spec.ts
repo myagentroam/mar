@@ -321,12 +321,13 @@ for (const theme of ['dark', 'light']) {
     await expect(glyph).toBeVisible();
     await expect(glyph).toHaveCSS('width', rowIconSize);
     await expect(glyph).toHaveCSS('animation-name', 'none');
+    const bodyFont = await page.locator('body').evaluate((el) => getComputedStyle(el).fontFamily);
     const desktopBounds = await glyph.boundingBox();
     await expect(page.locator('.change-status-group > *')).toHaveText([
       'M',
       'W',
       'M',
-      'W',
+      'S W',
       'A',
       '?',
       'D',
@@ -366,12 +367,18 @@ for (const theme of ['dark', 'light']) {
       const bounds = (await restore.boundingBox())!;
       expect(bounds.width).toBe(20);
       expect(bounds.height).toBeGreaterThanOrEqual(18);
+      await expect(page.locator('.change-file-name').first()).toHaveCSS('font-family', bodyFont);
       const columns = await page.locator('.change-entry').evaluateAll((rows) =>
         rows.map((row) => {
           const cells = Array.from(row.querySelectorAll<HTMLElement>('.change-status-group > *'));
           const status = cells.map((cell) => {
             const box = cell.getBoundingClientRect();
-            return { x: box.x, width: box.width, font: getComputedStyle(cell).fontFamily };
+            return {
+              x: box.x,
+              width: box.width,
+              fits: cell.scrollWidth <= cell.clientWidth,
+              font: getComputedStyle(cell).fontFamily
+            };
           });
           const control = row.querySelector('.change-restore')!.getBoundingClientRect();
           const graphic = row.querySelector('.change-restore svg')!.getBoundingClientRect();
@@ -387,8 +394,9 @@ for (const theme of ['dark', 'light']) {
         expect(column.gap).toBeCloseTo(3, 1);
         expect(column.centerOffset).toBeCloseTo(0, 1);
         for (const [index, cell] of column.status.entries()) {
-          expect(cell.font).toMatch(/monospace/);
-          expect(cell.width).toBeCloseTo(columns[0]!.status[0]!.width, 1);
+          expect(cell.font).toBe(bodyFont);
+          expect(cell.fits).toBe(true);
+          expect(cell.width).toBeCloseTo(columns[0]!.status[index]!.width, 1);
           expect(cell.x).toBeCloseTo(columns[0]!.status[index]!.x, 1);
         }
       }
@@ -400,6 +408,17 @@ for (const theme of ['dark', 'light']) {
         path: testInfo.outputPath(`git-change-icons-${theme}-${width}.png`)
       });
     }
+
+    const view = page.getByRole('button', { name: 'Changes view', exact: true });
+    await view.click();
+    await page.getByText('Directory tree', { exact: true }).click();
+    const directory = page.locator('.change-tree-name').filter({ hasText: /^src$/u });
+    await expect(directory).toBeVisible();
+    await expect(directory).toHaveCSS('font-family', bodyFont);
+    await expect(page.locator('.change-file-name').first()).toHaveCSS('font-family', bodyFont);
+    await view.click();
+    await page.getByText('Flat list', { exact: true }).click();
+    await expect(directory).toHaveCount(0);
 
     const beforeLoading = (await glyph.boundingBox())!;
     const controlBeforeLoading = (await restore.boundingBox())!;

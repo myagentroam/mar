@@ -957,6 +957,7 @@ function onLinkClick(event: MouseEvent): void {
 }
 
 .agent-markdown :deep(:not(pre) > code) {
+  font-family: inherit;
   border-radius: var(--mar-radius-marker);
   background: color-mix(in srgb, var(--mar-conversation-code), var(--mar-text-primary) 8%);
   padding: 0.04em 0.22em;

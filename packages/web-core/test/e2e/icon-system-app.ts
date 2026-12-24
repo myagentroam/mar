@@ -215,6 +215,7 @@ const app = createApp({
               : [
                   entry,
                   { ...entry, path: 'src/other.ts' },
+                  { ...entry, path: 'src/other.ts', state: 'STAGED' as const },
                   { ...entry, path: 'src/new.ts', change: 'ADDED', state: 'UNTRACKED' as const },
                   { ...entry, path: 'src/deleted.ts', change: 'DELETED', state: 'STAGED' as const }
                 ]
@@ -243,10 +244,12 @@ const app = createApp({
         discoveryErrors: ref([]),
         changesRefreshing,
         headRestoreSupported: ref(true),
+        untrackedBatchDeleteSupported: ref(true),
         changesFetchFailed: ref(false),
         changesError: ref(false),
         changesFailureCause: ref(undefined),
         restoringPath,
+        syncingRepositories: ref(new Set<string>()),
         loadChanges: () => {
           const refresh = Promise.withResolvers<void>();
           finishChangesRefresh = refresh.resolve;
