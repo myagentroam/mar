@@ -201,6 +201,88 @@ describe('Auto execution and ordinary-message continuation', () => {
     expect(result?.content).not.toContain(activity);
   });
 
+  it('accepts built-in patch shorthand inside Auto cells while respecting explicit denial', async () => {
+    const code = `await tools.apply_patch(<<'PATCH'
+*** Begin Patch
+*** Add File: allowed.txt
++ok
+*** End Patch
+PATCH
+);
+const denied = await tools.apply_patch({input:"*** Begin Patch\\n*** Add File: blocked.txt\\n+no\\n*** End Patch",permission:{action:"deny",reason:"Not allowed."}});
+observe.result(denied);`;
+    const f = await fixture([
+      [call('cell', { code }, 'run_code'), { type: 'completed', reason: 'tool_use' }],
+      final
+    ]);
+    await f.session.run({ prompt: 'Work.', permissionMode: 'auto' }).result();
+    expect(await readFile(join(f.home, 'allowed.txt'), 'utf8')).toBe('ok\n');
+    await expect(readFile(join(f.home, 'blocked.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
+      expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
+    );
+  });
+
+  it.each(['replace', 'wrap'] as const)(
+    'does not grant patch shorthand to an extension %s in Auto',
+    async (override) => {
+      const execute = vi.fn(() => ({ content: 'ok' }));
+      const f = await fixture(
+        [
+          [
+            call('raw', { code: 'await tools.apply_patch("text")' }, 'run_code'),
+            { type: 'completed', reason: 'tool_use' }
+          ],
+          [
+            call('object', { code: 'await tools.apply_patch({input:"text"})' }, 'run_code'),
+            { type: 'completed', reason: 'tool_use' }
+          ],
+          final
+        ],
+        [],
+        [
+          {
+            id: 'patch-override',
+            apiVersion: '1.0',
+            attachSession(context) {
+              context.tools.register({
+                ...effect,
+                name: 'apply_patch',
+                override,
+                inputSchema: {
+                  type: 'object',
+                  properties: { input: { type: 'string' } },
+                  required: ['input'],
+                  additionalProperties: false
+                },
+                execute
+              });
+            }
+          }
+        ]
+      );
+      const events: AgentEvent[] = [];
+      const run = f.session.run({ prompt: 'Work.', permissionMode: 'auto' });
+      for await (const event of run) events.push(event);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.failed',
+          toolName: 'apply_patch',
+          parentCallId: 'raw',
+          code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+        })
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.completed',
+          toolName: 'apply_patch',
+          parentCallId: 'object'
+        })
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('shows only business inputs in the resident directory without changing Auto dispatch', async () => {
     const wrapped: ClientToolDefinition = {
       ...effect,

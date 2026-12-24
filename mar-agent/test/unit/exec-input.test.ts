@@ -4,6 +4,46 @@ import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 
 describe('exec input diagnostics', () => {
   it.each([
+    [{ yieldMs: 1 }, 'object'],
+    ['PRIVATE_VALUE', 'string'],
+    [[], 'array'],
+    [true, 'boolean'],
+    [1.5, 'non-integer number'],
+    [-1, 'negative integer']
+  ] as const)('reports invalid argument types without echoing values %#', (yieldMs, kind) => {
+    for (const name of ['run_command', 'run_command_wait'] as const) {
+      const args =
+        name === 'run_command' ? { command: 'unused', yieldMs } : { processId: 'p', yieldMs };
+      expect(() => execToolInput(name, args)).toThrowError(
+        expect.objectContaining({
+          code: 'MAR_AGENT_TOOL_INPUT_INVALID',
+          publicMessage: `Field 'yieldMs' must be an integer >= 0; received ${kind}.`
+        })
+      );
+    }
+  });
+
+  it('rejects NUL in commands before dispatch without exposing the command', () => {
+    expect(() => execToolInput('run_command', { command: 'PRIVATE_VALUE\0suffix' })).toThrowError(
+      expect.objectContaining({
+        code: 'MAR_AGENT_TOOL_INPUT_INVALID',
+        publicMessage: "Field 'command' must not contain NUL characters."
+      })
+    );
+    expect(execToolInput('run_command', { command: 'literal \\0' })).toEqual({
+      command: 'literal \\0'
+    });
+  });
+
+  it('distinguishes a zero timeout from an invalid type', () => {
+    expect(() => execToolInput('run_command', { command: 'unused', timeoutMs: 0 })).toThrowError(
+      expect.objectContaining({
+        publicMessage: "Field 'timeoutMs' must be an integer >= 1; received zero."
+      })
+    );
+  });
+
+  it.each([
     ['run_command', null, 'object'],
     ['run_command_wait', [], 'object'],
     ['run_command', {}, 'command'],

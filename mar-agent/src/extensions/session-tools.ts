@@ -219,6 +219,16 @@ export class ExtensionSessionTools {
       if (!original)
         throw new AgentError('MAR_AGENT_TOOL_NOT_AVAILABLE', 'Tool source is unavailable.');
       this.assertToolAvailable(original, context);
+      // The Code Mode heredoc example passes patch text. Normalize only the trusted built-in
+      // before Auto extracts permission metadata; object calls keep their explicit decisions.
+      if (
+        context.actor === 'code-mode' &&
+        original.source.kind === 'builtin' &&
+        call.name === 'apply_patch' &&
+        typeof call.arguments === 'string'
+      ) {
+        call = { ...call, arguments: { input: call.arguments } };
+      }
       call = permissionPolicy.prepare(call, context, original.definition);
       const requestedApproval = call.permission?.action === 'ask';
       call = await permissionPolicy.authorize(

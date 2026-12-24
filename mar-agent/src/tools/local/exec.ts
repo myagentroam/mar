@@ -192,6 +192,8 @@ export function parseExecInput(value: unknown): ParsedExecInput {
   if (action === 'start') {
     if (typeof input.command !== 'string' || input.command.trim() === '')
       return invalidExecInput("Field 'command' must be a nonblank string.");
+    if (input.command.includes('\0'))
+      invalidExecInput("Field 'command' must not contain NUL characters.");
     if (input.cwd !== undefined && input.cwd !== null && typeof input.cwd !== 'string')
       return invalidExecInput("Field 'cwd' must be a string.");
     if (input.login !== undefined && input.login !== null && typeof input.login !== 'boolean')
@@ -230,13 +232,18 @@ export function parseExecInput(value: unknown): ParsedExecInput {
 function optionalBoundedInteger(
   field: 'yieldMs' | 'timeoutMs',
   value: unknown,
-  minimum: number,
+  minimum: 0 | 1,
   maximum: number
 ): number | undefined {
   if (value === undefined || value === null) return undefined;
-  if (!Number.isInteger(value) || (value as number) < minimum)
-    invalidExecInput(`Field '${field}' must be an integer at least ${minimum}.`);
-  return Math.min(value as number, maximum);
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum) {
+    let received: string;
+    if (typeof value !== 'number') received = Array.isArray(value) ? 'array' : typeof value;
+    else if (!Number.isInteger(value)) received = 'non-integer number';
+    else received = value < 0 ? 'negative integer' : 'zero';
+    invalidExecInput(`Field '${field}' must be an integer >= ${minimum}; received ${received}.`);
+  }
+  return Math.min(value, maximum);
 }
 
 function invalidExecInput(message: string): never {

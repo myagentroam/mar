@@ -48,7 +48,7 @@ async function fixture() {
 }
 
 describe('freeform tool JSON input contracts', () => {
-  it('declares input for patches and code for JavaScript without changing freeform transport', () => {
+  it('keeps patch transport freeform and declares structured activity and code for run_code', () => {
     expect(applyPatchToolDefinition.inputMode).toBe('freeform');
     expect(applyPatchToolDefinition.inputSchema).toMatchObject({
       properties: { input: { type: 'string', description: expect.any(String) } },
@@ -56,10 +56,13 @@ describe('freeform tool JSON input contracts', () => {
       additionalProperties: false
     });
     expect(applyPatchToolDefinition.inputSchema.properties).not.toHaveProperty('patch');
-    expect(codeModeToolDefinition.inputMode).toBe('freeform');
+    expect(codeModeToolDefinition.inputMode).toBe('json');
     expect(codeModeToolDefinition.inputSchema).toMatchObject({
-      properties: { code: { type: 'string', description: expect.any(String) } },
-      required: ['code'],
+      properties: {
+        activity: { type: 'string', minLength: 1, description: expect.any(String) },
+        code: { type: 'string', description: expect.any(String) }
+      },
+      required: ['activity', 'code'],
       additionalProperties: false
     });
   });
