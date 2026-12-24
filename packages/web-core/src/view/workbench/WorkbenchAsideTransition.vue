@@ -22,6 +22,22 @@ function startEnter(panel: Element) {
 </template>
 
 <style>
+@media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
+  /* Work sizes the grid track; Chat sizes the flex item itself. */
+  .workspace-grid {
+    transition-property: grid-template-columns;
+  }
+  .conversation-workspace > .workbench-aside:not(.narrow-preview) {
+    transition-property: width;
+  }
+  :is(.workspace-grid, .conversation-workspace > .workbench-aside:not(.narrow-preview)):not(
+    :has(.workbench-aside-resize:is(:active, .dragging))
+  ) {
+    transition-duration: var(--mar-motion-duration-collapse);
+    transition-timing-function: var(--mar-motion-easing-collapse);
+  }
+}
+
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
   /* The inert panel no longer receives hits, but still covers the underlying controls. */
   :is(.workspace-grid, .conversation-workspace):has(> .workspace-aside-leave-active)::after {

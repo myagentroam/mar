@@ -8,6 +8,7 @@ export async function checkBrowserAsideBudget(page: Page, aside: Locator, main: 
     await page.mouse.move(handle.x + handle.width / 2, handle.y + 80);
     await page.mouse.down();
     await page.mouse.move(1, handle.y + 80, { steps: 6 });
+    expect(await width(main)).toBe(360);
     await page.mouse.up();
     await expect.poll(() => width(main)).toBe(360);
     return width(aside);
@@ -17,6 +18,7 @@ export async function checkBrowserAsideBudget(page: Page, aside: Locator, main: 
       .poll(() =>
         page
           .locator('.workbench, .workspace-grid')
+          .or(aside)
           .evaluateAll((els) => els.flatMap((el) => el.getAnimations()).length)
       )
       .toBe(0);

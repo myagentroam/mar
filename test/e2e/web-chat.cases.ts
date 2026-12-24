@@ -3623,11 +3623,28 @@ for (const mobile of [false, true])
       userId: 1
     });
     await expect(aside.locator('.node-browser')).toBeVisible();
+    if (!mobile) {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await expect.poll(() => aside.evaluate((el) => el.getAnimations().length)).toBe(0);
+      await aside.evaluate((el) => {
+        el.addEventListener('transitionrun', (event) => {
+          if (event.target === el && (event as TransitionEvent).propertyName === 'width')
+            el.setAttribute('data-width-motion', 'running');
+        });
+      });
+    }
+    const browserWidth = await aside.evaluate((el) => el.clientWidth);
     await aside
       .getByRole('button', { name: /^关闭\s*浏览器$/u })
       .first()
       .click();
     if (!mobile) {
+      await expect(aside).toHaveAttribute('data-width-motion', 'running');
+      await expect.poll(() => aside.evaluate((el) => el.getAnimations().length)).toBe(0);
+      expect(await aside.evaluate((el) => el.clientWidth)).toBeLessThan(browserWidth);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await expect(aside).toHaveCSS('transition-duration', '0s');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       const chat = page.locator('.conversation-workspace');
       const contentWidth = () => chat.evaluate((element) => element.clientWidth);
       const viewport = page.viewportSize()!;

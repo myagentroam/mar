@@ -467,12 +467,13 @@ watch(
   },
   { flush: 'sync' }
 );
+const mainMinWidth = 360;
 const asideMode = computed(() =>
   browserActive.value || html.active.value
-    ? webPageAsideMode(props.asideWidth('content', available.value, 360))
+    ? webPageAsideMode(props.asideWidth('content', available.value, mainMinWidth))
     : 'compact'
 );
-const width = computed(() => props.asideWidth(asideMode.value, available.value, 360));
+const width = computed(() => props.asideWidth(asideMode.value, available.value, mainMinWidth));
 const narrowDesktop = computed(() => !props.mobileViewport && width.value === undefined);
 // An explicit overlay is temporary; it must not overwrite the tab's split-pane preference.
 const narrowFilesOpen = ref(false);
@@ -2597,7 +2598,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       </div>
     </section>
   </Teleport>
-  <section ref="content" v-show="active" class="conversation-workspace">
+  <section
+    ref="content"
+    v-show="active"
+    class="conversation-workspace"
+    :style="{ '--main-min-width': mainMinWidth + 'px' }"
+  >
     <main
       id="conversation-pane-conversation"
       class="conversation-main"
@@ -2750,7 +2756,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :max-width="
           Math.max(
             WORKBENCH_PANEL_LIMITS[asideMode].min,
-            Math.min(WORKBENCH_PANEL_LIMITS[asideMode].max, available - 360)
+            Math.min(WORKBENCH_PANEL_LIMITS[asideMode].max, available - mainMinWidth)
           )
         "
         :mode="asideMode"
@@ -3319,6 +3325,12 @@ p.history-empty-text {
   height: 100%;
 }
 
+/* Reserve Main while the sidebar and the Aside are resizing concurrently. */
+@media (min-width: 768px) {
+  .conversation-workspace > .workbench-aside:not(.narrow-preview) {
+    max-width: calc(100% - var(--main-min-width));
+  }
+}
 .conversation-main[inert] {
   isolation: isolate;
 }

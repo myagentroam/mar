@@ -1953,14 +1953,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 }
 
 @media (min-width: 768px) and (prefers-reduced-motion: no-preference) {
-  .workspace-grid {
-    transition: grid-template-columns var(--mar-motion-duration-collapse)
-      var(--mar-motion-easing-collapse);
-  }
-  .workspace-grid:has(.workbench-aside-resize:active),
-  .workspace-grid:has(.workbench-aside-resize.dragging) {
-    transition: none;
-  }
   .workbench {
     transition: margin-left var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
   }
