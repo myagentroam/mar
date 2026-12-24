@@ -50,7 +50,7 @@ it('loads one discovery guide without inlining the component catalog', async () 
 it('provides access and live preview guidance without development references', async () => {
   expect(workbenchDebugSkill).toMatchObject({
     name: 'workbench-debug',
-    revision: 'dom-screenshot-v1'
+    revision: 'page-binding-v2'
   });
   const debug = await workbenchDebugSkill.load();
   expect(debug).toMatch(/session title.*Allow workbench debugging.*new message/);
@@ -59,6 +59,8 @@ it('provides access and live preview guidance without development references', a
   expect(debug).toContain('Revoke debugging access');
   expect(debug).toContain('extensions=off');
   expect(debug).toContain('describe.authorized');
+  expect(debug).toContain('OPERATOR_BUSY');
+  expect(debug).toContain('Bind to this tab');
   expect(debug).toContain('extension preview APP_ID --snapshot SNAPSHOT_ID');
   expect(debug).toMatch(/same snapshot.*reuses.*instanceId/i);
   expect(debug).toContain('one preview shared with the user');

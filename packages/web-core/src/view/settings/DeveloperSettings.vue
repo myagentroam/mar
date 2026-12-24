@@ -26,6 +26,14 @@ const operator = useOperator();
             <div>
               <strong>{{ choice.title }}</strong
               ><span>{{ context(choice) }}</span>
+              <div role="status">{{ t(operator.status(choice)) }}</div>
+              <MarButton
+                v-if="operator.canRetry(choice)"
+                link
+                icon="terminal"
+                @click="operator.bind(choice)"
+                >{{ t('miniApps.debugBind') }}</MarButton
+              >
             </div>
             <MarButton link type="danger" icon="delete" @click="operator.forget(choice)">{{
               t('miniApps.revokeDebug')

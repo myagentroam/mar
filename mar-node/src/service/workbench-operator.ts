@@ -22,35 +22,50 @@ type Channel = {
   tail: Promise<void>;
   reply?: { id: string; resolve: (v: OperatorReply) => void };
 };
+function unavailable(requestId: string, reason: unknown) {
+  const message =
+    reason === 'revoked'
+      ? 'Access was revoked. Ask the user to check the session title menu before starting a new Run.'
+      : reason === 'removed'
+        ? 'The session is no longer available. Check the session and its access.'
+        : reason === 'replaced'
+          ? 'The binding was replaced. Send a new message in the authorized session.'
+          : 'The workbench disconnected. Wait for reconnection and inspect the page with describe. If the tab changed, start a new Run.';
+  return { requestId, error: { code: 'OPERATOR_UNAVAILABLE', message } };
+}
 function failure(requestId: string, code: string) {
   return {
     requestId,
     error: { code, message: 'Workbench command did not complete. Reobserve before retrying.' }
   };
 }
-/** A binding is pushed, not discovered by probing each Run. Leases capture its identity once. */
+/** A Run keeps its local socket. Only a new command may use a freshly verified binding. */
 export class WorkbenchOperatorControl {
   private channels = new Map<string, Channel>();
   constructor(private send: (frame: NodeEnvelope) => void) {}
   disconnect() {
-    for (const c of this.channels.values()) c.life.abort();
+    for (const c of this.channels.values()) c.life.abort('disconnected');
     this.channels.clear();
   }
   handle(frame: NodeEnvelope) {
     if (frame.type === 'operator.bind') {
       const data = operatorBindingSchema.safeParse(frame.payload);
-      if (data.success)
-        this.channels.set(data.data.bindingId, {
-          binding: data.data,
+      if (data.success) {
+        const binding = data.data;
+        this.channels.set(binding.bindingId, {
+          binding,
           life: new AbortController(),
           tail: Promise.resolve()
         });
+      }
       return true;
     }
     if (frame.type === 'operator.stop') {
       const id = (frame.payload as { bindingId?: string } | null)?.bindingId;
       if (id) {
-        this.channels.get(id)?.life.abort();
+        this.channels
+          .get(id)
+          ?.life.abort((frame.payload as { reason?: string }).reason ?? 'revoked');
         this.channels.delete(id);
       }
       return true;
@@ -64,15 +79,21 @@ export class WorkbenchOperatorControl {
     return true;
   }
   private server(c: Channel, runId: string, life: AbortController) {
-    const lifetime = AbortSignal.any([life.signal, c.life.signal]);
     const server = createServer(async (req, res) => {
       const requestId = randomUUID();
       const stop = new AbortController();
       res.once('close', () => stop.abort());
-      const signal = AbortSignal.any([lifetime, stop.signal]);
+      // Server owns terminal routing. Only a disconnect can resume the same route.
+      if (c.life.signal.reason === 'disconnected') c = this.channels.get(c.binding.bindingId) ?? c;
+      // Pin this request before reading its body. Queued commands never migrate.
+      const channel = c;
+      const signal = AbortSignal.any([life.signal, channel.life.signal, stop.signal]);
       const respond = (v: unknown) => {
         if (!res.destroyed) res.end(JSON.stringify(v));
       };
+      // Retired Run sockets can explain why they stopped, never dispatch on a new binding.
+      if (channel.life.signal.aborted)
+        return respond(unavailable(requestId, channel.life.signal.reason));
       try {
         let body = '';
         req.setEncoding('utf8');
@@ -81,17 +102,17 @@ export class WorkbenchOperatorControl {
           if (body.length > 400000) throw Error();
         }
         const command = operatorCommandSchema.parse(JSON.parse(body));
-        c.tail = c.tail
+        channel.tail = channel.tail
           .then(async () => {
-            if (signal.aborted) return;
-            respond(await this.call(c, runId, requestId, command, signal));
+            if (signal.aborted) return respond(unavailable(requestId, channel.life.signal.reason));
+            respond(await this.call(channel, runId, requestId, command, signal));
           })
           .catch(() => respond(failure(requestId, 'OPERATOR_OUTCOME_UNKNOWN')));
       } catch {
         respond(failure(requestId, 'INVALID_ARGUMENT'));
       }
     });
-    lifetime.addEventListener(
+    life.signal.addEventListener(
       'abort',
       () => {
         server.closeAllConnections();
@@ -130,7 +151,7 @@ export class WorkbenchOperatorControl {
       try {
         this.send(createEnvelope('operator.call', { ...c.binding, requestId, runId, command }));
       } catch {
-        done(failure(requestId, 'OPERATOR_UNAVAILABLE'));
+        done(unavailable(requestId, 'disconnected'));
       }
     });
   }

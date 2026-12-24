@@ -69,7 +69,11 @@ createApp({
         'main',
         {
           class: 'console-shell',
-          'data-bound': operator.grant.value?.title,
+          'data-bound':
+            operator.bound.value
+              .map((entry) => entry.choice.title)
+              .sort()
+              .join('|') || undefined,
           style: 'height:100vh'
         },
         [

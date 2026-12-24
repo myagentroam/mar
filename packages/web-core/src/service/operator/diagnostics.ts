@@ -1,4 +1,4 @@
-/** Per-grant observations. Never collect request bodies, headers or URL queries. */
+/** Page observations while at least one binding is active. Never collect request bodies, headers or URL queries. */
 export function collectDiagnostics(signal: AbortSignal) {
   const logs: unknown[] = [],
     network: unknown[] = [];

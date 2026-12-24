@@ -46,8 +46,15 @@ export const miniAppsEnUS = {
   stopDebug: 'Revoke debugging access',
   operatorRisk:
     'This Agent can read the workbench, repeatedly save screenshots of its visible area to the workspace without further confirmation, execute JavaScript, operate the UI and load unpublished extensions. It can call APIs, change or send real data as you. Only allow an Agent you trust.',
+  debugUnbound: 'Not bound to this tab',
+  debugBind: 'Bind to this tab',
+  debugBound: 'Bound to this tab',
+  debugConnecting: 'Connecting',
+  debugOffline: 'Disconnected',
+  debugConflict: 'This session is bound to another tab. Close that tab before binding here.',
+  debugActive: 'Agent in control · {name}',
   nextRun:
-    'This browser remembers access for this account and session until revoked. After approval, send a new message in this session. Revoking access does not undo actions.',
+    'Access is saved for this account and session in this browser. It covers the entire workbench tab, even as you navigate. Send a new message in this session. Revoking access does not undo actions.',
   noTarget:
     'No sessions authorized in this browser. Click the session title and choose “Allow workbench debugging”.',
   debugFailed:

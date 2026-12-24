@@ -2400,10 +2400,11 @@ import { NodeDatabase } from '../../mar-node/src/database.js';
 import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
 import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
 import type { WorkbenchOperatorControl } from '../../mar-node/src/service/workbench-operator.js';
-test('Workbench debugging grants bind one page and reject a second tab or stale session', async ({
+test('Workbench debugging grants share a page across navigation and reject concurrent or stale commands', async ({
   owner,
   page
 }) => {
+  test.setTimeout(60000);
   const headers = await owner.headers();
   const token = await page.request.post('/api/node-registration-tokens', {
     headers,
@@ -2432,7 +2433,7 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
       registrationToken: (await token.json()).token
     },
     capabilities: unavailableCapabilities(),
-    reconnect: false,
+    reconnect: true,
     database: new NodeDatabase(':memory:', 'operator')
   });
   const { operator: control, runtime } = connector as unknown as {
@@ -2460,14 +2461,43 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
     });
     expect(ws.status()).toBe(201);
     const workspace = (await ws.json()).workspace;
-    const session = runtime.createAgentSession({
-      workspaceId: workspace.id,
-      runner: 'mar-agent',
-      cwd: project,
-      externalSessionId: 'test-op',
-      nativeControl: 'MAR_MANAGED',
-      customTitle: 'Operator sample'
-    });
+    const { openJsonlSessionStore } = await import('../../mar-agent/dist/session-store.js');
+    const store = await openJsonlSessionStore(root);
+    async function seed(customTitle: string, prompt: string) {
+      const { id } = await store.createSession({ workspace: project, title: customTitle });
+      const turnId = randomUUID();
+      await store.append(id, {
+        type: 'turn.user',
+        turnId,
+        executionId: turnId,
+        payload: { prompt, clientMessageId: turnId }
+      });
+      await store.append(id, {
+        type: 'execution.completed',
+        turnId,
+        executionId: turnId,
+        payload: {
+          type: 'execution.completed',
+          turnId,
+          executionId: turnId,
+          sessionId: id,
+          eventId: randomUUID(),
+          timestamp: new Date().toISOString(),
+          sequence: 1
+        }
+      });
+      return runtime.createAgentSession({
+        workspaceId: workspace.id,
+        runner: 'mar-agent',
+        cwd: project,
+        externalSessionId: id,
+        nativeControl: 'MAR_MANAGED',
+        customTitle
+      });
+    }
+    const session = await seed('Operator sample', '请检查工作台的页面切换和操作反馈。');
+    const peer = await seed('Review notes', '整理本周的发布说明，列出上线前需要检查的事项。');
+    await store.close();
     const target = { nodeId, workspaceId: workspace.id, sessionId: session.id };
     const path = '/api/workbench/operator';
     async function tab(p: typeof page) {
@@ -2492,6 +2522,17 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
       );
       return { connectionId: await id.promise, events };
     }
+    await page.addInitScript(() => {
+      window.WebSocket = class extends WebSocket {
+        constructor(url: string | URL, protocols?: string | string[]) {
+          super(url, protocols);
+          this.addEventListener('message', (event) => {
+            if (typeof event.data === 'string' && event.data.includes('"workbench.ready"'))
+              Object.assign(window, { disconnectTestTab: () => this.close() });
+          });
+        }
+      };
+    });
     const first = await tab(page);
     const secondPage = await page.context().newPage();
     const second = await tab(secondPage);
@@ -2512,8 +2553,14 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
     await expect(dialog).toContainText('Operator sample');
     await expect(dialog).toContainText('此浏览器');
     await expect(dialog).not.toContainText(session.id);
-    const bound = () => page.waitForResponse((r) => r.url().endsWith(path) && r.ok());
-    await Promise.all([bound(), dialog.getByRole('button', { name: '允许调试工作台' }).click()]);
+    const bound = () =>
+      page.waitForResponse((r) => r.url().endsWith(path) && r.ok(), { timeout: 12000 });
+    const [initial] = await Promise.all([
+      bound(),
+      dialog.getByRole('button', { name: '允许调试工作台' }).click()
+    ]);
+    const terminal = initial.request().postDataJSON().terminalId;
+    expect(terminal).toBeTruthy();
     await expect(page.locator('.operator-status')).toHaveCount(0);
     expect((await bind(second.connectionId)).status()).toBe(409);
     expect(
@@ -2536,6 +2583,123 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
         );
       expect((await cli('describe')).authorized).toEqual(target);
       expect(first.events).toHaveLength(1);
+      const status = page.locator('.operator-status');
+      await expect(status).toContainText('Operator sample');
+      const peerSelector = `[data-session-id="${peer.id}"] .session-link`;
+      const ownSelector = `[data-session-id="${session.id}"] .session-link`;
+      await page.locator(peerSelector).click();
+      expect(await cli('describe')).toMatchObject({ authorized: target, sessionId: peer.id });
+      await cli('click', '--selector', ownSelector);
+      await expect(title).toBeVisible();
+      await cli('click', '--selector', peerSelector);
+      const peerTitle = page
+        .locator('.conversation-title-button')
+        .filter({ hasText: 'Review notes' });
+      await expect(peerTitle).toBeVisible();
+      await expect(page.locator('.composer-input')).toBeEditable();
+      const text = '请检查发布说明，标注还需要补充的步骤。';
+      await cli('fill', '--selector', '.composer-input', '--value', text);
+      const capture = async (name: string) => {
+        const dir = process.env['MAR_OPERATOR_SCREENSHOTS'];
+        if (dir) await page.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' });
+      };
+      await capture('operate');
+      if (process.env['MAR_OPERATOR_SCREENSHOTS']) {
+        const before = page.viewportSize()!;
+        await page.setViewportSize({ width: 390, height: 844 });
+        await cli('describe');
+        await capture('mobile');
+        await page.setViewportSize(before);
+        const expand = page.getByRole('button', { name: '展开侧栏', exact: true });
+        if (await expand.isVisible()) await expand.click();
+      }
+      const sent = page.waitForRequest(
+        (r) =>
+          r.url().endsWith('/api/agent-sessions/' + peer.id + '/messages') && r.method() === 'POST',
+        { timeout: 5000 }
+      );
+      await page.route('**/api/agent-sessions/' + peer.id + '/messages', (route) =>
+        route.fulfill({
+          json: {
+            session: peer,
+            run: {
+              id: randomUUID(),
+              sessionId: peer.id,
+              workspaceId: workspace.id,
+              status: 'SUCCEEDED',
+              recoveryState: 'NONE',
+              clientMessageId: route.request().postDataJSON().clientMessageId
+            },
+            delivery: 'STARTED'
+          }
+        })
+      );
+      await cli('click', '--selector', '.composer-send-button');
+      expect((await sent).postDataJSON().content).toBe(text);
+      expect(await cli('describe')).toMatchObject({
+        authorized: target,
+        sessionId: peer.id,
+        runStatus: 'SUCCEEDED'
+      });
+      await peerTitle.click();
+      await allow.click();
+      const [peerBound] = await Promise.all([
+        bound(),
+        dialog.getByRole('button', { name: '允许调试工作台' }).click()
+      ]);
+      expect(peerBound.request().postDataJSON().terminalId).toBe(terminal);
+      const another = await control.local(user, workspace.id, peer.id, randomUUID(), tmpdir());
+      expect(another).toBeDefined();
+      try {
+        const otherCli = () =>
+          promisify(execFile)('mar-workbench', ['describe'], {
+            env: {
+              ...another!.environment,
+              PATH: another!.environment.PATH + ':' + process.env['PATH']
+            },
+            timeout: 8000
+          });
+        const start = first.events.length;
+        const wait = cli('wait-for', '--selector', '#after-operator-wait', '--timeout', '5000');
+        await expect.poll(() => first.events.length).toBeGreaterThan(start);
+        await expect(otherCli()).rejects.toThrow('OPERATOR_BUSY');
+        await page.evaluate(() => {
+          const el = document.createElement('button');
+          el.id = 'after-operator-wait';
+          el.innerText = 'ready';
+          document.body.append(el);
+        });
+        await wait;
+        expect(JSON.parse((await otherCli()).stdout).authorized.sessionId).toBe(peer.id);
+        await expect(status).toContainText('Review notes');
+        await status.getByRole('button', { name: '撤销授权' }).click();
+        await expect(otherCli()).rejects.toThrow('revoked');
+      } finally {
+        await another?.close();
+      }
+      await cli('click', '--selector', ownSelector);
+      await expect(title).toBeVisible();
+      expect((await cli('describe')).authorized).toEqual(target);
+
+      await page.getByRole('radio', { name: '对话', exact: true }).check({ timeout: 3500 });
+      await page
+        .getByRole('button', { name: '新建对话', exact: true })
+        .first()
+        .click({ timeout: 4000 });
+      expect(await cli('describe')).toMatchObject({ authorized: target, page: 'conversations' });
+      await capture('chat');
+      for (const name of ['管理', '工作']) {
+        await page
+          .locator('.activity-rail')
+          .getByRole('button', { name, exact: true })
+          .first()
+          .click({ timeout: 4000 });
+        expect((await cli('describe')).authorized).toEqual(target);
+        if (name === '管理') await capture('management');
+      }
+      await page.getByRole('tab', { name: /project/ }).click({ timeout: 4000 });
+      await page.locator(ownSelector).click({ timeout: 4000 });
+      await expect(title).toBeVisible();
       const directory = process.env['MAR_TEST_EXTENSION_DIR'];
       if (directory)
         for (const name of ['mar-theme', 'mar-bot']) {
@@ -2590,7 +2754,28 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
           ).toBe(204);
         }
       expect(second.events).toEqual([]);
-      await Promise.all([bound(), page.reload()]);
+      const channel = (
+        connector as unknown as { controlChannel: { connection(): { terminate(): void } } }
+      ).controlChannel;
+      const reconnect = bound();
+      channel.connection().terminate();
+      await reconnect;
+      expect((await cli('describe')).authorized).toEqual(target);
+      const [recovered] = await Promise.all([
+        bound(),
+        page.evaluate(() =>
+          (window as unknown as { disconnectTestTab(): void }).disconnectTestTab()
+        )
+      ]);
+      const oldBinding = (await recovered.json()).bindingId;
+      expect(oldBinding).toBeTruthy();
+      expect((await cli('describe')).authorized).toEqual(target);
+      expect(second.events).toEqual([]);
+      const [refreshed] = await Promise.all([bound(), page.reload()]);
+      expect(refreshed.request().postDataJSON().terminalId).toBe(terminal);
+      expect((await refreshed.json()).bindingId).not.toBe(oldBinding);
+      await page.request.delete(path + '/' + oldBinding, { headers: await owner.headers() });
+      expect((await cli('describe')).authorized).toEqual(target);
       await title.click();
       await expect(page.getByRole('menuitem', { name: '撤销调试授权' })).toBeVisible();
       await page.keyboard.press('Escape');
@@ -2631,6 +2816,7 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
         const resource = `/api/experimental/apps/${appId}/extensions/${user}/${draftSnapshotId}/${instance}/shared.css`;
         const exit = page.locator('.preview-controls').getByRole('button', { name: '退出预览' });
         await expect(exit).toBeVisible();
+        await capture('preview');
         await secondPage.getByRole('button', { name: '设置', exact: true }).first().click();
         await secondPage.getByRole('button', { name: '开发者模式', exact: true }).click();
         const developer = secondPage.locator('.settings-panel').filter({ hasText: '工作台调试' });
@@ -2639,6 +2825,7 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
         await expect(developer).not.toContainText(session.id);
         await expect(developer.getByRole('button', { name: '允许调试工作台' })).toHaveCount(0);
         await developer.getByRole('button', { name: '撤销授权' }).click();
+        await expect(cli('describe')).rejects.toThrow('revoked');
         await title.click();
         await expect(allow).toBeVisible();
         await page.keyboard.press('Escape');
@@ -2673,7 +2860,7 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
       await secondPage.close();
     }
   } finally {
-    await page.goto('about:blank');
+    if (!page.isClosed()) await page.goto('about:blank');
     await connector.stop();
     for (const [name, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[name];

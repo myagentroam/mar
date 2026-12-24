@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../workbench/workbench-live-bar.css';
 import { computed, ref, watch, nextTick } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { useMiniAppCatalog } from '../../service/mini-apps/mini-app-catalog-service.js';
@@ -31,8 +32,8 @@ function stage(id: string) {
 <template>
   <Teleport to="body"
     ><template v-if="rows.length">
-      <div class="preview-edge" aria-hidden="true"></div>
-      <div class="preview-bar">
+      <div class="preview-edge workbench-live-edge" aria-hidden="true"></div>
+      <div class="preview-bar workbench-live-bar">
         <MarPopover
           v-model:visible="open"
           :trigger="['hover', 'focus']"
@@ -41,7 +42,7 @@ function stage(id: string) {
           width="min(18rem, calc(100vw - 24px))"
         >
           <template #reference
-            ><div class="preview-controls" tabindex="-1">
+            ><div class="preview-controls workbench-live-controls" tabindex="-1">
               <MarButton
                 ref="anchor"
                 text
@@ -108,33 +109,6 @@ function stage(id: string) {
   >
 </template>
 <style scoped>
-.preview-edge {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1000;
-  box-shadow: inset 0 0 0 3px var(--mar-color-warning-accent);
-}
-.preview-controls {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-}
-.preview-bar {
-  position: fixed;
-  z-index: 1001;
-  top: calc(env(safe-area-inset-top, 0px) + 8px);
-  right: calc(env(safe-area-inset-right, 0px) + 12px);
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  background: var(--mar-bg-panel);
-  color: var(--mar-text-primary);
-  padding: 3px;
-  border-radius: var(--mar-radius-surface);
-  border: 1px solid var(--mar-border-subtle);
-  box-shadow: var(--mar-compact-overlay-shadow);
-}
 .summary-content,
 .status {
   display: flex;

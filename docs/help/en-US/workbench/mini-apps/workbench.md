@@ -1,6 +1,6 @@
 ---
 title: Authorize workbench debugging
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 ---
 
 # Authorize workbench debugging
@@ -9,9 +9,11 @@ Only authorize an Agent you trust. It can read and repeatedly capture the visibl
 
 1. In Work, open a MAR Agent session. In Chat, open the conversation you want to authorize.
 2. Click the session title above the messages and choose **Allow workbench debugging**. Check the title and confirm.
-3. Keep that session open and send a new message there. If the session is open in several tabs, only one can be controlled at a time.
+3. Send another message in that session. Access covers the entire tab. Even after you switch workspaces, chats, management pages or apps, the Agent can use the visible interface, including reading other sessions and sending messages.
 
-Access is remembered for this account and session in this browser, including after a refresh or browser restart. Clearing site data removes it. To end access, choose **Revoke debugging access** from the title menu or **Revoke access** under **Settings → Developer mode → Workbench debugging**. Revoking access stops debugging but does not undo actions.
+A highlighted border and the session name at the top right indicate activity. Click **Revoke access** to stop further actions by that session. This does not undo previous actions. You can also choose **Revoke debugging access** from the session title menu or review and revoke access under **Settings → Developer mode → Workbench debugging**. Clearing site data removes saved access in this browser.
+
+Several sessions can take turns using the same tab. On `OPERATOR_BUSY`, wait for the current command to finish and check the page again. A session can control only one tab. To switch tabs, close the original tab and choose **Bind to this tab** in the new tab’s debugging settings. After a reload or brief disconnect, the running Agent can continue when the original tab reconnects. If you move control to a different tab, send a new message in the original session. On `OPERATOR_UNAVAILABLE`, check access and connection status in settings. If the outcome is unclear, check the page before sending anything again.
 
 ```sh
 mar-workbench --help

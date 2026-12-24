@@ -1,3 +1,4 @@
+import { createUuid } from '../../util/uuid.js';
 import { computed, onBeforeUnmount, shallowRef, watch, type Ref } from 'vue';
 import { operatorTargetSchema, type OperatorTarget } from '@myagentroam/protocol';
 import { MarMessageBox } from '../message-box-service.js';
@@ -8,6 +9,7 @@ export interface OperatorChoice {
   target: OperatorTarget;
   title: string;
   workspace?: string;
+  decisionId?: string;
 }
 export function context(choice: OperatorChoice) {
   return 'sessionId' in choice.target
@@ -29,11 +31,11 @@ export function operatorPermissions(
   account: Ref<string>,
   targets: Ref<OperatorChoice[]>,
   page: Ref<string | undefined>,
-  busy: Ref<boolean>
+  busy: Ref<boolean>,
+  onEnable: (choice: OperatorChoice) => void
 ) {
   const prefix = computed(() => 'mar.operator.v1.' + account.value + '.');
   const saved = shallowRef<OperatorChoice[]>([]);
-  const preferred = shallowRef<string>();
   // A failed removal must stop local control without hiding the persistent record.
   const failedRemovals = shallowRef(new Set<string>());
   const key = (choice: OperatorChoice) => prefix.value + targetKey(choice.target);
@@ -56,6 +58,7 @@ export function operatorPermissions(
             list.push({
               target,
               title: value.title,
+              ...(typeof value.decisionId === 'string' ? { decisionId: value.decisionId } : {}),
               ...('sessionId' in target ? { workspace: value.workspace } : {})
             });
           } catch {
@@ -71,12 +74,9 @@ export function operatorPermissions(
   function has(choice: OperatorChoice) {
     return saved.value.some((item) => key(item) === key(choice));
   }
-  const selected = computed(() => {
-    const available = targets.value.filter(
-      (item) => has(item) && !failedRemovals.value.has(key(item))
-    );
-    return available.find((item) => key(item) === preferred.value) ?? available[0];
-  });
+  const allowed = computed(() =>
+    saved.value.filter((item) => !failedRemovals.value.has(key(item)))
+  );
   function forget(choice: OperatorChoice) {
     try {
       localStorage.removeItem(key(choice));
@@ -90,7 +90,8 @@ export function operatorPermissions(
   async function enable(choice: OperatorChoice) {
     if (!page.value || busy.value || has(choice)) return;
     const id = key(choice);
-    const present = () => targets.value.some((item) => key(item) === id);
+    // A decision in another tab invalidates this prompt, even if revoked again before confirmation.
+    const present = () => !has(choice) && targets.value.some((item) => key(item) === id);
     if (!present()) return;
     // A round trip to the same target must not revive an earlier confirmation.
     let valid = true;
@@ -117,28 +118,31 @@ export function operatorPermissions(
       return;
     }
     try {
-      localStorage.setItem(id, JSON.stringify(choice));
-      preferred.value = id;
+      // The storage event can still be queued when the user confirms.
+      if (localStorage.getItem(id) !== null) {
+        reload();
+        if (has(choice)) return;
+      }
+      const decision = { ...choice, decisionId: createUuid() };
+      localStorage.setItem(id, JSON.stringify(decision));
       reload();
+      onEnable(decision);
     } catch (e) {
       showMessage(t('miniApps.debugStorage'), 'error', e);
     }
   }
   function sync(event: StorageEvent) {
-    if (event.key === null || event.key.startsWith(prefix.value)) reload();
+    if (event.key !== null && !event.key.startsWith(prefix.value)) return;
+    // A later regrant may already be in storage. Retire the previous binding first.
+    if (event.newValue === null)
+      saved.value = event.key === null ? [] : saved.value.filter((item) => key(item) !== event.key);
+    reload();
   }
-  watch(
-    account,
-    () => {
-      preferred.value = undefined;
-      reload();
-    },
-    { immediate: true, flush: 'sync' }
-  );
+  watch(account, reload, { immediate: true, flush: 'sync' });
   window.addEventListener('storage', sync);
   onBeforeUnmount(() => {
     invalidatePrompt?.();
     window.removeEventListener('storage', sync);
   });
-  return { saved, selected, has, forget, enable };
+  return { saved, allowed, has, forget, enable };
 }

@@ -420,11 +420,14 @@ describe('public page-level Workbench relay', () => {
     try {
       const first = attach();
       const ready = first.sent[0]!;
+      const closed = vi.fn();
+      relay.onPageClosed(closed);
       const impostor = attach('session-two', ready);
       expect(impostor.sent[0]?.workbenchConnectionId).not.toBe(ready.workbenchConnectionId);
       const resumed = attach('session-one', ready);
       expect(resumed.sent[0]).toMatchObject({ ...ready, resumed: true });
       expect(first.close).toHaveBeenCalledWith(4000, 'WORKBENCH_CONNECTION_REPLACED');
+      expect(closed).toHaveBeenCalledExactlyOnceWith(ready.workbenchConnectionId);
       relay.closeSession('session-one');
       expect(relay.ownsConnection('session-one', String(ready.workbenchConnectionId))).toBe(false);
       expect(resumed.close).not.toHaveBeenCalled();

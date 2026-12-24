@@ -2536,9 +2536,11 @@ export function createWorkbenchPageController<
       : ''
   );
   const visibleRun = computed(() =>
-    view.value === 'nodes' && selectedSessionId.value
-      ? runs.value.find((run) => run.sessionId === selectedSessionId.value)
-      : undefined
+    view.value === 'conversations'
+      ? conversationWorkspace.snapshot.value?.run
+      : view.value === 'nodes' && selectedSessionId.value
+        ? runs.value.find((run) => run.sessionId === selectedSessionId.value)
+        : undefined
   );
   // Keep the page's service inventory here, alongside its composition. Authentication
   // forms and their raw password/CSRF refs are not service directory entries.
@@ -2652,7 +2654,8 @@ export function createWorkbenchPageController<
     })),
     notifyPaletteChange
   );
-  const operatorTargets = computed<OperatorChoice[]>(() => {
+  // Visibility scopes only the grant prompt, never the lifetime of page control.
+  const operatorMenuChoices = computed<OperatorChoice[]>(() => {
     const list: OperatorChoice[] = [];
     const workspace = selectedWorkspace.value;
     const nodeIdForWork = workspaceNodeId.value;
@@ -2699,7 +2702,7 @@ export function createWorkbenchPageController<
     workbenchHttpService,
     extensions,
     readyWorkbenchConnectionId,
-    operatorTargets,
+    operatorMenuChoices,
     extensionAccount
   );
   const browserQuoteTarget = computed(() => {

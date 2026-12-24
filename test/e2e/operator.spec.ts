@@ -63,6 +63,10 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
     try {
       const { cli } = a;
       expect((await cli('describe')).sessionId).toBe('sample');
+      await page.evaluate(() =>
+        (window as unknown as { switchAwayAndBack(): void }).switchAwayAndBack()
+      );
+      expect((await cli('describe')).authorized.sessionId).toBe('sample');
       const previous = (await cli('snapshot')).items[0].ref;
       const ref = (await cli('snapshot')).items[0].ref;
       await expect(cli('inspect', '--ref', previous)).rejects.toThrow('STALE_REFERENCE');
@@ -394,6 +398,190 @@ test('Workbench renders visible DOM regions without a prompt or changing the liv
     control.disconnect();
     await vite.close();
     await rm(work, { recursive: true, force: true });
+  }
+});
+
+test('A tab restores all operators from existing grants independently of the visible session', async ({
+  page
+}) => {
+  const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
+  const bindings: string[] = [];
+  try {
+    await page.route('**/api/**', async (route) => {
+      const req = route.request();
+      if (req.url().endsWith('/operator')) {
+        const target = req.postDataJSON().target;
+        bindings.push(target.sessionId ?? target.conversationId);
+        return route.fulfill({ json: { bindingId: 'binding-' + bindings.length } });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+    await page.addInitScript(() => {
+      Object.defineProperty(crypto, 'randomUUID', { value: undefined });
+      const target = { nodeId: 'test', workspaceId: 'example', sessionId: 'sample' };
+      localStorage.setItem(
+        'mar.operator.v1.1.["test","example","sample"]',
+        JSON.stringify({ target, title: 'Example session', workspace: 'example' })
+      );
+    });
+    await page.goto(vite.url + 'operator.html?chat');
+    const status = page.locator('main');
+    await expect(status).toHaveAttribute('data-bound', 'Example session');
+    await page.getByRole('button', { name: 'Example chat' }).click();
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Allow workbench debugging' })
+      .click();
+    await expect(status).toHaveAttribute('data-bound', 'Example chat|Example session');
+    await page.goto(vite.url + 'operator.html');
+    await expect(status).toHaveAttribute('data-bound', 'Example chat|Example session');
+    const row = page.locator('.mar-settings-option-row').filter({ hasText: 'Example session' });
+    await row.getByRole('button', { name: 'Revoke access' }).click();
+    await expect(status).toHaveAttribute('data-bound', 'Example chat');
+    await expect(page.locator('.mar-settings-option-row')).toHaveCount(1);
+    expect(bindings.slice(0, 2)).toEqual(['sample', 'synthetic-chat-id']);
+    expect(bindings.slice(2).sort()).toEqual(['sample', 'synthetic-chat-id']);
+  } finally {
+    await vite.close();
+  }
+});
+
+test('An older confirmation cannot replace a grant made in another tab', async ({ page }) => {
+  const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
+  const other = await page.context().newPage();
+  const binds: string[] = [];
+  try {
+    await page.context().route('**/api/**', (route) => {
+      if (route.request().url().endsWith('/operator')) {
+        binds.push(route.request().postDataJSON().decisionId);
+        return route.fulfill({ json: { bindingId: 'bound-' + binds.length } });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+    const prompt = async (tab: typeof page) => {
+      await tab.goto(vite.url + 'operator.html');
+      await tab.getByRole('button', { name: 'Example session' }).click();
+      const confirm = tab
+        .getByRole('dialog')
+        .getByRole('button', { name: 'Allow workbench debugging' });
+      await expect(confirm).toBeVisible();
+      return confirm;
+    };
+    const older = await prompt(page);
+    await (await prompt(other)).click();
+    await expect(other.locator('main')).toHaveAttribute('data-bound', 'Example session');
+    await expect(page.locator('.mar-settings-option-row')).toContainText('Not bound to this tab');
+    await older.click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('.mar-settings-option-row')).toContainText('Not bound to this tab');
+    await expect(other.locator('main')).toHaveAttribute('data-bound', 'Example session');
+    expect(binds).toHaveLength(1);
+    await other
+      .locator('.mar-settings-option-row')
+      .getByRole('button', { name: 'Revoke access' })
+      .click();
+    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    const pending = await prompt(page);
+    await (await prompt(other)).click();
+    await expect(page.locator('.mar-settings-option-row')).toHaveCount(1);
+    await other
+      .locator('.mar-settings-option-row')
+      .getByRole('button', { name: 'Revoke access' })
+      .click();
+    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    await pending.click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    expect(binds).toHaveLength(2);
+  } finally {
+    await other.close();
+    await vite.close();
+  }
+});
+
+test('An opener copy gets a distinct terminal while refresh keeps its identity', async ({
+  page
+}) => {
+  const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
+  try {
+    await page.context().route('**/api/**', (route) => route.fulfill({ json: { items: [] } }));
+    const url = vite.url + 'operator.html';
+    await page.goto(url);
+    await expect(page.locator('main')).toBeVisible();
+    const read = () => sessionStorage.getItem('mar.operator.terminal');
+    const original = await page.evaluate(read);
+    expect(original).toBeTruthy();
+    const [other] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.evaluate((u) => {
+        window.open(u, '_blank');
+      }, url)
+    ]);
+    try {
+      await expect(other.locator('main')).toBeVisible();
+      const terminal = await other.evaluate(read);
+      expect(terminal).toBeTruthy();
+      expect(terminal).not.toBe(original);
+      await other.reload();
+      await expect(other.locator('main')).toBeVisible();
+      expect(await other.evaluate(read)).toBe(terminal);
+      expect(await page.evaluate(read)).toBe(original);
+    } finally {
+      await other.close();
+    }
+  } finally {
+    await vite.close();
+  }
+});
+
+test('A standby tab does not claim another tab’s grant after reconnect or rapid reauthorization', async ({
+  page
+}) => {
+  const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
+  const requests: string[] = [];
+  try {
+    await page.route('**/api/**', (route) => {
+      const req = route.request();
+      if (req.url().endsWith('/operator')) {
+        requests.push(req.postDataJSON().connectionId);
+        return route.fulfill({ json: { bindingId: 'registered-' + requests.length } });
+      }
+      return route.fulfill({ json: { items: [] } });
+    });
+    await page.goto(vite.url + 'operator.html');
+    const row = page.locator('.mar-settings-option-row');
+    await page.evaluate(() => {
+      const key = 'mar.operator.v1.1.["test","example","sample"]';
+      const value = JSON.stringify({
+        target: { nodeId: 'test', workspaceId: 'example', sessionId: 'sample' },
+        title: 'Example session',
+        workspace: 'example'
+      });
+      localStorage.setItem(key, value);
+      dispatchEvent(
+        new StorageEvent('storage', { key, newValue: value, storageArea: localStorage })
+      );
+    });
+    await expect(row).toContainText('Not bound to this tab');
+    await page.evaluate(() =>
+      (window as unknown as { connectOperator(id: string): void }).connectOperator('second')
+    );
+    await expect(row).toContainText('Not bound to this tab');
+    expect(requests).toEqual([]);
+    await row.getByRole('button', { name: 'Bind to this tab' }).click();
+    await expect(row).toContainText('Bound to this tab');
+    await page.evaluate(() => {
+      const key = 'mar.operator.v1.1.["test","example","sample"]';
+      const value = localStorage.getItem(key);
+      // Both writes finished before the first storage event reached this tab.
+      for (const newValue of [null, value])
+        dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
+    });
+    await expect(row).toContainText('Not bound to this tab');
+    await expect(page.locator('main[data-bound]')).toHaveCount(0);
+    expect(requests).toEqual(['second']);
+  } finally {
+    await vite.close();
   }
 });
 

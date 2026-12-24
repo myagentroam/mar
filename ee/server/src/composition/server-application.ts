@@ -422,6 +422,7 @@ export async function composeServerApplication(
         checkAutomationSessionPin: (nodeId, { workspaceId, sessionId, receiptId }) =>
           automationStore.checkSessionPin({ nodeId, workspaceId }, sessionId, receiptId),
         automationSessionRemoved: async (nodeId, workspaceId, sessionId) => {
+          operator.removed({ nodeId, workspaceId, sessionId });
           const scope = { nodeId, workspaceId };
           if (await automationStore.unbindRemovedSession(scope, sessionId))
             automationChanged(scope);
@@ -673,6 +674,7 @@ export async function composeServerApplication(
         const parsed = conversationDirectoryMessageSchema.safeParse(message);
         if (parsed.success) {
           const { nodeId, conversationId, item } = parsed.data;
+          if (!item) operator.removed({ nodeId, conversationId });
           void recentRuns.directoryChanged(userId, nodeId, conversationId, item?.title ?? null);
         }
       },
@@ -898,6 +900,7 @@ export async function composeServerApplication(
       audits
     });
     const operator = registerWorkbenchOperator(app, {
+      routeKey: runtimeCredentialHmacKey,
       database,
       publicOrigin,
       pages: nodeControl.workbenchPages,

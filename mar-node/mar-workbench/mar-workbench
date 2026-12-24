@@ -17,7 +17,7 @@ mar-workbench evaluate < script.js  (async function body; use return for a resul
 mar-workbench screenshot [--ref REF | --selector CSS | --clip x,y,width,height] -o NEW.png
 mar-workbench extension preview APP_ID --snapshot SNAPSHOT_ID
 mar-workbench extension stop APP_ID --instance INSTANCE_ID
-Start with describe: verify authorized (bound session), current page and extensions. Run one command at a time.
+Start with describe: verify authorized (caller), page, visible sessions and extensions. Run one command at a time.
 Use snapshot.items[].ref until the next snapshot; CSS targets the first match. Verify the effect after each action.
 Preview uses appId and snapshotId from the upload receipt, not a DOM ref. Each app shares one preview with the user. The same snapshot reuses the instance; a different snapshot replaces it.
 Check describe.extensions for snapshotId, instanceId and status. Stop only the intended preview by instanceId, regardless of source.
@@ -143,7 +143,9 @@ DOM screenshots approximate the visible tab without scrolling or a sharing promp
         }
       });
     });
-    req.on('error', reject);
+    req.on('error', (e) =>
+      reject(['ENOENT', 'ECONNREFUSED'].includes(e.code) ? Error('OPERATOR_UNAVAILABLE') : e)
+    );
     req.end(JSON.stringify(command));
   });
   if (frame.error) {
@@ -176,9 +178,11 @@ main().catch(async (e) => {
       ? 'OUTPUT_EXISTS'
       : e.message === 'INVALID_ARGUMENT' || e.code?.startsWith('ERR_PARSE_ARGS')
         ? 'INVALID_ARGUMENT'
-        : e.code === 'ENOENT' || e.code === 'ECONNREFUSED'
+        : e.message === 'OPERATOR_UNAVAILABLE'
           ? 'OPERATOR_UNAVAILABLE'
-          : 'OPERATOR_OUTCOME_UNKNOWN';
+          : e.code === 'ENOENT'
+            ? 'INVALID_ARGUMENT'
+            : 'OPERATOR_OUTCOME_UNKNOWN';
   console.error(
     JSON.stringify({
       requestId: randomUUID(),
@@ -190,7 +194,7 @@ main().catch(async (e) => {
             : code === 'OUTPUT_EXISTS'
               ? 'Choose a new PNG path.'
               : code === 'OPERATOR_UNAVAILABLE'
-                ? 'Check the workbench binding and output directory.'
+                ? 'No Run channel. If not authorized, ask the user to allow debugging from the session title. Otherwise check the tab binding in Developer mode and send a new message.'
                 : 'Recheck state with mar-workbench describe. Do not replay uncertain actions.'
       }
     })

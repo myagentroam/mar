@@ -548,6 +548,9 @@ export class WorkbenchRelayService {
     if (connection.releaseTimer !== undefined) clearTimeout(connection.releaseTimer);
     delete connection.releaseTimer;
     const previous = connection.socket;
+    // A resumed logical page may replace a still-open transport. Retire its live grants first.
+    if (previous && previous !== socket)
+      for (const listener of this.pageClosures) listener(connection.id);
     connection.socket = socket;
     this.browsers.set(socket, user);
     this.socketConnections.set(socket, connection);
