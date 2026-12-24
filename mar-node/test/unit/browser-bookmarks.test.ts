@@ -101,3 +101,35 @@ it('keeps deletion and subscribers consistent if reading the list fails, then al
     db.close();
   }
 });
+
+it('keeps bookmarks across templates without sharing them with another account, chat or workspace', () => {
+  const db = new NodeDatabase(':memory:', 'node');
+  try {
+    const chat = (template: string, userId = 1, id = 'chat') =>
+      new BrowserBookmarks(db.raw, {
+        userId,
+        workspaceId: conversationBrowserKey(id, template)
+      });
+    const a = chat('template-a');
+    const url = 'https://example.test/';
+    a.add(url, 'First');
+    const [saved] = a.list();
+    const b = chat('template-b');
+    expect(b.list()).toEqual([saved]);
+    b.add(url, 'Duplicate');
+    expect(b.list()).toEqual([saved]);
+    for (const other of [
+      chat('template-b', 2),
+      chat('template-b', 1, 'chat-2'),
+      new BrowserBookmarks(db.raw, { userId: 1, workspaceId: 'chat' })
+    ]) {
+      expect(other.list()).toEqual([]);
+      other.remove(saved!.id);
+    }
+    expect(b.list()).toEqual([saved]);
+    b.remove(saved!.id);
+    expect(chat('template-a').list()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});

@@ -238,6 +238,41 @@ describe('Node hosted conversation store', () => {
     fixture.database.close();
   });
 
+  it('keeps bookmarks through a template switch and removes only the bookmarks of the deleted conversation', async () => {
+    const fixture = await storeFixture('node-1', undefined, {
+      check: async () => {},
+      apply: async () => {}
+    });
+    try {
+      seedVersion(fixture.database);
+      seedVersion(fixture.database, 'version-2', 'template_version_0002', 2, 'template-2');
+      const { conversation } = await createActiveConversation(fixture, 'chat');
+      const { conversation: other } = await createActiveConversation(fixture, 'chat-2');
+      const bookmarks = (chat: typeof conversation) =>
+        new BrowserBookmarks(fixture.database.raw, {
+          userId: 42,
+          workspaceId: conversationBrowserKey(chat.id, chat.templateId)
+        });
+      const url = 'https://example.test/';
+      bookmarks(conversation).add(url, 'First');
+      bookmarks(other).add(url, 'Other');
+      const switched = await fixture.store.updateConversation(conversation.id, (current) => ({
+        ...current,
+        templateId: 'template-2',
+        activeVersionId: 'version-2',
+        updatedAt: 2000
+      }));
+      expect(bookmarks(switched).list()).toMatchObject([{ title: 'First' }]);
+      bookmarks(switched).add(url + 'second', 'Second');
+      await fixture.store.permanentDeleteConversation(switched.id);
+      expect(bookmarks(conversation).list()).toEqual([]);
+      expect(bookmarks(switched).list()).toEqual([]);
+      expect(bookmarks(other).list()).toMatchObject([{ title: 'Other' }]);
+    } finally {
+      fixture.database.close();
+    }
+  });
+
   it('cleans only abandoned legacy staging names once and preserves committed uploads', async () => {
     const fixture = await storeFixture();
     seedVersion(fixture.database);
@@ -1293,11 +1328,12 @@ function seedVersion(
   database: NodeDatabase,
   id = 'version-1',
   storageKey = 'template_version_0001',
-  versionNumber = 1
+  versionNumber = 1,
+  templateId = 'template-1'
 ): void {
   const manifest = {
     schemaVersion: 1,
-    templateId: 'template-1',
+    templateId,
     versionId: id,
     versionNumber,
     draftRevision: 1,
@@ -1305,7 +1341,7 @@ function seedVersion(
     publishedByUserId: 1,
     publishedAt: 1_000,
     draft: {
-      templateId: 'template-1',
+      templateId,
       nodeId: 'node-1',
       workspaceId: 'workspace-1',
       revision: 1,
@@ -1336,7 +1372,7 @@ function seedVersion(
     )
     .run(
       id,
-      'template-1',
+      templateId,
       versionNumber,
       1,
       'AVAILABLE',

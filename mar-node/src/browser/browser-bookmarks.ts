@@ -1,21 +1,47 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { BROWSER_CONTROL_MAX_BYTES, type BrowserBookmark } from '@myagentroam/protocol';
+import {
+  BROWSER_CONTROL_MAX_BYTES,
+  conversationBrowserTarget,
+  type BrowserBookmark
+} from '@myagentroam/protocol';
 import type { BrowserSessionKey } from './browser-session-service.js';
 
-/** One live browser fans out committed rows. Only the durable session key reaches SQLite. */
+type BookmarkOwner = { workspaceId: string } | { conversationId: string };
+
+// A template selects the authorized runtime, not the conversation's persistent profile.
+function bookmarkScope(owner: BookmarkOwner): string {
+  if ('workspaceId' in owner) {
+    const chat = conversationBrowserTarget(owner.workspaceId);
+    if (!chat) return owner.workspaceId;
+    owner = chat;
+  }
+  return `@conversation/${owner.conversationId}`;
+}
+
+/** One live browser fans out committed rows for its account and persistent profile. */
 export class BrowserBookmarks {
   private readonly observers = new Set<(items: BrowserBookmark[]) => void>();
+  private readonly userId: number;
+  private readonly scope: string;
   constructor(
     private readonly db: DatabaseSync,
-    private readonly scope: BrowserSessionKey
-  ) {}
+    session: BrowserSessionKey
+  ) {
+    this.userId = session.userId;
+    this.scope = bookmarkScope(session);
+  }
+
+  static removeOwner(db: DatabaseSync, owner: BookmarkOwner) {
+    db.prepare('DELETE FROM browser_bookmarks WHERE browser_scope=?').run(bookmarkScope(owner));
+  }
+
   list(): BrowserBookmark[] {
     return this.db
       .prepare(
         'SELECT id,url,title FROM browser_bookmarks WHERE user_id=? AND browser_scope=? ORDER BY ordinal'
       )
-      .all(this.scope.userId, this.scope.workspaceId) as BrowserBookmark[];
+      .all(this.userId, this.scope) as BrowserBookmark[];
   }
   observe(send: (items: BrowserBookmark[]) => void) {
     send(this.list());
@@ -36,7 +62,7 @@ export class BrowserBookmarks {
       .prepare(
         'INSERT INTO browser_bookmarks(id,user_id,browser_scope,url,title) VALUES (?,?,?,?,?)'
       )
-      .run(item.id, this.scope.userId, this.scope.workspaceId, item.url, item.title);
+      .run(item.id, this.userId, this.scope, item.url, item.title);
     for (const send of this.observers) send(items);
   }
   remove(id: string) {
@@ -44,7 +70,7 @@ export class BrowserBookmarks {
     const remaining = this.list().filter((item) => item.id !== id);
     const result = this.db
       .prepare('DELETE FROM browser_bookmarks WHERE user_id=? AND browser_scope=? AND id=?')
-      .run(this.scope.userId, this.scope.workspaceId, id);
+      .run(this.userId, this.scope, id);
     if (result.changes) for (const send of this.observers) send(remaining);
   }
 }

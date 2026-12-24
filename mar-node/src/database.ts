@@ -1,3 +1,4 @@
+import { BrowserBookmarks } from './browser/browser-bookmarks.js';
 import { browserBookmarkMigration } from './migrations/v034.js';
 import { miniAppAdmissionMigration } from './migrations/v033.js';
 import type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
@@ -389,7 +390,7 @@ export class NodeDatabase {
       this.raw
         .prepare('UPDATE terminal_sessions SET workspace_id=NULL WHERE workspace_id=?')
         .run(id);
-      this.raw.prepare('DELETE FROM browser_bookmarks WHERE browser_scope=?').run(id);
+      BrowserBookmarks.removeOwner(this.raw, { workspaceId: id });
       this.raw.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
       this.raw.exec('COMMIT');
       return current;
