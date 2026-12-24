@@ -2513,6 +2513,7 @@ it.each([
   [true, true]
 ])('projects trusted marapp cards in Chat (PA=%s, Code Mode=%s)', async (pa, codeMode) => {
   const root = await mkdtemp(join(tmpdir(), 'marapp-chat-'));
+  const reportPath = 'quarterly/'.repeat(200) + 'summary.pdf';
   const workspaceDirectory = join(root, 'workspace');
   const events: unknown[] = [];
   const appId = randomUUID(),
@@ -2562,7 +2563,7 @@ it.each([
           }
           if (i === 2) {
             expect(JSON.stringify(request.tools)).toContain('in a card below your final reply');
-            const input = { path: 'summary.pdf', title: 'Summary' };
+            const input = { path: reportPath, title: 'Summary' };
             yield {
               type: 'client_tool.call',
               callId: 'file',
@@ -2656,7 +2657,7 @@ it.each([
     const reference = {
       kind: 'EXTENSION',
       name: 'file_delivery',
-      data: { path: '/workspace/files/summary.pdf', title: 'Summary' }
+      data: { path: '/workspace/files/' + reportPath, title: 'Summary' }
     };
     expect(JSON.stringify(events)).toContain('file_delivery');
     expect(

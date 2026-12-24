@@ -1,3 +1,4 @@
+import { deliveryEventData } from './delivery-event.js';
 import type { ConversationRuntimeRunInput } from '../../hosting/runtime-contracts.js';
 import { randomUUID } from 'node:crypto';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
@@ -107,15 +108,17 @@ export function conversationAutomationTools(
             'MAR_AGENT_TOOL_INPUT_INVALID',
             'Check the delivery path and title. ' + deliveryFallback
           );
+        let delivered;
         try {
-          const delivered = await deliver(parsed.data);
-          return { content: JSON.stringify({ delivered }), data: { delivered } };
+          delivered = await deliver(parsed.data);
         } catch {
           throw new AgentError(
             'MAR_AGENT_TOOL_INPUT_INVALID',
             'Check the file path and access in this chat.'
           );
         }
+        const receipt = deliveryEventData(delivered);
+        return { content: JSON.stringify(receipt), data: receipt, eventData: receipt };
       }
       if (call.name === notification.name && notify) {
         const parsed = notificationToolInput.safeParse(call.arguments);

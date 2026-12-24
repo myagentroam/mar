@@ -46,7 +46,8 @@ import {
   type ConnectorExecutionResourceCarrier,
   type RunnerCommandContext
 } from '../contracts.js';
-import { LocalMcpClient, MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
+import { ExecutionMcpClient } from './delivery-event.js';
+import { MarAgentMcpClientCache } from '@myagentroam/agent/host/mcp';
 import {
   marInputTime,
   MarAgentConversationNormalizer,
@@ -583,7 +584,7 @@ export class MarAgentManagedRunController {
           readonly status: RunnerExecutionStatus;
         }
       | undefined;
-    let executionMcp: LocalMcpClient | undefined;
+    let executionMcp: ExecutionMcpClient | undefined;
     let executionMcpBinding: LocalAgentExecutionMcpBinding | undefined;
     let computerUseBinding: ComputerUseExecutionBinding | undefined;
     let executionModels: readonly MarAgentRuntimeModel[] = [];
@@ -660,7 +661,7 @@ export class MarAgentManagedRunController {
           preparationSignal.throwIfAborted();
           runtimeUse.assertUsable();
           if (executionMcpServers.length > 0) {
-            executionMcp = new LocalMcpClient({
+            executionMcp = new ExecutionMcpClient({
               servers: executionMcpServers,
               cwd: input.cwd,
               clientCache: this.#mcpClients,

@@ -916,10 +916,77 @@ describe('MAR tool presentation projection', () => {
   });
 
   it.each(['mar_deliver', 'mcp__mar__deliver'])(
+    'ignores stale delivery events without consuming the current %s call',
+    (toolName) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const call = { toolName, callId: 'reused' };
+      const delivered = { path: 'current.pdf' };
+      normalizer.normalize(event({ ...call, type: 'tool.started', input: delivered }));
+      expect(
+        normalizer.normalize(
+          event({
+            ...call,
+            type: 'tool.failed',
+            executionId: 'older',
+            code: 'FAILED',
+            message: 'stale'
+          })
+        )
+      ).toEqual([]);
+      const completed = { ...call, type: 'tool.completed', summary: '', data: { delivered } };
+      expect(normalizer.normalize(event({ ...completed, turnId: 'older' }))).toEqual([]);
+      expect(normalizer.normalize(event(completed))).toMatchObject([
+        { payload: { toolPresentation: { data: delivered } } }
+      ]);
+      const next = { ...call, callId: 'failed' };
+      normalizer.normalize(event({ ...next, type: 'tool.started', input: delivered }));
+      expect(
+        normalizer.normalize(
+          event({ ...next, type: 'tool.failed', code: 'FAILED', message: 'not delivered' })
+        )
+      ).toMatchObject([{ status: 'FAILED' }]);
+      expect(normalizer.normalize(event({ ...completed, callId: 'failed' }))).toEqual([]);
+    }
+  );
+  it.each(['mar_deliver', 'mcp__mar__deliver'])(
     'projects only matching successful %s receipts',
     (toolName) => {
       const normalizer = new MarAgentConversationNormalizer();
       const call = { toolName, callId: 'deliver', parentCallId: 'cell' };
+      const longFile = { path: 'quarterly/'.repeat(200) + 'summary.pdf', title: 'Summary' };
+      const longCall = { ...call, callId: 'long' };
+      normalizer.normalize(event({ ...longCall, type: 'tool.started', truncated: true }));
+      expect(
+        normalizer.normalize(
+          event({
+            ...longCall,
+            type: 'tool.completed',
+            summary: 'clipped',
+            summaryTruncated: true,
+            data: {
+              delivered: longFile,
+              content: JSON.stringify({ delivered: { path: 'other.pdf' } })
+            }
+          })
+        )
+      ).toMatchObject([
+        { payload: { toolPresentation: { name: 'file_delivery', data: longFile } } }
+      ]);
+      const invalid = { ...call, callId: 'invalid' };
+      normalizer.normalize(event({ ...invalid, type: 'tool.started', input: longFile }));
+      expect(
+        normalizer.normalize(
+          event({
+            ...invalid,
+            type: 'tool.completed',
+            data: {
+              delivered: { path: 'source.ts' },
+              content: JSON.stringify({ delivered: { path: 'other.pdf' } })
+            },
+            summary: JSON.stringify({ delivered: { path: 'other.pdf' } })
+          })
+        )
+      ).toEqual([]);
       const partial = { ...call, callId: 'partial' };
       normalizer.normalize(
         event({ ...partial, type: 'tool.started', input: { path: 'slides.pdf' } })

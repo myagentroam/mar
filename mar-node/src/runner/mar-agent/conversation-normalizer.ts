@@ -1,4 +1,4 @@
-import { deliveryReceipt } from '../delivery-receipt.js';
+import { deliveryReceipt, structuredDeliveryReceipt } from '../delivery-receipt.js';
 import { miniAppArtifactSchema } from '@myagentroam/protocol';
 import type { ExecutionResult, AgentEvent } from '@myagentroam/agent';
 import { parseToolResultExtensions } from '@myagentroam/agent';
@@ -415,26 +415,31 @@ export class MarAgentConversationNormalizer {
           return [];
       }
       if (event.type === 'tool.started') return this.#toolStarted(event, options.nodeExecutionId);
-      if (isDeliveryTool(event.toolName) && event.type === 'tool.completed') {
-        const state = this.#tools.get(event.callId);
+      const pending = this.#tools.get(event.callId);
+      if (isDeliveryTool(event.toolName) || (pending && isDeliveryTool(pending.toolName))) {
+        // A late completion or failure must not settle a reused call ID in another turn.
         if (
-          !state?.active ||
-          state.executionId !== event.executionId ||
-          state.toolName !== event.toolName
+          !pending?.active ||
+          pending.executionId !== event.executionId ||
+          pending.toolName !== event.toolName ||
+          (pending.turnId !== undefined &&
+            event.turnId !== undefined &&
+            pending.turnId !== event.turnId)
         )
           return [];
-        state.active = false;
-        if (
-          state.inputTruncated ||
-          event.summaryTruncated ||
-          event.truncated ||
-          event.outputTruncation
-        )
-          return [];
-        const { toolPresentation } = deliveryReceipt(event.summary);
-        if (toolPresentation) {
+        if (event.type === 'tool.completed') {
+          pending.active = false;
+          // Older events have only a display summary. Never reconstruct a clipped receipt.
+          if (event.truncated || event.outputTruncation) return [];
+          if (event.data === undefined && (pending.inputTruncated || event.summaryTruncated))
+            return [];
+          const { toolPresentation } =
+            event.data === undefined
+              ? deliveryReceipt(event.summary)
+              : structuredDeliveryReceipt(record(event.data));
+          if (!toolPresentation) return [];
           const item = genericToolItem(
-            state.itemId,
+            pending.itemId,
             event.toolName,
             'COMPLETED',
             undefined,
@@ -444,7 +449,6 @@ export class MarAgentConversationNormalizer {
           item.payload.toolPresentation = toolPresentation;
           return [item];
         }
-        return [];
       }
       if (isNotificationTool(event.toolName)) {
         // Consume only a matching pending send. A replay or stale receipt must not close

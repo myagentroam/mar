@@ -1,3 +1,4 @@
+import { deliveryEventData } from '../../src/runner/mar-agent/delivery-event.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -357,4 +358,14 @@ describe('notification MCP capability', () => {
       await server.close();
     }
   });
+});
+
+it('limits the public delivery receipt by serialized bytes, not display characters', () => {
+  const file = { path: 'a'.repeat(4092) + '.pdf' };
+  expect(deliveryEventData({ ...file, private: 'not public' })).toEqual({ delivered: file });
+  const overhead = Buffer.byteLength(JSON.stringify({ delivered: { path: '.pdf' } }));
+  const length = 8192 - overhead;
+  const path = '文'.repeat(Math.floor(length / 3)) + 'a'.repeat(length % 3) + '.pdf';
+  expect(deliveryEventData({ path })).toEqual({ delivered: { path } });
+  expect(() => deliveryEventData({ path: 'a' + path })).toThrow('Markdown link');
 });

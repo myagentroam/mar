@@ -18,9 +18,18 @@ export function deliveryReceipt(value: unknown): {
   if (Array.isArray(value) && value.length === 1) value = value[0];
   if (!value || typeof value !== 'object') return {};
   const result = value as Record<string, unknown>;
-  if (result.isError) return {};
-  if (result.structuredContent || result.content || result.type === 'text')
+  if (result.structuredContent || result.content || result.type === 'text') {
+    if (result.isError) return {};
     return deliveryReceipt(result.structuredContent ?? result.content ?? result.text);
+  }
+  return structuredDeliveryReceipt(result);
+}
+
+/** Public event data has one authoritative field; never unwrap adjacent display text. */
+export function structuredDeliveryReceipt(
+  result: Record<string, unknown> | undefined
+): ReturnType<typeof deliveryReceipt> {
+  if (!result || result.isError) return {};
   const delivered = fileDeliverySchema.safeParse(result.delivered);
   return delivered.success
     ? { toolPresentation: { kind: 'EXTENSION', name: 'file_delivery', data: delivered.data } }

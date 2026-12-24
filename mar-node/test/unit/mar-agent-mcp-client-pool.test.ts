@@ -1,6 +1,10 @@
+import { LocalAgentHost as ExecutionHost } from '@myagentroam/agent/host';
+import { MarMcpBridge } from '../../src/service/mar-mcp-bridge.js';
+import { ExecutionMcpClient } from '../../src/runner/mar-agent/delivery-event.js';
+import { MarAgentConversationNormalizer } from '../../src/runner/mar-agent/conversation-normalizer.js';
 import { executionActivity } from './support/execution-activity.js';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -1183,3 +1187,90 @@ describe('MAR Agent MCP client pool', () => {
     }
   });
 });
+
+it.each([false, true])(
+  'preserves a long delivery through execution MCP and SDK events (Code Mode=%s)',
+  async (codeMode) => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-delivery-event-'));
+    const bridge = new MarMcpBridge(
+      (c) => c,
+      { supported: () => false, send: vi.fn() },
+      () => home
+    );
+    const directory = ('a'.repeat(99) + '/').repeat(20);
+    const delivered = { path: directory + 'report.html', title: 'Report' };
+    const name = 'mcp__mar__deliver';
+    const model = mcpResultModel(codeMode);
+    let round = 0;
+    const host = new ExecutionHost({ homeDirectory: home, workspace: home });
+    let client: ExecutionMcpClient | undefined;
+    try {
+      await mkdir(join(home, directory), { recursive: true });
+      await writeFile(join(home, delivered.path), 'Report');
+      const server = await bridge.prepare({
+        executionId: 'run',
+        sessionId: 'session',
+        workspaceId: 'workspace',
+        userId: 1,
+        source: 'MANUAL'
+      });
+      client = new ExecutionMcpClient({ servers: [server], cwd: home });
+      await client.prepare(new AbortController().signal);
+      host.bindExecutionExtensions({}, undefined, client);
+      const agent = await createMarAgent(
+        { mode: 'normal', host, models: [model], defaultModelId: model.id },
+        () => ({
+          configuration: model,
+          async *start(): AsyncIterable<ModelEvent> {
+            if (round++ === 0) {
+              yield {
+                type: 'client_tool.call',
+                callId: 'file',
+                name: codeMode ? 'run_code' : name,
+                arguments: codeMode
+                  ? {
+                      code: `observe.result(await tools.${name}(${JSON.stringify(delivered)}));`,
+                      permission: null
+                    }
+                  : delivered
+              };
+              yield { type: 'completed', reason: 'tool_use' };
+              return;
+            }
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        })
+      );
+      try {
+        const session = await agent.createSession({ workspace: home, title: 'Delivery' });
+        const run = session.run({ prompt: 'Deliver the report.' });
+        const events: AgentEvent[] = [];
+        for await (const e of run)
+          if (
+            (e.type === 'tool.started' ||
+              e.type === 'tool.completed' ||
+              e.type === 'tool.failed') &&
+            e.toolName === name
+          )
+            events.push(e);
+        await expect(run.result()).resolves.toMatchObject({ status: 'completed' });
+        expect(events.at(-1)).toMatchObject({
+          type: 'tool.completed',
+          summaryTruncated: true,
+          data: { delivered }
+        });
+        const normalizer = new MarAgentConversationNormalizer();
+        expect(events.flatMap((e) => normalizer.normalize(e))).toMatchObject([
+          { payload: { toolPresentation: { name: 'file_delivery', data: delivered } } }
+        ]);
+      } finally {
+        await agent.dispose();
+      }
+    } finally {
+      await client?.close();
+      await bridge.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);
