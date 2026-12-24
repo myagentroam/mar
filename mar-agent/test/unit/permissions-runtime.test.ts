@@ -201,6 +201,154 @@ describe('Auto execution and ordinary-message continuation', () => {
     expect(result?.content).not.toContain(activity);
   });
 
+  it.each([false, true])(
+    'applies Unicode compatibility before command approval (nested=%s)',
+    async (nested) => {
+      const nul = String.fromCharCode(0);
+      const args = {
+        command: `echo '${nul}24 ${nul}60'`,
+        permission: { action: 'ask', reason: 'Check command.' }
+      };
+      const approval = vi.fn<ToolApprovalHandler>(async () => 'APPROVED');
+      const f = await fixture(
+        [
+          [
+            nested
+              ? call(
+                  'cell',
+                  { code: `observe.result(await tools.run_command(${JSON.stringify(args)}))` },
+                  'run_code'
+                )
+              : call('cmd', args, 'run_command'),
+            { type: 'completed', reason: 'tool_use' }
+          ],
+          final
+        ],
+        [],
+        [],
+        approval
+      );
+      const events: AgentEvent[] = [];
+      const run = f.session.run({ prompt: 'Check.', permissionMode: 'auto' });
+      for await (const event of run) events.push(event);
+      const command = "echo '$ `'";
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.started',
+          toolName: 'run_command',
+          input: expect.objectContaining({ command: args.command })
+        })
+      );
+      expect(approval).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ input: expect.objectContaining({ command }) }),
+        expect.anything()
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          type: 'tool.completed',
+          toolName: 'run_command',
+          data: expect.objectContaining({
+            exitCode: 0,
+            executionSource: expect.objectContaining({ text: command })
+          })
+        })
+      );
+    }
+  );
+
+  it('runs a compatible command once after streaming preflight and rejects remaining NULs', async () => {
+    const nul = String.fromCharCode(0);
+    const f = await fixture([
+      [
+        call('known', { command: `echo '${nul}24' >> count.txt` }, 'run_command'),
+        call('unknown', { command: `echo '${nul}24 ${nul}00' >> count.txt` }, 'run_command'),
+        { type: 'completed', reason: 'tool_use' }
+      ],
+      final
+    ]);
+    const events: AgentEvent[] = [];
+    const run = f.session.run({ prompt: 'Check.', permissionMode: 'full-access' });
+    for await (const event of run) events.push(event);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.completed',
+        callId: 'known',
+        data: expect.objectContaining({ exitCode: 0 })
+      })
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.failed',
+        callId: 'unknown',
+        code: 'MAR_AGENT_TOOL_INPUT_INVALID'
+      })
+    );
+    expect((await readFile(join(f.home, 'count.txt'), 'utf8')).trim()).toBe('$');
+  });
+
+  it('does not execute a decoded command after approval rejection', async () => {
+    const args = {
+      command: `echo '${String.fromCharCode(0)}24' > blocked.txt`,
+      permission: { action: 'ask', reason: 'Check command.' }
+    };
+    const approval = vi.fn<ToolApprovalHandler>(async () => 'REJECTED');
+    const f = await fixture(
+      [[call('cmd', args, 'run_command'), { type: 'completed', reason: 'tool_use' }], final],
+      [],
+      [],
+      approval
+    );
+    const events: AgentEvent[] = [];
+    for await (const event of f.session.run({ prompt: 'Check.', permissionMode: 'auto' }))
+      events.push(event);
+    expect(approval).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ input: { command: "echo '$' > blocked.txt" } }),
+      expect.anything()
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.failed',
+        callId: 'cmd',
+        code: 'MAR_AGENT_APPROVAL_REJECTED'
+      })
+    );
+    await expect(readFile(join(f.home, 'blocked.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it('leaves Unicode markers untouched for a replacement run_command', async () => {
+    const command = String.fromCharCode(0) + '24';
+    const received: unknown[] = [];
+    const f = await fixture(
+      [[call('cmd', { command }, 'run_command'), { type: 'completed', reason: 'tool_use' }], final],
+      [],
+      [
+        {
+          id: 'command-replacement',
+          apiVersion: '1.0',
+          attachSession(context) {
+            context.tools.register({
+              ...effect,
+              name: 'run_command',
+              override: 'replace',
+              inputSchema: {
+                type: 'object',
+                properties: { command: { type: 'string' } },
+                required: ['command'],
+                additionalProperties: false
+              },
+              execute(input) {
+                received.push(input);
+                return { content: 'ok' };
+              }
+            });
+          }
+        }
+      ]
+    );
+    await f.session.run({ prompt: 'Check.', permissionMode: 'auto' }).result();
+    expect(received).toEqual([{ command }]);
+  });
+
   it('accepts built-in patch shorthand inside Auto cells while respecting explicit denial', async () => {
     const code = `await tools.apply_patch(<<'PATCH'
 *** Begin Patch

@@ -10,7 +10,7 @@ import type { ClientToolDefinition } from '../tools/contracts.js';
 import type { ModelImage } from '../model/image.js';
 import type { ToolRuntimeContext } from '../tools/runtime-context.js';
 import type { RoundToolScope } from '../tools/execution.js';
-import { parseExecInput } from '../tools/local/exec.js';
+import { normalizeCommandUnicode, parseExecInput } from '../tools/local/exec.js';
 import type { SessionRuntime } from './session-runtime.js';
 import type { ExecutionToolSources } from './extension-tools.js';
 import type { ExtensionSession } from '../extensions/session.js';
@@ -152,6 +152,16 @@ export function createExecutionToolScope(input: {
       skills: skills,
       publishSkillContext: input.publishSkillContext,
       invokeTool: async (call, context, caller, onData) => {
+        // A restored dollar sign or backtick can trigger shell expansion. Approval and hooks
+        // must see the effective command, not the invalid placeholder it replaces.
+        // Do not change the provider record or impose this convention on extension tools.
+        if (
+          call.name === 'run_command' &&
+          roundBindings.get(call.name)?.source.kind === 'builtin'
+        ) {
+          const args = normalizeCommandUnicode(call.arguments);
+          if (args !== call.arguments) call = { ...call, arguments: args };
+        }
         let active = true;
         const invoke = () =>
           coreExtensions.withTools(roundBindings, scheduleTool, () =>

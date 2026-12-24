@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { execToolInput, parseExecInput } from '../../src/tools/local/exec.js';
+import {
+  execToolInput,
+  parseExecInput,
+  normalizeCommandUnicode
+} from '../../src/tools/local/exec.js';
 import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 
 describe('exec input diagnostics', () => {
@@ -160,5 +164,43 @@ describe('exec input diagnostics', () => {
       action: 'start',
       command: 'test'
     });
+  });
+});
+
+describe('command Unicode compatibility', () => {
+  const nul = String.fromCharCode(0);
+  it('decodes only complete known suffixes without interpreting shell or JS syntax', () => {
+    const input = { command: '字' + nul + '24{role} ' + nul + '60/' + nul + '60', yieldMs: 0 };
+    expect(normalizeCommandUnicode(input)).toEqual({ command: '字${role} `/`', yieldMs: 0 });
+    expect(input.command).toContain(nul);
+  });
+  it('supports common quoting and template characters with either hex case', () => {
+    const parts = ['22', '27', '5C', '5c', '7B', '7d'];
+    expect(normalizeCommandUnicode({ command: parts.map((hex) => nul + hex).join(' ') })).toEqual({
+      command: [`"`, "'", '\\', '\\', '{', '}'].join(' ')
+    });
+  });
+  it('does not turn encoded control characters or shell separators into command syntax', () => {
+    for (const hex of ['09', '0a', '0D', '20', '26', '3b', '3C', '3e', '7C', '7f', 'ff']) {
+      const input = { command: 'x' + nul + hex };
+      expect(normalizeCommandUnicode(input)).toBe(input);
+    }
+  });
+  it.each(['', '2', '00', '41', '24a', '60F', '2400', '600', '0024', '24 ' + nul + 'ff'])(
+    'rejects unmatched or ambiguous suffix %# without partial conversion',
+    (suffix) => {
+      const input = { command: 'x' + nul + suffix };
+      expect(normalizeCommandUnicode(input)).toBe(input);
+      expect(() => execToolInput('run_command', normalizeCommandUnicode(input))).toThrowError(
+        /NUL/
+      );
+    }
+  );
+  it('leaves literal escape sequences, valid commands and stdin untouched', () => {
+    const input = { command: String.raw`echo \u000024 \x0060 \0`, data: nul + '24' };
+    expect(normalizeCommandUnicode(input)).toBe(input);
+    expect(
+      execToolInput('run_command_wait', { processId: 'p', action: 'write', data: input.data })
+    ).toMatchObject({ data: input.data });
   });
 });

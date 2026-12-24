@@ -151,6 +151,29 @@ export const execWaitToolDefinition: ClientToolDefinition = {
   }
 };
 
+// Model-generated commands have reached spawn with literal NUL + "24" in place of
+// a dollar sign and NUL + "60" in place of a backtick. Process arguments reject NUL
+// before the shell (or an embedded script's own placeholder replacement) can run.
+// Only the final command is eligible: valid JS also uses NUL as a temporary marker.
+// This is a compatibility convention, not proof of the original Unicode spelling.
+// Include related quotes, backslash and braces, but never consume a longer hex prefix.
+const unicodeSuffix = /^(?:22|24|27|5c|60|7b|7d)(?![0-9a-f])/i;
+
+export function normalizeCommandUnicode(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !('command' in input))
+    return input;
+  const { command } = input;
+  if (typeof command !== 'string' || !command.includes('\0')) return input;
+  const parts = command.split('\0');
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i]!;
+    // Never partially repair a command. The normal validator rejects any remaining NUL.
+    if (!unicodeSuffix.test(part)) return input;
+    parts[i] = String.fromCodePoint(Number.parseInt(part.slice(0, 2), 16)) + part.slice(2);
+  }
+  return { ...input, command: parts.join('') };
+}
+
 /** Validate the public entry points before delegating to the single process manager. */
 export function execToolInput(
   name: 'run_command' | 'run_command_wait',
