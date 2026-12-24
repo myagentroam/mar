@@ -1596,13 +1596,14 @@ test('Mini App management separates audience selection from publishing and prote
   const draft = {
     app: { entry: 'index.html' },
     name: '项目周报',
+    version: '1.2.0',
     description: '汇总本周进度与待办事项，标记负责人和截止时间。'.repeat(3)
   };
   const apps = [
     {
       appId: randomUUID(),
       draft,
-      published: draft,
+      published: { ...draft, version: '1.1.0' },
       organizationId: 1,
       canManage: true,
       canShare: true,
@@ -1647,6 +1648,9 @@ test('Mini App management separates audience selection from publishing and prote
   const details = page.getByRole('dialog', { name: '应用详情' });
   await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
   await expect(row.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
+  await expect(manager.getByText('版本', { exact: true })).toBeVisible();
+  await expect(row.getByText('1.1.0', { exact: true })).toBeVisible();
+  await expect(row.getByText('草稿 1.2.0', { exact: true })).toBeVisible();
   const layout = async () => ({
     search: (await manager.locator('.mar-filter-field').first().boundingBox())!.width,
     height: (await row.boundingBox())!.height,
@@ -1680,6 +1684,8 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(page.getByText(/分享链接永久失效/)).toBeVisible();
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await row.getByRole('button', { name: '项目周报', exact: true }).click();
+  await expect(details).toContainText('发布版本1.1.0');
+  await expect(details).toContainText('草稿版本1.2.0');
   await details.getByRole('button', { name: '发布新版' }).click();
   await expect(dialog.getByText(/研发中心 \/ 产品组/)).toBeVisible();
   await expect(dialog.getByText(/2 个有效分享链接/)).toBeVisible();

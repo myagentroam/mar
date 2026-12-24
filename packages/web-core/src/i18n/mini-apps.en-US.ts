@@ -1,4 +1,7 @@
 export const miniAppsEnUS = {
+  version: 'Version',
+  draftRelease: 'Draft {version}',
+  versionUnset: 'Not specified',
   draftVersion: 'Draft version',
   publishedVersion: 'Published version',
   currentVersion: 'Current version',

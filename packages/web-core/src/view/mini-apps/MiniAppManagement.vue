@@ -85,6 +85,10 @@ const list = computed(() =>
       app,
       name: app.draft.name || app.draft.shortName || app.appId,
       owner: catalog.ownerLabel(app.organizationId),
+      publishedVersion:
+        app.published?.version ??
+        (app.releaseGeneration != null ? `#${app.releaseGeneration}` : '—'),
+      draftVersion: app.draft.version ?? t('miniApps.versionUnset'),
       state: !app.published
         ? 'unpublished'
         : app.publishedSnapshotId === app.draftSnapshotId
@@ -241,9 +245,6 @@ function canPublish(app: MiniAppSummary) {
                     <MarButton link class="name" @click.stop="selectedId = row.appId">{{
                       row.name
                     }}</MarButton>
-                    <span v-if="row.app.draft.version" class="meta release">{{
-                      row.app.draft.version
-                    }}</span>
                     <div
                       v-if="row.app.draft.description"
                       class="meta description"
@@ -256,6 +257,18 @@ function canPublish(app: MiniAppSummary) {
               </template></MarTableColumn
             >
             <MarTableColumn prop="owner" sortable min-width="146" :label="t('miniApps.scope')" />
+            <MarTableColumn min-width="150" :label="t('miniApps.version')">
+              <template #default="{ row }">
+                <div class="release" v-if="row.app.published">{{ row.publishedVersion }}</div>
+                <div
+                  class="release"
+                  v-if="row.state !== 'published'"
+                  :class="{ meta: row.app.published }"
+                >
+                  {{ t('miniApps.draftRelease', { version: row.draftVersion }) }}
+                </div>
+              </template>
+            </MarTableColumn>
             <MarTableColumn min-width="115" :label="t('miniApps.status')"
               ><template #default="{ row }"
                 ><MarTag
@@ -341,15 +354,13 @@ function canPublish(app: MiniAppSummary) {
           detail.appId
         }}</MarDescriptionsItem>
         <MarDescriptionsItem :label="t('miniApps.appEntry')">{{ detail.name }}</MarDescriptionsItem>
+        <MarDescriptionsItem v-if="detail.app.published" :label="t('miniApps.publishedVersion')">{{
+          detail.publishedVersion
+        }}</MarDescriptionsItem>
         <MarDescriptionsItem
-          v-if="detail.app.draft.version && detail.state !== 'published'"
+          v-if="detail.state !== 'published'"
           :label="t('miniApps.draftVersion')"
-          >{{ detail.app.draft.version }}</MarDescriptionsItem
-        >
-        <MarDescriptionsItem
-          v-if="detail.app.published?.version"
-          :label="t('miniApps.publishedVersion')"
-          >{{ detail.app.published.version }}</MarDescriptionsItem
+          >{{ detail.draftVersion }}</MarDescriptionsItem
         >
         <MarDescriptionsItem
           v-if="detail.app.draft.description"
@@ -502,7 +513,6 @@ function canPublish(app: MiniAppSummary) {
   overflow-wrap: anywhere;
 }
 .release {
-  margin-inline-start: 8px;
   overflow-wrap: anywhere;
 }
 .name {

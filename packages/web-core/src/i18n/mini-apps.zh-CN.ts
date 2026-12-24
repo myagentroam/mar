@@ -1,4 +1,7 @@
 export const miniAppsZhCN = {
+  version: '版本',
+  draftRelease: '草稿 {version}',
+  versionUnset: '未填写',
   draftVersion: '草稿版本',
   publishedVersion: '发布版本',
   currentVersion: '当前版本',
