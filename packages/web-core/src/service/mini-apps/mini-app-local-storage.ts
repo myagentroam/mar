@@ -36,13 +36,12 @@ function encode(value: unknown): string {
 /** One owner per host page. Synchronous storage preserves port order; only failed draft
  * operations outlive a handle, so the replacement frame can recover without keeping it alive. */
 export function createMiniAppLocalStorage(options: MiniAppStorageOptions) {
-  const drafts = new Map<string, { users: number; pending?: string | null }>();
+  const pending = new Map<string, string | null>();
   function persist(storage: StorageArea, id: string, value: string | null) {
     if (value === null) storage.removeItem(id);
     else storage.setItem(id, value);
   }
   function open(scope: MiniAppLocalScope) {
-    const reservations = new Set<string>();
     let closed = false;
     const prefix = [
       scope.userId,
@@ -61,40 +60,34 @@ export function createMiniAppLocalStorage(options: MiniAppStorageOptions) {
           draft && scope.source === 'preview' ? scope.snapshotId : null,
           key
         ]);
-      if (!draft) return { id, storage: options.preferences };
-      let slot = drafts.get(id);
-      if (!slot) {
-        if (drafts.size >= options.maxDraftKeys) throw Error('LOCAL_CAPACITY_EXCEEDED');
-        slot = { users: 0 };
-        drafts.set(id, slot);
-      }
-      if (!reservations.has(id)) {
-        reservations.add(id);
-        slot.users++;
-      }
-      return { id, storage: options.drafts, slot };
+      return { id, draft, storage: draft ? options.drafts : options.preferences };
     }
     function write(key: string, value: string | null) {
       if (value !== null && bytes.encode(value).length > options.maxValueBytes)
         throw Error('LOCAL_CAPACITY_EXCEEDED');
-      const { id, storage, slot } = resolve(key);
-      if (slot) slot.pending = value;
+      const { id, storage, draft } = resolve(key);
       try {
         persist(storage(), id, value);
       } catch {
+        // Only unpersisted operations need recovery space, independent of frame lifetime.
+        if (draft) {
+          if (!pending.has(id) && pending.size >= options.maxDraftKeys)
+            throw Error('LOCAL_CAPACITY_EXCEEDED');
+          pending.set(id, value);
+        }
         throw Error('LOCAL_WRITE_FAILED');
       }
-      if (slot) delete slot.pending;
+      if (draft) pending.delete(id);
     }
     return {
       get(key: string) {
-        const { id, storage, slot } = resolve(key);
-        let raw = slot?.pending;
+        const { id, storage } = resolve(key);
+        let raw = pending.get(id);
         if (raw !== undefined) {
           // A failed delete shadows the old disk value just like a failed replacement.
           try {
             persist(storage(), id, raw);
-            delete slot!.pending;
+            pending.delete(id);
           } catch {
             /* Keep the in-page copy. */
           }
@@ -120,11 +113,6 @@ export function createMiniAppLocalStorage(options: MiniAppStorageOptions) {
       },
       close() {
         closed = true;
-        for (const id of reservations) {
-          const slot = drafts.get(id)!;
-          if (--slot.users === 0 && slot.pending === undefined) drafts.delete(id);
-        }
-        reservations.clear();
       }
     };
   }
