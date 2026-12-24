@@ -1630,18 +1630,39 @@ describe('MAR Agent hosted conversation runtime', () => {
           createAgentWithAdapter(options, (configuration) => ({
             configuration,
             async *start(request): AsyncIterable<ModelEvent> {
-              if (calls++ === 0) {
-                const names = request.tools.map((tool) => tool.name);
-                expect(names.filter((name) => name.includes('automation'))).toEqual(
-                  codeMode ? [] : ['automation']
-                );
-                if (codeMode) {
-                  const catalog = JSON.stringify(
-                    request.tools.find((tool) => tool.name === 'run_code')
-                  );
-                  expect(catalog).toContain('automation');
-                  expect(catalog).not.toContain('list_automations');
-                }
+              const round = calls++;
+              if (round === 0) {
+                const catalog = JSON.stringify(request.tools);
+                expect(catalog).not.toContain('automation');
+                expect(catalog).not.toContain('list_automations');
+                const messages = JSON.stringify(request.messages);
+                expect(messages).toContain('Tool automation: [deferred]');
+                expect(messages).toContain('run history');
+                expect(messages).not.toContain('Hourly takes minutes');
+                const search = { query: 'List scheduled tasks in this chat' };
+                yield {
+                  type: 'client_tool.call',
+                  callId: 'search',
+                  name: codeMode ? 'run_code' : 'tool_search',
+                  arguments: codeMode
+                    ? {
+                        code: `await tools.tool_search(${JSON.stringify(search)});`,
+                        permission: null
+                      }
+                    : search
+                };
+                yield { type: 'completed', reason: 'tool_use' };
+                return;
+              }
+              if (round === 1) {
+                expect(
+                  request.messages.some((message) =>
+                    codeMode
+                      ? message.content.includes('<mcp_discovery>') &&
+                        message.content.includes('automation')
+                      : message.toolSearchTools?.some((tool) => tool.name === 'automation')
+                  )
+                ).toBe(true);
                 yield {
                   type: 'client_tool.call',
                   callId: 'list',

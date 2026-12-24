@@ -51,6 +51,8 @@ const automation = {
     additionalProperties: false
   }
 };
+// Host tools use the same search registry as MCP but supply their own discovery text.
+const automationCatalog = { source: 'Chat scheduled tasks', revision: '1' };
 const notification = {
   name: 'mar_send_notification',
   parallelSafety: 'serial' as const,
@@ -68,6 +70,19 @@ export function conversationAutomationTools(
   return {
     isToolAvailable: (_name, ctx) => ctx.sessionId === sessionId,
     tools: [...(invoke ? [automation] : []), ...(notify ? [notification] : [])],
+    deferredTools: invoke ? [{ ...automationCatalog, name: automation.name }] : [],
+    skillCatalogs: invoke
+      ? [
+          {
+            ...automationCatalog,
+            files: [],
+            describe: ({ tools }) =>
+              tools.has(automation.name)
+                ? `Tool ${automation.name}: [deferred] Create, list, inspect, update, pause or resume scheduled tasks in this chat and view their run history.`
+                : ''
+          }
+        ]
+      : [],
     executeTool: async (call, ctx) => {
       ctx.signal.throwIfAborted();
       if (call.name === notification.name && notify) {

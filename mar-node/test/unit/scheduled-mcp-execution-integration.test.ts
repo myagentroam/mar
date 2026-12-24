@@ -226,7 +226,7 @@ it.each(
     (configuration) => [false, true].map((codeMode) => ({ ...configuration, codeMode }))
   )
 )(
-  'creates a scheduled task after queue handoff with stable tool exposure and revoked old capability: $protocol codeMode=$codeMode',
+  'creates a scheduled task after queue handoff with deferred tool discovery and revoked old capability: $protocol codeMode=$codeMode',
   async (configuration) => {
     const home = await mkdtemp(join(tmpdir(), 'mar-schedule-handoff-'));
     const database = new NodeDatabase(':memory:', 'schedule-handoff');
@@ -277,8 +277,8 @@ it.each(
     const host = new LocalAgentHost({ homeDirectory: home, workspace: home });
     let latestInput = '';
     const requests: Array<{
-      tools: Array<{ name: string; description: string }>;
-      toolSetId?: string;
+      tools: unknown;
+      payload: string;
     }> = [];
     const model: AgentModelConfiguration = {
       ...configuration,
@@ -309,24 +309,30 @@ it.each(
       );
       requests.push({
         tools: body.tools ?? liteTools?.tools,
-        ...(liteTools ? { toolSetId: liteTools.id } : {})
+        payload: String(init?.body)
       });
-      const toolCall = round === 0 || round === 2;
+      const search = round === 2;
+      const toolCall = round === 0 || search || round === 3;
       const query = round === 0;
       const action = `mcp__mar_automation__${query ? 'list_automations' : 'create_automation'}`;
       const toolInput = query
         ? {}
         : { name: 'Build check', objective: 'Check the build', triggers: dailyTriggers('09:00') };
       const programmatic = configuration.codeMode;
-      const name = programmatic ? 'run_code' : action;
+      const searchInput = { query: 'Create a daily scheduled task in this conversation' };
+      const name = programmatic ? 'run_code' : search ? 'tool_search' : action;
       const arguments_ = programmatic
         ? {
-            code: `const result = await tools.${action}(${JSON.stringify(toolInput)});
+            code: search
+              ? `await tools.tool_search(${JSON.stringify(searchInput)});`
+              : `const result = await tools.${action}(${JSON.stringify(toolInput)});
               observe.result(result);
               state.receipt = result.data;
               observe.text(${query ? "'listed:' + state.receipt.items.length" : "'created:' + state.receipt.taskId"});`
           }
-        : toolInput;
+        : search
+          ? searchInput
+          : toolInput;
       let events: unknown[];
       if (configuration.protocol === 'ANTHROPIC_MESSAGES') {
         events = [
@@ -364,7 +370,14 @@ it.each(
               name,
               ...(programmatic
                 ? { type: 'custom_tool_call', input: 'code' in arguments_ ? arguments_.code : '' }
-                : { type: 'function_call', arguments: JSON.stringify(arguments_) })
+                : search
+                  ? {
+                      type: 'tool_search_call',
+                      execution: 'client',
+                      status: 'completed',
+                      arguments: searchInput
+                    }
+                  : { type: 'function_call', arguments: JSON.stringify(arguments_) })
             }
           : {
               id: `item-${round}`,
@@ -500,7 +513,7 @@ it.each(
         ownerUserId: 7
       });
       const taskId = task.id;
-      expect(requests).toHaveLength(4);
+      expect(requests).toHaveLength(5);
       if (configuration.codeMode) expect(latestInput).toContain(`created:${taskId}`);
       expect(requests[0]!.tools).toEqual(requests[2]!.tools);
       const receipt = await pools[1]!.call('mcp__mar_automation__get_automation', { taskId });
@@ -546,17 +559,21 @@ it.each(
         revision: 4
       });
 
-      expect(
-        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_automation__create_automation')
-      ).toBe(!configuration.codeMode);
-      expect(
-        requests[0]!.tools.some((tool) => tool.name === 'mcp__mar_automation__get_automation')
-      ).toBe(!configuration.codeMode);
+      for (const request of [requests[0]!, requests[2]!]) {
+        expect(request.payload).toContain('scheduled tasks');
+        expect(request.payload).toContain('run history');
+        for (const tool of Object.values(NODE_MCP.schedule.tools)) {
+          const name = `mcp__mar_automation__${tool}`;
+          expect(request.payload).toContain(name);
+          expect(JSON.stringify(request.tools)).not.toContain(name);
+        }
+        expect(request.payload).not.toContain('Hourly takes minutes');
+      }
+      expect(requests[3]!.payload).toContain('Daily at 10:00 and 20:00');
+      expect(requests[3]!.payload).toContain('Hourly takes minutes');
       for (const action of ['create', 'update']) {
         const name = `mcp__mar_automation__${action}_automation`;
-        const scheduledTool = configuration.codeMode
-          ? pools[0]!.definitions().find((tool) => tool.name === name)
-          : requests[0]!.tools.find((tool) => tool.name === name);
+        const scheduledTool = pools[0]!.definitions().find((tool) => tool.name === name);
         expect(scheduledTool?.description).toContain('The objective is what to do at each trigger');
         expect(scheduledTool?.description).toContain('system cron');
         if (action === 'create') {
@@ -574,10 +591,6 @@ it.each(
         expect(metadata).not.toContain('verbatim as a user message');
         expect(metadata).not.toContain('starts without');
       }
-      if (configuration.codeMode)
-        expect(requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
-          'mcp__mar_automation__get_automation'
-        );
       runtime.revokeExecutionMcps(secondExecution);
       await expect(
         pools[1]!.call('mcp__mar_automation__get_automation', { taskId })

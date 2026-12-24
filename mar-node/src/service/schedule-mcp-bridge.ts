@@ -25,6 +25,10 @@ export class ScheduleMcpBridge {
   readonly #pending = new Map<string, Promise<unknown>>();
   readonly #endpoint = new BuiltinMcpEndpoint({
     name: NODE_MCP.schedule.name,
+    // Keep scheduling schemas behind Tool Search without changing either caller path.
+    exposure: 'deferred',
+    instructions:
+      'Create, list, inspect and update scheduled tasks in this conversation and view their run history.',
     callers: Object.fromEntries(
       Object.values(NODE_MCP.schedule.tools).map((tool) => [tool, ['direct', 'programmatic']])
     ),

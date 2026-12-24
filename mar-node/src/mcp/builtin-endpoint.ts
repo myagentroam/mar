@@ -16,6 +16,7 @@ export class BuiltinMcpEndpoint<Claims extends object> {
   constructor(
     private readonly options: {
       readonly name: string;
+      readonly exposure?: ResolvedMcpServer['exposure'];
       readonly instructions?: string;
       readonly callers: NonNullable<ResolvedMcpServer['allowedToolCallers']>;
       readonly verify: (token: unknown) => Claims | undefined;
@@ -60,7 +61,7 @@ export class BuiltinMcpEndpoint<Claims extends object> {
       url,
       headers: { Authorization: `Bearer ${token}` },
       requestScopedHeaders: true,
-      exposure: 'direct',
+      exposure: this.options.exposure ?? 'direct',
       defaultToolCallers: ['direct'],
       allowedToolCallers: this.options.callers
     };
