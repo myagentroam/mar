@@ -2345,6 +2345,10 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
           const bytes = await readFile(join(directory, name + '.zip'));
           const { appId, draftSnapshotId } = await upload('?creationId=' + randomUUID(), bytes);
           const before = await cli('extension', 'preview', appId, '--snapshot', draftSnapshotId);
+          expect(before.instanceId).toBeTruthy();
+          expect(await cli('extension', 'preview', appId, '--snapshot', draftSnapshotId)).toEqual(
+            before
+          );
           const shell = page.locator('.console-shell');
           const pet = page.locator('[data-mar-bot]');
           if (name === 'mar-theme')
