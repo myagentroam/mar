@@ -2257,6 +2257,11 @@ test('File deliveries appear after the final reply only on success', async ({ pa
       expect((await cards.first().boundingBox())!.y).toBeGreaterThan(
         (await timeline.locator('.agent-markdown').last().boundingBox())!.y
       );
+    if (scene !== 'running') {
+      const last = await cards.last().boundingBox();
+      const list = await timeline.locator('.artifact').boundingBox();
+      expect(last!.width).toBeGreaterThan(list!.width * 0.9);
+    }
     if (scene === 'multiple' || scene === 'mobile' || scene === 'mixed') {
       const [first, second, third] = await cards.evaluateAll((rows) =>
         rows.map((row) => row.getBoundingClientRect().toJSON())
@@ -2303,6 +2308,9 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   expect(await columns()).toBe(1);
   await page.setViewportSize({ width: 960, height: 840 });
   await expect.poll(columns).toBe(2);
+  expect((await files.last().boundingBox())!.width).toBe(
+    (await files.first().boundingBox())!.width
+  );
   await page
     .locator('.conversation-timeline')
     .screenshot({ path: testInfo.outputPath('delivery-app.png'), animations: 'disabled' });

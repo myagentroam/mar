@@ -40,6 +40,53 @@ async function fixture(runner: 'codex' | 'claude-code', id: string, cwd = '/work
 }
 
 describe('native transcript ownership and lazy page projection', () => {
+  it('restores only successful Codex deliveries from JSONL history', async () => {
+    const f = await fixture('codex', 'deliveries');
+    await f.write([
+      { type: 'session_meta', payload: { id: 'deliveries', cwd: f.cwd } },
+      {
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: 'Send the report' }]
+        }
+      },
+      ...['completed', 'failed', 'interrupted', 'declined', 'inProgress'].flatMap((status) => [
+        {
+          type: 'response_item',
+          payload: {
+            type: 'function_call',
+            call_id: status,
+            name: 'mcp__mar__deliver',
+            arguments: '{}'
+          }
+        },
+        {
+          type: 'response_item',
+          payload: {
+            type: 'function_call_output',
+            call_id: status,
+            status,
+            output: JSON.stringify({ delivered: { path: status + '.pdf' } })
+          }
+        }
+      ])
+    ]);
+    await discoverNativeSessions('codex', f.cwd);
+    const history = await readNativeSession('codex', f.cwd, 'deliveries');
+    const page = nativeConversationPage(
+      { id: 'managed', runner: 'codex' } as NodeAgentSession,
+      history!,
+      { limit: 10 }
+    );
+    const calls = page.turns.flatMap((t) => t.items).filter((i) => i.kind === 'tool_call');
+    expect(calls).toHaveLength(5);
+    expect(calls[0]?.payload).toMatchObject({
+      toolPresentation: { name: 'file_delivery', data: { path: 'completed.pdf' } }
+    });
+    for (const call of calls.slice(1)) expect(call.payload).not.toHaveProperty('toolPresentation');
+  });
   it.each(['codex', 'claude-code'] as const)(
     'preserves %s locally clipped output through native history',
     async (runner) => {

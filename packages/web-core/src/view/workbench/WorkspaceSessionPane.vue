@@ -27,14 +27,14 @@ import ComposerAttachments from '../composer/ComposerAttachments.vue';
 import ComposerCommandPicker from '../composer/ComposerCommandPicker.vue';
 import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
 import type { WorkbenchBrowserLink } from '../../service/browser-link-routing.js';
-import { isHtmlFile, workspaceFileTarget } from '../../util/file-preview.js';
 import type { OpenSessionReference } from '../../util/session-reference.js';
 
 const props = defineProps<{
   pane: 'main' | 'aside';
   connection: 'ready' | 'offline' | 'reconnecting';
   controller: WorkspaceSessionPaneView;
-  openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean, timeline?: boolean) => boolean;
+  openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
+  isCurrentWorkspace: (scope: WorkbenchBrowserLink['source'] | undefined) => boolean;
   navigateSession?: OpenSessionReference;
   collaborationEnabled?: boolean;
   asideReady?: boolean;
@@ -64,27 +64,8 @@ const openFile: WorkspaceSessionPaneView['openAgentFile'] = (
   attachment,
   heading
 ) => {
-  if (paused.value) return;
-  const source = workspaceTarget.value;
-  const file =
-    source &&
-    props.openBrowserLink &&
-    line === undefined &&
-    column === undefined &&
-    isHtmlFile(path)
-      ? workspaceFileTarget(
-          path,
-          props.controller.selectedWorkspace.value?.path,
-          window.location.origin
-        )
-      : undefined;
-  if (
-    source &&
-    file &&
-    !/^(?:\/|[a-z]:)/iu.test(file.path) &&
-    props.openBrowserLink?.({ kind: 'html', source, path: file.path }, alternate ?? false, true)
-  )
-    return;
+  // Links and deliveries already carry file paths, not URL syntax.
+  if (paused.value || !props.isCurrentWorkspace(workspaceTarget.value)) return;
   props.controller.openAgentFile(path, line, column, alternate, attachment, heading);
 };
 const presentation = proxyRefs(props.controller.presentation);

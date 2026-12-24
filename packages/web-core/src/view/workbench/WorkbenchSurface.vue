@@ -179,11 +179,7 @@ function openBrowserHistory(url: string): void {
   browserData.value = undefined;
   openInNodeBrowser(scope, url);
 }
-function routeBrowserLink(
-  link: WorkbenchBrowserLink,
-  alternate: boolean,
-  timeline = false
-): boolean {
+function routeBrowserLink(link: WorkbenchBrowserLink, alternate: boolean): boolean {
   if (!atBrowserScope(link.source)) return true;
   const route = routeWorkbenchBrowserLink(
     link,
@@ -192,8 +188,7 @@ function routeBrowserLink(
   );
   if (!route) return false;
   if (link.kind === 'html') {
-    if (timeline ? alternate : route.destination === 'external')
-      props.page.application.openHtmlExternal(link.path);
+    if (route.destination === 'external') props.page.application.openHtmlExternal(link.path);
     else props.page.aside.openHtmlAside(link.path);
   } else if (route.destination === 'mar') openInNodeBrowser(link.source, link.url);
   else window.open(link.url, '_blank', 'noopener,noreferrer');
@@ -1108,6 +1103,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :connection="connection"
             :controller="page.mainPaneController"
             :navigate-session="navigateSession"
+            :is-current-workspace="atBrowserScope"
             :open-browser-link="routeBrowserLink"
             :aside-ready="page.aside.asideState?.active !== undefined"
             :aside-controls="asideSurfaceId"
@@ -1395,6 +1391,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :connection="connection"
                     :controller="page.aside.asidePaneController"
                     :navigate-session="navigateSession"
+                    :is-current-workspace="atBrowserScope"
                     :open-browser-link="routeBrowserLink"
                     :collaboration-enabled="collaborationEnabled"
                     :collaboration-open-session-id="collaborationDialog?.sessionId"

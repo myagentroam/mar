@@ -15,7 +15,7 @@ import { compactRunnerValue as compactValue, publicOutputSnapshot } from '../nor
 import { stripGoalStartPrompt, publicGoalHistoryText } from '../../service/goal-runtime.js';
 import { parseCodexComposerImageMarkers } from './composer-image-markers.js';
 import { codexTranscriptSourceItemId } from './conversation-parser.js';
-import { normalizeCodexTool } from './tool-normalizer.js';
+import { codexToolSucceeded, normalizeCodexTool } from './tool-normalizer.js';
 function parse(_path: string, window: JsonlBackwardWindow): ParsedNativeTranscript | undefined {
   const { content, truncated } = window;
   let cwd: string | undefined;
@@ -174,7 +174,9 @@ function codexToolUsesOf(
       inputTruncated: summary.truncated,
       outputSummary: null,
       outputTruncated: false,
-      failed: false,
+      failed:
+        payload['error'] != null ||
+        ['failed', 'declined', 'interrupted'].includes(String(payload['status'])),
       createdAt
     }
   ];
@@ -201,7 +203,7 @@ function codexToolResultsOf(
       kind: 'tool_result',
       toolUseId,
       output: output.text,
-      failed: payload['status'] === 'failed' || payload['error'] !== undefined,
+      failed: !codexToolSucceeded(payload),
       truncated: output.truncated,
       ...(imageAttachments.length === 0 ? {} : { imageAttachments }),
       createdAt
@@ -446,7 +448,7 @@ function withToolResult(
     outputSummary: result.output,
     outputTruncated: result.truncated,
     ...(imageAttachments === undefined ? {} : { imageAttachments }),
-    failed: result.failed
+    failed: call.failed || result.failed
   };
 }
 function workspacePath(record: Record<string, unknown>): string | undefined {
@@ -627,6 +629,7 @@ export const codexNativeTranscriptAdapter: NativeTranscriptAdapter = {
           outputSummary: entry.outputSummary,
           inputTruncated: entry.inputTruncated,
           outputTruncated: entry.outputTruncated,
+          failed: entry.failed,
           ...(entry.outputTruncated ? { outputDirection: 'HEAD' as const } : {}),
           ...(entry.imageAttachments === undefined ? {} : { attachments: entry.imageAttachments })
         }),

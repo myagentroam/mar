@@ -85,6 +85,8 @@ it('pairs Codex output with its own delivery call in either history order', () =
   for (const pair of [
     [{ ...call, name: 'other' }, result],
     [call, { ...result, status: 'failed' }],
+    [call, { ...result, error: { message: 'not delivered' } }],
+    [{ ...call, status: 'failed' }, result],
     [call, { ...result, call_id: 'b' }]
   ])
     for (const item of project(pair)) expect(item.payload).not.toHaveProperty('toolPresentation');
@@ -107,6 +109,18 @@ it('ignores unsuccessful native calls even when they contain a valid-looking res
     tool: 'deliver',
     result: { content: [{ type: 'text', text: output }] }
   };
+  const dynamic = { type: 'dynamicToolCall', id: 'd', name: 'mcp__mar__deliver', output };
+  for (const state of [
+    { status: 'failed' },
+    { status: 'inProgress' },
+    { error: { message: 'failed' } }
+  ]) {
+    const raw = { ...dynamic, ...state };
+    expect(codexLiveConversationItem(raw, true)?.payload).not.toHaveProperty('toolPresentation');
+    expect(
+      codexOfficialItems({ id: 'session' } as never, 'turn', [raw], 0, 1, 2)[0]?.payload
+    ).not.toHaveProperty('toolPresentation');
+  }
   const history = (status: string) =>
     codexOfficialItems({ id: 'session' } as never, 'turn', [{ ...call, status }], 0, 1, 2)[0]
       ?.payload;

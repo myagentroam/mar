@@ -13,6 +13,11 @@ export type CodexNormalizedTool = {
   readonly payload: Record<string, unknown>;
 };
 
+// Persisted outputs may omit status. An explicit error or non-final status takes precedence.
+export function codexToolSucceeded(value: Record<string, unknown>): boolean {
+  return value.error == null && (value.status == null || value.status === 'completed');
+}
+
 export function normalizeCodexTool(input: {
   readonly name: string;
   readonly namespace?: string;
@@ -24,6 +29,7 @@ export function normalizeCodexTool(input: {
   readonly outputTruncated?: boolean;
   readonly outputDirection?: 'HEAD' | 'SOURCE';
   readonly outputOnly?: boolean;
+  readonly failed?: boolean;
   readonly attachments?: readonly unknown[];
 }): CodexNormalizedTool {
   const name = compactRunnerText(input.name, 128) || 'tool';
@@ -91,7 +97,7 @@ export function normalizeCodexTool(input: {
     kind: 'tool_call',
     payload: {
       title: name,
-      ...(name === 'mcp__mar__deliver' && !outputDirection
+      ...(name === 'mcp__mar__deliver' && !input.failed && !outputDirection
         ? deliveryReceipt(input.outputSummary)
         : {}),
       namespace: compactRunnerText(input.namespace ?? 'codex', 128),

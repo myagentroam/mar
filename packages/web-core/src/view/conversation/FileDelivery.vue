@@ -70,7 +70,7 @@ ul {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: 28px;
   }
-  .file-delivery:only-child {
+  .file-delivery:last-child:nth-child(odd) {
     grid-column: 1/-1;
   }
   .file-delivery:nth-child(2) {

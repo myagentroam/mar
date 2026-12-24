@@ -162,7 +162,7 @@ import type {
   NodeMessageAttachmentInput
 } from '../../runtime-model.js';
 import { parseCodexComposerImageMarkers } from './composer-image-markers.js';
-import { normalizeCodexTool } from './tool-normalizer.js';
+import { codexToolSucceeded, normalizeCodexTool } from './tool-normalizer.js';
 import { shellExecution } from '../execution-presentation.js';
 import { publicToolOutput } from '../normalization.js';
 import { publicGoalHistoryText } from '../../service/goal-runtime.js';
@@ -705,6 +705,7 @@ export function mergeCodexCustomToolItems(
   const output = resultPayload.output;
   const receipt =
     invocationPayload.toolName === 'mcp__mar__deliver' &&
+    (invocation.status === 'COMPLETED' || invocation.status === 'IN_PROGRESS') &&
     result.status === 'COMPLETED' &&
     isPlainRecord(output) &&
     !output.truncation &&
@@ -807,8 +808,7 @@ function codexDelivery(value: Record<string, unknown>, status: PublicConversatio
   return value.server === 'mar' &&
     value.tool === 'deliver' &&
     status === 'COMPLETED' &&
-    (value.status == null || value.status === 'completed') &&
-    !value.error
+    codexToolSucceeded(value)
     ? deliveryReceipt(value.result)
     : {};
 }
@@ -1003,6 +1003,7 @@ export function codexOfficialItem(
       inputTruncated: input.truncated,
       outputSummary:
         output === undefined ? null : typeof output === 'string' ? output : JSON.stringify(output),
+      failed: !codexToolSucceeded(value),
       outputTruncated: false,
       outputOnly:
         value.type === 'custom_tool_call_output' ||
@@ -1012,6 +1013,7 @@ export function codexOfficialItem(
     });
     return {
       ...base,
+      ...(value.error != null ? { status: 'FAILED' as const } : {}),
       kind: normalized.kind,
       payload: normalized.payload
     };
@@ -1244,6 +1246,7 @@ export function codexLiveConversationItem(
       outputSummary:
         output === undefined ? null : typeof output === 'string' ? output : JSON.stringify(output),
       truncated: input.truncated,
+      failed: !codexToolSucceeded(value) || (!completed && value.status == null),
       outputTruncated: false,
       outputOnly,
       attachments: imageAttachments

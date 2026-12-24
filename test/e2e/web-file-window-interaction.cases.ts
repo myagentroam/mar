@@ -120,7 +120,7 @@ test('Workspace HTML conversation links and Files preview use a single site with
       segmentId: 'turn-1:segment:0',
       segmentIndex: 0,
       payload: {
-        text: '[First HTML](index.html)\n\n[Second HTML](second.htm)',
+        text: '[First HTML](index.html)\n\n[Second HTML](second.htm)\n\n[Literal escape](sales%2520report.html)',
         format: 'markdown',
         model: null
       }
@@ -182,7 +182,8 @@ test('Workspace HTML conversation links and Files preview use a single site with
   for (const [link, path] of [
     [first, 'index.html'],
     [first, 'index.html'],
-    [second, 'second.htm']
+    [second, 'second.htm'],
+    [page.getByRole('link', { name: 'Literal escape' }), 'sales%20report.html']
   ] as const) {
     const [popup] = await Promise.all([
       page.waitForEvent('popup'),
@@ -197,7 +198,7 @@ test('Workspace HTML conversation links and Files preview use a single site with
     await popup.close();
     await expectSharedSite('second.htm');
   }
-  expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
+  expect(grants).toEqual(['index.html', 'index.html', 'second.htm', 'sales%20report.html']);
   await page.getByRole('tab', { name: '文件', exact: true }).click();
   const row = page.locator('.file-tree-row[data-file-path="index.html"]');
   await row.hover();
@@ -232,7 +233,7 @@ test('Workspace HTML conversation links and Files preview use a single site with
   });
   await expect(aside).not.toHaveAttribute('inert');
   await expectSharedSite();
-  expect(grants).toEqual(['index.html', 'index.html', 'second.htm']);
+  expect(grants).toEqual(['index.html', 'index.html', 'second.htm', 'sales%20report.html']);
   await page
     .locator('.workbench-aside')
     .getByRole('button', { name: '关闭 index.html', exact: true })
