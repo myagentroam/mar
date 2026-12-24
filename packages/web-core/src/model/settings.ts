@@ -1,4 +1,6 @@
 export type SettingsSection =
+  | 'model-order'
+  | 'my-apps'
   | 'account'
   | 'api-keys'
   | 'usage'

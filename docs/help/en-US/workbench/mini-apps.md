@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 ---
 
 # MAR Mini Apps
@@ -15,7 +15,9 @@ Select **Edit** next to the search field. Use **…** at the top right of the ic
 
 Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **MAR Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
 
-Open **Admin → MAR Mini Apps**. Switch from **Manage** to **My apps**, find the app or extension, and toggle it in the **Enabled** column. **App** controls the standalone page and widget together for your account. Disabled items stay in the list so you can turn them back on.
+Open **Settings → My apps**, find the app or extension, and select its switch. Sorting by name or owner does not reorder your pinned apps. **App** controls the standalone page and widget together for your account. Disabled items stay in the list so you can turn them back on.
+
+When the versions differ, **App** shows the published version and **Current extension** shows the version selected in this browser.
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
@@ -23,7 +25,7 @@ Personal apps are enabled by default when published. Organization managers can c
 
 ## Enable an extension {#extensions}
 
-An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Admin → MAR Mini Apps → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
+An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Settings → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
@@ -35,15 +37,15 @@ In **My apps**, enabled extensions keep their current version when a new one is 
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
 
-Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → MAR Mini Apps → Manage**. Chat data commands access only your own records.
+Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → MAR Mini Apps**. Chat data commands access only your own records.
 
 For a one-off tool, use the draft on the card without publishing. To keep working on it, tell the Agent which app to edit, even in a different chat. If someone else changed the draft, review and merge both sets of changes first.
 
-1. In a supported chat, ask the Agent to create an app. When the reply ends, select **Preview** or **Preview widget** on the card below it. For apps with a standalone page, select **Open independently** to preview that snapshot in a new tab. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → MAR Mini Apps → Manage**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
+1. In a supported chat, ask the Agent to create an app. When the reply ends, select **Preview** or **Preview widget** on the card below it. For apps with a standalone page, select **Open independently** to preview that snapshot in a new tab. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → MAR Mini Apps**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
 3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
 
-Under **Admin → MAR Mini Apps → Manage**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, swipe horizontally within the table to see more columns and actions. Managers can preview drafts even before publication or with personal access turned off.
+Under **Admin → MAR Mini Apps**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, swipe horizontally within the table to see more columns and actions. Managers can preview drafts even before publication or with personal access turned off.
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. Before handing off a personal draft, check the code and assets for secrets or other private content.
 

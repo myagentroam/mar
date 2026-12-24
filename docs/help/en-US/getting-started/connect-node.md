@@ -1,6 +1,6 @@
 ---
 title: Connect Your First Node
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-25
 ---
 
 # Connect Your First Node

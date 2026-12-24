@@ -12,17 +12,20 @@ const menus = [
     label: '管理菜单',
     current: '系统信息',
     items: [
-      ['组织管理', 'organization'],
-      ['用户管理', 'users'],
-      ['节点管理', 'node'],
-      ['工作区管理', 'folder'],
-      ['技能配置', 'skill'],
-      ['技能源管理', 'skill-source'],
-      ['MCP 源管理', 'connection'],
-      ['环境密钥管理', 'secret'],
+      ['节点', 'node'],
+      ['工作区', 'folder'],
       ['MAR Agent 模型', 'model'],
-      ['OAuth 配置', 'oauth'],
       ['对话模板', 'collection'],
+      ['连接器', 'link'],
+      ['技能与 MCP', 'skill'],
+      ['技能源', 'skill-source'],
+      ['MCP 源', 'connection'],
+      ['MAR 应用', 'mini-apps'],
+      ['环境密钥', 'secret'],
+      ['网络代理', 'web'],
+      ['组织', 'organization'],
+      ['用户', 'users'],
+      ['OAuth 登录来源', 'oauth'],
       ['操作审计', 'audit'],
       ['系统配置', 'adjustments'],
       ['系统信息', 'system']
@@ -32,20 +35,22 @@ const menus = [
     id: 'settings',
     entry: '设置',
     label: '设置菜单',
-    current: '账户安全',
+    current: '外观',
     items: [
-      ['账户安全', 'user'],
-      ['API Key 管理', 'key'],
-      ['记忆', 'document'],
-      ['用量统计', 'bar-chart'],
       ['外观', 'sun'],
-      ['主题', 'palette'],
+      ['我的应用', 'mini-apps'],
       ['通知偏好', 'notification'],
-      ['快捷提示词', 'quick-prompt'],
+      ['快捷键', 'keyboard'],
+      ['我的模型顺序', 'model'],
       ['个性化提示词', 'document'],
+      ['快捷提示词', 'quick-prompt'],
+      ['记忆', 'document'],
       ['Git 配置', 'branch'],
       ['浏览器设置', 'web'],
-      ['快捷键', 'keyboard'],
+      ['账户安全', 'user'],
+      ['用量统计', 'bar-chart'],
+      ['个人 API Key', 'key'],
+      ['开发者模式', 'settings'],
       ['关于', 'info']
     ]
   },
@@ -87,6 +92,17 @@ for (const theme of ['dark', 'daylight']) {
             managementWritable: true
           })
         );
+        await page.route('**/api/resources*', (route) =>
+          json(route, {
+            nodes: [],
+            workspaces: [],
+            page: 1,
+            pageSize: 20,
+            total: 0,
+            hasMore: false
+          })
+        );
+        await page.route('**/api/management/nodes', (route) => json(route, { nodes: [] }));
         await page.route('**/api/organizations', (route) => json(route, { organizations: [] }));
         await page.route(/\/api\/enterprise\/users(?:\?.*)?$/u, (route) =>
           json(route, { users: [], page: 1, pageSize: 20, total: 0, hasMore: false })
@@ -129,6 +145,18 @@ for (const theme of ['dark', 'daylight']) {
           } else await trigger.click();
           const menu = page.getByRole('navigation', { name: label, exact: true });
           await expect(menu).toBeInViewport();
+          const headings = menu.locator('.section-label');
+          await expect(headings).toHaveText(
+            id === 'management'
+              ? ['工作资源', 'MAR Agent', '能力与应用', '运行环境', '组织与权限', '系统']
+              : id === 'settings'
+                ? ['工作台', 'Agent 偏好', '工作环境', '账户', '其他']
+                : []
+          );
+          if (id === 'management')
+            await expect(
+              menu.getByRole('group', { name: 'MAR Agent', exact: true }).getByRole('button')
+            ).toHaveText(['MAR Agent 模型', '对话模板', '连接器']);
           const rows = menu.getByRole('button');
           await expect(rows).toHaveCount(items.length);
           const currentRow = menu.getByRole('button', { name: current, exact: true });
@@ -169,3 +197,295 @@ for (const theme of ['dark', 'daylight']) {
     });
   }
 }
+
+// @test-covers packages/web-core/src/view/settings/PersonalModelOrder.vue
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppPersonal.vue
+for (const mobile of [false, true])
+  test.describe(() => {
+    test.use({ hasTouch: mobile });
+    test(`Personal order and app navigation on ${mobile ? 'mobile' : 'desktop'}`, async ({
+      page
+    }, info) => {
+      test.setTimeout(75000);
+      const device = mobile ? 'mobile' : 'desktop';
+      await page.setViewportSize(
+        mobile ? { width: 390, height: 844 } : { width: 1360, height: 872 }
+      );
+      await page.addInitScript(
+        (theme) => localStorage.setItem('mar.theme', theme),
+        mobile ? 'daylight' : 'dark'
+      );
+      await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+      await page.route('**/api/auth/me', (route) =>
+        json(route, {
+          authenticated: true,
+          userId: 1,
+          username: 'admin',
+          isAdmin: true,
+          edition: 'COMMUNITY',
+          role: null,
+          managementWritable: true
+        })
+      );
+      await page.route('**/api/resources*', (r) =>
+        json(r, { nodes: [], workspaces: [], page: 1, pageSize: 20, total: 0, hasMore: false })
+      );
+      await page.route('**/api/connectors/instances', (r) => json(r, { instances: [] }));
+      await page.route('**/api/connectors/catalog', (r) => json(r, { catalog: [] }));
+      const forbidden: string[] = [];
+      page.on('request', (req) => {
+        const path = new URL(req.url()).pathname;
+        if (
+          /^\/api\/(admin\/mar-agent|connectors|experimental\/apps\/organizations|auth\/sessions)/.test(
+            path
+          )
+        )
+          forbidden.push(path);
+      });
+      let models = ['Orion', 'Atlas', 'Nova', 'Meridian'].map((name, index) => ({
+        name,
+        id: String(index),
+        modelId: name.toLowerCase() + '-2026',
+        reasoningEfforts: ['medium'],
+        defaultReasoningEffort: 'medium',
+        protocol: index === 1 ? 'ANTHROPIC_MESSAGES' : 'OPENAI_RESPONSES'
+      }));
+      await page.route('**/api/mar-agent/models', (r) => json(r, { models }));
+      const writes: string[][] = [];
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route('**/api/mar-agent/models/order', async (r) => {
+        expect(r.request().method()).toBe('PUT');
+        const ids: string[] = r.request().postDataJSON().modelIds;
+        writes.push(ids);
+        await gate;
+        models = ids.map((id) => models.find((m) => m.id === id)!);
+        return r.fulfill({ status: 204 });
+      });
+      const now = Date.now();
+      await page.route('**/api/notifications', (r) =>
+        json(r, {
+          notifications: [],
+          recentRuns: [
+            {
+              nodeId: 'node-1',
+              workspaceId: 'workspace-1',
+              sessionId: 'session-1',
+              sessionTitle: 'Review run',
+              runId: 'run-1',
+              runner: 'codex',
+              status: 'RUNNING',
+              createdAt: now,
+              startedAt: now,
+              completedAt: null,
+              sortAt: now,
+              updatedAt: now,
+              version: 1
+            }
+          ]
+        })
+      );
+      const apps = ['MAR Theme', '工作笔记', '每周报告'].map((name, n) => {
+        const published = {
+          name,
+          version: ['1.0.0', '2.1.0', '1.4.2'][n],
+          description: [
+            '晴空漫游与星夜漫游，随明暗模式切换。',
+            '整理项目笔记与待办事项。',
+            '查看本周工作摘要。'
+          ][n],
+          ...(n !== 0 ? { app: { entry: 'index.html' } } : {}),
+          ...(n !== 1 ? { extension: { entry: 'theme.css' } } : {})
+        };
+        return {
+          appId: crypto.randomUUID(),
+          draft: published,
+          published,
+          enabled: n === 1,
+          organizationId: null,
+          canManage: true,
+          draftSnapshotId: crypto.randomUUID(),
+          activeShares: 0,
+          releaseGeneration: 1,
+          publishedSnapshotId: crypto.randomUUID()
+        };
+      });
+      await page.route('**/api/experimental/apps', (r) => json(r, { items: apps }));
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const capture = async (name: string) => {
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        await page.screenshot({
+          path: info.outputPath(device + '-' + name + '.png'),
+          animations: 'disabled'
+        });
+      };
+      const menu = page.getByRole('navigation', { name: '设置菜单' });
+      const choose = async (name: string) => {
+        if (mobile) await page.locator('.workbench-header .workbench-tree-toggle').click();
+        await menu.getByRole('button', { name, exact: true }).click();
+      };
+      await page.goto('/console?view=settings');
+      await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
+      await capture('appearance');
+      await button('在我的应用中管理工作台扩展').click();
+      const list = page.getByTestId('personal-apps');
+      await expect(list.getByRole('listitem')).toHaveCount(3);
+      async function checkAppToolbar() {
+        const search = await list.locator('.tools > :first-child').boundingBox();
+        const sort = await list.locator('.tools > :nth-child(2)').boundingBox();
+        const refresh = await list.getByRole('button', { name: '刷新', exact: true }).boundingBox();
+        expect(Math.abs(search!.y - sort!.y)).toBeLessThanOrEqual(1);
+        expect(refresh!.y).toBeGreaterThanOrEqual(
+          Math.max(search!.y + search!.height, sort!.y + sort!.height) + 8
+        );
+        expect(
+          Math.abs(refresh!.x - (await list.getByRole('list').boundingBox())!.x)
+        ).toBeLessThanOrEqual(1);
+      }
+      await checkAppToolbar();
+      await capture('apps');
+      if (mobile) {
+        await page.setViewportSize({ width: 320, height: 720 });
+        await checkAppToolbar();
+        await capture('apps-320');
+        expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
+      await list.getByRole('switch', { name: /MAR Theme/ }).click();
+      await expect(button('启用扩展')).toBeVisible();
+      await capture('trust');
+      await page
+        .locator('.mar-message-box')
+        .getByRole('button', { name: '取消', exact: true })
+        .click();
+      await choose('我的模型顺序');
+      const editor = page.getByTestId('personal-model-order');
+      if (!mobile) {
+        const adjust = editor.getByRole('button', { name: '调整我的顺序' });
+        await adjust.press('Enter');
+        await expect(button('向下移动 Orion')).toBeFocused();
+        await editor.getByRole('button', { name: '取消' }).press('Enter');
+        await expect(adjust).toBeFocused();
+      }
+      await editor.getByRole('button', { name: '调整我的顺序' }).click();
+      const saveOrder = editor.getByRole('button', { name: '保存排序', exact: true });
+      const cancelOrder = editor.getByRole('button', { name: '取消', exact: true });
+      await expect(saveOrder.locator('svg.mar-icon')).toHaveAttribute('data-mar-icon', 'check');
+      await expect(cancelOrder.locator('svg.mar-icon')).toHaveAttribute('data-mar-icon', 'close');
+      if (mobile) await button('向上移动 Atlas').tap();
+      else await button('向上移动 Atlas').press('Enter');
+      await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
+      const moves = editor.getByRole('group', { name: 'Atlas', exact: true }).getByRole('button');
+      await expect(moves).toHaveCount(2);
+      await expect(moves).toHaveText(['向上', '向下']);
+      await expect(moves.locator('.mar-ui-button__icon')).toHaveCount(2);
+      await expect(moves.first()).toHaveClass(/mar-ui-button--inline/);
+      await expect(moves.last()).toHaveClass(/mar-ui-button--inline/);
+      const [up, down] = await moves.evaluateAll((items) =>
+        items.map((el) => {
+          const box = el.getBoundingClientRect();
+          return {
+            left: box.left,
+            right: box.right,
+            height: box.height,
+            width: box.width,
+            top: box.top
+          };
+        })
+      );
+      expect(up!.top).toBe(down!.top);
+      expect(up!.width).toBe(down!.width);
+      expect(up!.height).toBe(down!.height);
+      expect(down!.left - up!.right).toBe(12);
+      await expect(moves.first()).toBeDisabled();
+      await expect(moves.last()).toBeEnabled();
+      await capture('order');
+      if (mobile) {
+        await page.setViewportSize({ width: 320, height: 720 });
+        await expect(moves.last()).toBeInViewport({ ratio: 1 });
+        expect(await editor.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await capture('order-320');
+        await page.setViewportSize({ width: 390, height: 844 });
+      }
+      if (mobile) await page.goBack();
+      else await choose('外观');
+      await expect(button('放弃修改')).toBeVisible();
+      await capture('discard');
+      await page
+        .locator('.mar-message-box')
+        .getByRole('button', { name: '取消', exact: true })
+        .click();
+      if (mobile && (await menu.isVisible())) await page.keyboard.press('Escape');
+      await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
+      expect(writes).toEqual([]);
+      if (!mobile) {
+        await page.locator('.activity-center-trigger').click();
+        await page.getByRole('tab', { name: '最近运行' }).click();
+        await page
+          .locator('.recent-sessions-list button')
+          .filter({ hasText: 'Review run' })
+          .click();
+        await expect(button('放弃修改')).toBeVisible();
+        await page
+          .locator('.mar-message-box')
+          .getByRole('button', { name: '取消', exact: true })
+          .click();
+        await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
+      }
+      const beforeSave = await saveOrder.boundingBox();
+      await saveOrder.click();
+      try {
+        await expect.poll(() => writes).toEqual([['1', '0', '2', '3']]);
+        await expect(saveOrder).toBeDisabled();
+        await expect(cancelOrder).toBeDisabled();
+        await expect(saveOrder.locator('svg.mar-icon')).toHaveAttribute(
+          'data-mar-icon',
+          'loading-action'
+        );
+        expect((await saveOrder.boundingBox())!.width).toBe(beforeSave!.width);
+        await capture('saving');
+        await choose('外观');
+        await expect(editor).toBeAttached();
+      } finally {
+        release();
+      }
+      await expect(editor.getByRole('button', { name: '调整我的顺序' })).toBeAttached();
+      if (mobile && (await menu.isVisible())) await page.keyboard.press('Escape');
+      await editor.getByRole('button', { name: '调整我的顺序' }).click();
+      await button('向上移动 Orion').click();
+      if (mobile) await selectMobileMode(page, '管理');
+      else
+        await page
+          .locator('.activity-rail')
+          .getByRole('button', { name: '管理', exact: true })
+          .click();
+      await button('放弃修改').click();
+      await expect(editor).not.toBeAttached();
+      expect(writes).toHaveLength(1);
+      expect(forbidden).toEqual([]);
+      if (mobile && (await menu.isVisible())) await page.keyboard.press('Escape');
+      await page.goto('/console?view=management&management=connectors');
+      await expect(page.locator('.connector-management')).toBeVisible();
+      await capture('connectors');
+      await page.locator('.connector-management .mar-table-actions button').first().click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await capture('connector-edit');
+      await page.route('**/api/admin/mar-agent/models', (r) => json(r, { models: [] }));
+      await page.goto('/console?view=management&management=mar-agent-models');
+      await expect(button('我的模型顺序')).toBeVisible();
+      await capture('models');
+      await button('我的模型顺序').click();
+      await expect(editor).toBeVisible();
+      await page.route('**/api/experimental/apps/organizations', (r) =>
+        json(r, { managed: [], directory: [] })
+      );
+      await page.goto('/console?view=management&management=mini-apps');
+      await expect(
+        page.getByTestId('mini-app-management').getByRole('row').filter({ hasText: 'MAR Theme' })
+      ).toBeVisible();
+      await capture('manage-apps');
+    });
+  });

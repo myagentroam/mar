@@ -2106,6 +2106,7 @@ export function createWorkbenchPageController<
     selectedConversationId: conversationWorkspace.selectedConversationId,
     view,
     managementSection,
+    settingsSection,
     activateWorkspace: (target) => selectWorkspace(target, false),
     openSession,
     lookupSession: async (nodeId, sessionId) => {
@@ -2466,6 +2467,7 @@ export function createWorkbenchPageController<
     ],
     routeSources: [
       view,
+      settingsSection,
       managementSection,
       workspaceNodeId,
       activeWorkspaceId,

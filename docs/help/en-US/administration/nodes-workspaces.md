@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-25
 ---
 
 # Manage Nodes and Workspaces

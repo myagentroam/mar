@@ -513,6 +513,7 @@ export const enUS = {
     clearFailed: personalSettingsEnUS.personalInstructions.clearFailed
   },
   navigation: {
+    ...workbenchPageEnUS.navigation,
     nodes: workbenchPageEnUS.navigation.nodes,
     conversations: workbenchShellEnUS.navigation.conversations,
     management: workbenchShellEnUS.navigation.management,
@@ -528,7 +529,7 @@ export const enUS = {
     users: 'Users',
     nodeManagement: workbenchPageEnUS.navigation.nodeManagement,
     workspaceManagement: workbenchPageEnUS.navigation.workspaceManagement,
-    oauth: 'OAuth',
+    oauth: 'OAuth sign-in providers',
     marAgentModels: workbenchPageEnUS.navigation.marAgentModels,
     conversationTemplates: templateManagementEnUS.title,
     audit: 'Audit Log',

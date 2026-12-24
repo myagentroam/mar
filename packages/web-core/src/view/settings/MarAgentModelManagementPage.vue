@@ -79,7 +79,8 @@ import {
   orderMarAgentReasoningEfforts
 } from '../../util/mar-agent-reasoning-effort.js';
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
-import ConnectorManagement from './ConnectorManagement.vue';
+import { protocolLabel } from './model-protocol-label.js';
+import { useOrderLeave } from '../../service/settings-navigation.js';
 import NetworkProxyField from './NetworkProxyField.vue';
 import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
@@ -88,7 +89,7 @@ type ProtocolChoice = ReturnType<typeof modelProtocolChoice>;
 type TransportChoice = 'WEBSOCKET' | 'HTTP_2' | 'HTTP_1_1';
 const hintPrefix = useId();
 
-type ActiveTab = 'modelOrder' | 'models' | 'codexCredentials' | 'connectors' | 'compact';
+type ActiveTab = 'models' | 'codexCredentials' | 'compact';
 type CredentialAction = 'EDIT' | 'TEST' | 'REMOVE' | 'REFRESH';
 
 interface ModelDraft {
@@ -168,11 +169,6 @@ const props = defineProps<{
   readonly credentialOwnership?: () =>
     CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly credentialScopeLabel?: (ownership: CodexCredentialOwnership) => string;
-  readonly connectorContext?: Readonly<Record<string, unknown>>;
-  readonly connectorOwnershipRules?: FormRules;
-  readonly prepareConnector?: () => Promise<void>;
-  readonly connectorOwnership?: () => ResourceOwnership | undefined;
-  readonly connectorOwnershipLabel?: (ownership: ResourceOwnership) => string;
 }>();
 const credentialService = createCodexCredentialManagementService(props.request);
 const canManageModels = computed(() => props.canManageModels !== false);
@@ -196,8 +192,8 @@ function currentCredentialProxyOwnership(): ResourceOwnership | null | undefined
 }
 const modelProxyOwnership = computed(currentModelProxyOwnership);
 const credentialProxyOwnership = computed(currentCredentialProxyOwnership);
-const activeTab = ref<ActiveTab>(canManageModels.value ? 'models' : 'modelOrder');
-// Model, personal-order, and OAuth credential tabs render the server response as-is.
+const activeTab = ref<ActiveTab>(canManageModels.value ? 'models' : 'codexCredentials');
+// Model and OAuth credential tabs render the server response as-is.
 // Those reads already return the full authorized set with no page or limit, and the
 // expected volume is small, so the shared 20-item management page would only hide rows.
 // Connector management and Compact are not these list tabs. Other management lists keep paging.
@@ -206,22 +202,17 @@ const managedModels = createModelManagementCollectionService(
   '/api/admin/mar-agent/models',
   () => canManageModels.value
 );
-const userModels = createModelManagementCollectionService(
-  props.request,
-  '/api/mar-agent/models',
-  () => true
-);
 const { models, loading, savingOrder } = managedModels;
-const {
-  models: personalModels,
-  loading: personalOrderLoading,
-  savingOrder: savingPersonalOrder
-} = userModels;
 const credentials = ref<readonly CodexCredentialSummary[]>([]);
 const credentialLoading = ref(false);
 const credentialsLoaded = ref(false);
 let credentialLoadSequence = 0;
 const saving = ref(false);
+const order = createManagementOrderState(
+  models,
+  () => props.writable && !savingOrder.value && !loading.value
+);
+const settingsNavigation = useOrderLeave(order, savingOrder);
 const {
   sorting,
   draggedId: draggedModelId,
@@ -230,22 +221,7 @@ const {
   finishSorting,
   dragStart,
   dragOver
-} = createManagementOrderState(
-  models,
-  () => props.writable && !savingOrder.value && !loading.value
-);
-const {
-  sorting: personalSorting,
-  draggedId: draggedPersonalModelId,
-  startSorting: startPersonalSorting,
-  cancelSorting: cancelPersonalSorting,
-  finishSorting: finishPersonalSorting,
-  dragStart: personalDragStart,
-  dragOver: personalDragOver
-} = createManagementOrderState(
-  personalModels,
-  () => props.writable && !savingPersonalOrder.value && !personalOrderLoading.value
-);
+} = order;
 const modelTransportTest = createModelTransportTestService(
   credentialService.testModel,
   async (result) => {
@@ -511,19 +487,39 @@ const credentialRules = computed<FormRules>(() => ({
     }
   ]
 }));
+function switchTab(value: string | number) {
+  if (
+    value === activeTab.value ||
+    (value !== 'models' && value !== 'codexCredentials' && value !== 'compact')
+  )
+    return;
+  const apply = () => {
+    activeTab.value = value;
+  };
+  if (settingsNavigation) settingsNavigation.request(apply);
+  else apply();
+}
 watch(activeTab, (tab) => {
   if (tab === 'codexCredentials') {
     void loadCredentials();
-  } else if (tab === 'modelOrder') {
-    void loadPersonalModels();
   }
 });
+watch(
+  () => props.writable,
+  (writable) => {
+    if (!writable && sorting.value) {
+      finishSorting();
+      if (!savingOrder.value) void load();
+    }
+  }
+);
 watch(canManageModels, (allowed) => {
   if (allowed) return;
   // Invalidate pending detail reads even when their form has not opened yet.
   modelDialogSequence += 1;
   dialog.value = false;
-  activeTab.value = 'modelOrder';
+  finishSorting();
+  activeTab.value = 'codexCredentials';
 });
 watch(
   dialog,
@@ -623,20 +619,6 @@ async function load(showLoading = true) {
   } catch (error) {
     showMessage(
       error instanceof Error ? errorMessage(error) : translate('marAgentModels.loadFailed'),
-      'error',
-      error
-    );
-  }
-}
-
-async function loadPersonalModels(showLoading = true) {
-  try {
-    await userModels.load(showLoading);
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('marAgentModels.personalOrderLoadFailed'),
       'error',
       error
     );
@@ -748,33 +730,9 @@ async function saveOrder() {
         result.refreshError
       );
   } catch (error) {
+    if (!props.writable) void load();
     showMessage(
       error instanceof Error ? errorMessage(error) : translate('marAgentModels.orderSaveFailed'),
-      'error',
-      error
-    );
-  }
-}
-
-async function savePersonalOrder() {
-  try {
-    const result = await userModels.saveOrder();
-    if (result === undefined) return;
-    finishPersonalSorting();
-    showMessage(translate('marAgentModels.personalOrderSaved'), 'success');
-    if (result.refreshError !== undefined)
-      showMessage(
-        result.refreshError instanceof Error
-          ? errorMessage(result.refreshError)
-          : translate('marAgentModels.personalOrderLoadFailed'),
-        'error',
-        result.refreshError
-      );
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('marAgentModels.personalOrderSaveFailed'),
       'error',
       error
     );
@@ -1447,21 +1405,6 @@ function serviceTierLabel(model: ModelSummary): string {
   return tier;
 }
 
-function protocolLabel(model: ModelSummary): string {
-  const protocol = modelProtocolChoice(model);
-  return translate(
-    protocol === 'CODEX'
-      ? 'marAgentModels.protocolCodex'
-      : protocol === 'CHATGPT'
-        ? 'marAgentModels.chatgptCredential'
-        : protocol === 'GROK'
-          ? 'marAgentModels.grokProtocol'
-          : protocol === 'OPENAI_RESPONSES'
-            ? 'marAgentModels.protocolOpenAI'
-            : 'marAgentModels.protocolAnthropic'
-  );
-}
-
 function statusLabel(status: ModelSummary['lastTestStatus']): string {
   if (status === 'SUCCEEDED') return translate('marAgentModels.statusSucceeded');
   if (status === 'FAILED') return translate('marAgentModels.statusFailed');
@@ -1560,7 +1503,7 @@ async function refreshModels() {
 }
 
 onMounted(() => {
-  void (canManageModels.value ? load() : loadPersonalModels());
+  void load();
 });
 const lifetime = new AbortController();
 onBeforeUnmount(() => {
@@ -1571,7 +1514,6 @@ onBeforeUnmount(() => {
   credentialDetailSequence += 1;
   catalogInteraction.dispose();
   managedModels.dispose();
-  userModels.dispose();
   credentialEditSequence += 1;
   draft.apiKey = '';
   draft.proxySelection = { kind: 'DIRECT' };
@@ -1583,7 +1525,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="mar-management-page mar-agent-model-management">
-    <MarTabs v-model="activeTab" class="management-tabs">
+    <MarTabs :model-value="activeTab" class="management-tabs" @update:model-value="switchTab">
       <MarTabPane
         v-if="canManageModels"
         :label="translate('marAgentModels.modelsTab')"
@@ -1618,6 +1560,9 @@ onBeforeUnmount(() => {
             @click="openCreate"
             >{{ translate('marAgentModels.add') }}</MarButton
           >
+          <MarButton link @click="settingsNavigation?.open('model-order')">{{
+            translate('marAgentModels.personalOrderTab')
+          }}</MarButton>
         </div>
         <MarTable
           :class="{ 'clickable-rows': !sorting }"
@@ -1840,30 +1785,6 @@ onBeforeUnmount(() => {
         </MarTable>
       </MarTabPane>
       <MarTabPane
-        v-if="canManageModels"
-        :label="translate('marAgentModels.connectorsTab')"
-        name="connectors"
-      >
-        <ConnectorManagement
-          v-if="activeTab === 'connectors'"
-          :request="request"
-          :writable="writable"
-          :ownership="connectorOwnership"
-          :ownership-context="connectorContext"
-          :ownership-rules="connectorOwnershipRules"
-          :prepare-ownership="prepareConnector"
-          :ownership-label="connectorOwnershipLabel"
-        >
-          <template #owner-picker>
-            <slot name="connector-owner-picker" />
-          </template>
-          <template #actions="{ instance, template }">
-            <slot name="connector-actions" :instance="instance" :template="template" />
-          </template>
-        </ConnectorManagement>
-        <slot name="connector-extensions" />
-      </MarTabPane>
-      <MarTabPane
         v-if="canManageCompact !== false"
         :label="translate('promptCompletion.advanced')"
         name="compact"
@@ -1893,72 +1814,6 @@ onBeforeUnmount(() => {
             :preferred-organization-id="compactPreferredOrganizationId"
           />
         </template>
-      </MarTabPane>
-      <MarTabPane :label="translate('marAgentModels.personalOrderTab')" name="modelOrder">
-        <p class="selection-rule">{{ translate('marAgentModels.personalOrderHint') }}</p>
-        <div class="mar-table-actions">
-          <MarButton
-            :icon="marIcon('refresh')"
-            :disabled="personalOrderLoading || personalSorting"
-            @click="loadPersonalModels()"
-            >{{ translate('marAgentModels.refresh') }}</MarButton
-          >
-          <MarButton
-            v-if="writable && !personalSorting"
-            :icon="marIcon('queue')"
-            @click="startPersonalSorting"
-            >{{ translate('marAgentModels.adjustPersonalOrder') }}</MarButton
-          >
-          <MarButton
-            v-if="writable && personalSorting"
-            type="primary"
-            :icon="marIcon('check')"
-            :loading="savingPersonalOrder"
-            @click="savePersonalOrder"
-            >{{ translate('marAgentModels.saveOrder') }}</MarButton
-          >
-          <MarButton
-            v-if="writable && personalSorting"
-            :icon="marIcon('close')"
-            :disabled="savingPersonalOrder"
-            @click="cancelPersonalSorting"
-            >{{ translate('marAgentModels.cancel') }}</MarButton
-          >
-        </div>
-        <MarTable :data="personalModels" :aria-busy="personalOrderLoading">
-          <template v-if="personalOrderLoading" #loading
-            ><span role="progressbar" :aria-label="translate('common.loading')"
-              ><MarBusyIndicator class="mar-read-loading-indicator" /></span
-          ></template>
-          <MarTableColumn
-            v-if="personalSorting"
-            :label="translate('marAgentModels.order')"
-            width="92"
-          >
-            <template #default="{ row, $index }">
-              <div
-                class="order-handle"
-                :class="{ 'is-dragging': draggedPersonalModelId === row.id }"
-                :draggable="personalSorting"
-                @dragstart="personalDragStart(row.id, $event)"
-                @dragenter.prevent="personalDragOver(row.id)"
-                @dragover.prevent
-                @dragend="draggedPersonalModelId = undefined"
-              >
-                <MarIcon name="queue" /><span>{{ $index + 1 }}</span>
-              </div>
-            </template>
-          </MarTableColumn>
-          <MarTableColumn prop="name" :label="translate('marAgentModels.name')" min-width="150" />
-          <MarTableColumn :label="translate('marAgentModels.protocol')" min-width="170">
-            <template #default="{ row }">{{ protocolLabel(row) }}</template>
-          </MarTableColumn>
-          <MarTableColumn
-            prop="modelId"
-            :label="translate('marAgentModels.model')"
-            min-width="150"
-          />
-        </MarTable>
       </MarTabPane>
     </MarTabs>
 

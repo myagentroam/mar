@@ -1,4 +1,8 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
+import {
+  createSettingsNavigation,
+  settingsNavigationKey
+} from '../../service/settings-navigation.js';
 import OperatorStatus from './OperatorStatus.vue';
 import ExtensionPreviewBar from '../mini-apps/ExtensionPreviewBar.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -30,6 +34,12 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ openWorkspaceDetails: [nodeId: string, workspace: Workspace] }>();
 const { t } = useI18n();
+const sections = createSettingsNavigation((section) => {
+  const app = props.page.application;
+  if (app.view !== 'settings') app.selectNavigation('settings');
+  app.selectSettingsSection(section);
+});
+provide(settingsNavigationKey, sections);
 const shell = ref<HTMLElement>();
 const gated = computed(
   () =>
@@ -215,12 +225,27 @@ function closeStandaloneFileWindow(): void {
         :workspace-label="page.selection.workspaceTabLabel"
         :workspaces="page.tree.orderedWorkspaces"
         @resize-sidebar="page.layout.setPanelWidth('sidebar', $event)"
-        @select-navigation="page.application.selectPrimaryNavigation"
+        @select-navigation="
+          (target) =>
+            target === page.application.view
+              ? page.application.selectPrimaryNavigation(target)
+              : sections.request(() => page.application.selectPrimaryNavigation(target))
+        "
         @select-schedule-section="page.application.selectScheduleSection"
         @select-mobile-utility-panel="page.layout.selectMobileUtilityPanel"
         @close-mobile-sidebar="page.layout.closeMobileSidebar"
-        @select-settings="page.application.selectSettingsSection"
-        @select-management="page.application.selectManagementSection"
+        @select-settings="
+          (section) =>
+            section === page.application.settingsSection
+              ? page.application.selectSettingsSection(section)
+              : sections.open(section)
+        "
+        @select-management="
+          (section) =>
+            section === page.application.managementSection
+              ? page.application.selectManagementSection(section)
+              : sections.request(() => page.application.selectManagementSection(section))
+        "
         @move-node="page.tree.moveNode"
         @move-workspace="page.tree.moveTreeWorkspace"
         @toggle-node="page.tree.toggleNodeExpansion"
@@ -235,8 +260,13 @@ function closeStandaloneFileWindow(): void {
         @reorder-workspace="page.tree.reorderWorkspace"
         @move-workspace-to-group="page.tree.moveWorkspaceToGroup"
         @remove-workspace="page.tree.removeWorkspace"
-        @open-notification="page.application.openWorkbenchNotification"
-        @open-recent-run="page.application.openRecentRun"
+        @open-notification="
+          (notice) =>
+            notice.target || notice.action === 'RELOAD_PAGE'
+              ? sections.request(() => page.application.openWorkbenchNotification(notice))
+              : page.application.openWorkbenchNotification(notice)
+        "
+        @open-recent-run="(run) => sections.request(() => page.application.openRecentRun(run))"
         @open-session-target="page.selection.openSessionGroupTarget"
         @retry-upload="page.uploads.retryWorkspaceUpload"
         @cancel-upload="page.uploads.cancelWorkspaceUpload"

@@ -140,6 +140,21 @@ export function createCommonManagementPages(
         organizationId: admin.organizationId ?? null
       })
     },
+    connectors: {
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/ConnectorManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({
+        request,
+        writable: admin.managementWritable === true,
+        edition: admin.edition ?? 'COMMUNITY',
+        role: admin.role ?? null,
+        organizationId: admin.organizationId ?? null
+      })
+    },
     'mar-agent-models': {
       component: defineAsyncComponent({
         loader: () => import('../view/settings/MarAgentModelManagementPage.vue'),

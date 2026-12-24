@@ -52,6 +52,9 @@ test('Only real foreground Console input renews sign-in, and explicit expiry ret
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   expect(reports).toHaveLength(1);
   expired = true;
+  await page.route('**/api/auth/me', (route) =>
+    json(route, { authenticated: false, mustChangePassword: false })
+  );
   await page.keyboard.press('Shift');
   await expect(page.locator('.auth-form input[autocomplete="username"]')).toBeVisible();
   expect(reports).toHaveLength(2);
@@ -248,7 +251,7 @@ test('Hidden management URLs fall back safely without requesting enterprise page
     await expect(page.locator('.system-information')).toBeVisible();
     const menu = page.getByRole('navigation', { name: '管理菜单' });
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('button', { name: '用户管理', exact: true })).toHaveCount(0);
+    await expect(menu.getByRole('button', { name: '用户', exact: true })).toHaveCount(0);
     await expect(page.locator('.license-management')).toHaveCount(0);
   }
   expect(forbiddenRequests).toEqual([]);
@@ -344,11 +347,11 @@ test('Importing a License refreshes product capabilities and enterprise menus', 
   const menu = page.getByRole('navigation', { name: '管理菜单' });
   await page.getByRole('tab', { name: '版本与授权' }).click();
   await expect(page.locator('.license-management')).toBeVisible();
-  await expect(menu.getByRole('button', { name: '用户管理', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('button', { name: '用户', exact: true })).toHaveCount(0);
   const beforeImportReads = capabilityReads;
   await page.locator('#license-document').fill('composition-license-fixture');
   await page.getByRole('button', { name: '导入 License', exact: true }).click();
-  await expect(menu.getByRole('button', { name: '用户管理', exact: true })).toBeVisible();
+  await expect(menu.getByRole('button', { name: '用户', exact: true })).toBeVisible();
   await expect(page.locator('.license-management')).toContainText(enterpriseName);
   expect(capabilityReads).toBeGreaterThan(beforeImportReads);
   await page.setViewportSize({ width: 320, height: 640 });
@@ -449,15 +452,24 @@ test('OAuth callback errors show Chinese messages in account security and login'
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (r) =>
+    json(r, { authenticated: true, userId: 1, isAdmin: true, mustChangePassword: false })
+  );
   await page.goto(
     '/console?view=settings&settings=account&oauthError=OAUTH_IDENTITY_ALREADY_BOUND'
   );
-  await page.getByRole('button', { name: '进入控制台' }).click();
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   await expect(page.locator('.settings-content')).not.toHaveAttribute('edition');
   await expect(page.locator('.settings-content')).not.toHaveAttribute('role');
   await expect(page.locator('.settings-content')).not.toHaveAttribute('management-writable');
   await expect(page.getByRole('alert')).toContainText('此 OAuth 身份已绑定到其他账号');
+  await page
+    .getByRole('navigation', { name: '设置菜单' })
+    .getByRole('button', { name: '快捷键' })
+    .click();
+  await expect(page).not.toHaveURL(/settings=account/);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
 
   await page.route('**/api/auth/me', (route) =>
     json(route, { authenticated: false, mustChangePassword: false })
@@ -566,6 +578,7 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '账户安全', exact: true }).click();
 
   await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
   await expect(page.locator('.settings-panel').first()).toHaveCSS('border-top-width', '0px');
@@ -660,6 +673,7 @@ test('Personal password dialog closes only after success and reopens without sen
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '账户安全', exact: true }).click();
   const open = page.getByRole('button', { name: '修改密码', exact: true });
   const dialog = page.getByRole('dialog', { name: '修改密码', exact: true });
   const current = dialog.getByRole('textbox', { name: '当前密码', exact: true });
@@ -719,6 +733,7 @@ test('Personal password dialog clears drafts and validation on every manual clos
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '账户安全', exact: true }).click();
   const open = page.getByRole('button', { name: '修改密码', exact: true });
   const dialog = page.getByRole('dialog', { name: '修改密码', exact: true });
   for (const method of ['cancel', 'header', 'escape', 'backdrop'] as const) {
@@ -789,6 +804,7 @@ test('Personal password dialog locks dismissal during password submission and cl
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '账户安全', exact: true }).click();
   const open = page.getByRole('button', { name: '修改密码', exact: true });
   const dialog = page.getByRole('dialog', { name: '修改密码', exact: true });
   await open.click();
@@ -845,6 +861,7 @@ for (const delayedStep of ['workbench recovery', 'session refresh'] as const) {
     await page.goto('/console');
     await page.getByRole('button', { name: '进入控制台' }).click();
     await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '账户安全', exact: true }).click();
     await expect(page.getByRole('heading', { name: '登录会话（0/5）' })).toBeVisible();
     const open = page.getByRole('button', { name: '修改密码', exact: true });
     const dialog = page.getByRole('dialog', { name: '修改密码', exact: true });
@@ -1354,7 +1371,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   expect(collapsedBounds).toEqual({ left: 61, treeWidth: 0 });
   await page.getByRole('button', { name: '设置' }).click();
   await expect(page.getByRole('navigation', { name: '设置菜单' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '账户安全' })).toHaveCSS('border-radius', '6px');
+  await expect(page.getByRole('button', { name: '账户安全' })).toHaveCSS('border-radius', '8px');
   await expect(page.getByRole('button', { name: '收起侧栏' })).toHaveAttribute(
     'aria-expanded',
     'true'
@@ -1368,7 +1385,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
     )
     .toBe(sidebarMenuIcon);
   await expect(page.locator('.workspace-tree').getByText('设置', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await page.getByRole('button', { name: '收起侧栏' }).click();
   await expect(page.getByRole('navigation', { name: '设置菜单' })).toHaveCount(0);
   await page.waitForTimeout(200);
@@ -1415,7 +1432,10 @@ test('Branding stays on the rail while settings panels switch on the right', asy
     });
   });
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page
+    .getByRole('navigation', { name: '管理菜单' })
+    .getByRole('button', { name: '节点', exact: true })
+    .click();
   await expect(page).toHaveURL(/view=management/);
   await expect(page).toHaveURL(/management=resource-nodes/);
   await expect(page.getByRole('button', { name: '刷新' })).toBeVisible();
@@ -1434,7 +1454,7 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   await expect(page).toHaveURL(/nodes.status=offline/);
   await expect(page.locator('.mar-ui-tag').getByText('在线', { exact: true })).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点管理');
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点');
   await expect(
     page
       .locator('.mar-resource-filters .mar-filter-field')
@@ -1460,18 +1480,19 @@ test('Branding stays on the rail while settings panels switch on the right', asy
   expect(settingsBrandBounds?.height).toBe(settingsRailBounds?.height);
   const mobileSettingsMenu = page.getByRole('navigation', { name: '设置菜单' });
   await expect(mobileSettingsMenu).toBeVisible();
-  const changePassword = page.getByRole('button', { name: '修改密码', exact: true });
-  await expect(changePassword).toBeVisible();
-  await expect(changePassword).toHaveCSS('min-block-size', '32px');
   // Measure the resting inset, not the drawer content's entrance translation.
   const menuTopInset = (menu: Element) => {
     const drawer = menu.closest('.workspace-tree');
-    const firstItem = menu.querySelector('button');
+    const firstItem = menu.querySelector('.section-label');
     return drawer === null || firstItem === null
       ? Number.NaN
       : Math.round(firstItem.getBoundingClientRect().top - drawer.getBoundingClientRect().top);
   };
   await expect.poll(() => mobileSettingsMenu.evaluate(menuTopInset)).toBe(8);
+  await mobileSettingsMenu.getByRole('button', { name: '账户安全', exact: true }).click();
+  const changePassword = page.getByRole('button', { name: '修改密码', exact: true });
+  await expect(changePassword).toBeVisible();
+  await expect(changePassword).toHaveCSS('min-block-size', '32px');
   await selectMobileMode(page, '管理');
   const managementMenu = page.getByRole('navigation', { name: '管理菜单' });
   await expect(managementMenu).toBeVisible();

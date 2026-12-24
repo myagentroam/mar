@@ -73,7 +73,7 @@ async function setupNodes(page: Page, failSecond = false) {
     await page.getByRole('button', { name: '前往节点管理', exact: true }).click();
   } else {
     await page.getByRole('button', { name: '管理', exact: true }).click();
-    await page.getByRole('button', { name: '节点管理', exact: true }).click();
+    await page.getByRole('button', { name: '节点', exact: true }).click();
   }
   return queries;
 }

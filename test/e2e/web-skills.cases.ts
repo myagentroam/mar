@@ -137,15 +137,19 @@ test('Skill settings show the available internal catalog and remove Skill Center
   const managementMenu = page.getByRole('navigation', { name: '管理菜单' });
   await expect(managementMenu.getByRole('button', { name: '技能中心' })).toHaveCount(0);
   const managementLabels = await managementMenu.getByRole('button').allTextContents();
-  const skillConfigurationIndex = managementLabels.indexOf('技能配置');
+  const skillConfigurationIndex = managementLabels.indexOf('技能与 MCP');
   expect(skillConfigurationIndex).toBeGreaterThanOrEqual(0);
-  expect(managementLabels.slice(skillConfigurationIndex, skillConfigurationIndex + 4)).toEqual([
-    '技能配置',
-    '技能源管理',
-    'MCP 源管理',
-    '环境密钥管理'
+  expect(managementLabels.slice(skillConfigurationIndex, skillConfigurationIndex + 5)).toEqual([
+    '技能与 MCP',
+    '技能源',
+    'MCP 源',
+    'MAR 应用',
+    '环境密钥'
   ]);
-  const skillConfigurationButton = managementMenu.getByRole('button', { name: '技能配置' });
+  const skillConfigurationButton = managementMenu.getByRole('button', {
+    name: '技能与 MCP',
+    exact: true
+  });
   await skillConfigurationButton.click();
   await expect(page).toHaveURL(/management=skill-config/);
   await expect(skillConfigurationButton).toHaveAttribute('aria-current', 'page');
@@ -161,7 +165,7 @@ test('Skill settings show the available internal catalog and remove Skill Center
       );
     })
   ).toBe(true);
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能配置');
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能与 MCP');
   await expect(page.locator('.skill-content')).toHaveCSS('overflow-y', 'auto');
   await expect(page.getByRole('textbox', { name: '搜索技能' })).toBeVisible();
   await expect(page.getByRole('tab', { name: '可配置技能' })).toHaveAttribute(
@@ -253,7 +257,7 @@ test('Mobile skill settings use page-level vertical scrolling', async ({ page })
   await selectMobileMode(page, '管理');
   await page
     .getByRole('navigation', { name: '管理菜单' })
-    .getByRole('button', { name: '技能配置' })
+    .getByRole('button', { name: '技能与 MCP', exact: true })
     .click();
 
   const skillPage = page.locator('.skill-page');
@@ -271,7 +275,7 @@ test('Mobile skill settings use page-level vertical scrolling', async ({ page })
     expect(scroll.scrollTop).toBeGreaterThan(0);
   };
 
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能配置');
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能与 MCP');
   await expect(skillPage.getByText('mobile-skill-0', { exact: true })).toBeVisible();
   await expectPageScroll();
 });
@@ -413,12 +417,12 @@ test('Skill installation runs asynchronously in the current Workspace and refres
   await page.getByRole('button', { name: '管理', exact: true }).click();
   await page
     .getByRole('navigation', { name: '管理菜单' })
-    .getByRole('button', { name: '技能配置' })
+    .getByRole('button', { name: '技能与 MCP', exact: true })
     .click();
   await expect(page).toHaveURL(/management=skill-config/);
   await page
     .getByRole('region', { name: '技能配置目标' })
-    .getByRole('radio', { name: '工作区' })
+    .getByRole('radio', { name: '工作区', exact: true })
     .check();
   await expect(page.locator('.target-select').nth(0)).toContainText('node-1');
   await expect(page.locator('.target-select').nth(1)).toContainText('project');
@@ -534,7 +538,7 @@ test('Enterprise administrators choose child organizations for skill sources and
 
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('navigation', { name: '管理菜单' }).getByText('技能源管理').click();
+  await page.getByRole('navigation', { name: '管理菜单' }).getByText('技能源').click();
   await page.getByRole('button', { name: '添加技能源', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加技能源' });
   await dialog.getByRole('textbox').nth(0).fill('平台技能');
@@ -713,8 +717,8 @@ test('Skill source management discovers external entries and adds them to the pe
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('navigation', { name: '管理菜单' }).getByText('技能源管理').click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能源管理');
+  await page.getByRole('navigation', { name: '管理菜单' }).getByText('技能源').click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('技能源');
   await expect(page.locator('.mar-management-page')).toHaveCSS('overflow-y', 'auto');
   await expect(page.getByRole('button', { name: '浏览技能' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: '源内技能' })).toHaveAttribute(
@@ -1106,8 +1110,8 @@ test('MCP source tables open source, discovery, and catalog details through clic
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('navigation', { name: '管理菜单' }).getByText('MCP 源管理').click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('MCP 源管理');
+  await page.getByRole('navigation', { name: '管理菜单' }).getByText('MCP 源').click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('MCP 源');
   const mcpSourceSearchBar = page.locator('.mar-management-filter:visible');
   const mcpSourceSearchBounds = await mcpSourceSearchBar.evaluate((element) => {
     const select = element.querySelector('.mar-ui-select')?.getBoundingClientRect();

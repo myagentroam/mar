@@ -63,6 +63,8 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     error = shallowRef<unknown>(),
     pendingWrites = ref(0);
   const busy = computed(() => pendingWrites.value > 0);
+  // Account preferences can outlive the settings pane that submitted them.
+  const pendingPreferences = ref(new Set<string>());
   let generation = 0;
   const extensions = createExtensionCatalog(refresh);
   const synced = ref(false);
@@ -76,6 +78,9 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     consent.abort();
     consent = new AbortController();
     account = accountId;
+    needsDirectory = false;
+    pendingWrites.value = 0;
+    pendingPreferences.value = new Set();
     synced.value = false;
     records.value = [];
     directory.value = [];
@@ -89,6 +94,12 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   let needsDirectory = false;
   async function refreshManagement() {
     needsDirectory = true;
+    await refresh();
+  }
+  async function refreshPersonal() {
+    // Refresh visible organization names, never fetch import destinations for a personal-only list.
+    if (records.value.some((app) => app.published && app.organizationId != null))
+      needsDirectory = true;
     await refresh();
   }
   async function refresh() {
@@ -159,12 +170,14 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   async function change(path: string, init: RequestInit) {
     // Busy is a UI projection, not a successful response. Each submitted
     // operation must observe its own server result, including conflicts.
+    // A refresh changes generation, but only rebinding invalidates the account lifetime.
+    const { signal } = consent;
     pendingWrites.value++;
     try {
       await http.request(root + path, init);
     } finally {
-      await refresh();
-      pendingWrites.value--;
+      if (!signal.aborted) await refresh();
+      if (!signal.aborted) pendingWrites.value--;
     }
   }
   function prefer(
@@ -202,6 +215,8 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     enterprise,
     ownerLabel,
     refreshManagement,
+    refreshPersonal,
+    pendingPreferences,
     importZip(
       file: File,
       app?: MiniAppSummary,

@@ -128,6 +128,9 @@ describe('Web enterprise management domain', () => {
       parseWorkbenchRoute({ search: '?view=management&management=skill-sources' } as Location)
     ).toMatchObject({ view: 'management', managementSection: 'skill-sources' });
     expect(
+      parseWorkbenchRoute({ search: '?view=management&management=connectors' } as Location)
+    ).toMatchObject({ view: 'management', managementSection: 'connectors' });
+    expect(
       parseWorkbenchRoute({ search: '?view=management&management=mar-agent-models' } as Location)
     ).toMatchObject({ view: 'management', managementSection: 'mar-agent-models' });
     expect(
@@ -162,18 +165,20 @@ describe('Web enterprise management domain', () => {
     vi.unstubAllGlobals();
   });
 
-  it('Skill settings, Skill sources, MCP sources, and environment secrets are adjacent in management menus', async () => {
+  it('Connector and skill tools precede applications and environment settings', async () => {
     const composition = createEnterpriseManagementComposition();
     for (const admin of managementStates) {
       const ids = composition.items(admin).map((item) => item.id);
       const orderedItems = [
-        'resource-workspaces',
+        'connectors',
         'skill-config',
         'skill-sources',
         'mcp-sources',
-        'secrets'
+        'mini-apps',
+        'secrets',
+        'network-proxies'
       ];
-      const start = ids.indexOf('resource-workspaces');
+      const start = ids.indexOf('connectors');
       expect(start).toBeGreaterThanOrEqual(0);
       expect(ids.slice(start, start + orderedItems.length)).toEqual(orderedItems);
       expect(ids).not.toContain('skill-center');
@@ -211,7 +216,12 @@ describe('Web enterprise management domain', () => {
     const composition = createEnterpriseManagementComposition();
     for (const admin of managementStates) {
       expect(composition.items(admin).filter((item) => item.id === 'mar-agent-models')).toEqual([
-        { id: 'mar-agent-models', labelKey: 'navigation.marAgentModels', icon: 'model' }
+        {
+          id: 'mar-agent-models',
+          groupKey: 'navigation.groups.marAgent',
+          labelKey: 'navigation.marAgentModels',
+          icon: 'model'
+        }
       ]);
       expect(
         composition.resolve('mar-agent-models', admin).props(managementContext(admin))

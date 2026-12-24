@@ -1519,7 +1519,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :conversation-unread-kind="page.notifications.conversationUnreadKind"
       @close-mobile-history="page.layout.closeMobileSidebar"
     />
-    <template v-if="page.application.view === 'settings'">
+    <template v-if="page.application.view === 'settings'" :key="page.identity.admin.userId">
       <BrowserSettings
         v-if="page.application.settingsSection === 'browser'"
         :user-id="page.identity.admin.userId"
@@ -1527,6 +1527,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       />
       <slot v-else name="settings">
         <SettingsContent
+          :management-writable="page.identity.admin.managementWritable === true"
           :web-version="page.application.webVersion"
           :pwa-state="page.application.pwaState"
           :checking-for-updates="page.application.checkingForUpdates"

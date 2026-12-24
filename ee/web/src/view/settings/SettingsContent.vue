@@ -37,6 +37,7 @@ const props = defineProps<{
 const webVersion = __MAR_WEB_VERSION__;
 const sharedProps = computed(() => ({
   section: props.section,
+  managementWritable: props.managementWritable,
   sessions: props.sessions,
   newPassword: props.newPassword,
   passwordValidationError: props.passwordValidationError,

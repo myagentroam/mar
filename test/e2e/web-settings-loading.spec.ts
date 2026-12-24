@@ -31,7 +31,7 @@ for (const viewport of [
     {
       name: 'API key management',
       navigation: 'Settings',
-      label: 'API key management',
+      label: 'Personal API keys',
       createLabel: 'Create key',
       url: '/console?view=settings',
       selector: '.user-api-keys',
@@ -41,7 +41,7 @@ for (const viewport of [
     {
       name: 'environment secrets',
       navigation: 'Admin',
-      label: 'Environment Secrets',
+      label: 'Environment secrets',
       createLabel: 'Add Environment Secret',
       url: '/console?view=management&management=secrets',
       selector: '.secret-manager',

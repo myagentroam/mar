@@ -229,6 +229,7 @@
     "./McpSourceManagementPage.vue": "./src/view/skill/McpSourceManagementPage.vue",
     "./catalog-sources-messages": "./src/i18n/catalog-sources.ts",
     "./NetworkProxyManagementPage.vue": "./src/view/settings/NetworkProxyManagementPage.vue",
+    "./ConnectorManagement.vue": "./src/view/settings/ConnectorManagement.vue",
     "./MarAgentModelManagementPage.vue": "./src/view/settings/MarAgentModelManagementPage.vue",
     "./codex-credential-management": "./src/service/codex-credential-management-service.ts",
     "./management-order": "./src/service/management-order-state.ts",

@@ -2,7 +2,7 @@
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { translate as t } from '../../service/locale-preference-service.js';
-defineProps<{ current: string; update?: string; disabled: boolean }>();
+defineProps<{ current: string; update?: string | undefined; disabled: boolean }>();
 const emit = defineEmits<{ update: [] }>();
 </script>
 <template>

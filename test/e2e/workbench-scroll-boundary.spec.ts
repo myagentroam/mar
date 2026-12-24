@@ -567,7 +567,7 @@ test('Workbench mobile navigation reaches Settings without horizontal scrolling'
   await settings.click();
   await expect(work).toHaveText('设置');
   await expect(page.locator('.workbench-header .breadcrumb')).toHaveCSS('font-size', '14px');
-  await expect(page.getByRole('heading', { name: '账户安全', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
 });
 

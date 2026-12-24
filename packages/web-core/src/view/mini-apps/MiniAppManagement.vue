@@ -10,8 +10,8 @@ import {
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
-import { MarTabs, MarTabPane } from '@myagentroam/mar-ui/tabs';
-import MiniAppPersonal from './MiniAppPersonal.vue';
+import { inject } from 'vue';
+import { settingsNavigationKey } from '../../service/settings-navigation.js';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -32,7 +32,7 @@ const sharing = shallowRef<MiniAppSummary>();
 const settings = shallowRef<{ app: MiniAppSummary; draft: boolean; defaults?: boolean }>();
 const props = defineProps<{ writable?: boolean }>();
 const catalog = useMiniAppCatalog();
-const tab = ref('manage');
+const navigation = inject(settingsNavigationKey, undefined);
 function download(app: MiniAppSummary) {
   const link = document.createElement('a');
   link.href = catalog.source(app);
@@ -106,17 +106,7 @@ watch(detail, (row) => {
   if (!row) selectedId.value = undefined;
 });
 const pending = ref(new Set<string>());
-async function setEnabled(app: MiniAppSummary, enabled: boolean | null) {
-  if (pending.value.has(app.appId)) return;
-  pending.value.add(app.appId);
-  try {
-    await catalog.prefer(app, { enabled });
-  } catch (e) {
-    showMessage(errorMessage(e), 'error', e);
-  } finally {
-    pending.value.delete(app.appId);
-  }
-}
+
 async function change(app: MiniAppSummary, action: 'delete' | 'discard' | 'unpublish') {
   if (pending.value.has(app.appId)) return;
   const key =
@@ -162,184 +152,162 @@ function canPublish(app: MiniAppSummary) {
 </script>
 <template>
   <section class="mar-management-page" data-testid="mini-app-management">
-    <MarTabs v-model="tab" :label="t('miniApps.title')">
-      <MarTabPane name="manage" :label="t('miniApps.manage')">
-        <div class="mar-management-list app-list" v-if="tab === 'manage'">
-          <div class="mar-resource-filters">
-            <label class="mar-filter-field"
-              ><span>{{ t('miniApps.appEntry') }}</span
-              ><MarInput
-                v-model="query"
-                clearable
-                clear-icon="clear-input"
-                :placeholder="t('miniApps.search')"
-                :aria-label="t('miniApps.search')"
-            /></label>
-            <label v-if="enterprise" class="mar-filter-field"
-              ><span>{{ t('miniApps.scope') }}</span
-              ><MarSelect
-                clearable
-                v-model="scope"
-                :placeholder="t('miniApps.chooseScope')"
-                :aria-label="t('miniApps.scope')"
-                ><MarOption
-                  v-for="key in ['personal', 'organization']"
-                  :key="key"
-                  :value="key"
-                  :label="t('miniApps.' + key)" /></MarSelect
-            ></label>
-            <label class="mar-filter-field"
-              ><span>{{ t('miniApps.status') }}</span
-              ><MarSelect
-                clearable
-                v-model="status"
-                :placeholder="t('generated.resourceSharingPage.selectAStatus')"
-                :aria-label="t('miniApps.status')"
-                ><MarOption
-                  v-for="key in ['published', 'unpublished']"
-                  :key="key"
-                  :value="key"
-                  :label="t('miniApps.' + key)" /></MarSelect
-            ></label>
-          </div>
-          <div class="mar-table-actions">
-            <MarButton icon="refresh" :disabled="loading" @click="refresh">{{
-              t('miniApps.refresh')
-            }}</MarButton>
-            <MarButton
-              v-if="writable"
-              icon="upload"
-              type="primary"
-              :disabled="loading || !!error"
-              @click="operation = { kind: 'import' }"
-              >{{ t('miniApps.import') }}</MarButton
-            >
-          </div>
-          <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }} </MarRegionStatus>
-          <MarTable
-            class="clickable-rows"
-            @row-click="selectedId = $event.appId"
-            :data="list"
-            row-key="appId"
-            :aria-label="t('miniApps.title')"
-            :aria-busy="loading"
-          >
-            <template v-if="loading && !apps.length" #loading
-              ><span role="progressbar" :aria-label="t('miniApps.loading')"
-                ><MarBusyIndicator class="mar-read-loading-indicator" /></span
-            ></template>
-            <template #empty
-              ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
-                t(term || scope || status ? 'miniApps.noResults' : 'miniApps.empty')
-              }}</MarRegionStatus></template
-            >
-            <MarTableColumn prop="name" sortable min-width="190" :label="t('miniApps.appEntry')"
-              ><template #default="{ row }">
-                <div class="identity">
-                  <MiniAppIcon
-                    class="draft-icon"
-                    :app="row.app"
-                    :snapshot="row.app.draftSnapshotId"
-                  />
-                  <div class="details">
-                    <MarButton link class="name" @click.stop="selectedId = row.appId">{{
-                      row.name
-                    }}</MarButton>
-                    <div
-                      v-if="row.app.draft.description"
-                      class="meta description"
-                      v-tooltip="{ content: row.app.draft.description, overflowOnly: true }"
-                    >
-                      {{ row.app.draft.description }}
-                    </div>
-                  </div>
-                </div>
-              </template></MarTableColumn
-            >
-            <MarTableColumn prop="owner" sortable min-width="146" :label="t('miniApps.scope')" />
-            <MarTableColumn min-width="150" :label="t('miniApps.version')">
-              <template #default="{ row }">
-                <div class="release" v-if="row.app.published">{{ row.publishedVersion }}</div>
+    <div class="mar-management-list app-list">
+      <div class="mar-resource-filters">
+        <label class="mar-filter-field"
+          ><span>{{ t('miniApps.appEntry') }}</span
+          ><MarInput
+            v-model="query"
+            clearable
+            clear-icon="clear-input"
+            :placeholder="t('miniApps.search')"
+            :aria-label="t('miniApps.search')"
+        /></label>
+        <label v-if="enterprise" class="mar-filter-field"
+          ><span>{{ t('miniApps.scope') }}</span
+          ><MarSelect
+            clearable
+            v-model="scope"
+            :placeholder="t('miniApps.chooseScope')"
+            :aria-label="t('miniApps.scope')"
+            ><MarOption
+              v-for="key in ['personal', 'organization']"
+              :key="key"
+              :value="key"
+              :label="t('miniApps.' + key)" /></MarSelect
+        ></label>
+        <label class="mar-filter-field"
+          ><span>{{ t('miniApps.status') }}</span
+          ><MarSelect
+            clearable
+            v-model="status"
+            :placeholder="t('generated.resourceSharingPage.selectAStatus')"
+            :aria-label="t('miniApps.status')"
+            ><MarOption
+              v-for="key in ['published', 'unpublished']"
+              :key="key"
+              :value="key"
+              :label="t('miniApps.' + key)" /></MarSelect
+        ></label>
+      </div>
+      <div class="mar-table-actions">
+        <MarButton icon="refresh" :disabled="loading" @click="refresh">{{
+          t('miniApps.refresh')
+        }}</MarButton>
+        <MarButton
+          v-if="writable"
+          icon="upload"
+          type="primary"
+          :disabled="loading || !!error"
+          @click="operation = { kind: 'import' }"
+          >{{ t('miniApps.import') }}</MarButton
+        >
+        <MarButton link @click="navigation?.open('my-apps')">{{ t('miniApps.mine') }}</MarButton>
+      </div>
+      <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }} </MarRegionStatus>
+      <MarTable
+        class="clickable-rows"
+        @row-click="selectedId = $event.appId"
+        :data="list"
+        row-key="appId"
+        :aria-label="t('miniApps.title')"
+        :aria-busy="loading"
+      >
+        <template v-if="loading && !apps.length" #loading
+          ><span role="progressbar" :aria-label="t('miniApps.loading')"
+            ><MarBusyIndicator class="mar-read-loading-indicator" /></span
+        ></template>
+        <template #empty
+          ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
+            t(term || scope || status ? 'miniApps.noResults' : 'miniApps.empty')
+          }}</MarRegionStatus></template
+        >
+        <MarTableColumn prop="name" sortable min-width="190" :label="t('miniApps.appEntry')"
+          ><template #default="{ row }">
+            <div class="identity">
+              <MiniAppIcon class="draft-icon" :app="row.app" :snapshot="row.app.draftSnapshotId" />
+              <div class="details">
+                <MarButton link class="name" @click.stop="selectedId = row.appId">{{
+                  row.name
+                }}</MarButton>
                 <div
-                  class="release"
-                  v-if="row.state !== 'published'"
-                  :class="{ meta: row.app.published }"
+                  v-if="row.app.draft.description"
+                  class="meta description"
+                  v-tooltip="{ content: row.app.draft.description, overflowOnly: true }"
                 >
-                  {{ t('miniApps.draftRelease', { version: row.draftVersion }) }}
+                  {{ row.app.draft.description }}
                 </div>
-              </template>
-            </MarTableColumn>
-            <MarTableColumn min-width="115" :label="t('miniApps.status')"
-              ><template #default="{ row }"
-                ><MarTag
-                  effect="plain"
-                  :type="
-                    row.state === 'published'
-                      ? 'success'
-                      : row.state === 'changed'
-                        ? 'warning'
-                        : 'info'
-                  "
-                  >{{ t('miniApps.' + row.state) }}</MarTag
-                ></template
-              ></MarTableColumn
+              </div>
+            </div>
+          </template></MarTableColumn
+        >
+        <MarTableColumn prop="owner" sortable min-width="146" :label="t('miniApps.scope')" />
+        <MarTableColumn min-width="150" :label="t('miniApps.version')">
+          <template #default="{ row }">
+            <div class="release" v-if="row.app.published">{{ row.publishedVersion }}</div>
+            <div
+              class="release"
+              v-if="row.state !== 'published'"
+              :class="{ meta: row.app.published }"
             >
-            <MarTableColumn
-              v-if="enterprise"
-              prop="audience"
-              min-width="105"
-              :label="t('miniApps.range')"
-            />
-            <MarTableColumn min-width="286" :label="t('miniApps.actions')"
-              ><template #default="{ row: { app } }">
-                <div @click.stop class="mar-row-actions" :aria-busy="pending.has(app.appId)">
-                  <MarButton
-                    v-if="app.canManage && (app.draft.app || app.draft.widget)"
-                    link
-                    icon="play"
-                    @click="preview(app)"
-                    >{{ t('miniApps.preview') }}</MarButton
-                  >
-                  <MarButton link icon="settings" @click="settings = { app, draft: false }">{{
-                    t('miniApps.settings')
-                  }}</MarButton>
-                  <MarButton
-                    v-if="app.canManage"
-                    link
-                    :icon="app.published ? 'undo' : 'send'"
-                    :disabled="!writable || pending.has(app.appId)"
-                    @click="
-                      app.published
-                        ? change(app, 'unpublish')
-                        : (operation = { kind: 'publish', app })
-                    "
-                    >{{ t(app.published ? 'miniApps.unpublish' : 'miniApps.publish') }}</MarButton
-                  >
-                  <MarButton
-                    v-if="app.canManage"
-                    link
-                    type="danger"
-                    icon="delete"
-                    :disabled="!writable || pending.has(app.appId)"
-                    @click="change(app, 'delete')"
-                    >{{ t('miniApps.deleteAction') }}</MarButton
-                  >
-                </div></template
-              ></MarTableColumn
-            ></MarTable
-          >
-        </div>
-      </MarTabPane>
-      <MarTabPane name="mine" :label="t('miniApps.mine')">
-        <MiniAppPersonal
-          v-if="tab === 'mine'"
-          :pending="pending"
-          @enable="setEnabled"
-          @settings="settings = { app: $event, draft: false }"
-          @share="sharing = $event"
+              {{ t('miniApps.draftRelease', { version: row.draftVersion }) }}
+            </div>
+          </template>
+        </MarTableColumn>
+        <MarTableColumn min-width="115" :label="t('miniApps.status')"
+          ><template #default="{ row }"
+            ><MarTag
+              effect="plain"
+              :type="
+                row.state === 'published' ? 'success' : row.state === 'changed' ? 'warning' : 'info'
+              "
+              >{{ t('miniApps.' + row.state) }}</MarTag
+            ></template
+          ></MarTableColumn
+        >
+        <MarTableColumn
+          v-if="enterprise"
+          prop="audience"
+          min-width="105"
+          :label="t('miniApps.range')"
         />
-      </MarTabPane>
-    </MarTabs>
+        <MarTableColumn min-width="286" :label="t('miniApps.actions')"
+          ><template #default="{ row: { app } }">
+            <div @click.stop class="mar-row-actions" :aria-busy="pending.has(app.appId)">
+              <MarButton
+                v-if="app.canManage && (app.draft.app || app.draft.widget)"
+                link
+                icon="play"
+                @click="preview(app)"
+                >{{ t('miniApps.preview') }}</MarButton
+              >
+              <MarButton link icon="settings" @click="settings = { app, draft: false }">{{
+                t('miniApps.settings')
+              }}</MarButton>
+              <MarButton
+                v-if="app.canManage"
+                link
+                :icon="app.published ? 'undo' : 'send'"
+                :disabled="!writable || pending.has(app.appId)"
+                @click="
+                  app.published ? change(app, 'unpublish') : (operation = { kind: 'publish', app })
+                "
+                >{{ t(app.published ? 'miniApps.unpublish' : 'miniApps.publish') }}</MarButton
+              >
+              <MarButton
+                v-if="app.canManage"
+                link
+                type="danger"
+                icon="delete"
+                :disabled="!writable || pending.has(app.appId)"
+                @click="change(app, 'delete')"
+                >{{ t('miniApps.deleteAction') }}</MarButton
+              >
+            </div></template
+          ></MarTableColumn
+        ></MarTable
+      >
+    </div>
     <MarDialog
       v-if="detail"
       :model-value="true"

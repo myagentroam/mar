@@ -8,8 +8,10 @@ describe('Management order drafts', () => {
     const initial = items.value;
     const state = createManagementOrderState(items, () => true);
     state.startSorting();
+    expect(state.changed.value).toBe(false);
     state.dragStart('c', {} as DragEvent);
     state.dragOver('a');
+    expect(state.changed.value).toBe(true);
     expect(items.value.map((v) => v.id)).toEqual(['c', 'a', 'b']);
     expect(initial.map((v) => v.id)).toEqual(['a', 'b', 'c']);
     state.cancelSorting();
@@ -18,6 +20,20 @@ describe('Management order drafts', () => {
     expect(state.draggedId.value).toBeUndefined();
   });
 
+  it('clears dirty state on exact restoration and forced freeze even when cancel is blocked', () => {
+    const items = ref([{ id: 'a' }, { id: 'b' }]);
+    let writable = true;
+    const order = createManagementOrderState(items, () => writable);
+    order.startSorting();
+    order.moveBy('a', 1);
+    order.moveBy('a', -1);
+    expect(order.changed.value).toBe(false);
+    order.moveBy('a', 1);
+    writable = false;
+    order.finishSorting();
+    expect(order.changed.value).toBe(false);
+    expect(order.sorting.value).toBe(false);
+  });
   it('keeps saved order and starts the next draft from that order', () => {
     const items = ref([{ id: 'a' }, { id: 'b' }]);
     const state = createManagementOrderState(items, () => true);

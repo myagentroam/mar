@@ -71,7 +71,7 @@ defineProps<{ page: CoreSurfaceProps['page']; schedules?: CoreSurfaceProps['sche
         :format-session-time="page.identity.formatSessionTime"
         :request="page.identity.request"
         :edition="page.identity.admin.edition ?? 'COMMUNITY'"
-        :management-writable="page.identity.admin.managementWritable ?? true"
+        :management-writable="page.identity.admin.managementWritable === true"
         :quick-prompts="page.settings.quickPrompts"
         :quick-prompts-loading="page.settings.quickPromptsLoading"
         :quick-prompts-failed="page.settings.quickPromptsFailed"

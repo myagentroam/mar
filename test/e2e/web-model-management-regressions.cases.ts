@@ -66,7 +66,7 @@ function locale(english: boolean): Locale {
         openConsole: '进入控制台',
         modelTab: '模型',
         credentialsTab: 'OAuth 凭据',
-        connectorsTab: '连接器管理',
+        connectorsTab: '连接器',
         add: '添加模型',
         edit: '编辑',
         remove: '删除',
@@ -182,7 +182,9 @@ async function openModels(page: Page, strings: Locale): Promise<void> {
   const tab = page.getByRole('tab', { name: strings.modelTab, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: strings.connectorsTab, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: strings.connectorsTab, exact: true })
+  ).toBeVisible();
   await expect(page.getByRole('tab', { name: /image generation|图片生成/iu })).toHaveCount(0);
 }
 
@@ -250,7 +252,7 @@ test('Connector creation validates organization scope in the dialog and resets t
   });
   const strings = locale(true);
   await openModels(page, strings);
-  await page.getByRole('tab', { name: strings.connectorsTab, exact: true }).click();
+  await page.getByRole('button', { name: strings.connectorsTab, exact: true }).click();
   const add = page.getByRole('button', { name: 'New', exact: true });
   await add.click();
   const dialog = page.getByRole('dialog');

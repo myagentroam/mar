@@ -48,7 +48,7 @@ function locale(english: boolean): Locale {
         openConsole: '进入控制台',
         modelTab: '模型',
         credentialsTab: 'OAuth 凭据',
-        connectorsTab: '连接器管理',
+        connectorsTab: '连接器',
         personalOrderTab: '我的模型顺序',
         systemConfiguration: '系统配置',
         compactTab: '高级',
@@ -264,7 +264,9 @@ async function openCompactTab(
   strings: Locale,
   writable = true
 ): Promise<{ readonly panel: Locator; readonly items: ReturnType<typeof compactFormItems> }> {
-  await expect(page.getByRole('tab', { name: strings.connectorsTab, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: strings.connectorsTab, exact: true })
+  ).toBeVisible();
   const tab = page.getByRole('tab', { name: strings.compactTab, exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
@@ -555,11 +557,10 @@ for (const role of ['ORG_ADMIN', 'MEMBER'] as const) {
     await expect(page.locator('.mar-ui-table__row').filter({ hasText: 'coding' })).toBeVisible();
 
     await expect(page.getByRole('tab', { name: '高级', exact: true })).toHaveCount(0);
-    for (const tabName of [zhStrings.credentialsTab, zhStrings.personalOrderTab]) {
-      await page.getByRole('tab', { name: tabName, exact: true }).click();
-    }
+    await page.getByRole('tab', { name: zhStrings.credentialsTab, exact: true }).click();
     await page.getByRole('tab', { name: zhStrings.modelTab, exact: true }).click();
-    await page.waitForTimeout(300);
+    await page.getByRole('button', { name: zhStrings.personalOrderTab, exact: true }).click();
+    await expect(page.getByTestId('personal-model-order')).toBeVisible();
     expect(mock.requests()).toBe(0);
     expect(mock.reads()).toBe(0);
   });

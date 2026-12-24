@@ -1,4 +1,6 @@
-import { createSSRApp, h } from 'vue';
+import { operatorPermissions } from '../../src/service/operator/operator-permissions.js';
+import { MarMessageBox } from '../../src/service/message-box-service.js';
+import { createSSRApp, h, ref, defineComponent } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsContent from '../../src/view/settings/SettingsContent.vue';
@@ -315,7 +317,41 @@ describe('Shared personal settings components', () => {
     async (locale) => {
       localePreferenceService().setLocale(locale);
       const result = await render('developer');
-      expect(result.html).toContain(commonMessages[locale].miniApps.operatorRisk);
+      expect(result.html).toContain(commonMessages[locale].miniApps.noTarget);
+      const choice = {
+        title: 'Review',
+        target: { nodeId: 'node-a', conversationId: 'conversation-a' }
+      };
+      const activate = vi.fn();
+      const confirm = vi.spyOn(MarMessageBox, 'confirm').mockRejectedValueOnce('cancel');
+      vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+      try {
+        await renderToString(
+          createSSRApp(
+            defineComponent({
+              async setup() {
+                const permissions = operatorPermissions(
+                  ref('account'),
+                  ref([choice]),
+                  ref('workbench'),
+                  ref(false),
+                  activate
+                );
+                await permissions.enable(choice);
+                return () => h('div');
+              }
+            })
+          )
+        );
+        expect(confirm).toHaveBeenCalledWith(
+          expect.stringContaining(commonMessages[locale].miniApps.operatorRisk),
+          commonMessages[locale].miniApps.allowDebug,
+          expect.objectContaining({ type: 'danger' })
+        );
+        expect(activate).not.toHaveBeenCalled();
+      } finally {
+        confirm.mockRestore();
+      }
       expect(result.request).not.toHaveBeenCalled();
     }
   );

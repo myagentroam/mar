@@ -12,7 +12,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       locale === 'zh-CN'
         ? {
             admin: '管理',
-            users: '用户管理',
+            users: '用户',
             edit: '编辑',
             reset: '重置密码',
             remove: '删除',
@@ -147,7 +147,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             login: '进入控制台',
             work: '工作',
             admin: '管理',
-            nodes: '节点管理',
+            nodes: '节点',
             refresh: '刷新工作区',
             register: '注册节点',
             name: '节点名称',
@@ -687,9 +687,9 @@ test('Node and workspace management show resource names and use default controls
   await page.getByRole('button', { name: '前往节点管理' }).click();
   await expect(page.getByRole('cell', { name: '研发节点', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog', { name: '注册节点', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '工作区管理' }).click();
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
   await expect(page.getByRole('cell', { name: '研发节点', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   const node = page
     .locator('.resource-management-panel')
     .getByRole('button', { name: '研发节点', exact: true });
@@ -829,7 +829,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   const panel = page.locator('.resource-management-panel');
   await expect(panel.getByRole('cell', { name: '可升级乙' })).toBeVisible();
   await expect(panel.getByRole('cell', { name: '可升级丙' })).toHaveCount(0);
@@ -875,7 +875,7 @@ test('Bulk Node upgrades span filters and pages, skip ineligible Nodes, and summ
   try {
     await confirmation.getByRole('button', { name: '推送全部' }).click();
     await expect.poll(() => pushed.slice(6)).toEqual(['node-a']);
-    await page.getByRole('button', { name: '工作区管理', exact: true }).click();
+    await page.getByRole('button', { name: '工作区', exact: true }).click();
     await expect(panel.getByRole('button', { name: '推送全部' })).toHaveCount(0);
   } finally {
     detached.resolve();
@@ -974,7 +974,7 @@ test('Workspace management neither displays nor requests workspace groups', asyn
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '工作区管理' }).click();
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
   await expect(page.getByRole('cell', { name: '研发工作区', exact: true })).toBeVisible();
   await expect(page.getByText('Platform', { exact: true })).toHaveCount(0);
   expect(groupRequests).toBe(0);
@@ -1062,12 +1062,12 @@ test('ADMIN can inspect other users personal resources in management while busin
   await expect(page.getByRole('button', { name: '管理', exact: true })).toBeVisible();
   await expect(page.getByText('其他用户节点', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点管理');
+  await page.getByRole('button', { name: '节点', exact: true }).click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点');
   await expect(page.getByRole('cell', { name: '其他用户节点', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: '工作区管理' }).click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('工作区管理');
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('工作区');
   await expect(page.getByRole('cell', { name: '其他用户工作区', exact: true })).toBeVisible();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
   await expect(
@@ -1327,7 +1327,7 @@ test('ADMIN enables hosting only on organization Nodes and can disable existing 
   await page.goto('/console');
   await expect.poll(() => nodeDirectoryRequests).toBeGreaterThanOrEqual(1);
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   await page.getByRole('button', { name: '个人托管节点', exact: true }).click();
   const personalDetails = page.getByRole('dialog', { name: '节点详情' });
   await expect(personalDetails).toBeVisible();
@@ -1465,7 +1465,7 @@ test('Node environment secrets use compact metadata lists and reveal values only
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台', exact: true }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   await page.getByRole('cell', { name: '研发节点', exact: true }).click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   const spacing = await details.evaluate((element) => {
@@ -1743,19 +1743,19 @@ test('Enterprise management exposes role-based sections and disables writes when
   await expect(
     page.locator('.license-code-input .mar-ui-input__append').getByRole('button')
   ).toBeVisible();
-  await expect(page.getByRole('button', { name: '组织管理' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '用户管理' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '节点管理' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '工作区管理' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'OAuth 配置' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '组织', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '用户', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '节点', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '工作区', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'OAuth 登录来源', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '操作审计' })).toBeVisible();
   await expect(page.getByRole('button', { name: '系统配置' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '环境密钥管理' })).toBeVisible();
-  await page.getByRole('button', { name: '环境密钥管理' }).click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('环境密钥管理');
+  await expect(page.getByRole('button', { name: '环境密钥', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '环境密钥', exact: true }).click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('环境密钥');
   await expect(page.getByRole('button', { name: '新增环境密钥' })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'OAuth 配置' }).click();
+  await page.getByRole('button', { name: 'OAuth 登录来源', exact: true }).click();
   await expect(page.getByRole('button', { name: '添加来源' })).toBeDisabled();
   expect(
     await page
@@ -1764,13 +1764,16 @@ test('Enterprise management exposes role-based sections and disables writes when
       .evaluate((element) => Math.round(element.getBoundingClientRect().width))
   ).toBeGreaterThanOrEqual(300);
 
-  await page.getByRole('button', { name: '组织管理' }).click();
+  await page.getByRole('button', { name: '组织', exact: true }).click();
   await expect(page.getByRole('columnheader', { name: '组织名称' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: '组织 ID' })).toBeVisible();
   await expect(page.getByRole('button', { name: '编辑', exact: true }).first()).toBeDisabled();
   await expect(page.getByRole('button', { name: '新增下级' }).first()).toBeDisabled();
-  await page.getByRole('button', { name: '用户管理' }).click();
-  await expect(page.getByRole('button', { name: '用户管理' })).toHaveCSS('border-radius', '6px');
+  await page.getByRole('button', { name: '用户', exact: true }).click();
+  await expect(page.getByRole('button', { name: '用户', exact: true })).toHaveCSS(
+    'border-radius',
+    '8px'
+  );
   await expect(page.getByRole('button', { name: '创建用户' })).toBeDisabled();
   await expect(page.locator('.mar-ui-table').getByText('成员', { exact: true })).toBeVisible();
   await expect(page.locator('.mar-management-page .mar-ui-table')).toHaveCSS('font-size', '13px');
@@ -1794,7 +1797,7 @@ test('Enterprise management exposes role-based sections and disables writes when
   await expect(page.getByRole('button', { name: '重置密码' })).toBeDisabled();
   await expect(page.getByRole('button', { name: '删除', exact: true })).toBeDisabled();
 
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   await expect(page.getByPlaceholder('请输入名称或 ID')).toBeVisible();
   await expect(page.locator('.mar-resource-filters').getByRole('combobox')).toHaveCount(2);
   await expect(page.getByRole('combobox', { name: /状态/ })).toBeVisible();
@@ -2148,7 +2151,7 @@ test('Node details enable Usage only for official OAuth Runners and show normali
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
   const details = page.getByRole('dialog', { name: '节点详情' });
   await expect(details.getByRole('heading', { name: '连接器目标设置' })).toBeVisible();
@@ -2222,7 +2225,7 @@ test('Mobile detail lists use shared layout and constrain long content overflow'
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 720 });
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
 
@@ -2254,7 +2257,7 @@ test('Resource filters align left on desktop and keep actions accessible after m
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '节点管理' }).click();
+  await page.getByRole('button', { name: '节点', exact: true }).click();
 
   const header = page.locator('.workbench-header');
   const breadcrumb = header.locator('.breadcrumb');
@@ -2288,8 +2291,8 @@ test('Resource filters align left on desktop and keep actions accessible after m
   expect(nodeDesktopLayout.leftGap).toBeLessThanOrEqual(1);
   expect(nodeDesktopLayout.rightGap).toBeGreaterThan(100);
 
-  await page.getByRole('button', { name: '工作区管理' }).click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('工作区管理');
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('工作区');
   await expect(filters.locator(':scope > .mar-filter-field')).toHaveCount(2);
   const workspaceDesktopLayout = await filters
     .locator(':scope > .mar-filter-field')
@@ -2314,8 +2317,8 @@ test('Resource filters align left on desktop and keep actions accessible after m
   expect(workspaceDesktopLayout.widthSpread).toBeLessThanOrEqual(1);
   expect(workspaceDesktopLayout.rightGap).toBeGreaterThan(100);
 
-  await page.getByRole('button', { name: '节点管理' }).click();
-  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点管理');
+  await page.getByRole('button', { name: '节点', exact: true }).click();
+  await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('节点');
   await expect(filters.locator(':scope > .mar-filter-field')).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(header).toHaveCSS('min-block-size', '42px');
@@ -2438,7 +2441,7 @@ test('Enterprise user creation and password reset expose directly copyable tempo
 
   await page.goto('/console');
   await page.getByRole('button', { name: '管理', exact: true }).click();
-  await page.getByRole('button', { name: '用户管理' }).click();
+  await page.getByRole('button', { name: '用户', exact: true }).click();
   await page.getByRole('button', { name: '创建用户' }).click();
   const createDialog = page.getByRole('dialog', { name: '创建用户' });
   await createDialog.getByLabel('用户名').fill('new-member');

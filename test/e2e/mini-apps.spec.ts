@@ -1,3 +1,4 @@
+import { selectMobileMode } from './support/mobile-mode.js';
 import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { acquireSandboxMarapp } from '../../mar-node/src/service/sandbox-marapp.js';
 import { tmpdir } from 'node:os';
@@ -536,7 +537,6 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect(await (await resource((await (await launch()).json()).entry)).json()).toBe('next');
   await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
   const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
   await expect(manager).toBeVisible({ timeout: 15000 });
   await manager
     .getByRole('row')
@@ -668,7 +668,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await railPins.first().dragTo(railPins.last());
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
   await page.reload();
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  await expect(manager).toBeVisible();
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
   // Before reload the browser can reuse the larger candidate from the open grid.
   await expect.poll(() => selectedSize(railPins.first().locator('img'))).toBe(expectedSize(24));
@@ -850,12 +850,17 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await widget.locator('input').press('Escape');
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await expect(launcher).toBeFocused();
-  await manager.getByRole('tab', { name: '我的应用' }).click();
-  await row.getByRole('switch').press('Space');
-  await expect(row.getByRole('switch')).not.toBeChecked();
-  await expect(row).toBeVisible();
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
+  const personalRow = page
+    .getByTestId('personal-apps')
+    .getByRole('listitem')
+    .filter({ hasText: 'Example' });
+  await expect(manager).not.toBeAttached();
+  await personalRow.getByRole('switch').press('Space');
+  await expect(personalRow.getByRole('switch')).not.toBeChecked();
+  await expect(personalRow).toBeVisible();
   await expect(details).not.toBeVisible();
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  await page.locator('.activity-rail').getByRole('button', { name: '管理', exact: true }).click();
   await row.getByRole('button', { name: 'Example', exact: true }).click();
   await expect(details.getByRole('button', { name: '预览', exact: true })).toBeEnabled();
   await details.getByText('关闭', { exact: true }).click();
@@ -878,8 +883,8 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const notebook = process.env['MAR_TEST_MINI_APP_NOTEBOOK'];
   test.skip(!notebook, 'Supply the official Notes ZIP with MAR_TEST_MINI_APP_NOTEBOOK');
   await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
-  const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await expect(manager).toBeVisible();
   const dialog = page.getByRole('dialog');
   const launcher = page
     .locator('.activity-rail')
@@ -1648,13 +1653,13 @@ test('Mini App management separates audience selection from publishing and prote
     return route.fulfill({ json: {} });
   });
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
-  const manager = page.getByTestId('mini-app-management');
-  await expect(manager.getByRole('tab')).toHaveText(['管理', '我的应用']);
-  await expect(manager.getByRole('tab', { name: '管理', exact: true })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  );
-  const row = manager.getByRole('row').filter({ hasText: '项目周报' });
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await expect(manager.getByRole('tab')).toHaveCount(0);
+  await expect(manager.getByRole('button', { name: '我的应用', exact: true })).toBeVisible();
+  const row = manager
+    .getByRole('row')
+    .or(manager.getByRole('listitem'))
+    .filter({ hasText: '项目周报' });
   const dialog = page.getByRole('dialog', { name: '发布新版' });
   const details = page.getByRole('dialog', { name: '应用详情' });
   await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
@@ -1677,12 +1682,14 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(row.getByText(draft.description)).toBeVisible();
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const managedLayout = await layout();
-  await manager.getByRole('tab', { name: '我的应用' }).click();
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   await expect(row.getByRole('button', { name: draft.name })).toBeVisible();
-  expect(await layout()).toEqual(managedLayout);
+  expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await row.getByText(draft.description).hover();
   await expect(page.getByRole('tooltip').filter({ hasText: draft.description })).toBeVisible();
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  await page.locator('.activity-rail').getByRole('button', { name: '管理', exact: true }).click();
+  await expect(row).toBeVisible();
+  expect(await layout()).toEqual(managedLayout);
   await page.setViewportSize(viewport);
   const refresh = manager.getByRole('button', { name: '刷新', exact: true });
   await expect(refresh).toHaveText('刷新');
@@ -1813,22 +1820,26 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(details.getByRole('button', { name: '发布新版', exact: true })).toBeVisible();
   await checkFooter(32);
   await page.keyboard.press('Escape');
-  await manager.getByRole('tab', { name: '我的应用' }).click();
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   await expect(row.getByText('研发中心 / 产品组', { exact: true })).toBeVisible();
   team = '产品中心';
   await refresh.click();
   await expect(row.getByText('研发中心 / 产品中心', { exact: true })).toBeVisible();
   const toggle = row.getByRole('switch', { name: '启用：项目周报' });
   await expect(toggle).toBeChecked();
-  await expect(manager.getByText('当前版本', { exact: true })).toBeVisible();
-  await scrollTable();
   await expect(toggle).toBeInViewport({ ratio: 1 });
+  await expect(row.getByText('1.1.0', { exact: true })).toBeVisible();
+  expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   try {
     await toggle.click();
     await expect(toggle).toBeDisabled();
     await expect(details).not.toBeVisible();
-    await manager.getByRole('tab', { name: '管理', exact: true }).click();
-    await manager.getByRole('tab', { name: '我的应用' }).click();
+    await selectMobileMode(page, '管理');
+    await page
+      .getByRole('navigation', { name: '管理菜单' })
+      .getByRole('button', { name: 'MAR 应用' })
+      .click();
+    await manager.getByRole('button', { name: '我的应用', exact: true }).click();
     await expect(toggle).toBeDisabled();
   } finally {
     release();
@@ -1889,8 +1900,8 @@ test('A member revokes a paused link without enabling the app', async ({ page, o
     });
   });
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
-  const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '我的应用' }).click();
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   const links = manager.getByRole('button', { name: '已有链接' });
   await links.click();
   const dialog = page.getByRole('dialog', { name: '分享', exact: true });
@@ -1935,8 +1946,8 @@ test('Mini App settings preserve linked chat labels across paging and scope chan
     })
   );
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
-  const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await expect(manager).toBeVisible();
   const row = manager.getByRole('row').filter({ hasText: 'Reports' });
   const scope = manager.getByRole('combobox', { name: '归属' });
   await scope.click();
@@ -2011,6 +2022,7 @@ test('A browser extension remains available when its standalone app is disabled'
   const root = '/api/experimental/apps';
   const manifest = {
     name: 'Mixed',
+    version: '1.0.0',
     app: { entry: 'index.html' },
     extension: { entry: 'theme.css' }
   };
@@ -2028,9 +2040,9 @@ test('A browser extension remains available when its standalone app is disabled'
     route.fulfill({ contentType: 'text/css', body: ':root{--mixed-active:yes}' })
   );
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
-  const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '我的应用' }).click();
-  const row = manager.getByRole('row').filter({ hasText: 'Mixed' });
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
+  const row = manager.getByRole('listitem').filter({ hasText: 'Mixed' });
   await expect(row).toBeVisible();
   const account = row.getByRole('switch', { name: '启用：Mixed' });
   const local = row.getByRole('switch', { name: /Mixed 扩展/ });
@@ -2041,6 +2053,7 @@ test('A browser extension remains available when its standalone app is disabled'
   await local.click();
   await page.getByRole('button', { name: '启用扩展', exact: true }).click();
   await expect(local).toBeChecked();
+  await expect(row.getByText('1.0.0', { exact: true })).toHaveCount(1);
   await expect(account).not.toBeChecked();
   await expect(row).toBeVisible();
   await expect(row.getByRole('link')).toHaveCount(0);
@@ -2055,8 +2068,21 @@ test('A browser extension remains available when its standalone app is disabled'
       getComputedStyle(document.documentElement).getPropertyValue('--mixed-active')
     );
   await expect.poll(style).toBe('yes');
+  const prior = app.publishedSnapshotId;
+  await page.route('**' + root + '/*/extension-releases/*', (r) =>
+    r.fulfill({
+      json: {
+        release: { snapshotId: prior, entry: 'theme.css', version: '1.0.0', releaseGeneration: 1 }
+      }
+    })
+  );
+  app.publishedSnapshotId = randomUUID();
+  app.releaseGeneration = 2;
+  app.published = { ...manifest, version: '1.1.0' };
   app.enabled = true;
   await manager.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(row).toContainText('应用 1.1.0 · 当前扩展 1.0.0');
+  await expect(row.getByRole('button', { name: '更新 1.1.0' })).toBeVisible();
   await row.getByRole('button', { name: 'Mixed' }).press('Enter');
   await expect(details.getByRole('link', { name: '独立打开' })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -2113,13 +2139,13 @@ test('Manual extension updates keep the approved release through refresh and fai
   };
   await publish(first.draftSnapshotId, null);
   await page.setViewportSize({ width: 1280, height: 820 });
-  const manager = page.getByTestId('mini-app-management');
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
   const open = async () => {
     await page.goto('/console?view=management&management=mini-apps');
-    await manager.getByRole('tab', { name: '我的应用' }).click();
+    await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   };
   await open();
-  const row = manager.getByRole('row').filter({ hasText: '工作台时钟' });
+  const row = manager.getByRole('listitem').filter({ hasText: '工作台时钟' });
   const toggle = row.getByRole('switch');
   await toggle.click();
   await page.getByRole('button', { name: '启用扩展', exact: true }).click();
@@ -2279,8 +2305,8 @@ test('Official extensions load together in the workbench and are skipped on safe
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/console?view=management&management=mini-apps');
-  const manager = page.getByTestId('mini-app-management');
-  await manager.getByRole('tab', { name: '我的应用' }).click();
+  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   const other = await page.context().newPage();
   await other.goto(owner.origin + '/console?view=conversations');
   for (const name of ['MAR Theme', 'MAR Bot']) {
@@ -2291,9 +2317,12 @@ test('Official extensions load together in the workbench and are skipped on safe
     await expect(toggle).toBeChecked();
   }
   await expect(
-    manager.getByRole('row').filter({ hasText: 'MAR Theme' }).locator('[data-mar-icon="mini-apps"]')
+    manager
+      .getByRole('listitem')
+      .filter({ hasText: 'MAR Theme' })
+      .locator('[data-mar-icon="mini-apps"]')
   ).toBeVisible();
-  const customIcon = manager.getByRole('row').filter({ hasText: 'MAR Bot' });
+  const customIcon = manager.getByRole('listitem').filter({ hasText: 'MAR Bot' });
   await expect(customIcon.locator('img')).toBeVisible();
   await customIcon.locator('img').dispatchEvent('error');
   await expect(customIcon.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
@@ -2307,8 +2336,8 @@ test('Official extensions load together in the workbench and are skipped on safe
   try {
     const tab = await mobile.newPage();
     await tab.goto(owner.origin + '/console?view=management&management=mini-apps');
-    const panel = tab.getByTestId('mini-app-management');
-    await panel.getByRole('tab', { name: '我的应用' }).click();
+    const panel = tab.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+    await panel.getByRole('button', { name: '我的应用', exact: true }).click();
 
     await expect(panel.getByRole('switch', { name: /MAR (Bot|Theme) 扩展/ })).toHaveCount(2);
     await expect(
@@ -2330,6 +2359,7 @@ test('Official extensions load together in the workbench and are skipped on safe
     ['daylight', 'day']
   ] as const) {
     await page.evaluate((theme) => localStorage.setItem('mar.theme', theme), mode);
+    const response = page.waitForResponse((r) => r.url().includes('/api/me/usage/overview?'));
     await page.reload();
     await expect(shell).toHaveCSS('background-image', new RegExp(image + '\\.webp'));
     await expect(bot).toHaveCount(1);
@@ -2340,19 +2370,18 @@ test('Official extensions load together in the workbench and are skipped on safe
       await document.fonts.ready;
     });
     await page.screenshot({ path: join(directory!, image + '.png'), animations: 'disabled' });
-    await expect(bot.locator('button')).toHaveCount(1);
-    const response = page.waitForResponse((r) => r.url().includes('/api/me/usage/overview?'));
-    await bot.locator('button').click();
+    await expect(bot.locator('button#pet')).toHaveCount(1);
+    await bot.locator('button#pet').click();
     expect((await response).status()).toBe(200);
-    await expect(bot.locator('output')).toContainText('24');
-    await expect(bot.locator('output span')).toHaveCount(6);
-    await expect(bot.locator('output span').nth(3)).toContainText('7');
+    await expect(bot.locator('#inbox .stats')).toContainText('24');
+    await expect(bot.locator('#inbox .stats span')).toHaveCount(6);
+    await expect(bot.locator('#inbox .stats span').nth(3)).toContainText('7');
     await page.screenshot({
       path: join(directory!, image + '-bubble.png'),
       animations: 'disabled'
     });
-    await bot.locator('button').press('Escape');
-    await expect(bot.locator('output')).toBeHidden();
+    await bot.locator('button#pet').press('Escape');
+    await expect(bot.locator('#inbox .stats')).toBeHidden();
   }
   await page.goto('/console?extensions=off');
   await expect(shell).toBeVisible();
@@ -2374,9 +2403,9 @@ test('Official extensions load together in the workbench and are skipped on safe
   await release('unpublish', snapshotId);
   await release('publish', null);
   await page.goto('/console?view=management&management=mini-apps');
-  await manager.getByRole('tab', { name: '我的应用' }).click();
-  await expect(manager.getByRole('row').filter({ hasText: 'MAR Bot' })).toBeVisible();
-  const theme = manager.getByRole('row').filter({ hasText: 'MAR Theme' });
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
+  await expect(manager.getByRole('listitem').filter({ hasText: 'MAR Bot' })).toBeVisible();
+  const theme = manager.getByRole('listitem').filter({ hasText: 'MAR Theme' });
   await expect(theme).toBeVisible();
   await expect(manager.getByRole('switch', { name: /MAR Bot/ })).not.toBeChecked();
   await expect(manager.getByRole('switch', { name: /MAR Theme/ })).toBeChecked();

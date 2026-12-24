@@ -10,6 +10,7 @@ const MANAGEMENT_SECTIONS: readonly ManagementSection[] = [
   'users',
   'resource-nodes',
   'resource-workspaces',
+  'connectors',
   'skill-config',
   'skill-sources',
   'mcp-sources',

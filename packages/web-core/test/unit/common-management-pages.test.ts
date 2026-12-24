@@ -25,14 +25,15 @@ describe('Common management catalog', () => {
     ).toEqual([
       'resource-nodes',
       'resource-workspaces',
+      'mar-agent-models',
+      'conversation-templates',
+      'connectors',
       'skill-config',
       'skill-sources',
       'mcp-sources',
+      'mini-apps',
       'secrets',
       'network-proxies',
-      'mar-agent-models',
-      'conversation-templates',
-      'mini-apps',
       'configuration',
       'system'
     ]);

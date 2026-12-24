@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue';
+import { computed, ref, type Ref } from 'vue';
 
 export function createManagementOrderState<T extends { readonly id: string }>(
   items: Ref<T[]>,
@@ -56,6 +56,12 @@ export function createManagementOrderState<T extends { readonly id: string }>(
   }
 
   return {
+    changed: computed(
+      () =>
+        sorting.value &&
+        (items.value.length !== snapshot.length ||
+          items.value.some((item, index) => item.id !== snapshot[index]?.id))
+    ),
     sorting,
     draggedId,
     startSorting,

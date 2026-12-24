@@ -42,7 +42,7 @@ test('Console title stays on the Web version across Workspaces and pages', async
   }
 
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await expect(page).toHaveTitle(consoleTitle);
 
   await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', () =>

@@ -26,7 +26,8 @@ export function createEnterpriseManagementPages(): readonly ManagementPageDefini
   return [
     {
       id: 'organizations',
-      order: 10,
+      order: 301,
+      groupKey: 'navigation.groups.organization',
       labelKey: 'navigation.organizations',
       icon: 'organization',
       component: defineAsyncComponent({
@@ -42,7 +43,8 @@ export function createEnterpriseManagementPages(): readonly ManagementPageDefini
     },
     {
       id: 'users',
-      order: 20,
+      order: 302,
+      groupKey: 'navigation.groups.organization',
       labelKey: 'navigation.users',
       icon: 'users',
       component: defineAsyncComponent({
@@ -59,7 +61,8 @@ export function createEnterpriseManagementPages(): readonly ManagementPageDefini
     },
     {
       id: 'oauth',
-      order: 100,
+      order: 303,
+      groupKey: 'navigation.groups.organization',
       labelKey: 'navigation.oauth',
       icon: 'oauth',
       component: defineAsyncComponent({
@@ -72,7 +75,8 @@ export function createEnterpriseManagementPages(): readonly ManagementPageDefini
     },
     {
       id: 'audit',
-      order: 120,
+      order: 304,
+      groupKey: 'navigation.groups.organization',
       labelKey: 'navigation.audit',
       icon: 'audit',
       component: defineAsyncComponent({

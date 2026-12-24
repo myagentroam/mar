@@ -1,6 +1,6 @@
 ---
 title: 升级 MyAgentRoam
-lastUpdated: 2026-12-20
+lastUpdated: 2026-12-25
 ---
 
 # 升级 MyAgentRoam
@@ -29,7 +29,7 @@ lastUpdated: 2026-12-20
 2. 选择维护窗口，确认没有关键运行中的 Agent 或终端。
 3. 更新 Server/Web 容器或发布产物，启动后确认数据库迁移与 `/health` 成功。刷新已打开的工作台页面，加载配套的 Web。
 4. Server 用其运行账号的 npm 配置查询 `@myagentroam/node` 已发布版本。选择不高于当前 Server 版本、且不低于 `0.17.0` 的最高稳定版本。若 Server 同版本尚未发布，只能选择同时满足这两项条件的较低版本。不要推送浮动标签 `latest`，也不要升级到高于 Server 的版本。查询和安装分别使用 Server、节点运行账号各自的 npm 配置，无需另设 Registry 配置项。
-5. **重启会断开终端，请先保存工作。** 已部署 Supervisor 的节点可在「管理 → 节点管理」点击当前版本旁的「升级 X.Y.Z」，或打开节点详情点击「推送升级」。系统不会降级。推送给 Supervisor 的始终是查询后确定的精确版本，而不是浮动的 `latest`。旧节点首次启用该能力时仍需手工更新 npm 包并按 [Linux](node-linux.md)、[Windows](node-windows.md)或[macOS](node-macos.md)文档把自启动入口改为 `mar-node supervise`。
+5. **重启会断开终端，请先保存工作。** 已部署 Supervisor 的节点可在「管理 → 节点」点击当前版本旁的「升级 X.Y.Z」，或打开节点详情点击「推送升级」。系统不会降级。推送给 Supervisor 的始终是查询后确定的精确版本，而不是浮动的 `latest`。旧节点首次启用该能力时仍需手工更新 npm 包并按 [Linux](node-linux.md)、[Windows](node-windows.md)或[macOS](node-macos.md)文档把自启动入口改为 `mar-node supervise`。
 6. 核对节点名称和目标版本后再确认推送。推送后，节点先等待运行中的任务结束；这段时间不会启动新任务、执行队列消息或创建终端。在节点详情的「等待 Run」阶段可以取消升级，进入「准备重启」后不可取消。
 7. Supervisor 使用固定包名安装精确版本，在目标平台重建 `node-pty`，校验通过后切换版本。支持联动升级的 Supervisor 会与节点一起更新，重启服务后仍使用该版本。安装失败时自动启动原版本；修复 npm 网络、Registry、磁盘、权限或安全软件问题后再重新推送。
 8. 确认目标节点重新认证上线后，再验证新会话、文件读取和终端；重启服务或主机，确认节点仍会自动上线。

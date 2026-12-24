@@ -247,3 +247,36 @@ it('applies revocation even when a different retained release lookup fails and r
     vi.unstubAllGlobals();
   }
 });
+
+it('does not carry a pending preference or its refresh into another account', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  let resolve!: () => void;
+  const gate = new Promise<void>((done) => {
+    resolve = done;
+  });
+  let reads = 0;
+  const catalog = createMiniAppCatalogService({
+    request: async <T>(_url: string, init?: RequestInit) => {
+      if (init?.method === 'PATCH') await gate;
+      else reads++;
+      return { items: [] } as T;
+    }
+  });
+  try {
+    catalog.bind('a');
+    const first = catalog.prefer(app, { enabled: false });
+    expect(catalog.busy.value).toBe(true);
+    catalog.bind('b');
+    const busyAfterSwitch = catalog.busy.value;
+    const second = catalog.prefer(app, { enabled: true });
+    resolve();
+    await Promise.all([first, second]);
+    expect(reads).toBe(3);
+    expect(busyAfterSwitch).toBe(false);
+    expect(catalog.busy.value).toBe(false);
+  } finally {
+    resolve();
+    catalog.bind('');
+    vi.unstubAllGlobals();
+  }
+});

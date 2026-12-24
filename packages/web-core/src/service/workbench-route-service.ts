@@ -17,6 +17,7 @@ interface WorkbenchRouteServiceOptions extends Omit<
   readonly selectedConversationId?: Ref<string | undefined>;
   readonly view: Ref<WorkbenchView>;
   readonly managementSection: Readonly<Ref<string>>;
+  readonly settingsSection?: Readonly<Ref<string>>;
 }
 
 export function createWorkbenchRouteService(options: WorkbenchRouteServiceOptions) {
@@ -74,6 +75,9 @@ export function createWorkbenchRouteService(options: WorkbenchRouteServiceOption
     }
     persist();
     const url = new URL(window.location.href);
+    // An explicit security callback is not a sticky personal-settings preference.
+    if (options.view.value !== 'settings' || options.settingsSection?.value !== 'account')
+      url.searchParams.delete('settings');
     if (options.view.value === 'nodes') {
       url.searchParams.delete('view');
       url.searchParams.delete('management');

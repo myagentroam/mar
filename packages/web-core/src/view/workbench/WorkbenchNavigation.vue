@@ -37,7 +37,21 @@ import type { WorkbenchView } from '../../util/workbench-route.js';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { automationSections, type AutomationSection } from '../automation/automation-navigation.js';
 
+function menuGroups<T extends { readonly groupKey?: string | undefined; readonly id: string }>(
+  items: readonly T[]
+) {
+  const groups: { key: string; items: T[] }[] = [];
+  for (const item of items) {
+    const key = item.groupKey ?? '';
+    const last = groups.at(-1);
+    if (last?.key === key) last.items.push(item);
+    else groups.push({ key, items: [item] });
+  }
+  return groups;
+}
 const settingsIcons = {
+  'my-apps': 'mini-apps',
+  'model-order': 'model',
   account: 'user',
   'api-keys': 'key',
   usage: 'bar-chart',
@@ -74,10 +88,15 @@ const props = defineProps<{
   readonly scheduleSessionScoped?: boolean;
   readonly navigationItems: readonly { readonly id: WorkbenchView; readonly label: string }[];
   readonly settingsSection: SettingsSection;
-  readonly settingsItems: readonly { readonly id: SettingsSection; readonly label: string }[];
+  readonly settingsItems: readonly {
+    readonly id: SettingsSection;
+    readonly groupKey?: string;
+    readonly label: string;
+  }[];
   readonly managementSection: ManagementSection;
   readonly managementItems: readonly {
     readonly id: ManagementSection;
+    readonly groupKey?: string | undefined;
     readonly label: string;
     readonly icon: MarIconName;
   }[];
@@ -592,17 +611,26 @@ function runBlankMenuCommand(command: string): void {
           class="settings-nav"
           :aria-label="$t('navigation.settingsMenu')"
         >
-          <button
-            v-for="item in settingsItems"
-            :key="item.id"
-            :class="{ active: settingsSection === item.id }"
-            :aria-current="settingsSection === item.id ? 'page' : undefined"
-            type="button"
-            @click="emit('selectSettings', item.id)"
+          <div
+            class="section-group"
+            v-for="group in menuGroups(settingsItems)"
+            :key="group.key"
+            role="group"
+            :aria-label="group.key ? $t(group.key) : undefined"
           >
-            <MarIcon :name="settingsIcons[item.id]" size="1rem" />
-            <span>{{ item.label }}</span>
-          </button>
+            <div v-if="group.key" class="section-label" aria-hidden="true">{{ $t(group.key) }}</div>
+            <button
+              v-for="item in group.items"
+              :key="item.id"
+              :class="{ active: settingsSection === item.id }"
+              :aria-current="settingsSection === item.id ? 'page' : undefined"
+              type="button"
+              @click="emit('selectSettings', item.id)"
+            >
+              <MarIcon :name="settingsIcons[item.id]" size="1rem" />
+              <span>{{ item.label }}</span>
+            </button>
+          </div>
         </nav>
         <nav
           v-else-if="(sidebarContentVisible || mobileViewport) && displayView === 'management'"
@@ -610,17 +638,26 @@ function runBlankMenuCommand(command: string): void {
           class="settings-nav"
           :aria-label="$t('navigation.managementMenu')"
         >
-          <button
-            v-for="item in managementItems"
-            :key="item.id"
-            :class="{ active: managementSection === item.id }"
-            :aria-current="managementSection === item.id ? 'page' : undefined"
-            type="button"
-            @click="emit('selectManagement', item.id)"
+          <div
+            class="section-group"
+            v-for="group in menuGroups(managementItems)"
+            :key="group.key"
+            role="group"
+            :aria-label="group.key ? $t(group.key) : undefined"
           >
-            <MarIcon :name="item.icon" size="1rem" />
-            <span>{{ item.label }}</span>
-          </button>
+            <div v-if="group.key" class="section-label" aria-hidden="true">{{ $t(group.key) }}</div>
+            <button
+              v-for="item in group.items"
+              :key="item.id"
+              :class="{ active: managementSection === item.id }"
+              :aria-current="managementSection === item.id ? 'page' : undefined"
+              type="button"
+              @click="emit('selectManagement', item.id)"
+            >
+              <MarIcon :name="item.icon" size="1rem" />
+              <span>{{ item.label }}</span>
+            </button>
+          </div>
         </nav>
       </template>
     </WorkbenchSidebarPanel>
@@ -916,6 +953,29 @@ function runBlankMenuCommand(command: string): void {
   cursor: pointer;
 }
 
+.settings-nav .section-group {
+  display: grid;
+  min-width: 0;
+}
+.settings-nav:has(.section-group) {
+  gap: 8px;
+}
+.section-label {
+  padding: 0 16px 4px;
+  font-size: var(--mar-font-size-meta);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--mar-text-muted);
+}
+.settings-nav .section-group button {
+  font-size: var(--mar-font-size-navigation);
+  font-weight: 400;
+  border-radius: var(--mar-radius-selection);
+  min-width: 0;
+}
+.section-group button > :first-child {
+  flex-shrink: 0;
+}
 .settings-nav button:hover {
   background: var(--mar-fill-row-hover);
   color: var(--mar-text-primary);

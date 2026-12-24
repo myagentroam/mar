@@ -37,6 +37,7 @@ export interface ManagementPageDefinition<
   readonly id: Section;
   readonly order: number;
   readonly labelKey: string;
+  readonly groupKey?: string | undefined;
   readonly icon: MarIconName;
   readonly component: Component;
   readonly visible: (admin: AdminState) => boolean;
@@ -50,6 +51,7 @@ export interface ManagementComposition<
   items(admin: AdminState): readonly {
     readonly id: Section;
     readonly labelKey: string;
+    readonly groupKey?: string | undefined;
     readonly icon: MarIconName;
   }[];
   resolve(section: Section, admin: AdminState): ManagementPageDefinition<Section, Props>;
@@ -76,7 +78,7 @@ export function createManagementComposition<
     items: (admin) =>
       ordered
         .filter((page) => page.visible(admin))
-        .map(({ id, labelKey, icon }) => ({ id, labelKey, icon })),
+        .map(({ id, labelKey, icon, groupKey }) => ({ id, labelKey, icon, groupKey })),
     resolve(section, admin) {
       const page = pages.get(section);
       if (page?.visible(admin)) return page;

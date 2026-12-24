@@ -18,7 +18,16 @@ import type { WorkbenchIdentityView } from '../../service/admin-auth-service.js'
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import {
+  inject,
+  defineAsyncComponent,
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  useId,
+  watch
+} from 'vue';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 import {
   activityToggleKeys,
@@ -72,11 +81,16 @@ import type { QuickPrompt } from '../../model/workbench.js';
 import './settings-layout.css';
 
 const documentationAvailable = useDocumentationAvailability();
+import { settingsNavigationKey } from '../../service/settings-navigation.js';
+const settingsNavigation = inject(settingsNavigationKey, undefined);
+const PersonalModelOrder = defineAsyncComponent(() => import('./PersonalModelOrder.vue'));
+const PersonalApps = defineAsyncComponent(() => import('../mini-apps/PersonalApps.vue'));
 const uiLocale = useMarUiLocale();
 
 const notificationTitleId = useId();
 const props = defineProps<{
   readonly section: SettingsSection;
+  readonly managementWritable?: boolean | undefined;
   readonly webVersion: string;
   readonly pwaState?: PwaApplicationState;
   readonly checkingForUpdates?: boolean;
@@ -242,12 +256,20 @@ async function confirmLogout(): Promise<void> {
     :class="{
       'personal-instructions-content': section === 'personal-instructions',
       'page-settings-content':
+        section === 'my-apps' ||
+        section === 'model-order' ||
         section === 'usage' ||
         section === 'api-keys' ||
         section === 'git' ||
         section === 'quick-prompts'
     }"
   >
+    <PersonalModelOrder
+      v-if="section === 'model-order'"
+      :request="request"
+      :writable="managementWritable === true"
+    />
+    <PersonalApps v-if="section === 'my-apps'" />
     <UserApiKeys v-if="section === 'api-keys'" :request="request" />
     <MemorySettings v-if="section === 'memory'" :request="request" />
     <UsageStatisticsSettings v-if="section === 'usage'" :request="request" />
@@ -402,6 +424,9 @@ async function confirmLogout(): Promise<void> {
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
       <header class="mar-settings-heading">
         <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
+        <MarButton link @click="settingsNavigation?.open('my-apps')">{{
+          t('navigation.extensionLink')
+        }}</MarButton>
       </header>
       <p class="account-summary">{{ t('settings.appearanceSummary') }}</p>
       <div class="appearance-options">

@@ -767,7 +767,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   await notificationsButton.click();
   await expect(notificationsButton).toHaveAttribute('aria-expanded', 'false');
   await selectMobileMode(page, '设置');
-  await expect(page.getByRole('heading', { name: '账户安全' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await expect(notificationsButton).toHaveAttribute('aria-expanded', 'false');
   await notificationsButton.click();
   await expect(notificationsButton).toHaveAttribute('aria-expanded', 'true');
@@ -1538,7 +1538,7 @@ test('Mobile category drawers reopen from the current header', async ({ page }, 
     await expect(drawer).toBeVisible();
     await expect(header).toContainText(name);
     await drawer
-      .getByRole('button', { name: key === 'admin' ? '节点管理' : '账户安全', exact: true })
+      .getByRole('button', { name: key === 'admin' ? '节点' : '账户安全', exact: true })
       .click();
     await expect(drawer).toBeHidden();
     await expect(header).toContainText(name);

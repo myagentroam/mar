@@ -15,8 +15,13 @@ export function createWorkbenchNavigationService(): WorkbenchNavigationService {
   const route = parseWorkbenchRoute(window.location);
   return createSharedNavigation<WorkbenchView, SettingsSection, ManagementSection>({
     initialView: route.view ?? 'nodes',
-    initialSettingsSection: 'account',
-    initialManagementSection: route.managementSection ?? 'users',
+    // Preserve the explicit account target returned by the OAuth binding flow.
+    initialSettingsSection:
+      route.view === 'settings' &&
+      new URLSearchParams(window.location.search).get('settings') === 'account'
+        ? 'account'
+        : 'appearance',
+    initialManagementSection: route.managementSection ?? 'resource-nodes',
     opensMobileSidebar: (view) => view !== 'conversations'
   });
 }

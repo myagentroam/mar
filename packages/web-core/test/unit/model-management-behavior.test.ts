@@ -1,3 +1,4 @@
+import PersonalOrder from '../../src/view/settings/PersonalModelOrder.vue?unit-render';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { h, reactive } from 'vue';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
@@ -1013,6 +1014,53 @@ describe('Model management component behavior', () => {
     }
   });
 
+  it.each([true, false])(
+    'keeps a rejected personal order draft only if access stayed writable (interrupted=%s)',
+    async (interrupted) => {
+      const gate = deferred<void>();
+      const read = requestFixture([model, { ...model, id: 'model-2', name: 'Second fixture' }]);
+      const props = reactive({
+        writable: true,
+        request: async (path: string, init?: RequestInit) => {
+          if (init?.method === 'PUT') {
+            await gate.promise;
+            throw new Error('Order rejected');
+          }
+          return read(path, init);
+        }
+      });
+      const view = renderComponent(PersonalOrder, props);
+      try {
+        await flushComponent();
+        await trigger(button(view, messages.adjustPersonalOrder), 'onClick');
+        const handle = view.findAll('span').find((node) => node.props.draggable === true)!;
+        await trigger(handle, 'onDragstart', { dataTransfer: {} });
+        await trigger(view.findAll('li')[1]!, 'onDragenter', { preventDefault() {} });
+        expect(textContent(view.findAll('li')[0]!)).toContain('Second fixture');
+        const saving = trigger(button(view, messages.saveOrder), 'onClick');
+        if (interrupted) {
+          props.writable = false;
+          await flushComponent();
+          props.writable = true;
+          await flushComponent();
+          expect(button(view, messages.adjustPersonalOrder).props.disabled).toBe(true);
+        }
+        gate.resolve();
+        await saving;
+        expect(read).toHaveBeenCalledTimes(interrupted ? 2 : 1);
+        expect(textContent(view.findAll('li')[0]!)).toContain(
+          interrupted ? model.name : 'Second fixture'
+        );
+        expect(
+          button(view, interrupted ? messages.adjustPersonalOrder : messages.saveOrder)
+        ).toBeDefined();
+      } finally {
+        gate.resolve();
+        view.unmount();
+      }
+    }
+  );
+
   it.each([false, true])(
     'saves reordered models through the appropriate endpoint (personal=%s)',
     async (personal) => {
@@ -1025,25 +1073,36 @@ describe('Model management component behavior', () => {
         if (path === endpoint) return {};
         return base(path, init);
       });
-      const view = renderComponent(Page, {
-        request,
-        canManageModels: !personal,
-        writable: true,
-        nodes: []
-      });
+      const view = personal
+        ? renderComponent(PersonalOrder, { request, writable: true })
+        : renderComponent(Page, {
+            request,
+            canManageModels: !personal,
+            writable: true,
+            nodes: []
+          });
       try {
         await flushComponent();
         const table = view
           .findAll('MarTable')
           .find((node) => (node.props['data'] as unknown[])?.length === 2)!;
-        if (personal) expect(textContent(table)).not.toContain(messages.status);
+        if (personal) {
+          expect(table).toBeUndefined();
+          expect(view.findAll('li')).toHaveLength(2);
+          expect(textContent(view.findAll('ol')[0]!)).not.toContain(messages.status);
+          expect(request.mock.calls.map(([path]) => path)).toEqual(['/api/mar-agent/models']);
+        }
         await trigger(
           button(view, personal ? messages.adjustPersonalOrder : messages.adjustOrder),
           'onClick'
         );
-        const handles = view.findAll('div').filter((node) => node.props['draggable'] === true);
+        const handles = view
+          .findAll(personal ? 'span' : 'div')
+          .filter((node) => node.props['draggable'] === true);
         await trigger(handles[0]!, 'onDragstart', { dataTransfer: {} });
-        await trigger(handles[1]!, 'onDragenter', { preventDefault() {} });
+        await trigger(personal ? view.findAll('li')[1]! : handles[1]!, 'onDragenter', {
+          preventDefault() {}
+        });
         await trigger(button(view, messages.saveOrder), 'onClick');
         expect(request).toHaveBeenCalledWith(endpoint, {
           method: 'PUT',

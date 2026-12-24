@@ -223,33 +223,104 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
 
   const sidebarContentVisible = computed(() => !sidebarCollapsed.value || mobileSidebarOpen.value);
 
-  const settingsItems = computed<
-    readonly { readonly id: SettingsSection; readonly label: string }[]
-  >(() => [
-    { id: 'account', label: translate('navigation.account') },
-    { id: 'api-keys', label: translate('marAgentModels.keyTitle') },
-    { id: 'memory', label: translate('memory.title') },
-    { id: 'usage', label: translate('usageStatistics.title') },
-    { id: 'appearance', label: translate('settings.appearance') },
+  const settingsItems = computed(() => [
     {
-      id: 'notifications',
-      label: translate('workbenchNotificationCenter.preferences.title')
+      id: 'appearance' as const,
+      label: translate('settings.appearance'),
+      groupKey: 'navigation.groups.workbench'
     },
-    { id: 'quick-prompts', label: translate('quickPrompts.title') },
-    { id: 'personal-instructions', label: translate('navigation.personalInstructions') },
-    { id: 'git', label: translate('personalGit.title') },
-    { id: 'browser', label: translate('browser.settings') },
-    { id: 'shortcuts', label: translate('navigation.shortcuts') },
-    { id: 'developer', label: translate('miniApps.developer') },
-    { id: 'about', label: translate('navigation.about') }
+    {
+      id: 'my-apps' as const,
+      label: translate('miniApps.mine'),
+      groupKey: 'navigation.groups.workbench'
+    },
+    {
+      id: 'notifications' as const,
+      label: translate('workbenchNotificationCenter.preferences.title'),
+      groupKey: 'navigation.groups.workbench'
+    },
+    {
+      id: 'shortcuts' as const,
+      label: translate('navigation.shortcuts'),
+      groupKey: 'navigation.groups.workbench'
+    },
+    {
+      id: 'model-order' as const,
+      label: translate('marAgentModels.personalOrderTab'),
+      groupKey: 'navigation.groups.agent'
+    },
+    {
+      id: 'personal-instructions' as const,
+      label: translate('navigation.personalInstructions'),
+      groupKey: 'navigation.groups.agent'
+    },
+    {
+      id: 'quick-prompts' as const,
+      label: translate('quickPrompts.title'),
+      groupKey: 'navigation.groups.agent'
+    },
+    {
+      id: 'memory' as const,
+      label: translate('memory.title'),
+      groupKey: 'navigation.groups.agent'
+    },
+    {
+      id: 'git' as const,
+      label: translate('personalGit.title'),
+      groupKey: 'navigation.groups.tools'
+    },
+    {
+      id: 'browser' as const,
+      label: translate('browser.settings'),
+      groupKey: 'navigation.groups.tools'
+    },
+    {
+      id: 'account' as const,
+      label: translate('navigation.account'),
+      groupKey: 'navigation.groups.identity'
+    },
+    {
+      id: 'usage' as const,
+      label: translate('usageStatistics.title'),
+      groupKey: 'navigation.groups.identity'
+    },
+    {
+      id: 'api-keys' as const,
+      label: translate('navigation.personalKey'),
+      groupKey: 'navigation.groups.identity'
+    },
+    {
+      id: 'developer' as const,
+      label: translate('miniApps.developer'),
+      groupKey: 'navigation.groups.other'
+    },
+    {
+      id: 'about' as const,
+      label: translate('navigation.about'),
+      groupKey: 'navigation.groups.other'
+    }
   ]);
 
   const managementItems = computed(() =>
-    managementComposition.items(admin.value).map(({ id, labelKey, icon }) => ({
+    managementComposition.items(admin.value).map(({ id, labelKey, icon, groupKey }) => ({
+      groupKey,
       id,
       label: translate(labelKey),
       icon
     }))
+  );
+
+  watch(
+    [view, managementItems, managementSection],
+    () => {
+      if (
+        view.value === 'management' &&
+        admin.value.authenticated &&
+        !managementItems.value.some((item) => item.id === managementSection.value)
+      )
+        managementSection.value = input.defaultManagement;
+    },
+    { immediate: true }
   );
 
   function selectNavigation(nextView: WorkbenchView): void {

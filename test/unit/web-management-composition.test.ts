@@ -69,19 +69,22 @@ describe('Workbench management composition', () => {
       expect(composition.items(admin).map((item) => item.id)).toEqual([
         'resource-nodes',
         'resource-workspaces',
+        'mar-agent-models',
+        'conversation-templates',
+        'connectors',
         'skill-config',
         'skill-sources',
         'mcp-sources',
+        'mini-apps',
         'secrets',
         'network-proxies',
-        'mar-agent-models',
-        'conversation-templates',
         'configuration',
         'system'
       ]);
       for (const item of composition.items(admin)) {
         expect(composition.resolve(item.id, admin).id).toBe(item.id);
-        if (item.id === 'network-proxies')
+        if (item.id === 'mini-apps') expect(item.labelKey).toBe('miniApps.title');
+        else if (item.id === 'network-proxies')
           expect(item.labelKey).toBe('networkProxyManagement.title');
         else expect(item.labelKey).toMatch(/^navigation\./u);
       }
@@ -92,18 +95,20 @@ describe('Workbench management composition', () => {
     [
       'ADMIN',
       [
-        'organizations',
-        'users',
         'resource-nodes',
         'resource-workspaces',
+        'mar-agent-models',
+        'conversation-templates',
+        'connectors',
         'skill-config',
         'skill-sources',
         'mcp-sources',
+        'mini-apps',
         'secrets',
         'network-proxies',
-        'mar-agent-models',
+        'organizations',
+        'users',
         'oauth',
-        'conversation-templates',
         'audit',
         'configuration',
         'system'
@@ -112,16 +117,18 @@ describe('Workbench management composition', () => {
     [
       'ORG_ADMIN',
       [
-        'organizations',
-        'users',
         'resource-nodes',
         'resource-workspaces',
+        'mar-agent-models',
+        'connectors',
         'skill-config',
         'skill-sources',
         'mcp-sources',
+        'mini-apps',
         'secrets',
         'network-proxies',
-        'mar-agent-models',
+        'organizations',
+        'users',
         'audit',
         'system'
       ]
@@ -131,12 +138,14 @@ describe('Workbench management composition', () => {
       [
         'resource-nodes',
         'resource-workspaces',
+        'mar-agent-models',
+        'connectors',
         'skill-config',
         'skill-sources',
         'mcp-sources',
+        'mini-apps',
         'secrets',
         'network-proxies',
-        'mar-agent-models',
         'system'
       ]
     ]

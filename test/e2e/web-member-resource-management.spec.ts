@@ -12,14 +12,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         locale === 'zh-CN'
           ? {
               management: '管理',
-              nodes: '节点管理',
-              workspaces: '工作区管理',
+              nodes: '节点',
+              workspaces: '工作区',
               register: '注册节点',
               name: '节点名称',
               create: '创建注册密钥',
               receipt: '注册密钥已创建',
               close: '关闭',
-              restricted: ['组织管理', '用户管理', 'OAuth', '审计日志', '系统配置']
+              restricted: ['组织', '用户', 'OAuth 登录来源', '操作审计', '系统配置']
             }
           : {
               management: 'Admin',
@@ -30,7 +30,13 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
               create: 'Create registration key',
               receipt: 'Registration key created',
               close: 'Close',
-              restricted: ['Organizations', 'Users', 'OAuth', 'Audit Log', 'System Configuration']
+              restricted: [
+                'Organizations',
+                'Users',
+                'OAuth sign-in providers',
+                'Audit Log',
+                'System Configuration'
+              ]
             };
       await page.setViewportSize({ width, height: 900 });
       await page.addInitScript((value) => localStorage.setItem('mar.locale.v2', value), locale);

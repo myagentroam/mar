@@ -67,6 +67,14 @@ export const miniAppsZhCN = {
   extensionLabel: '在此浏览器启用 {name} 扩展',
   releaseChanged: '发布版本已变化，请核对后重新启用。',
   extensionStorageFailed: '扩展开关未能更新，请检查浏览器存储和网络。',
+  sortLabel: '应用排序',
+  sort: {
+    original: '默认顺序',
+    nameAsc: '名称升序',
+    nameDesc: '名称降序',
+    ownerAsc: '归属升序',
+    ownerDesc: '归属降序'
+  },
   mine: '我的应用',
   manage: '管理',
   personalLabel: '启用：{name}',

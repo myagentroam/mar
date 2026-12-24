@@ -510,6 +510,7 @@ export const zhCN = {
     clearFailed: personalSettingsZhCN.personalInstructions.clearFailed
   },
   navigation: {
+    ...workbenchPageZhCN.navigation,
     nodes: workbenchPageZhCN.navigation.nodes,
     conversations: workbenchShellZhCN.navigation.conversations,
     management: workbenchShellZhCN.navigation.management,
@@ -521,11 +522,11 @@ export const zhCN = {
     secrets: workbenchPageZhCN.navigation.secrets,
     skillSources: workbenchPageZhCN.navigation.skillSources,
     mcpSources: workbenchPageZhCN.navigation.mcpSources,
-    organizations: '组织管理',
-    users: '用户管理',
+    organizations: '组织',
+    users: '用户',
     nodeManagement: workbenchPageZhCN.navigation.nodeManagement,
     workspaceManagement: workbenchPageZhCN.navigation.workspaceManagement,
-    oauth: 'OAuth 配置',
+    oauth: 'OAuth 登录来源',
     marAgentModels: workbenchPageZhCN.navigation.marAgentModels,
     conversationTemplates: '对话模板',
     audit: '操作审计',

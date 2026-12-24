@@ -16,6 +16,7 @@ const loadingComponent = {
 export type CommonManagementSection =
   | 'resource-nodes'
   | 'resource-workspaces'
+  | 'connectors'
   | 'skill-config'
   | 'skill-sources'
   | 'mcp-sources'
@@ -30,7 +31,8 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
   return [
     {
       id: 'resource-nodes',
-      order: 30,
+      order: 1,
+      groupKey: 'navigation.groups.resources',
       labelKey: 'navigation.nodeManagement',
       icon: 'node',
       component: defineAsyncComponent({
@@ -50,7 +52,8 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
     },
     {
       id: 'resource-workspaces',
-      order: 40,
+      order: 2,
+      groupKey: 'navigation.groups.resources',
       labelKey: 'navigation.workspaceManagement',
       icon: 'folder',
       component: defineAsyncComponent({
@@ -62,77 +65,9 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
       props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
     },
     {
-      id: 'skill-config',
-      order: 50,
-      labelKey: 'navigation.skillConfiguration',
-      icon: 'skill',
-      component: defineAsyncComponent({
-        loader: () => import('../view/skill/SkillCenterPage.vue'),
-        loadingComponent,
-        delay: 0
-      }),
-      visible: () => true,
-      props: ({ request, nodes }) => ({ request, nodes })
-    },
-    {
-      id: 'skill-sources',
-      order: 60,
-      labelKey: 'navigation.skillSources',
-      icon: 'skill-source',
-      component: defineAsyncComponent({
-        loader: () => import('../view/skill/SkillSourceManagementPage.vue'),
-        loadingComponent,
-        delay: 0
-      }),
-      visible: () => true,
-      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
-    },
-    {
-      id: 'mcp-sources',
-      order: 70,
-      labelKey: 'navigation.mcpSources',
-      icon: 'connection',
-      component: defineAsyncComponent({
-        loader: () => import('../view/skill/McpSourceManagementPage.vue'),
-        loadingComponent,
-        delay: 0
-      }),
-      visible: () => true,
-      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
-    },
-    {
-      id: 'secrets',
-      order: 80,
-      labelKey: 'navigation.secrets',
-      icon: 'secret',
-      component: defineAsyncComponent({
-        loader: () => import('../view/settings/SecretManagementPage.vue'),
-        loadingComponent,
-        delay: 0
-      }),
-      visible: () => true,
-      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
-    },
-    {
-      id: 'network-proxies',
-      order: 85,
-      labelKey: 'networkProxyManagement.title',
-      icon: 'web',
-      component: defineAsyncComponent({
-        loader: () => import('../view/settings/NetworkProxyManagementPage.vue'),
-        loadingComponent,
-        delay: 0
-      }),
-      visible: () => true,
-      props: ({ request, admin }) => ({
-        request,
-        userId: admin.userId,
-        writable: admin.managementWritable === true
-      })
-    },
-    {
       id: 'mar-agent-models',
-      order: 90,
+      order: 3,
+      groupKey: 'navigation.groups.marAgent',
       labelKey: 'navigation.marAgentModels',
       icon: 'model',
       component: defineAsyncComponent({
@@ -149,7 +84,8 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
     },
     {
       id: 'conversation-templates',
-      order: 110,
+      order: 4,
+      groupKey: 'navigation.groups.marAgent',
       labelKey: 'navigation.conversationTemplates',
       icon: 'collection',
       component: defineAsyncComponent({
@@ -165,8 +101,65 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
       })
     },
     {
+      id: 'connectors',
+      order: 101,
+      groupKey: 'navigation.groups.marAgent',
+      labelKey: 'navigation.connectors',
+      icon: 'link',
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/ConnectorManagement.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
+    },
+    {
+      id: 'skill-config',
+      order: 102,
+      groupKey: 'navigation.groups.capabilities',
+      labelKey: 'navigation.skillConfiguration',
+      icon: 'skill',
+      component: defineAsyncComponent({
+        loader: () => import('../view/skill/SkillCenterPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, nodes }) => ({ request, nodes })
+    },
+    {
+      id: 'skill-sources',
+      order: 103,
+      groupKey: 'navigation.groups.capabilities',
+      labelKey: 'navigation.skillSources',
+      icon: 'skill-source',
+      component: defineAsyncComponent({
+        loader: () => import('../view/skill/SkillSourceManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
+    },
+    {
+      id: 'mcp-sources',
+      order: 104,
+      groupKey: 'navigation.groups.capabilities',
+      labelKey: 'navigation.mcpSources',
+      icon: 'connection',
+      component: defineAsyncComponent({
+        loader: () => import('../view/skill/McpSourceManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
+    },
+    {
       id: 'mini-apps',
-      order: 115,
+      order: 105,
+      groupKey: 'navigation.groups.capabilities',
       labelKey: 'miniApps.title',
       icon: 'mini-apps',
       component: defineAsyncComponent({
@@ -178,8 +171,41 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
       props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
     },
     {
+      id: 'secrets',
+      order: 201,
+      groupKey: 'navigation.groups.environment',
+      labelKey: 'navigation.secrets',
+      icon: 'secret',
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/SecretManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({ request, writable: admin.managementWritable === true })
+    },
+    {
+      id: 'network-proxies',
+      order: 202,
+      groupKey: 'navigation.groups.environment',
+      labelKey: 'networkProxyManagement.title',
+      icon: 'web',
+      component: defineAsyncComponent({
+        loader: () => import('../view/settings/NetworkProxyManagementPage.vue'),
+        loadingComponent,
+        delay: 0
+      }),
+      visible: () => true,
+      props: ({ request, admin }) => ({
+        request,
+        userId: admin.userId,
+        writable: admin.managementWritable === true
+      })
+    },
+    {
       id: 'configuration',
-      order: 130,
+      order: 401,
+      groupKey: 'navigation.groups.system',
       labelKey: 'navigation.configuration',
       icon: 'adjustments',
       component: defineAsyncComponent({
@@ -192,7 +218,8 @@ export function createCommonManagementPages(): readonly ManagementPageDefinition
     },
     {
       id: 'system',
-      order: 140,
+      order: 402,
+      groupKey: 'navigation.groups.system',
       labelKey: 'navigation.system',
       icon: 'system',
       component: defineAsyncComponent({

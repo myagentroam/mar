@@ -1,6 +1,6 @@
 ---
 title: Install and Register a Node
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-25
 ---
 
 # Install and Register a Node

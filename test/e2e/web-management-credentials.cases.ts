@@ -241,7 +241,7 @@ test('Secret and OAuth management show read-only row details and organization se
   await expect(page).toHaveURL(/view=management/);
   const managementMenu = page.getByRole('navigation', { name: '管理菜单' });
   await expect(managementMenu).toBeVisible();
-  await managementMenu.getByRole('button', { name: '环境密钥管理', exact: true }).click();
+  await managementMenu.getByRole('button', { name: '环境密钥', exact: true }).click();
 
   const secretRow = page
     .locator('.secret-table .mar-ui-table__row')
@@ -311,7 +311,7 @@ test('Secret and OAuth management show read-only row details and organization se
   await pauseClosing.evaluate((element) => (element as HTMLStyleElement).remove());
   await expect(secretDialog).toBeHidden();
 
-  await managementMenu.getByRole('button', { name: 'OAuth 配置', exact: true }).click();
+  await managementMenu.getByRole('button', { name: 'OAuth 登录来源', exact: true }).click();
   const providerRow = page
     .locator('.oauth-provider-table .mar-ui-table__row')
     .filter({ hasText: '飞书' });

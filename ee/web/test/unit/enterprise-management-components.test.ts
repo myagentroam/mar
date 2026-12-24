@@ -1,3 +1,4 @@
+import EnterpriseConnectors from '../../src/view/settings/ConnectorManagementPage.vue?unit-render';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../src/service/locale-preference-service.js';
 import { MarMessageBox } from '../../../../packages/web-core/src/service/message-box-service.js';
@@ -194,10 +195,10 @@ describe('Enterprise management components', () => {
         );
         await trigger(view.findAll('MarDialog')[0]!, 'onUpdate:modelValue', false);
         const tabs = view.findAll('MarTabPane').map((node) => node.props['name']);
-        expect(tabs).toEqual(
-          expect.arrayContaining(['modelOrder', 'models', 'codexCredentials', 'connectors'])
-        );
+        expect(tabs).toEqual(expect.arrayContaining(['models', 'codexCredentials']));
         expect(tabs).not.toContain('imageGeneration');
+        expect(tabs).not.toContain('modelOrder');
+        expect(tabs).not.toContain('connectors');
         expect(tabs.includes('compact')).toBe(role === 'ADMIN');
         await trigger(button(view, i18n.global.t('marAgentModels.add')), 'onClick');
         const ownership = view
@@ -786,17 +787,18 @@ describe('Enterprise management components', () => {
         if (path === '/api/enterprise/users') return { users: [] };
         throw new Error(`Unexpected request: ${path}`);
       });
-      const view = renderComponent(EnterpriseModels, {
+      const view = renderComponent(EnterpriseConnectors, {
         request,
         writable: true,
-        nodes: [],
         edition: 'ENTERPRISE',
         role: 'ADMIN',
         organizationId: 1
       });
       try {
         await flushComponent();
-        await trigger(view.findAll('MarTabs')[0]!, 'onUpdate:modelValue', 'connectors');
+        expect(
+          request.mock.calls.some(([path]) => String(path).includes('/mar-agent/models'))
+        ).toBe(false);
         expect(textContent(view.root)).toContain(translate(name));
         await trigger(button(view, 'Grant'), 'onClick');
         const dialog = view.findAll('MarDialog')[0]!;

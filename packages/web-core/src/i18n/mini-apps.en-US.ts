@@ -70,6 +70,14 @@ export const miniAppsEnUS = {
   extensionLabel: 'Extension for {name} on this browser',
   releaseChanged: 'This release changed. Review it before enabling.',
   extensionStorageFailed: 'Could not change this extension. Check browser storage and connection.',
+  sortLabel: 'Sort apps',
+  sort: {
+    original: 'Default order',
+    nameAsc: 'Name, ascending',
+    nameDesc: 'Name, descending',
+    ownerAsc: 'Owner, ascending',
+    ownerDesc: 'Owner, descending'
+  },
   mine: 'My apps',
   manage: 'Manage',
   personalLabel: 'Enable: {name}',
