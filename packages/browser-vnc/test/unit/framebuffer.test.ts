@@ -405,3 +405,124 @@ test('CopyRect ordering in both scroll directions preserves the confirmed pixels
     expect(actual).toEqual(frame.rgb);
   }
 });
+
+test('reuses verified scrolling panes without a reliable wheel delta and preserves overlays', async () => {
+  const width = 416,
+    height = 320,
+    stride = width * 3;
+  let seed = 7;
+  const base = raster(
+    width,
+    height,
+    Buffer.from(
+      Uint8Array.from({ length: stride * height }, () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed >>> 24;
+      })
+    )
+  );
+  for (const dy of [13, -17]) {
+    const frame = raster(width, height, Buffer.from(base.rgb));
+    for (let y = 40; y < 285; y++) {
+      const start = y * stride + 73 * 3;
+      base.rgb.copy(frame.rgb, start, start + dy * stride, start + dy * stride + 326 * 3);
+    }
+    frame.rgb[160 * stride + 123 * 3] ^= 1;
+    frame.rgb[80 * stride + 5] ^= 1;
+    const update = (await encodeBrowserVncUpdate(frame, base, {
+      ...options,
+      tight: false,
+      scroll: dy > 0 ? 0 : 90,
+      motion: true
+    }))!;
+    const data = update.data,
+      actual = Buffer.from(base.rgb);
+    let offset = 4,
+      reused = 0;
+    for (let n = data.readUInt16BE(2); n > 0; n--) {
+      const x = data.readUInt16BE(offset),
+        y = data.readUInt16BE(offset + 2),
+        w = data.readUInt16BE(offset + 4),
+        h = data.readUInt16BE(offset + 6),
+        encoding = data.readInt32BE(offset + 8);
+      offset += 12;
+      if (encoding === RFB_COPY_RECT) {
+        const sx = data.readUInt16BE(offset),
+          sy = data.readUInt16BE(offset + 2);
+        offset += 4;
+        expect(sy - y).toBe(dy);
+        expect(sx).toBe(x);
+        reused += w * h;
+        const source = Buffer.from(actual);
+        for (let row = 0; row < h; row++)
+          source.copy(
+            actual,
+            (y + row) * stride + x * 3,
+            (sy + row) * stride + sx * 3,
+            (sy + row) * stride + (sx + w) * 3
+          );
+      } else {
+        expect(encoding).toBe(0);
+        for (let row = y; row < y + h; row++)
+          for (let col = x; col < x + w; col++) {
+            data.copy(actual, row * stride + col * 3, offset, offset + 3);
+            offset += 4;
+          }
+      }
+    }
+    expect(actual.equals(frame.rgb)).toBe(true);
+    expect(reused).toBeGreaterThan(326 * 235);
+    expect(update.data.length).toBeLessThan((326 * 245 * 4) / 10);
+  }
+});
+
+test('reuses sustained fine texture evidence for embedded motion but not one-off popups', async () => {
+  const width = 1024,
+    height = 640;
+  const base = raster(width, height);
+  let seed = 1;
+  const texture = (left: number) => {
+    const frame = raster(width, height);
+    for (let y = 64; y < 320; y++)
+      for (let x = left; x < left + 384; x++)
+        for (let i = 0; i < 3; i++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          frame.rgb[(y * width + x) * 3 + i] = 128 + (seed >>> 28);
+        }
+    return frame;
+  };
+  const jpeg = vi.fn(async () => Buffer.alloc(1024));
+  const anim = { ...options, motion: true, jpeg };
+  const first = texture(64),
+    second = texture(64);
+  const popup = (await encodeBrowserVncUpdate(first, base, anim))!;
+  expect(popup.lossy).toBe(false);
+  expect(jpeg).not.toHaveBeenCalled();
+  // A distinct popup can share the same coarse tiles without matching the
+  // previous update's actual bounds. It is not a second video frame.
+  const inset = texture(64);
+  for (let y = 64; y < 320; y++) {
+    const start = (y * width + 64) * 3;
+    first.rgb.copy(inset.rgb, start, start, start + 49 * 3);
+  }
+  const local = (await encodeBrowserVncUpdate(inset, first, { ...anim, texture: popup.texture }))!;
+  expect(local.data.readUInt16BE(4)).toBe(113);
+  expect(local.lossy).toBe(false);
+  expect(jpeg).not.toHaveBeenCalled();
+  const video = (await encodeBrowserVncUpdate(second, first, { ...anim, texture: popup.texture }))!;
+  expect(video).toMatchObject({ motion: true, lossy: true });
+  expect(video.data.length).toBeLessThan(popup.data.length / 10);
+  const elsewhere = (await encodeBrowserVncUpdate(texture(576), base, {
+    ...anim,
+    texture: popup.texture
+  }))!;
+  expect(elsewhere.lossy).toBe(false);
+  const repair = await encodeBrowserVncUpdate(second, second, {
+    ...anim,
+    texture: video.texture,
+    lossyTiles: new Map(video.lossyTiles.map((tile) => [tile, 1])),
+    repairThrough: 1
+  });
+  expect(repair?.lossy).toBe(false);
+  expect(repair?.restoredTiles).toEqual(video.lossyTiles);
+});

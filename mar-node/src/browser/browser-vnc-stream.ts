@@ -19,6 +19,8 @@ type Capture = Pick<BrowserFrame, 'viewVersion' | 'width' | 'height'> & {
   scrollY?: number;
 };
 type Flight = { sequence: number; view: number; final: boolean; acknowledged: () => void };
+const SCROLL_FPS = 48;
+const FAST_SCROLL_STREAK = 4;
 const TRANSFER_DEADLINE_MULTIPLIER = 4;
 
 /** One attachment owns one RFB peer, one confirmed framebuffer and a single latest capture. */
@@ -37,11 +39,14 @@ export class BrowserVncStream {
   private captureAt = -Infinity;
   private lastOfferAt = -Infinity;
   private movingUntil = -Infinity;
+  private sentPng: Buffer | undefined;
+  private texture: ReadonlySet<string> = new Set();
   private sentRaster: Raster | undefined;
   private sentVersion = 0;
   private sentScroll: number | undefined;
   private dimensions = { width: 1, height: 1 };
   private wheel = 0;
+  private cheapScrolls = 0;
   private readonly lossyTiles = new Map<number, number>();
   private motionReadyAt = -Infinity;
   private motionResize = false;
@@ -70,7 +75,12 @@ export class BrowserVncStream {
     return this.rate.profile.scale;
   }
   get fps() {
-    return this.rate.profile.fps;
+    const normal = this.rate.profile.fps;
+    return normal === 24 &&
+      this.cheapScrolls >= FAST_SCROLL_STREAK &&
+      performance.now() < this.movingUntil
+      ? SCROLL_FPS
+      : normal;
   }
   get quality() {
     return this.rate.profile.quality;
@@ -108,6 +118,7 @@ export class BrowserVncStream {
     this.motionResize =
       downscale && this.motionReadyAt !== -Infinity && performance.now() < this.movingUntil;
     this.rasterGeneration++;
+    this.cheapScrolls = 0;
     this.wheel = 0;
     if (!this.motionResize) {
       this.lastOfferAt = this.movingUntil = this.motionReadyAt = -Infinity;
@@ -116,6 +127,8 @@ export class BrowserVncStream {
     this.lossyTiles.clear();
     this.repairAt = Infinity;
     this.sentRaster = undefined;
+    this.sentPng = undefined;
+    this.texture = new Set();
     this.sentScroll = undefined;
     clearTimeout(this.timer);
     clearTimeout(this.repair);
@@ -125,11 +138,17 @@ export class BrowserVncStream {
 
   offer(capture: Capture) {
     if (this.controller.signal.aborted || capture.viewVersion !== this.version) return;
-    if (capture !== this.latest) {
+    // Duplicate compositor samples must not extend a burst. Still enqueue the
+    // latest capture: A → B → A may return to A while B is awaiting draw credit.
+    if (!this.latest?.png.equals(capture.png)) {
       const now = performance.now();
       // Motion classification depends on captures, not encode/send latency.
       // A busy encoder can take longer than a frame interval at 1080p.
       if (now - this.lastOfferAt < 500) this.movingUntil = now + 500;
+      else {
+        this.cheapScrolls = 0;
+        this.texture = new Set();
+      }
       this.lastOfferAt = now;
     }
     this.latest = this.pending = capture;
@@ -160,9 +179,17 @@ export class BrowserVncStream {
     )
       return;
     const now = performance.now();
+    // Drop a confirmed duplicate before reserving an encoding slot. Due JPEG
+    // repairs must still run even when the source PNG has not changed.
+    if (now < this.repairAt && this.sentPng?.equals(this.pending.png)) {
+      this.wheel = 0;
+      this.sentScroll = this.pending.scrollY;
+      this.pending = undefined;
+      return;
+    }
     const nextMotion =
       now >= this.repairAt || now >= this.movingUntil ? -Infinity : this.motionReadyAt;
-    const wait = Math.max(this.captureAt + 1000 / this.rate.profile.fps, nextMotion) - now;
+    const wait = Math.max(this.captureAt + 1000 / this.fps, nextMotion) - now;
     if (wait > 0 && this.version === this.sentVersion) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
@@ -214,6 +241,7 @@ export class BrowserVncStream {
       copyRect: this.peer.supports(RFB_COPY_RECT),
       scroll,
       motion,
+      texture: this.texture,
       motionResize: this.motionResize && this.sentVersion === capture.viewVersion,
       ...(previous &&
         this.lossyTiles.size && {
@@ -284,6 +312,19 @@ export class BrowserVncStream {
       this.dimensions = { width: frame.width, height: frame.height };
       this.sentVersion = capture.viewVersion;
       if (!currentRaster()) return;
+      // Only lift the cadence cap after repeated cheap, drawn scrolls. Never
+      // grant additional in-flight credit or bypass the motion budget.
+      const fastScroll =
+        motion &&
+        update.copied &&
+        !update.motion &&
+        !update.lossy &&
+        this.rate.profile.fps === 24 &&
+        confirmed - processingStarted <= 1000 / SCROLL_FPS &&
+        update.data.length * 8 * SCROLL_FPS <= this.rate.motionBudget / 2;
+      this.cheapScrolls = fastScroll ? Math.min(FAST_SCROLL_STREAK, this.cheapScrolls + 1) : 0;
+      this.sentPng = capture.png;
+      this.texture = update.texture;
       this.sentRaster = frame;
       this.sentScroll = capture.scrollY;
       this.motionResize = false;
@@ -302,8 +343,8 @@ export class BrowserVncStream {
       );
       for (const tile of update.lossyTiles) this.lossyTiles.set(tile, repairAt);
       this.scheduleRepair();
-      // A repair timer can queue this very capture while it awaits draw credit.
-      const superseded = this.pending !== undefined && this.pending !== capture;
+      // Neither a repair timer nor a duplicate sample is waiting for fresh pixels.
+      const superseded = this.pending !== undefined && !capture.png.equals(this.pending.png);
       if (
         this.rate.observe(
           written - started,

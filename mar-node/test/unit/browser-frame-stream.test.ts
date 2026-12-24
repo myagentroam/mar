@@ -25,7 +25,8 @@ const capture = async (value: number, viewVersion = 1, width = 64) => ({
 function fixture(
   send?: (chunk: Uint8Array, signal: AbortSignal) => Promise<void>,
   tight = true,
-  jpeg = false
+  jpeg = false,
+  copyRect = false
 ) {
   const receiver = new BrowserFrameReceiver();
   const frames: BrowserFrame[] = [];
@@ -48,6 +49,7 @@ function fixture(
   stream.receive(Buffer.of(1, 1));
   const encodings = [2, 0, 0, 1, 255, 255, 255, 33];
   if (tight) encodings.push(0, 0, 0, 7);
+  if (copyRect) encodings.push(0, 0, 0, 1);
   if (jpeg) encodings.push(255, 255, 255, 233); // JPEG quality pseudo-encoding (-23).
   encodings[3] = (encodings.length - 4) / 4;
   stream.receive(Buffer.from(encodings));
@@ -158,7 +160,7 @@ it('repairs stationary JPEG pixels while an adjacent region keeps sending JPEG',
   expect(final[16]).toBe(1);
 });
 
-it.each([false, true])(
+it.each([false, true, 'duplicate'] as const)(
   'counts newer captures, not a timed repair, as backpressure (%s)',
   async (newer) => {
     const [a, b, c] = await Promise.all([capture(1), capture(2), capture(3)]);
@@ -177,7 +179,8 @@ it.each([false, true])(
     next();
     stream.offer(b);
     await vi.waitFor(() => expect(frames).toHaveLength(2), { interval: 5 });
-    if (newer) stream.offer(c);
+    if (newer === 'duplicate') stream.offer({ ...b, png: Buffer.from(b.png) });
+    else if (newer) stream.offer(c);
     // The previous lossy tile becomes due while the current capture awaits ACK.
     await vi.advanceTimersByTimeAsync(250);
     expect(stream.acknowledge(2)).toBe(1);
@@ -186,7 +189,7 @@ it.each([false, true])(
     expect(failed).not.toHaveBeenCalled();
     expect(observe).toHaveBeenCalledTimes(2);
     expect(observe.mock.calls[1]?.[1]).toBeGreaterThanOrEqual(200);
-    expect(observe.mock.calls[1]?.[2]).toBe(newer);
+    expect(observe.mock.calls[1]?.[2]).toBe(newer === true);
   }
 );
 
@@ -407,4 +410,75 @@ it('reports an oversized encoded update as an encode failure before sending any 
     expect(failed).toHaveBeenCalledExactlyOnceWith('BROWSER_FRAME_ENCODE_FAILED')
   );
   expect(frames).toHaveLength(0);
+});
+
+it('accelerates only confirmed lightweight scrolls and backs off on a slow draw or a new view', async () => {
+  const { stream, frames, next } = fixture(undefined, true, false, true);
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  let lastPng!: Buffer;
+  const send = async (i: number, latency: number) => {
+    const rgb = Buffer.alloc(64 * 80 * 3);
+    for (let y = 0; y < 80; y++) rgb.fill((y + i * 3) % 256, y * 64 * 3, (y + 1) * 64 * 3);
+    const png = await sharp(rgb, { raw: { width: 64, height: 80, channels: 3 } })
+      .png()
+      .toBuffer();
+    clock += 50;
+    lastPng = png;
+    if (i) next();
+    stream.offer({ viewVersion: 1, width: 64, height: 80, png, scrollY: i * 3 });
+    await vi.waitFor(() => expect(frames).toHaveLength(i + 1), { interval: 5 });
+    if (i) expect(Buffer.from(frames[i]!.data).readInt32BE(12)).toBe(vnc.RFB_COPY_RECT);
+    clock += latency;
+    expect(stream.acknowledge(i + 1)).toBe(1);
+    await Promise.resolve();
+  };
+  for (let i = 0; i < 4; i++) await send(i, 10);
+  expect(stream.fps).toBe(24);
+  await send(4, 10);
+  expect(stream.fps).toBe(48);
+  await send(5, 80);
+  expect(stream.fps).toBe(24);
+  for (let i = 6; i < 10; i++) await send(i, 10);
+  expect(stream.fps).toBe(48);
+  for (let i = 0; i < 3; i++) {
+    clock += 200;
+    stream.offer({ viewVersion: 1, width: 64, height: 80, png: Buffer.from(lastPng), scrollY: 27 });
+  }
+  expect(stream.fps).toBe(24);
+  for (let i = 10; i < 15; i++) await send(i, 10);
+  expect(stream.fps).toBe(48);
+  stream.setView(2);
+  expect(stream.fps).toBe(24);
+});
+
+it('skips identical confirmed PNGs before decoding and still draws changed pixels', async () => {
+  const [a, b] = await Promise.all([capture(1), capture(2)]);
+  const { stream, frames, next } = fixture();
+  const encode = vi.spyOn(vnc, 'encodeBrowserVncUpdate');
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  stream.offer(a);
+  await vi.waitFor(() => expect(frames).toHaveLength(1), { interval: 5 });
+  expect(stream.acknowledge(1)).toBe(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  next();
+  for (let i = 0; i < 3; i++) {
+    clock += 200;
+    stream.offer({ ...a, png: Buffer.from(a.png) });
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  clock += 1;
+  stream.offer(b);
+  await vi.waitFor(() => expect(frames).toHaveLength(2), { interval: 5 });
+  expect(encode).toHaveBeenCalledTimes(2);
+  expect(encode.mock.calls[1]![2].motion).toBe(false);
+  // Returning to the original pixels while B is in flight must not lose A.
+  clock += 80;
+  stream.offer({ ...a, png: Buffer.from(a.png) });
+  next();
+  expect(stream.acknowledge(2)).toBe(1);
+  await vi.waitFor(() => expect(frames).toHaveLength(3), { interval: 5 });
+  expect(frames[2]!.data[17]).toBe(1);
+  expect(stream.acknowledge(3)).toBe(1);
 });

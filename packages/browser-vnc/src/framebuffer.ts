@@ -14,6 +14,8 @@ export interface BrowserVncUpdate {
   lossyTiles: number[];
   restoredTiles: number[];
   motion: boolean;
+  copied: boolean;
+  texture: ReadonlySet<string>;
   repairBytes: number;
   updates: 1 | 2;
 }
@@ -27,7 +29,12 @@ function identical(frame: Raster, previous: Raster, region: Area, x = region.x, 
   for (let row = 0; row < region.height; row++) {
     const a = ((region.y + row) * frame.width + region.x) * 3;
     const b = ((y + row) * previous.width + x) * 3;
-    if (!frame.rgb.subarray(a, a + bytes).equals(previous.rgb.subarray(b, b + bytes))) return false;
+    if (
+      bytes === 3
+        ? frame.rgb.readUIntBE(a, 3) !== previous.rgb.readUIntBE(b, 3)
+        : frame.rgb.compare(previous.rgb, b, b + bytes, a, a + bytes) !== 0
+    )
+      return false;
   }
   return true;
 }
@@ -57,14 +64,21 @@ function changedAreas(
   let changedPixels = 0;
   for (let y = 0, index = 0; y < frame.height;) {
     const copy = copied[index];
-    if (copy?.y === y) {
+    if (copy?.y === y && copy.width === frame.width) {
       y += copy.height;
       index++;
       continue;
     }
-    const height = Math.min(TILE, (copy?.y ?? frame.height) - y);
-    for (let x = 0; x < frame.width; x += TILE) {
-      const area = { x, y, width: Math.min(TILE, frame.width - x), height };
+    const band = copy && y >= copy.y ? copy : undefined;
+    const height = Math.min(TILE, (band ? band.y + band.height : (copy?.y ?? frame.height)) - y);
+    for (let x = 0; x < frame.width;) {
+      if (band && x === band.x) {
+        x += band.width;
+        continue;
+      }
+      const right = band && x < band.x ? band.x : frame.width;
+      const area = { x, y, width: Math.min(TILE, right - x), height };
+      x += area.width;
       const changed = !base || !identical(frame, base, area);
       const repair = repairTile?.(area, changed) ?? false;
       if (!repair && !changed) continue;
@@ -73,13 +87,14 @@ function changedAreas(
       if (
         left?.y === y &&
         left.repair === repair &&
-        left.x + left.width === x &&
+        left.x + left.width === area.x &&
         left.width + area.width <= MAX_RECT_WIDTH
       )
         left.width += area.width;
       else areas.push({ ...area, repair });
     }
     y += height;
+    if (band && y === band.y + band.height) index++;
   }
   const prior = new Map<string, Area>();
   const merged = areas.filter((area) => {
@@ -139,24 +154,109 @@ function collectTileCoverage(
   }
 }
 
-function scrollAreas(frame: Raster, base: Raster, dy: number): Area[] {
+// CDP reports the document offset, not the motion of nested scrollers. Vote with
+// a bounded set of distinctive horizontal samples. A vote never authorizes a copy.
+function inferScroll(frame: Raster, base: Raster) {
+  const stride = frame.width * 3;
+  const votes = new Map<number, number>();
+  let best = 0,
+    score = 1;
+  for (let i = 1; i <= 48; i++) {
+    const y = Math.floor((frame.height * ((i * 17) % 49)) / 49);
+    const x = Math.floor((frame.width * (1 + ((i * 3) % 7))) / 8) * 3;
+    const offset = y * stride + x;
+    const sample = frame.rgb.subarray(offset, offset + 48);
+    if (sample.equals(base.rgb.subarray(offset, offset + 48))) continue;
+    // Flat samples cannot distinguish a scrolling row from a background fill.
+    if (sample.subarray(3).equals(sample.subarray(0, 45))) continue;
+    const firstWord = sample.readUInt32LE(0),
+      middleWord = sample.readUInt32LE(24);
+    for (let row = 0; row < frame.height; row++) {
+      const source = row * stride + x;
+      if (
+        base.rgb.readUInt32LE(source) !== firstWord ||
+        base.rgb.readUInt32LE(source + 24) !== middleWord ||
+        !sample.equals(base.rgb.subarray(source, source + 48))
+      )
+        continue;
+      const dy = row - y;
+      const count = (votes.get(dy) ?? 0) + 1;
+      votes.set(dy, count);
+      if (count > score) {
+        best = dy;
+        score = count;
+      }
+      if (count >= 4) return dy;
+    }
+  }
+  return best;
+}
+
+// Find the widest moving strip across several scanlines. Sticky rails and
+// scrollbars usually remain fixed or move at a different speed than the page.
+function movingStrip(frame: Raster, base: Raster, dy: number) {
+  const { width, height } = frame;
+  const first = Math.max(0, -dy),
+    rows = height - Math.abs(dy);
+  let left = 0,
+    x = 0,
+    span = 0;
+  for (let col = 0; col < width; col++) {
+    let misses = 0;
+    for (let i = 1; i <= 12; i++) {
+      const y = first + Math.floor((rows * i) / 13);
+      const offset = (y * width + col) * 3;
+      if (
+        frame.rgb.readUIntBE(offset, 3) !== base.rgb.readUIntBE(offset + dy * width * 3, 3) &&
+        ++misses >= 5
+      )
+        break;
+    }
+    if (misses >= 5) left = col + 1;
+    else if (col - left + 1 > span) {
+      x = left;
+      span = col - left + 1;
+    }
+  }
+  return { x, width: span };
+}
+function scrollAreas(frame: Raster, base: Raster, dy: number, x = 0, width = frame.width): Area[] {
   const first = Math.max(0, -dy);
   const last = Math.min(frame.height, frame.height - dy);
   const runs: Area[] = [];
-  const row = { x: 0, width: frame.width, y: first, height: 1 };
-  const bytes = frame.width * 3;
+  const row = { x, width, y: first, height: 1 };
   for (; row.y < last; row.y++) {
-    if (!identical(frame, base, row, 0, row.y + dy)) continue;
+    if (!identical(frame, base, row, x, row.y + dy)) continue;
     // Don't emit CopyRect for bands already identical in their current position.
-    const offset = row.y * bytes;
-    const changed = !frame.rgb
-      .subarray(offset, offset + bytes)
-      .equals(base.rgb.subarray(offset, offset + bytes));
     const above = runs.at(-1);
     if (above && above.y + above.height === row.y) above.height++;
-    else if (changed) runs.push({ ...row });
+    else if (!identical(frame, base, row)) runs.push({ ...row });
   }
   return runs.filter(({ height }) => height >= 16);
+}
+
+function findScroll(frame: Raster, base: Raster, hint: number) {
+  let dy = Number.isInteger(hint) && Math.abs(hint) < frame.height ? hint : 0;
+  let areas = dy ? scrollAreas(frame, base, dy) : [];
+  if (
+    frame.width >= 128 &&
+    frame.height >= 96 &&
+    areas.reduce((sum, a) => sum + a.height, 0) < frame.height / 2
+  ) {
+    const shift = inferScroll(frame, base) || dy;
+    if (shift) {
+      const strip = movingStrip(frame, base, shift);
+      if (strip.width >= 64) {
+        const partial = scrollAreas(frame, base, shift, strip.x, strip.width);
+        const pixels = (list: Area[]) => list.reduce((sum, a) => sum + a.width * a.height, 0);
+        if (pixels(partial) > pixels(areas)) {
+          areas = partial;
+          dy = shift;
+        }
+      }
+    }
+  }
+  return { dy, areas };
 }
 
 function pixels(frame: Raster, area: Area): Buffer {
@@ -177,7 +277,11 @@ function tightLength(size: number): Buffer {
 
 async function tightData(data: Buffer): Promise<Buffer> {
   if (data.length < 12) return data;
-  const compressed = await compress(data, { level: 1, finishFlush: constants.Z_SYNC_FLUSH });
+  // Small lossless UI updates benefit from a deeper search. Keep large blocks fast.
+  const compressed = await compress(data, {
+    level: data.length < 65536 ? 6 : 1,
+    finishFlush: constants.Z_SYNC_FLUSH
+  });
   return Buffer.concat([tightLength(compressed.length), compressed]);
 }
 
@@ -245,7 +349,8 @@ async function rectangle(
   frame: Raster,
   area: Area,
   options: Parameters<typeof encodeBrowserVncUpdate>[2],
-  motion: boolean
+  motion: boolean,
+  track?: { key: string; next: Set<string> }
 ): Promise<Rectangle & { lossy?: true }> {
   const rgb = pixels(frame, area);
   if (!options.tight) {
@@ -263,7 +368,7 @@ async function rectangle(
   if (palette && rgb.length >= 96)
     return { ...area, encoding: RFB_TIGHT, payload: await tightPalette(rgb, area.width, palette) };
   const jpeg = options.jpeg;
-  if (!motion || !jpeg || rgb.length < 48 * 1024)
+  if ((!motion && !track) || !jpeg || rgb.length < 48 * 1024)
     return {
       ...area,
       encoding: RFB_TIGHT,
@@ -271,8 +376,12 @@ async function rectangle(
     };
 
   const data = await compress(rgb, { level: 1, finishFlush: constants.Z_SYNC_FLUSH });
-  // Try JPEG only for large, highly textured updates which are expensive lossless.
-  if (data.length >= rgb.length / 8 && hasTexture(rgb, area.width)) {
+  // Fine texture can be expensive even when adjacent pixels have low contrast.
+  // Require a second costly update in the same region before treating it as video.
+  const dense = data.length > rgb.length * 0.28;
+  if (dense && track) track.next.add(track.key);
+  const sustained = dense && track && options.texture?.has(track.key);
+  if (sustained || (motion && data.length >= rgb.length / 8 && hasTexture(rgb, area.width))) {
     const image = await jpeg(rgb, area, { high: 90, medium: 78, low: 65 }[options.quality]);
     if (image.length < data.length * 0.8)
       return {
@@ -318,6 +427,7 @@ export async function encodeBrowserVncUpdate(
     scroll?: number;
     motion?: boolean;
     motionResize?: boolean;
+    texture?: ReadonlySet<string>;
     // Keys are 64px tile origins as pixel offsets in the confirmed raster.
     lossyTiles?: ReadonlyMap<number, number>;
     repairThrough?: number;
@@ -331,11 +441,9 @@ export async function encodeBrowserVncUpdate(
 ): Promise<BrowserVncUpdate | undefined> {
   const base =
     previous?.width === frame.width && previous.height === frame.height ? previous : undefined;
-  const dy = options.scroll ?? 0;
-  const scroll =
-    base && options.copyRect && Number.isInteger(dy) && dy !== 0 && Math.abs(dy) < frame.height / 2
-      ? scrollAreas(frame, base, dy)
-      : [];
+  if (base && !options.lossyTiles?.size && frame.rgb.equals(base.rgb)) return undefined;
+  const { dy, areas: scroll } =
+    base && options.copyRect ? findScroll(frame, base, options.scroll ?? 0) : { dy: 0, areas: [] };
   const scrolling = scroll.reduce((rows, area) => rows + area.height, 0) >= frame.height / 2;
   const reference = base && options.lossyTiles?.size ? options.lossyTiles : undefined;
   // Matching source pixels can identify a scroll even before the viewer is
@@ -349,6 +457,7 @@ export async function encodeBrowserVncUpdate(
     // source of a later one. Pixel rectangles follow all copies.
     for (const area of dy > 0 ? copied : [...copied].reverse()) {
       const payload = Buffer.alloc(4);
+      payload.writeUInt16BE(area.x, 0);
       payload.writeUInt16BE(area.y + dy, 2);
       rects.push({ ...area, encoding: RFB_COPY_RECT, payload });
     }
@@ -375,6 +484,14 @@ export async function encodeBrowserVncUpdate(
   const broad = changedPixels > (frame.width * frame.height) / 4;
   const motion =
     !repairScroll && options.motion === true && (!!base || options.motionResize === true) && broad;
+  const texture = new Set<string>();
+  const trackTexture =
+    base &&
+    options.motion &&
+    options.jpeg &&
+    !repairScroll &&
+    !copied.length &&
+    changedPixels >= 65536;
   const lossyTiles: number[] = [];
   const restoredTiles: number[] = [];
   let repairBytes = 0;
@@ -382,7 +499,11 @@ export async function encodeBrowserVncUpdate(
     const batch = await Promise.all(
       areas.slice(i, i + 4).map(async (area) => {
         const bounds = base && !area.repair && !broad ? trim(frame, base, area) : area;
-        const rect = await rectangle(frame, bounds, options, motion && !area.repair);
+        const track =
+          trackTexture && !area.repair
+            ? { key: `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`, next: texture }
+            : undefined;
+        const rect = await rectangle(frame, bounds, options, motion && !area.repair, track);
         return { rect, repair: area.repair };
       })
     );
@@ -394,10 +515,12 @@ export async function encodeBrowserVncUpdate(
   }
   const pixels = update(rects);
   const result = {
+    copied: copied.length > 0,
+    texture,
     lossy: lossyTiles.length > 0,
     lossyTiles,
     restoredTiles,
-    motion,
+    motion: motion || lossyTiles.length > 0,
     repairBytes
   };
   if (!options.resize) return { data: pixels, ...result, updates: 1 };
