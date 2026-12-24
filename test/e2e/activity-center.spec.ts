@@ -1202,7 +1202,7 @@ for (const action of ['accept', 'cancel', 'image', 'locked', 'confirmation', 'ne
   });
 }
 
-async function loadOfficialBot(page: Page, scale?: number) {
+async function loadOfficialBot(page: Page, scale?: number, query = 'empty-activity') {
   const directory = process.env['MAR_TEST_EXTENSION_DIR'];
   test.skip(!directory, 'Provide the official Bot package');
   const { execFileSync } = await import('node:child_process');
@@ -1216,7 +1216,7 @@ async function loadOfficialBot(page: Page, scale?: number) {
       ])
     })
   );
-  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run`);
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run&${query}`);
   if (scale)
     await page.route('**/api/experimental/apps/bot/settings', (route) =>
       route.fulfill({ json: { snapshotId: 'test', items: [{ key: 'size', value: scale + 'x' }] } })
@@ -1233,7 +1233,10 @@ async function activateBot(page: Page, preview: boolean) {
       appId: 'bot',
       snapshotId: 'test',
       accountScope: 'test',
-      workbench: { getState: () => ({ locale: 'en-US' }), subscribe: () => {} }
+      workbench: {
+        getState: () => ({ locale: new URLSearchParams(location.search).get('locale') }),
+        subscribe: () => {}
+      }
     });
     window.addEventListener('end-preview', () => controller.abort(), { once: true });
   }, preview);
@@ -1392,38 +1395,31 @@ test('Official Bot redirects only current notification previews and releases the
   await page.getByRole('button', { name: 'Preview notification' }).click();
   const bubble = page.locator('[data-mar-bot] output button');
   await expect(bubble.locator('strong')).toHaveText('Workspace: Background session');
+  await expect(bubble.locator('b')).toHaveText('1');
+  await expect(page.locator('[data-mar-bot] #mail')).toBeHidden();
   await expect(bubble.locator('span')).toHaveText('Task completed');
-  await expect(page.locator('.activity-preview')).toHaveCount(0);
+  await expect(page.locator('.activity-preview')).toBeHidden();
   await bubble.locator('span').click();
   await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('run-preview');
   await page.evaluate(() => window.dispatchEvent(new Event('end-preview')));
   await expect(page.locator('[data-mar-bot]')).toHaveCount(0);
-  await page
-    .evaluate(() =>
-      window.dispatchEvent(new CustomEvent('mar:notification-preview', { cancelable: true }))
-    )
-    .then((ok) => expect(ok).toBe(true));
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(page.locator('.activity-preview')).toBeVisible();
 });
 
 test('Official Bot wraps text previews on narrow screens and omits empty messages', async ({
   page
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await loadOfficialBot(page);
-  const preview = (message: string) =>
-    page.evaluate((message) => {
-      window.dispatchEvent(
-        new CustomEvent('mar:notification-preview', {
-          cancelable: true,
-          detail: {
-            title: 'MyAgentRoam: MAR Mini Apps',
-            message,
-            signal: new AbortController().signal,
-            open() {}
-          }
-        })
-      );
-    }, message);
+  const preview = async (message: string) => {
+    await loadOfficialBot(
+      page,
+      undefined,
+      'empty-activity&preview-title=MyAgentRoam%3A+MAR+Mini+Apps&preview-message=' +
+        encodeURIComponent(message)
+    );
+    await page.getByRole('button', { name: 'Preview notification' }).click();
+  };
   const bubble = page.locator('[data-mar-bot] output');
   const message = '<b>Task completed</b> ' + 'x'.repeat(400);
   await preview(message);
@@ -1435,6 +1431,176 @@ test('Official Bot wraps text previews on narrow screens and omits empty message
       .evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
   ).toBeLessThanOrEqual(3.1);
   await preview('  ');
-  await expect(bubble.locator('button')).toHaveText('MyAgentRoam: MAR Mini Apps');
+  await expect(bubble.locator('strong')).toHaveText('MyAgentRoam: MAR Mini Apps');
   await expect(bubble.locator('span')).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('end-preview')));
+  await expect(page.locator('.activity-preview')).toBeVisible();
+  await expect(page.locator('[data-bot-preview]')).toHaveCount(0);
+});
+
+test('Official Bot prioritizes unread notifications and returns to usage after read confirmation', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 360, height: 680 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let usage = 0;
+  await page.route('**/api/me/usage/overview?*', (route) => {
+    usage++;
+    return route.fulfill({ json: { last24Hours: {}, last7Days: {} } });
+  });
+  await loadOfficialBot(page, undefined, 'priority-notifications&one-notification');
+  const bot = page.locator('[data-mar-bot]');
+  const pet = bot.locator('#pet');
+  const badge = bot.locator('#mail');
+  await expect(badge).toHaveText('2');
+  await pet.click();
+  const panel = bot.getByRole('region', { name: 'Unread notifications' });
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  await expect(panel.locator('article button')).toHaveCount(2);
+  const first = panel.locator('article button').first();
+  await expect(first).toContainText('Urgent workbench notification');
+  await first.click();
+  await expect(page.locator('output[aria-label="Opened target"]')).toHaveText(
+    'urgent-notification'
+  );
+  await expect(badge).toHaveText('2');
+  await page.getByText('Confirm notification read').click();
+  await expect(badge).toHaveText('1');
+  await badge.click();
+  await expect(panel.locator('article button')).toHaveCount(1);
+  await expect(panel.locator('article em')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  expect(usage).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
+  await expect(badge).toBeHidden();
+  await pet.press('Enter');
+  await expect(bot.locator('output')).toContainText('24h');
+  expect(usage).toBe(1);
+});
+
+test('Official Bot caps the badge and dismisses a scrolling inbox when all items are read', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 540 });
+  await loadOfficialBot(page, undefined, 'many-notifications');
+  const bot = page.locator('[data-mar-bot]');
+  const badge = bot.locator('#mail');
+  const panel = bot.locator('#inbox');
+  await expect(badge).toHaveText('99+');
+  await badge.click();
+  await expect(panel.locator('header b')).toHaveText('120');
+  await expect(panel).toBeInViewport({ ratio: 1 });
+  await panel.locator('article button').last().scrollIntoViewIfNeeded();
+  await expect(panel.locator('article button').last()).toBeInViewport();
+  await page.mouse.click(3, 3);
+  await expect(panel).toBeHidden();
+  await bot.locator('#pet').press('Enter');
+  await expect(panel).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
+  await expect(panel).toBeHidden();
+  await expect(badge).toBeHidden();
+  await expect(bot.locator('#pet')).toHaveAccessibleName(/View usage/);
+});
+
+test('Official Bot shares the unread count across preview, badge and inbox', async ({ page }) => {
+  await loadOfficialBot(page, undefined, 'one-notification');
+  const bot = page.locator('[data-mar-bot]');
+  const mail = bot.locator('#mail');
+  await expect(mail).toHaveText('1');
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  const preview = bot.locator('output button');
+  await expect(preview.locator('b')).toHaveText('2');
+  await preview.press('Escape');
+  await expect(bot.locator('#pet')).toBeFocused();
+  await expect(mail).toHaveText('2');
+  await bot.locator('#pet').press('Enter');
+  await expect(bot.locator('#inbox header b')).toHaveText('2');
+  await expect(bot.locator('output')).toBeHidden();
+  await expect(mail).toBeHidden();
+});
+
+test('Official Bot dismisses the inbox on the first Escape after switching from a preview', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
+  const bot = page.locator('[data-mar-bot]');
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(bot.locator('output .post')).toBeVisible();
+  await bot.locator('#pet').press('Enter');
+  await expect(bot.locator('#inbox')).toBeVisible();
+  await expect(bot.locator('output')).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(bot.locator('#inbox')).toBeHidden();
+  await expect(bot.locator('#pet')).toBeFocused();
+  await expect(bot.locator('#mail')).toHaveText('1');
+});
+
+test('Official Bot keeps keyboard navigation in the inbox when its native preview expires', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
+  await page.clock.install();
+  const bot = page.locator('[data-mar-bot]');
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(bot.locator('output .post')).toBeVisible();
+  await bot.locator('#pet').press('Enter');
+  const row = bot.locator('article button').first();
+  await row.focus();
+  await expect(row).toBeFocused();
+  await page.clock.fastForward(8500);
+  await expect(page.locator('[data-bot-preview]')).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(bot.locator('#pet')).toBeFocused();
+});
+
+test('Official Bot ignores the old preview button after replacement and opens only the latest one', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
+  const trigger = page.getByRole('button', { name: 'Preview notification' });
+  await trigger.click();
+  const bubble = page.locator('[data-mar-bot] output button');
+  await expect(bubble).toBeVisible();
+  const old = await bubble.elementHandle();
+  await trigger.evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(page.locator('.activity-preview li')).toHaveAttribute(
+    'data-notification-id',
+    'next-preview'
+  );
+  await old!.evaluate((button) => (button as HTMLButtonElement).click());
+  const target = page.locator('output[aria-label="Opened target"]');
+  await expect(target).toHaveText('');
+  await bubble.click();
+  await expect(target).toHaveText('next-preview');
+});
+
+test('Official Bot survives the activity center leaving the page during a preview', async ({
+  page
+}) => {
+  await loadOfficialBot(page);
+  const bot = page.locator('[data-mar-bot]');
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  await expect(bot.locator('output .post')).toBeVisible();
+  await page.locator('.workbench-activity-center').evaluate((element) => element.remove());
+  await expect(bot.locator('#mail')).toBeVisible({ timeout: 1500 });
+  await expect(bot.locator('output')).toBeHidden();
+});
+
+test('Official Bot keeps the focused notification across read confirmations', async ({ page }) => {
+  await loadOfficialBot(page, undefined, 'priority-notifications&one-notification');
+  const bot = page.locator('[data-mar-bot]');
+  await bot.locator('#mail').click();
+  const buttons = bot.locator('article button');
+  await expect(buttons).toHaveCount(2);
+  await buttons.last().focus();
+  await page
+    .getByText('Confirm notification read')
+    .evaluate((button) => (button as HTMLButtonElement).click());
+  await expect(buttons).toHaveCount(1);
+  await expect(buttons).toBeFocused({ timeout: 1200 });
+  await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
+  await expect(bot.locator('#inbox')).toHaveCount(0);
+  await expect(bot.locator('#pet')).toBeFocused();
 });

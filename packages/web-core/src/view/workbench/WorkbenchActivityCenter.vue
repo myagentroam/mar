@@ -77,10 +77,7 @@ const entryDescription = computed(() =>
     translate('activityCenter.unreadCount', { count: props.service.unreadCount.value })
   ].join(', ')
 );
-let previewLifetime: AbortController | undefined;
 function dismissPreview(): void {
-  previewLifetime?.abort();
-  previewLifetime = undefined;
   if (dismissTimer !== undefined) clearTimeout(dismissTimer);
   dismissTimer = undefined;
   // Retain the preview identity while the popover finishes its leave transition.
@@ -90,28 +87,6 @@ function showPreview(id: string): void {
   dismissPreview();
   previewId.value = id;
   dismissTimer = setTimeout(dismissPreview, 8_000);
-  const notification = props.service.notifications.value.find((item) => item.id === id);
-  // Offer only foreground previews already admitted by the notification service.
-  // The activity center retains navigation, expiry and dismissal ownership.
-  if (notification?.source === 'server' && !getMarDialogLayer(document)) {
-    const lifetime = new AbortController();
-    previewLifetime = lifetime;
-    const detail = {
-      id,
-      title: notification.title,
-      message: notification.message,
-      signal: lifetime.signal,
-      open() {
-        if (!lifetime.signal.aborted) selectNotification(notification);
-      }
-    };
-    if (
-      !window.dispatchEvent(
-        new CustomEvent('mar:notification-preview', { cancelable: true, detail })
-      )
-    )
-      return;
-  }
   previewVisible.value = true;
 }
 watch(

@@ -1,5 +1,6 @@
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
 import { conversationTitle } from '../util/conversation-title.js';
+import { mountWorkbenchServices } from './workbench-services.js';
 import { installExtensions } from './mini-apps/workbench-extensions.js';
 import { themePreferenceService, notifyPaletteChange } from './theme-preference-service.js';
 import { authenticatedMiniAppTarget } from './mini-apps/mini-app-navigation.js';
@@ -2539,6 +2540,92 @@ export function createWorkbenchPageController<
       ? runs.value.find((run) => run.sessionId === selectedSessionId.value)
       : undefined
   );
+  // Keep the page's service inventory here, alongside its composition. Authentication
+  // forms and their raw password/CSRF refs are not service directory entries.
+  mountWorkbenchServices(extensionAccount, {
+    http: workbenchHttpService,
+    navigation: navigationService,
+    notifications: workbenchNotificationService,
+    miniApps,
+    paging: baseState.paging,
+    locale: localePreferenceService(),
+    get theme() {
+      return themePreferenceService();
+    },
+    translate,
+    watch,
+    auth: {
+      login: adminAuthService.login,
+      logout: adminAuthService.logout,
+      refresh: adminAuthService.refresh,
+      refreshSessions: adminAuthService.refreshSessions,
+      logoutSession: adminAuthService.logoutSession,
+      changePassword: adminAuthService.changePassword
+    },
+    webUpdates,
+    live: workbenchLiveConnection,
+    directTransport,
+    nodeConnections,
+    webPerformanceDiagnostics,
+    capabilities: workbenchCapabilityService,
+    layout: workbenchLayoutService,
+    aside: workbenchAsideService,
+    navigationPresentation,
+    route: workbenchRouteService,
+    mobileMenuHistory,
+    targetNavigation,
+    navigationWatch: navigationWatchService,
+    workspaceContext,
+    workspaceSelection: workbenchWorkspaceSelectionService,
+    sessionSelection: workbenchSessionSelectionService,
+    workspaceRegistration: workspaceRegistrationService,
+    workspaceTree: workspaceTreeService,
+    workspaceTabs: workspaceTabService,
+    workspaceCache,
+    workspaceWatch: workspaceWatchService,
+    workspaceWatchProjection,
+    watchRecovery,
+    entities: workbenchEntityActions,
+    workspaceSessions: workspaceSessionDiscovery,
+    sessionNavigation,
+    sessionIdentity,
+    sessionSnapshotRefresh: sessionSnapshotRefreshService,
+    sessionHistorySearch,
+    currentHistorySearch,
+    conversationWorkspace,
+    conversationSelection,
+    conversationWatchRecovery,
+    conversationProjection: conversationProjectionService,
+    conversationScroll: conversationScrollService,
+    conversationImages: conversationImageService,
+    mainPane: mainPaneController,
+    asidePane: asidePaneController,
+    run: runService,
+    runnerProfiles: runnerProfileService,
+    runnerUsage: runnerUsageService,
+    runnerInteraction: runnerInteractionService,
+    drafts,
+    composerSendHistory,
+    composer: composerController,
+    composerAttachments: composerAttachmentService,
+    composerConfiguration: composerConfigurationService,
+    composerReferences: composerReferenceService,
+    composerSkills: composerSkillService,
+    composerSkillTokens: composerSkillTokenService,
+    quickPrompts: quickPromptService,
+    completionPreferences,
+    completionClient,
+    browser,
+    fileAccess,
+    fileStreams,
+    fileWorkbench,
+    fileTools,
+    workspaceFiles,
+    workspaceGit,
+    workspaceSearch,
+    uploads: workspaceUploadService,
+    automationIndicators
+  });
   const extensions = installExtensions(
     miniApps,
     extensionAccount,

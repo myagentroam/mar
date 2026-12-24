@@ -27,6 +27,8 @@ An extension runs in your signed-in workbench. It can read content, call APIs as
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. After a release change review the new code and enable it again. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
+**MAR Bot** shows the unread count in a bubble above its head. Select the bubble or the robot to see unread notifications. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides the count. The robot still opens unread notifications, or shows usage when none remain.
+
 ## Create and update an app
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.

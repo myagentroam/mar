@@ -34,6 +34,12 @@ interface State {
 
 Render `getState()` before subscribing. The returned function unsubscribes; exit also unsubscribes. Scope local data by `accountScope` and `appId`. Keep preview positions separate. When reading `GET /api/experimental/apps/{appId}/settings`, use `items` only if the response `snapshotId` matches. Never export credentials.
 
+## Reuse workbench features
+
+Try the action on the page first. Observe the DOM, state changes and requests. If you have the matching source code, check how the component calls its service. Prefer existing page interactions or services in `window.marServices` before making same-origin requests. For example, `window.marServices?.notifications` is the workbench's existing notification service. Do not create another instance.
+
+The directory is read-only, but service calls can change real data. Only perform actions the user authorized. Internal methods and DOM structure can change between versions. Leave the original controls available if the target is missing. On unload, cancel your subscriptions and restore the page without disposing shared services.
+
 ## Same-origin requests
 
 These examples use the signed-in account on version 0.19.3. They are not a permission list. Experimental routes can change. Stop on a sign-in or access error; never forward cookies or tokens. Use the activation signal to cancel pending reads.
@@ -56,7 +62,3 @@ const response = await fetch('/api/me/usage/overview?' + query, { signal });
 if (!response.ok) throw new Error('Usage unavailable');
 const { last24Hours, last7Days } = await response.json();
 ```
-
-## Notification previews
-
-Listen on `window` for `mar:notification-preview`. Display the title (`detail.title`) and message (`detail.message`) as plain text. If there is no message, show only the title. Call `detail.open()` on click. Call `preventDefault()` only after displaying the replacement. Remove it when `detail.signal` or the extension signal aborts. Otherwise leave the original preview intact.

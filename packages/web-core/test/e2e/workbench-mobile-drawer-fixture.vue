@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { MarDialog, dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
-import { nextTick, onBeforeUnmount, provide, reactive, ref } from 'vue';
+import { nextTick, onBeforeUnmount, provide, reactive, ref, watch } from 'vue';
 import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
@@ -15,6 +15,7 @@ import { createWorkspaceTreeService } from '../../src/service/workspace-tree-ser
 import { createWorkbenchNavigationService } from '../../src/service/workbench-navigation-service.js';
 import { captureMobileLayerRoute } from '../../src/service/mobile-layer-history-service.js';
 import { createMobileMenuHistoryService } from '../../src/service/mobile-menu-history-service.js';
+import { mountWorkbenchServices } from '../../src/service/workbench-services.js';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import type { WorkspaceUploadTask } from '../../src/service/workspace-upload-service.js';
 import { createWebPerformanceDiagnostics } from '../../src/service/web-performance-diagnostic-service.js';
@@ -178,6 +179,11 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
     } as T;
   }
 });
+mountWorkbenchServices(ref('fixture-user'), { notifications: service, translate, watch });
+const fixtureLifetime = new AbortController();
+window.addEventListener('fixture:read-all', service.markAllRead, {
+  signal: fixtureLifetime.signal
+});
 void service.load();
 const diagnostics = createWebPerformanceDiagnostics();
 const opened = ref('');
@@ -319,7 +325,12 @@ function confirmPriorityNotificationRead(): void {
 
 function preview(): void {
   if (params.get('preview') === 'run') {
-    runPreview = { ...notification, id: 'run-preview', title: 'Workspace: Background session' };
+    runPreview = {
+      ...notification,
+      id: runPreview ? 'next-preview' : 'run-preview',
+      title: params.get('preview-title') ?? 'Workspace: Background session',
+      message: params.get('preview-message') ?? notification.message
+    };
     service.projectServerMessage({ type: 'notification.created', notification: runPreview });
     return;
   }
@@ -335,6 +346,7 @@ function preview(): void {
 onBeforeUnmount(() => {
   menuHistory.dispose();
   navigation.dispose();
+  fixtureLifetime.abort();
   service.dispose();
 });
 </script>

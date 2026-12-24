@@ -790,6 +790,7 @@ describe('Workbench controller composition behavior', () => {
         body: { nodeId?: string; workbenchConnectionId: string; watchId: string; mode?: string };
       }> = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
+        if (String(input) === '/api/experimental/apps') return Response.json({ items: [] });
         const path = String(input);
         const method = init?.method ?? 'GET';
         const body = JSON.parse(String(init?.body ?? '{}'));
@@ -2655,6 +2656,7 @@ describe('Workbench controller composition behavior', () => {
       activity: 'IDLE'
     };
     vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input) === '/api/experimental/apps') return Response.json({ items: [] });
       if (String(input).endsWith('/aside/watch') && init?.method === 'POST') {
         const { watchId, workbenchConnectionId } = JSON.parse(String(init.body));
         queueMicrotask(() =>
@@ -2697,6 +2699,7 @@ describe('Workbench controller composition behavior', () => {
     const readSessions: string[] = [];
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const path = String(input);
+      if (path === '/api/experimental/apps') return Response.json({ items: [] });
       if (path === '/api/notifications') return new Response(JSON.stringify({ notifications }));
       if (path === '/api/notifications/session/read') {
         const { sessionId } = JSON.parse(String(init?.body));
@@ -4072,8 +4075,10 @@ describe('Workbench controller composition behavior', () => {
         .mockImplementation(() => undefined);
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
       await captured.seedNodes!([{ ...node, connected: false }]);
-      vi.mocked(fetch).mockImplementation(
-        async () => new Response(JSON.stringify({ nodes: [node] }))
+      vi.mocked(fetch).mockImplementation(async (input) =>
+        Response.json(
+          String(input) === '/api/experimental/apps' ? { items: [] } : { nodes: [node] }
+        )
       );
       const recover = vi.spyOn(captured.notificationService!, 'recover').mockResolvedValue();
       captured.live!.onConnectionRestored?.(resumed);
