@@ -193,7 +193,7 @@ test('Browser shows received bytes, a determinate bar when size is known, and co
     await save.click();
     await expect(page.locator('html')).toHaveAttribute('data-saved-download', 'completing');
     await expect(save).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-    await expect(save.locator('svg')).toHaveCount(0);
+    await expect(save.locator('svg')).toBeVisible();
     await expect(ready.getByRole('progressbar')).toHaveCount(0);
     await expect(ready.getByText('1.21 KB')).toBeVisible();
     await expect(ready.getByText('Ready to save')).toHaveCount(0);

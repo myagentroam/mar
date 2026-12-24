@@ -119,11 +119,8 @@ export class BrowserAttachmentClient {
           this.observeSize(element);
         }
         const audio = this.options.audio;
-        if (audio)
-          void supportsBrowserOpus().then((supported) => {
-            if (supported && !this.closed)
-              this.sendText({ type: 'audio.observe', codec: 'opus', muted: audio.muted() });
-          });
+        if (audio && supportsBrowserOpus())
+          this.sendText({ type: 'audio.observe', codec: 'opus', muted: audio.muted() });
         if (this.options.bookmarks) this.sendText({ type: 'bookmarks.observe' });
         if (this.options.tabIcon) this.sendText({ type: 'tab.icons' });
         if (this.options.tabControls)

@@ -31,15 +31,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(['supported', 'unsupported', 'closed during probe'])(
+it.each(['no WebCodecs', 'no output', 'no WebAssembly', 'closed before attach'])(
   'gates the Opus subscription: %s',
   async (scenario) => {
     vi.useFakeTimers();
-    const probe = Promise.withResolvers<{ supported: boolean }>();
-    vi.stubGlobal('AudioContext', class {});
-    vi.stubGlobal('EncodedAudioChunk', class {});
-    const isConfigSupported = vi.fn(() => probe.promise);
-    vi.stubGlobal('AudioDecoder', { isConfigSupported });
+    vi.stubGlobal('AudioContext', scenario === 'no output' ? undefined : class {});
+    vi.stubGlobal('EncodedAudioChunk', undefined);
+    vi.stubGlobal('AudioDecoder', undefined);
+    if (scenario === 'no WebAssembly') vi.stubGlobal('WebAssembly', undefined);
     const link = testLink(),
       audio = vi.fn(),
       ended = vi.fn();
@@ -52,13 +51,10 @@ it.each(['supported', 'unsupported', 'closed during probe'])(
       sample: vi.fn(),
       ended
     });
+    if (scenario === 'closed before attach') client.close();
     link.record(JSON.stringify({ type: 'ATTACHED', rfb: true }));
-    expect(isConfigSupported).toHaveBeenCalledOnce();
-    expect(link.send).not.toHaveBeenCalled();
-    if (scenario === 'closed during probe') client.close();
-    probe.resolve({ supported: scenario !== 'unsupported' });
     await vi.advanceTimersByTimeAsync(0);
-    const supported = scenario === 'supported';
+    const supported = scenario === 'no WebCodecs';
     expect(link.send.mock.calls.length).toBe(supported ? 1 : 0);
     if (supported) {
       expect(JSON.parse(link.send.mock.calls[0]![0])).toEqual({

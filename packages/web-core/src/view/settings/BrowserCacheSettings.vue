@@ -134,7 +134,7 @@ onBeforeUnmount(() => lifetime.abort());
       </div>
     </MarFormItem>
   </MarForm>
-  <MarButton v-else-if="loadFailed" link :loading="pending === 'load'" @click="load">
+  <MarButton v-else-if="loadFailed" link :loading="pending === 'load'" icon="retry" @click="load">
     {{ t('browser.useRetry') }}
   </MarButton>
 </template>

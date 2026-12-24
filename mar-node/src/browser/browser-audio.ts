@@ -1,7 +1,5 @@
 import { BROWSER_OPUS_MAX_BYTES } from '@myagentroam/protocol/browser-stream';
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Worker } from 'playwright';
 
 // Chromium identifies unpacked extensions by their absolute path in the launch namespace.
@@ -225,15 +223,11 @@ registerProcessor(
 );
 `;
 
-export async function writeAudioDocuments(directory: string) {
-  await Promise.all(
-    Object.entries({
-      'audio.html': '<script src="audio.js"></script>',
-      'audio.js': documentScript,
-      'samples.js': processor
-    }).map(([name, source]) => writeFile(join(directory, name), source, { mode: 0o600 }))
-  );
-}
+export const audioDocuments = {
+  'audio.html': '<script src="audio.js"></script>',
+  'audio.js': documentScript,
+  'samples.js': processor
+};
 
 type Receiver = (target: string, data: Uint8Array<ArrayBuffer>) => void;
 type AudioWorker = {

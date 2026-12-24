@@ -1,6 +1,9 @@
-import type { Worker } from 'playwright';
+import type { BrowserContext, Worker } from 'playwright';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BrowserProfileData } from '../../src/browser/browser-profile-data.js';
+import {
+  attachBrowserProfileData,
+  BrowserProfileData
+} from '../../src/browser/browser-profile-data.js';
 import { createBrowserProfileOperation } from '../../src/browser/browser-resource-operations.js';
 
 const target = {
@@ -111,4 +114,18 @@ describe('Browser profile history suggestions', () => {
       capped: true
     });
   });
+});
+
+it('uses only the current extension when a persisted worker has the same script name', async () => {
+  const worker = (id: string) => ({
+    url: () => `chrome-extension://${id}/mar-profile-data.js`,
+    evaluate: vi.fn(async () => [])
+  });
+  const old = worker('a'.repeat(32));
+  const current = worker('b'.repeat(32));
+  const context = { serviceWorkers: () => [old, current] } as unknown as BrowserContext;
+  const data = await attachBrowserProfileData(context, 'b'.repeat(32));
+  await data.favicon('https://example.test/');
+  expect(old.evaluate).not.toHaveBeenCalled();
+  expect(current.evaluate).toHaveBeenCalledOnce();
 });

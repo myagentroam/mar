@@ -1,23 +1,14 @@
+import type { OpusDecoder } from 'opus-decoder';
 import { reactive, ref } from 'vue';
 
-const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 };
-export async function supportsBrowserOpus() {
-  if (
-    typeof AudioContext === 'undefined' ||
-    typeof AudioDecoder === 'undefined' ||
-    typeof EncodedAudioChunk === 'undefined'
-  )
-    return false;
-  try {
-    return (await AudioDecoder.isConfigSupported(config)).supported === true;
-  } catch {
-    return false;
-  }
+export function supportsBrowserOpus() {
+  return typeof AudioContext !== 'undefined' && typeof WebAssembly !== 'undefined';
 }
 
 type Track = {
-  decoder?: AudioDecoder;
-  timestamp: number;
+  decoder?: OpusDecoder;
+  loading?: Promise<void>;
+  retryAfter?: number;
   next: number;
   sources: Set<AudioBufferSourceNode>;
   timer?: ReturnType<typeof setTimeout>;
@@ -35,7 +26,8 @@ export function createBrowserTabAudio(onMuted?: (ids: string[]) => void) {
     if (sounding.has(id)) return running.value ? 'muteTab' : 'playTab';
   }
   function discard(track: Track) {
-    if (track.decoder?.state === 'configured') track.decoder.close();
+    delete track.loading;
+    track.decoder?.free();
     delete track.decoder;
     for (const node of track.sources) node.stop();
     track.sources.clear();
@@ -69,7 +61,7 @@ export function createBrowserTabAudio(onMuted?: (ids: string[]) => void) {
     if (muted.has(id)) return;
     let track = tracks.get(id);
     if (!track) {
-      track = { timestamp: 0, next: 0, sources: new Set() };
+      track = { next: 0, sources: new Set() };
       tracks.set(id, track);
       sounding.add(id);
     }
@@ -82,44 +74,45 @@ export function createBrowserTabAudio(onMuted?: (ids: string[]) => void) {
       }
       syncPlayback();
       if (!running.value) return;
-      track.decoder ??= createDecoder(context, track);
-      if (track.decoder.decodeQueueSize >= 4) return;
-      track.decoder.decode(
-        new EncodedAudioChunk({ type: 'key', timestamp: track.timestamp, data })
-      );
-      track.timestamp += 20000;
+      if (!track.decoder) {
+        if (!track.loading && performance.now() >= (track.retryAfter ?? 0))
+          track.loading = loadDecoder(track);
+        return;
+      }
+      const frame = track.decoder.decodeFrame(data);
+      if (frame.errors.length || frame.samplesDecoded !== 960 || frame.sampleRate !== 48000) return;
+      schedule(context, track, frame.channelData[0]!);
     } catch {
       // A local output failure must not invalidate the shared picture stream.
       // Drop this block; the next block retries live playback.
       discard(track);
     }
   }
-  function createDecoder(output: AudioContext, track: Track) {
-    const decoder = new AudioDecoder({
-      output(frame) {
-        try {
-          if (track.decoder !== decoder || output.state !== 'running') return;
-          schedule(output, track, frame);
-        } catch {
-          discard(track);
-        } finally {
-          frame.close();
-        }
-      },
-      error() {
-        if (track.decoder === decoder) discard(track);
-      }
-    });
-    decoder.configure(config);
-    return decoder;
+  // Drop live packets during initialization. A muted, suspended or closed track
+  // must never adopt a decoder from a previous playback interval.
+  function loadDecoder(track: Track) {
+    const loading = import('opus-decoder')
+      .then(async ({ OpusDecoder }) => {
+        if (track.loading !== loading) return;
+        const decoder = new OpusDecoder({ channels: 1 });
+        await decoder.ready;
+        if (track.loading === loading) track.decoder = decoder;
+        else decoder.free();
+      })
+      .catch(() => {
+        if (track.loading !== loading) return;
+        // A failed import or WASM startup must not be retried at the 50 Hz packet rate.
+        track.retryAfter = performance.now() + 1000;
+        delete track.loading;
+      });
+    return loading;
   }
-  function schedule(context: AudioContext, track: Track, frame: AudioData) {
+  function schedule(context: AudioContext, track: Track, samples: Float32Array) {
     const now = context.currentTime;
     // Keep a short jitter cushion, but discard late bursts rather than drifting behind video.
-    if (track.next > now + 0.2 || frame.numberOfFrames !== 960 || frame.sampleRate !== 48000)
-      return;
-    const buffer = context.createBuffer(1, frame.numberOfFrames, frame.sampleRate);
-    frame.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' });
+    if (track.next > now + 0.2) return;
+    const buffer = context.createBuffer(1, samples.length, 48000);
+    buffer.getChannelData(0).set(samples);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);

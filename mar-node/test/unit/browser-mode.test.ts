@@ -7,6 +7,7 @@ import { chromium } from 'playwright';
 import { it, expect, vi } from 'vitest';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 import { BrowserProfileMode } from '../../src/browser/browser-mode.js';
+import { BROWSER_DEVICE_SCALE_FACTOR } from '../../src/browser/browser-capture-config.js';
 
 it('retains the profile destination after a damaged mode file', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'mar-mode-recovery-'));
@@ -56,7 +57,7 @@ it('shares a live page and applies the saved browser mode to user and Agent navi
   const base = `http://127.0.0.1:${address.port}`;
   const other = base.replace('127.0.0.1', 'localhost');
   const context = await chromium.launchPersistentContext(dir, {
-    deviceScaleFactor: 2,
+    deviceScaleFactor: BROWSER_DEVICE_SCALE_FACTOR,
     channel: 'chromium',
     headless: true,
     chromiumSandbox: false
@@ -71,6 +72,7 @@ it('shares a live page and applies the saved browser mode to user and Agent navi
     });
     await page.goto(base);
     const desktopPlatform = platforms.get('/');
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
     await context.addCookies([{ name: 'fixture', value: 'signed-in', url: base }]);
     const { activeId, viewVersion } = tabs.snapshot();
     const session = vi
@@ -96,6 +98,7 @@ it('shares a live page and applies the saved browser mode to user and Agent navi
     await tabs.setPageMode(tabs.snapshot().viewVersion, 'mobile');
     await page.waitForLoadState();
     const mobileToken = `Chrome/${context.browser()!.version().split('.')[0]}.0.0.0 Mobile Safari/537.36`;
+    expect(await page.evaluate(() => devicePixelRatio)).toBe(1);
     expect(await page.locator('p').textContent()).toContain(mobileToken);
     expect(await page.evaluate(() => navigator.userAgent)).toContain(mobileToken);
     expect(

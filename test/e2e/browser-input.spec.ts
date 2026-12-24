@@ -1,10 +1,10 @@
 import { BrowserBookmarks } from '../../mar-node/src/browser/browser-bookmarks.js';
 import { NodeDatabase } from '../../mar-node/src/database.js';
 import { writeBrowserRecord } from '../../packages/protocol/src/browser-stream.js';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { chromium, expect, test, type Page } from '@playwright/test';
 import type {
   BrowserAttachmentMessage,
   BrowserPageInput,
@@ -14,7 +14,10 @@ import type {
 } from '../../packages/protocol/src/index.js';
 import { installBrowserContextMenu } from '../../mar-node/src/browser/browser-context-menu.js';
 import { sameBrowserElement } from '../../mar-node/src/browser/browser-element-pick.js';
-import { createBrowserLauncher } from '../../mar-node/src/browser/browser-launcher.js';
+import {
+  browserLaunchOptions,
+  createBrowserLauncher
+} from '../../mar-node/src/browser/browser-launcher.js';
 import { BrowserPageView } from '../../mar-node/src/browser/browser-page-view.js';
 import { grantClipboardPermissions } from './support/clipboard.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
@@ -40,6 +43,8 @@ test('Browser tab audio plays, mutes and resumes without activating the sounding
   const root = await mkdtemp(join(tmpdir(), 'mar-tab-audio-'));
   try {
     await page.addInitScript(() => {
+      Object.defineProperty(window, 'AudioDecoder', { value: undefined });
+      Object.defineProperty(window, 'EncodedAudioChunk', { value: undefined });
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         if (
@@ -52,8 +57,53 @@ test('Browser tab audio plays, mutes and resumes without activating the sounding
     });
     await page.goto(`${fixture.url}browser-input.html?blank-tab&audio`);
     await page.getByRole('tab', { name: 'Example page' }).click();
-    const instance = await createBrowserLauncher(root, join(root, 'profiles'), () => {}).launch();
+    // Persist the extension worker from before tab capture was introduced.
+    const extension = join(root, 'profile-data-extension');
+    const profile = join(root, 'profiles', 'a'.repeat(64), 'data');
+    const worker = 'mar-profile-data.js';
+    await mkdir(extension);
+    await writeFile(
+      join(extension, 'manifest.json'),
+      JSON.stringify({
+        manifest_version: 3,
+        name: 'MAR Profile Data',
+        version: '1.0',
+        permissions: ['browsingData', 'history', 'favicon'],
+        background: { service_worker: worker }
+      })
+    );
+    await writeFile(
+      join(extension, worker),
+      'chrome.runtime.onInstalled.addListener(() => {});\nchrome.runtime.onStartup.addListener(() => {});\n'
+    );
+    const prior = await chromium.launchPersistentContext(
+      profile,
+      browserLaunchOptions(extension, join(root, 'downloads'))
+    );
     try {
+      const registered = prior.serviceWorkers()[0] ?? (await prior.waitForEvent('serviceworker'));
+      await expect
+        .poll(() =>
+          registered.evaluate(
+            () =>
+              (globalThis as unknown as { registration: ServiceWorkerRegistration }).registration
+                .active?.state
+          )
+        )
+        .toBe('activated');
+      await prior.addCookies([
+        { name: 'fixture', value: 'kept', url: fixture.url, expires: Date.now() / 1000 + 3600 }
+      ]);
+    } finally {
+      await prior.close();
+    }
+    const instance = await createBrowserLauncher(root, join(root, 'profiles'), () => {}).launch(
+      profile
+    );
+    try {
+      expect(await instance.context.cookies(fixture.url)).toContainEqual(
+        expect.objectContaining({ name: 'fixture', value: 'kept' })
+      );
       const remote = instance.context.pages()[0]!;
       const unsubscribe = instance.data.audio.subscribe((_, data) => {
         const wire = writeBrowserRecord({
@@ -661,7 +711,7 @@ test('Browser address fields only navigate to web addresses', async ({ page }) =
   }
 });
 
-test('Ended browser aligns recovery actions and waits for explicit tab restoration', async ({
+test('Ended browser offers only one primary action and waits for explicit tab restoration', async ({
   page
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
@@ -675,7 +725,9 @@ test('Ended browser aligns recovery actions and waits for explicit tab restorati
     for (const width of [800, 360]) {
       await page.setViewportSize({ width, height: 600 });
       await expect(restore).toBeInViewport();
-      expect((await restore.boundingBox())!.x).toBeCloseTo((await open.boundingBox())!.x, 0);
+      await expect(open).toHaveCount(0);
+      await expect(restore.locator('svg')).toBeVisible();
+      await expect(restore).toHaveClass(/mar-ui-button--primary/);
     }
     await expect(page.locator('body')).not.toHaveAttribute('data-restored-addresses');
     await restore.click();
@@ -683,6 +735,23 @@ test('Ended browser aligns recovery actions and waits for explicit tab restorati
       'data-restored-addresses',
       /example\.test\/previous/
     );
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('Ended browser without recent web addresses still opens a blank browser', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  try {
+    await page.goto(`${fixture.url}browser-input.html?ended&no-recent`);
+    const open = page.getByRole('button', { name: 'Open a new browser', exact: true });
+    await expect(open.locator('svg')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reopen recent tabs' })).toHaveCount(0);
+    await open.click();
+    await expect(page.getByRole('tab', { name: 'Blank', exact: true })).toBeVisible();
+    await expect(page.locator('body')).not.toHaveAttribute('data-restored-addresses');
   } finally {
     await fixture.close();
   }
@@ -705,6 +774,7 @@ test('One Reconnect click opens a usable browser when the last attachment is sta
     await expect(page.getByRole('combobox', { name: 'Enter a web address' })).toBeEnabled();
     const restore = page.getByRole('button', { name: 'Reopen recent tabs', exact: true });
     await expect(page.locator('body')).not.toHaveAttribute('data-restored-addresses');
+    await expect(restore.locator('svg')).toBeVisible();
     await restore.click();
     await expect(page.locator('body')).toHaveAttribute(
       'data-restored-addresses',
@@ -947,6 +1017,12 @@ test('Browser zoom is a single menu row that stays open while adjusting', async 
       animations: 'disabled'
     });
     await reset(110).click();
+    await page.mouse.move(0, 0);
+    await expect(reset(100)).toBeDisabled();
+    await menu.screenshot({
+      path: testInfo.outputPath('browser-zoom-menu-dark-reset.png'),
+      animations: 'disabled'
+    });
     const narrow = { width: 390, height: 740 };
     await page.setViewportSize(narrow);
     await zoomOut.click();

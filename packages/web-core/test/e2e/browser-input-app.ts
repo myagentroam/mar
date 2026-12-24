@@ -147,7 +147,9 @@ browser.show = async (_scope, _capability, _canvas, action) => {
       browser.status.value = 'ready';
       browser.snapshot.value = {
         activeId: previousReconnectTab.id,
-        tabs: previousReconnectTabs,
+        tabs: fixtureOptions.has('no-recent')
+          ? [{ ...previousReconnectTab, url: 'about:blank' }]
+          : previousReconnectTabs,
         viewVersion: 1
       };
       browser.snapshot.value = undefined;

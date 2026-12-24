@@ -1,6 +1,6 @@
 /** Default CSS viewport, independent of the encoded raster. */
 export const BROWSER_VIEWPORT = { width: 960, height: 600 } as const;
-export const BROWSER_DEVICE_SCALE_FACTOR = 2;
+export const BROWSER_DEVICE_SCALE_FACTOR = 1;
 const LIMIT = { width: 1920, height: 1080 } as const;
 
 export type BrowserSize = { width: number; height: number };

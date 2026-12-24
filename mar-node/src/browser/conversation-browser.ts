@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { sandboxCommands } from '../bundled-commands.js';
 import { conversationSandboxProfile } from '../hosting/conversation-sandbox-profile.js';
 import { browserLaunchOptions, initializeBrowserContext } from './browser-launcher.js';
-import { writeBrowserDataExtension } from './browser-profile-data.js';
+import { browserExtensionRevision, writeBrowserDataExtension } from './browser-profile-data.js';
 
 export interface ConversationBrowserLocation {
   dataDirectory: string;
@@ -38,7 +38,7 @@ export async function launchConversationBrowser(
         mkdir(path, { recursive: true, mode: 0o700 })
       )
     );
-    await writeBrowserDataExtension(join(workspace, 'extension'));
+    await writeBrowserDataExtension(join(workspace, 'extension', browserExtensionRevision));
     const executor = new BubblewrapSandboxExecutor({
       profile: conversationSandboxProfile({
         workspaceDirectory: workspace,
@@ -51,7 +51,8 @@ export async function launchConversationBrowser(
         maxMemoryBytes: location.maxMemoryBytes
       })
     });
-    const launch = browserLaunchOptions('/workspace/extension', '/workspace/files');
+    const extension = `/workspace/extension/${browserExtensionRevision}`;
+    const launch = browserLaunchOptions(extension, '/workspace/files');
     const child = await executor.spawn({
       command: `exec node --input-type=commonjs -e '
       (async () => {
@@ -95,7 +96,7 @@ export async function launchConversationBrowser(
     const browser = await chromium.connect(endpoint, { timeout: 5000 });
     const context = browser.contexts()[0];
     if (!context) throw new Error('BROWSER_UNAVAILABLE');
-    const data = await initializeBrowserContext(context);
+    const data = await initializeBrowserContext(context, extension);
     return {
       context,
       data,

@@ -1,10 +1,23 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { attachBrowserProfileData } from '../../src/browser/browser-profile-data.js';
+import { audioExtensionId } from '../../src/browser/browser-audio.js';
+import {
+  attachBrowserProfileData,
+  browserExtensionRevision
+} from '../../src/browser/browser-profile-data.js';
 import { BrowserCacheMaintenance } from '../../src/browser/browser-cache-maintenance.js';
 import { createBrowserLauncher } from '../../src/browser/browser-launcher.js';
 import { chromiumProfileLock } from '../../src/browser/browser-profile-lock.js';
@@ -50,6 +63,9 @@ try {
   const bound = server.address();
   assert(bound && typeof bound !== 'string');
   const origin = `http://127.0.0.1:${bound.port}`;
+  const actualRuns = join(root, 'actual-runs');
+  await mkdir(actualRuns);
+  await symlink(actualRuns, runs, process.platform === 'win32' ? 'junction' : 'dir');
   owned = await launch(profile);
   assert.equal(
     await readFile(join(owned.directory, 'profile-owner'), 'utf8'),
@@ -97,7 +113,13 @@ try {
   assert.equal(await asset('recent'), '1');
   assert.equal(await asset('recent'), '1');
   await page.locator('#draft').fill('not reset by deletion');
-  const data = await attachBrowserProfileData(context, () => cutoff + 60 * 60_000);
+  const data = await attachBrowserProfileData(
+    context,
+    audioExtensionId(
+      join(await realpath(actualRuns), 'profile-data-extension', browserExtensionRevision)
+    ),
+    () => cutoff + 60 * 60_000
+  );
   const search = () => data.search({ text: origin, startTime: 0 });
   assert.deepEqual(
     (await search()).items.map(({ url }) => url),

@@ -282,6 +282,7 @@ async function confirmRemoval(urls: string[]): Promise<void> {
         <MarButton
           text
           :disabled="selectionDisabled || pageSelected"
+          icon="check"
           @click="checkedUrls = page.map(({ url }) => url)"
         >
           {{ t('browser.selectHistoryPage') }}
@@ -290,13 +291,14 @@ async function confirmRemoval(urls: string[]): Promise<void> {
           checkedUrls.length ? t('browser.selectedHistory', { count: checkedUrls.length }) : ''
         }}</span>
         <div v-if="checkedUrls.length" class="browser-history-selection-actions">
-          <MarButton text :disabled="removing" @click="checkedUrls = []">{{
+          <MarButton text :disabled="removing" icon="close" @click="checkedUrls = []">{{
             t('browser.cancel')
           }}</MarButton>
           <MarButton
             type="danger"
             :loading="removing"
             :disabled="selectionDisabled"
+            icon="delete"
             @click="confirmRemoval(checkedUrls)"
           >
             {{ t('browser.deleteSelected') }}
@@ -347,13 +349,16 @@ async function confirmRemoval(urls: string[]): Promise<void> {
         </ul>
       </section>
       <div class="browser-inline-actions" v-if="pageCount > 1">
-        <MarButton :disabled="index === 0 || removing" @click="paginate(-1)">{{
+        <MarButton :disabled="index === 0 || removing" icon="chevron-left" @click="paginate(-1)">{{
           t('browser.previous')
         }}</MarButton>
         <span>{{ index + 1 }} / {{ pageCount }}</span>
-        <MarButton :disabled="index + 1 >= pageCount || removing" @click="paginate(1)">{{
-          t('browser.next')
-        }}</MarButton>
+        <MarButton
+          :disabled="index + 1 >= pageCount || removing"
+          icon="chevron-right"
+          @click="paginate(1)"
+          >{{ t('browser.next') }}</MarButton
+        >
       </div>
     </div>
   </MarDialog>

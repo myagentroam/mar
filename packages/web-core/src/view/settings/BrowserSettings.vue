@@ -131,7 +131,7 @@ function save(kind: 'local' | 'web', value: unknown): void {
         <p :id="`${id}-use-help`" class="mar-settings-group-help">{{ t('browser.useHelp') }}</p>
         <p v-if="useError" role="alert">
           {{ t(useError === 'load' ? 'browser.useLoadFailed' : 'browser.useSaveFailed') }}
-          <MarButton v-if="useError === 'load'" link @click="loadBrowserUse">{{
+          <MarButton v-if="useError === 'load'" link icon="retry" @click="loadBrowserUse">{{
             t('browser.useRetry')
           }}</MarButton>
         </p>

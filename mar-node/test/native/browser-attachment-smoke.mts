@@ -298,6 +298,7 @@ try {
   assert(browserId);
   const target = targetPage;
   assert(target);
+  assert.equal(await target.evaluate(() => devicePixelRatio), 1);
   await target
     .context()
     .addCookies([
@@ -501,7 +502,7 @@ try {
       .locator('canvas')
       .evaluate((canvas: HTMLCanvasElement) => [canvas.width, canvas.height]),
     [fixtureViewport.width, fixtureViewport.height],
-    'The first idle page must draw at 1× even with Chromium rendering at 2×'
+    'The first idle page must draw at native 1×'
   );
   assert.equal(await web.evaluate(() => window.probe.click()), true);
   await target.waitForFunction(() => window.browserClicked, undefined, { timeout: 5_000 });

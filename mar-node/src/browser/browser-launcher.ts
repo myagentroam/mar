@@ -3,10 +3,14 @@ import { dirname, join } from 'node:path';
 import { browserUserAgent } from './browser-mode.js';
 import { audioExtensionId } from './browser-audio.js';
 import { chromium } from 'playwright';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { installBrowserContextMenu } from './browser-context-menu.js';
 import { installBrowserTouchSelection } from './browser-touch-selection.js';
-import { attachBrowserProfileData, writeBrowserDataExtension } from './browser-profile-data.js';
+import {
+  attachBrowserProfileData,
+  browserExtensionRevision,
+  writeBrowserDataExtension
+} from './browser-profile-data.js';
 import { BROWSER_DEVICE_SCALE_FACTOR, BROWSER_VIEWPORT } from './browser-capture-config.js';
 import { recordBrowserRun, retireBrowserRun, sweepBrowserRuns } from './browser-run-directories.js';
 
@@ -46,10 +50,13 @@ export function browserLaunchOptions(extension: string, downloadsPath: string) {
   };
 }
 
-export async function initializeBrowserContext(context: import('playwright').BrowserContext) {
+export async function initializeBrowserContext(
+  context: import('playwright').BrowserContext,
+  extension: string
+) {
   await installBrowserContextMenu(context);
   await installBrowserTouchSelection(context);
-  return attachBrowserProfileData(context);
+  return attachBrowserProfileData(context, audioExtensionId(extension));
 }
 
 /** Owns one managed Chromium process and its run directory. The session registry
@@ -59,18 +66,20 @@ export function createBrowserLauncher(
   profileRoot: string,
   failed: (error: unknown) => void
 ) {
-  const extension = join(runRoot, 'profile-data-extension');
+  const extensionDirectory = join(runRoot, 'profile-data-extension', browserExtensionRevision);
   let sweeping: Promise<void> | undefined;
   const sweepOrphans = () =>
     (sweeping ??= sweepBrowserRuns(runRoot, profileRoot, failed).catch((error: unknown) => {
       sweeping = undefined;
       failed(error);
     }));
-  let prepared: Promise<void> | undefined;
+  let prepared: Promise<string> | undefined;
   const launch = async (profilePath?: string) => {
-    await (prepared ??= mkdir(runRoot, { recursive: true, mode: 0o700 })
+    const extension = await (prepared ??= mkdir(runRoot, { recursive: true, mode: 0o700 })
       .then(sweepOrphans)
-      .then(() => writeBrowserDataExtension(extension))
+      .then(() => writeBrowserDataExtension(extensionDirectory))
+      // Chromium derives the unpacked extension ID from the resolved path, not the symlink.
+      .then(() => realpath(extensionDirectory))
       .catch((error: unknown) => {
         prepared = undefined;
         throw error;
@@ -85,7 +94,7 @@ export function createBrowserLauncher(
       );
       const owned = context;
       await recordBrowserRun(run, profileRoot, profilePath).catch(failed);
-      const data = await initializeBrowserContext(owned);
+      const data = await initializeBrowserContext(owned, extension);
       const downloads = await (async () => {
         const session = await owned.browser()?.newBrowserCDPSession();
         if (!session) return;

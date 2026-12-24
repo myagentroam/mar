@@ -277,6 +277,7 @@ async function saveToDevice(item: BrowserDownloadInfo): Promise<void> {
             text
             :disabled="!!changing"
             :loading="changing === item.id"
+            icon="close"
             @click="change(item, 'cancel')"
             >{{ t('browser.cancel') }}</MarButton
           >
@@ -284,6 +285,7 @@ async function saveToDevice(item: BrowserDownloadInfo): Promise<void> {
             v-if="item.state === 'ready'"
             text
             :disabled="!!changing || status !== 'ready'"
+            icon="download"
             @click="saveToDevice(item)"
             >{{ t('browser.downloadSave') }}</MarButton
           >
@@ -291,6 +293,7 @@ async function saveToDevice(item: BrowserDownloadInfo): Promise<void> {
             v-if="item.state === 'ready' && saveWorkspace"
             text
             :aria-disabled="!!changing"
+            icon="folder"
             @click="saveToWorkspace(item)"
             >{{ t('browser.downloadWorkspace') }}</MarButton
           >
@@ -333,16 +336,18 @@ async function saveToDevice(item: BrowserDownloadInfo): Promise<void> {
       </li>
     </ul>
     <template v-if="status === 'ready' && (failed || offset || more)" #footer>
-      <MarButton v-if="failed" @click="refresh++">{{ t('common.retry') }}</MarButton>
+      <MarButton v-if="failed" icon="retry" @click="refresh++">{{ t('common.retry') }}</MarButton>
       <MarButton
         v-if="offset || more"
         :disabled="!offset || loading"
+        icon="chevron-left"
         @click="offset -= BROWSER_DOWNLOAD_PAGE_SIZE"
         >{{ t('browser.previous') }}</MarButton
       >
       <MarButton
         v-if="offset || more"
         :disabled="!more || loading"
+        icon="chevron-right"
         @click="offset += BROWSER_DOWNLOAD_PAGE_SIZE"
         >{{ t('browser.next') }}</MarButton
       >

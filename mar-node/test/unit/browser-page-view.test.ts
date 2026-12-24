@@ -142,14 +142,14 @@ describe('Browser page view', () => {
     await next.stop();
   });
 
-  it.each(['static', 'static-hd', 'live', 'stopped', 'resized'] as const)(
+  it.each(['static', 'oversized', 'live', 'stopped', 'resized'] as const)(
     'samples bounded current pixels when the cast is missing a complete frame (%s)',
     async (state) => {
       const live = castSession();
       const sample = castSession();
       const viewport = { width: 549, height: 732 };
       const render =
-        state === 'static-hd' ? { width: 822, height: 1096 } : { width: 550, height: 732 };
+        state === 'oversized' ? { width: 822, height: 1096 } : { width: 550, height: 732 };
       const viewportSize = vi.fn(() => viewport);
       const create = vi.fn().mockResolvedValueOnce(live).mockResolvedValueOnce(sample);
       const view = new BrowserPageView({
@@ -173,7 +173,11 @@ describe('Browser page view', () => {
           maxHeight: render.height
         });
         const late = sample.on.mock.calls[0]![1];
-        const full = frame(pngHeader(render.width, render.height), 549, 732);
+        if (state === 'oversized') {
+          emit(frame(pngHeader(render.width, render.height), 549, 732));
+          expect(offer).not.toHaveBeenCalled();
+        }
+        const full = frame(pngHeader(549, 732), 549, 732);
         const native = pngHeader(render.width - 2, render.height - 2);
         if (state === 'live') emit(frame(native, 549, 732));
         if (state === 'stopped') await capture.stop();

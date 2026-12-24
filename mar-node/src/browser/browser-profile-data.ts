@@ -3,7 +3,8 @@ import type {
   BrowserHistoryQuery,
   BrowserHistoryResult
 } from '@myagentroam/protocol';
-import { BrowserAudio, audioWorker, writeAudioDocuments } from './browser-audio.js';
+import { BrowserAudio, audioDocuments, audioWorker } from './browser-audio.js';
+import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Worker } from 'playwright';
@@ -19,37 +20,41 @@ const MAX_RESULTS = 1_000;
 const HISTORY_BYTES = 256 * 1024;
 const WORKER = 'mar-profile-data.js';
 
-/** Stages the single internal component into a deployment-owned directory.
- * The launcher is responsible for loading only this component. */
+const extensionFiles = {
+  'manifest.json': JSON.stringify({
+    manifest_version: 3,
+    name: 'MAR Profile Data',
+    version: '1.0',
+    permissions: ['browsingData', 'history', 'favicon', 'tabCapture', 'offscreen', 'debugger'],
+    background: { service_worker: WORKER }
+  }),
+  [WORKER]: audioWorker,
+  ...audioDocuments
+};
+
+// Chromium can reuse a persisted extension worker even after a manifest version bump.
+// Change the unpacked extension identity, never the user's browser profile.
+export const browserExtensionRevision = createHash('sha256')
+  .update(JSON.stringify(extensionFiles))
+  .digest('hex')
+  .slice(0, 24);
+
 export async function writeBrowserDataExtension(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await Promise.all([
-    writeAudioDocuments(directory),
-    writeFile(
-      join(directory, 'manifest.json'),
-      JSON.stringify({
-        manifest_version: 3,
-        name: 'MAR Profile Data',
-        version: '1.0',
-        permissions: ['browsingData', 'history', 'favicon', 'tabCapture', 'offscreen', 'debugger'],
-        background: { service_worker: WORKER }
-      }),
-      { mode: 0o600 }
-    ),
-    writeFile(join(directory, WORKER), audioWorker, {
-      mode: 0o600
-    })
-  ]);
+  await Promise.all(
+    Object.entries(extensionFiles).map(([name, source]) =>
+      writeFile(join(directory, name), source, { mode: 0o600 })
+    )
+  );
 }
 
 export async function attachBrowserProfileData(
   context: BrowserContext,
+  extensionId: string,
   now?: () => number
 ): Promise<BrowserProfileData> {
-  const matches = (worker: Worker) =>
-    new RegExp(`^chrome-extension://[a-p]{32}/${WORKER.replace('.', '\\.')}$`, 'u').test(
-      worker.url()
-    );
+  const expected = `chrome-extension://${extensionId}/${WORKER}`;
+  const matches = (worker: Worker) => worker.url() === expected;
   const worker =
     context.serviceWorkers().find(matches) ??
     (await context.waitForEvent('serviceworker', { predicate: matches, timeout: 5_000 }));

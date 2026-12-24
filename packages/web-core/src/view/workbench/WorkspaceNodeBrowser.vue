@@ -1690,14 +1690,13 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           type="primary"
           icon="retry"
           :disabled="!connected"
-          @click="recover"
+          @click="canRestoreTabs ? restoreRecentTabs() : recover()"
           >{{
-            t(error === 'BROWSER_SESSION_ENDED' ? 'browser.newBrowser' : 'browser.retry')
+            canRestoreTabs
+              ? t('browser.restoreTabs')
+              : t(error === 'BROWSER_SESSION_ENDED' ? 'browser.newBrowser' : 'browser.retry')
           }}</MarButton
         >
-        <MarButton v-if="canRestoreTabs" :disabled="!connected" @click="restoreRecentTabs">
-          {{ t('browser.restoreTabs') }}
-        </MarButton>
       </div>
       <div v-else-if="status === 'idle'" class="node-browser-placeholder">
         <p role="status">{{ t('browser.disconnected') }}</p>
@@ -1717,6 +1716,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         <MarButton
           v-if="replacementRestore"
           class="node-browser-blank-restore"
+          icon="retry"
           v-tooltip="t('browser.restoreTabsHint')"
           @click="restoreRecentTabs"
           >{{ t('browser.restoreTabs') }}</MarButton
@@ -2043,18 +2043,20 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
 .node-browser-zoom-controls {
   display: inline-flex;
   flex: none;
-  border: 1px solid var(--mar-ui-border-default);
+  --zoom-border: color-mix(in srgb, var(--mar-ui-border-default), var(--mar-ui-border-strong) 40%);
+  background: var(--mar-ui-fill-soft);
+  border: 1px solid var(--zoom-border);
   border-radius: var(--mar-ui-radius-control);
 }
 .node-browser-zoom-controls > .mar-ui-button {
-  --mar-ui-button-hover-border: var(--mar-ui-border-subtle);
+  --mar-ui-button-hover-border: var(--zoom-border);
   border: 0;
   border-radius: 0;
   outline-offset: -2px;
 }
 .node-browser-zoom-controls > .mar-ui-button + .mar-ui-button {
   margin-inline-start: 0;
-  border-inline-start: 1px solid var(--mar-ui-border-subtle);
+  border-inline-start: 1px solid var(--zoom-border);
 }
 .node-browser-zoom-controls > .mar-ui-button:first-child {
   border-start-start-radius: inherit;
@@ -2179,9 +2181,6 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   padding: 1rem;
   gap: 0.75rem;
   max-inline-size: 26rem;
-}
-.node-browser-placeholder > .mar-ui-button + .mar-ui-button {
-  margin-inline-start: 0;
 }
 .node-browser-error {
   display: grid;
