@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../delivery-receipt.js';
 import { fileURLToPath } from 'node:url';
 import type { NodeAgentSession } from '../../session/contracts.js';
 import { open, stat } from 'node:fs/promises';
@@ -700,12 +701,24 @@ export function mergeCodexCustomToolItems(
     };
   if (invocation.kind !== result.kind) return invocation;
   if (invocation.kind !== 'tool_call') return invocation;
+  // Split function outputs carry a call ID but no tool name. Trust the paired invocation only.
+  const output = resultPayload.output;
+  const receipt =
+    invocationPayload.toolName === 'mcp__mar__deliver' &&
+    result.status === 'COMPLETED' &&
+    isPlainRecord(output) &&
+    !output.truncation &&
+    Array.isArray(output.blocks) &&
+    output.blocks.length === 1
+      ? deliveryReceipt(output.blocks[0]?.text)
+      : {};
   return {
     ...invocation,
     status: result.status,
     completedAt: result.completedAt,
     payload: {
       ...invocationPayload,
+      ...receipt,
       outputSummary: resultPayload.outputSummary ?? invocationPayload.outputSummary,
       ...(resultPayload.output === undefined ? {} : { output: resultPayload.output }),
       errorCode: resultPayload.errorCode ?? invocationPayload.errorCode,
@@ -788,6 +801,16 @@ export function codexTranscriptSourceItemId(
   return typeof id === 'string'
     ? codexSourceItemId(nativeTurnId, boundedConversationItemId('codex', id))
     : undefined;
+}
+
+function codexDelivery(value: Record<string, unknown>, status: PublicConversationItem['status']) {
+  return value.server === 'mar' &&
+    value.tool === 'deliver' &&
+    status === 'COMPLETED' &&
+    (value.status == null || value.status === 'completed') &&
+    !value.error
+    ? deliveryReceipt(value.result)
+    : {};
 }
 
 export function codexOfficialItem(
@@ -913,6 +936,7 @@ export function codexOfficialItem(
         ]
           .filter(Boolean)
           .join('.'),
+        ...codexDelivery(value, base.status),
         namespace: typeof value.server === 'string' ? value.server : '',
         toolName: typeof value.tool === 'string' ? value.tool : '',
         inputSummary: input.text,
@@ -1110,11 +1134,13 @@ export function codexLiveConversationItem(
     const error = compactRunnerValue(value.error, 80);
     const server = typeof value.server === 'string' ? value.server : 'mcp';
     const tool = typeof value.tool === 'string' ? value.tool : 'tool';
+    const status = codexItemStatus(value.status, completed);
     return {
       itemId,
       kind: 'tool_call',
-      status: codexItemStatus(value.status, completed),
+      status,
       payload: {
+        ...codexDelivery(value, status),
         namespace: compactRunnerText(server, 128),
         toolName: compactRunnerText(tool, 128),
         title: compactRunnerText(`${server}.${tool}`, 500),

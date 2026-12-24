@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../delivery-receipt.js';
 import { compactRunnerText, publicToolOutput, subagentCallDetail } from '../normalization.js';
 import { shellExecution } from '../execution-presentation.js';
 
@@ -90,6 +91,9 @@ export function normalizeCodexTool(input: {
     kind: 'tool_call',
     payload: {
       title: name,
+      ...(name === 'mcp__mar__deliver' && !outputDirection
+        ? deliveryReceipt(input.outputSummary)
+        : {}),
       namespace: compactRunnerText(input.namespace ?? 'codex', 128),
       toolName: name,
       inputSummary: input.inputSummary ?? null,

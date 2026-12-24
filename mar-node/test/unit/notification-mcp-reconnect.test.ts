@@ -1,5 +1,4 @@
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { callBuiltinMcp } from '../support/builtin-mcp.js';
 import { tmpdir } from 'node:os';
@@ -15,7 +14,7 @@ import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
 import type { NodeControlChannel } from '../../src/service/node-control-channel.js';
-import type { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
+import type { MarMcpBridge } from '../../src/service/mar-mcp-bridge.js';
 
 async function invoke(endpoint: string, token: string, label?: 'urgent') {
   const reply = await callBuiltinMcp(endpoint, token, 'send_notification', {
@@ -88,7 +87,7 @@ describe('notification capability across control reconnection', () => {
     const internal = connector as unknown as {
       runtime: NodeRuntimeState;
       controlChannel: NodeControlChannel;
-      notificationMcpBridge: NotificationMcpBridge;
+      marMcpBridge: MarMcpBridge;
     };
     const session = internal.runtime.createAgentSession({
       workspaceId: workspace.id,
@@ -105,7 +104,7 @@ describe('notification capability across control reconnection', () => {
     try {
       internal.controlChannel.connect();
       await vi.waitFor(() => expect(internal.controlChannel.connected()).toBe(true));
-      const descriptor = await internal.notificationMcpBridge.prepare({
+      const descriptor = await internal.marMcpBridge.prepare({
         executionId: execution.id,
         sessionId: session.id,
         workspaceId: workspace.id,

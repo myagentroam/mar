@@ -34,7 +34,7 @@ const props = defineProps<{
   pane: 'main' | 'aside';
   connection: 'ready' | 'offline' | 'reconnecting';
   controller: WorkspaceSessionPaneView;
-  openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean) => boolean;
+  openBrowserLink?: (link: WorkbenchBrowserLink, alternate: boolean, timeline?: boolean) => boolean;
   navigateSession?: OpenSessionReference;
   collaborationEnabled?: boolean;
   asideReady?: boolean;
@@ -82,7 +82,7 @@ const openFile: WorkspaceSessionPaneView['openAgentFile'] = (
     source &&
     file &&
     !/^(?:\/|[a-z]:)/iu.test(file.path) &&
-    props.openBrowserLink?.({ kind: 'html', source, path: file.path }, alternate ?? false)
+    props.openBrowserLink?.({ kind: 'html', source, path: file.path }, alternate ?? false, true)
   )
     return;
   props.controller.openAgentFile(path, line, column, alternate, attachment, heading);

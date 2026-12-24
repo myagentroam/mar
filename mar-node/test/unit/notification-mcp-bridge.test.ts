@@ -1,12 +1,12 @@
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { callBuiltinMcp, connectBuiltinMcp } from '../support/builtin-mcp.js';
 import type { NotificationChannelsRequest } from '@myagentroam/protocol';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { describe, expect, it, vi } from 'vitest';
 import { NodeRuntimeState } from '../../src/runtime-state.js';
-import {
-  NotificationMcpBridge,
-  resolveNotificationCapability
-} from '../../src/service/notification-mcp-bridge.js';
+import { MarMcpBridge, resolveMarCapability } from '../../src/service/mar-mcp-bridge.js';
 
 function invoke(
   endpoint: string,
@@ -20,13 +20,60 @@ function invoke(
 }
 
 describe('notification MCP capability', () => {
-  it('exposes only the unified notification tool through Streamable HTTP with a fixed initiating user', async () => {
+  it('delivers only workspace files and rechecks the execution without requiring notifications', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-deliver-'));
+    let active = true;
+    const bridge = new MarMcpBridge(
+      (c) => (active ? c : undefined),
+      { supported: () => false, send: vi.fn() },
+      () => root
+    );
+    try {
+      await writeFile(join(root, 'report.html'), 'private');
+      await writeFile(join(root, 'source.ts'), 'code');
+      const server = await bridge.prepare({
+        executionId: 'run',
+        sessionId: 'session',
+        workspaceId: 'workspace',
+        userId: 1,
+        source: 'MANUAL'
+      });
+      const deliver = (path: string) =>
+        invoke(
+          server.url!,
+          server.headers!['Authorization']!,
+          { path, title: 'Report' },
+          'deliver'
+        );
+      for (const path of ['./report.html', join(root, 'report.html')])
+        expect(await deliver(path)).toEqual({
+          result: { delivered: { path: 'report.html', title: 'Report' } }
+        });
+      for (const path of [
+        'notes.md',
+        'README.markdown',
+        'script.js',
+        'bundle.zip',
+        'source.ts',
+        '../other.html',
+        'missing.html',
+        'https://other.test/index.html'
+      ])
+        expect(await deliver(path)).toHaveProperty('error');
+      active = false;
+      expect(await deliver('report.html')).toHaveProperty('error');
+    } finally {
+      await bridge.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  it('exposes notification and delivery tools through Streamable HTTP with a fixed initiating user', async () => {
     const channels = vi.fn(async (request: NotificationChannelsRequest) => ({
       callId: request.callId,
       submitted: true as const
     }));
     let active = true;
-    const server = new NotificationMcpBridge((capability) => (active ? capability : undefined), {
+    const server = new MarMcpBridge((capability) => (active ? capability : undefined), {
       supported: () => true,
       send: channels
     });
@@ -40,19 +87,27 @@ describe('notification MCP capability', () => {
         source: 'SCHEDULED'
       });
       expect(executionServer).toMatchObject({
-        name: 'mar_notification',
+        name: 'mar',
         origin: 'BUILTIN',
         lifecycle: 'EXECUTION',
         transport: 'HTTP',
         allowedToolCallers: {
-          send_notification: ['direct', 'programmatic']
+          send_notification: ['direct', 'programmatic'],
+          deliver: ['direct', 'programmatic']
         }
       });
       const endpoint = executionServer.url!;
       const token = executionServer.headers!['Authorization']!;
       client = await connectBuiltinMcp(endpoint, token);
       const tools = await client.listTools();
-      expect(tools.tools.map((tool) => tool.name)).toEqual(['send_notification']);
+      expect(tools.tools.map((tool) => tool.name)).toEqual(['send_notification', 'deliver']);
+      const delivery = tools.tools.find((t) => t.name === 'deliver')!;
+      expect(delivery.description).toContain('Markdown link');
+      expect(delivery.inputSchema.required).toEqual(['path']);
+      expect(Object.keys(delivery.inputSchema.properties ?? {})).toEqual(['path', 'title']);
+      expect(await invoke(endpoint, token, { path: 'results.zip' }, 'deliver')).toMatchObject({
+        error: expect.stringContaining('Markdown link')
+      });
       expect(
         await invoke(endpoint, token, { message: 'Legacy' }, 'send_email_notification')
       ).toEqual({ error: expect.stringContaining('not found') });
@@ -118,7 +173,7 @@ describe('notification MCP capability', () => {
   });
 
   it('does not enable the tool when the Server has not negotiated support', async () => {
-    const server = new NotificationMcpBridge((capability) => capability, {
+    const server = new MarMcpBridge((capability) => capability, {
       supported: () => false,
       send: async () => {
         throw new Error('UNEXPECTED_SUBMISSION');
@@ -152,7 +207,7 @@ describe('notification MCP capability', () => {
         callId: request.callId,
         submitted: true as const
       }));
-      const server = new NotificationMcpBridge((capability) => (active ? capability : undefined), {
+      const server = new MarMcpBridge((capability) => (active ? capability : undefined), {
         supported: () => true,
         send
       });
@@ -222,10 +277,10 @@ describe('notification MCP capability', () => {
       callId: request.callId,
       submitted: true as const
     }));
-    const server = new NotificationMcpBridge(
-      (capability) => resolveNotificationCapability(runtime, capability),
-      { supported: () => true, send }
-    );
+    const server = new MarMcpBridge((capability) => resolveMarCapability(runtime, capability), {
+      supported: () => true,
+      send
+    });
     try {
       const executionServer = await server.prepare({
         executionId: execution.id,
@@ -268,7 +323,7 @@ describe('notification MCP capability', () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
       return { callId: request.callId, submitted: true as const };
     });
-    const server = new NotificationMcpBridge((capability) => capability, {
+    const server = new MarMcpBridge((capability) => capability, {
       supported: () => true,
       send
     });

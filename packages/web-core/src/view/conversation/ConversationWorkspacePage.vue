@@ -1635,6 +1635,7 @@ async function openLinkedFile(
     const parameters = new URLSearchParams({
       standaloneFile: '1',
       source: 'conversation',
+      ...(isHtmlFile(file.relativePath) ? { htmlPreview: '1' } : {}),
       nodeId,
       workspaceId: conversationId,
       conversationId,

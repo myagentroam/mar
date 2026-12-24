@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../delivery-receipt.js';
 import {
   compactRunnerText,
   compactRunnerValue,
@@ -51,6 +52,11 @@ export function normalizeOpenCodeTool(
     payload: {
       namespace: 'opencode',
       toolName: publicToolName,
+      ...(toolName === 'mar_deliver' &&
+      status === 'COMPLETED' &&
+      !record(state?.metadata)?.truncated
+        ? deliveryReceipt(state?.output)
+        : {}),
       title:
         compactRunnerText(typeof state?.title === 'string' ? state.title : toolName, 500) ||
         publicToolName,

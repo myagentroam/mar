@@ -92,6 +92,9 @@ export const workbenchShellEnUS = {
       thisWorkspaceHasNoLoadedMCPServers: 'This Workspace has no loaded MCP servers.',
       loaded: 'Loaded',
       marScheduleMcp: 'MAR automations',
+      marTools: 'MAR tools',
+      marToolsDescription:
+        'Deliver files or notify the initiating account through available channels.',
       marNotificationMcp: 'MAR notifications',
       marScheduleMcpDescription: 'View, create, and update automations for the current session.',
       marNotificationMcpDescription:

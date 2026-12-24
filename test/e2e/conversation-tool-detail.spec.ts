@@ -2237,6 +2237,94 @@ for (const width of [1280, 390]) {
   }
 }
 
+test('File deliveries appear after the final reply only on success', async ({ page }, testInfo) => {
+  for (const scene of ['running', 'failed', 'single', 'multiple', 'mixed', 'mobile']) {
+    await page.setViewportSize({ width: scene === 'mobile' ? 390 : 850, height: 930 });
+    await page.goto(
+      `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&delivery-scene=${scene}&locale=zh-CN&theme=${scene === 'mixed' ? 'dark' : 'light'}`
+    );
+    const timeline = page.locator('.conversation-timeline');
+    const cards = timeline.locator('.file-delivery');
+    await expect(timeline.locator('.agent-markdown').last()).toBeVisible();
+    await expect(cards).toHaveCount(
+      ['running', 'failed'].includes(scene) ? 0 : scene === 'single' ? 1 : 3
+    );
+    await expect(timeline.locator('.artifact')).toHaveCount(
+      ['running', 'failed'].includes(scene) ? 0 : 1
+    );
+    if (scene === 'failed') continue;
+    if (scene !== 'running')
+      expect((await cards.first().boundingBox())!.y).toBeGreaterThan(
+        (await timeline.locator('.agent-markdown').last().boundingBox())!.y
+      );
+    if (scene === 'multiple' || scene === 'mobile' || scene === 'mixed') {
+      const [first, second, third] = await cards.evaluateAll((rows) =>
+        rows.map((row) => row.getBoundingClientRect().toJSON())
+      );
+      expect(second.y === first.y).toBe(scene !== 'mobile');
+      expect(third.x).toBe(first.x);
+      expect(third.y).toBeGreaterThan(first.y);
+    }
+    if (scene === 'mixed') {
+      await expect(timeline.getByRole('link', { name: /ZIP/ })).toBeVisible();
+      await expect(timeline.getByRole('link', { name: '查看销售看板' })).toBeVisible();
+    }
+    await page.evaluate(() => document.fonts.ready);
+    await timeline.screenshot({
+      path: testInfo.outputPath(`delivery-${scene}.png`),
+      animations: 'disabled'
+    });
+  }
+});
+
+test('File deliveries stay separate from the app and keep the latest eligible result for each path', async ({
+  page
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&mini-app-artifact=draft&locale=zh-CN&theme=dark`
+  );
+  const files = page.locator('.file-delivery');
+  await expect(files.locator('strong')).toHaveText([
+    'Dashboard',
+    'Chart',
+    'Second chart',
+    'Slides'
+  ]);
+  await expect(page.locator('.artifact')).toHaveCount(2);
+  const app = page.locator('.artifact').filter({ hasText: 'Delivery probe' });
+  await expect(app).toHaveCount(1);
+  await expect(app.locator('.file-delivery')).toHaveCount(0);
+  await expect(page.locator('.artifact').filter({ has: files })).toHaveCount(1);
+  await expect(files.nth(1)).toContainText('charts/one.png');
+  await expect(files.nth(2)).toContainText('other/one.png');
+  const columns = () =>
+    files.evaluateAll((rows) => new Set(rows.map((row) => row.getBoundingClientRect().x)).size);
+  expect(await columns()).toBe(1);
+  await page.setViewportSize({ width: 960, height: 840 });
+  await expect.poll(columns).toBe(2);
+  await page
+    .locator('.conversation-timeline')
+    .screenshot({ path: testInfo.outputPath('delivery-app.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 390, height: 840 });
+  await expect.poll(columns).toBe(1);
+  const result = page.getByTestId('opened-file');
+  await files.first().getByText('Dashboard', { exact: true }).click();
+  await expect(result).toBeEmpty();
+  const preview = files.first().getByRole('button', { name: '预览', exact: true });
+  await preview.click();
+  await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', false]));
+  await preview.click({ modifiers: ['Control'] });
+  await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', true]));
+  await files
+    .nth(1)
+    .getByRole('button', { name: '预览' })
+    .click({ modifiers: ['Meta'] });
+  await expect(result).toHaveText(JSON.stringify(['charts/one.png', true]));
+  await expect(files.getByRole('button')).toHaveCount(4);
+  expect(await files.first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test('Mini App artifact starts extension confirmation only from its preview action', async ({
   page
 }) => {
@@ -2424,7 +2512,13 @@ test('Mini App artifact opens only on demand and switches surface without changi
     await expect(preview.locator('body')).toHaveText('/fixture/' + surface);
     await expect(preview.locator('html')).toHaveAttribute('data-theme', 'dark');
     expect(
-      await preview.locator('body').evaluate(() => (window as any).mar.app.context.get())
+      await preview
+        .locator('body')
+        .evaluate(() =>
+          (
+            window as Window & { mar: { app: { context: { get(): unknown } } } }
+          ).mar.app.context.get()
+        )
     ).toMatchObject({ surface, apiRevision: 1 });
   }
   await checkSurface('standalone');

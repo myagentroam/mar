@@ -156,10 +156,7 @@ import { ScheduleMcpBridge } from './service/schedule-mcp-bridge.js';
 import { NotificationChannelControl } from './service/notification-channel-control.js';
 import { MarctlExecutionCredentialControl } from './service/marctl-execution-credential-control.js';
 import { authorizeMarctlExecutionOperation, resolveMarctlCaller } from './service/marctl-caller.js';
-import {
-  NotificationMcpBridge,
-  resolveNotificationCapability
-} from './service/notification-mcp-bridge.js';
+import { MarMcpBridge, resolveMarCapability } from './service/mar-mcp-bridge.js';
 import { SessionCatalogService } from './session/session-catalog-service.js';
 import { SessionCommandService } from './session/session-command-service.js';
 import {
@@ -507,12 +504,13 @@ export class NodeConnector {
         });
     }
   );
-  private readonly notificationMcpBridge = new NotificationMcpBridge(
-    (capability) => resolveNotificationCapability(this.runtime, capability),
+  private readonly marMcpBridge = new MarMcpBridge(
+    (capability) => resolveMarCapability(this.runtime, capability),
     {
       supported: () => this.notificationChannelControl.supportsChannels(),
       send: (request) => this.notificationChannelControl.notification(request)
-    }
+    },
+    (workspaceId) => this.database?.getWorkspace(workspaceId)?.path
   );
   private readonly runnerUsageReader: RunnerUsageReader;
   private readonly terminalManager: TerminalManager;
@@ -1438,18 +1436,17 @@ export class NodeConnector {
           actorUserId: run.initiatedByUserId
         });
       },
-      notificationMcp: async (input) => {
+      marMcp: async (input) => {
         const run = this.runtime.getRun(input.runId);
         const session = this.runtime.getAgentSession(input.sessionId);
         if (
           run?.initiatedByUserId === undefined ||
           session === undefined ||
           // Use the target session's ancestry, including when a user resumes a child directly.
-          (session.runner === 'mar-agent' && session.parentSessionId != null) ||
-          !this.notificationChannelControl.supportsChannels()
+          (session.runner === 'mar-agent' && session.parentSessionId != null)
         )
           return undefined;
-        return this.notificationMcpBridge.prepare({
+        return this.marMcpBridge.prepare({
           executionId: input.runId,
           sessionId: input.sessionId,
           workspaceId: input.workspaceId,
@@ -3005,7 +3002,7 @@ export class NodeConnector {
     this.operator.disconnect();
     this.browserUse.disconnect();
     this.upgradeCredentials.disconnect();
-    const notificationMcpDrain = this.notificationMcpBridge.close();
+    const marMcpDrain = this.marMcpBridge.close();
     const webToolDrain = this.webToolService.close();
     const browserDrain = this.browserService?.shutdown();
     this.browserService = undefined;
@@ -3035,7 +3032,7 @@ export class NodeConnector {
       this.marctlGuideMcp.close(),
       goalMcpDrain,
       scheduleMcpDrain,
-      notificationMcpDrain,
+      marMcpDrain,
       webToolDrain,
       browserDrain,
       connectorSyncDrain,

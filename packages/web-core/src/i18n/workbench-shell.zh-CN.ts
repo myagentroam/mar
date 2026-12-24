@@ -90,6 +90,8 @@ export const workbenchShellZhCN = {
       thisWorkspaceHasNoLoadedMCPServers: '当前工作区没有已加载的 MCP。',
       loaded: '已加载',
       marScheduleMcp: 'MAR 自动化',
+      marTools: 'MAR 通用工具',
+      marToolsDescription: '交付文件，或按可用渠道向发起账号发送通知。',
       marNotificationMcp: 'MAR 通知',
       marScheduleMcpDescription: '查看、创建和更新当前会话的自动化。',
       marNotificationMcpDescription: '按已支持能力向发起账号推送，或向获授权邮箱发信。',

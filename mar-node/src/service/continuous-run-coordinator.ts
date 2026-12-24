@@ -182,7 +182,7 @@ export interface ContinuousRunCoordinatorOptions {
   readonly scheduleMcp?: (
     input: PreparedExecutionInput<unknown>
   ) => Promise<ResolvedMcpServer | undefined>;
-  readonly notificationMcp?: (
+  readonly marMcp?: (
     input: PreparedExecutionInput<unknown>
   ) => Promise<ResolvedMcpServer | undefined>;
   readonly goalCurrent?: (input: Pick<PreparedExecutionInput, 'sessionId' | 'goal'>) => boolean;
@@ -1172,10 +1172,10 @@ export class ContinuousRunCoordinator<TAttachment> {
         });
       };
       const owner = pending.restartMessage?.initiatedByUserId ?? active.initiatedByUserId;
-      const [goalMcp, scheduleMcp, notificationMcp, executionToken, temporary] = await Promise.all([
+      const [goalMcp, scheduleMcp, marMcp, executionToken, temporary] = await Promise.all([
         pending.goal === undefined ? undefined : this.options.goalMcp?.(executionInput),
         this.options.scheduleMcp?.(executionInput),
-        this.options.notificationMcp?.(executionInput),
+        this.options.marMcp?.(executionInput),
         pending.marctl?.token ?? mintCredential(),
         owner === undefined
           ? undefined
@@ -1256,7 +1256,7 @@ export class ContinuousRunCoordinator<TAttachment> {
         ...(pending.intelligentUi === undefined ? {} : { intelligentUi: pending.intelligentUi }),
         ...(pending.computerUse === undefined ? {} : { computerUse: pending.computerUse }),
         mcpInstallations: this.options.mcps(pending.workspaceId),
-        executionMcpServers: [goalMcp, scheduleMcp, notificationMcp, cliMcp].filter(
+        executionMcpServers: [goalMcp, scheduleMcp, marMcp, cliMcp].filter(
           (server): server is ResolvedMcpServer => server !== undefined
         ),
         ...(connectorReferences === undefined

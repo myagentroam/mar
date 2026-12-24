@@ -14,6 +14,9 @@ import {
 } from '@myagentroam/protocol';
 import { scheduleTimeGuidance } from '../../schedule-guidance.js';
 import {
+  deliveryFallback,
+  deliveryToolDescription,
+  deliveryToolInput,
   notificationToolDescription,
   notificationToolInput
 } from '../../service/builtin-tool-contracts.js';
@@ -53,6 +56,13 @@ const automation = {
 };
 // Host tools use the same search registry as MCP but supply their own discovery text.
 const automationCatalog = { source: 'Chat scheduled tasks', revision: '1' };
+const delivery = {
+  name: 'mar_deliver',
+  parallelSafety: 'serial' as const,
+  allowedCallers: ['direct' as const, 'programmatic' as const],
+  description: deliveryToolDescription,
+  inputSchema: z.toJSONSchema(deliveryToolInput, { target: 'draft-7' })
+};
 const notification = {
   name: 'mar_send_notification',
   parallelSafety: 'serial' as const,
@@ -65,11 +75,16 @@ const notification = {
 export function conversationAutomationTools(
   sessionId: string,
   invoke?: ConversationRuntimeRunInput['automationTool'],
-  notify?: ConversationRuntimeRunInput['notify']
+  notify?: ConversationRuntimeRunInput['notify'],
+  deliver?: ConversationRuntimeRunInput['deliver']
 ): LocalAgentExecutionExtensions {
   return {
     isToolAvailable: (_name, ctx) => ctx.sessionId === sessionId,
-    tools: [...(invoke ? [automation] : []), ...(notify ? [notification] : [])],
+    tools: [
+      ...(invoke ? [automation] : []),
+      ...(notify ? [notification] : []),
+      ...(deliver ? [delivery] : [])
+    ],
     deferredTools: invoke ? [{ ...automationCatalog, name: automation.name }] : [],
     skillCatalogs: invoke
       ? [
@@ -85,6 +100,23 @@ export function conversationAutomationTools(
       : [],
     executeTool: async (call, ctx) => {
       ctx.signal.throwIfAborted();
+      if (call.name === delivery.name && deliver) {
+        const parsed = deliveryToolInput.safeParse(call.arguments);
+        if (!parsed.success)
+          throw new AgentError(
+            'MAR_AGENT_TOOL_INPUT_INVALID',
+            'Check the delivery path and title. ' + deliveryFallback
+          );
+        try {
+          const delivered = await deliver(parsed.data);
+          return { content: JSON.stringify({ delivered }), data: { delivered } };
+        } catch {
+          throw new AgentError(
+            'MAR_AGENT_TOOL_INPUT_INVALID',
+            'Check the file path and access in this chat.'
+          );
+        }
+      }
       if (call.name === notification.name && notify) {
         const parsed = notificationToolInput.safeParse(call.arguments);
         if (!parsed.success)

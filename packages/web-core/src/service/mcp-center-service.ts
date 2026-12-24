@@ -28,7 +28,9 @@ export interface McpInstallationCard {
 export interface McpTargetInspection {
   readonly targetKind: 'NODE' | 'WORKSPACE';
   readonly installations: readonly McpInstallationCard[];
-  readonly executionBuiltIns?: readonly ('mar_automation' | 'mar_schedule' | 'mar_notification')[];
+  readonly executionBuiltIns?: readonly (
+    'mar_automation' | 'mar_schedule' | 'mar_notification' | 'mar'
+  )[];
 }
 
 export function createMcpCenterService<Scope extends string = string>(

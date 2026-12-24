@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../delivery-receipt.js';
 import { claudeContentBlocks } from './message-parsers.js';
 import {
   compactRunnerText,
@@ -234,6 +235,9 @@ export function normalizeClaudeTool(
     kind: 'tool_call',
     payload: {
       namespace: 'claude-code',
+      ...(toolName === 'mcp__mar__deliver' && !failed && !sourceOutputTruncated && !outputDirection
+        ? deliveryReceipt(output)
+        : {}),
       toolName: normalizedToolName,
       title: compactRunnerText(toolName, 500) || normalizedToolName,
       inputSummary: compactRunnerValue(input, 10_000).text || null,

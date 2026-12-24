@@ -12,7 +12,7 @@ import {
   type PreparedExecutionInput
 } from '../../src/service/continuous-run-coordinator.js';
 import type { ResolvedMcpServer } from '../../src/mcp/model.js';
-import { resolveNotificationCapability } from '../../src/service/notification-mcp-bridge.js';
+import { resolveMarCapability } from '../../src/service/mar-mcp-bridge.js';
 import { RunWorkbenchService } from '../../src/service/run-workbench-service.js';
 import { WorkspaceQueueWorkbenchService } from '../../src/workspace/workspace-queue-workbench-service.js';
 import { ConversationHistoryService } from '../../src/service/conversation-history-service.js';
@@ -1875,11 +1875,11 @@ describe('Node continuous Run lifecycle', () => {
       markInterrupted: vi.fn(),
       mcps: () => [],
       revokeExecutionMcps,
-      notificationMcp: async () => {
+      marMcp: async () => {
         entered = true;
         await gate;
         return {
-          name: 'mar_notification',
+          name: 'mar',
           origin: 'BUILTIN',
           lifecycle: 'EXECUTION',
           transport: 'STDIO',
@@ -1943,7 +1943,7 @@ describe('Node continuous Run lifecycle', () => {
       mcps: () => [],
       goalMcp: (input) => bind('mar_goal', input),
       scheduleMcp: (input) => bind('mar_schedule', input),
-      notificationMcp: (input) => bind('mar_notification', input)
+      marMcp: (input) => bind('mar', input)
     });
     const prepare = (id: string) =>
       coordinator.prepare(id, {
@@ -1991,7 +1991,7 @@ describe('Node continuous Run lifecycle', () => {
       expect(secondExecutionId).not.toBe(queued.queueItem!.id);
       expect(bindings).toEqual(
         [firstExecutionId, secondExecutionId].flatMap((executionId) =>
-          ['mar_goal', 'mar_schedule', 'mar_notification'].map((name) => ({
+          ['mar_goal', 'mar_schedule', 'mar'].map((name) => ({
             name,
             executionId,
             userId: 7
@@ -2012,7 +2012,7 @@ describe('Node continuous Run lifecycle', () => {
         starts.map((start) =>
           (start.executionMcpServers as ResolvedMcpServer[]).map((mcp) => mcp.name)
         )
-      ).toEqual(Array.from({ length: 2 }, () => ['mar_goal', 'mar_schedule', 'mar_notification']));
+      ).toEqual(Array.from({ length: 2 }, () => ['mar_goal', 'mar_schedule', 'mar']));
     } finally {
       coordinator.clear();
     }
@@ -2035,7 +2035,7 @@ describe('Node continuous Run lifecycle', () => {
       stopped: () => false,
       markInterrupted: vi.fn(),
       mcps: () => [],
-      notificationMcp: async (input) => {
+      marMcp: async (input) => {
         installedExecutionId = input.runId;
         return undefined;
       }
@@ -2055,7 +2055,7 @@ describe('Node continuous Run lifecycle', () => {
     expect(executionId).not.toBe(accepted.run.id);
     expect(installedExecutionId).toBe(executionId);
     expect(
-      resolveNotificationCapability(runtime, {
+      resolveMarCapability(runtime, {
         executionId: installedExecutionId!,
         sessionId: session.id,
         workspaceId: session.workspaceId,

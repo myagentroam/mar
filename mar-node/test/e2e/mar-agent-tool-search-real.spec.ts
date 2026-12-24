@@ -1,7 +1,7 @@
 import { GoalRuntime } from '../../src/service/goal-runtime.js';
 import { GoalMcpBridge } from '../../src/service/goal-mcp-bridge.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
-import { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
+import { MarMcpBridge } from '../../src/service/mar-mcp-bridge.js';
 import { createRequire } from 'node:module';
 import { createServer as createHttpServer } from 'node:http';
 import { existsSync } from 'node:fs';
@@ -9,7 +9,6 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { LocalAgentHost } from '../../../mar-agent/src/host.js';
 import {
@@ -186,7 +185,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'This is an isolated real-model test.',
               'Call mcp__mar_goal__get_goal with {} exactly once.',
               'Call mcp__mar_schedule__get_scheduled_task with {} exactly once.',
-              'Do not call mcp__mar_notification__send_notification.',
+              'Do not call mcp__mar__send_notification.',
               'Use tool_search with the exact query "mcp__playwright__browser_navigate".',
               `On the next model response, call that discovered tool with {"url":${JSON.stringify(pageUrl)}} exactly once.`,
               'Do not use any other tools. Then answer PLAYWRIGHT_OK.'
@@ -198,7 +197,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'mcp__mar_goal__get_goal',
               'mcp__mar_goal__update_goal',
               'mcp__mar_schedule__get_scheduled_task',
-              'mcp__mar_notification__send_notification',
+              'mcp__mar__send_notification',
               'tool_search'
             ])
           );
@@ -217,7 +216,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
               'mcp__playwright__browser_navigate'
             ])
           );
-          expect(toolCalls).not.toContain('mcp__mar_notification__send_notification');
+          expect(toolCalls).not.toContain('mcp__mar__send_notification');
           expect(
             events.some(
               (event) => event.type === 'tool.completed' && event.toolName === 'tool_search'
@@ -270,7 +269,7 @@ describe.runIf(process.env['MAR_AGENT_REAL_E2E'] === '1')(
             expect.arrayContaining([
               'mcp__mar_goal__get_goal',
               'mcp__mar_schedule__get_scheduled_task',
-              'mcp__mar_notification__send_notification'
+              'mcp__mar__send_notification'
             ])
           );
         } finally {
@@ -305,7 +304,7 @@ async function builtinFixture(_root: string) {
       return null;
     }
   );
-  const notification = new NotificationMcpBridge((claims) => claims, {
+  const notification = new MarMcpBridge((claims) => claims, {
     supported: () => true,
     send: async ({ callId }) => {
       calls.push('send_notification');

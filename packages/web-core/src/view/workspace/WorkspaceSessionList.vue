@@ -825,7 +825,9 @@ function submitSessionSearch(): void {
                 translate(
                   serverName === 'mar_automation' || serverName === 'mar_schedule'
                     ? 'generated.workspaceSessionList.marScheduleMcp'
-                    : 'generated.workspaceSessionList.marNotificationMcp'
+                    : serverName === 'mar'
+                      ? 'generated.workspaceSessionList.marTools'
+                      : 'generated.workspaceSessionList.marNotificationMcp'
                 )
               }}</strong>
               <p>
@@ -833,7 +835,9 @@ function submitSessionSearch(): void {
                   translate(
                     serverName === 'mar_automation' || serverName === 'mar_schedule'
                       ? 'generated.workspaceSessionList.marScheduleMcpDescription'
-                      : 'generated.workspaceSessionList.marNotificationMcpDescription'
+                      : serverName === 'mar'
+                        ? 'generated.workspaceSessionList.marToolsDescription'
+                        : 'generated.workspaceSessionList.marNotificationMcpDescription'
                   )
                 }}
               </p>

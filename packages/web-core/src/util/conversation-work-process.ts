@@ -1,3 +1,4 @@
+import type { FileDelivery } from '@myagentroam/protocol';
 import type { AgentRun, ConversationItem, ConversationTurn } from '../model/workbench.js';
 import { translate } from '../service/locale-preference-service.js';
 import { toolPresentation } from './tool-presentation.js';
@@ -149,7 +150,11 @@ export function conversationWorkProcessProjection(
       executing: boolean;
     }
   >();
-  // Segments share a delivery area. Keep only the latest snapshot of each app in the view.
+  // Segments share a delivery area. Keep only the latest reference for each app or file in the view.
+  const files = new Map<string, FileDelivery>();
+  let lastFile:
+    | { turn: ConversationTurn; displayItem: Extract<ConversationDisplayItem, { type: 'item' }> }
+    | undefined;
   const deliveries = new Map<string, ConversationProcessBlock['entries'][number]>();
   for (const [index, turn] of turns.entries()) {
     let forkMarkerId: string | undefined;
@@ -169,9 +174,17 @@ export function conversationWorkProcessProjection(
         ? (itemFacts.reasoning ?? conversationDisplayItems([item])[0])
         : undefined;
       if (displayItem?.type === 'item' && displayItem.miniApp) {
-        const { appId } = displayItem.miniApp;
-        deliveries.delete(appId);
-        deliveries.set(appId, { turn, displayItem });
+        const key = displayItem.miniApp.appId;
+        deliveries.delete(key);
+        deliveries.set(key, { turn, displayItem });
+        continue;
+      }
+      if (displayItem?.type === 'item' && displayItem.files) {
+        for (const file of displayItem.files) {
+          files.delete(file.path);
+          files.set(file.path, file);
+        }
+        lastFile = { turn, displayItem };
         continue;
       }
       if (!compaction && item.processGroup !== undefined) {
@@ -267,11 +280,18 @@ export function conversationWorkProcessProjection(
     }
     const next = turns[index + 1];
     if (
-      deliveries.size &&
+      (deliveries.size || lastFile) &&
       (next?.sessionId !== turn.sessionId || (next.turnId ?? next.id) !== (turn.turnId ?? turn.id))
     ) {
-      if (isTerminalRunStatus(turn.ownerTurnStatus ?? turn.status)) {
-        for (const entry of deliveries.values()) {
+      const status = turn.ownerTurnStatus ?? turn.status;
+      if (isTerminalRunStatus(status)) {
+        const entries = [...deliveries.values()];
+        if (status === 'SUCCEEDED' && lastFile)
+          entries.push({
+            turn: lastFile.turn,
+            displayItem: { ...lastFile.displayItem, files: [...files.values()] }
+          });
+        for (const entry of entries) {
           blocks.push({
             id: `${turn.sessionId}:${entry.displayItem.id}`,
             entries: [entry],
@@ -282,6 +302,8 @@ export function conversationWorkProcessProjection(
         }
       }
       deliveries.clear();
+      files.clear();
+      lastFile = undefined;
     }
     if (visibleTurns.has(JSON.stringify([turn.sessionId, turn.id])) && footerTurnIds.has(turn.id))
       blocks.push({

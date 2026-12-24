@@ -3163,6 +3163,80 @@ test('Hosted Markdown renders sibling images relative to its temporary directory
   await expect(page.locator('.markdown-preview-page img')).toHaveJSProperty('naturalWidth', 33);
 });
 
+async function installLinkedOutput(
+  page: import('@playwright/test').Page,
+  name: string,
+  mimeType: string,
+  bytes: Buffer
+) {
+  const { uploads } = await installConversationFileRelay(page);
+  const size = bytes.length;
+  uploads.set('upload-2', { name, mimeType, size, parts: [bytes], purpose: 'CONVERSATION_FILE' });
+  const root = '**/conversations/conversation-1/files';
+  await page.route(root + '/metadata?*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'report',
+        conversationId: 'conversation-1',
+        category: 'FILE',
+        logicalPath: '/tmp/' + name,
+        relativePath: name,
+        displayName: name,
+        mimeType,
+        size,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    })
+  );
+  await page.route(root + '/stream-ticket', (route) => route.fulfill({ json: { ticket: '0' } }));
+}
+
+downloadTest(
+  'Chat ZIP links download the original archive without a delivery card',
+  async ({ page }, testInfo) => {
+    const bytes = Buffer.concat([Buffer.from('504b0506', 'hex'), Buffer.alloc(18)]);
+    await installLinkedOutput(page, 'assets.zip', 'application/zip', bytes);
+    const turn = conversationHistoryTurn('session-1', 'Archive');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'archive',
+      kind: 'assistant_message',
+      payload: { text: '[Archive](/tmp/assets.zip)', format: 'markdown', model: null }
+    });
+    await openHostedSend(page, { paged: true, historyTurns: [turn] });
+    await page.getByRole('link', { name: 'Archive', exact: true }).click();
+    await expect(page.locator('.file-delivery')).toHaveCount(0);
+    const dialog = page.getByRole('dialog');
+    const action = dialog
+      .getByRole('button', { name: 'Download file' })
+      .filter({ hasText: 'Download file' });
+    await expect(action).toBeEnabled();
+    await dialog.screenshot({ path: testInfo.outputPath('zip.png'), animations: 'disabled' });
+    const event = page.waitForEvent('download');
+    await action.click();
+    const file = await event;
+    expect(file.suggestedFilename()).toBe('assets.zip');
+    expect(await readFile(await file.path())).toEqual(bytes);
+  }
+);
+
+test('Detached Chat HTML executes the authorized file in the sandbox instead of showing source', async ({
+  page
+}) => {
+  const bytes = Buffer.from(
+    '<h1>Initial</h1><script>document.querySelector("h1").textContent="Rendered report"</script>'
+  );
+  await installLinkedOutput(page, 'report.html', 'text/html', bytes);
+  await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
+  await page.goto(
+    `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node-1&workspaceId=conversation-1&conversationId=conversation-1&logicalPath=/tmp/report.html&path=/tmp/report.html&htmlPreview=1`
+  );
+  await expect(
+    page.frameLocator('.html-preview-frame').frameLocator('iframe').getByText('Rendered report')
+  ).toBeVisible();
+});
+
 test('Hosted image links request bounded previews and expose only resized originals', async ({
   page
 }) => {
@@ -5122,6 +5196,7 @@ for (const width of [1280, 800, 390])
       await page.getByText('First report', { exact: true }).click({ modifiers: ['Control'] });
       const external = await popup;
       await expect(external).toHaveURL(/standaloneFile=1.*source=conversation.*logicalPath=/u);
+      expect(new URL(external.url()).searchParams.get('htmlPreview')).toBe('1');
       expect(new URL(external.url()).searchParams.get('logicalPath')).toBe(
         '/workspace/files/one.html'
       );

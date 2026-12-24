@@ -176,9 +176,7 @@ it.each([false, true])(
   async (networkEnabled) => {
     const test = await fixture(false, undefined, [], undefined, networkEnabled);
     const guidance =
-      'When delivering images, show them inline in your final reply using `![short description](/absolute/path/to/image.png)`. ' +
-      'Use the actual absolute path to an image the user can preview in this conversation. If the user asks for links only, use plain links instead. ' +
-      'For other files, you can use `[description](/absolute/path/to/file)` when a link makes the file easier to open or preview.';
+      'For requested files not delivered by a tool, use `[description](/absolute/path/to/file)`. Use `![description](/absolute/path/to/image.png)` for inline illustrations. Respect requests for links only.';
     for (const mode of ['run', 'plan', 'compact'] as const) {
       const composed = await test.context.prompts.composeDefault({ mode, tools: ['read'] });
       expect(composed.sections.filter((section) => section.id === 'mar.node.file-links')).toEqual([

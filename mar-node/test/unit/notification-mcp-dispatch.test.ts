@@ -80,11 +80,11 @@ it('omits the notification MCP only from MAR Agent subagent dispatches', async (
         return [sessionId, executionMcpServers.map(({ name }) => name)];
       })
     );
-    expect(serversBySession.get(root.id)).toContain('mar_notification');
-    expect(serversBySession.get(codexChild.id)).toContain('mar_notification');
+    expect(serversBySession.get(root.id)).toContain('mar');
+    expect(serversBySession.get(codexChild.id)).toContain('mar');
     for (const session of [child, grandchild]) {
       expect(serversBySession.get(session.id)).toContain('mar_automation');
-      expect(serversBySession.get(session.id)).not.toContain('mar_notification');
+      expect(serversBySession.get(session.id)).not.toContain('mar');
     }
   } finally {
     start.mockRestore();

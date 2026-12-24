@@ -375,7 +375,7 @@ describe('Node steering delivery', () => {
         {
           supportsNativeSteer: (runner) => runner === 'mar-agent',
           steer,
-          notificationMcp: async () => {
+          marMcp: async () => {
             await preparing.promise;
             return undefined;
           },

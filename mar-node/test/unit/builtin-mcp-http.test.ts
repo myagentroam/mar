@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { NotificationChannelsRequest } from '@myagentroam/protocol';
-import { NotificationMcpBridge } from '../../src/service/notification-mcp-bridge.js';
+import { MarMcpBridge } from '../../src/service/mar-mcp-bridge.js';
 import { ClaudeCodeRunner } from '../../src/runner/claude-code-runner.js';
 import { CodexRunner } from '../../src/runner/codex-runner.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
@@ -70,7 +70,7 @@ it('reuses one standard MCP endpoint but never reuses execution authority', asyn
     callId,
     submitted: true as const
   }));
-  const server = new NotificationMcpBridge(
+  const server = new MarMcpBridge(
     (claims) => (claims.executionId === current ? claims : undefined),
     {
       supported: () => true,
@@ -85,13 +85,13 @@ it('reuses one standard MCP endpoint but never reuses execution authority', asyn
     expect(first.headers).not.toEqual(second.headers);
     expect(new MarAgentRunner().mcpConfiguration([], {}, [first])).toEqual([first]);
     expect(new CodexRunner().mcpConfiguration([], {}, [first])).toEqual({
-      mar_notification: { url: first.url, http_headers: first.headers }
+      mar: { url: first.url, http_headers: first.headers }
     });
     expect(new ClaudeCodeRunner().mcpConfiguration([], {}, [first])).toEqual({
-      mar_notification: { type: 'http', url: first.url, headers: first.headers }
+      mar: { type: 'http', url: first.url, headers: first.headers }
     });
     expect(new OpenCodeRunner().mcpConfiguration([], {}, [first])).toEqual({
-      mar_notification: { type: 'remote', url: first.url, headers: first.headers, oauth: false }
+      mar: { type: 'remote', url: first.url, headers: first.headers, oauth: false }
     });
     const a = await connectBuiltinMcp(first.url!, first.headers!['Authorization']!);
     const b = await connectBuiltinMcp(second.url!, second.headers!['Authorization']!);
@@ -114,7 +114,7 @@ it('reuses one standard MCP endpoint but never reuses execution authority', asyn
 
 it('rejects unauthenticated, malformed and oversized requests before dispatch', async () => {
   const resolve = vi.fn();
-  const server = new NotificationMcpBridge(resolve, { supported: () => true, send: vi.fn() });
+  const server = new MarMcpBridge(resolve, { supported: () => true, send: vi.fn() });
   const descriptor = await server.prepare({
     executionId: 'e',
     sessionId: 's',

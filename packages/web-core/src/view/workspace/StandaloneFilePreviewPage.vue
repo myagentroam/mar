@@ -19,6 +19,7 @@ import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
+import HtmlPreviewBrowser from './HtmlPreviewBrowser.vue';
 import WorkspaceHtmlBrowser from './WorkspaceHtmlBrowser.vue';
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import MarkdownFilePreview from './MarkdownFilePreview.vue';
@@ -355,7 +356,7 @@ onMounted(async () => {
   }
   if (htmlPreviewMode) {
     loading.value = true;
-    if (!conversationMode && isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
+    if (isHtmlFile(path) && Object.keys(fileTarget).length === 0) {
       htmlTarget.value = { nodeId, workspaceId, path };
     } else {
       errorKey.value = 'htmlPreview.unavailable';
@@ -447,6 +448,18 @@ function conversationTarget(nodeId: string): ConversationFileTarget | undefined 
   if (fileId && path === null) return { nodeId, conversationId, fileId };
 }
 
+// The detached window owns its stream. It never replaces the active sidebar Watch's site.
+async function loadConversationHtml(path: string, signal: AbortSignal) {
+  const entry = htmlTarget.value;
+  const target = entry && conversationTarget(entry.nodeId);
+  if (!entry || !target || !conversationFiles || path !== entry.path)
+    throw new Error('CONVERSATION_FILE_INVALID');
+  const file = await conversationFiles.describe(target, signal);
+  if (!isHtmlFile(file.relativePath)) throw new Error('CONVERSATION_FILE_INVALID');
+  if (file.size > 16 * 1024 * 1024) throw new Error('CONVERSATION_FILE_TOO_LARGE');
+  const bytes = await conversationFiles.readRange(entry.nodeId, file, 0, file.size, signal);
+  return { html: new TextDecoder().decode(bytes) };
+}
 async function loadConversationFile(nodeId: string, path: string): Promise<void> {
   const target = conversationTarget(nodeId);
   const mimeType = query.get('mimeType') ?? '';
@@ -717,8 +730,16 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
   <main v-if="renderedPreviewMode" ref="standaloneRoot" class="standalone-file-preview">
     <p v-if="error" class="standalone-error">{{ error }}</p>
     <template v-else-if="htmlPreviewMode">
+      <HtmlPreviewBrowser
+        v-if="htmlTarget && conversationMode"
+        :path="htmlTarget.path"
+        :load="loadConversationHtml"
+        standalone
+        :error-message="filePreviewErrorMessage"
+        @close="closeRenderedPreview"
+      />
       <WorkspaceHtmlBrowser
-        v-if="htmlTarget"
+        v-else-if="htmlTarget"
         v-bind="htmlTarget"
         :http="http"
         :csrf-token="csrfToken"

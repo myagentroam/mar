@@ -915,9 +915,47 @@ describe('MAR tool presentation projection', () => {
       });
   });
 
+  it.each(['mar_deliver', 'mcp__mar__deliver'])(
+    'projects only matching successful %s receipts',
+    (toolName) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const call = { toolName, callId: 'deliver', parentCallId: 'cell' };
+      const partial = { ...call, callId: 'partial' };
+      normalizer.normalize(
+        event({ ...partial, type: 'tool.started', input: { path: 'slides.pdf' } })
+      );
+      expect(
+        normalizer.normalize(
+          event({
+            ...partial,
+            type: 'tool.completed',
+            summaryTruncated: true,
+            summary: JSON.stringify({ delivered: { path: 'slides.pdf' } })
+          })
+        )
+      ).toEqual([]);
+      const delivered = { path: 'reports/a.pdf', title: 'Report' };
+      const result = event({
+        ...call,
+        type: 'tool.completed',
+        summary: JSON.stringify({ delivered })
+      });
+      expect(normalizer.normalize(result)).toEqual([]);
+      expect(
+        normalizer.normalize(event({ ...call, type: 'tool.started', input: delivered }))
+      ).toEqual([]);
+      expect(normalizer.normalize(result)).toMatchObject([
+        {
+          status: 'COMPLETED',
+          payload: { toolPresentation: { name: 'file_delivery', data: delivered } }
+        }
+      ]);
+      expect(normalizer.normalize(result)).toEqual([]);
+    }
+  );
   it.each([
-    ['mcp__mar_notification__send_notification', 'cell'],
-    ['mcp__mar_notification__send_notification', undefined],
+    ['mcp__mar__send_notification', 'cell'],
+    ['mcp__mar__send_notification', undefined],
     ['mar_send_notification', undefined]
   ] as const)('publishes only confirmed sends for %s (parent %s)', (toolName, parentCallId) => {
     const call = { toolName, callId: 'notify', parentCallId };

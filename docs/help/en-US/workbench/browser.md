@@ -73,7 +73,7 @@ The reference goes into the current workspace's main session [composer](composer
 
 ## Choose where links open
 
-Under **Personal settings → Browser**, choose independently where public and local links open. By default, public URLs from conversations and terminals open externally, Node loopback URLs open in MAR, and Workspace HTML links open in the side pane. Ctrl-click (⌘-click on macOS) reverses the destination. Preferences are stored per account in this Console browser; they do not affect the address bar or links inside webpages.
+Under **Personal settings → Browser**, choose independently where public and local links open. By default, public URLs from conversations and terminals open externally and Node loopback URLs open in MAR. Ctrl-click (⌘-click on macOS) reverses the URL destination. HTML file links in messages open in the side pane; use the same modifier for a separate preview window. Preferences are stored per account in this Console browser; they do not affect the address bar or links inside webpages.
 
 ## Sign-in, browsing data, and history
 

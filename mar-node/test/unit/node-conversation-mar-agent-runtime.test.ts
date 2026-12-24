@@ -2561,6 +2561,24 @@ it.each([
             return;
           }
           if (i === 2) {
+            const input = { path: 'summary.pdf', title: 'Summary' };
+            yield {
+              type: 'client_tool.call',
+              callId: 'file',
+              name: codeMode ? 'run_code' : 'mar_deliver',
+              arguments: codeMode
+                ? {
+                    code: `observe.result(await tools.mar_deliver(${JSON.stringify(input)}));`,
+                    permission: null
+                  }
+                : input
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+            return;
+          }
+          if (i === 3) {
+            expect(messages).toContain('summary.pdf');
+
             expect(messages).toContain(
               JSON.stringify(await workbenchDebugSkill.load()).slice(1, -1)
             );
@@ -2622,6 +2640,7 @@ it.each([
       temporaryDirectory: root,
       webAccess: false,
       marpa: pa,
+      deliver: async (file) => ({ ...file, path: '/workspace/files/' + file.path }),
       marapp: cli,
       onEvent: (event) => {
         events.push(event);
@@ -2633,6 +2652,17 @@ it.each([
     const turn = conversationTurnSchema.parse(
       (await runtime.history({ ...base, sessionId })).turns[0]
     );
+    const reference = {
+      kind: 'EXTENSION',
+      name: 'file_delivery',
+      data: { path: '/workspace/files/summary.pdf', title: 'Summary' }
+    };
+    expect(JSON.stringify(events)).toContain('file_delivery');
+    expect(
+      turn.items
+        .filter((item) => item.kind === 'tool_call')
+        .map((item) => item.payload.toolPresentation)
+    ).toContainEqual(reference);
     const cards = turn.items
       .filter((item) => item.kind === 'tool_call')
       .map((item) => item.payload.toolPresentation)

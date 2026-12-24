@@ -14,9 +14,9 @@ export const NODE_MCP = {
       runs: 'list_automation_runs'
     }
   },
-  notification: {
-    name: 'mar_notification',
-    tools: { send: 'send_notification' }
+  mar: {
+    name: 'mar',
+    tools: { send: 'send_notification', deliver: 'deliver' }
   },
   computer: { name: 'mar_computer', tools: { exec: 'exec', wait: 'wait' } }
 } as const;
@@ -24,11 +24,9 @@ export const NODE_MCP = {
 const { version } = createRequire(import.meta.url)('../../package.json') as { version: string };
 export const NODE_MCP_VERSION = version;
 export const NODE_MCP_CLIENT_INFO = { name: 'mar-node', version };
-export const NODE_NOTIFICATION_TOOL_NAME = [
-  'mcp',
-  NODE_MCP.notification.name,
-  NODE_MCP.notification.tools.send
-].join('__');
+export const NODE_NOTIFICATION_TOOL_NAME = ['mcp', NODE_MCP.mar.name, NODE_MCP.mar.tools.send].join(
+  '__'
+);
 export const NODE_COMPUTER_TOOL_NAME = [
   'mcp',
   NODE_MCP.computer.name,
@@ -39,8 +37,12 @@ export const NODE_COMPUTER_WAIT_TOOL_NAME = [
   NODE_MCP.computer.name,
   NODE_MCP.computer.tools.wait
 ].join('__');
+export const NODE_DELIVERY_TOOL_NAME = ['mcp', NODE_MCP.mar.name, NODE_MCP.mar.tools.deliver].join(
+  '__'
+);
 const reservedNames = new Set<string>([
   'mar_schedule',
+  'mar_notification',
   ...Object.values(NODE_MCP).map(({ name }) => name)
 ]);
 

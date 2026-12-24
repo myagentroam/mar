@@ -50,7 +50,7 @@ export class McpNodeOperationService {
       targetKind,
       installations,
       ...(targetKind === 'WORKSPACE'
-        ? { executionBuiltIns: [NODE_MCP.schedule.name, NODE_MCP.notification.name] }
+        ? { executionBuiltIns: [NODE_MCP.schedule.name, NODE_MCP.mar.name] }
         : {})
     });
   }

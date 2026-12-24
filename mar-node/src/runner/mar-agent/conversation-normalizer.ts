@@ -1,3 +1,4 @@
+import { deliveryReceipt } from '../delivery-receipt.js';
 import { miniAppArtifactSchema } from '@myagentroam/protocol';
 import type { ExecutionResult, AgentEvent } from '@myagentroam/agent';
 import { parseToolResultExtensions } from '@myagentroam/agent';
@@ -28,7 +29,7 @@ import {
   agentOperationAction,
   agentOperationPresentation
 } from '../../orchestration/agent-network/agent-operation-presentation.js';
-import { NODE_NOTIFICATION_TOOL_NAME } from '../../mcp/naming.js';
+import { NODE_NOTIFICATION_TOOL_NAME, NODE_DELIVERY_TOOL_NAME } from '../../mcp/naming.js';
 import { whiteboardOperationPresentation } from '../../orchestration/whiteboard/whiteboard-presentation.js';
 
 /** A live user item uses the same receipt as Catalog history, not event delivery time. */
@@ -407,12 +408,44 @@ export class MarAgentConversationNormalizer {
           event.toolName !== 'skill_load' &&
           event.toolName !== 'connector_load' &&
           event.toolName !== 'whiteboard' &&
-          event.toolName !== NODE_NOTIFICATION_TOOL_NAME &&
+          !isNotificationTool(event.toolName) &&
+          !isDeliveryTool(event.toolName) &&
           !isImageGenerationTool(event.toolName)
         )
           return [];
       }
       if (event.type === 'tool.started') return this.#toolStarted(event, options.nodeExecutionId);
+      if (isDeliveryTool(event.toolName) && event.type === 'tool.completed') {
+        const state = this.#tools.get(event.callId);
+        if (
+          !state?.active ||
+          state.executionId !== event.executionId ||
+          state.toolName !== event.toolName
+        )
+          return [];
+        state.active = false;
+        if (
+          state.inputTruncated ||
+          event.summaryTruncated ||
+          event.truncated ||
+          event.outputTruncation
+        )
+          return [];
+        const { toolPresentation } = deliveryReceipt(event.summary);
+        if (toolPresentation) {
+          const item = genericToolItem(
+            state.itemId,
+            event.toolName,
+            'COMPLETED',
+            undefined,
+            null,
+            null
+          );
+          item.payload.toolPresentation = toolPresentation;
+          return [item];
+        }
+        return [];
+      }
       if (isNotificationTool(event.toolName)) {
         // Consume only a matching pending send. A replay or stale receipt must not close
         // another execution's call or fall through to a generic completed tool row.
@@ -697,7 +730,7 @@ export class MarAgentConversationNormalizer {
       ...(subagentDetails === undefined ? {} : { subagentDetails })
     });
     // Keep input for the matching receipt without inserting a transient tool row.
-    if (isNotificationTool(event.toolName)) return [];
+    if (isNotificationTool(event.toolName) || isDeliveryTool(event.toolName)) return [];
     if (event.toolName === 'read' && this.files.hideReadPath) {
       const visible = visibleRead(event.input, this.files.hideReadPath);
       if (visible)
@@ -1596,8 +1629,15 @@ function eventMetadata(event: AgentEvent, eventId: string): EventMetadata {
   };
 }
 
+function isDeliveryTool(name: string) {
+  return name === NODE_DELIVERY_TOOL_NAME || name === 'mar_deliver';
+}
 function isNotificationTool(name: string) {
-  return name === NODE_NOTIFICATION_TOOL_NAME || name === 'mar_send_notification';
+  return (
+    name === NODE_NOTIFICATION_TOOL_NAME ||
+    name === 'mcp__mar_notification__send_notification' ||
+    name === 'mar_send_notification'
+  );
 }
 
 function itemId(kind: string, value: string) {

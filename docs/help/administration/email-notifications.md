@@ -1,6 +1,6 @@
 ---
 title: 配置 SMTP 邮件与通知模板
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-24
 ---
 
 # 配置 SMTP 邮件与通知模板
@@ -34,7 +34,7 @@ lastUpdated: 2026-12-12
 
 ## Agent 的通知工具
 
-在获授权的普通工作区会话中，`mar_notification.send_notification` 将通知写入站内并关联原会话，不能选择外部渠道、收件人或邮件模板。MAR Agent 仅在主会话中提供该工具；子会话可向父会话汇报，由具备该工具的主会话决定是否通知用户。
+在获授权的普通工作区会话中，`mar.send_notification` 将通知写入站内并关联原会话，不能选择外部渠道、收件人或邮件模板。MAR Agent 仅在主会话中提供该工具；子会话可向父会话汇报，由具备该工具的主会话决定是否通知用户。
 
 工具需要 `message`，可选 `title`（默认 MyAgentRoam）和 `label`（`review_requested` 或 `urgent`）。
 

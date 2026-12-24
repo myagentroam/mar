@@ -179,7 +179,11 @@ function openBrowserHistory(url: string): void {
   browserData.value = undefined;
   openInNodeBrowser(scope, url);
 }
-function routeBrowserLink(link: WorkbenchBrowserLink, alternate: boolean): boolean {
+function routeBrowserLink(
+  link: WorkbenchBrowserLink,
+  alternate: boolean,
+  timeline = false
+): boolean {
   if (!atBrowserScope(link.source)) return true;
   const route = routeWorkbenchBrowserLink(
     link,
@@ -188,7 +192,8 @@ function routeBrowserLink(link: WorkbenchBrowserLink, alternate: boolean): boole
   );
   if (!route) return false;
   if (link.kind === 'html') {
-    if (route.destination === 'external') props.page.application.openHtmlExternal(link.path);
+    if (timeline ? alternate : route.destination === 'external')
+      props.page.application.openHtmlExternal(link.path);
     else props.page.aside.openHtmlAside(link.path);
   } else if (route.destination === 'mar') openInNodeBrowser(link.source, link.url);
   else window.open(link.url, '_blank', 'noopener,noreferrer');

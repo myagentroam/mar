@@ -241,7 +241,7 @@ describe('Node MCP installation configuration', () => {
     expect(operations['workspace.mcps.inspect']?.({ workspaceId: workspace.id })).toEqual(
       expect.objectContaining({
         installations: [expect.objectContaining({ origin: 'NODE', enabled: true })],
-        executionBuiltIns: ['mar_automation', 'mar_notification']
+        executionBuiltIns: ['mar_automation', 'mar']
       })
     );
     database.saveMcpInstallation({
@@ -254,7 +254,7 @@ describe('Node MCP installation configuration', () => {
     expect(operations['workspace.mcps.inspect']?.({ workspaceId: workspace.id })).toEqual(
       expect.objectContaining({
         installations: [expect.objectContaining({ origin: 'WORKSPACE', enabled: false })],
-        executionBuiltIns: ['mar_automation', 'mar_notification']
+        executionBuiltIns: ['mar_automation', 'mar']
       })
     );
     expect(operations['node.mcps.inspect']?.({})).not.toHaveProperty('executionBuiltIns');

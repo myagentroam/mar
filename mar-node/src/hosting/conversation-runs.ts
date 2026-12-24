@@ -9,6 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { SessionInputQueue } from '../session/runtime/input-queue.js';
 import { nodeLog } from '../operational.js';
 import { automationPrompt } from '../service/automation-prompt.js';
+import { conversationFilePathSchema } from '@myagentroam/protocol';
+import { resolveConversationLink } from './conversation-linked-file.js';
+import { withConversationFileSource } from './conversation-file-reader.js';
 import { acquireSandboxMarapp } from '../service/sandbox-marapp.js';
 import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
 import {
@@ -565,6 +568,19 @@ export class ConversationRuns {
                 })
             }
           : {}),
+        deliver: async ({ path, title }) => {
+          const logical = conversationFilePathSchema.parse(path.replace(/^(?:\.\/)+/u, ''));
+          const source = await resolveConversationLink(
+            this.options.store,
+            this.options.templates,
+            conversation,
+            logical
+          );
+          return withConversationFileSource(source.path, source.file, async ({ file }) => ({
+            path: file.sitePath ? '/workspace/files/' + file.sitePath : logical,
+            ...(title ? { title } : {})
+          }));
+        },
         ...(marapp
           ? {
               marapp: {

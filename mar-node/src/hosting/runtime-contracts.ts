@@ -136,6 +136,9 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly models: readonly MarAgentRuntimeModelConfiguration[];
   readonly runtimeScopeId?: string;
   readonly systemInstruction: string;
+  readonly deliver?: (
+    file: import('@myagentroam/protocol').FileDelivery
+  ) => Promise<import('@myagentroam/protocol').FileDelivery>;
   readonly notify?:
     | ((
         request: Omit<

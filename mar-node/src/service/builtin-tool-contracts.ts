@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  deliverableFilePattern,
   agentNotificationLabelSchema,
   notificationMessageMaxLength,
   notificationTitleMaxLength,
@@ -9,6 +10,25 @@ import {
 import { scheduleTimeGuidance } from '../schedule-guidance.js';
 
 // Shared by the Workspace MCP endpoints and execution-local tools in a Hosted Run.
+export const deliveryFallback = 'For other formats, use a Markdown link instead.';
+export const deliveryToolDescription =
+  'Deliver only requested final files (HTML, PDF, DOCX, XLSX, PPTX, images, audio or video), not project edits or intermediate files. ' +
+  deliveryFallback;
+export const deliveryToolInput = z.strictObject({
+  path: z
+    .string()
+    .min(1)
+    .max(4096)
+    .refine((path) => deliverableFilePattern.test(path), deliveryFallback)
+    .describe('Workspace file path.'),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional()
+});
 export const notificationToolDescription =
   'Submit a workbench notification to the initiating account. ' +
   'Send a notification only when the user explicitly requests one or when their timely attention or action is needed. ' +

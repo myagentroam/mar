@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FileDelivery from './FileDelivery.vue';
 import MiniAppArtifact from '../mini-apps/MiniAppArtifact.vue';
 import '@myagentroam/mar-ui/disclosure.css';
 import { MarCheckbox, MarCheckboxGroup } from '@myagentroam/mar-ui/checkbox';
@@ -750,6 +751,15 @@ function stepDuration(item: ConversationItem): string | undefined {
     ? undefined
     : translate('conversationActivity.step', { value: preciseElapsedDurationLabel(duration) });
 }
+function openLinkedFile(
+  path: string,
+  line: number | undefined,
+  column: number | undefined,
+  external = false,
+  heading?: string
+) {
+  emit('openFile', path, line, column, external, undefined, heading);
+}
 </script>
 
 <template>
@@ -1270,6 +1280,11 @@ function stepDuration(item: ConversationItem): string | undefined {
               <strong>{{ conversationItemLabel('file_change') }}</strong>
             </div>
           </template>
+          <FileDelivery
+            v-else-if="displayItem.type === 'item' && displayItem.files"
+            :files="displayItem.files"
+            @open="(path, external) => openLinkedFile(path, undefined, undefined, external)"
+          />
           <MiniAppArtifact
             v-else-if="displayItem.type === 'item' && displayItem.miniApp"
             :artifact="displayItem.miniApp"
@@ -1410,10 +1425,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                 v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                 :image-resource-url="imageResourceUrl"
                 @open-image="emit('openImage', $event)"
-                @open-file="
-                  (path, line, column, external, heading) =>
-                    emit('openFile', path, line, column, external, undefined, heading)
-                "
+                @open-file="openLinkedFile"
               />
             </div>
             <div
@@ -1674,10 +1686,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                         v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                         :image-resource-url="imageResourceUrl"
                         @open-image="emit('openImage', $event)"
-                        @open-file="
-                          (path, line, column, external, heading) =>
-                            emit('openFile', path, line, column, external, undefined, heading)
-                        "
+                        @open-file="openLinkedFile"
                       />
                     </div>
                   </li>
@@ -1739,10 +1748,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                   v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                   :image-resource-url="imageResourceUrl"
                   @open-image="emit('openImage', $event)"
-                  @open-file="
-                    (path, line, column, external, heading) =>
-                      emit('openFile', path, line, column, external, undefined, heading)
-                  "
+                  @open-file="openLinkedFile"
                 />
                 <ol v-if="planSteps(displayItem.item.payload).length" class="plan-step-list">
                   <li v-for="(step, index) in planSteps(displayItem.item.payload)" :key="index">
@@ -1752,10 +1758,7 @@ function stepDuration(item: ConversationItem): string | undefined {
                       v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
                       :image-resource-url="imageResourceUrl"
                       @open-image="emit('openImage', $event)"
-                      @open-file="
-                        (path, line, column, external, heading) =>
-                          emit('openFile', path, line, column, external, undefined, heading)
-                      "
+                      @open-file="openLinkedFile"
                     />
                   </li>
                 </ol>

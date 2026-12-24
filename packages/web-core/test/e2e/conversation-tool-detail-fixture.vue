@@ -17,6 +17,16 @@ import {
   MINI_APP_CATALOG
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
+const scene = new URL(location.href).searchParams.get('delivery-scene');
+const single = scene === 'single';
+const mixed = scene === 'mixed';
+const running = scene === 'running';
+const reports = [
+  ['sales.html', '销售看板'],
+  ['budget.xlsx', '渠道预算明细'],
+  ['review.pptx', '季度复盘汇报']
+];
+const deliveryProbe = new URL(location.href).searchParams.has('file-delivery');
 const artifactMode = new URL(location.href).searchParams.get('mini-app-artifact');
 const artifactProbe = artifactMode !== null;
 if (artifactProbe) {
@@ -1019,13 +1029,19 @@ const regularTurns = computed<ConversationTurn[]>(() => [
     id: 'turn',
     sessionId: `session-${sessionVersion.value}`,
     runId: 'run',
-    status: 'SUCCEEDED',
+    status: running ? 'RUNNING' : scene === 'failed' ? 'FAILED' : 'SUCCEEDED',
     items: [
       {
         id: 'user',
         kind: 'user_message',
         status: 'COMPLETED',
-        payload: { text: 'Check the command output' }
+        payload: {
+          text: scene
+            ? single
+              ? '帮我做一份交互式销售看板。'
+              : '准备季度复盘的销售看板、预算表和汇报 PPT。' + (mixed ? '再把原始素材打包。' : '')
+            : 'Check the command output'
+        }
       },
       { ...command.value, status: 'COMPLETED', processGroup: { id: 'process', isStart: true } },
       ...(groupPreviewProbe ? previewSamples() : []),
@@ -1044,6 +1060,27 @@ const regularTurns = computed<ConversationTurn[]>(() => [
                   message: `Branch ${index} <b>review</b>\n${'x'.repeat(72)}`
                 }
               }
+            }
+          }))
+        : []),
+      ...(deliveryProbe
+        ? (scene
+            ? reports.slice(0, single ? 1 : 3)
+            : [
+                ['reports/dashboard.html', 'Old dashboard'],
+                ['notes.md', 'Notes'],
+                ['src/index.ts', 'Code'],
+                ['reports/dashboard.html', 'Dashboard'],
+                ['charts/one.png', 'Chart'],
+                ['other/one.png', 'Second chart'],
+                ['slides.pptx', 'Slides']
+              ]
+          ).map(([path, title], i) => ({
+            id: 'delivered-' + i,
+            kind: 'tool_call' as const,
+            status: 'COMPLETED' as const,
+            payload: {
+              toolPresentation: { kind: 'EXTENSION', name: 'file_delivery', data: { path, title } }
             }
           }))
         : []),
@@ -1129,13 +1166,39 @@ const regularTurns = computed<ConversationTurn[]>(() => [
       {
         id: 'reply',
         kind: 'assistant_message',
-        status: 'COMPLETED',
-        payload: { text: 'The command finished.', format: 'markdown' }
+        status: running ? 'IN_PROGRESS' : 'COMPLETED',
+        payload: {
+          text: scene
+            ? running
+              ? '正在核对销售看板和预算表中的渠道数据…'
+              : single
+                ? '销售看板已做好，可以按月份和渠道筛选。'
+                : '季度复盘材料已整理好。开会时用 PPT 汇报，查看渠道明细时可以切换到销售看板。' +
+                  (mixed
+                    ? '\n\n[查看销售看板](sales.html) · [下载原始素材包（ZIP）](assets.zip)'
+                    : '')
+            : 'The command finished.',
+          format: 'markdown'
+        }
       }
     ]
   }
 ]);
-const turns = computed(() => (compactProbe ? compactTurns.value : regularTurns.value));
+const turns = computed(() => {
+  if (compactProbe) return compactTurns.value;
+  if (!deliveryProbe || scene) return regularTurns.value;
+  const turn = regularTurns.value[0]!;
+  // The duplicate and its replacement belong to different segments of one reply.
+  return [turn.items.slice(0, 4), turn.items.slice(4, -1), turn.items.slice(-1)].map(
+    (items, i) => ({
+      ...turn,
+      turnId: turn.id,
+      id: 'segment-' + i,
+      ownerTurnStatus: turn.status,
+      items
+    })
+  );
+});
 const empty: ConversationItem = {
   id: 'empty',
   kind: 'command_execution',
@@ -1322,15 +1385,19 @@ function finish() {
       Append calls
     </button>
     <output data-testid="copied">{{ copied }}</output>
-    <output v-if="fileCards || listLayout" data-testid="opened-file">{{ openedFile }}</output>
+    <output v-if="fileCards || listLayout || deliveryProbe" data-testid="opened-file">{{
+      openedFile
+    }}</output>
     <output v-if="fileCards" data-testid="opened-change">{{ openedChange }}</output>
     <ConversationTimeline
       v-if="integrated"
       :turns="turns"
       :runs="
-        compactProbe
-          ? [{ id: 'compact-work-run', status: compactInstalled ? 'SUCCEEDED' : 'RUNNING' }]
-          : []
+        running
+          ? [{ id: 'run', status: 'RUNNING' }]
+          : compactProbe
+            ? [{ id: 'compact-work-run', status: compactInstalled ? 'SUCCEEDED' : 'RUNNING' }]
+            : []
       "
       :workspace-root="undefined"
       :loading="false"

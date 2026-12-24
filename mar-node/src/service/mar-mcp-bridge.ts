@@ -1,4 +1,10 @@
-import { notificationToolDescription, notificationToolInput } from './builtin-tool-contracts.js';
+import { deliverWorkspaceFile } from './file-delivery.js';
+import {
+  deliveryToolDescription,
+  deliveryToolInput,
+  notificationToolDescription,
+  notificationToolInput
+} from './builtin-tool-contracts.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { BuiltinMcpEndpoint, mcpResult } from '../mcp/builtin-endpoint.js';
@@ -28,21 +34,37 @@ interface CurrentCapability extends Capability {
   readonly sessionTitle?: string;
 }
 
-/** Projects Notification Tools; execution and delivery authority stay with Runtime and Server. */
-export class NotificationMcpBridge {
-  private readonly tokens = new McpCapabilityToken(NODE_MCP.notification.name, capabilitySchema);
+/** One execution-scoped endpoint. Runtime owns admission; each tool owns its domain checks. */
+export class MarMcpBridge {
+  private readonly tokens = new McpCapabilityToken(NODE_MCP.mar.name, capabilitySchema);
   private readonly endpoint = new BuiltinMcpEndpoint({
-    name: NODE_MCP.notification.name,
-    callers: { [NODE_MCP.notification.tools.send]: ['direct', 'programmatic'] },
+    name: NODE_MCP.mar.name,
+    callers: {
+      [NODE_MCP.mar.tools.send]: ['direct', 'programmatic'],
+      [NODE_MCP.mar.tools.deliver]: ['direct', 'programmatic']
+    },
     verify: (token) => this.tokens.verify(token),
     register: (server, context) => {
       server.registerTool(
-        NODE_MCP.notification.tools.send,
+        NODE_MCP.mar.tools.send,
         {
           description: notificationToolDescription,
           inputSchema: notificationToolInput
         },
         (args) => this.send(context().claims, args)
+      );
+      server.registerTool(
+        NODE_MCP.mar.tools.deliver,
+        { description: deliveryToolDescription, inputSchema: deliveryToolInput },
+        async (args) => {
+          const current = this.resolve(context().claims);
+          if (!current) throw new Error('DELIVERY_CAPABILITY_STALE');
+          const root = this.workspacePath(current.workspaceId);
+          if (!root) throw new Error('WORKSPACE_NOT_FOUND');
+          const delivered = await deliverWorkspaceFile(root, args);
+          context().signal.throwIfAborted();
+          return mcpResult({ delivered });
+        }
       );
     }
   });
@@ -52,7 +74,8 @@ export class NotificationMcpBridge {
     private readonly channels: {
       readonly supported: () => boolean;
       readonly send: (input: NotificationChannelsRequest) => Promise<NotificationChannelsResult>;
-    }
+    },
+    private readonly workspacePath: (id: string) => string | undefined = () => undefined
   ) {}
 
   prepare(capability: Capability) {
@@ -91,7 +114,7 @@ export class NotificationMcpBridge {
   }
 }
 
-export function resolveNotificationCapability(
+export function resolveMarCapability(
   runtime: Pick<NodeRuntimeState, 'resolveMcpExecution' | 'getAgentSession'>,
   capability: Capability
 ): CurrentCapability | undefined {

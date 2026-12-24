@@ -68,7 +68,7 @@ describe('Node Runner registry', () => {
       name: 'mar_automation',
       tools: ['get_automation', 'create_automation', 'update_automation']
     },
-    { name: 'mar_notification', tools: ['send_notification'] }
+    { name: 'mar', tools: ['send_notification', 'deliver'] }
   ])(
     'preserves trusted direct/programmatic policy for $name ($tools) and Execution scope',
     ({ name, tools }) => {

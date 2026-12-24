@@ -9,6 +9,8 @@ import {
   type AgentOperationPresentation,
   fileChangeDiffSchema,
   notificationInputSchema,
+  fileDeliverySchema,
+  type FileDelivery,
   miniAppArtifactSchema,
   type MiniAppArtifactReference
 } from '@myagentroam/protocol';
@@ -41,6 +43,7 @@ export type ConversationDisplayItem =
       readonly type: 'item';
       readonly id: string;
       readonly item: ConversationItem;
+      readonly files?: readonly FileDelivery[];
       readonly miniApp?: MiniAppArtifactReference;
       readonly notification?: ReturnType<typeof notificationInputSchema.parse>;
     }
@@ -287,6 +290,10 @@ export function conversationDisplayItems(
       return [];
     if (item.kind === 'tool_call' && item.status === 'COMPLETED' && !item.permissionStop) {
       const presentation = conversationPayload(conversationPayload(item.payload)?.toolPresentation);
+      if (presentation?.kind === 'EXTENSION' && presentation.name === 'file_delivery') {
+        const ref = fileDeliverySchema.safeParse(presentation.data);
+        if (ref.success) return [{ type: 'item', id: item.id, item, files: [ref.data] }];
+      }
       if (presentation?.kind === 'EXTENSION' && presentation.name === 'mini_app_artifact') {
         const ref = miniAppArtifactSchema.safeParse(presentation.data);
         if (ref.success) return [{ type: 'item', id: item.id, item, miniApp: ref.data }];

@@ -1,6 +1,6 @@
 ---
 title: Configure SMTP Email and Notification Templates
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-24
 ---
 
 # Configure SMTP Email and Notification Templates
@@ -34,7 +34,7 @@ If delivery fails, check network access from the Server, the SMTP port, TLS mode
 
 ## Agent notification tool
 
-In an authorized ordinary Workspace session, `mar_notification.send_notification` creates an in-app notification linked to the source session. It cannot select channels, recipients, or templates. For MAR Agent, only the main session gets this tool. Subagents can report to their parent, and the main session can decide whether to notify the user if the tool is available.
+In an authorized ordinary Workspace session, `mar.send_notification` creates an in-app notification linked to the source session. It cannot select channels, recipients, or templates. For MAR Agent, only the main session gets this tool. Subagents can report to their parent, and the main session can decide whether to notify the user if the tool is available.
 
 The tool requires `message` and accepts an optional `title` (default: MyAgentRoam) and `label` (`review_requested` or `urgent`).
 

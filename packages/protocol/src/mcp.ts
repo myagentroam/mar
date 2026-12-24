@@ -1,6 +1,61 @@
 import { z } from 'zod';
 import { configurableSkillScopeSchema, skillScopeSchema } from './skill.js';
 
+/** Delivery records describe a local file, never a URL, an identity or a grant. */
+export const deliveryExtensions = [
+  'html',
+  'htm',
+  'pdf',
+  'docx',
+  'xlsx',
+  'pptx',
+  'avif',
+  'bmp',
+  'gif',
+  'jpeg',
+  'jpg',
+  'png',
+  'svg',
+  'webp',
+  'aac',
+  'flac',
+  'm4a',
+  'mp3',
+  'oga',
+  'ogg',
+  'wav',
+  'm4v',
+  'mov',
+  'mp4',
+  'ogv',
+  'webm'
+] as const;
+export const deliverableFilePattern = new RegExp(`\\.(?:${deliveryExtensions.join('|')})$`, 'iu');
+export const fileDeliverySchema = z.object({
+  path: z
+    .string()
+    .min(1)
+    .max(4096)
+    .regex(deliverableFilePattern)
+    .refine(
+      (path) =>
+        !/[\p{Cc}\\]/u.test(path) &&
+        !/^[a-z][\w+.-]*:/iu.test(path) &&
+        path
+          .replace(/^\//u, '')
+          .split('/')
+          .every((part) => part && part !== '.' && part !== '..')
+    ),
+  title: z
+    .string()
+    .trim()
+    .min(1)
+    .max(160)
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional()
+});
+export type FileDelivery = z.infer<typeof fileDeliverySchema>;
+
 const httpsUrlSchema = z
   .string()
   .trim()
@@ -158,7 +213,7 @@ export const mcpTargetInspectionSchema = z
     targetKind: z.enum(['NODE', 'WORKSPACE']),
     installations: z.array(installedMcpSchema).max(500),
     executionBuiltIns: z
-      .array(z.enum(['mar_automation', 'mar_schedule', 'mar_notification']))
+      .array(z.enum(['mar_automation', 'mar_schedule', 'mar_notification', 'mar']))
       .max(2)
       .optional()
   })

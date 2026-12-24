@@ -784,7 +784,8 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
               conversationAutomationTools(
                 runInput.sessionId,
                 runInput.automationTool,
-                runInput.notify
+                runInput.notify,
+                runInput.deliver
               )
             ]
           : []),

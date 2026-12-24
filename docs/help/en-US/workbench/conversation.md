@@ -1,13 +1,15 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Conversations, Tools, and Notifications
 
 ## Read messages and previews
 
-In regular Workspace sessions, website links and authorized HTML/HTM file links follow your [browser opening preferences](browser.md). HTML opens in a dedicated preview tab in the side pane by default; Ctrl/Cmd-click to reverse the destination. See [file preview and security](files.md).
+After a successful reply, finished files such as reports, slides, images and HTML pages can appear below the answer. Choose **Preview** to open a file, or Ctrl-click (⌘-click on macOS) for a separate window. For a ZIP archive, use the file link in the reply. If a preview fails, check that the file still exists and you have access.
+
+HTML links in messages open in the side pane. Use the same modifier to preview in a separate window. In Chat, the separate window loads only the HTML file. Use the side pane for pages with linked resources. See [file preview and security](files.md). Website links in Workspace sessions follow your [browser preferences](browser.md).
 
 Local Markdown links in Agent replies open the [file preview](files.md). Add `#L29` to jump to a line or `#heading-title` to jump to a heading. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in a separate file window. A heading fragment without a file path jumps within the current Markdown message only.
 

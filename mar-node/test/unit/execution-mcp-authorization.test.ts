@@ -4,10 +4,7 @@ import { NodeRuntimeState } from '../../src/runtime-state.js';
 import { GoalRuntime } from '../../src/service/goal-runtime.js';
 import { GoalMcpBridge } from '../../src/service/goal-mcp-bridge.js';
 import { ScheduleMcpBridge } from '../../src/service/schedule-mcp-bridge.js';
-import {
-  NotificationMcpBridge,
-  resolveNotificationCapability
-} from '../../src/service/notification-mcp-bridge.js';
+import { MarMcpBridge, resolveMarCapability } from '../../src/service/mar-mcp-bridge.js';
 
 function fixture() {
   const runtime = new NodeRuntimeState(
@@ -94,13 +91,10 @@ describe.each(['goal', 'schedule', 'notification'] as const)(
                       ?.sessionId,
                   async () => ({ items: [] })
                 )
-              : new NotificationMcpBridge(
-                  (capability) => resolveNotificationCapability(f.runtime, capability),
-                  {
-                    supported: () => true,
-                    send: async ({ callId }) => ({ callId, submitted: true })
-                  }
-                );
+              : new MarMcpBridge((capability) => resolveMarCapability(f.runtime, capability), {
+                  supported: () => true,
+                  send: async ({ callId }) => ({ callId, submitted: true })
+                });
         try {
           const descriptor = await bridge.prepare({
             ...f.scope,
