@@ -531,6 +531,7 @@ function canPublish(app: MiniAppSummary) {
   overflow-wrap: anywhere;
 }
 .name {
+  border: 0;
   --mar-ui-button-fg: var(--mar-ui-text-primary);
   --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
   font: inherit;

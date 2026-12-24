@@ -1567,7 +1567,7 @@ test('Mini App management separates audience selection from publishing and prote
   const draft = {
     app: { entry: 'index.html' },
     name: '项目周报',
-    description: '汇总本周进度与待办事项'
+    description: '汇总本周进度与待办事项，标记负责人和截止时间。'.repeat(3)
   };
   const apps = [
     {
@@ -1617,6 +1617,28 @@ test('Mini App management separates audience selection from publishing and prote
   const dialog = page.getByRole('dialog', { name: '发布新版' });
   const details = page.getByRole('dialog', { name: '小程序详情' });
   await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  const layout = async () => ({
+    search: (await manager.locator('.mar-filter-field').first().boundingBox())!.width,
+    height: (await row.boundingBox())!.height,
+    title: await row.getByText('项目周报', { exact: true }).evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const { x, y } = range.getBoundingClientRect();
+      return { x, y };
+    })
+  });
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 1920, height: 1000 });
+  await expect(row.getByText(draft.description)).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const managedLayout = await layout();
+  await manager.getByRole('tab', { name: '我的应用' }).click();
+  await expect(row.getByRole('link', { name: draft.name })).toBeVisible();
+  expect(await layout()).toEqual(managedLayout);
+  await row.getByText(draft.description).hover();
+  await expect(page.getByRole('tooltip').filter({ hasText: draft.description })).toBeVisible();
+  await manager.getByRole('tab', { name: '管理', exact: true }).click();
+  await page.setViewportSize(viewport);
   const refresh = manager.getByRole('button', { name: '刷新', exact: true });
   await expect(refresh).toHaveText('刷新');
   const filterBox = await manager.locator('.mar-resource-filters').boundingBox();

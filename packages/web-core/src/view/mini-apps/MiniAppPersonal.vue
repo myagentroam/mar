@@ -28,7 +28,7 @@ import { useExtensions } from '../../service/mini-apps/workbench-extensions.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 const catalog = useMiniAppCatalog();
-const { apps, ownerLabel, refreshManagement: refresh, loading, error } = catalog;
+const { apps, enterprise, ownerLabel, refreshManagement: refresh, loading, error } = catalog;
 const extensions = useExtensions();
 async function toggleExtension(app: MiniAppSummary) {
   try {
@@ -87,7 +87,7 @@ const choices = computed(() =>
 </script>
 <template>
   <div class="mar-management-list personal-list">
-    <div class="mar-resource-filters">
+    <div class="mar-resource-filters" :class="{ enterprise }">
       <label class="mar-filter-field"
         ><span>{{ t('miniApps.title') }}</span
         ><MarInput
@@ -146,8 +146,13 @@ const choices = computed(() =>
                   t('miniApps.refresh')
                 }}</MarButton>
               </div>
-              <div class="meta" v-if="compact || row.app.published.description">
-                {{ compact ? row.owner : row.app.published.description }}
+              <div v-if="compact" class="meta">{{ row.owner }}</div>
+              <div
+                v-else-if="row.app.published.description"
+                class="meta description"
+                v-tooltip="{ content: row.app.published.description, overflowOnly: true }"
+              >
+                {{ row.app.published.description }}
               </div>
             </div>
           </div></template
@@ -278,6 +283,12 @@ const choices = computed(() =>
   gap: 12px;
   min-width: 0;
 }
+/* Match the three-filter management grid when organization filtering is available. */
+@container management-list (width >= 760px) {
+  .personal-list > .mar-resource-filters.enterprise {
+    grid-template-columns: repeat(3, minmax(0, 280px));
+  }
+}
 .identity {
   display: flex;
   align-items: center;
@@ -307,6 +318,11 @@ const choices = computed(() =>
   font-size: var(--mar-font-size-detail);
   color: var(--mar-text-secondary);
   margin-top: 3px;
+}
+.description {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .choice {
   padding-block: 12px;
