@@ -182,7 +182,6 @@ export function createWorkbenchSessionHistoryMutationService(options: {
       options.clearHistory(source.session.id);
       const opening = options.openSession(source.session.id, {
         preserveMobileWorkspaceSurface: true,
-        deferInitialScroll: true,
         skipSaveCurrent: true
       });
       revision = options.currentRevision();

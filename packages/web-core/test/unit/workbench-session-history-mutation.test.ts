@@ -342,7 +342,6 @@ describe('Session history mutations', () => {
     expect(f.clear).toHaveBeenCalledExactlyOnceWith(source.id);
     expect(f.open).toHaveBeenCalledExactlyOnceWith(source.id, {
       preserveMobileWorkspaceSurface: true,
-      deferInitialScroll: true,
       skipSaveCurrent: true
     });
     expect(f.fill).not.toHaveBeenCalled();

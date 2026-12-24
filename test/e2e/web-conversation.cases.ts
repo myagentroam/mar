@@ -3206,6 +3206,7 @@ for (const variant of [
       ? 'Workspace Rollback restores the message to an empty Composer'
       : `${variant} offers Rollback on terminal user messages and preserves the draft`;
   test(title, async ({ page }) => {
+    const longHistory = variant === 'empty composer' || variant === 'codex';
     const localOnly = variant === 'legacy mar-agent';
     const runner = variant === 'codex' ? 'codex' : 'mar-agent';
     const writes: {
@@ -3256,6 +3257,12 @@ for (const variant of [
       status: 'SUCCEEDED',
       rewind: { before: null, after: 'turn-retained' },
       items: [
+        ...Array.from({ length: longHistory ? 120 : 0 }, (_, index) => ({
+          id: `retained-${index}`,
+          kind: 'assistant_message',
+          status: 'COMPLETED',
+          payload: { text: `Earlier reply ${index}` }
+        })),
         {
           id: 'retained-assistant',
           kind: 'assistant_message',
@@ -3289,7 +3296,11 @@ for (const variant of [
                 id: 'rollback-assistant',
                 kind: 'assistant_message',
                 status: 'COMPLETED',
-                payload: { text: '稍后会被删除的回复' }
+                payload: {
+                  text: longHistory
+                    ? '稍后会被删除的回复' + '\n\nStreaming reply'.repeat(24)
+                    : '稍后会被删除的回复'
+                }
               }
             ])
       ]
@@ -3444,6 +3455,7 @@ for (const variant of [
     const assistantMessage = page.locator('.conversation-item.assistant_message', {
       hasText: '稍后会被删除的回复'
     });
+    if (!localOnly) await expect(assistantMessage).toBeVisible();
     await expect(
       assistantMessage.getByRole('button', { name: '永久删除此用户消息及其后的对话记录' })
     ).toHaveCount(0);
@@ -3517,6 +3529,13 @@ for (const variant of [
 
     const composer = page.getByRole('textbox', { name: '输入消息' });
     if (variant !== 'empty composer') await composer.fill('保留这份草稿');
+    const timeline = page.locator('.conversation-scroll');
+    const gap = () => timeline.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+    if (longHistory) {
+      await userMessage.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await expect(page.locator('.conversation-latest')).toBeVisible();
+      await expect.poll(gap).toBeGreaterThan(100);
+    }
     await rollbackButton.click();
     const confirmation = page.locator('.mar-message-box');
     await expect(confirmation).toContainText('永久删除这条用户消息及其后的全部对话记录');
@@ -3530,12 +3549,17 @@ for (const variant of [
     await confirmation.getByRole('button', { name: '回滚', exact: true }).click();
 
     await expect(userMessage).toHaveCount(0);
-    await expect(page.getByText('稍后会被删除的回复', { exact: true })).toHaveCount(0);
+    await expect(assistantMessage).toHaveCount(0);
     await expect(page.getByText('保留的历史', { exact: true })).toBeVisible();
     await expect(composer).toHaveValue(
       variant === 'empty composer' ? '请重新检查这个问题' : '保留这份草稿'
     );
     if (variant === 'empty composer') await expect(composer).toBeFocused();
+    if (longHistory) {
+      await expect(page.getByText('保留的历史', { exact: true })).toBeInViewport();
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await expect(page.locator('.conversation-latest')).toHaveCount(0);
+    }
     await expect(page.locator('.session-list .session-link').first()).toHaveClass(/selected/u);
     expect(rollbackBody).toEqual({
       nodeId: 'node-1',
