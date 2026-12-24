@@ -33,7 +33,7 @@ export const iconShapes = {
   palette:
     '<path d="M12 3.7a8.3 8.3 0 1 0 0 16.6h1a1.8 1.8 0 0 0 1.35-3 1.66 1.66 0 0 1 1.25-2.75h1.65a3.15 3.15 0 0 0 3.1-3.7A8.3 8.3 0 0 0 12 3.7Z"/><circle cx="7.6" cy="12" r="1.16" fill="currentColor" stroke="none"/><circle cx="9.5" cy="8.45" r="1.16" fill="currentColor" stroke="none"/><circle cx="13.35" cy="8.05" r="1.16" fill="currentColor" stroke="none"/><circle cx="16.52" cy="10.3" r="1.16" fill="currentColor" stroke="none"/>',
   'mini-apps':
-    '<rect x="3.25" y="3.25" width="7" height="7" rx="1.75"/><rect x="13.75" y="3.25" width="7" height="7" rx="1.75"/><rect x="3.25" y="13.75" width="7" height="7" rx="1.75"/><rect x="13.75" y="13.75" width="7" height="7" rx="1.75"/>',
+    '<rect x="3.25" y="3.75" width="6.75" height="6.75" rx="1.4"/><rect x="13.75" y="3.75" width="6.75" height="6.75" rx="1.4" transform="rotate(45 17.125 7.125)"/><rect x="3.25" y="13.75" width="6.75" height="6.75" rx="1.4"/><rect x="13.25" y="13.75" width="6.75" height="6.75" rx="1.4"/>',
   'activity-inbox':
     '<path d="M3.15 11.75 6.6 5.3A2.5 2.5 0 0 1 8.8 4h6.4a2.5 2.5 0 0 1 2.2 1.3l3.45 6.45v5.5a2.75 2.75 0 0 1-2.75 2.75H5.9a2.75 2.75 0 0 1-2.75-2.75ZM3.2 11.75h4.25l1.6 2.15a1.8 1.8 0 0 0 1.45.72h3a1.8 1.8 0 0 0 1.45-.72l1.6-2.15h4.25"/>',
   'recent-sessions':
