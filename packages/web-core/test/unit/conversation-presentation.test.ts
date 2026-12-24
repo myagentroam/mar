@@ -203,6 +203,17 @@ describe('Collapsed timeline previews', () => {
       })
     ).toBe('send');
   });
+  it('keeps the full collaboration heading when a public name spans lines', () => {
+    const name = 'Review\nAPI';
+    const call = {
+      agentOperation: { action: 'SEND', targets: [{ agentId: 'child', title: name }] }
+    };
+    const incoming = {
+      text: serializeComposerTag('mar_session_origin', { sessionId: 'child', name })
+    };
+    expect(preview('tool_call', call)).toBe(conversationItemText('tool_call', call));
+    expect(preview('user_message', incoming)).toBe(`receive ${name}`);
+  });
   it('shows collaboration actions and public names without message bodies', () => {
     localePreferenceService().setLocale('zh-CN');
     expect(
@@ -216,16 +227,17 @@ describe('Collapsed timeline previews', () => {
         }
       })
     ).toBe('wait Luna, Terra');
-    expect(
-      preview('user_message', {
-        text:
-          'private\n' +
-          serializeComposerTag('mar_session_origin', { sessionId: 'child', name: 'Luna' })
-      })
-    ).toBe('收到 Luna 的消息');
-    expect(
-      preview('tool_call', { whiteboardOperation: { action: 'update', boardAgentId: 'owner' } })
-    ).toBe('更新协作白板');
+    const incoming = {
+      text:
+        'private\n' +
+        serializeComposerTag('mar_session_origin', { sessionId: 'child', name: 'Luna' })
+    };
+    expect(preview('user_message', incoming)).toBe('receive Luna');
+    expect(preview('user_message', incoming, ' receive Luna ')).toBe('');
+    expect(preview('user_message', { text: 'private' })).toBe('receive');
+    const board = { whiteboardOperation: { action: 'update', boardAgentId: 'owner' } };
+    expect(preview('tool_call', board)).toBe('更新协作白板');
+    expect(conversationItemText('tool_call', board)).toBe('更新协作白板');
   });
 });
 

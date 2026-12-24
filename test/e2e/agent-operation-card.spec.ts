@@ -50,8 +50,14 @@ for (const [theme, width] of [
     const last = groups.last();
     const firstSummary = first.locator(':scope > summary');
     const lastSummary = last.locator(':scope > summary');
-    await expect(firstSummary).toHaveText(/Agent collaboration\s*8 records/);
-    await expect(lastSummary).toHaveText(/Agent collaboration\s*1 record/);
+    await expect(firstSummary.locator('strong')).toHaveText('Agent collaboration');
+    await expect(firstSummary.locator('.conversation-group-preview')).toHaveText('list profile');
+    await expect(lastSummary.locator('strong')).toHaveText('Agent collaboration');
+    await expect(firstSummary.locator('.conversation-group-meta')).toHaveText('8 records');
+    await expect(lastSummary.locator('.conversation-group-meta')).toHaveText('1 record');
+    await expect(lastSummary.locator('.conversation-group-preview')).toHaveText(
+      'receive Build session'
+    );
     await expect(
       page.locator('.user_message').filter({ hasText: 'The isolated build passed.' })
     ).toHaveCount(0);
@@ -133,14 +139,11 @@ for (const [theme, width] of [
     const messageBody = message.locator(':scope > .mar-conversation-detail-body');
     const fullMessage =
       'The review is ready.\nThe implementation and browser checks passed. Please review the final conversation layout, including how long messages wrap on smaller screens.';
-    await expect(messageSummary.locator('.collaboration-action')).toHaveText('message');
+    await expect(messageSummary.locator('.conversation-tool-preview')).toHaveText(
+      'receive Review session'
+    );
     await expect(messageSummary.locator('.collaboration-source')).toHaveText('child session');
-    await expect(messageSummary).not.toContainText('Review session');
-    const preview = messageSummary.locator('.collaboration-text');
-    await expect(preview).toHaveText(fullMessage);
-    await expect(preview).toHaveCSS('text-overflow', 'ellipsis');
-    await expect(preview).toHaveCSS('white-space', 'nowrap');
-    await expect.poll(() => preview.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await expect(messageSummary).not.toContainText('The review is ready.');
     await expect(messageSummary.locator('time')).toHaveCount(0);
     await expect(message).not.toHaveAttribute('open');
     await expect(messageBody).toHaveCount(0);
@@ -176,7 +179,9 @@ for (const [theme, width] of [
     await expect.poll(() => page.getByTestId('copied-record').textContent()).toBe(fullMessage);
     await expect(last).not.toHaveAttribute('open');
     await page.getByRole('button', { name: 'Add update' }).click();
-    await expect(lastSummary).toHaveText(/Agent collaboration\s*2 records/);
+    await expect(lastSummary.locator('.conversation-group-meta')).toHaveText('2 records');
+    const latestHeading = `receive Test session ${'BrowserChecks'.repeat(10)}`;
+    await expect(lastSummary.locator('.conversation-group-preview')).toHaveText(latestHeading);
     await expect(last).not.toHaveAttribute('open');
     await lastSummary.click();
     await expect(last.locator('.collaboration-source')).toHaveText([
@@ -191,7 +196,11 @@ for (const [theme, width] of [
     );
     const recent = messages.last();
     const recentSummary = recent.locator('summary');
-    await expect(recentSummary).not.toContainText('Test session');
+    const preview = recentSummary.locator('.conversation-tool-preview');
+    await expect(preview).toHaveText(latestHeading);
+    await expect(preview).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(preview).toHaveCSS('white-space', 'nowrap');
+    await expect.poll(() => preview.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
     await recentSummary.click();
     await expect(recent.locator('.conversation-message')).toHaveText('Browser checks passed.');
     const recentSource = recent.locator('.conversation-item-heading > strong');
@@ -251,7 +260,7 @@ test('distinguishes the Chinese source label from the full collaboration heading
   const message = group.locator('.agent-collaboration-message');
   const summary = message.locator(':scope > summary');
   await expect(summary.locator('.collaboration-source')).toHaveText('子会话');
-  await expect(summary).not.toContainText('Review session');
+  await expect(summary.locator('.conversation-tool-preview')).toHaveText('receive Review session');
   await summary.click();
   await expect(message.locator('.conversation-item-heading > strong')).toHaveText(
     '来自子会话 Review session'

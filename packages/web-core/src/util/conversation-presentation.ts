@@ -28,6 +28,7 @@ import {
   toolPresentation,
   toolPresentationReadPaths,
   toolPresentationReadRange,
+  toolPresentationStatus,
   toolPresentationTitle,
   toolPresentationText,
   toolPresentationDetails,
@@ -463,7 +464,7 @@ export function conversationGroupPreview(
 ): string {
   const item = group.items.at(-1);
   if (!item) return '';
-  const { kind, payload, status } = item;
+  const { payload, status } = item;
   const value = conversationPayload(payload);
   let text = '';
   switch (group.type) {
@@ -495,21 +496,32 @@ export function conversationGroupPreview(
       if (change) text = conversationFileName(stringField(change, 'path'));
       break;
     }
-    case 'subagent_group': {
-      if (kind === 'user_message') {
-        const origin = composerMessagePresentation(payload).sessionOrigin;
-        text = origin?.name
-          ? translate('presentation.agentMessageReceivedFrom', { name: origin.name })
-          : translate('presentation.agentMessageReceived');
-        break;
-      }
-      // Reuse the call heading for Agent and whiteboard tools, never the received message body.
-      text = conversationItemText(kind, payload, status);
+    case 'subagent_group':
+      text = conversationCollaborationEntry(item).title;
       break;
-    }
   }
-  const line = previewLine(text);
+  // Collaboration headings contain public names, not source excerpts. Let the row clip them visually.
+  const line = group.type === 'subagent_group' ? text.trim() : previewLine(text);
   return line === processPreview?.trim() ? '' : line;
+}
+
+/** Group and row headings share public metadata. Message bodies belong only in expanded details. */
+export function conversationCollaborationEntry(item: ConversationItem) {
+  if (item.kind !== 'user_message') {
+    return {
+      item,
+      title: conversationItemText(item.kind, item.payload, item.status),
+      meta: toolPresentationStatus(item.status)
+    };
+  }
+  const origin = composerMessagePresentation(item.payload).sessionOrigin;
+  const relation =
+    origin?.relation === 'parent' || origin?.relation === 'child' ? origin.relation : 'other';
+  return {
+    item,
+    title: [translate('presentation.agentMessageReceived'), origin?.name].filter(Boolean).join(' '),
+    meta: origin?.sessionId ? translate(`presentation.agentCollaborationSource.${relation}`) : ''
+  };
 }
 
 export function conversationToolEntries(items: readonly ConversationItem[]): readonly {

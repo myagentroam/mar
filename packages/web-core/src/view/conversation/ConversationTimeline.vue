@@ -20,7 +20,6 @@ import {
   toolPresentation,
   toolPresentationStatus
 } from '../../util/tool-presentation.js';
-import { composerMessagePresentation } from '../../util/composer-message.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { vHistoryMatch } from '../../service/conversation-history-highlight-service.js';
 import { liveReplyAppend } from '../../service/conversation-projection-service.js';
@@ -78,6 +77,7 @@ import {
 import {
   type ConversationDisplayItem,
   conversationApproval,
+  conversationCollaborationEntry,
   conversationGroupPreview,
   type ConversationPreviewGroup,
   conversationFileName,
@@ -619,14 +619,6 @@ function messageTimeTitle(timestamp: number): string {
   return absoluteMessageTime(timestamp);
 }
 
-function collaborationSource(payload: unknown): string | undefined {
-  const origin = composerMessagePresentation(payload).sessionOrigin;
-  if (!origin?.sessionId) return undefined;
-  const relation =
-    origin.relation === 'parent' || origin.relation === 'child' ? origin.relation : 'other';
-  return translate(`presentation.agentCollaborationSource.${relation}`);
-}
-
 function userMessageProps(turn: ConversationTurn, item: ConversationItem) {
   return {
     payload: item.payload,
@@ -972,7 +964,9 @@ function stepDuration(item: ConversationItem): string | undefined {
               </summary>
               <template v-if="groupedItemDisclosure[`group:${displayItem.id}`]">
                 <details
-                  v-for="item in displayItem.items"
+                  v-for="{ item, title, meta } in displayItem.items.map(
+                    conversationCollaborationEntry
+                  )"
                   :key="item.id"
                   :data-history-segment="isHistoryHit(turn, item.id) ? turn.id : undefined"
                   :data-history-item="isHistoryHit(turn, item.id) ? item.id : undefined"
@@ -987,28 +981,13 @@ function stepDuration(item: ConversationItem): string | undefined {
                 >
                   <summary class="mar-disclosure-summary">
                     <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                    <template v-if="item.kind === 'user_message'">
-                      <span class="collaboration-preview">
-                        <span class="collaboration-action">{{
-                          translate('presentation.agentCollaborationMessage')
-                        }}</span>
-                        <span class="collaboration-text">{{
-                          conversationItemText(item.kind, item.payload)
-                        }}</span>
-                      </span>
-                      <span
-                        class="conversation-record-meta collaboration-source"
-                        v-text="collaborationSource(item.payload)"
-                      />
-                    </template>
-                    <template v-else>
-                      <span class="conversation-tool-preview">{{
-                        conversationItemText(item.kind, item.payload, item.status)
-                      }}</span>
-                      <span class="conversation-record-meta">{{
-                        toolPresentationStatus(item.status)
-                      }}</span>
-                    </template>
+                    <span class="conversation-tool-preview">{{ title }}</span>
+                    <span
+                      v-if="meta"
+                      class="conversation-record-meta"
+                      :class="{ 'collaboration-source': item.kind === 'user_message' }"
+                      >{{ meta }}</span
+                    >
                   </summary>
                   <div
                     v-if="groupedItemDisclosure[item.id] && item.kind === 'user_message'"
@@ -2834,24 +2813,6 @@ details.conversation-record-group[open] > details:last-child {
   flex: none;
   margin-inline-start: auto;
   white-space: nowrap;
-}
-
-.collaboration-preview {
-  display: flex;
-  gap: 0.5rem;
-}
-
-.collaboration-action {
-  flex: none;
-}
-
-.collaboration-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.conversation-item summary > .collaboration-source:empty {
-  display: none;
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -1354,9 +1354,9 @@ test('Search opens and focuses only the matching message in a folded Agent colla
   await expect(hit).toBeFocused();
   await expect(hit.locator('.collaboration-message-content')).toContainText(historyText(7));
   expect(await highlightedText(page)).toEqual([needle]);
-  const sibling = pane
-    .locator('details.agent-collaboration-message')
-    .filter({ hasText: 'A different message' });
+  const sibling = pane.locator('details.agent-collaboration-message:not([data-history-item])');
+  await expect(sibling.locator('summary')).toHaveText('receive');
+  await expect(sibling).not.toContainText('A different message');
   await expect(sibling).toBeVisible();
   await expect(sibling.locator('.collaboration-message-content')).toHaveCount(0);
 });

@@ -371,9 +371,7 @@ export const conversationUiEnUS = {
     result: 'Result',
     subagentTask: 'Agent',
     agentCollaborationCount: '{count} record | {count} records',
-    agentMessageReceived: 'Received a message',
-    agentMessageReceivedFrom: 'Received a message from {name}',
-    agentCollaborationMessage: 'message',
+    agentMessageReceived: 'receive',
     agentCollaborationSource: {
       parent: 'parent session',
       child: 'child session',
