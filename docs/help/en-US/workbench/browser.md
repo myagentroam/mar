@@ -33,6 +33,12 @@ Muting stops audio transmission for that tab to this workbench window only. It d
 
 If a tab is playing sound but no speaker appears, open the workbench over HTTPS in a browser that supports Opus decoding through WebCodecs. You can still view and control pages without audio.
 
+## Bookmark a page
+
+Work and Chat share bookmarks for your account in the browser you use to access the workbench. Bookmarks survive closing the remote browser but don’t sync across devices. Clearing site data for the workbench deletes them.
+
+Open a page and select the outlined star in the address bar. The star fills in and the page appears on the bookmarks bar below. Select its title to open it in the current tab. To remove a bookmark, select the filled star on that page or the **×** next to the bookmark. Check the title, then select **Delete**.
+
 ## Browse pages
 
 Closing the last page tab also closes the Browser tab in this side pane. It does not shut down the shared Chromium instance.

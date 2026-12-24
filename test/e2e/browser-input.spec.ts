@@ -2100,3 +2100,74 @@ for (const [locale, width, title, viewport, raster, codec, preference] of [
     }
   });
 }
+
+test('Browser bookmarks use the active page, persist per account and open in the current tab', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
+    protocolSource: true
+  });
+  try {
+    const url = `${fixture.url}browser-input.html?blank-tab`;
+    await page.goto(url);
+    const bar = page.getByRole('navigation', { name: 'Bookmarks' });
+    const add = page.getByRole('button', { name: 'Bookmark this page' });
+    await page.getByRole('combobox', { name: 'Address', exact: true }).fill('other.test');
+    await add.click();
+    await expect(bar.getByRole('button', { name: 'Example page', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 275, height: 550 });
+    const address = page.getByRole('combobox', { name: 'Address', exact: true });
+    expect((await address.boundingBox())!.width).toBeGreaterThan(100);
+    const other = await page.context().newPage();
+    await other.goto(url);
+    await expect(other.getByRole('navigation', { name: 'Bookmarks' })).toBeVisible();
+    await page.goto(`${url}&account=2`);
+    await expect(add).toBeEnabled();
+    await expect(bar).toHaveCount(0);
+    await page.goto(url);
+    await page.getByRole('tab', { name: 'Blank', exact: true }).click();
+    await expect(add).toBeDisabled();
+    const title = bar.getByRole('button', { name: 'Example page', exact: true });
+    const row = bar.locator('.node-browser-bookmark');
+    const background = () => row.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const idle = await background();
+    await title.hover();
+    const hovered = await background();
+    expect(hovered).not.toBe(idle);
+    await title.click();
+    await page.mouse.move(250, 450);
+    expect(await background()).toBe(idle);
+    await expect(page.locator('body')).toHaveAttribute('data-navigated', 'https://example.test/');
+    const remove = bar.getByRole('button', { name: 'Remove bookmark: Example page' });
+    await remove.hover();
+    expect(await background()).toBe(hovered);
+    await remove.click();
+    const dialog = page.getByRole('dialog', { name: 'Delete bookmark' });
+    await expect(dialog).toContainText('Example page');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(dialog).toBeVisible();
+    // A confirmation cannot authorize removal of a later bookmark for the same URL.
+    await other.getByRole('button', { name: 'Remove this bookmark', exact: true }).click();
+    await other.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(bar).toHaveCount(0);
+    await other.getByRole('button', { name: 'Bookmark this page' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(bar).toHaveCount(0);
+    await expect(other.getByRole('navigation', { name: 'Bookmarks' })).toHaveCount(0);
+    await other.close();
+    await page.reload();
+    await add.click();
+    await page.getByRole('button', { name: 'Remove this bookmark', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(bar).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});

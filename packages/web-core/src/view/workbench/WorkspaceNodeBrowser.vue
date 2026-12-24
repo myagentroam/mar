@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
+import {
+  computed,
+  inject,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  useId,
+  watch
+} from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -29,6 +39,11 @@ import type {
   WorkbenchBrowserService
 } from '../../service/workbench-browser-service.js';
 import { browserAddress, isBrowserLoopback } from '../../service/browser-link-routing.js';
+import {
+  ACCOUNT_STORAGE_KEY,
+  unboundAccountStorage
+} from '../../service/account-storage-service.js';
+import { bookmarkAddress, createBrowserBookmarks } from '../../service/browser-bookmark-service.js';
 import BrowserAddressInput from './BrowserAddressInput.vue';
 import BrowserFindBar from './BrowserFindBar.vue';
 import BrowserUploadDialog from './BrowserUploadDialog.vue';
@@ -366,6 +381,54 @@ const external = computed(() => {
   const url = active.value?.url;
   return url?.match(/^https?:\/\//iu) && !isBrowserWorkspacePreview(url) ? url : undefined;
 });
+const storage = inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage)).value;
+const { items: bookmarks, refresh, save } = createBrowserBookmarks(storage);
+onMounted(() => window.addEventListener('storage', refresh));
+onBeforeUnmount(() => window.removeEventListener('storage', refresh));
+const bookmarkUrl = computed(() => bookmarkAddress(active.value?.url));
+const bookmarked = computed(() => bookmarks.value.some((item) => item.url === bookmarkUrl.value));
+const bookmarkLabel = computed(() =>
+  t(bookmarked.value ? 'browser.unbookmark' : 'browser.bookmark')
+);
+async function changeBookmark(url: string, title?: string) {
+  if (title === undefined) {
+    const item = bookmarks.value.find((entry) => entry.url === url);
+    if (!item) return;
+    // A second window can remove the bookmark while this dialog is open.
+    const removed = new AbortController();
+    const signal = AbortSignal.any([lifetime.signal, removed.signal]);
+    const stop = watch(
+      bookmarks,
+      (entries) => {
+        if (
+          !entries.some(
+            (entry) => entry.url === url && entry.id === item.id && entry.title === item.title
+          )
+        )
+          removed.abort();
+      },
+      { flush: 'sync' }
+    );
+    try {
+      await MarMessageBox.confirm(
+        t('browser.confirmBookmark', { title: item.title }),
+        t('browser.deleteBookmark'),
+        {
+          type: 'danger',
+          confirmButtonText: t('browser.delete'),
+          cancelButtonText: t('browser.cancel'),
+          signal
+        }
+      );
+    } catch {
+      return;
+    } finally {
+      stop();
+    }
+    if (signal.aborted) return;
+  }
+  if (!save(url, title)) feedback(t('browser.bookmarkError'), 'error');
+}
 function audioLabel(id: string, label: string) {
   const action = props.browser.audio.action(id);
   return action ? t(`browser.${action}`, { tab: label }) : '';
@@ -1324,6 +1387,19 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         </template>
         <template #suffix>
           <MarButton
+            v-if="storage !== unboundAccountStorage"
+            text
+            class="node-browser-icon mar-icon-action node-browser-star"
+            :icon="bookmarked ? 'star-filled' : 'star'"
+            :aria-label="bookmarkLabel"
+            v-tooltip="bookmarkLabel"
+            :disabled="!hasCommands || !bookmarkUrl"
+            @click="
+              bookmarkUrl &&
+              changeBookmark(bookmarkUrl, bookmarked ? undefined : active?.title || '')
+            "
+          />
+          <MarButton
             tag="a"
             text
             class="node-browser-icon node-browser-address-external"
@@ -1500,6 +1576,32 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         </template>
       </MarDropdown>
     </form>
+    <nav
+      v-if="bookmarks.length"
+      class="node-browser-bookmarks"
+      :aria-label="t('browser.bookmarks')"
+    >
+      <div v-for="item in bookmarks" :key="item.url" class="node-browser-bookmark">
+        <MarButton
+          text
+          icon="web"
+          :disabled="!hasCommands || !active"
+          v-tooltip="item.url"
+          @click="navigateTo(item.url)"
+        >
+          <span dir="auto">{{ item.title }}</span>
+        </MarButton>
+        <button
+          type="button"
+          class="mar-tab-action mar-icon-action mar-icon-action--inline"
+          :aria-label="t('browser.removeBookmark', { title: item.title })"
+          v-tooltip="t('browser.deleteBookmark')"
+          @click="changeBookmark(item.url)"
+        >
+          <MarIcon name="close" aria-hidden="true" />
+        </button>
+      </div>
+    </nav>
     <span v-if="invalid" :id="`${tabPrefix}-address-error`" hidden>{{ t('browser.invalid') }}</span>
     <div ref="body" class="node-browser-body">
       <BrowserFindBar
@@ -1810,10 +1912,22 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   background: radial-gradient(circle at 100% 0, transparent 68%, var(--mar-ui-fill-selection) 72%);
 }
 .node-browser-toolbar {
+  container-type: inline-size;
+  flex-wrap: wrap;
   background: var(--mar-ui-bg-panel);
   gap: 0.125rem;
   padding: 0.375rem;
   border-block-end: 1px solid var(--mar-ui-border-subtle);
+}
+@container (inline-size < 19rem) {
+  .node-browser-toolbar .node-browser-address {
+    order: -1;
+    flex-basis: 100%;
+    margin-inline: 0;
+  }
+  .node-browser-nav {
+    margin-inline-end: auto;
+  }
 }
 .node-browser-address {
   margin-inline: 0.25rem;
@@ -1837,6 +1951,61 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
   inline-size: var(--mar-ui-compact-control-size, 24px);
   flex: none;
 }
+.node-browser-bookmarks {
+  display: flex;
+  flex: none;
+  align-items: center;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  gap: 0.25rem;
+  padding: 0.125rem 0.375rem;
+  background: var(--mar-ui-bg-panel);
+  border-block-end: 1px solid var(--mar-ui-border-subtle);
+}
+.node-browser-bookmark {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: var(--mar-ui-radius-control);
+}
+@media (hover: hover) {
+  .node-browser-bookmark:hover {
+    background: var(--mar-ui-action-hover-overlay);
+  }
+}
+.node-browser-bookmark:has(:focus-visible) {
+  background: var(--mar-ui-action-hover-overlay);
+}
+.node-browser-bookmark .mar-ui-button {
+  --mar-ui-button-hover-bg: transparent;
+  --mar-ui-button-active-bg: transparent;
+  font-size: var(--mar-ui-font-size-meta);
+  padding-inline: 0.25rem;
+  margin-inline-start: 0;
+}
+.node-browser-bookmark span {
+  display: block;
+  max-inline-size: 10rem;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.node-browser-star + .node-browser-address-external {
+  margin-inline-start: 0;
+}
+@media (pointer: fine) {
+  .node-browser-toolbar .node-browser-icon {
+    --mar-ui-action-icon-size: 1rem;
+    inline-size: 1.5rem;
+    min-block-size: 1.5rem;
+    block-size: 1.5rem;
+  }
+  .node-browser-bookmark .mar-ui-button {
+    min-block-size: 1.5rem;
+  }
+}
+.node-browser-star,
 .node-browser-address-external {
   min-block-size: calc(var(--mar-ui-compact-control-size) - 2px);
   outline-offset: -2px;

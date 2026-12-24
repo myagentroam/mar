@@ -1,3 +1,7 @@
+import {
+  ACCOUNT_STORAGE_KEY,
+  createAccountStorage
+} from '../../src/service/account-storage-service.js';
 import { readBrowserRecords } from '@myagentroam/protocol/browser-stream';
 import { computed, defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import type {
@@ -313,6 +317,10 @@ createTooltipApp(
       })
   })
 )
+  .provide(
+    ACCOUNT_STORAGE_KEY,
+    shallowRef(createAccountStorage(localStorage, Number(fixtureOptions.get('account') ?? 1)))
+  )
   .use(i18n)
   .mount('#app');
 await nextTick();
