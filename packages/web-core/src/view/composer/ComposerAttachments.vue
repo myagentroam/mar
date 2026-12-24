@@ -16,6 +16,7 @@ const emit = defineEmits<{
 <template>
   <ComposerAttachmentList
     :attachments="attachments"
+    :error-detail="(attachment) => attachment.error"
     :remove-disabled="removeDisabled"
     @preview="emit('preview', $event)"
     @remove-attachment="emit('removeAttachment', $event)"
@@ -39,9 +40,5 @@ const emit = defineEmits<{
     <small v-else-if="attachment.status === 'COMPLETED'">{{
       translate('generated.composerAttachments.uploaded')
     }}</small>
-    <small v-else class="attachment-error"
-      >{{ translate('generated.composerAttachments.uploadFailed')
-      }}{{ attachment.error ? `: ${attachment.error}` : '' }}</small
-    >
   </ComposerAttachmentList>
 </template>

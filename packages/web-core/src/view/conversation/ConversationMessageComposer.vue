@@ -869,6 +869,8 @@ function attachmentError(attachment: ConversationAttachment): string | undefined
 
 function conversationErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
+    case 'NODE_OFFLINE':
+      return translate('conversationActivity.nodeOffline');
     case 'SECRET_NOT_FOUND':
     case 'UPLOAD_CANCELLED':
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
@@ -1054,6 +1056,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     <template #attachments>
       <ComposerAttachmentList
         class="conversation-attachments"
+        :error-detail="attachmentError"
         :attachments="attachments"
         :remove-disabled="readonly || (draft && submitting)"
         :remove-label="(name) => translate('conversations.removeAttachment', { name })"
@@ -1086,12 +1089,10 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         <small v-else-if="attachment.status === 'COMPLETED'" role="status" aria-live="polite">
           {{ translate('conversations.uploaded') }}
         </small>
-        <small v-else class="attachment-error" role="alert">{{
-          attachmentError(attachment)
-        }}</small>
         <button
           v-if="attachment.status === 'FAILED'"
-          class="mar-text-action"
+          v-tooltip="translate('conversations.retryAttachment')"
+          class="composer-attachment-retry mar-icon-action"
           type="button"
           :disabled="composerReadonly"
           :aria-label="
@@ -1101,7 +1102,7 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
           "
           @click="retryAttachment(attachment.id)"
         >
-          {{ translate('conversations.retryAttachment') }}
+          <MarIcon name="refresh" aria-hidden="true" />
         </button>
       </ComposerAttachmentList>
     </template>

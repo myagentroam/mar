@@ -1,7 +1,9 @@
 <script
   setup
   lang="ts"
-  generic="T extends { id: string; file: File; previewUrl: string | null; name?: string }"
+  generic="
+    T extends { id: string; file: File; previewUrl: string | null; name?: string; status: string }
+  "
 >
 import { fileSizeLabel } from '../../util/file-presentation.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -12,6 +14,7 @@ import { translate } from '../../service/locale-preference-service.js';
 // Each owner supplies its upload state and actions. The list never owns files or object URLs.
 defineProps<{
   readonly attachments: readonly T[];
+  readonly errorDetail: (attachment: T) => string | undefined;
   readonly removeDisabled?: boolean;
   readonly removeLabel?: (name: string) => string;
 }>();
@@ -26,7 +29,10 @@ const emit = defineEmits<{
     <li
       v-for="attachment in attachments"
       :key="attachment.id"
-      :class="{ 'attachment-with-preview': attachment.previewUrl !== null }"
+      :class="{
+        'attachment-with-preview': attachment.previewUrl !== null,
+        'attachment-failed': attachment.status === 'FAILED'
+      }"
     >
       <button
         v-tooltip="
@@ -55,6 +61,14 @@ const emit = defineEmits<{
         >{{ displayName(attachment) }}</span
       >
       <small class="attachment-size">{{ fileSizeLabel(attachment.file.size) }}</small>
+      <small
+        v-if="attachment.status === 'FAILED'"
+        v-tooltip="{ content: errorDetail(attachment), touch: true }"
+        class="attachment-error"
+        role="alert"
+        :aria-description="errorDetail(attachment)"
+        >{{ translate('generated.composerAttachments.uploadFailed') }}</small
+      >
       <slot :attachment="attachment" />
       <button
         v-tooltip="
@@ -74,7 +88,7 @@ const emit = defineEmits<{
         "
         @click="emit('removeAttachment', attachment.id)"
       >
-        <MarIcon name="delete" />
+        <MarIcon name="delete" aria-hidden="true" />
       </button>
     </li>
   </ul>
@@ -137,8 +151,20 @@ const emit = defineEmits<{
   overflow-wrap: anywhere;
 }
 
-.attachment-list :slotted(.attachment-error) {
-  grid-column: 2 / 5;
+.attachment-list li.attachment-failed {
+  row-gap: 0;
+}
+
+.attachment-list li.attachment-failed > :first-child,
+.attachment-list li.attachment-failed > .attachment-size,
+.attachment-list li.attachment-failed > .composer-attachment-remove,
+.attachment-list li :slotted(.composer-attachment-retry) {
+  grid-row: 1 / 3;
+}
+
+.attachment-list .attachment-error {
+  justify-self: start;
+  grid-column: 2;
   grid-row: var(--attachment-status-row, 2);
   color: var(--mar-color-danger-text);
 }
@@ -160,6 +186,12 @@ const emit = defineEmits<{
     grid-row: 2;
   }
 
+  .attachment-list li.attachment-failed .attachment-size {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .attachment-list .attachment-error,
   .attachment-list :slotted(small) {
     grid-column: 2 / 5;
     grid-row: var(--attachment-status-row);
@@ -186,21 +218,22 @@ const emit = defineEmits<{
 }
 
 .composer-attachment-remove {
-  --mar-ui-action-icon-size: 14px;
   --mar-action-hover-color: var(--mar-color-danger-text);
+}
+
+.composer-attachment-remove,
+.attachment-list :slotted(.composer-attachment-retry) {
+  --mar-ui-action-icon-size: 14px;
+  font-size: var(--mar-ui-action-icon-size);
   display: inline-grid;
   width: 24px;
-  min-width: 24px;
   height: 24px;
   place-items: center;
   padding: 0;
-  border: 0;
-  border-radius: var(--mar-radius-control);
-  background: transparent;
-  cursor: pointer;
 }
 
-.composer-attachment-remove:disabled {
+.composer-attachment-remove:disabled,
+.attachment-list :slotted(.composer-attachment-retry:disabled) {
   cursor: not-allowed;
   color: var(--mar-text-disabled);
 }

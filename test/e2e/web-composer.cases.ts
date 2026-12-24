@@ -1023,7 +1023,9 @@ test('New sessions open Composer directly and submit settings with the first mes
     mimeType: 'image/png',
     buffer: Buffer.from('second-image')
   });
-  await expect(page.locator('.attachment-list')).toContainText('上传失败: UPLOAD_TARGET_EXISTS');
+  const failure = page.locator('.attachment-list').getByRole('alert');
+  await expect(failure).toHaveText('上传失败');
+  await expect(failure).toHaveAccessibleDescription('UPLOAD_TARGET_EXISTS');
   await expect(page.locator('.attachment-list li')).toHaveCount(3, { timeout: 2500 });
   composerUploadShouldFail = false;
   await draftComposer.fill('分析这张图片');

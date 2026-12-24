@@ -1124,6 +1124,79 @@ for (const [timing, panel] of [
   });
 }
 
+for (const [width, theme] of [
+  [1280, 'dark'],
+  [320, 'daylight']
+] as const) {
+  test(`Hosted offline attachment keeps both actions aligned at ${width}px`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 800 });
+    await openHostedSend(page, { theme });
+    await page.evaluate(async (path) => {
+      const { localePreferenceService } = await import(path);
+      localePreferenceService().setLocale('zh-CN');
+    }, '/packages/web-core/src/service/locale-preference-service.ts');
+    await page.route('**/uploads/preflight', (route) =>
+      route.fulfill({
+        status: 503,
+        json: {
+          error: {
+            code: 'NODE_OFFLINE',
+            message: 'Node is offline.',
+            requestId: 'attachment-offline'
+          }
+        }
+      })
+    );
+    await page.locator('.conversation-file-input').setInputFiles({
+      name: 'image.png',
+      mimeType: 'image/png',
+      buffer: await readFile('packages/web-core/src/assets/logo-icon.png')
+    });
+    const row = page.locator('.conversation-attachments li');
+    const error = row.getByRole('alert');
+    await expect(error).toHaveText('上传失败');
+    await expect(error).toHaveAccessibleDescription('节点离线');
+    const retry = row.getByRole('button', { name: '重新上传附件“image.png”' });
+    const remove = row.locator('.composer-attachment-remove');
+    const name = (await row.locator('.attachment-name').boundingBox())!;
+    const status = (await error.boundingBox())!;
+    const retryBox = (await retry.boundingBox())!;
+    const removeBox = (await remove.boundingBox())!;
+    expect(status.x).toBe(name.x);
+    expect(status.y).toBeGreaterThanOrEqual(name.y + name.height);
+    expect(retryBox.y).toBe(removeBox.y);
+    expect(retryBox.width).toBe(removeBox.width);
+    expect(retryBox.height).toBe(removeBox.height);
+    expect(retryBox.x + retryBox.width).toBeLessThanOrEqual(removeBox.x);
+    for (const action of [retry, remove]) {
+      await expect(action).toHaveCSS('width', '24px');
+      await expect(action.locator('svg')).toHaveCSS('width', '14px');
+    }
+    expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page
+      .locator('.composer')
+      .screenshot({ path: testInfo.outputPath('offline-attachment.png') });
+    const detail = 'Upload rejected: ' + 'X'.repeat(400);
+    await page.route('**/uploads/preflight', (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          error: { code: 'UPLOAD_REJECTED', message: detail, requestId: 'attachment-rejected' }
+        }
+      })
+    );
+    await retry.click();
+    await expect(error).toHaveAccessibleDescription(detail);
+    await expect(error).toHaveText('上传失败');
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    await expect(remove).toBeInViewport({ ratio: 1 });
+    await remove.click();
+    await expect(row).toHaveCount(0);
+  });
+}
+
 test('Hosted cancelled attachment keeps text unsent until explicit retry succeeds', async ({
   page
 }) => {
@@ -1153,7 +1226,8 @@ test('Hosted cancelled attachment keeps text unsent until explicit retry succeed
     .locator('.conversation-file-input')
     .setInputFiles({ name: 'draft.txt', mimeType: 'text/plain', buffer: Buffer.from('draft') });
   const row = page.locator('.conversation-attachments li');
-  await expect(row.getByRole('alert')).toHaveText('The upload was cancelled.');
+  await expect(row.getByRole('alert')).toHaveText('Upload failed');
+  await expect(row.getByRole('alert')).toHaveAccessibleDescription('The upload was cancelled.');
   await expect(f.send).toBeDisabled();
   await f.input.press('Enter');
   await expect(f.input).toHaveValue('Read the attachment');
@@ -3936,6 +4010,14 @@ for (const [width, theme, cached, failure] of [
     }
     if (cached && failure === 'NODE_OFFLINE') {
       await expect(status).toHaveText('Node offline');
+      const secondary = await status.evaluate((el) =>
+        getComputedStyle(el).getPropertyValue('--mar-text-secondary').trim()
+      );
+      expect(
+        resolvedColorToHex(
+          await status.getByRole('status').evaluate((el) => getComputedStyle(el).color)
+        )
+      ).toBe(secondary.startsWith('#') ? secondary.toLowerCase() : resolvedColorToHex(secondary));
       await expect(status.locator('[data-mar-icon="connection-off"]')).toBeVisible();
       await expect(status.locator('.mar-busy-indicator')).toHaveCount(0);
     } else await expect(status).toHaveCount(0);

@@ -249,7 +249,7 @@ for (const [upload, width, scale, status] of [
   ['direct', 480, 150, 'Uploading 50%'],
   ['direct', 550, 200, 'Uploading 50%'],
   ['direct', 320, 200, 'Uploading 50%'],
-  ['failed', 320, 200, 'UPLOAD_REJECTED_'],
+  ['failed', 320, 200, 'Upload failed'],
   ['completed', 320, 200, 'Uploaded']
 ] as const) {
   test(`Attachment names remain readable (${upload}) at ${scale}% in a ${width}px Composer`, async ({
@@ -355,7 +355,10 @@ test('Long attachment failures keep the file name and removal action visible', a
     `${fixture.url}visual-alignment.html?utility-interaction&composer-layout&upload=failed&theme=dark`
   );
   const list = page.locator('.composer-attachments');
-  await expect(list).toContainText('UPLOAD_REJECTED_' + 'X'.repeat(60));
+  const failure = list.getByRole('alert');
+  await expect(failure).toHaveText('Upload failed');
+  await failure.hover();
+  await expect(page.getByRole('tooltip')).toContainText('UPLOAD_REJECTED_' + 'X'.repeat(60));
   await expect(list.locator('.attachment-name')).toBeVisible();
   await expect(list.locator('.composer-attachment-remove')).toBeInViewport({ ratio: 1 });
   expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
