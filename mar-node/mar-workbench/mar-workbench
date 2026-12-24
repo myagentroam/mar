@@ -22,8 +22,8 @@ Use snapshot.items[].ref until the next snapshot; CSS targets the first match. V
 Preview uses appId and snapshotId from the upload receipt, not a DOM ref. Save its instanceId for stop.
 Check describe.extensions for source=agent, snapshotId and status. Do not stop card or published entries.
 Success: JSON on stdout. Failure: nonzero exit, JSON on stderr (error.code). On timeout, inspect state before acting; never replay an uncertain write.
-This operates the user's real tab. Only available in a manual Run after authorization in Settings > Developer.
-Screenshots require user selection. Upload with marapp only in supported Chat sessions; preview never publishes. Use --value=-text for leading dashes.`);
+This operates the user's real tab. Manual Runs only. If needed, use the session title menu (Allow workbench debugging), then send a new message.
+Screenshots require user selection. Preview never publishes. Use --value=-text for leading dashes.`);
   const fail = () => {
     throw Error('INVALID_ARGUMENT');
   };

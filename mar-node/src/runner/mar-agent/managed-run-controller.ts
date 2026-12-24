@@ -1,4 +1,4 @@
-import { workbenchAccessSkill, workbenchOperatorSkill } from './mini-app-skill.js';
+import { workbenchDebugSkill } from './workbench-debug-skill.js';
 import {
   marAgentEnvelopeInput,
   matchesSteerConfiguration,
@@ -783,7 +783,7 @@ export class MarAgentManagedRunController {
               skills: [
                 ...(extensions.skills ?? []),
                 computerUseHostSkill,
-                ...(manualDebug ? [operator ? workbenchOperatorSkill : workbenchAccessSkill] : []),
+                workbenchDebugSkill,
                 ...(marctlSkill === undefined ? [] : [marctlSkill])
               ]
             },

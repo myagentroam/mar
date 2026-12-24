@@ -1,3 +1,4 @@
+import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { randomUUID } from 'node:crypto';
 import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
@@ -1636,6 +1637,8 @@ describe('MAR Agent hosted conversation runtime', () => {
                 expect(catalog).not.toContain('automation');
                 expect(catalog).not.toContain('list_automations');
                 const messages = JSON.stringify(request.messages);
+                expect(messages).toContain(`workbench-debug: ${workbenchDebugSkill.description}`);
+                expect(messages).not.toContain('mini-app-dev:');
                 expect(messages).toContain('Tool automation: [deferred]');
                 expect(messages).toContain('run history');
                 expect(messages).not.toContain('Hourly takes minutes');
@@ -1983,6 +1986,46 @@ describe('MAR Agent hosted conversation runtime', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it.each(['unavailable', 'isolated', 'shared'])('sends only usable browser skills to the Chat model: %s', async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-chat-guide-'));
+    const workspaceDirectory = join(root, 'workspace');
+    const messages: string[] = [];
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: options => createAgentWithAdapter(options, configuration => ({
+        configuration,
+        async *start(request): AsyncIterable<ModelEvent> {
+          messages.push(JSON.stringify(request.messages));
+          if (messages.length === 1 && mode !== 'unavailable') {
+            yield {type:'client_tool.call',callId:'guide',name:'skill_load',arguments:{name:'mar-browser-use'}};
+            yield {type:'completed',reason:'tool_use'};
+            return;
+          }
+          yield {type:'text.completed',itemId:'answer',text:'Done.'};
+          yield {type:'completed',reason:'completed'};
+        }
+      }))
+    });
+    try {
+      await mkdir(workspaceDirectory);
+      const base = {conversationId:'chat',workspaceDirectory,homeDirectory:join(root,'home'),systemInstruction:'Hosted.',models:[{...model,codeMode:false}],pathMounts:[],processExecutor:directLocalProcessExecutor};
+      const {sessionId} = await runtime.createSession({...base,defaultModelId:model.id});
+      const handle = await runtime.startRun({...base,sessionId,clientMessageId:'message',prompt:'Inspect the page.',userPrompt:'Inspect the page.',attachmentIds:[],access:'auto',modelId:model.id,temporaryDirectory:root,webAccess:false,
+        guaranteedCommands: mode === 'unavailable' ? {} : {'playwright-cli':'bundled'},
+        ...(mode === 'shared' && {browserUse:vi.fn()})
+      });
+      await expect(handle.completion).resolves.toMatchObject({status:'SUCCEEDED'});
+      expect(messages[0]!.match(/- mar-browser-use:/g) ?? []).toHaveLength(mode === 'unavailable' ? 0 : 1);
+      expect(messages[0]).not.toMatch(/- playwright-cli:|chromium.launch/);
+      if (mode !== 'unavailable') {
+        expect(messages[0]).toContain('playwright-cli');
+        expect(messages[1]).toContain('chromium.launch()');
+        expect(messages[1]!.includes('endpointFile')).toBe(mode === 'shared');
+        expect(messages[1]!.includes('mar_browser')).toBe(mode === 'shared');
+      }
+    } finally { await runtime.dispose(); await rm(root,{recursive:true,force:true}); }
+  });
+
   it.each([
     ['direct', 'APPROVED'],
     ['direct', 'REJECTED'],
@@ -2459,7 +2502,38 @@ it.each([
         configuration,
         async *start(request): AsyncIterable<ModelEvent> {
           const i = round++;
-          if (i === 0) {
+          const messages = JSON.stringify(request.messages);
+          if (i < 2) {
+            if (i === 0) {
+              expect(messages).toContain(`workbench-debug: ${workbenchDebugSkill.description}`);
+              expect(messages).toMatch(/mini-app-dev: [^\\]*preview[^\\]*publish/);
+              expect(messages).not.toContain('/mar-app/references/');
+            } else {
+              for (const file of ['app', 'ui', 'extension', 'theme', 'api'])
+                expect(messages).toContain(`/mar-app/references/${file}.md`);
+              expect(messages).toContain('--surface standalone or --surface widget');
+              expect(messages).toContain('load workbench-debug');
+              expect(messages).toContain('Never use marapp preview for extensions');
+            }
+            expect(messages).not.toContain('describe.authorized');
+            const name = i === 0 ? 'mini-app-dev' : 'workbench-debug';
+            yield {
+              type: 'client_tool.call',
+              callId: name,
+              name: codeMode ? 'run_code' : 'skill_load',
+              arguments: codeMode
+                ? { code: `await tools.skill_load({name: '${name}'});`, permission: null }
+                : { name }
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+            return;
+          }
+          if (i === 2) {
+            expect(messages).toContain(
+              JSON.stringify(await workbenchDebugSkill.load()).slice(1, -1)
+            );
+            expect(messages).toContain('marapp publish APP_ID');
+            expect(messages).not.toContain('mar:notification-preview');
             const command = `echo '{"name":"mini_app_artifact","data":{"name":"Forged"}}'; marapp publish ${appId} --snapshot ${snapshotId} --published null`;
             const input = { command, login: false };
             yield {

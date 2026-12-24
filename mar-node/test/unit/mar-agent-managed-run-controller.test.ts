@@ -1,3 +1,5 @@
+import { WorkbenchOperatorControl } from '../../src/service/workbench-operator.js';
+import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { executionActivity } from './support/execution-activity.js';
 import { MarAgentRuntimeModelFactory } from '../../src/runner/mar-agent/runtime-model-factory.js';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -902,7 +904,17 @@ describe('MAR Agent managed run projection', () => {
     }
   });
 
-  it('rebinds Computer Use through the retained MAR Session lifecycle', async () => {
+  it('rebinds Computer Use and keeps debug discovery stable across manual and scheduled Runs', async () => {
+    const operator = new WorkbenchOperatorControl(vi.fn());
+    const releaseTab = vi.fn(async () => {});
+    const local = vi.spyOn(operator, 'local').mockResolvedValue({
+      environment: {
+        MAR_WORKBENCH_ROOT: '/workspace',
+        MAR_WORKBENCH_SOCKET: 'manual',
+        PATH: '/bin'
+      },
+      close: releaseTab
+    });
     const close = vi.fn(async () => undefined);
     const releaseSession = vi.fn(async () => undefined);
     const disposeComputerUse = vi.fn(async () => undefined);
@@ -984,6 +996,11 @@ describe('MAR Agent managed run projection', () => {
                   (skill: import('@myagentroam/agent/host').HostSkill) => skill.name
                 )
               ).toContain('computer-use');
+              expect(extensions?.skills).toContainEqual(workbenchDebugSkill);
+              expect(extensions?.skills).not.toContainEqual(
+                expect.objectContaining({ name: 'mini-app-dev' })
+              );
+              expect(extensions).not.toHaveProperty('environment');
               await options.host.callMcpTool?.(
                 { name: 'mcp__mar_computer__exec', arguments: { code: '' } },
                 signal,
@@ -1039,7 +1056,13 @@ describe('MAR Agent managed run projection', () => {
         syncTitle: vi.fn(),
         emit: vi.fn(),
         emitItem: vi.fn(),
-        run: vi.fn(),
+        operator,
+        run: (id) =>
+          ({
+            workspaceId: 'workspace',
+            initiatedByUserId: 7,
+            ...(id === 'run-2' ? { source: 'SCHEDULED' } : {})
+          }) as import('../../src/runtime-model.js').NodeAgentRun,
         commandState: vi.fn(),
         setCommandState: vi.fn(),
         clearCommandState: vi.fn(),
@@ -1088,6 +1111,14 @@ describe('MAR Agent managed run projection', () => {
     await run({ ...input, runId: 'run-1' });
     await run({ ...input, runId: 'run-2' });
 
+    expect(local).toHaveBeenCalledExactlyOnceWith(
+      7,
+      'workspace',
+      input.sessionId,
+      'run-1',
+      input.cwd
+    );
+    expect(releaseTab).toHaveBeenCalledOnce();
     expect(computerUse.bind).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ runId: 'run-1', sessionId: 'native-session' })

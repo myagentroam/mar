@@ -1,3 +1,4 @@
+import { WorkbenchOperatorControl } from '../../src/service/workbench-operator.js';
 import { ConversationTemplates } from '../../src/hosting/conversation-templates.js';
 import * as bundledCommands from '../../src/bundled-commands.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
@@ -235,6 +236,33 @@ describe('Node hosted conversation watch', () => {
     }
   });
 
+  it('does not request a live tab for a Mini App callback', async () => {
+    const f = await watchFixture();
+    try {
+      const conversationId = await createConversation(f);
+      const id = randomUUID();
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: id,
+        prompt: 'Report status',
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModels: [model],
+        __miniAppDelivery: {
+          appId: randomUUID(),
+          deliveryId: id,
+          callback: true,
+          deadline: Date.now() + 60000
+        }
+      });
+      expect(f.runtime.startRun).toHaveBeenCalledOnce();
+      expect(f.hosted).not.toHaveBeenCalled();
+    } finally {
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await f.service.dispose();
+    }
+  });
+
   it.each(['ordinary', 'manual', 'scheduled', 'review', 'approval'])(
     'limits the PA command source to the prepared chat: %s',
     async (mode) => {
@@ -281,6 +309,7 @@ describe('Node hosted conversation watch', () => {
           undefined
         );
         await send({ ...data, __requestUserId: 7 });
+        expect(f.hosted).toHaveBeenCalledTimes(workWake || mode === 'scheduled' ? 0 : 1);
         const profile = f.processExecutorFactory.mock.calls
           .at(-1)![0]
           .mountedCommands?.find(({ command }) => command.name === 'marpa');
@@ -3939,7 +3968,10 @@ async function watchFixture(
   );
   const automationTool = vi.fn();
   const browserClose = vi.fn(async (_id?: string): Promise<void> => {});
+  const operator = new WorkbenchOperatorControl(vi.fn());
+  const hosted = vi.spyOn(operator, 'hosted');
   const service = new ConversationNodeService({
+    operator,
     browser: {
       capability: () => ({ apiVersion: 1, nodeGeneration: 'generation-hosted', ice: false }),
       close: browserClose,
@@ -3966,6 +3998,7 @@ async function watchFixture(
     readImage: vi.fn(async () => undefined)
   });
   return {
+    hosted,
     browserClose,
     automationTool,
     processExecutorFactory,

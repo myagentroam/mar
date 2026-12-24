@@ -625,7 +625,6 @@ export class ConversationRuns {
           ? { personalInstructions: payload.personalInstructions }
           : {}),
         ...(conversationPreferences !== undefined ? { conversationPreferences } : {}),
-        ...(manualDebug ? { workbenchDebug: !!operator } : {}),
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,

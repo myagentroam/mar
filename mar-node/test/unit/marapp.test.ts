@@ -13,12 +13,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { invokeMarapp } from '../../src/service/marapp-relay.js';
-import {
-  workbenchAccessSkill,
-  miniAppSkill,
-  workbenchOperatorSkill,
-  chatWorkbenchSkill
-} from '../../src/runner/mar-agent/mini-app-skill.js';
+import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
+import { miniAppSkill } from '../../src/runner/mar-agent/mini-app-skill.js';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
 it('loads one discovery guide without inlining the component catalog', async () => {
@@ -32,7 +28,7 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(withoutPalette).not.toContain('#aaccff');
   expect(withoutPalette).not.toContain('Use this snapshot for reference');
   expect(guidance).toContain('Use this snapshot for reference');
-  for (const name of ['app', 'ui', 'extension', 'api', 'theme', 'workbench'])
+  for (const name of ['app', 'ui', 'extension', 'api', 'theme'])
     expect(guidance).toContain('/mar-app/references/' + name + '.md');
   expect(guidance).not.toContain('agent.subscribe');
   expect(guidance).not.toContain('## Build a widget');
@@ -47,18 +43,21 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(guidance).not.toContain('](mini-apps');
 
   expect(guidance).toMatch(/APP_ARTIFACT_FAILED.*draftSnapshotId.*publishedSnapshotId/);
-  expect(workbenchAccessSkill.description).toContain('session title');
-  expect(await workbenchAccessSkill.load()).toContain('Allow workbench debugging');
-  expect(guidance).toContain('Allow workbench debugging');
-  const debug = await workbenchOperatorSkill.load();
+  expect(guidance).toContain('workbench-debug');
+  expect(guidance).not.toContain('Allow workbench debugging');
+});
+
+it('provides access and live preview guidance without development references', async () => {
+  const debug = await workbenchDebugSkill.load();
+  expect(debug).toMatch(/session title.*Allow workbench debugging.*new message/);
+  expect(debug).toContain('manual Run');
+  expect(debug).toContain('Revoke debugging access');
+  expect(debug).toContain('extensions=off');
   expect(debug).toContain('describe.authorized');
-  expect(debug).toContain('--instance');
-  expect(debug).not.toContain('/mar-app/references/');
-  expect(debug).toContain('mar:notification-preview');
-  const chat = await chatWorkbenchSkill.load();
-  expect(chat).toContain('/mar-app/references/workbench.md');
-  expect(chat).not.toContain('mar:notification-preview');
-  expect(chat).toContain('--instance');
+  expect(debug).toContain('extension preview APP_ID --snapshot SNAPSHOT_ID');
+  expect(debug).toContain('extension stop APP_ID --instance INSTANCE_ID');
+  expect(debug).not.toMatch(/mini-app-dev|marapp|mar-app\/references|mar:notification-preview/);
+  expect(Buffer.byteLength(debug)).toBeLessThan(2000);
 });
 it('negotiates the hosted CLI only on the active connection', () => {
   const relay = new RunAuthorizationControl(() => true);
@@ -326,6 +325,7 @@ it('reports incomplete write receipts as unknown without retrying or treating nu
       { env: { ...process.env, MARAPP_SOCKET: socket, MAR_WORKBENCH_SOCKET: socket } }
     );
   try {
+    expect((await run('mar-workbench', '--help')).stdout).toContain('session title');
     await expect(run('marapp', 'list')).rejects.toMatchObject({
       code: 1,
       stdout: expect.stringContaining('MARAPP_UNAVAILABLE')
