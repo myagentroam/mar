@@ -1,10 +1,12 @@
 import { z } from 'zod';
+import { miniAppVersionSchema } from './mini-apps.js';
 export const miniAppsApiVersion = 2;
 export const marappEndpoint = '/api/node/mini-apps/command';
 const id = z.string().uuid();
 export const miniAppArtifactSchema = z.object({
   appId: id,
   snapshotId: id,
+  version: miniAppVersionSchema.optional(),
   name: z.string().max(512).optional(),
   description: z.string().max(2048).optional(),
   app: z.boolean().optional(),

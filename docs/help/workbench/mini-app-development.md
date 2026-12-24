@@ -7,6 +7,8 @@ lastUpdated: 2026-12-24
 
 在 `app.json` 里选择独立页 `app`、小窗 `widget` 或直接运行在工作台的[扩展](mini-apps/extension.md)，可任意组合。只有独立页能分享和安装。只声明小窗就没有独立页。未声明这三项的旧 HTML 包仍按独立页打开。另见[主题](mini-apps/theme.md)、[调试](mini-apps/workbench.md)和[运行接口](mini-apps/api.md)。
 
+在 `app.json` 顶层填写语义版本号，例如 `"version": "1.2.0"`。包内所有入口共用同一版本。发布新代码时请更新版本号，方便用户区分。未填写版本号的旧包仍可用。版本号与接口修订号 `apiRevision` 相互独立。
+
 ## 从 HTML 开始 {#start}
 
 编辑器需要类型提示时，从当前站点下载 `/mini-app-sdk.d.ts` 并加入项目。声明只供编辑器使用，不需要在页面中加载。

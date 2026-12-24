@@ -7,6 +7,8 @@ lastUpdated: 2026-12-24
 
 Choose `app` for a standalone page, `widget` for a panel, and [extension](mini-apps/extension.md) for trusted workbench code. Declare one, two or all three in `app.json`. Only `app` supports sharing and installation. A package declaring only `widget` has no full page. Legacy HTML packages without these declarations still open as pages. See [themes](mini-apps/theme.md), [debugging](mini-apps/workbench.md) and [runtime API](mini-apps/api.md).
 
+Set a semantic version at the top level of `app.json`, for example `"version": "1.2.0"`. All entries share it. Change it when you release new code so users can distinguish updates. Older packages without a version still work. The version is independent of `apiRevision`.
+
 ## Start with HTML {#start}
 
 For editor completion, download `/mini-app-sdk.d.ts` from this site and include it in your project. Do not load the declaration file as a script.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import '../../styles/management-detail.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
@@ -62,17 +62,9 @@ const operation = shallowRef<{
   kind: 'import' | 'update' | 'publish' | 'copy';
   app?: MiniAppSummary;
 }>();
-const container = ref<HTMLElement>();
-const width = ref(0);
-const compact = computed(() => width.value > 0 && width.value < (enterprise.value ? 840 : 740));
-const observer = new ResizeObserver(([entry]) => {
-  if (entry) width.value = entry.contentRect.width;
-});
 onMounted(() => {
-  if (container.value) observer.observe(container.value);
   void refresh();
 });
-onBeforeUnmount(() => observer.disconnect());
 watch(enterprise, (visible) => {
   if (!visible) scope.value = '';
 });
@@ -165,7 +157,7 @@ function canPublish(app: MiniAppSummary) {
 }
 </script>
 <template>
-  <section ref="container" class="mar-management-page" data-testid="mini-app-management">
+  <section class="mar-management-page" data-testid="mini-app-management">
     <MarTabs v-model="tab" :label="t('miniApps.title')">
       <MarTabPane name="manage" :label="t('miniApps.manage')">
         <div class="mar-management-list app-list" v-if="tab === 'manage'">
@@ -237,11 +229,7 @@ function canPublish(app: MiniAppSummary) {
                 t(term || scope || status ? 'miniApps.noResults' : 'miniApps.empty')
               }}</MarRegionStatus></template
             >
-            <MarTableColumn
-              prop="name"
-              sortable
-              :min-width="compact ? 150 : 190"
-              :label="t('miniApps.appEntry')"
+            <MarTableColumn prop="name" sortable min-width="190" :label="t('miniApps.appEntry')"
               ><template #default="{ row }">
                 <div class="identity">
                   <MiniAppIcon
@@ -253,42 +241,22 @@ function canPublish(app: MiniAppSummary) {
                     <MarButton link class="name" @click.stop="selectedId = row.appId">{{
                       row.name
                     }}</MarButton>
-                    <div v-if="compact" class="meta">
-                      {{ row.owner
-                      }}<template v-if="row.audience !== '—'"> · {{ row.audience }}</template>
-                    </div>
+                    <span v-if="row.app.draft.version" class="meta release">{{
+                      row.app.draft.version
+                    }}</span>
                     <div
-                      v-else-if="row.app.draft.description"
+                      v-if="row.app.draft.description"
                       class="meta description"
                       v-tooltip="{ content: row.app.draft.description, overflowOnly: true }"
                     >
                       {{ row.app.draft.description }}
                     </div>
-                    <div v-if="compact" class="tags">
-                      <MarTag
-                        effect="plain"
-                        :type="
-                          row.state === 'published'
-                            ? 'success'
-                            : row.state === 'changed'
-                              ? 'warning'
-                              : 'info'
-                        "
-                        >{{ t('miniApps.' + row.state) }}</MarTag
-                      >
-                    </div>
                   </div>
                 </div>
               </template></MarTableColumn
             >
-            <MarTableColumn
-              v-if="!compact"
-              prop="owner"
-              sortable
-              min-width="146"
-              :label="t('miniApps.scope')"
-            />
-            <MarTableColumn v-if="!compact" min-width="115" :label="t('miniApps.status')"
+            <MarTableColumn prop="owner" sortable min-width="146" :label="t('miniApps.scope')" />
+            <MarTableColumn min-width="115" :label="t('miniApps.status')"
               ><template #default="{ row }"
                 ><MarTag
                   effect="plain"
@@ -304,28 +272,24 @@ function canPublish(app: MiniAppSummary) {
               ></MarTableColumn
             >
             <MarTableColumn
-              v-if="!compact && enterprise"
+              v-if="enterprise"
               prop="audience"
               min-width="105"
               :label="t('miniApps.range')"
             />
-            <MarTableColumn :min-width="compact ? 146 : 286" :label="t('miniApps.actions')"
+            <MarTableColumn min-width="286" :label="t('miniApps.actions')"
               ><template #default="{ row: { app } }">
                 <div @click.stop class="mar-row-actions" :aria-busy="pending.has(app.appId)">
                   <MarButton
-                    v-if="app.canManage && !compact && (app.draft.app || app.draft.widget)"
+                    v-if="app.canManage && (app.draft.app || app.draft.widget)"
                     link
                     icon="play"
                     @click="preview(app)"
                     >{{ t('miniApps.preview') }}</MarButton
                   >
-                  <MarButton
-                    v-if="!compact || !app.canManage"
-                    link
-                    icon="settings"
-                    @click="settings = { app, draft: false }"
-                    >{{ t('miniApps.settings') }}</MarButton
-                  >
+                  <MarButton link icon="settings" @click="settings = { app, draft: false }">{{
+                    t('miniApps.settings')
+                  }}</MarButton>
                   <MarButton
                     v-if="app.canManage"
                     link
@@ -358,7 +322,6 @@ function canPublish(app: MiniAppSummary) {
           v-if="tab === 'mine'"
           :pending="pending"
           @enable="setEnabled"
-          :compact="compact"
           @settings="settings = { app: $event, draft: false }"
           @share="sharing = $event"
         />
@@ -378,6 +341,16 @@ function canPublish(app: MiniAppSummary) {
           detail.appId
         }}</MarDescriptionsItem>
         <MarDescriptionsItem :label="t('miniApps.appEntry')">{{ detail.name }}</MarDescriptionsItem>
+        <MarDescriptionsItem
+          v-if="detail.app.draft.version && detail.state !== 'published'"
+          :label="t('miniApps.draftVersion')"
+          >{{ detail.app.draft.version }}</MarDescriptionsItem
+        >
+        <MarDescriptionsItem
+          v-if="detail.app.published?.version"
+          :label="t('miniApps.publishedVersion')"
+          >{{ detail.app.published.version }}</MarDescriptionsItem
+        >
         <MarDescriptionsItem
           v-if="detail.app.draft.description"
           :label="t('miniApps.description')"
@@ -512,8 +485,7 @@ function canPublish(app: MiniAppSummary) {
   min-width: 0;
 }
 
-.identity,
-.tags {
+.identity {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -527,6 +499,10 @@ function canPublish(app: MiniAppSummary) {
 }
 .details {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.release {
+  margin-inline-start: 8px;
   overflow-wrap: anywhere;
 }
 .name {
@@ -548,18 +524,5 @@ function canPublish(app: MiniAppSummary) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.tags {
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-top: 4px;
-}
-@container management-list (width < 680px) {
-  .identity {
-    align-items: flex-start;
-  }
-  .mar-row-actions {
-    justify-content: flex-end;
-  }
 }
 </style>

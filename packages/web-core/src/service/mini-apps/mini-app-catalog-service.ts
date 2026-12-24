@@ -1,11 +1,16 @@
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
-import { createExtensionCatalog } from './extension-catalog.js';
+import {
+  createExtensionCatalog,
+  publishedExtension,
+  type LocalRelease
+} from './extension-catalog.js';
 import { localizedMiniApp, miniAppSurface, type MiniAppManifest } from '@myagentroam/protocol';
 import { organizationPath, type OrganizationSummary } from '../organization-label.js';
 import { currentLocale, translate as t } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { miniAppsRoot as root, requestMiniAppPreview } from './mini-app-runtime-client.js';
+type RetainedExtension = Omit<LocalRelease, 'appId'> & { version?: string };
 export interface MiniAppSummary {
   appId: string;
   activeShares: number;
@@ -22,6 +27,9 @@ export interface MiniAppSummary {
   enabled: boolean;
   releaseGeneration?: number;
   extensionEnabled?: boolean;
+  retainedExtension?: RetainedExtension | null;
+  extensionUpdate?:
+    { current: number; status: 'pending' | 'unavailable' | 'available' } | undefined;
   pinOrder: number | null;
 }
 export function miniAppUrl(app: MiniAppSummary) {
@@ -46,6 +54,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     return records.value.map((app) => ({
       ...app,
       extensionEnabled: extensions.enabled(app),
+      extensionUpdate: extensions.updateFor(app),
       draft: localizedMiniApp(app.draft, locale),
       published: app.published && localizedMiniApp(app.published, locale)
     }));
@@ -89,10 +98,28 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     loading.value = true;
     try {
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
+      if (current !== generation) return;
+      // Revoke removed entries before waiting on historical metadata. Keep previously
+      // verified targets mounted during refresh; a partial directory never grants access.
+      const visible = new Map(response.items.map((app) => [app.appId, app]));
+      records.value = response.items;
+      synced.value = true;
+      extensions.restrict(visible);
+      const lookups = await Promise.allSettled(
+        extensions.selected.value.map(async (target) => {
+          const app = visible.get(target.appId);
+          if (!app?.published?.extension || app.publishedSnapshotId === target.snapshotId) return;
+          const { release } = await http.request<{ release: RetainedExtension | null }>(
+            `${root}/${encodeURIComponent(target.appId)}/extension-releases/${encodeURIComponent(target.snapshotId)}`,
+            { signal: AbortSignal.timeout(10000) }
+          );
+          if (current === generation) app.retainedExtension = release;
+        })
+      );
       if (current === generation) {
-        records.value = response.items;
-        synced.value = true;
         extensions.sync(response.items, start);
+        const failed = lookups.find((result) => result.status === 'rejected');
+        if (failed) throw failed.reason;
         delay = 1000;
         if (
           needsDirectory ||
@@ -218,13 +245,15 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     async setExtension(
       app: MiniAppSummary,
       enabled: boolean,
-      confirm: (signal: AbortSignal) => Promise<boolean>
+      confirm: (signal: AbortSignal) => Promise<boolean>,
+      activate?: (target: LocalRelease, signal: AbortSignal) => Promise<void>
     ) {
       if (!enabled) {
         extensions.set(app, false);
         return true;
       }
       const { signal } = consent;
+      const before = extensions.baseline();
       if (!account || !(await confirm(signal)) || signal.aborted) return;
       const reviewed = (a: MiniAppSummary) =>
         a.appId === app.appId &&
@@ -235,9 +264,14 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       if (signal.aborted) return;
       const current = items.find(reviewed);
       // A later directory refresh can win the race with this request.
-      if (!current || !records.value.some(reviewed)) {
+      if (!current || !records.value.some(reviewed) || extensions.baseline() !== before) {
         void refresh();
         return false;
+      }
+      if (activate) {
+        await activate(publishedExtension(current), signal);
+        if (signal.aborted || before !== extensions.baseline() || !records.value.some(reviewed))
+          return false;
       }
       extensions.set(current, true);
       return true;

@@ -71,9 +71,27 @@ const displayFields = {
   shortName: label.optional(),
   description: z.string().max(2048).optional()
 };
+// One display version per package. Snapshot identity, not SemVer ordering, governs execution.
+export const miniAppVersionSchema = z
+  .string()
+  .max(128)
+  .regex(
+    /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/u
+  )
+  .refine(
+    (value) =>
+      !value
+        .split('+')[0]!
+        .split('-')
+        .slice(1)
+        .join('-')
+        .split('.')
+        .some((part) => /^0\d+$/u.test(part))
+  );
 export const miniAppManifestSchema = z
   .strictObject({
     apiRevision: z.number().int().positive().safe().default(miniAppApiRevision),
+    version: miniAppVersionSchema.optional(),
     ...displayFields,
     locales: z
       .strictObject({

@@ -97,6 +97,20 @@ it('isolates browser consent and revokes it after an unseen A to B to A release'
     expect(refresh).toHaveBeenCalledOnce();
     expect(local.enabled(a)).toBe(false);
     local.set(a, true);
+    const newer = {
+      ...a,
+      publishedSnapshotId: 'B',
+      releaseGeneration: 2,
+      retainedExtension: { snapshotId: 'A', entry: 'a.css', releaseGeneration: 1 }
+    };
+    local.sync([newer], local.baseline());
+    expect(local.enabled(newer)).toBe(true);
+    expect(local.targets.value[0]?.snapshotId).toBe('A');
+    const removed = { ...newer, retainedExtension: null };
+    local.sync([removed], local.baseline());
+    expect(local.enabled(removed)).toBe(true);
+    expect(local.updateFor(removed)?.status).toBe('unavailable');
+    expect(local.targets.value).toEqual([]);
     local.sync([{ ...a, releaseGeneration: 3 }], local.baseline());
     expect(local.targets.value).toEqual([]);
     expect(local.baseline()).toBeNull();
@@ -153,6 +167,81 @@ it('does not transfer a pending confirmation across account changes or newer rel
     expect(store.size).toBe(0);
     expect(await catalog.setExtension(live, true, async () => true)).toBe(true);
     expect(catalog.extensions.enabled(live)).toBe(true);
+  } finally {
+    catalog.bind('');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('applies revocation even when a different retained release lookup fails and recovers on retry', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k)
+  });
+  const first = {
+    ...app,
+    publishedSnapshotId: 'a',
+    releaseGeneration: 1,
+    published: { ...app.published!, extension: { entry: 'a.css' } }
+  };
+  const second = { ...first, appId: 'other' };
+  const republished = { ...first, appId: 'republished' };
+  let items = [first, second, republished];
+  let offline = true;
+  const started = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const catalog = createMiniAppCatalogService({
+    request: async <T>(url: string) => {
+      if (url.includes('/extension-releases/')) {
+        started.resolve();
+        await resume.promise;
+        if (offline) throw Error('offline');
+        return { release: { snapshotId: 'a', releaseGeneration: 1, entry: 'a.css' } } as T;
+      }
+      return { items } as T;
+    }
+  });
+  try {
+    catalog.bind('one');
+    await catalog.refresh();
+    catalog.extensions.set(first, true);
+    catalog.extensions.set(second, true);
+    catalog.extensions.set(republished, true);
+    items = [
+      { ...second, publishedSnapshotId: 'b', releaseGeneration: 2 },
+      { ...republished, releaseGeneration: 3 }
+    ];
+    const pending = catalog.refresh();
+    await started.promise;
+    try {
+      expect(catalog.extensions.targets.value.some((t) => t.appId === first.appId)).toBe(false);
+      expect(catalog.apps.value.some((a) => a.appId === first.appId)).toBe(false);
+      expect(catalog.apps.value.find((a) => a.appId === second.appId)?.publishedSnapshotId).toBe(
+        'b'
+      );
+      expect(catalog.extensions.targets.value.map((t) => t.appId)).toEqual(['other']);
+    } finally {
+      resume.resolve();
+      await pending;
+    }
+    expect(catalog.extensions.selected.value.map((t) => t.appId)).toEqual(['other']);
+    expect(catalog.extensions.targets.value).toEqual([]);
+    expect(catalog.apps.value[0]?.extensionEnabled).toBe(true);
+    expect(catalog.apps.value[0]?.extensionUpdate?.status).toBe('pending');
+    offline = false;
+    await catalog.refresh();
+    expect(catalog.extensions.targets.value.map((t) => t.snapshotId)).toEqual(['a']);
+    offline = true;
+    items = [{ ...second, publishedSnapshotId: 'c', releaseGeneration: 3 }];
+    await catalog.refresh();
+    await catalog.setExtension(catalog.apps.value[0]!, false, async () => false);
+    offline = false;
+    await catalog.refresh();
+    expect(catalog.extensions.targets.value).toEqual([]);
+    expect(catalog.extensions.baseline()).toBeNull();
   } finally {
     catalog.bind('');
     vi.unstubAllGlobals();

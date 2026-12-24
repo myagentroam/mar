@@ -125,3 +125,21 @@ it('carries only named color values in a Chat palette', () => {
   expect(parse({ theme: 'dark', colors: { accent: '#fff' } })).toBe(false);
   expect(parse({ custom: '#fff' })).toBe(false);
 });
+
+it('shares one optional semantic version across all entries and delivered snapshots', () => {
+  const entries = {
+    app: { entry: 'index.html' },
+    widget: { entry: 'widget.html' },
+    extension: { entry: 'theme.css' }
+  };
+  expect(miniAppManifestSchema.parse(entries).version).toBeUndefined();
+  for (const version of ['0.1.0', '1.2.3-rc.1+build.02', '2.0.0']) {
+    expect(miniAppManifestSchema.parse({ ...entries, version }).version).toBe(version);
+    expect(
+      miniAppArtifactSchema.parse({ appId: randomUUID(), snapshotId: randomUUID(), version })
+        .version
+    ).toBe(version);
+  }
+  for (const version of ['v1.2.3', '01.0.0', '1.0', '1.0.0-01', '1.0.0-beta..2', '1.0.0+'])
+    expect(miniAppManifestSchema.safeParse({ ...entries, version }).success).toBe(false);
+});

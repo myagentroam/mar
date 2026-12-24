@@ -70,7 +70,11 @@ async function publish() {
       <span v-else class="artifact-icon"><MarIcon name="mini-apps" aria-hidden="true" /></span>
     </template>
     <template #kind
-      >{{ t('miniApps.item') }} ·
+      >{{ t('miniApps.item')
+      }}<template v-if="manifest?.version ?? artifact.version">
+        · {{ manifest?.version ?? artifact.version }}</template
+      >
+      ·
       {{
         t(
           published

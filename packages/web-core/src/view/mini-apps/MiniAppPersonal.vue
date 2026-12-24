@@ -5,6 +5,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import MiniAppRelease from './MiniAppRelease.vue';
 import MiniAppSwitches from './MiniAppSwitches.vue';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import {
@@ -19,7 +20,7 @@ import {
   miniAppUrl
 } from '../../service/mini-apps/mini-app-catalog-service.js';
 import MiniAppIcon from './MiniAppIcon.vue';
-defineProps<{ compact: boolean; pending: ReadonlySet<string> }>();
+defineProps<{ pending: ReadonlySet<string> }>();
 const emit = defineEmits<{
   enable: [app: MiniAppSummary, enabled: boolean | null];
   settings: [app: MiniAppSummary];
@@ -32,23 +33,33 @@ const catalog = useMiniAppCatalog();
 const { apps, enterprise, ownerLabel, refreshManagement: refresh, loading, error } = catalog;
 const extensions = useExtensions();
 const changing = ref(new Set<string>());
-async function toggleExtension(app: MiniAppSummary, enabled: boolean) {
+async function toggleExtension(app: MiniAppSummary, enabled: boolean, update = false) {
   if (changing.value.has(app.appId)) return;
   changing.value.add(app.appId);
   try {
-    const changed = await catalog.setExtension(app, enabled, (signal) =>
+    const action = t(update ? 'miniApps.updateExtension' : 'miniApps.enableExtension');
+    const confirm = (signal: AbortSignal) =>
       MarMessageBox.confirm(
-        t('miniApps.enableRisk', { name: app.published?.name ?? app.appId }),
-        t('miniApps.enableExtension'),
-        { signal, confirmButtonText: t('miniApps.enableExtension') }
+        t('miniApps.enableRisk', {
+          name: [app.published?.name ?? app.appId, app.published?.version].filter(Boolean).join(' ')
+        }),
+        action,
+        { signal, confirmButtonText: action }
       ).then(
         () => true,
         () => false
-      )
-    );
+      );
+    const changed =
+      update && extensions
+        ? await extensions.update(app, confirm)
+        : await catalog.setExtension(app, enabled, confirm);
     if (changed === false) showMessage(t('miniApps.releaseChanged'), 'warning');
   } catch (e) {
-    showMessage(t('miniApps.extensionStorageFailed'), 'error', e);
+    showMessage(
+      t(update ? 'miniApps.updateFailed' : 'miniApps.extensionStorageFailed'),
+      'error',
+      e
+    );
   } finally {
     changing.value.delete(app.appId);
   }
@@ -60,6 +71,31 @@ function stateOf(id: string) {
       ? 'previewing'
       : (extensions?.status.value.get(id) ?? 'loading');
 }
+function updateDisabled(id: string) {
+  return !extensions || extensions.safe || stateOf(id) === 'previewing' || changing.value.has(id);
+}
+function releaseNotice(app: MiniAppSummary) {
+  switch (app.extensionUpdate?.status) {
+    case 'pending':
+      return t('miniApps.versionPending');
+    case 'unavailable':
+      return t('miniApps.versionUnavailable');
+  }
+}
+function versions(app: MiniAppSummary) {
+  const update = app.extensionUpdate;
+  const latest = app.published?.version;
+  const old = app.retainedExtension?.version;
+  const same = !!update && old === latest;
+  const label = (version: string | undefined, release: number | undefined) =>
+    version && !same
+      ? version
+      : [version, release === undefined ? '—' : `#${release}`].filter(Boolean).join(' ');
+  return {
+    latest: label(latest, app.releaseGeneration),
+    current: update ? label(old, update.current) : label(latest, app.releaseGeneration)
+  };
+}
 const query = ref('');
 // Only published identities belong here, even for a manager editing a renamed draft.
 const available = computed(() =>
@@ -69,6 +105,8 @@ const available = computed(() =>
           {
             app,
             appId: app.appId,
+            versions: versions(app),
+            notice: releaseNotice(app),
             hasApp: !!miniAppSurface(app.published),
             hasExtension: !!app.published.extension,
             name: app.published.name || app.published.shortName || app.appId,
@@ -88,7 +126,8 @@ const rows = computed(() => {
     )
     .map((row) => ({
       ...row,
-      status: row.hasExtension && row.app.extensionEnabled ? stateOf(row.appId) : undefined
+      status:
+        row.hasExtension && row.app.extensionEnabled && !row.notice ? stateOf(row.appId) : undefined
     }));
 });
 const selectedId = ref<string>();
@@ -134,11 +173,7 @@ watch(detail, (row) => {
           )
         }}</MarRegionStatus></template
       >
-      <MarTableColumn
-        prop="name"
-        sortable
-        :min-width="compact ? 130 : 220"
-        :label="t('miniApps.appEntry')"
+      <MarTableColumn prop="name" sortable min-width="220" :label="t('miniApps.appEntry')"
         ><template #default="{ row }"
           ><div class="identity">
             <MiniAppIcon class="app-icon" :app="row.app" />
@@ -146,6 +181,9 @@ watch(detail, (row) => {
               <MarButton link class="name" @click.stop="selectedId = row.appId">{{
                 row.name
               }}</MarButton>
+              <div v-if="row.notice" class="meta">
+                {{ row.notice }}
+              </div>
               <div class="meta" v-if="row.status && row.status !== 'active'">
                 {{ t('miniApps.extensionState.' + row.status) }}
                 <MarButton
@@ -156,9 +194,9 @@ watch(detail, (row) => {
                   >{{ t('miniApps.retryExtension') }}</MarButton
                 >
               </div>
-              <div v-if="compact" class="meta">{{ row.owner }}</div>
+
               <div
-                v-else-if="row.app.published.description"
+                v-if="row.app.published.description"
                 class="meta description"
                 v-tooltip="{ content: row.app.published.description, overflowOnly: true }"
               >
@@ -168,14 +206,17 @@ watch(detail, (row) => {
           </div></template
         ></MarTableColumn
       >
-      <MarTableColumn
-        v-if="!compact"
-        prop="owner"
-        sortable
-        min-width="140"
-        :label="t('miniApps.scope')"
-      />
-      <MarTableColumn :min-width="compact ? 108 : 170" :label="t('miniApps.enableColumn')">
+      <MarTableColumn prop="owner" sortable min-width="140" :label="t('miniApps.scope')" />
+      <MarTableColumn min-width="174" :label="t('miniApps.currentVersion')">
+        <template #default="{ row }"
+          ><MiniAppRelease
+            :current="row.versions.current"
+            :update="row.app.extensionUpdate && row.versions.latest"
+            :disabled="updateDisabled(row.appId)"
+            @update="toggleExtension(row.app, true, true)"
+        /></template>
+      </MarTableColumn>
+      <MarTableColumn min-width="170" :label="t('miniApps.enableColumn')">
         <template #default="{ row }"
           ><MiniAppSwitches
             :app="row.app"
@@ -186,7 +227,7 @@ watch(detail, (row) => {
             @extension="toggleExtension(row.app, $event)"
         /></template>
       </MarTableColumn>
-      <MarTableColumn :min-width="compact ? 82 : 180" :label="t('miniApps.actions')">
+      <MarTableColumn min-width="180" :label="t('miniApps.actions')">
         <template #default="{ row }">
           <div class="mar-row-actions mar-row-actions--wrap" @click.stop>
             <MarButton link icon="settings" @click="emit('settings', row.app)">{{
@@ -222,7 +263,16 @@ watch(detail, (row) => {
           <MiniAppIcon class="app-icon" :app="detail.app" />
           <div class="summary">
             <strong>{{ detail.name }}</strong>
-            <div class="meta">{{ detail.owner }}</div>
+            <div class="meta">
+              {{ detail.owner
+              }}<template
+                v-if="
+                  detail.app.published?.version && (detail.hasApp || !detail.app.extensionEnabled)
+                "
+              >
+                · {{ t('miniApps.publishedVersion') }} {{ detail.app.published.version }}</template
+              >
+            </div>
           </div>
         </div>
         <div v-if="detail.app.published?.description" class="full-description">
@@ -244,6 +294,32 @@ watch(detail, (row) => {
           @click="emit('enable', detail.app, null)"
           >{{ t('miniApps.restoreEnabled') }}</MarButton
         >
+      </div>
+      <div
+        v-if="detail.hasExtension && (detail.app.extensionEnabled || detail.app.extensionUpdate)"
+        class="choice version"
+      >
+        <div class="summary">
+          <strong>{{
+            t('miniApps.currentExtension', { version: detail.versions.current })
+          }}</strong>
+          <div class="meta" v-if="detail.app.extensionUpdate">
+            {{ t('miniApps.latestExtension', { version: detail.versions.latest }) }} ·
+            {{ detail.notice ?? t('miniApps.keepVersion') }}
+          </div>
+          <div v-if="extensions?.safe || stateOf(detail.appId) === 'previewing'" class="meta">
+            {{ t('miniApps.extensionState.' + stateOf(detail.appId)) }}
+          </div>
+        </div>
+        <MarButton
+          v-if="detail.app.extensionUpdate"
+          link
+          icon="upload"
+          :disabled="updateDisabled(detail.appId)"
+          @click="toggleExtension(detail.app, true, true)"
+          >{{ t('miniApps.updateExtension') }}</MarButton
+        >
+        <span class="meta" v-else>{{ t('miniApps.upToDate') }}</span>
       </div>
       <div class="meta hint">
         <span v-if="detail.hasApp && detail.app.canShare">{{ t('miniApps.personalHint') }}</span>
@@ -306,6 +382,9 @@ watch(detail, (row) => {
   white-space: normal;
   text-align: start;
   font-weight: 500;
+}
+.version .summary {
+  flex-basis: 180px;
 }
 .full-description {
   width: 100%;

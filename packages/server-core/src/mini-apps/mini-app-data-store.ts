@@ -1,3 +1,4 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { MiniAppRevisionConflict } from './mini-app-access.js';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { z } from 'zod';
@@ -181,4 +182,40 @@ export class MiniAppDataStore {
       };
     });
   }
+}
+
+// Both runtime credentials and signed-in extension requests resolve a trusted scope
+// before reaching the same key validation, revision checks and change notification.
+export function registerMiniAppStoreRoutes(
+  app: FastifyInstance,
+  path: string,
+  store: MiniAppDataStore,
+  operation: (request: FastifyRequest, reply: FastifyReply) => Promise<Scope | undefined>
+) {
+  app.get(path, async (request, reply) => {
+    const target = await operation(request, reply);
+    if (!target) return;
+    const query = z
+      .union([z.strictObject({ key: miniAppDataKey }), miniAppListQuery])
+      .parse(request.query);
+    return 'key' in query ? store.get(target, query.key) : store.list(target, query);
+  });
+  app.route({
+    method: ['PUT', 'DELETE'],
+    url: path,
+    handler: async (request, reply) => {
+      const target = await operation(request, reply);
+      if (!target) return;
+      const { key } = z.strictObject({ key: miniAppDataKey }).parse(request.query);
+      const base = z.number().int().safe().nonnegative();
+      if (request.method === 'DELETE') {
+        const { ifRevision } = z.strictObject({ ifRevision: base }).parse(request.body);
+        return store.write(target, key, ifRevision, null);
+      }
+      const { ifRevision, value } = z
+        .strictObject({ ifRevision: base, value: z.unknown().refine((v) => v !== undefined) })
+        .parse(request.body);
+      return store.write(target, key, ifRevision, { value });
+    }
+  });
 }

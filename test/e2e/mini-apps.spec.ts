@@ -1756,7 +1756,28 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(details).not.toBeVisible();
   await expect(row.getByText('草稿有更改')).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(row.getByText('研发中心 / 产品组 · 仅管理者')).toBeVisible();
+  const scrollTable = async () => {
+    await expect
+      .poll(() =>
+        row.evaluate((el) => {
+          for (let box = el.parentElement; box; box = box.parentElement) {
+            if (
+              box.scrollWidth > box.clientWidth &&
+              ['auto', 'scroll'].includes(getComputedStyle(box).overflowX)
+            ) {
+              box.scrollLeft = box.scrollWidth;
+              return box.scrollLeft > 0 && document.documentElement.scrollWidth <= innerWidth;
+            }
+          }
+          return false;
+        })
+      )
+      .toBe(true);
+  };
+  await expect(row.getByText('研发中心 / 产品组', { exact: true })).toBeVisible();
+  await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  await scrollTable();
+  await expect(row.getByRole('button', { name: '预览', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(row.getByRole('button', { name: '撤回' })).toBeInViewport({ ratio: 1 });
   await expect(remove).toBeInViewport({ ratio: 1 });
   let release!: () => void;
@@ -1782,6 +1803,8 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(row.getByText('研发中心 / 产品中心', { exact: true })).toBeVisible();
   const toggle = row.getByRole('switch', { name: '启用：项目周报' });
   await expect(toggle).toBeChecked();
+  await expect(manager.getByText('当前版本', { exact: true })).toBeVisible();
+  await scrollTable();
   await expect(toggle).toBeInViewport({ ratio: 1 });
   try {
     await toggle.click();
@@ -2026,6 +2049,182 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(details).not.toBeVisible();
   await expect(account).toBeChecked();
   await expect(local).not.toBeChecked();
+});
+
+test('Manual extension updates keep the approved release through refresh and failed activation', async ({
+  page,
+  owner
+}) => {
+  const api = '/api/experimental/apps';
+
+  const upload = async (path: string, version: string, fail = false) => {
+    const response = await page.request.post(api + path, {
+      headers: { ...(await owner.headers()), 'content-type': 'application/zip' },
+      data: zip([
+        [
+          'app.json',
+          JSON.stringify({
+            name: '工作台时钟',
+            version,
+            description: '在工作台中显示本地时间。',
+            extension: { entry: 'clock.js' }
+          })
+        ],
+        [
+          'clock.js',
+          fail
+            ? 'export default function(){throw Error("failed")}'
+            : `export default function({store}){window.clockStore=store;document.body.dataset.clock='${version}';return ()=>delete document.body.dataset.clock}`
+        ]
+      ])
+    });
+    expect(response.ok(), String(response.status())).toBe(true);
+    return response.json();
+  };
+  const first = await upload('?creationId=' + randomUUID(), '1.0.0');
+  const base = api + '/' + first.appId;
+  const publish = async (
+    snapshotId: string,
+    expectedPublishedSnapshotId: string | null,
+    action = 'publish'
+  ) => {
+    const res = await page.request.post(base + '/' + action, {
+      headers: await owner.headers(),
+      data: { snapshotId, expectedPublishedSnapshotId }
+    });
+    expect(res.ok(), String(res.status())).toBe(true);
+  };
+  await publish(first.draftSnapshotId, null);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const manager = page.getByTestId('mini-app-management');
+  const open = async () => {
+    await page.goto('/console?view=management&management=mini-apps');
+    await manager.getByRole('tab', { name: '我的应用' }).click();
+  };
+  await open();
+  const row = manager.getByRole('row').filter({ hasText: '工作台时钟' });
+  const toggle = row.getByRole('switch');
+  await toggle.click();
+  await page.getByRole('button', { name: '启用扩展', exact: true }).click();
+  const body = page.locator('body');
+  await expect(body).toHaveAttribute('data-clock', '1.0.0');
+  type ClockWindow = Window & {
+    clockStore: MiniAppFrame['mar']['app']['store'];
+    clockEvents: string[];
+  };
+  const exercise = async () => {
+    const store = (window as unknown as ClockWindow).clockStore;
+    const events: string[] = [];
+    (window as unknown as ClockWindow).clockEvents = events;
+    store.watch('clock/', (event) => events.push(event.type));
+    const key = 'clock/location';
+    const before = await store.get(key);
+    const saved = await store.set(key, 'Shanghai', { ifRevision: before.revision });
+    let conflict = '';
+    try {
+      await store.set(key, 'London', { ifRevision: before.revision });
+    } catch (error) {
+      conflict = (error as { code: string }).code;
+    }
+    const list = await store.list('clock/', { includeValues: true });
+
+    return { conflict, events, first: list.items[0], revision: saved.revision };
+  };
+  const result = await page.evaluate(exercise);
+  expect(result.conflict).toBe('REVISION_CONFLICT');
+  expect(result.events).toContain('resync');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as ClockWindow).clockEvents))
+    .toContain('change');
+  expect(result.first).toMatchObject({ value: 'Shanghai', revision: result.revision });
+  const src = await page.evaluate(
+    () =>
+      performance.getEntriesByType('resource').find((r) => r.name.endsWith('/published/clock.js'))!
+        .name
+  );
+  const save = (id: string, version: string, fail = false) =>
+    upload('/' + first.appId + '/snapshots?expectedDraftSnapshotId=' + id, version, fail);
+  const dataUrl = src
+    .replace('/extensions/', '/extension-data/')
+    .replace('/clock.js', '?key=clock%2Flocation');
+  const broken = await save(first.draftSnapshotId, '1.0.1', true);
+  expect(
+    (await page.request.get(src.replace(first.draftSnapshotId, broken.draftSnapshotId))).status()
+  ).toBe(403);
+  expect(
+    (
+      await page.request.get(dataUrl.replace(first.draftSnapshotId, broken.draftSnapshotId))
+    ).status()
+  ).toBe(403);
+  await publish(broken.draftSnapshotId, first.draftSnapshotId);
+  await open();
+  await expect(toggle).toBeChecked();
+  await expect(body).toHaveAttribute('data-clock', '1.0.0');
+  expect((await page.request.get(src)).ok()).toBe(true);
+  expect(await (await page.request.get(dataUrl)).json()).toMatchObject({ value: 'Shanghai' });
+  const details = page.getByRole('dialog', { name: '应用详情' });
+  const update = details.getByRole('button', { name: '更新扩展' });
+  const confirm = page.getByRole('dialog', { name: '更新扩展' });
+  const direct = row.getByRole('button', { name: /^更新 1\./ });
+  await expect(direct).toHaveText('更新 1.0.1');
+  await expect(direct.locator('.mar-ui-tag')).toBeVisible();
+  await direct.click();
+  await expect(details).not.toBeVisible();
+  await confirm.getByRole('button', { name: '更新扩展' }).click();
+  await expect(page.getByText(/更新失败，未更改/)).toBeVisible();
+  await expect(body).toHaveAttribute('data-clock', '1.0.0');
+  const next = await save(broken.draftSnapshotId, '1.1.0');
+  await publish(next.draftSnapshotId, broken.draftSnapshotId);
+  await open();
+  await expect(row).toContainText('1.1.0');
+  await expect(direct).toBeVisible();
+  await row.getByRole('button', { name: '工作台时钟' }).click();
+  await expect(update.locator('[data-mar-icon="upload"]')).toBeVisible();
+  await expect(details).toContainText('当前扩展 1.0.0');
+  await update.click();
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(body).toHaveAttribute('data-clock', '1.0.0');
+  await page.keyboard.press('Escape');
+  await direct.click();
+  await confirm.getByRole('button', { name: '更新扩展' }).click();
+  await expect(direct).toHaveCount(0);
+  await row.getByRole('button', { name: '工作台时钟' }).click();
+  await expect(details).toContainText('已是最新版本');
+  await expect(body).toHaveAttribute('data-clock', '1.1.0');
+  await open();
+  await expect(body).toHaveAttribute('data-clock', '1.1.0');
+  const readAndDelete = await page.evaluate(async () => {
+    const store = (window as unknown as ClockWindow).clockStore;
+    const key = 'clock/location';
+    const saved = await store.get(key);
+    await store.delete(key, { ifRevision: saved.revision });
+    return [saved.value, (await store.get(key)).exists];
+  });
+  expect(readAndDelete).toEqual(['Shanghai', false]);
+  await toggle.click();
+  await expect(body).not.toHaveAttribute('data-clock', '1.1.0');
+  expect(
+    await page.evaluate(async () => {
+      try {
+        await (window as unknown as ClockWindow).clockStore.get('clock/location');
+        return false;
+      } catch {
+        return true;
+      }
+    })
+  ).toBe(true);
+  await toggle.click();
+  await page.getByRole('button', { name: '启用扩展', exact: true }).click();
+  await expect(body).toHaveAttribute('data-clock', '1.1.0');
+  await publish(next.draftSnapshotId, next.draftSnapshotId, 'unpublish');
+  await publish(next.draftSnapshotId, null);
+  expect((await page.request.get(src)).status()).toBe(403);
+  expect((await page.request.get(dataUrl)).status()).toBe(403);
+  await open();
+  await expect(toggle).not.toBeChecked();
+  await expect(body).not.toHaveAttribute('data-clock', '1.1.0');
+  await page.goto('about:blank');
 });
 
 test('Official extensions load together in the workbench and are skipped on safe launch', async ({

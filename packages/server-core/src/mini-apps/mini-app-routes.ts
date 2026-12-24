@@ -15,7 +15,11 @@ import { exportMiniAppPackage } from './mini-app-package.js';
 import { MiniAppSnapshotConflict, MiniAppRevisionConflict } from './mini-app-access.js';
 import { MiniAppSettingsRepository } from './mini-app-settings-repository.js';
 import { createMiniAppEventHub } from './mini-app-event-hub.js';
-import { MiniAppDataStore, miniAppDataKey, miniAppListQuery } from './mini-app-data-store.js';
+import {
+  MiniAppDataStore,
+  miniAppDataKey,
+  registerMiniAppStoreRoutes
+} from './mini-app-data-store.js';
 import { registerZipBody } from '../zip-body.js';
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -264,6 +268,7 @@ export function registerMiniAppRoutes(
     });
     registerMiniAppResourceRoutes(app, runs.resource);
     registerExtensionRoutes(app, item, {
+      store,
       access,
       pool,
       snapshots,
@@ -675,30 +680,7 @@ export function registerMiniAppRoutes(
       const { key } = z.strictObject({ key: miniAppDataKey }).parse(request.query);
       return settings.config(target, key);
     });
-    app.get(runtime + '/data', async (request) => {
-      const target = await operation(request);
-      const query = z
-        .union([z.strictObject({ key: miniAppDataKey }), miniAppListQuery])
-        .parse(request.query);
-      return 'key' in query ? store.get(target, query.key) : store.list(target, query);
-    });
-    app.route({
-      method: ['PUT', 'DELETE'],
-      url: runtime + '/data',
-      handler: async (request) => {
-        const target = await operation(request);
-        const { key } = z.strictObject({ key: miniAppDataKey }).parse(request.query);
-        const base = z.number().int().safe().nonnegative();
-        if (request.method === 'DELETE') {
-          const { ifRevision } = z.strictObject({ ifRevision: base }).parse(request.body);
-          return store.write(target, key, ifRevision, null);
-        }
-        const { ifRevision, value } = z
-          .strictObject({ ifRevision: base, value: z.unknown().refine((v) => v !== undefined) })
-          .parse(request.body);
-        return store.write(target, key, ifRevision, { value });
-      }
-    });
+    registerMiniAppStoreRoutes(app, runtime + '/data', store, operation);
     app.post(runtime + '/renew', async (request, reply) => {
       const { runtimeId } = z.object({ runtimeId: z.string() }).parse(request.params);
       const expiresAt = await runs.renew(

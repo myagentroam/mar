@@ -25,7 +25,9 @@ Personal apps are enabled by default when published. Organization managers can c
 
 An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Admin → MAR Mini Apps → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
 
-Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. After a release change review the new code and enable it again. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
+Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
+
+In **My apps**, enabled extensions keep their current version when a new one is published. Review the source before selecting **Update** next to the version or **Update extension** in the details. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
 
 **MAR Bot** shows the unread count in a bubble above its head. Select the bubble or the robot to see unread notifications. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides the count. The robot still opens unread notifications, or shows usage when none remain.
 
@@ -41,7 +43,7 @@ For a one-off tool, use the draft on the card without publishing. To keep workin
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
 3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
 
-Under **Admin → MAR Mini Apps → Manage**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, open previews from the details. Managers can preview drafts even before publication or with personal access turned off.
+Under **Admin → MAR Mini Apps → Manage**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, swipe horizontally within the table to see more columns and actions. Managers can preview drafts even before publication or with personal access turned off.
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. Before handing off a personal draft, check the code and assets for secrets or other private content.
 

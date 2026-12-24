@@ -9,8 +9,13 @@ export type MiniAppFrame = typeof window & {
       agent: { get(key: string): Promise<unknown> };
       store: {
         watch(prefix: string, receive: (event: MiniAppStoreChange) => void): () => void;
-        get(key: string): Promise<{ revision: number }>;
-        set(key: string, value: unknown, options: { ifRevision: number }): Promise<unknown>;
+        get(key: string): Promise<{ revision: number; value: unknown; exists: boolean }>;
+        set(
+          key: string,
+          value: unknown,
+          options: { ifRevision: number }
+        ): Promise<{ revision: number }>;
+        delete(key: string, options: { ifRevision: number }): Promise<{ revision: number }>;
         list(
           prefix: string,
           options: { includeValues: boolean }

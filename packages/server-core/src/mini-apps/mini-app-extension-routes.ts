@@ -1,3 +1,4 @@
+import { registerMiniAppStoreRoutes, type MiniAppDataStore } from './mini-app-data-store.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Pool } from 'mysql2/promise';
 import { z } from 'zod';
@@ -29,6 +30,7 @@ export function registerExtensionRoutes(
   item: string,
   ctx: {
     pool: Pool;
+    store: MiniAppDataStore;
     access: MiniAppAccess;
     snapshots: MiniAppSnapshotRepository;
     previews: ReturnType<typeof createExtensionPreviews>;
@@ -89,6 +91,61 @@ export function registerExtensionRoutes(
     if (t?.sessionHash === actor.sessionHash && t.appId === appId) refs.delete(instance);
     return reply.code(204).send();
   });
+  // Resolve only the browser's selected release, never enumerate an application's history.
+  app.get(item + '/extension-releases/:snapshot', async (req, reply) => {
+    const actor = ctx.read(req, reply);
+    if (!actor) return;
+    const { appId, snapshot } = z.object({ appId: uuid, snapshot: uuid }).parse(req.params);
+    const row = await ctx.access.require(ctx.pool, actor.userId, appId, 'use');
+    return {
+      release: row.published_id ? await snapshots.retainedExtension(appId, snapshot) : null
+    };
+  });
+  const identity = z.object({
+    account: z.string(),
+    appId: uuid,
+    snapshot: uuid,
+    instance: z.union([uuid, z.literal('published')])
+  });
+  async function authorize(
+    actor: Actor,
+    { account, appId, snapshot, instance }: z.infer<typeof identity>
+  ) {
+    if (account !== String(actor.userId)) return false;
+    if (instance === 'published') {
+      const row = await ctx.access.require(ctx.pool, actor.userId, appId, 'use');
+      return (
+        !!row.published_id &&
+        (row.published_id === snapshot
+          ? snapshots.hasExtension(appId, snapshot)
+          : !!(await snapshots.retainedExtension(appId, snapshot)))
+      );
+    }
+    const t = refs.get(instance);
+    if (
+      !t ||
+      t.sessionHash !== actor.sessionHash ||
+      t.userId !== actor.userId ||
+      t.appId !== appId ||
+      t.snapshotId !== snapshot ||
+      !ctx.active(actor, t.connectionId)
+    )
+      return false;
+    await ctx.access.require(ctx.pool, actor.userId, appId, 'manage');
+    return true;
+  }
+  registerMiniAppStoreRoutes(
+    app,
+    item + '/extension-data/:account/:snapshot/:instance',
+    ctx.store,
+    async (req, reply) => {
+      const actor = req.method === 'GET' ? ctx.read(req, reply) : ctx.write(req, reply);
+      if (!actor) return;
+      const target = identity.parse(req.params);
+      if (!(await authorize(actor, target))) throw Error('APP_PREVIEW_INVALID');
+      return { userId: actor.userId, appId: target.appId };
+    }
+  );
   // Relative imports, fonts and images resolve inside one immutable snapshot directory.
   app.get(
     item + '/extensions/:account/:snapshot/:instance/*',
@@ -102,38 +159,11 @@ export function registerExtensionRoutes(
       });
       const actor = ctx.read(req, reply);
       if (!actor) return;
-      const {
-        account,
-        appId,
-        snapshot,
-        instance,
-        '*': raw
-      } = z
-        .object({
-          account: z.string(),
-          appId: uuid,
-          snapshot: uuid,
-          instance: z.union([uuid, z.literal('published')]),
-          '*': z.string()
-        })
-        .parse(req.params);
-      const file = htmlPreviewResourcePath(raw);
-      if (!file || account !== String(actor.userId)) return reply.code(404).send();
-      if (instance === 'published') {
-        const row = await ctx.access.require(ctx.pool, actor.userId, appId, 'use');
-        if (row.published_id !== snapshot) return reply.code(403).send();
-      } else {
-        const t = refs.get(instance);
-        if (
-          !t ||
-          t.sessionHash !== actor.sessionHash ||
-          t.appId !== appId ||
-          t.snapshotId !== snapshot ||
-          !ctx.active(actor, t.connectionId)
-        )
-          return reply.code(403).send();
-        await ctx.access.require(ctx.pool, actor.userId, appId, 'manage');
-      }
+      const target = identity.extend({ '*': z.string() }).parse(req.params);
+      const { snapshot, instance } = target;
+      const file = htmlPreviewResourcePath(target['*']);
+      if (!file || target.account !== String(actor.userId)) return reply.code(404).send();
+      if (!(await authorize(actor, target))) return reply.code(403).send();
       const data = await snapshots.file(snapshot, file);
       if (!data) return reply.code(404).send();
       if (instance === 'published')

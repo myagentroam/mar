@@ -1,22 +1,40 @@
-import { shallowRef } from 'vue';
+import { computed, shallowRef } from 'vue';
 import type { ExtensionTarget } from './extension-host.js';
 import type { MiniAppSummary } from './mini-app-catalog-service.js';
 
-type LocalRelease = Pick<ExtensionTarget, 'appId' | 'snapshotId' | 'entry'> & {
+export type LocalRelease = Pick<ExtensionTarget, 'appId' | 'snapshotId' | 'entry'> & {
   releaseGeneration: number;
 };
 function matches(t: LocalRelease, a: MiniAppSummary) {
+  if (t.appId !== a.appId || !a.published?.extension) return false;
+  if (t.snapshotId === a.publishedSnapshotId)
+    return t.releaseGeneration === a.releaseGeneration && t.entry === a.published.extension.entry;
+  const old = a.retainedExtension;
   return (
-    t.appId === a.appId &&
-    t.snapshotId === a.publishedSnapshotId &&
-    t.releaseGeneration === a.releaseGeneration &&
-    t.entry === a.published?.extension?.entry
+    !!old &&
+    t.snapshotId === old.snapshotId &&
+    t.releaseGeneration === old.releaseGeneration &&
+    t.entry === old.entry
   );
+}
+export function publishedExtension(app: MiniAppSummary): LocalRelease {
+  if (!app.publishedSnapshotId || !app.published?.extension || app.releaseGeneration === undefined)
+    throw Error('UNAVAILABLE');
+  return {
+    appId: app.appId,
+    snapshotId: app.publishedSnapshotId,
+    entry: app.published.extension.entry,
+    releaseGeneration: app.releaseGeneration
+  };
 }
 /** Browser-local consent is the only activation source. Directory synchronization
  * can remove stale consent, never grant it or overwrite a newer tab's decision. */
 export function createExtensionCatalog(refresh: () => void) {
-  const targets = shallowRef<LocalRelease[]>([]);
+  const selected = shallowRef<LocalRelease[]>([]);
+  const directory = shallowRef<MiniAppSummary[]>([]);
+  const targets = computed(() =>
+    selected.value.filter((t) => directory.value.some((a) => matches(t, a)))
+  );
   let key = '';
   function baseline() {
     try {
@@ -53,18 +71,18 @@ export function createExtensionCatalog(refresh: () => void) {
     if (!key) throw Error('NO_ACCOUNT');
     if (next.length) localStorage.setItem(key, JSON.stringify(next));
     else localStorage.removeItem(key);
-    targets.value = next;
   }
   function changed(e: StorageEvent) {
     if (e.key === key || e.key === null) {
-      targets.value = read();
+      selected.value = read();
       refresh();
     }
   }
   function bind(account: string) {
     window.removeEventListener('storage', changed);
+    directory.value = [];
     key = account ? 'mar.extensions.' + account : '';
-    targets.value = read();
+    selected.value = read();
     if (key) window.addEventListener('storage', changed);
   }
   function sync(items: MiniAppSummary[], start: string | null) {
@@ -73,40 +91,67 @@ export function createExtensionCatalog(refresh: () => void) {
       refresh();
       return;
     }
+    directory.value = items;
     const stored = read();
-    const next = stored.filter((t) => items.some((a) => matches(t, a)));
+    const next = stored.filter((t) =>
+      items.some(
+        (a) =>
+          matches(t, a) ||
+          (a.appId === t.appId &&
+            a.published?.extension &&
+            a.publishedSnapshotId !== t.snapshotId &&
+            // A missing or unverified release may be retried, but is not a runnable target.
+            !a.retainedExtension)
+      )
+    );
     if (next.length !== stored.length) {
       try {
         write(next);
       } catch {
-        targets.value = next;
+        /* Storage failure must not keep revoked code running. */
       }
-    } else targets.value = next;
+    }
+    selected.value = next;
   }
   function set(app: MiniAppSummary, enabled: boolean) {
     const next = read().filter((t) => t.appId !== app.appId);
-    if (enabled) {
-      if (
-        !app.publishedSnapshotId ||
-        !app.published?.extension ||
-        app.releaseGeneration === undefined
-      )
-        throw Error('UNAVAILABLE');
-      next.push({
-        appId: app.appId,
-        snapshotId: app.publishedSnapshotId,
-        entry: app.published.extension.entry,
-        releaseGeneration: app.releaseGeneration
-      });
-    }
+    if (enabled) next.push(publishedExtension(app));
     write(next);
+    selected.value = next;
   }
   return {
     bind,
     baseline,
     targets,
+    restrict(visible: ReadonlyMap<string, MiniAppSummary>) {
+      const revoked = targets.value.filter((target) => {
+        const next = visible.get(target.appId);
+        return (
+          !next?.published?.extension ||
+          (next.publishedSnapshotId === target.snapshotId && !matches(target, next))
+        );
+      });
+      if (revoked.length)
+        directory.value = directory.value.filter((a) => !revoked.some((t) => t.appId === a.appId));
+    },
+    selected,
     sync,
     set,
-    enabled: (app: MiniAppSummary) => targets.value.some((t) => matches(t, app))
+    updateFor(app: MiniAppSummary): MiniAppSummary['extensionUpdate'] {
+      const local = selected.value.find((t) => t.appId === app.appId);
+      if (!local || !app.published?.extension || local.snapshotId === app.publishedSnapshotId)
+        return;
+      return {
+        current: local.releaseGeneration,
+        status:
+          app.retainedExtension === undefined
+            ? 'pending'
+            : app.retainedExtension === null
+              ? 'unavailable'
+              : 'available'
+      };
+    },
+    // The switch controls local consent. Only verified entries in targets can run.
+    enabled: (app: MiniAppSummary) => selected.value.some((t) => t.appId === app.appId)
   };
 }

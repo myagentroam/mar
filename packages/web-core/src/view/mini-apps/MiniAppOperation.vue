@@ -116,7 +116,14 @@ async function submit(asNew = false) {
     <MarForm label-position="top" @submit.prevent>
       <p v-if="kind === 'copy'">{{ t('miniApps.copyPrompt', { name }) }}</p>
       <div v-else-if="app" class="target">
-        {{ name }} ·
+        {{ name
+        }}<template v-if="app.draft.version">
+          ·
+          <template v-if="kind === 'publish' && app.published?.version && !rangeOnly"
+            >{{ app.published.version }} → </template
+          >{{ app.draft.version }}</template
+        >
+        ·
         {{ catalog.ownerLabel(app.organizationId) }}
       </div>
       <MarFormItem

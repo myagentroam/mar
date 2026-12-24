@@ -1,4 +1,6 @@
 import { shallowRef, watch, type Ref } from 'vue';
+import { extensionStore } from './mini-app-store-client.js';
+import type { createMiniAppCatalogService } from './mini-app-catalog-service.js';
 import { miniAppsRoot } from './mini-app-runtime-client.js';
 
 export interface ExtensionTarget {
@@ -23,7 +25,11 @@ export function sameTarget(a: ExtensionTarget, b: ExtensionTarget) {
 
 /** One owner for the mounted styles and module lifetimes. Reconciliation never
  * touches account settings or makes a decision about which releases are trusted. */
-export function createExtensionHost(state: Ref<WorkbenchState>, paletteChanged: () => void) {
+export function createExtensionHost(
+  state: Ref<WorkbenchState>,
+  paletteChanged: () => void,
+  catalog: Pick<ReturnType<typeof createMiniAppCatalogService>, 'http' | 'live'>
+) {
   const failures = new Map<string, Pick<Instance, 'target' | 'stage'>>();
   const running = new Map<string, Instance>();
   const status = shallowRef(new Map<string, 'loading' | 'active' | 'failed'>());
@@ -101,6 +107,13 @@ export function createExtensionHost(state: Ref<WorkbenchState>, paletteChanged: 
       snapshotId,
       accountScope,
       preview: !!instanceId,
+      store: extensionStore(
+        catalog.http,
+        catalog.live,
+        `${miniAppsRoot}/${appId}/extension-data/${accountScope}/${snapshotId}/${instanceId ?? 'published'}`,
+        i.target,
+        signal
+      ),
       workbench
     });
     if (typeof cleanup === 'function') {

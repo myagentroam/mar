@@ -1,3 +1,4 @@
+import type { LocalRelease } from './extension-catalog.js';
 import {
   computed,
   inject,
@@ -13,7 +14,7 @@ import {
   type ExtensionTarget,
   type WorkbenchState
 } from './extension-host.js';
-import type { createMiniAppCatalogService } from './mini-app-catalog-service.js';
+import type { createMiniAppCatalogService, MiniAppSummary } from './mini-app-catalog-service.js';
 import { miniAppsRoot } from './mini-app-runtime-client.js';
 import { translate as t } from '../locale-preference-service.js';
 import { MarMessageBox, useMessageBoxSignal } from '../message-box-service.js';
@@ -38,9 +39,10 @@ export function installExtensions(
   state: Ref<WorkbenchState>,
   paletteChanged: () => void
 ) {
-  const host = createExtensionHost(state, paletteChanged);
+  const host = createExtensionHost(state, paletteChanged, catalog);
   const active = new Map<string, Preview>(),
     pending = new Map<string, Preview>();
+  const updates = new Map<string, LocalRelease>();
   const previews = shallowRef<Preview[]>([]);
   const safe = extensionsOff;
   const available = computed(() => !safe && !!account.value && !!connection());
@@ -53,6 +55,19 @@ export function installExtensions(
     const wanted = new Map<string, ExtensionTarget>(
       catalog.extensions.targets.value.map((a) => [a.appId, a])
     );
+    updates.forEach((t, id) => {
+      if (
+        catalog.apps.value.some(
+          (a) =>
+            a.appId === id &&
+            a.publishedSnapshotId === t.snapshotId &&
+            a.releaseGeneration === t.releaseGeneration &&
+            a.extensionUpdate
+        )
+      )
+        wanted.set(id, t);
+      else updates.delete(id);
+    });
     active.forEach((p, id) => wanted.set(id, p));
     host.align(scope, wanted);
   }
@@ -216,8 +231,38 @@ export function installExtensions(
         showMessage(errorMessage(e), 'error', e);
     }
   }
+  // Mount a candidate in this tab only. Other tabs see it only after successful activation.
+  async function update(app: MiniAppSummary, confirm: (signal: AbortSignal) => Promise<boolean>) {
+    const id = app.appId;
+    let candidate: ExtensionTarget | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await catalog.setExtension(app, true, confirm, async (target, signal) => {
+        if (safe || currentPreview(id) || updates.has(id)) throw Error('UNAVAILABLE');
+        candidate = target;
+        updates.set(id, target);
+        align();
+        const instance = host.instance(id)!;
+        await Promise.race([
+          instance.ready,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(Error('UPDATE_TIMEOUT')), 30000);
+          })
+        ]);
+        signal.throwIfAborted();
+        if (host.instance(id) !== instance) throw Error('RELEASE_CHANGED');
+      });
+    } finally {
+      clearTimeout(timer);
+      if (candidate && updates.get(id) === candidate) {
+        updates.delete(id);
+        align();
+      }
+    }
+  }
   function reset(scope: string) {
     remove(() => true, false);
+    updates.clear();
     host.clear();
     catalog.bind(scope);
   }
@@ -226,6 +271,7 @@ export function installExtensions(
   watch(catalog.extensions.targets, align, { immediate: true });
   watch(catalog.apps, (apps) => {
     if (!account.value || !catalog.synced.value) return;
+    if (updates.size) align();
     remove((p) => !apps.some((a) => a.appId === p.appId && a.canManage));
   });
   onBeforeUnmount(() => reset(''));
@@ -235,6 +281,7 @@ export function installExtensions(
     state,
     previews,
     preview,
+    update,
     previewCard,
     stopPreview,
     status: host.status,

@@ -67,6 +67,8 @@ const coreReferences = [
   ['user_mar_agent_image_model_orders', 'image_model_id', 'mar_agent_image_models', 'id'],
   ['mail_deliveries', 'user_id', 'users', 'id']
 ] as const;
+const extensionColumn =
+  'ALTER TABLE mini_app_snapshots ADD COLUMN extension_generation int unsigned DEFAULT NULL';
 const releaseColumn =
   'ALTER TABLE mini_apps ADD COLUMN release_generation int unsigned NOT NULL DEFAULT 0';
 export const CORE_MYSQL_BASELINE_VERSION = 64;
@@ -114,10 +116,16 @@ function coreSchemaAt(version: number): MysqlSchema {
         "  \x60release_generation\x60 int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY"
       )
     }),
-    ...(version >= 72 && { model_usage_records: usageWithWindows })
+    ...(version >= 72 && { model_usage_records: usageWithWindows }),
+    ...(version >= 73 && {
+      mini_app_snapshots: miniAppMysqlSchema.mini_app_snapshots.replace(
+        '  PRIMARY KEY',
+        '  \x60extension_generation\x60 int unsigned DEFAULT NULL,\n  PRIMARY KEY'
+      )
+    })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(72);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(73);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -272,6 +280,21 @@ export const CORE_MYSQL_MIGRATIONS = [
       }
       await connection.query(addUsageIndex);
       await validateMysqlSchema(connection, { model_usage_records: usageWithWindows });
+    }
+  },
+  {
+    version: 73,
+    name: 'core_retained_extension_releases',
+    checksum: createHash('sha256').update(extensionColumn).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [columns] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_snapshots' AND COLUMN_NAME='extension_generation'"
+      );
+      if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!columns.length) await connection.query(extensionColumn);
+      await validateMysqlSchema(connection, {
+        mini_app_snapshots: CORE_MYSQL_SCHEMA.mini_app_snapshots!
+      });
     }
   }
 ] as const;

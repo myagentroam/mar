@@ -1,3 +1,4 @@
+import { createStoreClient } from './mini-app-store-client.js';
 import {
   connectStandaloneMiniAppEvents,
   type createMiniAppLiveClient
@@ -86,6 +87,7 @@ export async function openMiniAppRuntime(
       signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(30000)])
     });
   }
+  const store = createStoreClient((suffix, init) => request('/data' + suffix, init));
   function expire() {
     if (lifetime.signal.aborted) return;
     dispose();
@@ -94,7 +96,6 @@ export async function openMiniAppRuntime(
   async function remote(method: string, key: string, args: Record<string, unknown>) {
     if (typeof key !== 'string') throw Error('INVALID_KEY');
     try {
-      const path = '/data?key=' + encodeURIComponent(key);
       switch (method) {
         case 'agent.send':
           return await request('/agent', { method: 'POST', body: JSON.stringify(args) });
@@ -104,22 +105,13 @@ export async function openMiniAppRuntime(
           return (await request<{ value: unknown }>('/config?key=' + encodeURIComponent(key)))
             .value;
         case 'store.get':
-          return await request(path);
-        case 'store.list': {
-          const params = new URLSearchParams({ prefix: key });
-          for (const name of ['order', 'limit', 'cursor', 'includeValues'])
-            if (args?.[name] != null) params.set(name, String(args[name]));
-          return await request('/data?' + params);
-        }
+          return await store.get(key);
+        case 'store.list':
+          return await store.list(key, args);
         case 'store.set':
+          return await store.set(key, args.value, args);
         case 'store.delete':
-          return await request(path, {
-            method: method === 'store.set' ? 'PUT' : 'DELETE',
-            body: JSON.stringify({
-              ifRevision: args.ifRevision,
-              ...(method === 'store.set' ? { value: args.value } : {})
-            })
-          });
+          return await store.delete(key, args);
         default:
           throw Error('UNSUPPORTED_OPERATION');
       }

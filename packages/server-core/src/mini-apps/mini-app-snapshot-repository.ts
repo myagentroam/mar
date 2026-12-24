@@ -33,6 +33,7 @@ async function saveFiles(
 }
 function display(manifest: MiniAppManifest) {
   return {
+    version: manifest.version,
     name: manifest.name,
     description: manifest.description,
     app: !!manifest.app,
@@ -45,6 +46,26 @@ function needsAdaptation(m: MiniAppManifest) {
 }
 function compatible(m: MiniAppManifest) {
   if (needsAdaptation(m)) throw Error('ADAPTATION_REQUIRED');
+}
+
+// The current publication is already pinned separately by the application pointer.
+type SnapshotSize = RowDataPacket & {
+  id: string;
+  size_bytes: number;
+  extension_generation: number | null;
+};
+const retainedReleaseCount = 5;
+const snapshotBudget = 256 * 1024 * 1024;
+export function protectedExtensionSnapshots(
+  rows: readonly Pick<SnapshotSize, 'id' | 'extension_generation'>[]
+) {
+  return new Set(
+    rows
+      .filter((r) => r.extension_generation !== null)
+      .sort((a, b) => b.extension_generation! - a.extension_generation!)
+      .slice(0, retainedReleaseCount - 1)
+      .map((r) => r.id)
+  );
 }
 
 /** Serializes pointer changes on the application row. Runtime references protect
@@ -171,6 +192,26 @@ export class MiniAppSnapshotRepository {
       }))
     );
   }
+  // The live pointer is the current release. Only superseded, uninterrupted extension
+  // publications carry a generation; drafts and withdrawn releases never qualify.
+  async hasExtension(appId: string, snapshot: string) {
+    return !!(await readMiniAppManifest(this.pool, appId, snapshot)).extension;
+  }
+  async retainedExtension(appId: string, snapshot: string) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      "SELECT extension_generation,manifest->>'$.extension.entry' AS entry,manifest->>'$.version' AS version FROM mini_app_snapshots WHERE app_id=? AND id=? AND extension_generation IS NOT NULL",
+      [appId, snapshot]
+    );
+    const row = rows[0];
+    return row
+      ? {
+          snapshotId: snapshot,
+          releaseGeneration: Number(row.extension_generation),
+          entry: String(row.entry),
+          version: row.version ?? undefined
+        }
+      : null;
+  }
   async save(user: number, id: string, expected: string, input: Input, adaptToCurrent = false) {
     return withMysqlTransaction(this.pool, async (db) => {
       const row = await this.access.require(db, user, id, 'manage', true);
@@ -179,19 +220,22 @@ export class MiniAppSnapshotRepository {
       const pack = prepareMiniAppPackage(input, base.apiRevision, adaptToCurrent);
       if (needsAdaptation(base) && !adaptToCurrent && !needsAdaptation(pack.manifest))
         throw Error('ADAPTATION_REQUIRED');
-      const [old] = await db.execute<RowDataPacket[]>(
-        'SELECT id,size_bytes FROM mini_app_snapshots WHERE app_id=? ORDER BY created_at,id',
+      const [old] = await db.execute<SnapshotSize[]>(
+        'SELECT id,size_bytes,extension_generation FROM mini_app_snapshots WHERE app_id=? ORDER BY created_at,id',
         [id]
       );
       let total = old.reduce((sum, r) => sum + r.size_bytes, pack.size);
+      const protectedIds =
+        total > snapshotBudget ? protectedExtensionSnapshots(old) : new Set<string>();
       for (const item of old) {
-        if (total <= 256 * 1024 * 1024) break;
-        if (item.id === row.published_id || this.pinned(item.id)) continue;
+        if (total <= snapshotBudget) break;
+        if (item.id === row.published_id || protectedIds.has(item.id) || this.pinned(item.id))
+          continue;
         await db.execute('DELETE FROM mini_app_files WHERE snapshot_id=?', [item.id]);
         await db.execute('DELETE FROM mini_app_snapshots WHERE id=?', [item.id]);
         total -= item.size_bytes;
       }
-      if (total > 256 * 1024 * 1024) throw Error('APP_PACKAGE_LIMIT');
+      if (total > snapshotBudget) throw Error('APP_PACKAGE_LIMIT');
       const snapshot = randomUUID(),
         now = this.now();
       await saveFiles(db, id, snapshot, pack, now);
@@ -253,6 +297,20 @@ export class MiniAppSnapshotRepository {
           await db.execute('DELETE FROM mini_app_shares WHERE app_id=?', [id]);
           row.published_id = null;
         } else row.draft_id = published;
+      }
+      if (previous && previous !== row.published_id) {
+        if (row.published_id && manifest.extension) {
+          await db.execute(
+            "UPDATE mini_app_snapshots SET extension_generation=? WHERE app_id=? AND id=? AND JSON_CONTAINS_PATH(manifest,'one','$.extension.entry')",
+            [row.release_generation, id, previous]
+          );
+        } else {
+          // Removing the extension or withdrawing the app ends the entire consent lineage.
+          await db.execute(
+            'UPDATE mini_app_snapshots SET extension_generation=NULL WHERE app_id=? AND extension_generation IS NOT NULL',
+            [id]
+          );
+        }
       }
       // Browsers may miss intermediate releases, including A → B → A.
       await db.execute(
