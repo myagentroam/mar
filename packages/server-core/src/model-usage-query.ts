@@ -13,8 +13,8 @@ import { recordedUsage } from './model-usage-record.js';
 
 const totalSql = `COALESCE(SUM(input_tokens),0) AS inputTokens,
   COALESCE(SUM(output_tokens),0) AS outputTokens, COUNT(*) AS requests,
-  COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(record,'$.cacheReadTokens')) AS DECIMAL(38,0))),0) AS cacheReadTokens,
-  COALESCE(SUM(CAST(JSON_UNQUOTE(JSON_EXTRACT(record,'$.cacheWriteTokens')) AS DECIMAL(38,0))),0) AS cacheWriteTokens,
+  COALESCE(SUM(cache_read_tokens),0) AS cacheReadTokens,
+  COALESCE(SUM(cache_write_tokens),0) AS cacheWriteTokens,
   COUNT(*) AS completeRequests,
   0 AS partialRequests,
   0 AS unknownRequests`;
@@ -30,7 +30,8 @@ const cacheKeys = ['cacheReadTokens', 'cacheWriteTokens'] as const;
 
 // The model-first index can regress broad histories without a model predicate.
 // Keep the optimizer free to choose the time index or a scan for those reads.
-const unfilteredTable = 'model_usage_records IGNORE INDEX (model_usage_user_model_time)';
+const unfilteredTable =
+  'model_usage_records IGNORE INDEX (model_usage_user_model_time,model_usage_windows)';
 
 export class ModelUsageQueryError extends Error {
   constructor(readonly code: 'USAGE_QUERY_INVALID' | 'USAGE_CURSOR_INVALID') {
@@ -166,8 +167,9 @@ export class ModelUsageQueryService {
     try {
       await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await connection.beginTransaction();
+      // Only the rolling totals are covered; chart filters and paging need other indexes.
       const [periods] = await connection.execute<RowDataPacket[]>(
-        `SELECT ended_at>=? AS recent,${totalSql} FROM ${unfilteredTable}
+        `SELECT ended_at>=? AS recent,${totalSql} FROM model_usage_records USE INDEX (model_usage_windows)
         WHERE user_id=? AND purpose=? AND ended_at>=? AND ended_at<? GROUP BY recent`,
         [asOf - 86_400_000, userId, query.purpose ?? 'conversation', asOf - 7 * 86_400_000, asOf]
       );

@@ -14,7 +14,11 @@ import {
 } from '../../packages/server-core/src/model-usage-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { registerModelUsageRoutes } from '../../packages/server-core/src/model-usage-routes.js';
-import { CORE_MYSQL_SCHEMA } from '../../packages/server-core/src/mysql-schema.js';
+import {
+  CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA,
+  CORE_MYSQL_SCHEMA_V64
+} from '../../packages/server-core/src/mysql-schema.js';
 import { SESSION_COOKIE_NAME } from '../../packages/server-core/src/auth.js';
 import {
   MODEL_USAGE_RETENTION_MS,
@@ -201,7 +205,7 @@ test('Personal usage baseline preserves boundary totals and covers metadata and 
   try {
     const connection = await pool.getConnection();
     try {
-      await connection.query(CORE_MYSQL_SCHEMA.model_usage_records!);
+      await connection.query(CORE_MYSQL_SCHEMA_V64.model_usage_records!);
     } finally {
       connection.release();
     }
@@ -223,6 +227,16 @@ test('Personal usage baseline preserves boundary totals and covers metadata and 
     await insert(undefined, '0', { startedAt: now });
     await insert(now - 1, '100', { purpose: 'compact' });
     await insert(now - 1, '1000', { userId: 2 });
+    const migration = CORE_MYSQL_MIGRATIONS.find((step) => step.version === 72)!;
+    const upgrade = await pool.getConnection();
+    try {
+      await migration.up(upgrade);
+      await upgrade.query('ALTER TABLE model_usage_records DROP INDEX model_usage_windows');
+      await migration.up(upgrade);
+      await migration.up(upgrade);
+    } finally {
+      upgrade.release();
+    }
     calls.length = 0;
     const afterOverview = await service.overview(1, filtered);
     const afterRecords = await service.records(1, query);
@@ -507,15 +521,19 @@ test('Personal usage separates model configurations while preserving native Runn
 
     // Rolling totals and metadata stay unfiltered even when a model is selected.
     const unfilteredReads = calls.filter(({ values }) => !values.includes(org.key));
+    const isWindowRead = ({ sql }: { sql: string }) => sql.includes('AS recent');
+    expect(unfilteredReads.some(isWindowRead)).toBe(true);
     calls.length = 0;
     const defaultOverview = await service.overview(1, query);
+    expect(calls.filter(isWindowRead)).toHaveLength(1);
     const defaultPage = await service.records(1, query, undefined, 1);
     expect(defaultOverview.selected.requests).toBe('22514');
     expect(defaultPage.total).toBe('22514');
     expect(defaultPage.records).toHaveLength(20);
     expect(calls.length).toBeGreaterThan(0);
     unfilteredReads.push(...calls);
-    for (const { sql, values } of unfilteredReads) {
+    for (const read of unfilteredReads) {
+      const { sql, values } = read;
       const [rows] = await pool.execute<mysql.RowDataPacket[]>(
         'EXPLAIN FORMAT=JSON ' + sql,
         values
@@ -523,6 +541,10 @@ test('Personal usage separates model configurations while preserving native Runn
       const tables = usagePlanTables(JSON.parse(String(rows[0]?.EXPLAIN)));
       expect(tables.length).toBeGreaterThan(0);
       for (const table of tables) {
+        if (isWindowRead(read)) {
+          expect(table.key).toBe('model_usage_windows');
+          expect(table.using_index).toBe(true);
+        }
         // Exclude the model-first index from the candidate set, not just today's chosen plan.
         expect(table.possible_keys ?? []).not.toContain('model_usage_user_model_time');
         expect(table.key).not.toBe('model_usage_user_model_time');
@@ -847,9 +869,13 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
         headers: { cookie: `${SESSION_COOKIE_NAME}=1` }
       });
       expect(totalsResponse.statusCode).toBe(200);
-      expect(totalsResponse.json().selected.cacheReadTokens).toBe(cacheReadTokens ?? '0');
-      expect(totalsResponse.json().selected.cacheWriteTokens).toBe(revision === 5 ? '5' : '0');
-      expect(totalsResponse.json().selected.totalTokens).toBe('27');
+      const { last24Hours, last7Days, selected } = totalsResponse.json();
+      expect(selected.cacheReadTokens).toBe(cacheReadTokens ?? '0');
+      expect(selected.cacheWriteTokens).toBe(revision === 5 ? '5' : '0');
+      expect(selected.totalTokens).toBe('27');
+      // The sole conversation record must also be revised in the covering index.
+      expect(last24Hours).toEqual(selected);
+      expect(last7Days).toEqual(selected);
       const cacheRecords = await readPage(1, '&runner=mar-agent');
       expect(cacheRecords.records[0].cacheReadTokens).toBe(cacheReadTokens ?? '0');
       const allTotals = await app.inject({
@@ -935,7 +961,10 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
       'UPDATE model_usage_records SET input_tokens=NULL,output_tokens=5,record=CAST(? AS JSON) WHERE record_id=?',
       [JSON.stringify({ ...missing, outputTokens: '5' }), missing.recordId]
     );
-    expect((await otherOverview()).selected).toMatchObject({
+    const legacyOverview = await otherOverview();
+    expect(legacyOverview.last24Hours).toEqual(legacyOverview.selected);
+    expect(legacyOverview.last7Days).toEqual(legacyOverview.selected);
+    expect(legacyOverview.selected).toMatchObject({
       inputTokens: '0',
       outputTokens: '5',
       totalTokens: '5',

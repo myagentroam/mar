@@ -8,6 +8,7 @@ import { mailTemplatesZhCN } from './i18n/mail-templates.zh-CN.js';
 import type { MysqlMigrationConnection } from './mysql-migration-contracts.js';
 import { createMysqlBaselineMigration, type MysqlSchema } from './mysql-schema-support.js';
 import {
+  normalizeMysqlTableDefinition,
   validateMysqlSchema,
   validateMysqlReferences,
   assertMysqlNoForeignKeys
@@ -74,19 +75,49 @@ const temporarySchema = {
   temporary_secrets:
     "CREATE TABLE `temporary_secrets` (\n  `id` char(36) NOT NULL,\n  `user_id` bigint unsigned NOT NULL,\n  `kind` enum('workspace','chat','draft') NOT NULL,\n  `node_id` varbinary(512) NOT NULL,\n  `target_id` varbinary(1024) NOT NULL,\n  `name` varchar(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,\n  `secret_value` mediumtext NOT NULL,\n  `expires_at` bigint NOT NULL,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `temporary_scope_name` (`user_id`,`kind`,`node_id`,`target_id`,`name`),\n  KEY `temporary_expiry` (`expires_at`)\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
 };
-export const CORE_MYSQL_SCHEMA: MysqlSchema = {
-  ...CORE_MYSQL_SCHEMA_V64,
-  users: baseline.users.replace('  `workbench_notes` json DEFAULT NULL,\n', ''),
-  ...temporarySchema,
-  ...miniAppMysqlSchema,
-  mini_apps: miniAppMysqlSchema.mini_apps.replace(
-    '  PRIMARY KEY',
-    "  \x60release_generation\x60 int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY"
-  ),
-  ...miniAppDeliverySchema,
-  ...miniAppShareSchema,
-  ...miniAppPolicySchema
-};
+// Keep the JSON record authoritative: revisions and historical rows project the same
+// decimal values into the window index without an application backfill or dual writes.
+const usageCacheColumns = [
+  "`cache_read_tokens` decimal(38,0) GENERATED ALWAYS AS (json_unquote(json_extract(`record`,_utf8mb4'$.cacheReadTokens'))) VIRTUAL",
+  "`cache_write_tokens` decimal(38,0) GENERATED ALWAYS AS (json_unquote(json_extract(`record`,_utf8mb4'$.cacheWriteTokens'))) VIRTUAL"
+];
+const usageWindowIndex =
+  'KEY `model_usage_windows` (`user_id`,`purpose`,`ended_at`,`input_tokens`,`output_tokens`,`cache_read_tokens`,`cache_write_tokens`)';
+const usageWithColumns = baseline.model_usage_records.replace(
+  '  PRIMARY KEY',
+  `  ${usageCacheColumns.join(',\n  ')},\n  PRIMARY KEY`
+);
+const usageWithWindows = usageWithColumns.replace(
+  '  PRIMARY KEY',
+  `  ${usageWindowIndex},\n  PRIMARY KEY`
+);
+// Separate in-place DDL avoids copying the ledger when indexing new virtual columns.
+const addUsageColumns = `ALTER TABLE model_usage_records ADD COLUMN ${usageCacheColumns.join(', ADD COLUMN ')}, ALGORITHM=INPLACE`;
+const addUsageIndex = `ALTER TABLE model_usage_records ADD ${usageWindowIndex}, ALGORITHM=INPLACE`;
+
+// A released ledger prefix can coexist with completed migrations after the baseline.
+// Validate the schema at that exact version before replacing the prefix.
+function coreSchemaAt(version: number): MysqlSchema {
+  return {
+    ...CORE_MYSQL_SCHEMA_V64,
+    ...(version >= 65 && temporarySchema),
+    ...(version >= 66 && miniAppMysqlSchema),
+    ...(version >= 67 && miniAppDeliverySchema),
+    ...(version >= 68 && miniAppShareSchema),
+    ...(version >= 69 && miniAppPolicySchema),
+    ...(version >= 70 && {
+      users: baseline.users.replace('  `workbench_notes` json DEFAULT NULL,\n', '')
+    }),
+    ...(version >= 71 && {
+      mini_apps: miniAppMysqlSchema.mini_apps.replace(
+        '  PRIMARY KEY',
+        "  \x60release_generation\x60 int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY"
+      )
+    }),
+    ...(version >= 72 && { model_usage_records: usageWithWindows })
+  };
+}
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(72);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -94,9 +125,10 @@ export async function validateCoreMysqlReferences(
 }
 
 export async function validateCoreMysqlBaseline(
-  connection: MysqlMigrationConnection
+  connection: MysqlMigrationConnection,
+  version = CORE_MYSQL_BASELINE_VERSION
 ): Promise<void> {
-  await validateMysqlSchema(connection, CORE_MYSQL_SCHEMA_V64);
+  await validateMysqlSchema(connection, coreSchemaAt(version));
 }
 
 export async function validateCoreMysqlDatabase(
@@ -220,6 +252,26 @@ export const CORE_MYSQL_MIGRATIONS = [
       if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       if (!columns.length) await connection.query(releaseColumn);
       await validateMysqlSchema(connection, { mini_apps: CORE_MYSQL_SCHEMA.mini_apps! });
+    }
+  },
+  {
+    version: 72,
+    name: 'core_model_usage_windows',
+    checksum: createHash('sha256').update([addUsageColumns, addUsageIndex].join(';')).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      // Either ALTER may have committed before the ledger recorded completion.
+      const [rows] = await connection.query('SHOW CREATE TABLE `model_usage_records`');
+      const ddl = (rows as { 'Create Table': unknown }[])[0]?.['Create Table'];
+      if (typeof ddl !== 'string') throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      const current = normalizeMysqlTableDefinition(ddl);
+      if (current === normalizeMysqlTableDefinition(usageWithWindows)) return;
+      if (current === normalizeMysqlTableDefinition(baseline.model_usage_records)) {
+        await connection.query(addUsageColumns);
+      } else if (current !== normalizeMysqlTableDefinition(usageWithColumns)) {
+        throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      }
+      await connection.query(addUsageIndex);
+      await validateMysqlSchema(connection, { model_usage_records: usageWithWindows });
     }
   }
 ] as const;

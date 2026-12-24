@@ -76,10 +76,10 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
 
 export async function validateEnterpriseMysqlBaseline(
   connection: MysqlMigrationConnection,
-  _coreVersion: number,
+  coreVersion: number,
   enterpriseVersion?: number
 ): Promise<void> {
-  await validateCoreMysqlBaseline(connection);
+  await validateCoreMysqlBaseline(connection, coreVersion);
   if (enterpriseVersion !== undefined)
     await validateMysqlSchema(
       connection,
