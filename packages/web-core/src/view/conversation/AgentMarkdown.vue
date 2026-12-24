@@ -49,7 +49,7 @@ const darkDiagrams = computed(
 const chartPaletteKey = computed(() => {
   if (!mounted.value || !props.previewFences) return;
   const theme = themePreferenceService();
-  return theme.customThemes.value.find(({ id }) => id === theme.theme.value)?.source;
+  return String(theme.paletteRevision.value);
 });
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
 const cache = inject(CONVERSATION_MARKDOWN_CACHE_KEY, undefined);

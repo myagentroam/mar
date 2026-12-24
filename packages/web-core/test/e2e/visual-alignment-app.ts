@@ -21,7 +21,7 @@ import '../../src/styles.css';
 import ConversationComposer from '../../src/view/composer/ConversationComposer.vue';
 import ComposerToolbar from '../../src/view/composer/ComposerToolbar.vue';
 import ConversationMessageComposer from '../../src/view/conversation/ConversationMessageComposer.vue';
-import ThemeSettings from '../../src/view/settings/ThemeSettings.vue';
+
 import WebPerformanceIndicator from '../../src/view/workbench/WebPerformanceIndicator.vue';
 import ConversationScroll from '../../src/view/conversation/ConversationScroll.vue';
 import LoadingFeedbackFixture from './loading-feedback-fixture.vue';
@@ -297,7 +297,6 @@ const emptyConversationFixture = {
 const app = createApp({
   setup: () => () =>
     h('main', { style: 'padding: 16px' }, [
-      new URLSearchParams(location.search).has('menus') ? h(ThemeSettings) : null,
       new URLSearchParams(location.search).has('performance')
         ? h('section', { style: 'position: relative; width: 48px; height: 80px' }, [
             h(WebPerformanceIndicator, { diagnostics })

@@ -29,7 +29,6 @@ const settingsItems = computed(() => [
   { id: 'usage' as const, label: translate('usageStatistics.title') },
   { id: 'memory' as const, label: translate('memory.title') },
   { id: 'appearance' as const, label: translate('settings.appearance') },
-  { id: 'custom-themes' as const, label: translate('customThemes.title') },
   {
     id: 'notifications' as const,
     label: translate('workbenchNotificationCenter.preferences.title')

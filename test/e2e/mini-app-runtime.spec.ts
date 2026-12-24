@@ -1,3 +1,4 @@
+import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { test, expect } from '@playwright/test';
 import { startMiniAppFixture } from './support/mini-app-runtime.js';
 test('Mini App runs relative modules in an opaque frame and releases the last offline edit before remount', async ({
@@ -30,18 +31,22 @@ test('Mini App runs relative modules in an opaque frame and releases the last of
         ([mode, color]) => {
           document.documentElement.dataset.theme = mode;
           document.documentElement.style.setProperty('--mar-ui-color-accent', color!);
+          window.dispatchEvent(new Event('fixture-palette'));
         },
         [mode, color]
       );
       await expect(input).toHaveAttribute('data-accent', color);
       expect(
-        await input.evaluate(async () => (await (window as any).mar.app.context.get()).theme)
+        await input.evaluate(
+          async () => (await (window as MiniAppFrame).mar.app.context.get()).theme
+        )
       ).toBe(mode);
       await expect(input).toBeFocused();
     }
-    await page.evaluate(() =>
-      document.documentElement.style.removeProperty('--mar-ui-color-accent')
-    );
+    await page.evaluate(() => {
+      document.documentElement.style.removeProperty('--mar-ui-color-accent');
+      window.dispatchEvent(new Event('fixture-palette'));
+    });
     await expect(input).toHaveAttribute('data-accent', '#59d5ea');
     expect(
       await input.evaluate(() => {
@@ -317,8 +322,9 @@ test('receipt reads retry only transient uncertainty and keep the original ID us
     const get = (id: string) =>
       input.evaluate(async (_, key) => {
         try {
-          return await (window as any).mar.app.agent.get(key);
-        } catch (e: any) {
+          return await (window as MiniAppFrame).mar.app.agent.get(key);
+        } catch (e) {
+          if (!e || typeof e !== 'object' || !('code' in e) || !('permanent' in e)) throw e;
           return { code: e.code, permanent: e.permanent };
         }
       }, id);

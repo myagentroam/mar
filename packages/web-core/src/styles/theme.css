@@ -3,15 +3,13 @@
 /* Workbench roles consume the shared defaults; only product-specific values live here. */
 
 :root,
-html.console-ui,
-.mar-theme-preview {
+html.console-ui {
   --mar-motion-duration-fast: var(--mar-ui-motion-duration-fast);
   --mar-motion-duration-collapse: 160ms;
   --mar-motion-easing-collapse: cubic-bezier(0.2, 0, 0, 1);
 }
 
-:root,
-.mar-theme-preview {
+:root {
   --mar-compact-overlay-shadow: var(--mar-ui-overlay-shadow);
   --mar-control-shadow-light: 0 0.375rem 1rem var(--mar-shadow-soft);
   --mar-font-sans: var(--mar-ui-font-sans);
@@ -172,8 +170,7 @@ html.console-ui,
   --mar-overlay-border: var(--mar-ui-overlay-border);
 }
 
-html.console-ui[data-theme='dark'],
-.mar-theme-preview[data-theme='dark'] {
+html.console-ui[data-theme='dark'] {
   --mar-overlay-row-hover: var(--mar-ui-overlay-row-hover);
   color-scheme: dark;
   color: var(--mar-text-primary);
@@ -246,18 +243,9 @@ html.console-ui[data-theme='dark'],
 }
 
 /* Brighten small Daylight markers without changing text or control colors. */
-html.console-ui:not([data-theme='dark'], [data-custom-theme]) {
+html.console-ui:not([data-theme='dark']) {
   --mar-marker-success-tint: #16bb6459;
   --mar-marker-warning-tint: #ffb41069;
-}
-
-/* Custom palettes own their text and surfaces; derive accents without new preference fields. */
-html.console-ui[data-custom-theme] {
-  --mar-workbench-divider: var(--mar-border-subtle);
-  --mar-reply-heading: var(--mar-text-primary);
-  --mar-reply-emphasis: color-mix(in srgb, var(--mar-link-text) 40%, var(--mar-text-primary));
-  --mar-reply-meta: var(--mar-text-muted);
-  --mar-reply-code-bg: var(--mar-fill-subtle);
 }
 
 html.console-ui[data-theme='dark'] body {
@@ -302,8 +290,7 @@ html.console-ui[data-theme='dark'] .mar-runner-brand-icon[data-runner='codex'] {
 }
 
 @media (max-width: 767px) {
-  :root,
-  .mar-theme-preview {
+  :root {
     --mar-mobile-header-height: 46px;
     --mar-sidebar-header-height: var(--mar-mobile-header-height);
 

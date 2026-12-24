@@ -91,6 +91,7 @@ import { registerMarctlRoutes, openCliTerminal } from '@myagentroam/server-core/
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
+import { registerWorkbenchOperator } from '@myagentroam/server-core/workbench-operator';
 import { registerMiniAppRoutes } from '@myagentroam/server-core/mini-apps';
 import { registerPersonalInstructionRoutes } from '../route/personal-instruction-routes.js';
 import { PersonalInstructionService } from '../service/personal-instruction-service.js';
@@ -388,7 +389,12 @@ export async function composeServerApplication(
         workSignal: async (nodeId, id) => workWake.subscriptions.signal(nodeId, id),
         workApproval: async (nodeId, registration) => workWake.approval(nodeId, registration),
         personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
-        invalidateMiniAppLogin: (hash) => miniApps.invalidateLogin(hash),
+        operator: (node, type, value) => operator.receive(node, type, value),
+        operatorDisconnect: (node) => operator.disconnect(node),
+        invalidateMiniAppLogin: (hash) => {
+          operator.logout(hash);
+          miniApps.invalidateLogin(hash);
+        },
         miniAppRecovery: (nodeId) => miniApps.chat.schedule(nodeId),
         automationTool: (nodeId, input) =>
           'conversationId' in input
@@ -891,7 +897,27 @@ export async function composeServerApplication(
       marAgentRuntimeModels,
       audits
     });
+    const operator = registerWorkbenchOperator(app, {
+      database,
+      publicOrigin,
+      pages: nodeControl.workbenchPages,
+      send: (id, type, value) => nodeControl.sendAuthenticatedNode(id, type, value),
+      release: (id): void => miniApps.releaseOperator(id),
+      authorize: async (actor, target) => {
+        if ('conversationId' in target)
+          return authorizeOwnedConversation(actor.userId, target.nodeId, target.conversationId);
+        const { nodeId, workspaceId, sessionId } = target;
+        const result = (await requestUserNode(nodeControl, actor, nodeId, 'session.get', {
+          workspaceId,
+          sessionId,
+          registeredOnly: true
+        })) as { session?: { runner: string; id: string } };
+        return result.session?.id === sessionId && result.session.runner === 'mar-agent';
+      }
+    });
     const miniApps = registerMiniAppRoutes(app, {
+      ownsOperator: (id, connection): boolean => operator.owns(id, connection),
+      pages: nodeControl.workbenchPages,
       authorizeCommand: async (nodeId, input) => {
         if (!nodeControl.supportsMiniApps(nodeId)) return false;
         const chat = await conversationDirectory.readItem(

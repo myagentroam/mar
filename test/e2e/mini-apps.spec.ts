@@ -1,3 +1,4 @@
+import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { acquireSandboxMarapp } from '../../mar-node/src/service/sandbox-marapp.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -282,18 +283,20 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect(await stream).toBe(true);
   const entryBody = frame.locator('body');
   expect(
-    await entryBody.evaluate(async () => (window as any).mar.app.open({ path: '#/notes/123' }))
+    await entryBody.evaluate(async () =>
+      (window as MiniAppFrame).mar.app.open({ path: '#/notes/123' })
+    )
   ).toEqual({ status: 'navigated' });
   await expect.poll(() => entryBody.evaluate(() => location.hash)).toBe('#/notes/123');
   expect(
     await entryBody.evaluate(async () =>
-      (window as any).mar.app
+      (window as MiniAppFrame).mar.app
         .open({ path: 'https://example.invalid/' })
         .catch((e: Error & { code: string }) => e.code)
     )
   ).toBe('INVALID_PATH');
   await entryBody.evaluate(async () => {
-    const store = (window as any).mar.app.store;
+    const store = (window as MiniAppFrame).mar.app.store;
     await store.set(
       '$indicator',
       { text: '3' },
@@ -305,8 +308,8 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   });
   const appBody = frame.locator('body');
   await appBody.evaluate(() => {
-    const { store } = (window as any).mar.app;
-    const stop = store.watch('notes/', (event: any) => {
+    const { store } = (window as MiniAppFrame).mar.app;
+    const stop = store.watch('notes/', (event) => {
       document.body.dataset.event = event.type;
       if (event.type === 'change') {
         document.body.dataset.key = event.key;
@@ -318,19 +321,21 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(appBody).toHaveAttribute('data-event', 'resync');
   expect((await put(run, 'other window', deleted.revision)).ok()).toBe(true);
   await expect(appBody).toHaveAttribute('data-key', key);
-  expect(await appBody.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+  expect(
+    await appBody.evaluate(() => (window as MiniAppFrame).mar.app.context.get())
+  ).toMatchObject({
     surface: 'standalone',
     mode: 'published',
     apiRevision: 1
   });
   await expect(appBody).toHaveAttribute('data-event', 'change');
   const savedByScript = await frame.locator('body').evaluate(async () => {
-    const store = (window as any).mar.app.store;
+    const store = (window as MiniAppFrame).mar.app.store;
     const base = await store.get('example');
     await store.set('example', { ok: true }, { ifRevision: base.revision });
     return store.list('exam', { includeValues: true });
   });
-  expect(savedByScript.items[0].value).toEqual({ ok: true });
+  expect(savedByScript.items[0]!.value).toEqual({ ok: true });
   Object.assign(auth, await headers());
   const direct = await request.post(app + '/preview', {
     headers: auth,
@@ -346,7 +351,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(page.locator('link[rel=manifest]')).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe('');
   expect(
-    await frame.locator('body').evaluate(async () => (window as any).mar.app.store.get('example'))
+    await frame
+      .locator('body')
+      .evaluate(async () => (window as MiniAppFrame).mar.app.store.get('example'))
   ).toMatchObject({ exists: true, value: { ok: true } });
   await page.reload();
   await expect(frame.locator('body')).toHaveText('first');
@@ -380,10 +387,14 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect((await patch()).status()).toBe(409);
   expect(JSON.stringify(await readSettings())).not.toContain('test-only-value');
   expect(
-    await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('flag'))
+    await frame
+      .locator('body')
+      .evaluate(async () => (window as MiniAppFrame).mar.app.config.get('flag'))
   ).toBe(false);
   expect(
-    await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('key'))
+    await frame
+      .locator('body')
+      .evaluate(async () => (window as MiniAppFrame).mar.app.config.get('key'))
   ).toBe('test-only-value');
   const issue = async (snapshotId: string) =>
     request.post(app + '/shares', { headers: auth, data: { snapshotId, days: 1 } });
@@ -412,9 +423,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     await expect(guest.locator('link[rel=icon]')).toHaveAttribute('href', firstIcon!);
     expect(new URL(guest.url()).pathname).toBe(path);
     expect(new URL(guest.url()).search).toBe('');
-    expect(await document.evaluate(async () => (window as any).mar.app.config.get('flag'))).toBe(
-      false
-    );
+    expect(
+      await document.evaluate(async () => (window as MiniAppFrame).mar.app.config.get('flag'))
+    ).toBe(false);
     expect((await guest.request.get(api)).status()).toBe(401);
     expect((await request.delete(app + '/shares/' + shared.id, { headers: auth })).status()).toBe(
       204
@@ -427,7 +438,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     expect((await use(shared)).status()).toBe(403);
     expect((await use(another)).ok()).toBe(true);
     expect(
-      await frame.locator('body').evaluate(async () => (window as any).mar.app.config.get('flag'))
+      await frame
+        .locator('body')
+        .evaluate(async () => (window as MiniAppFrame).mar.app.config.get('flag'))
     ).toBe(false);
   } finally {
     await guest.close();
@@ -455,7 +468,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(frame.getByRole('dialog')).toBeVisible();
   expect(
     await appBody.evaluate(async () =>
-      (window as any).mar.app.ui
+      (window as MiniAppFrame).mar.app.ui
         .prompt({ title: 'Second' })
         .catch((error: Error & { code: string }) => error.code)
     )
@@ -555,7 +568,14 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     name: 'sample.zip',
     mimeType: 'application/zip',
     buffer: zip([
-      ['app.json', JSON.stringify({ name: 'Example', widget: { entry: 'index.html' } })],
+      [
+        'app.json',
+        JSON.stringify({
+          name: 'Example',
+          app: { entry: 'index.html' },
+          widget: { entry: 'index.html' }
+        })
+      ],
       ['index.html', 'Widget content']
     ])
   });
@@ -632,7 +652,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(running).toBeVisible();
   // The uploaded entry contains only text. It receives the same SDK and theme as scripted apps.
   await expect(running).toHaveText('Widget content');
-  expect(await running.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+  expect(
+    await running.evaluate(() => (window as MiniAppFrame).mar.app.context.get())
+  ).toMatchObject({
     surface: 'widget',
     apiRevision: 1
   });
@@ -682,7 +704,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
       .frameLocator('iframe')
       .locator('body')
       .evaluate(async () => {
-        const { store } = (window as any).mar.app;
+        const { store } = (window as MiniAppFrame).mar.app;
         const current = await store.get('visitor/write');
         await store.set('visitor/write', { shared: true }, { ifRevision: current.revision });
       });
@@ -738,10 +760,10 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   page.setDefaultTimeout(4500);
   const widget = page.frameLocator('.mini-app-widget iframe').locator('body');
   expect(
-    await widget.evaluate(async () => (window as any).mar.app.store.get('visitor/write'))
+    await widget.evaluate(async () => (window as MiniAppFrame).mar.app.store.get('visitor/write'))
   ).toMatchObject({ exists: true, value: { shared: true } });
   await widget.evaluate(() => {
-    const ui = (window as any).mar.app.ui;
+    const ui = (window as MiniAppFrame).mar.app.ui;
     void (async () => {
       const action = await ui.actionSheet({
         title: 'Choose',
@@ -776,7 +798,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     const field = document.createElement('input');
     document.body.append(field);
     field.focus();
-    void (window as any).mar.app.ui
+    void (window as MiniAppFrame).mar.app.ui
       .confirm({ title: 'Dismiss probe', message: 'Cancel me' })
       .then((result: boolean) => (document.body.dataset.dismiss = String(result)));
   });
@@ -1096,7 +1118,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect.poll(width).toBe(initialWidth + 56);
   // The scratchpad and one ordinary note remain. Fill the other slots via the public SDK.
   await body.evaluate(async () => {
-    const store = (window as any).mar.app.store;
+    const store = (window as MiniAppFrame).mar.app.store;
     for (let i = 0; i < 23; i++) {
       const key = 'notes/' + crypto.randomUUID();
       await store.set(
@@ -1127,7 +1149,10 @@ async function withPinnedWidgets(
         headers: { ...headers, 'content-type': 'application/zip' },
         data: zip([
           ['index.html', name],
-          ['app.json', JSON.stringify({ name, widget: { entry: 'index.html' } })]
+          [
+            'app.json',
+            JSON.stringify({ name, app: { entry: 'index.html' }, widget: { entry: 'index.html' } })
+          ]
         ])
       });
       expect(saved.ok()).toBe(true);
@@ -1347,7 +1372,13 @@ test('Chat preview navigates a fresh browser page directly for each surface with
     data: zip([
       ['index.html', 'Standalone preview'],
       ['widget.html', 'Widget preview'],
-      ['app.json', JSON.stringify({ widget: { entry: 'widget.html', ...widgetSize } })]
+      [
+        'app.json',
+        JSON.stringify({
+          app: { entry: 'index.html' },
+          widget: { entry: 'widget.html', ...widgetSize }
+        })
+      ]
     ])
   });
   expect(saved.ok()).toBe(true);
@@ -1388,7 +1419,9 @@ test('Chat preview navigates a fresh browser page directly for each surface with
         await expect(body).toHaveText(
           surface === 'widget' ? 'Widget preview' : 'Standalone preview'
         );
-        expect(await body.evaluate(() => (window as any).mar.app.context.get())).toMatchObject({
+        expect(
+          await body.evaluate(() => (window as MiniAppFrame).mar.app.context.get())
+        ).toMatchObject({
           mode: 'preview',
           surface
         });
@@ -1423,7 +1456,11 @@ test('Mini App management separates audience selection from publishing and prote
   owner
 }) => {
   const root = '/api/experimental/apps';
-  const draft = { name: '项目周报', description: '汇总本周进度与待办事项' };
+  const draft = {
+    app: { entry: 'index.html' },
+    name: '项目周报',
+    description: '汇总本周进度与待办事项'
+  };
   const apps = [
     {
       appId: randomUUID(),
@@ -1627,7 +1664,7 @@ test('A member revokes a paused link without enabling the app', async ({ page, o
   const root = '/api/experimental/apps',
     appId = randomUUID(),
     id = randomUUID();
-  const published = { name: 'Weekly' };
+  const published = { app: { entry: 'index.html' }, name: 'Weekly' };
   const app = {
     appId,
     organizationId: 1,
@@ -1690,7 +1727,7 @@ test('Mini App settings preserve linked chat labels across paging and scope chan
   owner
 }) => {
   const root = '/api/experimental/apps';
-  const draft = { name: 'Reports', chat: true };
+  const draft = { app: { entry: 'index.html' }, name: 'Reports', chat: true };
   const app = {
     appId: randomUUID(),
     draft,
@@ -1781,4 +1818,396 @@ test('Mini App settings preserve linked chat labels across paging and scope chan
   await dialog.getByRole('button', { name: '保存' }).click();
   await expect(dialog).not.toBeVisible();
   expect(saved).toEqual({ nodeId: 'node', conversationId: 'budget' });
+});
+
+test('A browser extension remains available when its standalone app is disabled', async ({
+  page,
+  owner
+}) => {
+  const root = '/api/experimental/apps';
+  const manifest = {
+    name: 'Mixed',
+    app: { entry: 'index.html' },
+    extension: { entry: 'theme.css' }
+  };
+  const app = {
+    appId: randomUUID(),
+    draft: manifest,
+    published: manifest,
+    enabled: false,
+    organizationId: null,
+    releaseGeneration: 1,
+    publishedSnapshotId: randomUUID()
+  };
+  await page.route('**' + root, (route) => route.fulfill({ json: { items: [app] } }));
+  await page.route('**/extensions/**/theme.css', (route) =>
+    route.fulfill({ contentType: 'text/css', body: ':root{--mixed-active:yes}' })
+  );
+  await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+  const manager = page.getByTestId('mini-app-management');
+  await manager.getByRole('tab', { name: '我的应用' }).click();
+  const row = manager.getByRole('row').filter({ hasText: 'Mixed' });
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('link', { name: 'Mixed' })).toHaveCount(0);
+  await row.getByRole('switch').click();
+  await page.getByRole('dialog').getByRole('button', { name: '启用扩展', exact: true }).click();
+  await expect(row.getByRole('switch')).toBeChecked();
+  const style = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--mixed-active')
+    );
+  await expect.poll(style).toBe('yes');
+  app.enabled = true;
+  await manager.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(row.getByRole('link', { name: 'Mixed' })).toBeVisible();
+  await row.getByRole('switch').click();
+  await expect.poll(style).toBe('');
+  await expect(row.getByRole('link', { name: 'Mixed' })).toBeVisible();
+});
+
+test('Official extensions load together in the workbench and are skipped on safe launch', async ({
+  page,
+  owner,
+  browser
+}) => {
+  const directory = process.env['MAR_TEST_EXTENSION_DIR'];
+  test.skip(!directory, 'Provide the two official extension packages');
+  const { readFile } = await import('node:fs/promises');
+  const auth = await owner.headers();
+  const api = '/api/experimental/apps';
+  const installed = [];
+  for (const name of ['mar-theme', 'mar-bot']) {
+    const response = await page.request.post(api + '?creationId=' + randomUUID(), {
+      headers: { ...auth, 'content-type': 'application/zip' },
+      data: await readFile(join(directory!, name + '.zip'))
+    });
+    expect(response.status()).toBeLessThan(300);
+    const { appId, draftSnapshotId: snapshotId } = await response.json();
+    const base = api + '/' + appId;
+    expect(
+      (
+        await page.request.post(base + '/publish', {
+          headers: auth,
+          data: { snapshotId, expectedPublishedSnapshotId: null }
+        })
+      ).ok()
+    ).toBe(true);
+    for (const suffix of ['', 'manifest.webmanifest']) {
+      const entry = await page.request.get('/apps/' + appId + '/' + suffix);
+      expect(entry.status()).toBe(409);
+    }
+    installed.push({ base, snapshotId });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/console?view=management&management=mini-apps');
+  const manager = page.getByTestId('mini-app-management');
+  await manager.getByRole('tab', { name: '我的应用' }).click();
+  const other = await page.context().newPage();
+  await other.goto(owner.origin + '/console?view=conversations');
+  for (const name of ['MAR Theme', 'MAR Bot']) {
+    const row = manager.getByRole('row').filter({ hasText: name });
+    const toggle = row.getByRole('switch');
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await page.getByRole('dialog').getByRole('button', { name: '启用扩展', exact: true }).click();
+    await expect(toggle).toBeChecked();
+  }
+  await expect(other.locator('[data-mar-bot]')).toHaveCount(1);
+  const mobile = await browser.newContext({
+    storageState: { cookies: await page.context().cookies(), origins: [] },
+    viewport: { width: 390, height: 844 },
+    hasTouch: true
+  });
+  try {
+    const tab = await mobile.newPage();
+    await tab.goto(owner.origin + '/console?view=management&management=mini-apps');
+    const panel = tab.getByTestId('mini-app-management');
+    await panel.getByRole('tab', { name: '我的应用' }).click();
+    await expect(panel.getByRole('switch')).toHaveCount(2);
+    await expect(panel.getByRole('switch').first()).not.toBeChecked();
+    await expect(panel.getByRole('switch').last()).not.toBeChecked();
+    await expect(tab.locator('[data-mar-bot]')).toHaveCount(0);
+  } finally {
+    await mobile.close();
+  }
+  await other.close();
+  await page.goto('/console?view=conversations');
+  const shell = page.locator('.console-shell:not(.console-shell--gate)');
+  const bot = page.locator('[data-mar-bot]');
+  for (const [mode, image] of [
+    ['dark', 'night'],
+    ['daylight', 'day']
+  ] as const) {
+    await page.evaluate((theme) => localStorage.setItem('mar.theme', theme), mode);
+    await page.reload();
+    await expect(shell).toHaveCSS('background-image', new RegExp(image + '\\.webp'));
+    await expect(bot).toHaveCount(1);
+    await shell.evaluate(async (el) => {
+      const img = new Image();
+      img.src = getComputedStyle(el).backgroundImage.slice(5, -2);
+      await img.decode();
+      await document.fonts.ready;
+    });
+    await page.screenshot({ path: join(directory!, image + '.png'), animations: 'disabled' });
+    await expect(bot.locator('button')).toHaveCount(1);
+    const response = page.waitForResponse((r) => r.url().includes('/api/me/usage/overview?'));
+    await bot.locator('button').click();
+    expect((await response).status()).toBe(200);
+    await expect(bot.locator('output')).toContainText('24');
+    await expect(bot.locator('output span')).toHaveCount(6);
+    await expect(bot.locator('output span').nth(3)).toContainText('7');
+    await page.screenshot({
+      path: join(directory!, image + '-bubble.png'),
+      animations: 'disabled'
+    });
+    await bot.locator('button').press('Escape');
+    await expect(bot.locator('output')).toBeHidden();
+  }
+  await page.goto('/console?extensions=off');
+  await expect(shell).toBeVisible();
+  await expect(bot).toHaveCount(0);
+  await expect(shell).toHaveCSS('background-image', 'none');
+  await page.goto('/console?view=conversations');
+  await expect(bot).toHaveCount(1);
+  const { base, snapshotId } = installed[1]!;
+  const release = async (action: string, expectedPublishedSnapshotId: string | null) => {
+    const res = await page.request.post(base + '/' + action, {
+      headers: await owner.headers(),
+      data: { snapshotId, expectedPublishedSnapshotId }
+    });
+    expect(res.ok()).toBe(true);
+  };
+  await release('publish', null);
+  await page.reload();
+  await expect(bot).toHaveCount(1);
+  await release('unpublish', snapshotId);
+  await release('publish', null);
+  await page.goto('/console?view=management&management=mini-apps');
+  await manager.getByRole('tab', { name: '我的应用' }).click();
+  await expect(
+    manager.getByRole('row').filter({ hasText: 'MAR Bot' }).getByRole('switch')
+  ).not.toBeChecked();
+  await expect(
+    manager.getByRole('row').filter({ hasText: 'MAR Theme' }).getByRole('switch')
+  ).toBeChecked();
+  await expect(bot).toHaveCount(0);
+  for (const { base } of installed)
+    expect((await page.request.delete(base, { headers: await owner.headers() })).status()).toBe(
+      204
+    );
+});
+
+import {
+  prepareMiniAppPackage,
+  exportMiniAppPackage
+} from '../../packages/server-core/src/mini-apps/mini-app-package.js';
+import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises';
+import { NodeConnector } from '../../mar-node/src/connector.js';
+import { NodeDatabase } from '../../mar-node/src/database.js';
+import { unavailableCapabilities } from '../../mar-node/src/capabilities.js';
+import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
+import type { WorkbenchOperatorControl } from '../../mar-node/src/service/workbench-operator.js';
+test('Workbench debugging grants bind one page and reject a second tab or stale session', async ({
+  owner,
+  page
+}) => {
+  const headers = await owner.headers();
+  const token = await page.request.post('/api/node-registration-tokens', {
+    headers,
+    data: { displayName: 'Operator test' }
+  });
+  expect(token.ok()).toBe(true);
+  const root = await mkdtemp(join(tmpdir(), 'mar-op-'));
+  const project = join(root, 'project');
+  await mkdir(project);
+  const server = new URL(owner.origin);
+  server.port = process.env['MAR_E2E_SERVER_PORT'] ?? String(Number(server.port) + 1);
+  const env = {
+    HOME: process.env['HOME'],
+    CODEX_HOME: process.env['CODEX_HOME'],
+    XDG_DATA_HOME: process.env['XDG_DATA_HOME']
+  };
+  process.env['HOME'] = root;
+  process.env['CODEX_HOME'] = join(root, '.codex');
+  process.env['XDG_DATA_HOME'] = join(root, 'data');
+  const connector = new NodeConnector({
+    configPath: join(root, 'node.json'),
+    config: {
+      serverUrl: server.origin,
+      allowedRoots: [root],
+      dataDirectory: join(root, 'data'),
+      registrationToken: (await token.json()).token
+    },
+    capabilities: unavailableCapabilities(),
+    reconnect: false,
+    database: new NodeDatabase(':memory:', 'operator')
+  });
+  const { operator: control, runtime } = connector as unknown as {
+    operator: WorkbenchOperatorControl;
+    runtime: NodeRuntimeState;
+  };
+  const user = 1;
+  try {
+    await connector.start();
+    let nodeId = '';
+    await expect
+      .poll(async () => {
+        const res = await page.request.get('/api/nodes');
+        nodeId =
+          (await res.json()).nodes.find(
+            (n: { displayName: string; connected: boolean }) =>
+              n.connected && n.displayName === 'Operator test'
+          )?.id ?? '';
+        return nodeId;
+      })
+      .not.toBe('');
+    const ws = await page.request.post('/api/workspaces', {
+      headers,
+      data: { nodeId, path: project }
+    });
+    expect(ws.status()).toBe(201);
+    const workspace = (await ws.json()).workspace;
+    const session = runtime.createAgentSession({
+      workspaceId: workspace.id,
+      runner: 'mar-agent',
+      cwd: project,
+      externalSessionId: 'test-op',
+      nativeControl: 'MAR_MANAGED',
+      customTitle: 'Operator sample'
+    });
+    const target = { nodeId, workspaceId: workspace.id, sessionId: session.id };
+    const path = '/api/workbench/operator';
+    async function tab(p: typeof page) {
+      const id = Promise.withResolvers<string>();
+      const events: string[] = [];
+      p.on('websocket', (socket) =>
+        socket.on('framereceived', ({ payload }) => {
+          if (typeof payload !== 'string' || !payload.startsWith('{')) return;
+          const data = JSON.parse(payload);
+          if (data.type === 'workbench.ready') id.resolve(data.workbenchConnectionId);
+          if (data.type === 'operator.call') events.push(data.requestId);
+        })
+      );
+      await p.goto(
+        owner.origin +
+          '/console?node=' +
+          nodeId +
+          '&workspace=' +
+          workspace.id +
+          '&session=' +
+          session.id
+      );
+      return { connectionId: await id.promise, events };
+    }
+    const first = await tab(page);
+    const secondPage = await page.context().newPage();
+    const second = await tab(secondPage);
+    const bind = async (connectionId: string) =>
+      page.request.post(path, { headers: await owner.headers(), data: { connectionId, target } });
+    const tree = page.locator('.workspace-tree');
+    await tree.getByRole('button', { name: 'Operator test', exact: true }).click({ timeout: 5000 });
+    await tree.getByRole('button', { name: 'project', exact: true }).click({ timeout: 5000 });
+    await page
+      .locator('.session-list .session-link')
+      .filter({ hasText: 'Operator sample' })
+      .click({ timeout: 5000 });
+    await page.getByRole('button', { name: '设置', exact: true }).first().click();
+    await page.getByRole('button', { name: '开发者', exact: true }).click();
+    const allow = page.getByRole('button', { name: '允许 Agent 调试工作台' });
+    await expect(allow).toBeVisible({ timeout: 5000 });
+    await allow.click();
+    await page.getByRole('dialog').getByRole('button', { name: '允许 Agent 调试工作台' }).click();
+    await expect(page.locator('.operator-status')).toBeVisible();
+    expect((await bind(second.connectionId)).status()).toBe(409);
+    expect(
+      await control.local(user, workspace.id, 'wrong', randomUUID(), tmpdir())
+    ).toBeUndefined();
+    const lease = await control.local(user, workspace.id, session.id, randomUUID(), tmpdir());
+    expect(lease).toBeDefined();
+    try {
+      const cli = async (...args: string[]) =>
+        JSON.parse(
+          (
+            await promisify(execFile)('mar-workbench', args, {
+              env: {
+                ...lease!.environment,
+                PATH: lease!.environment.PATH + ':' + process.env['PATH']
+              },
+              timeout: 8000
+            })
+          ).stdout
+        );
+      expect((await cli('describe')).authorized).toEqual(target);
+      expect(first.events).toHaveLength(1);
+      const directory = process.env['MAR_TEST_EXTENSION_DIR'];
+      if (directory)
+        for (const name of ['mar-theme', 'mar-bot']) {
+          const upload = async (url: string, data: Buffer) => {
+            const res = await page.request.post('/api/experimental/apps' + url, {
+              headers: { ...(await owner.headers()), 'content-type': 'application/zip' },
+              data
+            });
+            expect(res.ok()).toBe(true);
+            return res.json();
+          };
+          const bytes = await readFile(join(directory, name + '.zip'));
+          const { appId, draftSnapshotId } = await upload('?creationId=' + randomUUID(), bytes);
+          const before = await cli('extension', 'preview', appId, '--snapshot', draftSnapshotId);
+          const shell = page.locator('.console-shell');
+          const pet = page.locator('[data-mar-bot]');
+          if (name === 'mar-theme')
+            await expect(shell).toHaveCSS('background-image', /night[.]webp/);
+          else await expect(pet).toHaveCount(1);
+          const files = new Map(prepareMiniAppPackage(bytes).files);
+          const file = name === 'mar-theme' ? 'theme.css' : 'extension.js';
+          files.set(file, Buffer.concat([files.get(file)!, Buffer.from('\n/* next draft */')]));
+          const updated = await upload(
+            '/' + appId + '/snapshots?expectedDraftSnapshotId=' + draftSnapshotId,
+            exportMiniAppPackage({ files })
+          );
+          const next = await cli(
+            'extension',
+            'preview',
+            appId,
+            '--snapshot',
+            updated.draftSnapshotId
+          );
+          expect(next.instanceId).not.toBe(before.instanceId);
+          if (name === 'mar-bot') await expect(pet).toHaveCount(1);
+          expect((await cli('describe')).extensions).toMatchObject([
+            { source: 'agent', snapshotId: updated.draftSnapshotId }
+          ]);
+          await cli('extension', 'stop', appId, '--instance', next.instanceId);
+          await expect(pet).toHaveCount(0);
+          await expect(shell).toHaveCSS('background-image', 'none');
+          expect(
+            (
+              await page.request.delete('/api/experimental/apps/' + appId, {
+                headers: await owner.headers()
+              })
+            ).status()
+          ).toBe(204);
+        }
+      expect(second.events).toEqual([]);
+      await page.reload();
+      await expect
+        .poll(async () => {
+          const stale = await control.local(user, workspace.id, session.id, randomUUID(), tmpdir());
+          await stale?.close();
+          return !!stale;
+        })
+        .toBe(false);
+    } finally {
+      await lease?.close();
+      await secondPage.close();
+    }
+  } finally {
+    await page.goto('about:blank');
+    await connector.stop();
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,5 @@
+import { createExtensionCatalog } from '../../src/service/mini-apps/extension-catalog.js';
+import { vi } from 'vitest';
 import { expect, it } from 'vitest';
 import {
   createMiniAppCatalogService,
@@ -5,8 +7,8 @@ import {
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 const app = {
   appId: 'report',
-  draft: {},
-  published: {},
+  draft: { app: { entry: 'index.html' } },
+  published: { app: { entry: 'index.html' } },
   draftSnapshotId: 'draft',
   publishedSnapshotId: null,
   enabled: true,
@@ -64,4 +66,95 @@ it('drops stale destinations after a directory failure and recovers on the next 
   await catalog.refresh();
   expect(catalog.managed.value).toEqual([3]);
   expect(catalog.error.value).toBeUndefined();
+});
+
+it('isolates browser consent and revokes it after an unseen A to B to A release', () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, v: string) => store.set(key, v),
+    removeItem: (key: string) => store.delete(key)
+  });
+  try {
+    const refresh = vi.fn(),
+      local = createExtensionCatalog(refresh);
+    const a = {
+      ...app,
+      publishedSnapshotId: 'A',
+      releaseGeneration: 1,
+      published: { ...app.published!, extension: { entry: 'a.css' } }
+    };
+    local.bind('one');
+    local.set(a, true);
+    local.bind('two');
+    expect(local.enabled(a)).toBe(false);
+    local.bind('one');
+    expect(local.enabled(a)).toBe(true);
+    const old = local.baseline();
+    local.set(a, false);
+    local.sync([a], old);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(local.enabled(a)).toBe(false);
+    local.set(a, true);
+    local.sync([{ ...a, releaseGeneration: 3 }], local.baseline());
+    expect(local.targets.value).toEqual([]);
+    expect(local.baseline()).toBeNull();
+    local.bind('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('does not transfer a pending confirmation across account changes or newer releases', async () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, v: string) => store.set(key, v),
+    removeItem: (key: string) => store.delete(key)
+  });
+  const release = {
+    ...app,
+    publishedSnapshotId: 'A',
+    releaseGeneration: 1,
+    published: { ...app.published!, extension: { entry: 'a.css' } }
+  };
+  let live = release;
+  const started = Promise.withResolvers<void>();
+  let hold: Promise<void> | undefined;
+  const catalog = createMiniAppCatalogService({
+    request: async <T>() => {
+      const result = { items: [live] };
+      if (hold) started.resolve();
+      await hold;
+      return result as T;
+    }
+  });
+  try {
+    catalog.bind('one');
+    await catalog.refresh();
+    const confirm = Promise.withResolvers<boolean>();
+    const stale = catalog.setExtension(release, true, () => confirm.promise);
+    catalog.bind('two');
+    await catalog.refresh();
+    confirm.resolve(true);
+    expect(await stale).toBeUndefined();
+    expect(store.size).toBe(0);
+    const reply = Promise.withResolvers<void>();
+    const late = catalog.setExtension(release, true, async () => true);
+    hold = reply.promise;
+    await started.promise;
+    hold = undefined;
+    live = { ...release, releaseGeneration: 3 };
+    await catalog.refresh();
+    reply.resolve();
+    expect(await late).toBe(false);
+    expect(store.size).toBe(0);
+    expect(await catalog.setExtension(live, true, async () => true)).toBe(true);
+    expect(catalog.extensions.enabled(live)).toBe(true);
+  } finally {
+    catalog.bind('');
+    vi.unstubAllGlobals();
+  }
 });

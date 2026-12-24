@@ -12,23 +12,8 @@
       {
         const root = document.documentElement;
         let scheme = 'dark';
-        let background;
         try {
-          const themeId = localStorage.getItem('mar.theme');
-          if (themeId === 'daylight') {
-            scheme = themeId;
-          } else if (themeId?.startsWith('custom:')) {
-            const cached = JSON.parse(localStorage.getItem('mar.themeBootstrap') ?? 'null');
-            if (
-              cached?.themeId === themeId &&
-              (cached.scheme === 'daylight' || cached.scheme === 'dark') &&
-              typeof cached.background === 'string' &&
-              /^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/iu.test(cached.background)
-            ) {
-              scheme = cached.scheme;
-              background = cached.background;
-            }
-          }
+          if (localStorage.getItem('mar.theme') === 'daylight') scheme = 'daylight';
         } catch {
           // Missing, blocked, or invalid storage leaves the built-in defaults in place.
         }
@@ -36,9 +21,8 @@
           root.setAttribute('data-theme', scheme);
           root.classList.add('dark');
         }
-        if (background) root.style.setProperty('--mar-bootstrap-bg', background);
         document.querySelector('meta[name="theme-color"]').content =
-          background ?? (scheme === 'daylight' ? '#f8fbff' : '#1a1a1a');
+          scheme === 'daylight' ? '#f8fbff' : '#1a1a1a';
       }
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -51,14 +35,14 @@
     <style>
       html:not(.console-ui) {
         color-scheme: light;
-        background: var(--mar-bootstrap-bg, #f8fbff);
+        background: #f8fbff;
       }
 
       html:not(.console-ui)[data-theme='dark'] {
         /* The external palette defaults to light until the console mounts. */
         --mar-bg-page: #1a1a1a;
         color-scheme: dark;
-        background: var(--mar-bootstrap-bg, var(--mar-bg-page));
+        background: var(--mar-bg-page);
       }
 
       .mar-bootstrap {
@@ -66,7 +50,7 @@
         inset: 0;
         display: grid;
         place-items: center;
-        background: var(--mar-bootstrap-bg, var(--mar-bg-page, #f8fbff));
+        background: var(--mar-bg-page, #f8fbff);
         opacity: 1;
         z-index: 9999;
       }
@@ -99,7 +83,7 @@
       }
 
       html[data-theme='dark'] .mar-bootstrap {
-        background: var(--mar-bootstrap-bg, var(--mar-bg-page, #1a1a1a));
+        background: var(--mar-bg-page, #1a1a1a);
       }
 
       html[data-theme='dark'] .mar-bootstrap__trace {

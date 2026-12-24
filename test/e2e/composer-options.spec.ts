@@ -395,10 +395,13 @@ for (const theme of ['daylight', 'dark']) {
         async ({ modulePath, colors }) => {
           const { createThemePreferenceService } = await import(modulePath);
           const service = createThemePreferenceService();
-          const theme = service.saveCustomTheme(
-            JSON.stringify({ version: 1, name: 'Ocean', colors })
+          for (const [key, value] of Object.entries(colors))
+            if (value) document.documentElement.style.setProperty(key, value);
+          document.documentElement.style.setProperty(
+            '--mar-conversation-activity-fill',
+            colors['--mar-conversation-activity-fill'] ?? colors['--mar-conversation-activity-fg']
           );
-          service.setTheme(theme.id);
+          service.paletteRevision.value++;
         },
         {
           modulePath: '/packages/web-core/src/service/theme-preference-service.ts',

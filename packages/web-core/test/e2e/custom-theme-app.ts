@@ -18,7 +18,7 @@ const locale = localePreferenceService();
 locale.setLocale(
   new URLSearchParams(location.search).get('locale') === 'zh-CN' ? 'zh-CN' : 'en-US'
 );
-const section = ref<SettingsSection>('custom-themes');
+const section = ref<SettingsSection>('appearance');
 const pwaApplication = createPwaApplicationService(undefined, {
   version: 'fixture',
   buildId: 'fixture'
@@ -40,15 +40,6 @@ const app = createApp({
                 'Apply PWA update'
               )
             : null,
-          h(
-            'button',
-            {
-              onClick: () => {
-                section.value = 'custom-themes';
-              }
-            },
-            i18n.global.t('customThemes.title')
-          ),
           h(
             'button',
             {

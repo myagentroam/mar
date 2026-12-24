@@ -119,6 +119,8 @@ interface ConversationRunsOptions {
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string | undefined;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
+  readonly operator?:
+    import('../service/workbench-operator.js').WorkbenchOperatorControl | undefined;
   readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
   readonly automationTool?:
     | import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool
@@ -447,6 +449,9 @@ export class ConversationRuns {
       generatedImagesLogicalPath
     );
     const runtimeEvents = this.runtimeEvents(conversation.id);
+    let operator: Awaited<
+      ReturnType<import('../service/workbench-operator.js').WorkbenchOperatorControl['hosted']>
+    >;
     let marapp: Awaited<ReturnType<typeof acquireSandboxMarapp>> | undefined;
     let marpa: Awaited<ReturnType<typeof acquireSandboxMarpa>> | undefined;
     let handle: ConversationRuntimeHandle;
@@ -466,7 +471,7 @@ export class ConversationRuns {
     const browserLifetime = new AbortController();
     const releaseResources = async () => {
       browserLifetime.abort();
-      await Promise.all([git?.close(), marpa?.close(), marapp?.close()]);
+      await Promise.all([git?.close(), marpa?.close(), marapp?.close(), operator?.close()]);
     };
     try {
       const { personalAgentRevision: revision } = payload;
@@ -495,6 +500,13 @@ export class ConversationRuns {
           this.options.relayServerUrl
         );
       }
+      if (!payload.automation && !payload.workWake && !delivery)
+        operator = await this.options.operator?.hosted(
+          payload.userId,
+          conversation.id,
+          input.clientMessageId,
+          commandRoot
+        );
       if (miniApps?.available()) {
         marapp = await acquireSandboxMarapp(commandRoot, async (command, signal, zip) => {
           if (
@@ -612,6 +624,7 @@ export class ConversationRuns {
           ? { personalInstructions: payload.personalInstructions }
           : {}),
         ...(conversationPreferences !== undefined ? { conversationPreferences } : {}),
+        workbenchDebug: !!operator,
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,
@@ -623,7 +636,9 @@ export class ConversationRuns {
           generatedImagesLogicalPath,
           ...(connectorMounts.length ? { connectorMounts } : {}),
           ...(packageRuntime ? { packageRuntime } : {}),
-          mountedCommands: [git, marpa, marapp].flatMap((lease) => (lease ? [lease.profile] : [])),
+          mountedCommands: [git, marpa, marapp, operator].flatMap((lease) =>
+            lease ? [lease.profile] : []
+          ),
           bundled
         }),
         webAccess: version.draft.networkMode !== 'NONE',

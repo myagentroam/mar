@@ -81,7 +81,9 @@ export const miniAppManifestSchema = z
         'en-US': z.strictObject(displayFields).optional()
       })
       .optional(),
-    entry: path.default('index.html'),
+    entry: path.optional(),
+    app: z.strictObject({ entry: path }).optional(),
+    extension: z.strictObject({ entry: path }).optional(),
     icon: path.optional(),
     maskableIcon: path.optional(),
     themeColor: color.optional(),
@@ -97,6 +99,11 @@ export const miniAppManifestSchema = z
     settings: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u), setting).optional()
   })
   .superRefine((value, ctx) => {
+    if (
+      (value.entry && (value.app || value.extension)) ||
+      (value.widget && !value.widget.entry && (value.app || value.extension))
+    )
+      ctx.addIssue({ code: 'custom', message: 'Ambiguous or missing Mini App entry' });
     const settings = Object.values(value.settings ?? {});
     if (settings.length > 128)
       ctx.addIssue({ code: 'custom', message: 'Invalid Mini App settings' });
@@ -107,8 +114,30 @@ export const miniAppManifestSchema = z
           (item.default !== undefined && !item.options.includes(item.default)))
       )
         ctx.addIssue({ code: 'custom', message: 'Invalid Mini App selection' });
+  })
+  .transform(({ entry, app, widget, ...rest }) => {
+    // Old stored snapshots always have top-level entry. A new explicit widget stands alone.
+    const legacy = entry ?? 'index.html';
+    const main =
+      app ?? (entry || (!widget?.entry && !rest.extension) ? { entry: legacy } : undefined);
+    return {
+      ...rest,
+      ...(main && { app: main }),
+      ...(widget && { widget: { ...widget, entry: widget.entry ?? legacy } })
+    };
   });
 export type MiniAppManifest = z.infer<typeof miniAppManifestSchema>;
+
+export type MiniAppSurface = 'standalone' | 'widget';
+
+/** Explicit requests never silently open a different surface. */
+export function miniAppSurface(
+  m: Pick<MiniAppManifest, 'app' | 'widget'>,
+  requested?: MiniAppSurface
+): MiniAppSurface | undefined {
+  const target = requested ?? (m.app ? 'standalone' : 'widget');
+  return (target === 'widget' ? m.widget : m.app) ? target : undefined;
+}
 
 // Only presentation fields vary. Routes, permissions and settings always use the original manifest.
 export function localizedMiniApp<T extends Pick<MiniAppManifest, 'locales'>>(

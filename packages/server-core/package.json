@@ -25,6 +25,11 @@
       "types": "./dist/memory/memory-service.d.ts",
       "import": "./dist/memory/memory-service.js"
     },
+    "./workbench-operator": {
+      "development": "./src/workbench-operator.ts",
+      "types": "./dist/workbench-operator.d.ts",
+      "import": "./dist/workbench-operator.js"
+    },
     "./mini-apps": {
       "development": "./src/mini-apps/mini-app-routes.ts",
       "types": "./dist/mini-apps/mini-app-routes.d.ts",

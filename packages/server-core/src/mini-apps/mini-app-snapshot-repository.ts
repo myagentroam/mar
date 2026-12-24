@@ -1,6 +1,7 @@
 import type { MiniAppAccess } from './mini-app-access.js';
 import {
   readMiniAppManifest,
+  storedManifest,
   miniAppPointers,
   MiniAppSnapshotConflict
 } from './mini-app-access.js';
@@ -31,7 +32,13 @@ async function saveFiles(
     ]);
 }
 function display(manifest: MiniAppManifest) {
-  return { name: manifest.name, description: manifest.description, widget: !!manifest.widget };
+  return {
+    name: manifest.name,
+    description: manifest.description,
+    app: !!manifest.app,
+    widget: !!manifest.widget,
+    extension: !!manifest.extension
+  };
 }
 function needsAdaptation(m: MiniAppManifest) {
   return m.apiRevision !== miniAppApiRevision;
@@ -153,6 +160,7 @@ export class MiniAppSnapshotRepository {
         members: !!row.members,
         canManage: row.canManage,
         canShare: row.canShare,
+        releaseGeneration: row.release_generation,
         personalEnabled: row.personal_enabled === null ? null : !!row.personal_enabled,
         enabled: row.enabled !== 0,
         pinOrder: row.pin_order,
@@ -211,6 +219,7 @@ export class MiniAppSnapshotRepository {
   ) {
     return withMysqlTransaction(this.pool, async (db) => {
       const row = await this.access.require(db, user, id, 'manage', true);
+      const previous = row.published_id;
       const repeated =
         action === 'publish' &&
         row.published_id === draft &&
@@ -245,12 +254,11 @@ export class MiniAppSnapshotRepository {
           row.published_id = null;
         } else row.draft_id = published;
       }
-      await db.execute('UPDATE mini_apps SET draft_id=?,published_id=?,updated_at=? WHERE id=?', [
-        row.draft_id,
-        row.published_id,
-        this.now(),
-        id
-      ]);
+      // Browsers may miss intermediate releases, including A → B → A.
+      await db.execute(
+        'UPDATE mini_apps SET draft_id=?,published_id=?,release_generation=release_generation+?,updated_at=? WHERE id=?',
+        [row.draft_id, row.published_id, Number(previous !== row.published_id), this.now(), id]
+      );
       const [counts] = await db.execute<RowDataPacket[]>(
         'SELECT COUNT(*) AS total FROM mini_app_shares WHERE app_id=? AND expires_at>?',
         [id, this.now()]
@@ -322,8 +330,8 @@ export class MiniAppSnapshotRepository {
     );
     const row = rows[0];
     if (!row) return;
-    const m: MiniAppManifest =
-      typeof row.manifest === 'string' ? JSON.parse(row.manifest) : row.manifest;
+    const m = storedManifest(row.manifest);
+    if (!m.app) throw Error('APP_ENTRY_UNAVAILABLE');
     const { name, shortName, themeColor, backgroundColor, icon } = m;
     return {
       name,

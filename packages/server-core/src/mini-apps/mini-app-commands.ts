@@ -11,7 +11,7 @@ export function createMiniAppCommands(
     user: number,
     appId: string,
     snapshotId: string,
-    surface: 'widget' | 'standalone'
+    surface?: 'widget' | 'standalone'
   ) => Promise<{ url: string }>
 ) {
   return async ({ userId, command: c }: MarappRequest, zip?: Buffer) => {
@@ -57,7 +57,7 @@ export function createMiniAppCommands(
           snapshotId: c.snapshotId
         };
       case 'preview':
-        return preview(userId, c.appId, c.snapshotId, c.surface ?? 'standalone');
+        return preview(userId, c.appId, c.snapshotId, c.surface);
       default: {
         const scope = { userId, appId: c.appId };
         await snapshots.requireEnabled(userId, c.appId);

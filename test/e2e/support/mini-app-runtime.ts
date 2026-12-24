@@ -1,3 +1,29 @@
+import type { MiniAppStoreChange } from '../../../packages/web-core/src/service/mini-apps/mini-app-live-client.js';
+/** Only the SDK calls evaluated inside a loaded test frame, not the host window. */
+export type MiniAppFrame = typeof window & {
+  mar: {
+    app: {
+      open(input: { path: string }): Promise<unknown>;
+      context: { get(): Promise<{ theme: unknown }> };
+      config: { get(key: string): Promise<unknown> };
+      agent: { get(key: string): Promise<unknown> };
+      store: {
+        watch(prefix: string, receive: (event: MiniAppStoreChange) => void): () => void;
+        get(key: string): Promise<{ revision: number }>;
+        set(key: string, value: unknown, options: { ifRevision: number }): Promise<unknown>;
+        list(
+          prefix: string,
+          options: { includeValues: boolean }
+        ): Promise<{ items: { value: unknown }[] }>;
+      };
+      ui: {
+        actionSheet(input: Record<string, unknown>): Promise<unknown>;
+        prompt(input: Record<string, unknown>): Promise<unknown>;
+        confirm(input: Record<string, unknown>): Promise<boolean>;
+      };
+    };
+  };
+};
 import { createMiniAppRuntimeLeases } from '../../../packages/server-core/src/mini-apps/mini-app-runtime-leases.js';
 import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';

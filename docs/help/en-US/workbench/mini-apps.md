@@ -1,11 +1,11 @@
 ---
 title: Mini Apps
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Mini Apps
 
-Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. Use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
 
 On desktop, drag the top-right or bottom-right corner to resize a widget. You can also press Tab to focus **Resize widget** in the title bar, then use the arrow keys. Your browser remembers the size for that app.
 
@@ -16,6 +16,12 @@ Pinned apps appear first. The desktop rail shows only the first five pins and su
 Open **Admin → Mini Apps**. Switch from **Manage** to **My apps**, select **Enable apps**, and search for the app. Switch it on here, even if you previously disabled it.
 
 Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **Mini App details → Organization defaults**. For example, import Notes, leave it enabled by default, and publish it to organization members so it appears in their launchers. Your choice overrides the organization default and survives updates. Select **Restore default** under **Enable apps** to follow the organization setting again.
+
+## Enable an extension {#extensions}
+
+An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Admin → Mini Apps → My apps**, turn on the extension and confirm. This affects only this account in the current browser, including its other tabs. An app’s account setting is separate. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
+
+Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. After a release change review the new code and enable it again. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
 ## Create and update an app
 

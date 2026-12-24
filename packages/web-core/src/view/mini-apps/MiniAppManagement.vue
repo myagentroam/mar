@@ -39,7 +39,7 @@ function download(app: MiniAppSummary) {
   link.download = '';
   link.click();
 }
-async function preview(app: MiniAppSummary, surface: 'standalone' | 'widget' = 'standalone') {
+async function preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
   const win = window.open('about:blank', '_blank');
   if (!win) {
     showMessage(t('miniApps.popup'), 'error');
@@ -158,7 +158,7 @@ async function change(app: MiniAppSummary, action: 'delete' | 'discard' | 'unpub
   }
 }
 function canShare(app: MiniAppSummary) {
-  return app.canShare && !!app.published;
+  return app.canShare && !!(app.published?.app || app.activeShares);
 }
 function canPublish(app: MiniAppSummary) {
   return app.canManage && app.publishedSnapshotId !== app.draftSnapshotId;
@@ -314,7 +314,7 @@ function canPublish(app: MiniAppSummary) {
               ><template #default="{ row: { app } }">
                 <div @click.stop class="mar-row-actions" :aria-busy="pending.has(app.appId)">
                   <MarButton
-                    v-if="app.canManage && !compact"
+                    v-if="app.canManage && !compact && (app.draft.app || app.draft.widget)"
                     link
                     icon="play"
                     @click="preview(app)"
@@ -409,9 +409,12 @@ function canPublish(app: MiniAppSummary) {
           <MarButton icon="settings" @click="settings = { app: detail.app, draft: false }">{{
             t('miniApps.settings')
           }}</MarButton>
-          <MarButton v-if="detail.app.canManage" icon="play" @click="preview(detail.app)">{{
-            t('miniApps.preview')
-          }}</MarButton>
+          <MarButton
+            v-if="detail.app.canManage && detail.app.draft.app"
+            icon="play"
+            @click="preview(detail.app)"
+            >{{ t('miniApps.preview') }}</MarButton
+          >
           <MarButton
             v-if="detail.app.canManage && detail.app.draft.widget"
             icon="play"

@@ -1,3 +1,4 @@
+import { WorkbenchOperatorControl } from './service/workbench-operator.js';
 import { invokeMarapp } from './service/marapp-relay.js';
 import { MemoryRecallChannel } from './runner/mar-agent/memory-tools.js';
 import { composeWorkspaceApplication } from './application/workspace-application.js';
@@ -326,6 +327,7 @@ export class NodeConnector {
   private readonly marctlExecutionCredentials = new MarctlExecutionCredentialControl((envelope) =>
     this.sendEnvelope(envelope)
   );
+  private readonly operator = new WorkbenchOperatorControl((frame) => this.sendEnvelope(frame));
   private readonly browserUse = new BrowserUseControl((envelope) => this.sendEnvelope(envelope));
   private readonly upgradeCredentials = new NodeUpgradeCredentialControl((envelope) =>
     this.sendEnvelope(envelope)
@@ -697,6 +699,7 @@ export class NodeConnector {
           this.scheduledRunAuthorization.temporaryEnvironment(target),
         personalAgentTool: (request, signal) =>
           this.scheduledRunAuthorization.invokePersonalAgent(request, signal),
+        operator: this.operator,
         miniApps: {
           changed: () => this.scheduledRunAuthorization.miniAppChanged(),
           available: () => this.scheduledRunAuthorization.supportsMiniApps(),
@@ -969,6 +972,7 @@ export class NodeConnector {
         commandStates: (sessionId) => this.commandStates.list(sessionId),
         webSearch: (input, signal) => this.webToolService.webSearch(input, signal),
         webFetch: (input, signal, scope) => this.webToolService.webFetch(input, signal, scope),
+        operator: this.operator,
         browserUse: async (runId, cliScope, signal) => {
           const run = this.runtime.getRun(runId);
           const browser = this.browserService;
@@ -1947,6 +1951,7 @@ export class NodeConnector {
         this.scheduledRunAuthorization.disconnected();
         this.notificationChannelControl.disconnected();
         this.marctlExecutionCredentials.disconnected();
+        this.operator.disconnect();
         this.browserUse.disconnect();
         this.upgradeCredentials.disconnect();
         this.fileChannel.disconnect();
@@ -2039,6 +2044,7 @@ export class NodeConnector {
       handleNotificationResponse: (envelope) => this.notificationChannelControl.handle(envelope),
       handleMarctlExecutionCredentialResponse: (envelope) =>
         this.marctlExecutionCredentials.handle(envelope),
+      handleOperator: (frame) => this.operator.handle(frame),
       handleBrowserUseResponse: (envelope) => this.browserUse.handle(envelope),
       handleUpgradeCredentialResponse: (envelope) => this.upgradeCredentials.handle(envelope),
       handleDirectTransfer: (envelope) => this.handleDirectTransfer(envelope),
@@ -2996,6 +3002,7 @@ export class NodeConnector {
     this.scheduledRunAuthorization.close();
     this.notificationChannelControl.close();
     this.marctlExecutionCredentials.disconnected();
+    this.operator.disconnect();
     this.browserUse.disconnect();
     this.upgradeCredentials.disconnect();
     const notificationMcpDrain = this.notificationMcpBridge.close();

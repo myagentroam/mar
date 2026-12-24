@@ -14,8 +14,11 @@ import ConversationScroll from '../../src/view/conversation/ConversationScroll.v
 import SessionPerformanceInfo from '../../src/view/conversation/SessionPerformanceInfo.vue';
 import WorkbenchHeader from '../../src/view/workbench/WorkbenchHeader.vue';
 import WorkbenchActivityCenter from '../../src/view/workbench/WorkbenchActivityCenter.vue';
-import ThemePreview from '../../src/view/settings/ThemePreview.vue';
-import { themePreferenceService } from '../../src/service/theme-preference-service.js';
+
+import {
+  themePreferenceService,
+  notifyPaletteChange
+} from '../../src/service/theme-preference-service.js';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createConversationScrollService } from '../../src/service/conversation-scroll-service.js';
@@ -34,10 +37,7 @@ const composerReadonlyFixture = new URL(location.href).searchParams.has('compose
 const composerLoadingFixture = new URL(location.href).searchParams.has('composer-loading');
 const composerDragging = ref(false);
 const processStopping = new URL(location.href).searchParams.has('process-stopping');
-const themes = themePreferenceService();
-const previewColors = themes.resolveColors(
-  themes.builtinSource(themes.baseTheme.value, 'Fixture preview')
-);
+themePreferenceService();
 const notificationLoads = ref(0);
 const notifications = createWorkbenchNotificationService(ref('fixture'), {
   request: async <T,>() => {
@@ -70,14 +70,9 @@ const markdownBlocksFixture =
 const streamingPreviewsFixture = new URL(location.href).searchParams.has('streaming-previews');
 const mermaidStyleFixture = new URL(location.href).searchParams.has('mermaid-style');
 function useMermaidSampleTheme(): void {
-  const theme = themes.saveCustomTheme(
-    JSON.stringify({
-      version: 1,
-      name: 'Mermaid sample',
-      colors: { '--mar-conversation-code': '#25352f', '--mar-text-muted': '#a6bfb4' }
-    })
-  );
-  themes.setTheme(theme.id);
+  document.documentElement.style.setProperty('--mar-conversation-code', '#25352f');
+  document.documentElement.style.setProperty('--mar-text-muted', '#a6bfb4');
+  notifyPaletteChange();
 }
 const previewQuoteTarget: ComposerQuoteTarget = { capture: () => () => true };
 const userMessageCopyFixture = new URL(location.href).searchParams.has('user-message-copy');
@@ -1097,7 +1092,7 @@ function announceFixtureUpdate() {
       aria-label="Notifications fixture"
     >
       <WorkbenchActivityCenter :service="notifications" :uploads="[]" :status-label="String" />
-      <ThemePreview name="Fixture preview" :colors="previewColors" />
+
       <output data-testid="notification-loads">{{ notificationLoads }}</output>
       <button @click="announceFixtureUpdate">Preview notification</button>
     </section>

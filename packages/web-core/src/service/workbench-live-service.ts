@@ -36,6 +36,7 @@ interface WorkbenchLiveConnectionOptions {
   readonly endpoint?: () => string;
   readonly canConnect: () => boolean;
   readonly onEvent: (event: WorkbenchLiveEvent) => void;
+  readonly onOperator?: (frame: Record<string, unknown>) => void;
   readonly onMiniAppChanged?: (
     id: string,
     change: import('./mini-apps/mini-app-live-client.js').MiniAppStoreChange
@@ -228,6 +229,10 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
       const parsed = remoteDesktopRelayServerMessageSchema.safeParse(message);
       if (!parsed.success) options.onInvalidMessage();
       else options.onDesktopRelayMessage?.(parsed.data);
+      return;
+    }
+    if (typeof message.type === 'string' && message.type.startsWith('operator.')) {
+      options.onOperator?.(message);
       return;
     }
     if (message.type === 'miniApp.changed' && typeof message.appId === 'string') {

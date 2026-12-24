@@ -120,6 +120,8 @@ interface ConversationNodeServiceOptions {
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string;
   readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
+  readonly operator?:
+    import('../service/workbench-operator.js').WorkbenchOperatorControl | undefined;
   readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
   readonly automationTool?: import('../runner/mar-agent/conversation-automation-tools.js').ConversationScheduleTool;
   readonly scheduling?: import('./conversation-runs.js').ConversationScheduling;
@@ -242,6 +244,7 @@ export class ConversationNodeService {
       scheduling: options.scheduling,
       relayServerUrl: options.relayServerUrl,
       personalAgentTool: options.personalAgentTool,
+      operator: options.operator,
       miniApps: options.miniApps,
       automationTool: options.automationTool,
       onHistoryPruned: (id) => this.advanceHistoryVersion(id),

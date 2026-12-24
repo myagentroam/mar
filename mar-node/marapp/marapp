@@ -19,8 +19,13 @@ marapp data set APP_ID KEY --revision NUMBER --stdin
 marapp data delete APP_ID KEY --revision NUMBER
 marapp callback DELIVERY_ID --status success|failed [--stdin] [--error TEXT]
 
-JSON results. --stdin reads one JSON value. Use the revision returned by get, even when a key is missing.
-Create: generate a UUID once, reuse only for the identical retry. Update: merge against the reviewed draft. --adapt explicitly migrates an unsupported revision.
+Chat only. Read JSON on stdout and check exit status (nonzero: error, message, optional details).
+list returns apps. Use info.draftSnapshotId for --base and info.publishedSnapshotId for --published (literal null if unpublished).
+Upload returns appId and snapshotId. Use both for the matching preview. Preview does not publish or enable anything.
+--stdin reads one JSON value. Use the revision returned by get, even when a key is missing.
+Create: save one UUID and the original ZIP. If creation is uncertain and no appId is known, only retry with the identical ZIP and UUID. The receipt identifies the initial snapshot; check info for the current draft. Update: merge against the reviewed draft. --adapt explicitly migrates an unsupported revision.
+An app, widget and extension may coexist or be delivered separately. Use preview for an HTML surface only. For extensions read /mar-app/references/extension.md; use mar-workbench only when explicitly authorized. APP_ARTIFACT_FAILED means the write succeeded but its Chat card failed. Run marapp info with details.appId. Compare details.snapshotId to draftSnapshotId after upload or publishedSnapshotId after publish. Do not repeat the write.
+APP_OUTCOME_UNKNOWN: never blindly repeat a write. For known apps check info for package changes or data get for record changes.
 Download refuses overwrites. Paths must be in the Workspace. Preview: await require('/mar-app/preview.cjs').openPreview(page, result.previewId) on a new Playwright page in this Run. Never log navigation credentials.
 New apps are personal. Publish personal apps only on explicit request. Managers can edit organization drafts here. Use Mini Apps management to copy your own app to an organization you manage or publish an organization app. Re-read on conflict; never blindly retry.`;
   const args = process.argv.slice(2);
@@ -173,39 +178,64 @@ New apps are personal. Publish personal apps only on explicit request. Managers 
       },
       ok
     );
-    req.on('error', fail);
+    req.on('error', (error) => {
+      // Missing Workspace files and an absent Run socket both use ENOENT.
+      fail(
+        new Error(
+          ['ENOENT', 'ECONNREFUSED'].includes(error.code)
+            ? 'MARAPP_UNAVAILABLE'
+            : 'APP_OUTCOME_UNKNOWN'
+        )
+      );
+    });
     req.end(body);
   });
   const parts = [];
   for await (const part of response) parts.push(part);
   const data = Buffer.concat(parts);
-  if (response.statusCode !== 200) {
-    process.exitCode = 1;
-    console.log(JSON.stringify(JSON.parse(data)));
+  // An unreadable receipt after dispatch is not a local input error.
+  if (!output || response.statusCode !== 200) {
+    let result;
+    try {
+      result = JSON.parse(data);
+    } catch {
+      throw new Error('APP_OUTCOME_UNKNOWN');
+    }
+    if (response.statusCode !== 200) process.exitCode = 1;
+    else if (['upload', 'publish'].includes(action) && (!result?.appId || !result.snapshotId))
+      throw new Error('APP_OUTCOME_UNKNOWN');
+    console.log(JSON.stringify(result));
     return;
   }
-  if (output) {
-    if (response.headers['content-type'] !== 'application/zip') invalid();
-    const meta = JSON.parse(decodeURIComponent(response.headers['x-mar-result']));
-    const handle = await open(output, 'wx', 0o600);
-    try {
-      await handle.writeFile(data);
-    } catch (error) {
-      await unlink(output);
-      throw error;
-    } finally {
-      await handle.close();
-    }
-    console.log(JSON.stringify({ ...meta, path: v.output, bytes: data.length }));
-  } else console.log(JSON.stringify(JSON.parse(data)));
+  if (response.headers['content-type'] !== 'application/zip') invalid();
+  const meta = JSON.parse(decodeURIComponent(response.headers['x-mar-result']));
+  const handle = await open(output, 'wx', 0o600);
+  try {
+    await handle.writeFile(data);
+  } catch (error) {
+    await unlink(output);
+    throw error;
+  } finally {
+    await handle.close();
+  }
+  console.log(JSON.stringify({ ...meta, path: v.output, bytes: data.length }));
 }
 main().catch((error) => {
   process.exitCode = 1;
+  if (error.message === 'MARAPP_UNAVAILABLE') {
+    console.log(
+      JSON.stringify({
+        error: 'MARAPP_UNAVAILABLE',
+        message: 'The Mini App command channel is unavailable. Use a supported Chat run.'
+      })
+    );
+    return;
+  }
   console.log(
     JSON.stringify(
       error.code === 'EEXIST'
         ? { error: 'OUTPUT_EXISTS', message: 'Choose a new ZIP path.' }
-        : ['ECONNRESET', 'ECONNREFUSED', 'EPIPE'].includes(error.code)
+        : error.message === 'APP_OUTCOME_UNKNOWN' || ['ECONNRESET', 'EPIPE'].includes(error.code)
           ? { error: 'APP_OUTCOME_UNKNOWN', message: 'Check current state before retrying.' }
           : {
               error: 'MARAPP_INPUT_INVALID',

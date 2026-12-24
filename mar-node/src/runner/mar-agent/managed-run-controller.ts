@@ -1,3 +1,4 @@
+import { workbenchOperatorSkill } from './mini-app-skill.js';
 import {
   marAgentEnvelopeInput,
   matchesSteerConfiguration,
@@ -87,6 +88,7 @@ interface TitleUsageRecorder {
 }
 
 interface MarAgentRunHost {
+  operator?: import('../../service/workbench-operator.js').WorkbenchOperatorControl;
   createApproval?(input: {
     runId: string;
     approvalId: string;
@@ -547,6 +549,9 @@ export class MarAgentManagedRunController {
   }) {
     const controller = new AbortController();
     const browserUseLifetime = new AbortController();
+    let operator: Awaited<
+      ReturnType<import('../../service/workbench-operator.js').WorkbenchOperatorControl['local']>
+    >;
     let browserCli: Awaited<ReturnType<typeof openBrowserCliScope>> | undefined;
     const steerTarget = Promise.withResolvers<ManagedSteer | undefined>();
     if (input.mode === 'compact') steerTarget.resolve(undefined);
@@ -602,6 +607,14 @@ export class MarAgentManagedRunController {
       if (this.#disposed) throw new Error('MAR_AGENT_RUN_CONTROLLER_DISPOSED');
       controller.signal.throwIfAborted();
       const run = this.host.run(input.runId);
+      if (run?.initiatedByUserId && run.source !== 'SCHEDULED' && input.mode === 'run')
+        operator = await this.host.operator?.local(
+          run.initiatedByUserId,
+          run.workspaceId,
+          input.sessionId,
+          input.runId,
+          input.cwd
+        );
       const runtimeInput =
         run?.initiatedByUserId === undefined
           ? input
@@ -751,12 +764,24 @@ export class MarAgentManagedRunController {
                 ...marctlExecutionEnvironment(input.secretEnvironment),
                 ...packages,
                 ...browserExtensions?.environment,
-                ...connectorExecution?.environment
+                ...connectorExecution?.environment,
+                ...(operator
+                  ? {
+                      ...operator.environment,
+                      PATH: [
+                        operator.environment.PATH,
+                        browserExtensions?.environment?.PATH ?? packages['PATH']
+                      ]
+                        .filter(Boolean)
+                        .join(process.platform === 'win32' ? ';' : ':')
+                    }
+                  : {})
               },
               appendSearchPaths: ['PATH', 'PYTHONPATH', 'NODE_PATH', 'XDG_DATA_DIRS'],
               skills: [
                 ...(extensions.skills ?? []),
                 computerUseHostSkill,
+                ...(operator ? [workbenchOperatorSkill] : []),
                 ...(marctlSkill === undefined ? [] : [marctlSkill])
               ]
             },
@@ -1019,6 +1044,7 @@ export class MarAgentManagedRunController {
       browserUseLifetime.abort();
       const cleanup = [
         async () => {
+          await operator?.close();
           if (connectorExecution !== undefined) await connectorExecution.dispose();
           else if (!connectorResourcesTransferred)
             await Promise.allSettled(

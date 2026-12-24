@@ -193,6 +193,12 @@ export class MiniAppSettingsRepository {
       await lockMysqlUsers(db, [user], patch.pinOrder !== undefined);
       const row = await this.access.require(db, user, id, 'use', true);
       const enabled = patch.enabled === undefined ? row.personal_enabled : patch.enabled;
+      const effective = enabled === null ? row.default_enabled !== 0 : !!enabled;
+      if (patch.pinOrder != null) {
+        if (!row.published_id) throw Error('APP_NOT_PUBLISHED');
+        const m = await readMiniAppManifest(db, id, row.published_id);
+        if (!m.app && !m.widget) throw Error('APP_ENTRY_UNAVAILABLE');
+      }
       // A move owns the user's order, not just the moving row. Compact gaps
       // from deleted apps and retain the relative order of disabled entries.
       let pin = row.pin_order;
@@ -227,7 +233,7 @@ export class MiniAppSettingsRepository {
         'INSERT INTO mini_app_users(user_id,app_id,enabled,pin_order) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE enabled=?,pin_order=?',
         [user, id, enabled, pin, enabled, pin]
       );
-      return { enabled: enabled === null ? row.default_enabled !== 0 : !!enabled, pinOrder: pin };
+      return { enabled: effective, pinOrder: pin };
     });
   }
 }

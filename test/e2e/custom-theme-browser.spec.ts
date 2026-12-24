@@ -1,9 +1,8 @@
-import { grantClipboardPermissions } from './support/clipboard.js';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
-import { CUSTOM_THEME_TOKENS } from '../../packages/web-core/src/model/custom-theme.js';
+import { UI_THEME_COLORS } from '../../packages/web-core/src/model/theme-colors.js';
 
 const componentAliases = {
   '--mar-ui-control-primary-bg': '--mar-control-primary-bg',
@@ -29,10 +28,26 @@ function colorContrast(color: string, background: string): number {
   return (values[0]! + 0.05) / (values[1]! + 0.05);
 }
 
-async function useThemeMenu(page: Page, option: Locator, action: string): Promise<void> {
-  await option.getByRole('button', { name: /^More actions for / }).click();
-  await page.getByRole('menuitem', { name: action, exact: true }).click();
-  await expect(page.getByRole('menuitem', { name: action, exact: true })).toBeHidden();
+async function applyTheme(page: Page, scheme: string) {
+  await page.evaluate(async (scheme) => {
+    const { themePreferenceService } = await import(
+      `${location.origin}/packages/web-core/src/service/theme-preference-service.ts`
+    );
+    themePreferenceService().setTheme(scheme === 'Light' ? 'daylight' : 'dark');
+  }, scheme);
+}
+async function applyColors(page: Page, colors: Record<string, string>) {
+  const fields = new Map<string, string>(
+    UI_THEME_COLORS.map(({ token, property }) => [token, property])
+  );
+  await page.addStyleTag({
+    content: `html.console-ui:root{${Object.entries(colors)
+      .map(
+        ([key, value]) =>
+          `${key}:${value};${fields.has(key) ? fields.get(key) + ':' + value + ';' : ''}`
+      )
+      .join('')}}`
+  });
 }
 
 async function expectMessageThemeTokens(message: Locator, iconToken: string): Promise<void> {
@@ -166,11 +181,7 @@ test('MAR input keeps its label and icons across focused and disabled states', a
   await expect(field).toHaveValue('search value');
   await sample.screenshot({ path: testInfo.outputPath('mar-input-dark-focus.png') });
 
-  await page
-    .locator('.theme-option')
-    .nth(1)
-    .getByRole('button', { name: 'Apply theme', exact: true })
-    .click();
+  await applyTheme(page, 'Light');
   await page.setViewportSize({ width: 390, height: 844 });
   await sample.getByRole('checkbox', { name: 'Disable sample inputs' }).check();
   await expect(field).toBeDisabled();
@@ -501,11 +512,7 @@ test.describe('MAR controls on a 390px touch viewport', () => {
   test('MAR choice flips above its trigger and fits the light mobile viewport', async ({
     page
   }, testInfo) => {
-    await page
-      .locator('.theme-option')
-      .nth(1)
-      .getByRole('button', { name: 'Apply theme', exact: true })
-      .tap();
+    await applyTheme(page, 'Light');
     const sample = page.getByRole('region', { name: 'MAR field and menu states' });
     const choice = sample.getByRole('combobox', { name: 'MAR choice' });
     const list = page.getByRole('listbox');
@@ -639,68 +646,6 @@ test('MAR controls follow the provider locale for their built-in text', async ({
   ).toBeVisible();
 });
 
-test('console bootstrap keeps the saved page color and uses custom Primary after initialization', async ({
-  page
-}) => {
-  const consoleHtml = await readFile(
-    new URL('../../mar-web-console/index.html', import.meta.url),
-    'utf8'
-  );
-  const consoleUrl = new URL('/theme-bootstrap-test', fixture.url).href;
-  await page.route(consoleUrl, (route) =>
-    route.fulfill({ contentType: 'text/html', body: consoleHtml })
-  );
-  let initializeTheme = false;
-  await page.route('**/src/main.ts', (route) =>
-    initializeTheme
-      ? route.fulfill({
-          contentType: 'text/javascript',
-          body: 'import "/packages/web-core/test/e2e/custom-theme-app.ts";'
-        })
-      : route.abort()
-  );
-
-  // Seed only the preference and source. The theme service must create the startup snapshot.
-  await page.evaluate(() => {
-    const id = 'custom:light-startup';
-    const source = JSON.stringify({
-      version: 1,
-      name: 'Light startup',
-      colors: { '--mar-bg-page': '#f1f5e9', '--mar-control-primary-bg': '#6725af' }
-    });
-    localStorage.setItem('mar.theme', id);
-    localStorage.setItem('mar.customThemes', JSON.stringify([{ id, source }]));
-  });
-  const active = page
-    .locator('.theme-option')
-    .filter({ hasText: 'Light startup' })
-    .getByRole('button', { name: 'Active', exact: true });
-  await page.reload();
-  await expect(active).toBeDisabled();
-
-  const root = page.locator('html');
-  const bootstrap = page.locator('#mar-bootstrap');
-  const ring = bootstrap.locator('.mar-bootstrap__trace');
-  const meta = page.locator('meta[name="theme-color"]');
-  await page.goto(consoleUrl);
-  await expect(root).not.toHaveClass(/\bdark\b/u);
-  await expect(bootstrap).toHaveCSS('background-color', 'rgb(241, 245, 233)');
-  await expect(ring).toHaveCSS('border-top-color', 'rgb(0, 87, 219)');
-  await expect(meta).toHaveAttribute('content', '#f1f5e9');
-
-  initializeTheme = true;
-  await page.reload();
-  await expect(active).toBeDisabled();
-  await expect(root).not.toHaveClass(/\bdark\b/u);
-  expect(
-    await root.evaluate((element) => element.style.getPropertyValue('--mar-bootstrap-bg'))
-  ).toBe('');
-  await expect(bootstrap).toHaveCSS('background-color', 'rgb(241, 245, 233)');
-  await expect(ring).toHaveCSS('border-top-color', 'rgb(103, 37, 175)');
-  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(241, 245, 233)');
-  await expect(meta).toHaveAttribute('content', '#f1f5e9');
-});
-
 test('console bootstrap ignores missing, invalid, and mismatched theme snapshots', async ({
   page
 }) => {
@@ -724,7 +669,7 @@ test('console bootstrap ignores missing, invalid, and mismatched theme snapshots
       themeId: 'custom:light',
       snapshot: JSON.stringify({ ...light, background: 'var(--mar-bg-panel)' })
     },
-    { themeId: 'custom:dark', snapshot: JSON.stringify(dark), expected: '#242d38' },
+    { themeId: 'custom:dark', snapshot: JSON.stringify(dark) },
     { themeId: 'daylight', snapshot: JSON.stringify(dark), expected: '#f8fbff' },
     { themeId: null, snapshot: JSON.stringify(light) }
   ];
@@ -836,12 +781,7 @@ for (const scheme of ['Dark', 'Light']) {
     test(`semantic MAR link actions remain legible and distinguish disabled state in ${scheme} ${custom ? 'custom' : 'built-in'} palette`, async ({
       page
     }, testInfo) => {
-      if (scheme === 'Light')
-        await page
-          .locator('.theme-option')
-          .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-          .getByRole('button', { name: 'Apply theme', exact: true })
-          .click();
+      if (scheme === 'Light') await applyTheme(page, 'Light');
       const controls = page.getByRole('region', { name: 'Real theme controls' });
       await expect(controls).toBeVisible();
       if (custom)
@@ -930,14 +870,7 @@ for (const scheme of ['Dark', 'Light']) {
 
 for (const scheme of ['Light', 'Dark']) {
   test(`lazy dropdown retains ${scheme} and custom hover tokens and commands`, async ({ page }) => {
-    if (scheme === 'Light')
-      await page
-        .locator('.theme-option')
-        .filter({
-          has: page.getByRole('button', { name: 'Inspect Light', exact: true })
-        })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+    if (scheme === 'Light') await applyTheme(page, 'Light');
     const trigger = page.getByRole('button', { name: 'Sample menu', exact: true });
     for (const custom of [false, true]) {
       if (custom)
@@ -976,11 +909,7 @@ for (const scheme of ['Light', 'Dark']) {
   test(`Conversation file links retain pointer and keyboard activation in ${scheme}`, async ({
     page
   }) => {
-    const theme = page.locator('.theme-option').filter({
-      has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true })
-    });
-    if (scheme === 'Light')
-      await theme.getByRole('button', { name: 'Apply theme', exact: true }).click();
+    await applyTheme(page, scheme);
     const section = page.getByRole('region', { name: 'Conversation file links' });
     const output = section.getByLabel('Opened Markdown files');
     const opened: { path: string; line?: number; external: boolean }[] = [];
@@ -1075,379 +1004,11 @@ test('Appearance choices keep file mode, icon theme and language independent on 
   }
 });
 
-test('custom theme JSON flows through warnings, save, Appearance, reload, export, import and deletion', async ({
-  page,
-  context,
-  browserName
-}, testInfo) => {
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  const apiRequests: string[] = [];
-  page.on('request', (request) => {
-    if (new URL(request.url()).pathname.startsWith('/api/')) apiRequests.push(request.url());
-  });
-  await useThemeMenu(page, page.locator('.theme-option').first(), 'Duplicate');
-  await editor.fill('{');
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(
-    page.getByRole('complementary', { name: 'Theme preview and validation' }).getByRole('alert')
-  ).toContainText('Invalid JSON');
-  expect(await page.evaluate(() => localStorage.getItem('mar.customThemes'))).toBeNull();
-  const source = JSON.stringify(
-    {
-      version: 1,
-      name: 'Ocean',
-      colors: {
-        '--mar-bg-page': '#ffffff',
-        '--mar-bg-panel': '#ddeeff',
-        '--mar-bg-tab-inactive': '#334455',
-        '--mar-text-primary': '#112233',
-        '--mar-control-fill-color': '#ff66bb',
-        '--mar-conversation-activity-fg': '#2155bb',
-        '--mar-font-size-body': '100px',
-        '--mar-fill-muted': 'url(https://invalid.test/image)'
-      },
-      extension: { retained: true }
-    },
-    null,
-    2
-  );
-  await editor.fill(source);
-  await editor.blur();
-  await expect(page.locator('.validation')).toContainText('saving is allowed');
-  await expect(editor).not.toHaveAttribute('aria-invalid', 'true');
-  await expect(
-    page.locator('.mar-ui-form-item').filter({ has: editor }).locator('.mar-ui-form-item__error')
-  ).toHaveCount(0);
-  await page.screenshot({ path: testInfo.outputPath('theme-desktop.png'), fullPage: true });
-  await expect(page.locator('.mar-theme-preview .preview-toolbar')).toHaveCSS(
-    'background-color',
-    'rgb(221, 238, 255)'
-  );
-  expect(
-    await page.evaluate(() => document.documentElement.style.getPropertyValue('--mar-bg-panel'))
-  ).toBe('');
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(page.locator('.theme-options')).toContainText('Ocean');
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Theme', exact: true }).focus();
-  await page.getByRole('combobox', { name: 'Theme', exact: true }).press('ArrowDown');
-  await page.getByRole('option', { name: 'Ocean', exact: true }).click();
-  await expect(page.locator('.settings-content')).toHaveCSS(
-    'background-color',
-    'rgb(221, 238, 255)'
-  );
-  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(
-    false
-  );
-  await page.reload();
-  await expect(page.locator('.settings-content')).toHaveCSS(
-    'background-color',
-    'rgb(221, 238, 255)'
-  );
-  await page.getByRole('button', { name: 'Inspect Ocean', exact: true }).click();
-  await expect(editor).toHaveValue(source);
-  await expect(page.locator('.validation')).toContainText('--mar-control-fill-color');
-  await expect(page.locator('.validation')).toContainText('--mar-bg-tab-inactive');
-  expect(
-    await page
-      .locator('html')
-      .evaluate((root) => getComputedStyle(root).getPropertyValue('--mar-bg-tab-inactive'))
-  ).toBe('');
-  expect(
-    await page
-      .locator('html')
-      .evaluate((root) => root.style.getPropertyValue('--mar-control-fill-color'))
-  ).toBe('');
-  const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export JSON', exact: true }).click();
-  const download = await downloadEvent;
-  expect(download.suggestedFilename()).toBe('Ocean.json');
-  expect(await readFile((await download.path())!, 'utf8')).toBe(source);
-  await grantClipboardPermissions(context);
-  await page.getByRole('button', { name: 'Copy JSON', exact: true }).click();
-  if (browserName === 'webkit') {
-    // WebKit restricts programmatic clipboard reads. Check the actual paste instead.
-    const target = await page.evaluateHandle(() =>
-      document.body.appendChild(document.createElement('textarea'))
-    );
-    await target.press('ControlOrMeta+v');
-    await expect.poll(() => target.inputValue()).toBe(source);
-    await target.evaluate((element) => element.remove());
-  } else {
-    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
-  }
-  await page.locator('input[type=file]').setInputFiles({
-    name: 'Ocean.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(source)
-  });
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(page.locator('.theme-option')).toHaveCount(4);
-  await useThemeMenu(
-    page,
-    page.locator('.theme-option').filter({ hasText: 'Ocean' }).first(),
-    'Delete'
-  );
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.locator('.theme-option')).toHaveCount(3);
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  expect(
-    await page.evaluate(() => document.documentElement.style.getPropertyValue('--mar-bg-panel'))
-  ).toBe('');
-  expect(apiRequests).toEqual([]);
-});
-
-test('Leaving theme settings dismisses a pending deletion without deleting the theme', async ({
-  page
-}) => {
-  const rows = page.locator('.theme-option');
-  await useThemeMenu(page, rows.first(), 'Duplicate');
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(rows).toHaveCount(3);
-  const saved = await page.evaluate(() => localStorage.getItem('mar.customThemes'));
-  await useThemeMenu(page, rows.last(), 'Delete');
-  const dialog = page.getByRole('dialog', { name: 'Delete theme', exact: true });
-  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  // Simulate a route change outside the modal, not a pointer click through it.
-  await page.locator('nav button').filter({ hasText: 'Appearance' }).dispatchEvent('click');
-  await expect(page.locator('.theme-settings')).toHaveCount(0);
-  await expect(dialog).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('mar.customThemes'))).toBe(saved);
-});
-
-test('duplicate, draft protection and formatting work without changing the active palette', async ({
-  page
-}) => {
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  await useThemeMenu(page, page.locator('.theme-option').first(), 'Duplicate');
-  await editor.fill(JSON.stringify({ name: 'Original', version: 1, colors: {} }));
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Inspect Original', exact: true })).toBeVisible();
-  await useThemeMenu(
-    page,
-    page.locator('.theme-option').filter({ hasText: 'Original' }),
-    'Duplicate'
-  );
-  await expect.poll(async () => JSON.parse(await editor.inputValue()).name).toBe('Original (copy)');
-  await page
-    .getByRole('button', { name: /^Inspect /u })
-    .first()
-    .click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
-  expect(JSON.parse(await editor.inputValue()).name).toBe('Original (copy)');
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(page.locator('.theme-option')).toHaveCount(4);
-  await editor.fill('null');
-  await page.getByRole('button', { name: 'Format JSON', exact: true }).click();
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(page.locator('.theme-options')).toContainText('Untitled theme');
-  await expect(page.locator('.validation')).toContainText('saving is allowed');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-});
-
-test('PWA update reloads an unsaved theme without a leave confirmation', async ({ page }) => {
-  await page.route('**/web-version.json', (route) =>
-    route.fulfill({ json: { version: 'next', hash: 'next-build' } })
-  );
-  await page.goto(`${fixture.url}custom-theme.html?pwaUpdate`);
-  await useThemeMenu(page, page.locator('.theme-option').first(), 'Duplicate');
-  await page.getByRole('textbox', { name: 'Theme JSON', exact: true }).fill('unsaved draft');
-  expect(
-    await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
-  ).toBe(false);
-  const dialogs: string[] = [];
-  page.on('dialog', (dialog) => {
-    dialogs.push(dialog.type());
-    void dialog.accept();
-  });
-  await Promise.all([
-    page.waitForEvent('domcontentloaded'),
-    page.getByRole('button', { name: 'Apply PWA update', exact: true }).click()
-  ]);
-  expect(dialogs).toEqual([]);
-  await expect(page.getByRole('textbox', { name: 'Theme JSON', exact: true })).not.toHaveValue(
-    'unsaved draft'
-  );
-});
-
-test('custom theme status and hover contrast warnings preserve editable colors and allow saving', async ({
-  page
-}, testInfo) => {
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  const theme = {
-    version: 1,
-    name: 'Status contrast review',
-    colors: {
-      '--mar-color-danger-text': '#777777',
-      '--mar-color-danger-bg': '#777777',
-      '--mar-control-primary-fg': '#777777',
-      '--mar-control-primary-hover': '#777777',
-      '--mar-conversation-activity-fg': '#777777',
-      '--mar-fill-subtle': '#777777'
-    }
-  };
-  const source = JSON.stringify(theme, null, 2);
-  await page.locator('.file-input').setInputFiles({
-    name: 'status-contrast.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from(source)
-  });
-  await expect(editor).toBeEditable();
-  const validation = page.locator('.validation');
-  await expect(validation).toContainText('--mar-color-danger-text / --mar-color-danger-bg');
-  await expect(validation).toContainText('--mar-control-primary-fg / --mar-control-primary-hover');
-  await expect(validation).toContainText('--mar-conversation-activity-fg / --mar-fill-subtle');
-  await expect(validation).toContainText('saving is allowed');
-  await expect(page.locator('.mar-theme-preview .danger')).toHaveCSS('color', 'rgb(119, 119, 119)');
-  await expect(page.locator('.mar-theme-preview .danger')).toHaveCSS(
-    'background-color',
-    'rgb(119, 119, 119)'
-  );
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expect(
-    page.getByRole('button', { name: 'Inspect Status contrast review', exact: true })
-  ).toBeVisible();
-  await expect(editor).toHaveValue(source);
-  await page
-    .locator('.editor-layout')
-    .screenshot({ path: testInfo.outputPath('status-contrast-warning.png') });
-  theme.colors['--mar-color-danger-text'] = '#ffffff';
-  theme.colors['--mar-color-danger-bg'] = '#000000';
-  theme.colors['--mar-control-primary-fg'] = '#ffffff';
-  theme.colors['--mar-control-primary-hover'] = '#000000';
-  theme.colors['--mar-fill-subtle'] = '#ffffff';
-  await editor.fill(JSON.stringify(theme));
-  await expect(validation).toContainText('No detected warnings.');
-});
-
-test('built-ins are read-only, copies include every color, and reset restores saved or copied drafts', async ({
-  page
-}) => {
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  const rows = page.locator('.theme-option');
-  await expect(rows).toHaveCount(2);
-  await expect(
-    rows.first().getByRole('button', { name: 'Inspect Dark', exact: true })
-  ).toBeVisible();
-  await expect(
-    rows.nth(1).getByRole('button', { name: 'Inspect Light', exact: true })
-  ).toBeVisible();
-  await expect(editor).toHaveAttribute('readonly', '');
-  await expect(page.locator('.validation')).toContainText('No detected warnings.');
-  const dark = JSON.parse(await editor.inputValue());
-  expect(dark.colors['--mar-control-color-warning']).toBe('#ffc14d');
-  expect(dark.colors['--mar-color-warning-accent']).toBe('#ffc14d');
-  const validation = await page.locator('.validation').boundingBox();
-  const preview = await page.locator('.preview-heading').boundingBox();
-  expect(validation!.y + validation!.height).toBeLessThanOrEqual(preview!.y);
-  await expect(
-    page.getByRole('button', { name: 'Theme color reference', exact: true })
-  ).toBeVisible();
-  const themeSettings = page.locator('.theme-settings');
-  await expect(themeSettings.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
-  await expect(themeSettings.getByRole('button', { name: /New (dark|light) theme/ })).toHaveCount(
-    0
-  );
-  await expect(
-    themeSettings.getByRole('columnheader', { name: 'Base theme', exact: true })
-  ).toHaveCount(0);
-  await expect(themeSettings.getByRole('button', { name: 'Save theme', exact: true })).toHaveCount(
-    0
-  );
-  await rows
-    .nth(1)
-    .getByRole('button', { name: /^Inspect /u })
-    .click();
-  await expect(page.locator('.validation')).toContainText('No detected warnings.');
-  const light = JSON.parse(await editor.inputValue());
-  expect(light).not.toHaveProperty('base');
-  for (const token of CUSTOM_THEME_TOKENS) {
-    expect(dark.colors[token]).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/u);
-    expect(light.colors[token]).toMatch(/^#[0-9a-f]{6}([0-9a-f]{2})?$/u);
-  }
-  expect(light.colors['--mar-bg-panel']).toBe('#ffffff');
-  expect(light.colors['--mar-control-color-warning']).toBe('#a56000');
-  expect(light.colors['--mar-color-warning-accent']).toBe('#a56000');
-  await useThemeMenu(page, rows.nth(1), 'Duplicate');
-  const copied = await editor.inputValue();
-  expect(JSON.parse(copied).colors).toEqual(light.colors);
-  const lowContrast = JSON.parse(copied);
-  lowContrast.colors['--mar-control-primary-fg'] = lowContrast.colors['--mar-control-primary-bg'];
-  await editor.fill(JSON.stringify(lowContrast));
-  await expect(page.locator('.validation')).toContainText(
-    '--mar-control-primary-fg / --mar-control-primary-bg'
-  );
-  await editor.fill(copied);
-  await expect(page.locator('.validation')).toContainText('No detected warnings.');
-  await expect(editor).not.toHaveAttribute('readonly', '');
-  for (const name of ['Save theme', 'Format JSON', 'Reset']) {
-    await expect(page.getByRole('button', { name, exact: true }).locator('svg')).toBeVisible();
-  }
-  const actions = await page.locator('.editor-layout form .actions').boundingBox();
-  const jsonEditor = await editor.boundingBox();
-  expect(actions!.y + actions!.height).toBeLessThanOrEqual(jsonEditor!.y);
-  const previewPanel = await page.locator('.editor-layout .mar-theme-preview').boundingBox();
-  expect(
-    Math.abs(jsonEditor!.y + jsonEditor!.height - previewPanel!.y - previewPanel!.height)
-  ).toBeLessThanOrEqual(1);
-  await expect(
-    page.locator('.editor-layout form').getByRole('button', { name: 'Reset', exact: true })
-  ).toBeDisabled();
-  await editor.fill('null');
-  await page
-    .locator('.editor-layout form')
-    .getByRole('button', { name: 'Reset', exact: true })
-    .click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(editor).toHaveValue('null');
-  await page
-    .locator('.editor-layout form')
-    .getByRole('button', { name: 'Reset', exact: true })
-    .click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(editor).toHaveValue(copied);
-  expect(await page.evaluate(() => localStorage.getItem('mar.customThemes'))).toBeNull();
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await editor.fill('{}');
-  await page
-    .locator('.editor-layout form')
-    .getByRole('button', { name: 'Reset', exact: true })
-    .click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Reset', exact: true }).click();
-  await expect(editor).toHaveValue(copied);
-  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('mar.customThemes')!));
-  expect(stored).toHaveLength(1);
-  expect(stored[0].source).toBe(copied);
-  await page.getByRole('button', { name: 'Appearance', exact: true }).click();
-  const select = page.getByRole('combobox', { name: 'Theme', exact: true });
-  await select.focus();
-  await select.press('ArrowDown');
-  await page.getByRole('option', { name: 'Light (copy)', exact: true }).click();
-  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(
-    false
-  );
-  for (const token of [
-    '--mar-bg-page',
-    '--mar-bg-panel',
-    '--mar-control-primary-bg',
-    '--mar-border-subtle'
-  ]) {
-    expect(
-      await page.evaluate((key) => document.documentElement.style.getPropertyValue(key), token)
-    ).toBe(light.colors[token]);
-  }
-});
-
 for (const scheme of ['Light', 'Dark']) {
   test(`Select options separate neutral selection from keyboard focus in ${scheme}`, async ({
     page
   }, testInfo) => {
-    if (scheme === 'Light')
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+    if (scheme === 'Light') await applyTheme(page, 'Light');
     const samples = page.getByRole('region', { name: 'Select state samples' });
     for (const custom of [false, true]) {
       if (custom)
@@ -1581,12 +1142,7 @@ for (const scheme of ['Light', 'Dark']) {
   test(`Filled primary, warning and danger actions preserve text contrast in ${scheme}`, async ({
     page
   }) => {
-    if (scheme === 'Light')
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+    if (scheme === 'Light') await applyTheme(page, 'Light');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const controls = page.getByRole('region', { name: 'Real theme controls' });
     for (const [name, tone] of [
@@ -1664,12 +1220,7 @@ for (const scheme of ['Light', 'Dark']) {
   test(`Ordinary actions preserve neutral states and bordered surfaces in ${scheme}`, async ({
     page
   }, testInfo) => {
-    if (scheme === 'Light')
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+    if (scheme === 'Light') await applyTheme(page, 'Light');
     const controls = page.getByRole('region', { name: 'Real theme controls' });
     const secondary = controls.getByRole('button', { name: 'Sample default', exact: true });
     const neutral = controls.getByRole('button', { name: 'Sample neutral action', exact: true });
@@ -1781,49 +1332,7 @@ for (const scheme of ['Light', 'Dark']) {
         await navigation.hover();
         await expect(navigation).toHaveCSS('color', colors.hover);
         await expect(navigation).toHaveCSS('background-color', colors.surface);
-        const preview = page.locator('.mar-theme-preview').first();
-        const previewColors = await preview.evaluate((element) => {
-          const probe = document.createElement('span');
-          element.append(probe);
-          const color = (token: string, fallback?: string) => {
-            probe.style.color = fallback ? `var(${token}, var(${fallback}))` : `var(${token})`;
-            return getComputedStyle(probe).color;
-          };
-          const palette = {
-            text: color('--mar-text-primary'),
-            hover: color('--mar-fill-row-hover'),
-            pressed: color('--mar-fill-selection'),
-            border: color('--mar-border-medium'),
-            disabledFill: color('--mar-bg-panel'),
-            disabledBorder: color('--mar-border-subtle'),
-            foreground: color('--mar-ui-primary-button-fg', '--mar-control-primary-fg'),
-            primaryHover: color('--mar-ui-primary-button-hover', '--mar-control-primary-hover')
-          };
-          probe.remove();
-          return palette;
-        });
-        const previewDisabled = preview.locator('.preview-button:disabled');
-        await expect(previewDisabled).toHaveCSS('background-color', previewColors.disabledFill);
-        await expect(previewDisabled).toHaveCSS('border-top-color', previewColors.disabledBorder);
-        const previewSecondary = preview.locator('.preview-button.secondary');
-        await previewSecondary.hover();
-        await expect(previewSecondary).toHaveCSS('color', previewColors.text);
-        await expect(previewSecondary).toHaveCSS('background-color', previewColors.hover);
-        await expect(previewSecondary).toHaveCSS('border-top-color', previewColors.border);
-        await page.mouse.move(0, 0);
-        await previewSecondary.focus();
-        await previewSecondary.hover();
-        await page.mouse.down();
-        try {
-          await expect(previewSecondary).toHaveCSS('color', previewColors.text);
-          await expect(previewSecondary).toHaveCSS('background-color', previewColors.pressed);
-        } finally {
-          await page.mouse.up();
-        }
-        const previewPrimary = preview.locator('.preview-button.primary');
-        await previewPrimary.hover();
-        await expect(previewPrimary).toHaveCSS('color', previewColors.foreground);
-        await expect(previewPrimary).toHaveCSS('background-color', previewColors.primaryHover);
+
         await controls.screenshot({
           path: testInfo.outputPath(`neutral-actions-${custom ? 'custom' : 'builtin'}-${width}.png`)
         });
@@ -1834,11 +1343,7 @@ for (const scheme of ['Light', 'Dark']) {
   test(
     'workspace shows the Git branch without a badge in the ' + scheme + ' theme',
     async ({ page }, testInfo) => {
-      const row = page.locator('.theme-option').filter({
-        has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true })
-      });
-      if (scheme === 'Light')
-        await row.getByRole('button', { name: 'Apply theme', exact: true }).click();
+      await applyTheme(page, scheme);
       const workspace = page.getByRole('region', { name: 'Real workspace labels' });
       const branch = workspace.locator('.workspace-branch-tag');
       const branchName = branch.locator('.workspace-branch-name');
@@ -1906,27 +1411,13 @@ for (const scheme of ['Light', 'Dark']) {
       await expect(branch).toHaveText(longBranch);
       await expectColors(colors);
 
-      await row.getByRole('button', { name: 'Inspect ' + scheme, exact: true }).click();
-      const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-      const theme = JSON.parse(await editor.inputValue());
-      theme.name = scheme + ' Git labels';
-      Object.assign(theme.colors, {
+      await applyColors(page, {
         '--mar-text-muted': '#bacac0',
         '--mar-fill-muted': '#26342e',
         '--mar-border-default': '#617469',
         '--mar-border-medium': '#758a7e'
       });
-      await page.locator('input[type=file]').setInputFiles({
-        name: 'git-labels.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify(theme))
-      });
-      await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect ' + theme.name, exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await expectColors('#bacac0');
@@ -1938,187 +1429,6 @@ for (const scheme of ['Light', 'Dark']) {
   );
 }
 
-for (const scheme of ['Light', 'Dark']) {
-  test(
-    'theme helper and action controls share standard hover states in ' + scheme,
-    async ({ page }, testInfo) => {
-      const options = page.locator('.theme-option');
-      if (scheme === 'Light')
-        await options.nth(1).getByRole('button', { name: 'Apply theme', exact: true }).click();
-      const palette = await page.locator('html').evaluate((element) => {
-        const style = getComputedStyle(element);
-        const probe = document.createElement('span');
-        probe.style.backgroundColor = 'var(--mar-action-hover-overlay)';
-        element.append(probe);
-        const hover = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return { utility: style.getPropertyValue('--mar-text-primary').trim(), hover };
-      });
-      const help = page.getByRole('button', { name: 'Theme color reference', exact: true });
-      const more = options.first().getByRole('button', { name: /^More actions for / });
-      await page.mouse.move(0, 0);
-      for (const control of [help, more]) {
-        const label = (await control.getAttribute('aria-label')) ?? '';
-        expect(label).not.toBe('');
-        await expect(control).not.toHaveAttribute('title');
-        await control.hover();
-        await expect(page.getByRole('tooltip', { name: label, exact: true })).toBeVisible();
-        await expect(control).toHaveCSS('background-color', palette.hover);
-        await expect(control).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
-        await expect
-          .poll(async () =>
-            resolvedColorToHex(await control.evaluate((element) => getComputedStyle(element).color))
-          )
-          .toBe(palette.utility);
-      }
-      const apply = options
-        .nth(scheme === 'Light' ? 0 : 1)
-        .getByRole('button', { name: 'Apply theme', exact: true });
-      await apply.hover();
-      await expect(apply).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect
-        .poll(async () =>
-          resolvedColorToHex(await apply.evaluate((element) => getComputedStyle(element).color))
-        )
-        .toBe(palette.utility);
-      await page.mouse.move(0, 0);
-      await help.focus();
-      await help.press('Enter');
-      const dialog = page.getByRole('dialog', { name: 'Theme color reference', exact: true });
-      await expect(dialog).toBeVisible();
-      // Escape belongs to the hovered action's tooltip until it finishes closing.
-      await expect(page.locator('[role=tooltip]:popover-open')).toHaveCount(0);
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-      await more.focus();
-      await more.press('Enter');
-      await expect(page.getByRole('menuitem', { name: 'Duplicate', exact: true })).toBeVisible();
-      await page.screenshot({
-        path: testInfo.outputPath('theme-actions-' + scheme + '.png'),
-        animations: 'disabled'
-      });
-      await page.keyboard.press('Escape');
-      await page.locator('html').evaluate((element) => {
-        element.style.setProperty('--mar-ui-text-primary', '#d9e2d0');
-        element.style.setProperty('--mar-conversation-activity-fg', '#8a4fc7');
-        element.style.setProperty('--mar-ui-action-hover-overlay', 'rgba(52, 86, 120, 0.5)');
-      });
-      for (const control of [help, more]) {
-        await control.hover();
-        await expect(control).toHaveCSS('color', 'rgb(217, 226, 208)');
-        await expect(control).toHaveCSS('background-color', 'rgba(52, 86, 120, 0.5)');
-        await page.mouse.move(0, 0);
-        await page.keyboard.press('Tab');
-        await control.focus();
-        await expect(control).toHaveCSS('color', 'rgb(217, 226, 208)');
-        await expect(control).toHaveCSS('background-color', 'rgba(52, 86, 120, 0.5)');
-      }
-    }
-  );
-}
-
-test('Forced colors keep the inspected theme distinct after focus leaves', async ({ page }) => {
-  await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'reduce' });
-  const choices = page.locator('.theme-choice');
-  for (const index of [1, 0]) {
-    const selected = choices.nth(index);
-    await selected.click();
-    await page.mouse.move(0, 0);
-    await selected.blur();
-    await expect(selected).toHaveAttribute('aria-pressed', 'true');
-    await expect(selected.locator('.theme-name')).toHaveCSS('text-decoration-line', 'underline');
-    await expect(choices.nth(1 - index).locator('.theme-name')).toHaveCSS(
-      'text-decoration-line',
-      'none'
-    );
-  }
-});
-
-test('theme choices apply immediately without replacing an unsaved draft', async ({
-  page
-}, testInfo) => {
-  const options = page.locator('.theme-option');
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  const expectChromeOnPage = async () => {
-    const background = await page
-      .locator('body')
-      .evaluate((element) => getComputedStyle(element).backgroundColor);
-    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute(
-      'content',
-      resolvedColorToHex(background)
-    );
-  };
-  await expect(page.locator('.theme-settings').getByRole('table')).toHaveCount(0);
-  await expect(options.first().getByRole('button', { name: 'Active', exact: true })).toBeDisabled();
-  await expectChromeOnPage();
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    for (const option of [options.nth(1), options.first()]) {
-      const choice = option.getByRole('button', { name: /^Inspect /u });
-      await choice.click();
-      await expect(choice).toHaveAttribute('aria-pressed', 'true');
-      const reference = await option.evaluate((element) => {
-        const probe = document.createElement('span');
-        probe.style.backgroundColor = 'var(--mar-fill-selection)';
-        probe.style.borderColor = 'var(--mar-border-default)';
-        element.append(probe);
-        const style = getComputedStyle(probe);
-        const result = { background: style.backgroundColor, border: style.borderColor };
-        probe.remove();
-        return result;
-      });
-      await expect(option).toHaveCSS('background-color', reference.background);
-      await expect(option).toHaveCSS('border-color', reference.border);
-      await choice.hover();
-      await expect(choice).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(option).toHaveCSS('background-color', reference.background);
-    }
-  }
-  await options
-    .nth(1)
-    .getByRole('button', { name: /^Inspect /u })
-    .click();
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expectChromeOnPage();
-  await options.nth(1).getByRole('button', { name: 'Apply theme', exact: true }).click();
-  await expect(page.locator('html')).not.toHaveClass(/dark/u);
-  expect(await page.evaluate(() => localStorage.getItem('mar.theme'))).toBe('daylight');
-  await expectChromeOnPage();
-  await useThemeMenu(page, options.first(), 'Duplicate');
-  const saved = JSON.stringify({
-    version: 1,
-    name: 'Violet',
-    colors: { '--mar-conversation-activity-fg': '#c792ea', '--mar-bg-page': '#302435' }
-  });
-  await editor.fill(saved);
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  await expectChromeOnPage();
-  const violet = options.filter({ hasText: 'Violet' });
-  await violet.getByRole('button', { name: 'Apply theme', exact: true }).click();
-  await expect(violet.getByRole('button', { name: 'Active', exact: true })).toBeDisabled();
-  await expectChromeOnPage();
-  await page.reload();
-  await expect(violet.getByRole('button', { name: 'Active', exact: true })).toBeDisabled();
-  await expectChromeOnPage();
-  expect(
-    await page.evaluate(() =>
-      document.documentElement.style.getPropertyValue('--mar-conversation-activity-fg')
-    )
-  ).toBe('#c792ea');
-  await violet.getByRole('button', { name: /^Inspect /u }).click();
-  await editor.fill(saved + ' ');
-  await options.first().getByRole('button', { name: 'Apply theme', exact: true }).click();
-  await expect(editor).toHaveValue(saved + ' ');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('mar.theme'))).toBe('dark');
-  await expectChromeOnPage();
-  await page.screenshot({
-    path: testInfo.outputPath('theme-selector.png'),
-    fullPage: true,
-    animations: 'disabled'
-  });
-});
-
 for (const [scheme, width] of [
   ['Dark', 1280],
   ['Light', 390]
@@ -2128,11 +1438,7 @@ for (const [scheme, width] of [
   }, testInfo) => {
     await page.setViewportSize({ width, height: 850 });
     if (scheme === 'Light') {
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+      await applyTheme(page, 'Light');
     }
     const input = page.getByPlaceholder('Single date field', { exact: true });
     await input.click();
@@ -2161,12 +1467,7 @@ for (const [scheme, width] of [
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
-    if (scheme === 'Light')
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+    if (scheme === 'Light') await applyTheme(page, 'Light');
     const fields = page.getByRole('region', { name: 'Standard field boundaries' });
     const tokenShadow = (token: string) =>
       fields.evaluate((element, name) => {
@@ -2334,11 +1635,7 @@ for (const [scheme, width, background] of [
   }, testInfo) => {
     await page.setViewportSize({ width, height: 850 });
     if (scheme === 'Light') {
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect Light', exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+      await applyTheme(page, 'Light');
     }
     const input = page.getByPlaceholder('Single date field', { exact: true });
     await input.click();
@@ -2403,454 +1700,12 @@ test('solid and inset field frames retain invalid and keyboard focus cues', asyn
   await expect(frame).toHaveCSS('outline-style', 'none');
 });
 
-test('theme preview input uses its own palette independently of the active theme', async ({
-  page
-}) => {
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  const preview = page.locator('.mar-theme-preview');
-  const input = preview.locator('.preview-label .mar-ui-input');
-  await expect(preview).toHaveAttribute('data-theme', 'dark');
-  const realInput = page
-    .getByRole('region', { name: 'Real theme controls' })
-    .locator('.mar-ui-input')
-    .filter({ has: page.getByRole('textbox', { name: 'Sample input', exact: true }) });
-  const inputShadow = await realInput.evaluate((element) => getComputedStyle(element).boxShadow);
-  await expect(input).toHaveCSS('box-shadow', inputShadow);
-  await page.getByRole('button', { name: 'Inspect Light', exact: true }).click();
-  await expect(preview).toHaveAttribute('data-theme', 'daylight');
-  const lightShadow = await input.evaluate((element) => getComputedStyle(element).boxShadow);
-  expect(resolvedColorToHex(lightShadow.split(' 0px')[0]!)).toBe('#7587a0');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(realInput).toHaveCSS('box-shadow', inputShadow);
-  // The same custom palette must produce the same field states in both scheme contexts.
-  for (const root of [page.locator('html'), preview]) {
-    await root.evaluate((element) => {
-      element.style.setProperty('--mar-ui-border-default', '#54687a');
-      element.style.setProperty('--mar-ui-border-strong', '#8594ae');
-      element.style.setProperty('--mar-ui-text-muted', '#b7c4d8');
-      element.style.setProperty('--mar-ui-text-secondary', '#d4dff0');
-    });
-  }
-  const custom = async (field: Locator) => {
-    const shadow = () => field.evaluate((element) => getComputedStyle(element).boxShadow);
-    await page.mouse.move(0, 0);
-    const resting = await shadow();
-    await field.hover();
-    const hovered = await shadow();
-    const control = field.getByRole('textbox');
-    await control.focus();
-    const focused = await shadow();
-    await control.blur();
-    expect(new Set([resting, hovered, focused]).size).toBe(3);
-    return [resting, hovered, focused];
-  };
-  const states = await custom(realInput);
-  expect(states[0]).not.toBe(inputShadow);
-  expect(await custom(input)).toEqual(states);
-});
-
-test('filled primary controls and the preview use their respective active palettes', async ({
-  page
-}) => {
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  const options = page.locator('.theme-option');
-  const sample = page.locator('.mar-theme-preview .preview-button.primary');
-  await expect(sample).toHaveCSS('color', 'rgb(255, 255, 255)');
-  await expect(sample).toHaveCSS('background-color', 'rgb(0, 117, 209)');
-  await page.getByRole('button', { name: 'Inspect Light', exact: true }).click();
-  await expect(sample).toHaveCSS('background-color', 'rgb(0, 87, 219)');
-  await useThemeMenu(page, options.first(), 'Duplicate');
-  const save = page.getByRole('button', { name: 'Save theme', exact: true });
-  await expect(sample).toHaveCSS('color', 'rgb(255, 255, 255)');
-  await expect(sample).toHaveCSS('background-color', 'rgb(0, 117, 209)');
-  expect(JSON.parse(await editor.inputValue()).colors).toMatchObject({
-    '--mar-button-primary-fg': '#ffffff',
-    '--mar-control-primary-fg': '#ffffff'
-  });
-  await expect(save).toHaveCSS('color', 'rgb(255, 255, 255)');
-  const custom = JSON.stringify({
-    version: 1,
-    name: 'Palenight sample',
-    colors: {
-      '--mar-conversation-activity-fg': '#c792ea',
-      '--mar-control-primary-bg': '#1789fc',
-      '--mar-button-primary-bg': '#bdd6c8',
-      '--mar-button-primary-fg': '#202331',
-      '--mar-button-primary-active': '#bbccaa',
-      '--mar-button-primary-hover': '#abcdef',
-      '--mar-button-primary-border': '#95b8ae'
-    }
-  });
-  await editor.fill(custom);
-  await save.click();
-  await options
-    .filter({ hasText: 'Palenight sample' })
-    .getByRole('button', { name: 'Apply theme', exact: true })
-    .click();
-  await expect(sample).toHaveCSS('color', 'rgb(32, 35, 49)');
-  await expect(save).toHaveCSS('color', 'rgb(32, 35, 49)');
-  await expect(sample).toHaveCSS('background-color', 'rgb(189, 214, 200)');
-  await expect(save).toHaveCSS('background-color', 'rgb(189, 214, 200)');
-  await expect(page.locator('.mar-theme-preview .process .mar-busy-indicator')).toHaveCSS(
-    'color',
-    'rgb(199, 146, 234)'
-  );
-  await sample.hover();
-  await expect(sample).toHaveCSS('background-color', 'rgb(171, 205, 239)');
-  await expect(sample).toHaveCSS('border-color', 'rgb(149, 184, 174)');
-  await page.mouse.down();
-  await expect(sample).toHaveCSS('background-color', 'rgb(187, 204, 170)');
-  await expect(sample).toHaveCSS('border-color', 'rgb(149, 184, 174)');
-  await page.mouse.up();
-  await save.hover();
-  await expect(save).toHaveCSS('color', 'rgb(32, 35, 49)');
-  await expect(save).toHaveCSS('background-color', 'rgb(171, 205, 239)');
-  await expect(save).toHaveCSS('border-color', 'rgb(149, 184, 174)');
-  await page.mouse.down();
-  await expect(save).toHaveCSS('color', 'rgb(32, 35, 49)');
-  await expect(save).toHaveCSS('background-color', 'rgb(187, 204, 170)');
-  await expect(save).toHaveCSS('border-color', 'rgb(149, 184, 174)');
-  await page.mouse.up();
-});
-
-test('expanded and compact previews share the applied palette without changing global state', async ({
-  page
-}, testInfo) => {
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  await useThemeMenu(page, page.locator('.theme-option').first(), 'Duplicate');
-  const source = JSON.stringify({
-    version: 1,
-    name: 'Preview',
-    colors: {
-      '--mar-link-text': '#a6d1ff',
-      '--mar-link-hover': '#c1e1ff',
-      '--mar-conversation-activity-fg': '#ff00ff',
-      '--mar-control-focus': '#e2d4bf',
-      '--mar-fill-selection': '#38475a',
-      '--mar-bg-tab-inactive': '#334455',
-      '--mar-fill-row-hover': '#283442',
-      '--mar-color-diff-add-text': '#123456',
-      '--mar-conversation-surface': '#16324f',
-      '--mar-text-primary': '#f8eedd',
-      '--mar-text-secondary': '#99aabb',
-      '--mar-text-muted': '#aeb8c2',
-      '--mar-text-disabled': '#778899'
-    }
-  });
-  await editor.fill(source);
-  const preview = page.locator('.mar-theme-preview');
-  for (const selector of ['.file.selected', '.tab.active']) {
-    await expect(preview.locator(selector)).toHaveCSS('background-color', 'rgb(56, 71, 90)');
-    await preview.locator(selector).hover();
-    await expect(preview.locator(selector)).toHaveCSS('background-color', 'rgb(56, 71, 90)');
-  }
-  await expect(preview.locator('.user-message')).toHaveText('This is a sample message.');
-  await expect(preview.locator('.assistant-message strong')).toHaveText('Sample heading');
-  const expectPreviewText = async (sample: Locator) => {
-    const inactiveTab = sample.locator('.tab:not(.active)');
-    await expect(inactiveTab).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(inactiveTab).toHaveCSS('color', 'rgb(153, 170, 187)');
-    for (const selector of ['.user-message', '.assistant-message p', '.process'])
-      await expect(sample.locator(selector)).toHaveCSS('color', 'rgb(248, 238, 221)');
-    const sampleLink = sample.getByText('Reference link', { exact: true });
-    await expect(sampleLink).toHaveCSS('color', 'rgb(166, 209, 255)');
-    await expect(sampleLink).toHaveCSS('text-decoration-line', 'underline');
-    await sampleLink.hover();
-    await expect(sampleLink).toHaveCSS('color', 'rgb(193, 225, 255)');
-    const previewRing = sample.locator('.process .mar-busy-indicator');
-    await expect(previewRing).toHaveCSS('color', 'rgb(255, 0, 255)');
-    await expect(previewRing).toHaveCSS('animation-name', 'none');
-    await expect(sample.locator('.preview-sidebar .caption')).toHaveCSS(
-      'color',
-      'rgb(174, 184, 194)'
-    );
-    const disabled = sample.getByRole('button', { name: 'Disabled', exact: true });
-    await expect(disabled).toBeDisabled();
-    await expect(disabled).toHaveCSS('color', 'rgb(119, 136, 153)');
-    const item = sample.locator('.file.selected');
-    await item.focus();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Shift+Tab');
-    await expect(item).toBeFocused();
-    await expect(item).toHaveCSS('outline-color', 'rgb(226, 212, 191)');
-    await expect(item).toHaveCSS('outline-style', 'solid');
-    await expect(item).toHaveCSS('outline-width', '2px');
-  };
-  await expectPreviewText(preview);
-  await expect(preview.locator('.assistant-message')).toHaveCSS(
-    'background-color',
-    'rgb(22, 50, 79)'
-  );
-  for (const selector of ['.user-message', '.assistant-message', '.process'])
-    await expect(preview.locator(selector)).toHaveCSS('border-radius', '12px');
-  await expect(preview.locator('.status').first()).toHaveCSS('border-radius', '4px');
-  await expect(preview.locator('.preview-button.primary')).toHaveCSS('border-radius', '6px');
-  await expect(preview.locator('.preview-toolbar')).toHaveCSS(
-    'background-color',
-    'rgb(30, 30, 30)'
-  );
-  await expect(preview.locator('.diff-add')).toHaveCSS('color', 'rgb(18, 52, 86)');
-  const compactFont = await preview.evaluate((element) =>
-    parseFloat(getComputedStyle(element).fontSize)
-  );
-  await page.getByRole('button', { name: 'Enlarge preview', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  const expanded = dialog.locator('.mar-theme-preview');
-  await expect(expanded).toBeVisible();
-  await expectPreviewText(expanded);
-  await expect(expanded.locator('.file.selected')).toHaveCSS('background-color', 'rgb(56, 71, 90)');
-  await expect(expanded.locator('.tab.active')).toHaveCSS('background-color', 'rgb(56, 71, 90)');
-  const dialogPanel = dialog.locator('.mar-ui-dialog');
-  await expect(dialogPanel).toHaveCSS('border-radius', '16px');
-  await dialogPanel.evaluate((element) => element.classList.add('is-fullscreen'));
-  await expect(dialogPanel).toHaveCSS('border-radius', '0px');
-  await dialogPanel.evaluate((element) => element.classList.remove('is-fullscreen'));
-  expect(
-    await expanded.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))
-  ).toBeGreaterThan(compactFont);
-  await expect(expanded.locator('.diff-add')).toHaveCSS('color', 'rgb(18, 52, 86)');
-  const sampleInput = expanded.getByRole('textbox', { name: 'Message', exact: true });
-  await sampleInput.fill('Preview only');
-  await expect(sampleInput).toHaveValue('Preview only');
-  await expect(sampleInput).toHaveCSS('outline-style', 'none');
-  await expect(editor).toHaveValue(source);
-  expect(await page.evaluate(() => localStorage.getItem('mar.customThemes'))).toBeNull();
-  expect(
-    await page.evaluate(() =>
-      document.documentElement.style.getPropertyValue('--mar-conversation-activity-fg')
-    )
-  ).toBe('');
-  await page.screenshot({
-    path: testInfo.outputPath('theme-expanded.png'),
-    fullPage: true,
-    animations: 'disabled'
-  });
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-});
-
-for (const locale of ['en-US', 'zh-CN']) {
-  test(`theme editor remains usable on narrow screens in ${locale}`, async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${fixture.url}custom-theme.html?locale=${locale}`);
-    await expect(page.locator('.json-editor textarea')).toBeVisible();
-    const bounds = await page.locator('.editor-layout').boundingBox();
-    expect(bounds!.width).toBeLessThanOrEqual(390);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      390
-    );
-    const form = await page.locator('.editor-layout form').boundingBox();
-    const aside = await page.locator('.editor-layout aside').boundingBox();
-    expect(aside!.y).toBeGreaterThan(form!.y);
-    await expect(page.locator('.theme-settings h2')).toHaveText(
-      locale === 'zh-CN' ? '主题' : 'Themes'
-    );
-    await expect(
-      page.getByRole('button', {
-        name: locale === 'zh-CN' ? '查看 暗色' : 'Inspect Dark',
-        exact: true
-      })
-    ).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath(`theme-${locale}.png`), fullPage: true });
-    await page.locator('.editor-layout aside').scrollIntoViewIfNeeded();
-    await expect(page.locator('.mar-theme-preview')).toBeInViewport();
-    await page.screenshot({
-      path: testInfo.outputPath(`theme-${locale}-preview.png`),
-      fullPage: true
-    });
-    await page
-      .getByRole('button', {
-        name: locale === 'zh-CN' ? '放大预览' : 'Enlarge preview',
-        exact: true
-      })
-      .click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    const dialogBounds = await dialog.locator('.mar-ui-dialog').boundingBox();
-    expect(dialogBounds!.x).toBeGreaterThanOrEqual(16);
-    expect(dialogBounds!.x + dialogBounds!.width).toBeLessThanOrEqual(374);
-  });
-}
-
-for (const scheme of ['Light', 'Dark']) {
-  test(
-    'MAR variables drive shared component colors in ' + scheme + ' palettes',
-    async ({ page }) => {
-      const aliases = componentAliases;
-      const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-      const row = page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true }) });
-      await useThemeMenu(page, row, 'Duplicate');
-      const source = JSON.parse(await editor.inputValue());
-      expect(Object.keys(source.colors).every((key) => key.startsWith('--mar-'))).toBe(true);
-      for (const [index, token] of [...new Set(Object.values(aliases))].entries())
-        source.colors[token] = '#' + (0x203040 + index * 0x030507).toString(16).padStart(6, '0');
-      source.colors['--mar-conversation-activity-fg'] = '#654321';
-      source.colors['--mar-button-primary-bg'] = '#abcdef';
-      source.colors['--mar-control-bg-color-overlay'] = '#34567880';
-      source.colors['--mar-bg-panel'] = '#123456';
-      source.colors['--mar-bg-page'] = scheme === 'Light' ? '#ffffff' : '#000000';
-      await editor.fill(JSON.stringify(source));
-      const inspectAliases = (element: Element, aliases: Record<string, string>) => {
-        const style = getComputedStyle(element);
-        return Object.entries(aliases).map(([alias, target]) => ({
-          alias,
-          target,
-          actual: style.getPropertyValue(alias).trim(),
-          expected: style.getPropertyValue(target).trim()
-        }));
-      };
-      for (const result of await page
-        .locator('.mar-theme-preview')
-        .evaluate(inspectAliases, aliases)) {
-        expect(result.actual, result.alias).toBe(result.expected);
-        expect(result.actual, result.alias).toBe(source.colors[result.target]);
-        expect(result.actual).not.toBe('');
-      }
-      await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect ' + source.name, exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
-      for (const result of await page.locator('html').evaluate(inspectAliases, aliases)) {
-        expect(result.actual, result.alias).toBe(result.expected);
-        expect(result.actual, result.alias).toBe(source.colors[result.target]);
-      }
-      await expect(page.getByRole('button', { name: 'Save theme', exact: true })).toHaveCSS(
-        'background-color',
-        'rgb(171, 205, 239)'
-      );
-      await page.getByRole('button', { name: 'Theme color reference', exact: true }).click();
-      await expect(
-        page
-          .getByRole('dialog', { name: 'Theme color reference', exact: true })
-          .locator('.mar-ui-dialog')
-      ).toHaveCSS('background-color', 'rgb(18, 52, 86)');
-      await page.keyboard.press('Escape');
-      await page
-        .locator('.theme-option')
-        .first()
-        .getByRole('button', { name: /^More actions for / })
-        .click();
-      const menu = page.getByRole('menu');
-      await expect(menu).toBeVisible();
-      expect(
-        resolvedColorToHex(
-          await menu.evaluate((element) => getComputedStyle(element).backgroundColor)
-        )
-      ).toBe(
-        (await page.evaluate(() => CSS.supports('backdrop-filter', 'blur(1px)')))
-          ? '#345678eb'
-          : '#345678'
-      );
-    }
-  );
-}
-
-for (const locale of ['en-US', 'zh-CN']) {
-  test(
-    'theme color help supports search, copying and narrow layouts in ' + locale,
-    async ({ page, context }, testInfo) => {
-      await page.goto(fixture.url + 'custom-theme.html?locale=' + locale);
-      const title = locale === 'en-US' ? 'Theme color reference' : '主题颜色说明';
-      const searchLabel = locale === 'en-US' ? 'Search names or descriptions' : '搜索变量名或用途';
-      const trigger = page.getByRole('button', { name: title, exact: true });
-      await trigger.focus();
-      await trigger.press('Enter');
-      const dialog = page.getByRole('dialog', { name: title, exact: true });
-      await expect(dialog.locator('.token-row')).toHaveCount(CUSTOM_THEME_TOKENS.length);
-      for (const description of await dialog.locator('dd').allTextContents())
-        expect(description.trim()).not.toBe('');
-      await dialog.getByRole('textbox', { name: searchLabel }).fill('--mar-terminal-');
-      await expect(dialog.locator('.token-row')).toHaveCount(22);
-      await expect(
-        dialog.getByText(locale === 'en-US' ? 'ANSI bright yellow' : 'ANSI 高亮黄色', {
-          exact: true
-        })
-      ).toBeVisible();
-      await dialog
-        .getByRole('textbox', { name: searchLabel })
-        .fill(locale === 'en-US' ? 'Usage distribution bars' : '用量分布横条');
-      await expect(dialog.locator('.token-row')).toHaveCount(1);
-      await expect(dialog.locator('code')).toHaveText('--mar-conversation-activity-fg');
-      await dialog
-        .getByRole('textbox', { name: searchLabel })
-        .fill(locale === 'en-US' ? 'Page canvas' : '页面底层背景');
-      await expect(dialog.locator('.token-row')).toHaveCount(1);
-      await expect(dialog.locator('code')).toHaveText('--mar-bg-page');
-      await grantClipboardPermissions(context);
-      await dialog
-        .getByRole('button', {
-          name: locale === 'en-US' ? 'Copy --mar-bg-page' : '复制 --mar-bg-page',
-          exact: true
-        })
-        .click();
-      await expect
-        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toBe('--mar-bg-page');
-      const search = dialog.getByRole('textbox', { name: searchLabel });
-      await search.focus();
-      const clear = dialog.getByRole('button', {
-        name: locale === 'en-US' ? 'Clear' : '清空',
-        exact: true
-      });
-      await expect(clear).toBeVisible();
-      await expect(clear.locator('[data-mar-icon="clear-input"]')).toBeVisible();
-      await clear.click();
-      await expect(search).toBeEmpty();
-      await expect(dialog.locator('.token-row')).toHaveCount(CUSTOM_THEME_TOKENS.length);
-      await search.fill(locale === 'en-US' ? 'Page canvas' : '页面底层背景');
-      await expect(dialog.locator('.token-row')).toHaveCount(1);
-      await page.evaluate(() => {
-        Object.defineProperty(navigator.clipboard, 'writeText', {
-          configurable: true,
-          value: async () => {
-            throw new Error('Clipboard unavailable');
-          }
-        });
-      });
-      await dialog
-        .getByRole('button', {
-          name: locale === 'en-US' ? 'Copy --mar-bg-page' : '复制 --mar-bg-page',
-          exact: true
-        })
-        .click();
-      await expect(page.locator('.mar-message--error')).toContainText(
-        locale === 'en-US'
-          ? 'Could not copy the variable name. Select and copy it manually.'
-          : '无法复制变量名，请选中变量名手动复制。'
-      );
-      await page.setViewportSize({ width: 390, height: 844 });
-      await dialog.getByRole('textbox', { name: searchLabel }).fill('');
-      const bounds = await dialog.locator('.mar-ui-dialog').boundingBox();
-      expect(bounds!.x).toBeGreaterThanOrEqual(15);
-      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
-      expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
-        true
-      );
-      await page.screenshot({ path: testInfo.outputPath('theme-help-' + locale + '.png') });
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-      await trigger.click();
-      await expect(dialog.getByRole('textbox', { name: searchLabel })).toHaveValue('');
-    }
-  );
-}
-
 for (const scheme of ['Light', 'Dark']) {
   test(
     'real controls preserve the built-in ' + scheme + ' palette and respond to custom states',
     async ({ page }, testInfo) => {
       const controls = page.getByRole('region', { name: 'Real theme controls' });
-      const row = page.locator('.theme-option').filter({
-        has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true })
-      });
-      if (scheme === 'Light')
-        await row.getByRole('button', { name: 'Apply theme', exact: true }).click();
-      else await expect(row.getByRole('button', { name: 'Active', exact: true })).toBeDisabled();
+      await applyTheme(page, scheme);
       const typography = page.getByRole('region', { name: 'Real conversation typography' });
       const conversationText = scheme === 'Dark' ? 'rgb(234, 234, 234)' : 'rgb(23, 36, 58)';
       const conversationSecondary = scheme === 'Dark' ? 'rgb(194, 194, 194)' : 'rgb(67, 83, 107)';
@@ -3009,10 +1864,7 @@ for (const scheme of ['Light', 'Dark']) {
       }
       await page.setViewportSize({ width: 1440, height: 900 });
 
-      await useThemeMenu(page, row, 'Duplicate');
-      const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-      const theme = JSON.parse(await editor.inputValue());
-      Object.assign(theme.colors, {
+      await applyColors(page, {
         '--mar-bg-panel': '#123456',
         '--mar-table-header-bg': '#234567',
         '--mar-table-row-hover-bg': '#345678',
@@ -3027,13 +1879,7 @@ for (const scheme of ['Light', 'Dark']) {
         '--mar-link-text': '#b4d4ff',
         '--mar-link-hover': '#d2e8ff'
       });
-      await editor.fill(JSON.stringify(theme));
-      await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-      await page
-        .locator('.theme-option')
-        .filter({ has: page.getByRole('button', { name: 'Inspect ' + theme.name, exact: true }) })
-        .getByRole('button', { name: 'Apply theme', exact: true })
-        .click();
+
       await expect(controls.locator('.mar-ui-input')).toHaveCSS(
         'background-color',
         'rgb(18, 52, 86)'
@@ -3110,13 +1956,7 @@ for (const scheme of ['Light', 'Dark']) {
   test(
     'responsive layout tokens remain independent of the ' + scheme + ' color mapping',
     async ({ page }) => {
-      const option = page.locator('.theme-option').filter({
-        has: page.getByRole('button', { name: `Inspect ${scheme}`, exact: true })
-      });
-      await expect(option).toBeVisible();
-      if (scheme === 'Light')
-        await option.getByRole('button', { name: 'Apply theme', exact: true }).click();
-      else await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await applyTheme(page, scheme);
       const aliases = componentAliases;
       // Include both breakpoint edges and resize back to mobile to catch stale overrides.
       for (const width of [390, 767, 768, 860, 861, 1440, 420]) {
@@ -3158,10 +1998,7 @@ test('real message feedback follows light, dark, and custom theme tokens and kee
   page
 }) => {
   for (const scheme of ['Light', 'Dark']) {
-    const row = page.locator('.theme-option').filter({
-      has: page.getByRole('button', { name: 'Inspect ' + scheme, exact: true })
-    });
-    await row.getByRole('button', { name: 'Apply theme', exact: true }).click();
+    await applyTheme(page, scheme);
     await page.getByTestId('show-info-feedback').click();
     const message = page
       .locator('.mar-message--info')
@@ -3173,28 +2010,16 @@ test('real message feedback follows light, dark, and custom theme tokens and kee
     await expect(message).toHaveCount(0);
   }
 
-  const options = page.locator('.theme-option');
-  await useThemeMenu(page, options.first(), 'Duplicate');
-  const editor = page.getByRole('textbox', { name: 'Theme JSON', exact: true });
-  await editor.fill(
-    JSON.stringify({
-      version: 1,
-      name: 'Message feedback palette',
-      colors: {
-        '--mar-control-bg-color-overlay': '#263547',
-        '--mar-text-primary': '#f4f6fa',
-        '--mar-text-secondary': '#c3d0df',
-        '--mar-border-default': '#718096',
-        '--mar-conversation-activity-fg': '#72a9ff',
-        '--mar-control-color-success': '#39a879',
-        '--mar-control-color-warning': '#e2a83b',
-        '--mar-control-color-danger': '#f06a65'
-      }
-    })
-  );
-  await page.getByRole('button', { name: 'Save theme', exact: true }).click();
-  const customTheme = options.filter({ hasText: 'Message feedback palette' });
-  await customTheme.getByRole('button', { name: 'Apply theme', exact: true }).click();
+  await applyColors(page, {
+    '--mar-control-bg-color-overlay': '#263547',
+    '--mar-text-primary': '#f4f6fa',
+    '--mar-text-secondary': '#c3d0df',
+    '--mar-border-default': '#718096',
+    '--mar-conversation-activity-fg': '#72a9ff',
+    '--mar-control-color-success': '#39a879',
+    '--mar-control-color-warning': '#e2a83b',
+    '--mar-control-color-danger': '#f06a65'
+  });
 
   for (const [testId, type, token] of [
     ['show-info-feedback', 'info', '--mar-text-secondary'],

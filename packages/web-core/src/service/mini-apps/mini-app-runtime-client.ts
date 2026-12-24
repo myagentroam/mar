@@ -34,7 +34,7 @@ export async function requestMiniAppPreview(
   http: Pick<WorkbenchHttpService, 'request'>,
   appId: string,
   snapshotId: string,
-  surface: 'widget' | 'standalone'
+  surface?: 'widget' | 'standalone'
 ) {
   const result = await http.request<{ url: string }>(miniAppsRoot + '/' + appId + '/preview', {
     method: 'POST',
@@ -162,6 +162,7 @@ export async function openMiniAppRuntime(
         !/^#\/[^\s#]*$/u.test(value.path)
       )
         throw Error('INVALID_PATH');
+      if (!run.manifest.app) throw Error('APP_ENTRY_UNAVAILABLE');
       if (standalone) {
         if (location.hash !== value.path) location.hash = value.path;
         return { status: 'navigated' };

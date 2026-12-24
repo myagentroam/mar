@@ -1,3 +1,5 @@
+import { notifyPaletteChange } from '../../src/service/theme-preference-service.js';
+window.addEventListener('fixture-palette', notifyPaletteChange);
 import { ApiError } from '../../src/util/api-error.js';
 import { createMiniAppLocalStorage } from '../../src/service/mini-apps/mini-app-local-storage.js';
 import { mountMiniAppFrame } from '../../src/service/mini-apps/mini-app-frame-host.js';

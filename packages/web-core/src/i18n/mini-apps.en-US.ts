@@ -1,4 +1,44 @@
 export const miniAppsEnUS = {
+  enableExtension: 'Enable extension',
+  disableExtension: 'Disable extension',
+  previewExtension: 'Preview extension',
+  startPreview: 'Start preview',
+  exitPreview: 'Exit preview',
+  exitAll: 'Exit all',
+  previewOne: 'Previewing · {name}',
+  previewCount: 'Previewing · {count}',
+  previewUnavailable: 'Preview requires a live workbench and permission to manage this snapshot.',
+  previewBusy: 'Stop the current debugging preview first.',
+  alreadyRunning: 'This version is already running.',
+  enableRisk:
+    '{name} can read and change the workbench, call APIs as you and send data to third parties. Only enable trusted extensions.',
+  extensionRisk:
+    'Run {name} in this tab? It can read and change workbench data, call APIs as you, and send data to third parties. Exiting cannot undo its actions.',
+  replacePreview: ' This replaces the current preview.',
+  extensionState: {
+    loading: 'Loading',
+    active: 'Running',
+    failed: 'Load failed',
+    skipped: 'Skipped in safe mode',
+    previewing: 'Previewing',
+    requesting: 'Requesting',
+    switching: 'Switching'
+  },
+  developer: 'Developer',
+  allowDebug: 'Allow Agent to debug this workbench',
+  stopDebug: 'Stop debugging',
+  operatorRisk:
+    'This Agent can read the workbench, execute JavaScript, operate the UI and load unpublished extensions. It can call APIs, change or send real data as you. Only allow an Agent you trust.',
+  nextRun:
+    'Access is for this tab, starting with the next manual turn in the selected session. Stopping does not undo actions.',
+  noTarget: 'Open a MAR Agent session or Chat and connect outside safe mode first.',
+  debugFailed:
+    'Cannot start debugging. Stop existing bindings for this session or tab and check access.',
+  capture: 'Capture this tab',
+  localExtension: 'Extension · this browser only',
+  extensionLabel: 'Extension for {name} on this browser',
+  releaseChanged: 'This release changed. Review it before enabling.',
+  extensionStorageFailed: 'Could not change this extension. Check browser storage and connection.',
   mine: 'My apps',
   manage: 'Manage',
   enableApps: 'Enable apps',

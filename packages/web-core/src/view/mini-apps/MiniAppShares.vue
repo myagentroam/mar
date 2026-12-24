@@ -114,23 +114,25 @@ onMounted(() => update());
   >
     <div class="object">{{ (app.published ?? app.draft).name || app.appId }}</div>
     <p v-if="published && app.draftSnapshotId !== published">{{ t('miniApps.publishedOnly') }}</p>
-    <p class="risk">{{ t('miniApps.shareRisk') }}</p>
-    <MarRadioGroup v-model="mode" :aria-label="t('miniApps.accessMode')" :disabled="busy"
-      ><MarRadio value="password">{{ t('miniApps.passwordMode') }}</MarRadio
-      ><MarRadio value="public">{{ t('miniApps.publicShare') }}</MarRadio></MarRadioGroup
-    >
-    <p v-if="mode === 'public'" role="alert">{{ t('miniApps.publicRisk') }}</p>
-    <div class="line">
-      <label
-        >{{ t('miniApps.days') }}
-        <MarInputNumber v-model="days" :min="1" :max="30" :disabled="busy" /></label
-      ><MarButton
-        type="primary"
-        :disabled="busy || readFailed || !app.enabled"
-        @click="update('create')"
-        >{{ t('miniApps.newLink') }}</MarButton
+    <template v-if="app.published?.app"
+      ><p class="risk">{{ t('miniApps.shareRisk') }}</p>
+      <MarRadioGroup v-model="mode" :aria-label="t('miniApps.accessMode')" :disabled="busy"
+        ><MarRadio value="password">{{ t('miniApps.passwordMode') }}</MarRadio
+        ><MarRadio value="public">{{ t('miniApps.publicShare') }}</MarRadio></MarRadioGroup
       >
-    </div>
+      <p v-if="mode === 'public'" role="alert">{{ t('miniApps.publicRisk') }}</p>
+      <div class="line">
+        <label
+          >{{ t('miniApps.days') }}
+          <MarInputNumber v-model="days" :min="1" :max="30" :disabled="busy" /></label
+        ><MarButton
+          type="primary"
+          :disabled="busy || readFailed || !app.enabled"
+          @click="update('create')"
+          >{{ t('miniApps.newLink') }}</MarButton
+        >
+      </div>
+    </template>
     <p v-if="!app.enabled">{{ t('miniApps.shareDisabled') }}</p>
     <section>
       <div class="object">{{ t('miniApps.shareList') }}</div>

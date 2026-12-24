@@ -7,6 +7,8 @@ export const miniAppArtifactSchema = z.object({
   snapshotId: id,
   name: z.string().max(512).optional(),
   description: z.string().max(2048).optional(),
+  app: z.boolean().optional(),
+  extension: z.boolean().optional(),
   widget: z.boolean().optional()
 });
 export type MiniAppArtifactReference = z.infer<typeof miniAppArtifactSchema>;

@@ -38,7 +38,10 @@ await cp(resolve(root, 'packages/marctl/bin'), resolve(cli, 'bin'), { recursive:
 const nodePackage = JSON.parse(await readFile(resolve(root, 'mar-node/package.json'), 'utf8'));
 // Only English product references are shipped to the model.
 const helpRoot = resolve(root, 'docs/help/en-US/workbench');
-for (const entry of ['mini-app-development.md', 'mini-apps/ui.md'])
+for (const entry of [
+  'mini-app-development.md',
+  ...['ui', 'extension', 'theme', 'workbench', 'api'].map((name) => `mini-apps/${name}.md`)
+])
   await cp(resolve(helpRoot, entry), resolve(dist, 'mini-app-help', entry));
 await writeFile(
   resolve(cli, 'package.json'),

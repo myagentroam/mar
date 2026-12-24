@@ -1926,11 +1926,12 @@ test('Conversation Markdown table and inline code follow the applied custom them
       `${origin}/packages/web-core/src/service/theme-preference-service.ts`
     );
     const theme = themePreferenceService();
-    const source = JSON.parse(theme.builtinSource('daylight', 'Plum'));
-    source.colors['--mar-link-text'] = '#982b67';
-    source.colors['--mar-conversation-code'] = '#dbeee5';
-    const saved = theme.saveCustomTheme(JSON.stringify(source));
-    theme.setTheme(saved.id);
+    const style = document.createElement('style');
+    style.id = 'plum';
+    style.textContent =
+      'html.console-ui:root{--mar-link-text:#982b67;--mar-conversation-code:#dbeee5;--mar-reply-emphasis:#982b67}';
+    document.head.append(style);
+    theme.paletteRevision.value++;
   }, new URL(fixture.url).origin);
   await expect(page.getByRole('link', { name: 'src/tasks.ts' })).toHaveCSS(
     'color',
@@ -1949,6 +1950,7 @@ test('Conversation Markdown table and inline code follow the applied custom them
     const { themePreferenceService } = await import(
       `${origin}/packages/web-core/src/service/theme-preference-service.ts`
     );
+    document.getElementById('plum')?.remove();
     themePreferenceService().setTheme('daylight');
   }, new URL(fixture.url).origin);
   await expect(emphasis).toHaveCSS('color', originalColor);
@@ -1969,15 +1971,8 @@ test('A mounted reply chart follows edits to the active custom palette', async (
           `${origin}/packages/web-core/src/service/theme-preference-service.ts`
         );
         const theme = themePreferenceService();
-        const active = theme.customThemes.value.find(
-          ({ id }: { id: string }) => id === theme.theme.value
-        );
-        const source = JSON.parse(
-          active?.source ?? theme.builtinSource('daylight', 'Chart palette')
-        );
-        source.colors['--mar-text-primary'] = color;
-        const saved = theme.saveCustomTheme(JSON.stringify(source), active?.id);
-        if (!active) theme.setTheme(saved.id);
+        document.documentElement.style.setProperty('--mar-ui-text-primary', color);
+        theme.paletteRevision.value++;
       },
       { origin: new URL(fixture.url).origin, color }
     );

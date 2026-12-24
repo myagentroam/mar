@@ -39,7 +39,7 @@ const emit = defineEmits<{
 }>();
 
 const host = ref<HTMLElement>();
-const { theme, customThemes } = themePreferenceService();
+const { paletteRevision } = themePreferenceService();
 const reconnectStatus = ref<string>();
 const contextMenu = ref<{ x: number; y: number; selection: string }>();
 const menu = ref<MarDropdownInstance>();
@@ -209,7 +209,7 @@ function readTerminalTheme(): ITheme {
 }
 // Read the applied CSS, including same-appearance edits; only the renderer options change.
 watch(
-  [theme, () => customThemes.value.find(({ id }) => id === theme.value)?.source],
+  paletteRevision,
   () => {
     if (xterm) xterm.options.theme = readTerminalTheme();
   },

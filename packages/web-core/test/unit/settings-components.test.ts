@@ -163,7 +163,7 @@ describe('Shared personal settings components', () => {
           expect(select().props['modelValue']).toBe('mar');
           expect(showMessage).toHaveBeenCalledTimes(attempt);
           expect(showMessage).toHaveBeenLastCalledWith(
-            commonMessages[locale].customThemes.storageFailed,
+            commonMessages[locale].settings.storageFailed,
             'error'
           );
         }
@@ -311,17 +311,11 @@ describe('Shared personal settings components', () => {
   );
 
   it.each(['en-US', 'zh-CN'] as const)(
-    'renders the custom theme editor with localized controls: %s',
+    'shows developer risk guidance without authorizing a session: %s',
     async (locale) => {
       localePreferenceService().setLocale(locale);
-      const result = await render('custom-themes');
-      expect(result.html).toContain(commonMessages[locale].customThemes.title);
-      expect(result.html).toContain(commonMessages[locale].customThemes.view);
-      expect(result.html).toContain(commonMessages[locale].customThemes.apply);
-      expect(result.html).toContain(commonMessages[locale].customThemes.copyJson);
-      expect(result.html).toContain(commonMessages[locale].customThemes.expandPreview);
-      expect(result.html).toContain(commonMessages[locale].customThemes.preview);
-      expect(result.html).not.toContain('customThemes.');
+      const result = await render('developer');
+      expect(result.html).toContain(commonMessages[locale].miniApps.operatorRisk);
       expect(result.request).not.toHaveBeenCalled();
     }
   );

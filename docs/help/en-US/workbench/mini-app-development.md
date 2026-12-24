@@ -5,6 +5,8 @@ lastUpdated: 2026-12-24
 
 # Develop a Mini App
 
+Choose `app` for a standalone page, `widget` for a panel, and [extension](mini-apps/extension.md) for trusted workbench code. Declare one, two or all three in `app.json`. Only `app` supports sharing and installation. A package declaring only `widget` has no full page. Legacy HTML packages without these declarations still open as pages. See [themes](mini-apps/theme.md), [debugging](mini-apps/workbench.md) and [runtime API](mini-apps/api.md).
+
 ## Start with HTML {#start}
 
 For editor completion, download `/mini-app-sdk.d.ts` from this site and include it in your project. Do not load the declaration file as a script.
@@ -21,6 +23,7 @@ For bilingual apps, put the English `name`, `shortName`, and `description` at th
 {
   "name": "Brief",
   "locales": { "zh-CN": { "name": "简报" } },
+  "app": { "entry": "index.html" },
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
   "settings": { "region": { "type": "string", "default": "North" } }
 }
@@ -61,7 +64,10 @@ Create a unique `requestId` with `crypto.randomUUID()` and keep it until the out
 Add `widget` to `app.json`. Width and height are preferred pixels, not a guaranteed viewport. Include a separate `widget.html` or reuse the main entry:
 
 ```json
-{ "widget": { "entry": "index.html", "width": 464, "height": 320 } }
+{
+  "app": { "entry": "index.html" },
+  "widget": { "entry": "index.html", "width": 464, "height": 320 }
+}
 ```
 
 In a module script, use the actual surface, not screen width, to choose content.

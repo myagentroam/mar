@@ -5,6 +5,8 @@ lastUpdated: 2026-12-24
 
 # 开发小程序
 
+在 `app.json` 里选择独立页 `app`、小窗 `widget` 或直接运行在工作台的[扩展](mini-apps/extension.md)，可任意组合。只有独立页能分享和安装。只声明小窗就没有独立页。未声明这三项的旧 HTML 包仍按独立页打开。另见[主题](mini-apps/theme.md)、[调试](mini-apps/workbench.md)和[运行接口](mini-apps/api.md)。
+
 ## 从 HTML 开始 {#start}
 
 编辑器需要类型提示时，从当前站点下载 `/mini-app-sdk.d.ts` 并加入项目。声明只供编辑器使用，不需要在页面中加载。
@@ -21,6 +23,7 @@ lastUpdated: 2026-12-24
 {
   "name": "Brief",
   "locales": { "zh-CN": { "name": "简报" } },
+  "app": { "entry": "index.html" },
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
   "settings": { "region": { "type": "string", "default": "North" } }
 }
@@ -61,7 +64,10 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 在 `app.json` 里加上 `widget`。宽高是首选像素尺寸，不是固定视口。可以单独打包 `widget.html`，也可像这样复用主入口：
 
 ```json
-{ "widget": { "entry": "index.html", "width": 464, "height": 320 } }
+{
+  "app": { "entry": "index.html" },
+  "widget": { "entry": "index.html", "width": 464, "height": 320 }
+}
 ```
 
 在模块脚本中按实际入口调整内容，不要用屏幕宽度猜测入口。

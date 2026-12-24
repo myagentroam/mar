@@ -5397,3 +5397,4 @@ export function createEnvelope(
 }
 export * from './system-status.js';
 export * from './mini-app-commands.js';
+export * from './workbench-operator.js';

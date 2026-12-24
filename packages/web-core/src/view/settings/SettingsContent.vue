@@ -37,6 +37,7 @@ import {
 import { iconThemes, type IconThemeId } from '../../icon-themes/index.js';
 import type { UserSessionSummary } from '../../model/workbench.js';
 import type { SettingsSection } from '../../model/settings.js';
+import DeveloperSettings from './DeveloperSettings.vue';
 import { iconThemePreferenceService } from '../../service/icon-theme-preference-service.js';
 import {
   fileEditorPreferenceService,
@@ -46,8 +47,6 @@ import {
   themePreferenceService,
   type ThemePreference
 } from '../../service/theme-preference-service.js';
-import { analyzeCustomTheme } from '../../util/custom-theme.js';
-import ThemeSettings from './ThemeSettings.vue';
 import {
   localizedDocsPath,
   localePreferenceService,
@@ -132,24 +131,18 @@ onMounted(() => {
   removeDisplayModeListener = () => media.removeEventListener('change', updateDisplayMode);
 });
 onBeforeUnmount(() => removeDisplayModeListener?.());
-const customThemes = computed(() =>
-  themeService.customThemes.value.map((item) => ({
-    id: item.id,
-    name: analyzeCustomTheme(item.source).name ?? t('customThemes.untitled')
-  }))
-);
 function setTheme(value: ThemePreference): void {
   try {
     themeService.setTheme(value);
   } catch {
-    showMessage(t('customThemes.storageFailed'), 'error');
+    showMessage(t('settings.storageFailed'), 'error');
   }
 }
 function setIconTheme(value: IconThemeId): void {
   try {
     iconThemeService.setTheme(value);
   } catch {
-    showMessage(t('customThemes.storageFailed'), 'error');
+    showMessage(t('settings.storageFailed'), 'error');
   }
 }
 const webVersion = props.webVersion;
@@ -405,7 +398,7 @@ async function confirmLogout(): Promise<void> {
         >
       </MarDialog>
     </section>
-    <ThemeSettings v-else-if="section === 'custom-themes'" class="full" />
+    <DeveloperSettings v-else-if="section === 'developer'" />
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
       <header class="mar-settings-heading">
         <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
@@ -424,12 +417,6 @@ async function confirmLogout(): Promise<void> {
           >
             <MarOption :label="t('settings.light')" value="daylight" />
             <MarOption :label="t('settings.dark')" value="dark" />
-            <MarOption
-              v-for="item in customThemes"
-              :key="item.id"
-              :label="item.name"
-              :value="item.id"
-            />
           </MarSelect>
         </div>
         <div class="mar-settings-option-row">

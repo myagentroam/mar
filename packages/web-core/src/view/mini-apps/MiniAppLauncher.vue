@@ -310,8 +310,11 @@ watch(visiblePins, (items) => {
   if (pinTrigger.value && !items.some((app) => app.appId === active.value?.appId))
     pinTrigger.value = undefined;
 });
-watch(launchable, (items) => {
-  if (active.value && !items.some((a) => a.appId === active.value?.appId)) {
+watch(catalog.apps, (items) => {
+  if (
+    active.value &&
+    !items.some((a) => a.enabled && a.published && a.appId === active.value?.appId)
+  ) {
     instance?.revoke();
     open.value = false;
   }
@@ -327,7 +330,7 @@ const mobileReturn = createMobileLayerHistoryService({
 });
 onMounted(mobileReturn.start);
 onBeforeUnmount(mobileReturn.dispose);
-onMounted(catalog.refresh);
+
 onBeforeUnmount(() => {
   generation++;
   instance?.revoke();
@@ -393,6 +396,10 @@ onBeforeUnmount(() => {
         ><a
           class="mar-icon-action"
           v-tooltip="t('miniApps.open')"
+          v-if="
+            displayed.published?.app &&
+            launchable.find((a) => a.appId === displayed?.appId)?.published?.app
+          "
           :href="miniAppUrl(displayed)"
           target="_blank"
           rel="noopener"
@@ -475,7 +482,10 @@ onBeforeUnmount(() => {
             @contextmenu="openTileMenu($event, app)"
             @dragstart="dragging = app"
             @dragend="endDrag"
-            :href="editing ? undefined : miniAppUrl(app)"
+            :href="editing || !app.published?.app ? undefined : miniAppUrl(app)"
+            :role="!app.published?.app ? 'button' : undefined"
+            :tabindex="!editing && !app.published?.app ? 0 : undefined"
+            @keydown.enter="!app.published?.app && ($event.currentTarget as HTMLElement).click()"
             :aria-label="
               [name, app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
             "
@@ -522,7 +532,7 @@ onBeforeUnmount(() => {
             </button>
             <template #dropdown
               ><MarDropdownMenu>
-                <MarDropdownItem icon="external-link" command="open">{{
+                <MarDropdownItem v-if="app.published?.app" icon="external-link" command="open">{{
                   t('miniApps.open')
                 }}</MarDropdownItem>
                 <MarDropdownItem
@@ -574,7 +584,10 @@ onBeforeUnmount(() => {
       content: app.indicator?.title ?? label(app),
       placement: props.mobile ? 'bottom' : 'right'
     }"
-    :href="miniAppUrl(app)"
+    :href="app.published?.app ? miniAppUrl(app) : undefined"
+    :role="!app.published?.app ? 'button' : undefined"
+    :tabindex="!app.published?.app ? 0 : undefined"
+    @keydown.enter="!app.published?.app && ($event.currentTarget as HTMLElement).click()"
     target="_blank"
     rel="noopener"
     @keydown.esc="open = false"

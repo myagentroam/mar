@@ -1,3 +1,7 @@
+import { installOperator } from './operator/workbench-operator.js';
+import type { OperatorTarget } from '@myagentroam/protocol';
+import { installExtensions } from './mini-apps/workbench-extensions.js';
+import { themePreferenceService, notifyPaletteChange } from './theme-preference-service.js';
 import { authenticatedMiniAppTarget } from './mini-apps/mini-app-navigation.js';
 /**
  * Workbench application composition root.
@@ -441,6 +445,7 @@ export function createWorkbenchPageController<
   const workbenchLiveConnection = createWorkbenchLiveService({
     diagnostics: webPerformanceDiagnostics,
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
+    onOperator: (frame) => void operator.handle(frame),
     onMiniAppChanged: miniApps.live.changed,
     onAutomationChanged: ({ nodeId, workspaceId }) => {
       scheduleInvalidation.value = { nodeId, workspaceId };
@@ -2517,6 +2522,73 @@ export function createWorkbenchPageController<
     releaseRunImagePreviews: () => retainRunImagePreviews([])
   });
 
+  const extensionAccount = computed(() =>
+    adminLoaded.value &&
+    admin.value.authenticated &&
+    !admin.value.mustChangePassword &&
+    !adminAuthService.view.locked &&
+    !adminAuthService.view.signingOut &&
+    !standaloneFileMode.value &&
+    admin.value.userId
+      ? String(admin.value.userId)
+      : ''
+  );
+  const visibleRun = computed(() =>
+    view.value === 'nodes' && selectedSessionId.value
+      ? runs.value.find((run) => run.sessionId === selectedSessionId.value)
+      : undefined
+  );
+  const extensions = installExtensions(
+    miniApps,
+    extensionAccount,
+    readyWorkbenchConnectionId,
+    computed(() => ({
+      runId: visibleRun.value?.id ?? null,
+      runStatus: visibleRun.value?.status ?? null,
+      running: visibleRun.value?.status === 'RUNNING',
+      page: view.value,
+      mode: view.value === 'conversations' ? 'conversation' : 'work',
+      mobile: mobileViewport.value,
+      theme: themePreferenceService().baseTheme.value,
+      locale: currentLocale(),
+      nodeId:
+        (view.value === 'conversations'
+          ? conversationWorkspace.selectedNodeId.value
+          : workspaceNodeId.value) ?? null,
+      workspaceId: view.value === 'nodes' ? (activeWorkspaceId.value ?? null) : null,
+      sessionId: view.value === 'nodes' ? (selectedSessionId.value ?? null) : null,
+      conversationId:
+        view.value === 'conversations'
+          ? (conversationWorkspace.selectedConversationId.value ?? null)
+          : null
+    })),
+    notifyPaletteChange
+  );
+  const operatorTargets = computed<OperatorTarget[]>(() => {
+    const list: OperatorTarget[] = [];
+    const session = selectedSession.value;
+    if (
+      workspaceNodeId.value &&
+      activeWorkspaceId.value &&
+      session?.runner === 'mar-agent' &&
+      session.id === selectedSessionId.value
+    )
+      list.push({
+        nodeId: workspaceNodeId.value,
+        workspaceId: activeWorkspaceId.value,
+        sessionId: session.id
+      });
+    const nodeId = conversationWorkspace.selectedNodeId.value,
+      conversationId = conversationWorkspace.selectedConversationId.value;
+    if (nodeId && conversationId) list.push({ nodeId, conversationId });
+    return list;
+  });
+  const operator = installOperator(
+    workbenchHttpService,
+    extensions,
+    readyWorkbenchConnectionId,
+    operatorTargets
+  );
   const browserQuoteTarget = computed(() => {
     const draft = draftTarget.value;
     if (!draft || !mainPaneController.canQuote()) return;

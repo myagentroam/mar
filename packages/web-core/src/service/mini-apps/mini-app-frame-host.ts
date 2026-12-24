@@ -1,3 +1,5 @@
+import { watch } from 'vue';
+import { paletteRevision } from '../theme-preference-service.js';
 import themeCss from '@myagentroam/mar-ui/theme.css?inline';
 import { miniAppTheme } from './mini-app-theme.js';
 import { ApiError } from '../../util/api-error.js';
@@ -55,7 +57,11 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   const observer = new MutationObserver(() =>
     port?.postMessage({ type: 'appearance', ...miniAppTheme() })
   );
+  const stopColors = watch(paletteRevision, () =>
+    port?.postMessage({ type: 'appearance', ...miniAppTheme() })
+  );
   function dispose() {
+    stopColors();
     observer.disconnect();
     if (closed) return;
     closed = true;
@@ -84,7 +90,7 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
     port.postMessage({ type: 'appearance', themeCss, ...miniAppTheme() });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'style', 'data-theme', 'lang', 'data-custom-theme']
+      attributeFilter: ['lang']
     });
     port.onmessage = ({ data }) => {
       if (closed || !data) return;

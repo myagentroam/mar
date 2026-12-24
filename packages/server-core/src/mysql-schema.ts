@@ -66,6 +66,8 @@ const coreReferences = [
   ['user_mar_agent_image_model_orders', 'image_model_id', 'mar_agent_image_models', 'id'],
   ['mail_deliveries', 'user_id', 'users', 'id']
 ] as const;
+const releaseColumn =
+  'ALTER TABLE mini_apps ADD COLUMN release_generation int unsigned NOT NULL DEFAULT 0';
 export const CORE_MYSQL_BASELINE_VERSION = 64;
 export const CORE_MYSQL_SCHEMA_V64: MysqlSchema = baseline;
 const temporarySchema = {
@@ -77,6 +79,10 @@ export const CORE_MYSQL_SCHEMA: MysqlSchema = {
   users: baseline.users.replace('  `workbench_notes` json DEFAULT NULL,\n', ''),
   ...temporarySchema,
   ...miniAppMysqlSchema,
+  mini_apps: miniAppMysqlSchema.mini_apps.replace(
+    '  PRIMARY KEY',
+    "  \x60release_generation\x60 int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY"
+  ),
   ...miniAppDeliverySchema,
   ...miniAppShareSchema,
   ...miniAppPolicySchema
@@ -201,6 +207,19 @@ export const CORE_MYSQL_MIGRATIONS = [
       if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       if (columns.length) await connection.query(retireNotes);
       await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
+    }
+  },
+  {
+    version: 71,
+    name: 'core_mini_app_release_generation',
+    checksum: createHash('sha256').update(releaseColumn).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [columns] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_apps' AND COLUMN_NAME='release_generation'"
+      );
+      if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!columns.length) await connection.query(releaseColumn);
+      await validateMysqlSchema(connection, { mini_apps: CORE_MYSQL_SCHEMA.mini_apps! });
     }
   }
 ] as const;

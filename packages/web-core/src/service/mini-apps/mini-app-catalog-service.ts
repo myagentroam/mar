@@ -1,6 +1,7 @@
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
-import { localizedMiniApp, type MiniAppManifest } from '@myagentroam/protocol';
+import { createExtensionCatalog } from './extension-catalog.js';
+import { localizedMiniApp, miniAppSurface, type MiniAppManifest } from '@myagentroam/protocol';
 import { organizationPath, type OrganizationSummary } from '../organization-label.js';
 import { currentLocale, translate as t } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
@@ -19,6 +20,8 @@ export interface MiniAppSummary {
   draft: MiniAppManifest;
   published: MiniAppManifest | null;
   enabled: boolean;
+  releaseGeneration?: number;
+  extensionEnabled?: boolean;
   pinOrder: number | null;
 }
 export function miniAppUrl(app: MiniAppSummary) {
@@ -42,6 +45,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     const locale = currentLocale();
     return records.value.map((app) => ({
       ...app,
+      extensionEnabled: extensions.enabled(app),
       draft: localizedMiniApp(app.draft, locale),
       published: app.published && localizedMiniApp(app.published, locale)
     }));
@@ -51,6 +55,27 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     pendingWrites = ref(0);
   const busy = computed(() => pendingWrites.value > 0);
   let generation = 0;
+  const extensions = createExtensionCatalog(refresh);
+  const synced = ref(false);
+  let account = '';
+  let consent = new AbortController();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let delay = 1000;
+  function bind(accountId: string) {
+    ++generation;
+    clearTimeout(retry);
+    consent.abort();
+    consent = new AbortController();
+    account = accountId;
+    synced.value = false;
+    records.value = [];
+    directory.value = [];
+    managed.value = [];
+    loading.value = false;
+    error.value = undefined;
+    extensions.bind(accountId);
+    if (accountId) void refresh();
+  }
   // Import destinations are also needed when management opens with an empty catalog.
   let needsDirectory = false;
   async function refreshManagement() {
@@ -58,12 +83,17 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     await refresh();
   }
   async function refresh() {
+    clearTimeout(retry);
+    const start = extensions.baseline();
     const current = ++generation;
     loading.value = true;
     try {
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
       if (current === generation) {
         records.value = response.items;
+        synced.value = true;
+        extensions.sync(response.items, start);
+        delay = 1000;
         if (
           needsDirectory ||
           response.items.some(
@@ -91,6 +121,10 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
         directory.value = [];
       }
       error.value = e;
+      if (account && !(e instanceof Error && e.name === 'AbortError')) {
+        retry = setTimeout(refresh, delay);
+        delay = Math.min(delay * 2, 60000);
+      }
     } finally {
       if (current === generation) loading.value = false;
     }
@@ -115,13 +149,18 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       body: JSON.stringify(patch)
     });
   }
-  const launchable = computed(() => apps.value.filter((a) => a.enabled && a.published));
+  const launchable = computed(() =>
+    apps.value.filter((a) => a.enabled && a.published && miniAppSurface(a.published))
+  );
   const pins = computed(() =>
     launchable.value.filter((a) => a.pinOrder !== null).sort((a, b) => a.pinOrder! - b.pinOrder!)
   );
   const source = (app: MiniAppSummary) =>
     root + '/' + app.appId + '/snapshots/' + app.draftSnapshotId + '/source';
   return {
+    bind,
+    extensions,
+    synced,
     live: createMiniAppLiveClient(refresh),
     previewGeneration,
     apps,
@@ -175,10 +214,38 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       });
     },
     prefer,
+    // Bind the decision before opening the dialog, not after the user answers it.
+    async setExtension(
+      app: MiniAppSummary,
+      enabled: boolean,
+      confirm: (signal: AbortSignal) => Promise<boolean>
+    ) {
+      if (!enabled) {
+        extensions.set(app, false);
+        return true;
+      }
+      const { signal } = consent;
+      if (!account || !(await confirm(signal)) || signal.aborted) return;
+      const reviewed = (a: MiniAppSummary) =>
+        a.appId === app.appId &&
+        a.publishedSnapshotId === app.publishedSnapshotId &&
+        a.releaseGeneration === app.releaseGeneration &&
+        !!a.published?.extension;
+      const { items } = await http.request<{ items: MiniAppSummary[] }>(root);
+      if (signal.aborted) return;
+      const current = items.find(reviewed);
+      // A later directory refresh can win the race with this request.
+      if (!current || !records.value.some(reviewed)) {
+        void refresh();
+        return false;
+      }
+      extensions.set(current, true);
+      return true;
+    },
     remove(app: MiniAppSummary) {
       return change('/' + app.appId, { method: 'DELETE' });
     },
-    async preview(app: MiniAppSummary, surface: 'standalone' | 'widget' = 'standalone') {
+    async preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
       return requestMiniAppPreview(http, app.appId, app.draftSnapshotId, surface);
     },
     source,

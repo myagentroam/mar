@@ -1,15 +1,4 @@
-import { TERMINAL_COLOR_TOKENS } from './terminal-theme.js';
-
-export type BuiltinTheme = 'daylight' | 'dark';
-export type ThemePreference = BuiltinTheme | `custom:${string}`;
-
-export interface CustomTheme {
-  readonly id: `custom:${string}`;
-  readonly source: string;
-}
-
-// Registration order also drives theme export and the editor. Only fields with
-// a public target participate in UI projection; terminal colors belong to xterm.
+// Only public UI color properties cross the embedded document boundary.
 const colorTargets = {
   '--mar-bg-page': '--mar-ui-bg-page',
   '--mar-table-header-bg': '--mar-ui-table-header-bg',
@@ -75,28 +64,6 @@ const colorTargets = {
   '--mar-overlay-border': '--mar-ui-overlay-border'
 } as const satisfies Record<`--mar-${string}`, `--mar-ui-${string}` | null>;
 
-export const CUSTOM_THEME_TOKENS = [
-  ...(Object.keys(colorTargets) as (keyof typeof colorTargets)[]),
-  ...TERMINAL_COLOR_TOKENS
-] as const;
-
 export const UI_THEME_COLORS = Object.entries(colorTargets).flatMap(([token, property]) =>
   property ? [{ token, property }] : []
 );
-
-function canonicalHex(value: string) {
-  const hex = value.length <= 5 ? value.replace(/[a-f0-9]/gi, '$&$&') : value;
-  return hex.toLowerCase().replace(/^(#[a-f0-9]{6})ff$/, '$1');
-}
-
-// Preview supplies a complete palette. The live root exposes only differences
-// on public properties, so embedded documents can inherit their own CSS defaults.
-export function themeStyles(colors: Record<string, string>, defaults: Record<string, string> = {}) {
-  const styles = { ...colors };
-  for (const { token, property } of UI_THEME_COLORS) {
-    const value = colors[token];
-    const base = defaults[token];
-    if (value && (!base || canonicalHex(value) !== canonicalHex(base))) styles[property] = value;
-  }
-  return styles;
-}

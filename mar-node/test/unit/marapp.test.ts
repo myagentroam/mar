@@ -1,4 +1,8 @@
 import { expect, it, vi } from 'vitest';
+import { execFile } from 'node:child_process';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -9,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { invokeMarapp } from '../../src/service/marapp-relay.js';
-import { miniAppSkill } from '../../src/runner/mar-agent/mini-app-skill.js';
+import { miniAppSkill, workbenchOperatorSkill } from '../../src/runner/mar-agent/mini-app-skill.js';
 import { RunAuthorizationControl } from '../../src/service/run-authorization-control.js';
 
 it('loads one discovery guide without inlining the component catalog', async () => {
@@ -50,6 +54,11 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(guidance).not.toContain('ui-forms.md');
   expect(guidance).not.toContain('](mini-apps');
   expect(guidance).toContain('# Develop a Mini App');
+  expect(instructions).toMatch(/APP_ARTIFACT_FAILED.*draftSnapshotId.*publishedSnapshotId/);
+  const debug = await workbenchOperatorSkill.load();
+  expect(debug).toContain('describe.authorized');
+  expect(debug).toContain('--instance');
+  expect(debug).not.toContain('/mar-app/references/');
 });
 it('negotiates the hosted CLI only on the active connection', () => {
   const relay = new RunAuthorizationControl(() => true);
@@ -73,6 +82,8 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
     const lease = await acquireSandboxMarapp(root, async (c, _, zip) => {
       calls.push(c);
       if (c.action === 'upload') expect(zip).toEqual(bytes);
+      if (c.action === 'publish' && c.snapshotId === snapshotId && c.appId === appId)
+        return { metadata: { appId } };
       return {
         metadata: { appId, snapshotId },
         ...(c.action === 'download' ? { zip: bytes } : {})
@@ -112,7 +123,8 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         args: [
           '-ec',
           `cd /mar-app/references
-        test "$(ls -A)" = ui.md
+        test "$(ls -A | paste -sd ' ')" = 'api.md extension.md theme.md ui.md workbench.md'
+        for doc in api.md extension.md theme.md workbench.md; do test -s "$doc" && test ! -w "$doc" || exit 1; done
         grep -q '^# MAR UI catalog' ui.md
         grep -q '^## Theme and custom colors' ui.md
         grep -q 'MarInputNumber' ui.md && grep -q 'MarTableColumn' ui.md || exit 1
@@ -135,7 +147,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         let stdout = '';
         child.stdout.on('data', (chunk) => (stdout += chunk));
         const [code] = await once(child, 'close');
-        if (code !== 0) throw Object.assign(Error('CLI failed'), { code });
+        if (code !== 0) throw Object.assign(Error('CLI failed'), { code, stdout });
         return { stdout };
       };
       const run = (...args: string[]) => invoke('', ...args);
@@ -169,6 +181,20 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
         });
       expect(calls).toEqual(Array(2).fill({ action: 'upload', creationId: id }));
       expect(cards).toEqual(Array(2).fill({ appId, snapshotId }));
+      for (const [target, reviewed] of [
+        [appId, snapshotId],
+        [appId, randomUUID()],
+        [randomUUID(), snapshotId]
+      ] as const) {
+        await expect(
+          run('publish', target, '--snapshot', reviewed, '--published', 'null')
+        ).rejects.toMatchObject({
+          code: 1,
+          stdout: expect.stringContaining('APP_OUTCOME_UNKNOWN')
+        });
+      }
+      expect(cards).toHaveLength(2);
+      expect(calls).toHaveLength(5);
       const output = await run('download', appId, '--snapshot', snapshotId, '-o', 'out.zip');
       expect(JSON.parse(output.stdout)).toEqual({
         appId,
@@ -262,5 +288,55 @@ it('returns only typed recovery pointers and never retries an uncertain write', 
     expect(fetch).toHaveBeenCalledTimes(5);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('reports incomplete write receipts as unknown without retrying or treating null results as missing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'command-receipt-'));
+  const socket = join(root, 'relay.sock');
+  let reply = '{';
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    req.resume();
+    res.end(reply);
+  });
+  const run = (name: string, ...args: string[]) =>
+    promisify(execFile)(
+      process.execPath,
+      [fileURLToPath(new URL('../../' + name + '/' + name, import.meta.url)), ...args],
+      { env: { ...process.env, MARAPP_SOCKET: socket, MAR_WORKBENCH_SOCKET: socket } }
+    );
+  try {
+    await expect(run('marapp', 'list')).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining('MARAPP_UNAVAILABLE')
+    });
+    await expect(
+      run('marapp', 'upload', join(root, 'absent.zip'), '--request-id', randomUUID())
+    ).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('MARAPP_INPUT_INVALID') });
+    server.listen(socket);
+    await once(server, 'listening');
+    const publish = () =>
+      run('marapp', 'publish', randomUUID(), '--snapshot', randomUUID(), '--published', 'null');
+    await expect(publish()).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining('APP_OUTCOME_UNKNOWN')
+    });
+    reply = '{}';
+    await expect(publish()).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining('APP_OUTCOME_UNKNOWN')
+    });
+    await expect(run('mar-workbench', 'click', '--ref', 'e1')).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining('OPERATOR_OUTCOME_UNKNOWN')
+    });
+    reply = '{"result":null}';
+    expect((await run('mar-workbench', 'describe')).stdout.trim()).toBe('null');
+    expect(requests).toBe(4);
+  } finally {
+    server.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

@@ -25,7 +25,7 @@ it('requires an explicit write base and distinguishes null from a missing value'
   });
 });
 it('defaults the entry and API revision and rejects invalid revisions', () => {
-  expect(miniAppManifestSchema.parse({})).toEqual({ apiRevision: 1, entry: 'index.html' });
+  expect(miniAppManifestSchema.parse({})).toEqual({ apiRevision: 1, app: { entry: 'index.html' } });
   for (const apiRevision of [null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1])
     expect(miniAppManifestSchema.safeParse({ apiRevision }).success).toBe(false);
 });

@@ -415,21 +415,16 @@ test('Hosted create action stays readable with a bright custom tool hover color'
   await page.evaluate(async (modulePath) => {
     const { themePreferenceService } = await import(modulePath);
     const service = themePreferenceService();
-    const theme = service.saveCustomTheme(
-      JSON.stringify({
-        version: 1,
-        name: 'Custom sidebar',
-        colors: {
-          '--mar-fill-row-hover': '#242424',
-          '--mar-fill-selection': '#353535',
-          '--mar-fill-muted': '#dadada',
-          '--mar-text-primary': '#eeeeee',
-          '--mar-control-focus': '#80dcb8',
-          '--mar-control-primary-bg': '#ff2090'
-        }
-      })
-    );
-    service.setTheme(theme.id);
+    for (const [key, value] of Object.entries({
+      '--mar-fill-row-hover': '#242424',
+      '--mar-fill-selection': '#353535',
+      '--mar-fill-muted': '#dadada',
+      '--mar-text-primary': '#eeeeee',
+      '--mar-control-focus': '#80dcb8',
+      '--mar-control-primary-bg': '#ff2090'
+    }))
+      document.documentElement.style.setProperty(key, value);
+    service.paletteRevision.value++;
   }, '/packages/web-core/src/service/theme-preference-service.ts');
   await create.hover();
   const colors = await create.evaluate((button) => {

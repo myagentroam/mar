@@ -230,8 +230,8 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     { id: 'api-keys', label: translate('marAgentModels.keyTitle') },
     { id: 'memory', label: translate('memory.title') },
     { id: 'usage', label: translate('usageStatistics.title') },
+    { id: 'developer', label: translate('miniApps.developer') },
     { id: 'appearance', label: translate('settings.appearance') },
-    { id: 'custom-themes', label: translate('customThemes.title') },
     {
       id: 'notifications',
       label: translate('workbenchNotificationCenter.preferences.title')

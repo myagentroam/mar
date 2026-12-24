@@ -64,7 +64,18 @@ export async function acquireSandboxMarapp(
         return;
       }
       if (command.action === 'upload' || command.action === 'publish') {
-        const artifact = miniAppArtifactSchema.parse(metadata);
+        // A malformed or mismatched receipt cannot establish which write succeeded.
+        const artifact = miniAppArtifactSchema.safeParse(metadata).data;
+        if (
+          !artifact ||
+          ('appId' in command && artifact.appId !== command.appId) ||
+          (command.action === 'publish' && artifact.snapshotId !== command.snapshotId)
+        ) {
+          throw new AgentError(
+            'APP_OUTCOME_UNKNOWN',
+            'Check the current draft and publication before continuing.'
+          );
+        }
         try {
           if (!publish) throw Error();
           await publish(artifact);
@@ -105,7 +116,11 @@ export async function acquireSandboxMarapp(
     async (directory, source) => {
       const references = join(directory, 'references');
       await mkdir(references);
-      await copyFile(new URL('mini-apps/ui.md', miniAppHelp), join(references, 'ui.md'));
+      for (const file of ['ui', 'extension', 'theme', 'workbench', 'api'])
+        await copyFile(
+          new URL(`mini-apps/${file}.md`, miniAppHelp),
+          join(references, file + '.md')
+        );
       await copyFile(new URL('../../marapp/marapp', import.meta.url), source);
       await copyFile(
         new URL('../../marapp/preview.cjs', import.meta.url),

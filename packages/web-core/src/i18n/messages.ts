@@ -52,7 +52,6 @@ export const commonMessages = {
     systemInformation: { status: systemInformationEnUS.status },
     memory: personalSettingsEnUS.memory,
     usageStatistics: personalSettingsEnUS.usageStatistics,
-    customThemes: personalSettingsEnUS.customThemes,
     ...hostingManagementEnUS,
     ...authenticationEnUS,
     navigation: {
@@ -189,7 +188,6 @@ export const commonMessages = {
     systemInformation: { status: systemInformationZhCN.status },
     memory: personalSettingsZhCN.memory,
     usageStatistics: personalSettingsZhCN.usageStatistics,
-    customThemes: personalSettingsZhCN.customThemes,
     ...hostingManagementZhCN,
     ...authenticationZhCN,
     navigation: {

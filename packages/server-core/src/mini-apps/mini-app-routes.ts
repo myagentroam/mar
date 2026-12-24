@@ -1,3 +1,5 @@
+import { createExtensionPreviews, registerExtensionRoutes } from './mini-app-extension-routes.js';
+import type { WorkbenchRelayService } from '../workbench-relay-service.js';
 import { registerMiniAppInstallation } from './mini-app-installation.js';
 import { createMiniAppIcons } from './mini-app-icon.js';
 import { createMiniAppMembership } from './mini-app-membership.js';
@@ -24,6 +26,7 @@ import {
   marappEndpoint,
   type MarappRequest,
   miniAppLimits,
+  miniAppSurface,
   type MiniAppManifest
 } from '@myagentroam/protocol';
 import { protectedAdmin, type SessionLookup } from '../session.js';
@@ -101,8 +104,9 @@ type MiniAppPreviewTicket = {
   exchanging?: boolean;
 };
 function entry(m: MiniAppManifest, surface: string) {
-  if (surface === 'widget' && !m.widget) throw Error('APP_ENTRY_UNAVAILABLE');
-  return surface === 'widget' ? (m.widget?.entry ?? m.entry) : m.entry;
+  const path = surface === 'widget' ? m.widget?.entry : m.app?.entry;
+  if (!path) throw Error('APP_ENTRY_UNAVAILABLE');
+  return path;
 }
 function id(request: FastifyRequest) {
   return uuid.parse((request.params as { appId: string }).appId);
@@ -131,6 +135,8 @@ export function registerMiniAppRoutes(
       isSessionHashActive(user: number, hash: string): boolean;
     };
     publicOrigin: string | undefined;
+    ownsOperator?: (id: string, connection: string) => boolean;
+    pages: Pick<WorkbenchRelayService, 'ownsActiveConnection' | 'onPageClosed' | 'pageUsers'>;
     push: (user: number, event: object) => void;
   }
 ) {
@@ -146,6 +152,25 @@ export function registerMiniAppRoutes(
     access
   );
   const shares = new MiniAppShares(pool, options.settingsKey, now, access);
+  const previews = createExtensionPreviews();
+  const detach = options.pages.onPageClosed((id) => previews.drop((t) => t.connectionId === id));
+  function changed(userId: number, appId: string) {
+    events.changed({ userId, appId }, { type: 'resync' });
+  }
+  async function audience(user: number, appId: string) {
+    const [row] = await pool.execute<import('mysql2/promise').RowDataPacket[]>(
+      'SELECT organization_id FROM mini_apps WHERE id=?',
+      [appId]
+    );
+    const org = row[0]?.organization_id;
+    if (org == null) return [user];
+    const users = new Set([user]);
+    for (const id of options.pages.pageUsers()) {
+      const scope = await options.organizations(id);
+      if (scope.member === org || scope.managed.includes(org)) users.add(id);
+    }
+    return [...users];
+  }
   const tickets = new Map<string, MiniAppPreviewTicket>();
   const settings = new MiniAppSettingsRepository(pool, options.settingsKey, access);
   const membership = createMiniAppMembership(pool, settings, now);
@@ -153,6 +178,7 @@ export function registerMiniAppRoutes(
     pool,
     now,
     (snapshot): boolean =>
+      previews.pins(snapshot) ||
       runs.pins(snapshot) ||
       Array.from(tickets.values()).some((t) => t.snapshot === snapshot && t.expiresAt > now()),
     access
@@ -173,11 +199,12 @@ export function registerMiniAppRoutes(
     user: number,
     appId: string,
     snapshotId: string,
-    mode: z.infer<typeof surface>,
+    requested?: z.infer<typeof surface>,
     sessionHash?: string
   ) {
     return snapshots.admit(user, appId, snapshotId, (snapshot, m) => {
-      entry(m, mode);
+      const mode = miniAppSurface(m, requested);
+      if (!mode) throw Error('APP_ENTRY_UNAVAILABLE');
       const token = randomBytes(32).toString('base64url');
       const expiresAt = now() + 60000;
       tickets.set(token, {
@@ -200,6 +227,7 @@ export function registerMiniAppRoutes(
     return writableActor(database, request, reply, publicOrigin);
   }
   function invalidate(user: number | null, appId: string) {
+    previews.drop((t) => t.appId === appId && (user === null || t.userId === user));
     runs.revoke((target) => target.appId === appId && (user === null || target.userId === user));
     for (const [key, ticket] of tickets)
       if (ticket.app === appId && (user === null || ticket.user === user)) tickets.delete(key);
@@ -217,6 +245,8 @@ export function registerMiniAppRoutes(
     app.addHook('preClose', async () => {
       chat.close();
       clearInterval(timer);
+      detach();
+      previews.refs.clear();
       tickets.clear();
       runs.revoke(() => true);
     });
@@ -233,6 +263,16 @@ export function registerMiniAppRoutes(
       throw error;
     });
     registerMiniAppResourceRoutes(app, runs.resource);
+    registerExtensionRoutes(app, item, {
+      access,
+      pool,
+      snapshots,
+      previews,
+      write,
+      ownsOperator: options.ownsOperator,
+      read: (req, reply) => protectedAdmin(database, req, reply),
+      active: (actor, id) => options.pages.ownsActiveConnection(actor, id)
+    });
 
     registerZipBody(app);
     // One authenticated Node entry. ZIP metadata is bounded independently of the binary body;
@@ -373,6 +413,7 @@ export function registerMiniAppRoutes(
               expectedAudience: z.enum(['members', 'managers']).optional()
             })
             .parse(request.body);
+          const recipients = await audience(actor.userId, id(request));
           const result = await snapshots.changeRelease(
             actor.userId,
             id(request),
@@ -382,6 +423,7 @@ export function registerMiniAppRoutes(
             body.audience,
             body.expectedAudience
           );
+          for (const user of recipients) changed(user, id(request));
           if (action === 'unpublish') {
             const appId = id(request);
             runs.revoke((target) => target.appId === appId && target.source !== 'preview');
@@ -439,7 +481,10 @@ export function registerMiniAppRoutes(
           : undefined;
         const appId = id(request),
           result = await settings.defaults(actor.userId, appId, patch);
-        if (patch) await runs.recheck(appId);
+        if (patch) {
+          for (const user of await audience(actor.userId, appId)) changed(user, appId);
+          await runs.recheck(appId);
+        }
         return result;
       }
     });
@@ -454,6 +499,7 @@ export function registerMiniAppRoutes(
         .parse(request.body);
       const appId = id(request);
       const result = await settings.preferences(actor.userId, appId, patch);
+      changed(actor.userId, appId);
       if (!result.enabled)
         runs.revoke(
           (t) => t.userId === actor.userId && t.appId === appId && t.source !== 'preview'
@@ -464,7 +510,9 @@ export function registerMiniAppRoutes(
       const actor = write(request, reply);
       if (!actor) return;
       const appId = id(request);
+      const recipients = await audience(actor.userId, appId);
       await snapshots.remove(actor.userId, appId);
+      for (const user of recipients) changed(user, appId);
       invalidate(null, appId);
       return reply.code(204).send();
     });
@@ -472,7 +520,9 @@ export function registerMiniAppRoutes(
       const actor = write(request, reply);
       if (!actor) return;
       const appId = id(request);
-      const body = z.strictObject({ snapshotId: uuid, surface }).parse(request.body);
+      const body = z
+        .strictObject({ snapshotId: uuid, surface: surface.optional() })
+        .parse(request.body);
       return preview(actor.userId, appId, body.snapshotId, body.surface, actor.sessionHash);
     });
     app.get(item + '/shares', async (request, reply) => {
@@ -667,14 +717,21 @@ export function registerMiniAppRoutes(
   const invoke = createMiniAppCommands(snapshots, store, preview);
   return {
     chat,
+    releaseOperator(id: string) {
+      previews.drop((p) => p.bindingId === id);
+    },
     invalidateLogin(hash: string) {
+      previews.drop((t) => t.sessionHash === hash);
       runs.revoke((t) => t.source !== 'share' && t.sessionHash === hash);
       for (const [key, ticket] of tickets) if (ticket.sessionHash === hash) tickets.delete(key);
     },
     membership: {
       move: membership.move,
       removed: (user: number, ids: string[]) => {
-        for (const id of ids) invalidate(user, id);
+        for (const id of ids) {
+          invalidate(user, id);
+          changed(user, id);
+        }
       }
     },
     registerLive: (routes: FastifyInstance) => events.register(routes, runs, publicOrigin)

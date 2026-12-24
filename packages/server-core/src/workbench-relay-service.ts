@@ -147,6 +147,18 @@ export class WorkbenchRelayService {
     this.desktopRelayHandler = handler;
   }
 
+  private readonly pageClosures = new Set<(id: string) => void>();
+  onPageClosed(listener: (id: string) => void) {
+    this.pageClosures.add(listener);
+    return () => this.pageClosures.delete(listener);
+  }
+  pageUsers() {
+    return new Set(
+      [...this.browsers]
+        .filter(([socket, user]) => !user.cliTerminal && !this.shareSockets.has(socket))
+        .map(([, user]) => user.userId)
+    );
+  }
   setBrowserHandler(handler: WorkbenchBrowserHandler): void {
     this.browserHandler = handler;
   }
@@ -686,6 +698,7 @@ export class WorkbenchRelayService {
     this.directTransferHandler?.disconnected?.(connection.id);
     this.desktopDirectHandler?.revoked?.(connection.id, 'DESKTOP_PAGE_CONNECTION_CLOSED');
     this.desktopRelayHandler?.revoked?.(connection.id, 'DESKTOP_PAGE_CONNECTION_CLOSED');
+    for (const listener of this.pageClosures) listener(connection.id);
     this.browserHandler?.revoked(connection.id);
   }
 
@@ -700,6 +713,7 @@ export class WorkbenchRelayService {
     this.terminalDirectHandler?.revoked?.(connection.id, 'TERMINAL_PAGE_CONNECTION_CLOSED');
     this.desktopDirectHandler?.revoked?.(connection.id, 'DESKTOP_PAGE_CONNECTION_CLOSED');
     this.desktopRelayHandler?.revoked?.(connection.id, 'DESKTOP_PAGE_CONNECTION_CLOSED');
+    for (const listener of this.pageClosures) listener(connection.id);
     this.browserHandler?.revoked(connection.id);
     const socket = connection.socket;
     delete connection.socket;

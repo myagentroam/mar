@@ -12,9 +12,7 @@ import { conversationMarkdownLabels } from './conversation-markdown-labels.js';
 const snapshot = readStandaloneFencePreview();
 const theme = themePreferenceService();
 const tooltips = inject(TOOLTIP_SERVICE_KEY, undefined);
-const chartPaletteKey = computed(
-  () => theme.customThemes.value.find(({ id }) => id === theme.theme.value)?.source
-);
+const chartPaletteKey = computed(() => String(theme.paletteRevision.value));
 const labels = computed(conversationMarkdownLabels);
 const title = computed(() =>
   snapshot?.kind === 'mermaid'

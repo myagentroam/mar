@@ -173,6 +173,8 @@ export interface NodeControlConsumers extends NodeMessageConsumers {
     input: import('@myagentroam/protocol').PersonalAgentRequest
   ) => Promise<unknown>;
   readonly invalidateMiniAppLogin?: (hash: string) => void;
+  readonly operator?: (nodeId: string, type: string, value: unknown) => void;
+  readonly operatorDisconnect?: (nodeId: string) => void;
   readonly miniAppRecovery?: (nodeId: string) => void;
 
   readonly automationTool?: (
@@ -382,6 +384,9 @@ export class NodeControl extends NodeIdentityControl {
     return this.nodeCapabilities(nodeId)?.marAgentRuntimeCredentials;
   }
 
+  get workbenchPages() {
+    return this.workbenchRelay;
+  }
   pushUserWorkbench(userId: number, message: object): void {
     this.workbenchRelay.sendUser(userId, message);
   }
@@ -408,6 +413,7 @@ export class NodeControl extends NodeIdentityControl {
   protected override onNodeConnected(nodeId: string, replaced: boolean): void {
     this.consumers.miniAppRecovery?.(nodeId);
     if (replaced) {
+      this.consumers.operatorDisconnect?.(nodeId);
       this.consumers.clearConversationActivity(nodeId);
       this.dataRelay.disconnectNode(nodeId);
       this.fileRelay.disconnectNode(nodeId);
@@ -553,6 +559,7 @@ export class NodeControl extends NodeIdentityControl {
       );
   }
   protected override onNodeDisconnected(nodeId: string): void {
+    this.consumers.operatorDisconnect?.(nodeId);
     this.consumers.clearConversationActivity(nodeId);
     this.dataRelay.disconnectNode(nodeId);
     this.fileRelay.disconnectNode(nodeId);
@@ -1188,6 +1195,11 @@ export class NodeControl extends NodeIdentityControl {
     socket: WebSocket,
     envelope: NodeEnvelope
   ): Promise<boolean> {
+    if (envelope.type === 'operator.call' || envelope.type === 'operator.cancel') {
+      if (socket === this.sockets.get(nodeId) && this.allowsNodeBusiness(socket))
+        this.consumers.operator?.(nodeId, envelope.type, envelope.payload);
+      return true;
+    }
     if (envelope.type === 'browser.use.check') {
       const scope = browserUseCheckSchema.safeParse(envelope.payload);
       const enabled =

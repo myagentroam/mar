@@ -63,31 +63,7 @@ Open [Mini Apps](mini-apps.md) below **Automation** in the desktop activity rail
 
 ## Themes
 
-Themes stay only in this browser. They are not uploaded or synced with accounts or devices. Clearing browser data deletes custom themes; export JSON files for backup or manual transfer.
-
-Set `--mar-text-primary` for headings, names, message text, and input values; set `--mar-text-secondary` for timestamps, descriptions, and placeholders. `--mar-text-disabled` is separate. To update an older palette, move any separate conversation or muted text colors you still want to use into these fields.
-
-After updating, an old file icon choice falls back to MAR File Icons. Your interface colors and other preferences are unchanged.
-
-1. Open **Settings → Themes**. The theme picker shows color swatches for built-in light, default dark, and saved themes. Select a theme to inspect it without changing the active palette; use **Apply theme** to switch. Built-ins can be viewed, copied, and exported, but not overwritten or deleted.
-2. Open a theme’s more-actions menu and choose **Duplicate** to start with its complete palette, or **Import JSON**. Import does not overwrite themes with the same name. Copies and imported drafts both need saving.
-3. Edit JSON on the left. The compact preview uses static examples of lists, messages, code/diffs, status indicators, inputs, and buttons, not actual project content. Hover or use Tab to inspect control states. **Enlarge preview** opens the same sample at normal text size. On narrow screens, the preview appears below the editor. Editing does not change the active global theme.
-4. **Save theme**, then use **Apply theme** in the picker or select it under **Settings → Appearance → Theme**. Applying a saved theme does not replace the open draft. Saving changes to the active theme updates its colors immediately. Save drafts before leaving the page.
-5. Copy JSON, format, or export it. **Reset** requires confirmation and restores the last saved JSON or the original imported/copied draft without deleting the theme. Delete from the theme’s more-actions menu, with confirmation; deleting the active custom theme restores the default dark theme.
-
-JSON uses `version: 1`, `name`, and `colors`, not `base`. The colors object maps tokens to values, for example `--mar-bg-panel` to `#ffffff`. Colors accept `#RGB`, `#RGBA`, `#RRGGBB`, and `#RRGGBBAA`. Missing or invalid colors always use the corresponding default dark colors; saving does not expand the original JSON. Use the question mark beside Theme JSON to open **Theme color reference**, with grouped swatches, short descriptions, search and variable-name copying. Light and dark themes share the same `--mar-*` variables; component-library variables are mapped internally. Only currently registered `--mar-*` color keys take effect. `--el-*` and removed keys are unknown and ignored when applied; legacy themes are not supported. Duplicating a theme materializes its complete effective palette without depending on the source theme.
-
-Readable text has three levels: primary (`--mar-text-primary`), secondary (`--mar-text-secondary`), and muted (`--mar-text-muted`). For example, the resource tree, workspace session list, and conversation list use primary for selected names, secondary for unselected names, and muted for timestamps and supporting notes. Disabled control text is configured separately.
-
-`--mar-conversation-activity-fg` sets the color of the current conversation phase ring and the status strip above the composer. `--mar-conversation-activity-fill` sets the solid background of the send button and unread notification count badges. The icon and count automatically use black or white for contrast. If a custom theme only sets the activity foreground, its color also supplies the solid fill.
-
-Search for `--mar-button-primary-` in the color field help to set the text, fill, or border of solid primary buttons. Selected calendar dates and browser download counts share the button's default fill and text color. Checked controls and loading rings use a separate palette. Unset fields use the corresponding colors from the default dark theme. Keyboard focus uses `--mar-control-focus`.
-
-Only **invalid JSON syntax** blocks saving or exporting. Missing names, unknown fields or tokens, invalid colors, and low contrast produce advisory warnings. Saved and exported JSON retains unknown and invalid content, but it is ignored when applied. An old `base` field is also retained with an unknown-field warning; it no longer changes the dark fallback rule. Arbitrary CSS, URLs, and scripts are not executed. Contrast checks cover only explicit opaque color pairs, not a complete accessibility audit.
-
-Git History uses built-in category colors for branch lanes. Success and warning theme colors no longer recolor those lanes. The main lane remains customizable with `--mar-color-git-graph-main`, and file changes still use their corresponding status colors.
-
-The [terminal](terminal.md) uses the active theme's terminal colors. In the color reference, search for `--mar-terminal-` to find 22 optional colors for the background, text, cursor, selection, and 16 ANSI colors. Apply your theme to see these colors in an open terminal without losing its output. Themes do not change layout, fonts, file icon themes, or public help. The preview shows representative colors and does not open a real terminal or perform workbench actions.
+Choose light or dark in **Settings → Appearance**. Dark is the default. For a custom palette or background, enable a trusted [extension](mini-apps.md#extensions) in this browser. To allow an Agent to operate this tab, review [debugging access](mini-apps/workbench.md) first.
 
 ## Notification preferences
 

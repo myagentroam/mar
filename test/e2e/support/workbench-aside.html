@@ -30,19 +30,14 @@
       const theme = new URLSearchParams(location.search).get('theme');
       const themes = themePreferenceService();
       if (theme === 'custom') {
-        const custom = themes.saveCustomTheme(
-          JSON.stringify({
-            version: 1,
-            name: 'Aside custom palette',
-            colors: {
-              '--mar-text-primary': '#f4eefc',
-              '--mar-text-secondary': '#b0a2c2',
-              '--mar-conversation-activity-fg': '#ec79c2',
-              '--mar-fill-selection': '#43344f'
-            }
-          })
-        );
-        themes.setTheme(custom.id);
+        for (const [key, value] of Object.entries({
+          '--mar-text-primary': '#f4eefc',
+          '--mar-text-secondary': '#b0a2c2',
+          '--mar-conversation-activity-fg': '#ec79c2',
+          '--mar-fill-selection': '#43344f'
+        }))
+          document.documentElement.style.setProperty(key, value);
+        themes.paletteRevision.value++;
       } else themes.setTheme(theme === 'dark' ? 'dark' : 'daylight');
       const language = new URLSearchParams(location.search).get('lang');
       const workspace = { nodeId: 'node-1', workspaceId: 'workspace-1' };

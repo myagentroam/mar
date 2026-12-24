@@ -17,6 +17,8 @@ import MiniAppPage from './MiniAppPage.vue';
 import MiniAppShares from './MiniAppShares.vue';
 /** History holds a public snapshot reference. Only a user gesture opens a live instance. */
 const props = defineProps<{ artifact: MiniAppArtifactReference }>();
+import { useExtensions } from '../../service/mini-apps/workbench-extensions.js';
+const extensions = useExtensions();
 const catalog = inject(MINI_APP_CATALOG, null);
 const current = computed(() => catalog?.apps.value.find((a) => a.appId === props.artifact.appId));
 const published = computed(() => current.value?.publishedSnapshotId === props.artifact.snapshotId);
@@ -28,6 +30,9 @@ const identity = ref<{ name: string; icon: string | undefined }>();
 const manifest = computed(() =>
   published.value ? current.value?.published : draft.value ? current.value?.draft : undefined
 );
+const main = computed(() => (manifest.value ? !!manifest.value.app : props.artifact.app !== false));
+const widget = computed(() => !!(manifest.value?.widget ?? props.artifact.widget));
+const extension = computed(() => !!(manifest.value?.extension ?? props.artifact.extension));
 const title = computed(() => manifest.value?.name ?? props.artifact.name ?? t('miniApps.title'));
 const description = computed(() => manifest.value?.description ?? props.artifact.description);
 const visible = ref(false),
@@ -38,7 +43,7 @@ function open(e: MouseEvent) {
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0 || !catalog) return;
   e.preventDefault();
   catalog.previewGeneration.value++;
-  surface.value = 'standalone';
+  surface.value = main.value ? 'standalone' : 'widget';
   identity.value = undefined;
   visible.value = true;
 }
@@ -54,12 +59,13 @@ async function publish() {
 </script>
 <template>
   <section class="artifact">
-    <a
+    <component
+      :is="main ? 'a' : widget ? 'button' : 'div'"
       class="identity"
-      :href="href"
+      :href="main ? href : undefined"
       target="_blank"
       rel="noopener"
-      @click="open"
+      @click="(main || widget) && open($event)"
       :title="t('miniApps.preview')"
     >
       <MiniAppIcon
@@ -89,11 +95,28 @@ async function publish() {
         <strong>{{ title }}</strong>
         <span v-if="description" class="description" :title="description">{{ description }}</span>
       </span>
-    </a>
+    </component>
     <div class="delivery-actions">
-      <MarButton tag="a" link icon="external-link" :href="href" target="_blank" rel="noopener">{{
-        t('miniApps.independent')
-      }}</MarButton>
+      <MarButton
+        v-if="extension"
+        link
+        :disabled="!extensions?.available.value || !current?.canManage"
+        @click="extensions?.previewCard(artifact.appId, artifact.snapshotId, title)"
+        >{{ t('miniApps.previewExtension') }}</MarButton
+      >
+      <span v-if="extension && (!extensions?.available.value || !current?.canManage)">{{
+        t('miniApps.previewUnavailable')
+      }}</span>
+      <MarButton
+        v-if="main"
+        tag="a"
+        link
+        icon="external-link"
+        :href="href"
+        target="_blank"
+        rel="noopener"
+        >{{ t('miniApps.independent') }}</MarButton
+      >
       <template v-if="current && catalog">
         <MarButton
           v-if="draft && !published && current.canManage && !current.organizationId"
@@ -103,11 +126,15 @@ async function publish() {
           @click="publish"
           >{{ t('miniApps.publish') }}</MarButton
         >
-        <MarButton v-if="published && current.canShare" icon="share" link @click="sharing = true">{{
-          t('miniApps.share')
-        }}</MarButton>
         <MarButton
-          v-if="current.published && !published"
+          v-if="published && current.canShare && main"
+          icon="share"
+          link
+          @click="sharing = true"
+          >{{ t('miniApps.share') }}</MarButton
+        >
+        <MarButton
+          v-if="current.published?.app && !published"
           tag="a"
           link
           icon="external-link"
@@ -143,7 +170,7 @@ async function publish() {
       </template>
       <div class="actions">
         <MarButton
-          v-if="artifact.widget"
+          v-if="widget && main"
           icon="mini-apps"
           text
           @click="surface = surface === 'widget' ? 'standalone' : 'widget'"
@@ -151,9 +178,16 @@ async function publish() {
         ><MarButton :icon="full ? 'restore' : 'fullscreen'" text @click="full = !full">{{
           t('miniApps.fullscreen')
         }}</MarButton
-        ><MarButton tag="a" text icon="external-link" :href="href" target="_blank" rel="noopener">{{
-          t('miniApps.independent')
-        }}</MarButton>
+        ><MarButton
+          v-if="main"
+          tag="a"
+          text
+          icon="external-link"
+          :href="href"
+          target="_blank"
+          rel="noopener"
+          >{{ t('miniApps.independent') }}</MarButton
+        >
       </div>
       <div class="preview" :class="{ full }">
         <MiniAppPage

@@ -10,11 +10,42 @@ const from = (manifest: object) =>
 describe('Mini App website package', () => {
   test('accepts standalone HTML and preserves a normalized API revision through ZIP export', () => {
     const app = prepareMiniAppPackage(zip([entry]));
-    expect(app.manifest).toMatchObject({ entry: 'index.html', apiRevision: 1 });
+    expect(app.manifest).toMatchObject({ app: { entry: 'index.html' }, apiRevision: 1 });
     expect(app.files.get('index.html')?.toString()).toBe(entry[1]);
     const next = prepareMiniAppPackage(exportMiniAppPackage(app));
     expect(next.manifest).toEqual(app.manifest);
     expect(next.files).toEqual(app.files);
+  });
+  test('preserves exactly the declared surfaces across all seven combinations', () => {
+    for (let bits = 1; bits < 8; bits++) {
+      const manifest = {
+        ...(bits & 1 && { app: { entry: 'index.html' } }),
+        ...(bits & 2 && { widget: { entry: 'index.html' } }),
+        ...(bits & 4 && { extension: { entry: 'app.mjs' } })
+      };
+      const app = prepareMiniAppPackage(
+        zip([
+          entry,
+          ['app.mjs', 'export default function(){}'],
+          ['app.json', JSON.stringify(manifest)]
+        ])
+      );
+      expect(prepareMiniAppPackage(exportMiniAppPackage(app)).manifest).toEqual({
+        apiRevision: 1,
+        ...manifest
+      });
+    }
+    expect(from({ entry: 'index.html', widget: { width: 400 } }).manifest).toMatchObject({
+      app: { entry: 'index.html' },
+      widget: { entry: 'index.html', width: 400 }
+    });
+    for (const m of [
+      { entry: 'index.html', app: { entry: 'index.html' } },
+      { app: { entry: 'index.html' }, widget: {} },
+      { extension: { entry: 'missing.css' } },
+      { extension: { entry: 'index.html' } }
+    ])
+      expect(() => from(m)).toThrow('APP_PACKAGE_INVALID');
   });
   test('round trips a normalized ZIP with separate widget and icon assets', () => {
     const files: [string, string][] = [

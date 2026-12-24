@@ -1,3 +1,4 @@
+import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
 import {
   prepareMiniAppPackage,
   exportMiniAppPackage
@@ -52,6 +53,14 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       ...miniAppShareSchema
     }))
       await pool.query(sql);
+    const migration = CORE_MYSQL_MIGRATIONS.find((m) => Number(m.version) === 71)!;
+    const connection = await pool.getConnection();
+    try {
+      await migration.up(connection);
+      await migration.up(connection);
+    } finally {
+      connection.release();
+    }
     const personalAccess = new MiniAppAccess();
     const snapshots = new MiniAppSnapshotRepository(pool, Date.now, () => false, personalAccess);
     const changes: string[] = [];

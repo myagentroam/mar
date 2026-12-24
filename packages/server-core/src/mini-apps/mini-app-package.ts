@@ -36,10 +36,11 @@ export function prepareMiniAppPackage(
       ...source
     });
     if (adaptToCurrent) manifest.apiRevision = miniAppApiRevision;
-    for (const path of [manifest.entry, manifest.widget?.entry])
-      if (path !== undefined && (!/\.html?$/iu.test(path) || !files.has(path))) invalid();
-    for (const path of new Set([manifest.entry, manifest.widget?.entry])) {
+    const ext = manifest.extension?.entry;
+    if (ext && (!/\.(?:css|m?js)$/iu.test(ext) || !files.has(ext))) invalid();
+    for (const path of new Set([manifest.app?.entry, manifest.widget?.entry])) {
       if (!path) continue;
+      if (!/\.html?$/iu.test(path) || !files.has(path)) invalid();
       const html = files.get(path)!.toString('utf8');
       for (const match of html.matchAll(
         /<script\b[^>]*\btype\s*=\s*(?:["']importmap["']|importmap)[^>]*>([\s\S]*?)<\/script\s*>/giu

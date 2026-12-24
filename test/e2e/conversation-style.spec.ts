@@ -3711,19 +3711,10 @@ for (const theme of ['daylight', 'dark']) {
         '.conversation-error-code'
       ])
         await expect(page.locator(marker).first()).toHaveCSS('border-radius', '4px');
-      for (const selector of ['.user-message', '.assistant-message', '.process'])
-        await expect(page.locator('.mar-theme-preview').locator(selector)).toHaveCSS(
-          'border-radius',
-          width < 768 ? '16px' : '12px'
-        );
-      const userMessage = page.locator('.conversation-item.user_message');
-      for (const property of ['background-color', 'border-top-color']) {
-        const actual = await userMessage.evaluate(
-          (element, name) => getComputedStyle(element).getPropertyValue(name),
-          property
-        );
-        await expect(page.locator('.mar-theme-preview .user-message')).toHaveCSS(property, actual);
-      }
+      await expect(page.locator('.conversation-item.user_message').first()).toHaveCSS(
+        'border-radius',
+        width < 768 ? '16px' : '12px'
+      );
       for (const [selector, edge, size] of [
         ['.task-list-items', 'border-top-width', '0px'],
         ['.task-list-items > li', 'border-bottom-width', '0px'],

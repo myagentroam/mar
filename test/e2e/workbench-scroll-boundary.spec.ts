@@ -1205,16 +1205,9 @@ test('Terminal composites the same background in the output and gutter', async (
       async ({ modulePath, id, background }) => {
         const { themePreferenceService } = await import(modulePath);
         const service = themePreferenceService();
-        const saved = service.saveCustomTheme(
-          JSON.stringify({
-            name: 'Terminal background',
-            version: 1,
-            colors: { '--mar-terminal-background': background }
-          }),
-          id
-        );
-        service.setTheme(saved.id);
-        return saved.id;
+        document.documentElement.style.setProperty('--mar-terminal-background', background);
+        service.paletteRevision.value++;
+        return id ?? 'terminal';
       },
       {
         modulePath: '/packages/web-core/src/service/theme-preference-service.ts',
@@ -1314,23 +1307,13 @@ for (const width of [1440, 390]) {
     const customId = await page.evaluate(async (modulePath) => {
       const { themePreferenceService } = await import(modulePath);
       const service = themePreferenceService();
-      const daylight = JSON.parse(service.builtinSource('daylight', 'Terminal color sample'));
-      const { id } = service.saveCustomTheme(
-        JSON.stringify({
-          ...daylight,
-          colors: {
-            ...daylight.colors,
-            '--mar-bg-page': '#eff2dd',
-            '--mar-bg-panel': '#fbf9e3',
-            '--mar-terminal-background': '#fff4db',
-            '--mar-terminal-foreground': '#3d2c23',
-            '--mar-terminal-cursor': '#7a2053',
-            '--mar-terminal-ansi-bright-yellow': '#802c62'
-          }
-        })
-      );
-      service.setTheme(id);
-      return id;
+      const sheet = document.createElement('style');
+      sheet.id = 'terminal-sample';
+      sheet.textContent =
+        'html.console-ui:root{--mar-bg-page:#eff2dd;--mar-bg-panel:#fbf9e3;--mar-terminal-background:#fff4db;--mar-terminal-foreground:#3d2c23;--mar-terminal-cursor:#7a2053;--mar-terminal-ansi-bright-yellow:#802c62}';
+      document.head.append(sheet);
+      service.paletteRevision.value++;
+      return sheet.id;
     }, themeModule);
     await expect(page.locator('html')).toHaveCSS('--mar-bg-panel', '#fbf9e3');
     await expect(viewport).toHaveCSS('background-color', 'rgb(255, 244, 219)');
@@ -1340,18 +1323,10 @@ for (const width of [1440, 390]) {
     await page.evaluate(
       async ({ modulePath, id }) => {
         const { themePreferenceService } = await import(modulePath);
-        themePreferenceService().saveCustomTheme(
-          JSON.stringify({
-            name: 'Light test edited',
-            version: 1,
-            colors: {
-              '--mar-bg-page': '#eff2dd',
-              '--mar-terminal-background': '#e2f2ee',
-              '--mar-terminal-foreground': '#17463a'
-            }
-          }),
-          id
-        );
+        themePreferenceService().setTheme('dark');
+        document.getElementById(id)!.textContent =
+          'html.console-ui:root{--mar-bg-page:#eff2dd;--mar-terminal-background:#e2f2ee;--mar-terminal-foreground:#17463a}';
+        themePreferenceService().paletteRevision.value++;
       },
       { modulePath: themeModule, id: customId }
     );
@@ -1360,6 +1335,7 @@ for (const width of [1440, 390]) {
     await expect(brightYellow).toHaveCSS('color', darkYellow);
     await page.evaluate(async (modulePath) => {
       const { themePreferenceService } = await import(modulePath);
+      document.getElementById('terminal-sample')?.remove();
       themePreferenceService().setTheme('dark');
     }, themeModule);
     await expect(viewport).toHaveCSS('background-color', darkBackground);

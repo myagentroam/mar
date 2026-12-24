@@ -1201,3 +1201,45 @@ for (const action of ['accept', 'cancel', 'image', 'locked', 'confirmation', 'ne
     await expect(dialog).toHaveCount(0);
   });
 }
+
+test('Official Bot redirects only current notification previews and releases the page on abort', async ({
+  page
+}) => {
+  const directory = process.env['MAR_TEST_EXTENSION_DIR'];
+  test.skip(!directory, 'Provide the official Bot package');
+  const { execFileSync } = await import('node:child_process');
+  await page.route('**/fixture-bot/*.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: execFileSync('unzip', [
+        '-p',
+        directory + '/mar-bot.zip',
+        new URL(route.request().url()).pathname.split('/').pop()!
+      ])
+    })
+  );
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run`);
+  await page.evaluate(async () => {
+    const module = await import(location.origin + '/fixture-bot/extension.js');
+    const controller = new AbortController();
+    module.default({
+      signal: controller.signal,
+      preview: true,
+      workbench: { getState: () => ({ locale: 'en-US' }), subscribe: () => {} }
+    });
+    window.addEventListener('end-preview', () => controller.abort(), { once: true });
+  });
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  const bubble = page.locator('[data-mar-bot] output button');
+  await expect(bubble).toHaveText('Workspace: Background session');
+  await expect(page.locator('.activity-preview')).toHaveCount(0);
+  await bubble.click();
+  await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('run-preview');
+  await page.evaluate(() => window.dispatchEvent(new Event('end-preview')));
+  await expect(page.locator('[data-mar-bot]')).toHaveCount(0);
+  await page
+    .evaluate(() =>
+      window.dispatchEvent(new CustomEvent('mar:notification-preview', { cancelable: true }))
+    )
+    .then((ok) => expect(ok).toBe(true));
+});

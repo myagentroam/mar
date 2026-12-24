@@ -1,0 +1,175 @@
+#!/usr/bin/env node
+// The command receives a per-execution socket, never page identity or browser credentials.
+async function main() {
+  const { parseArgs } = await import('node:util');
+  const { request } = await import('node:http');
+  const { open, realpath, unlink } = await import('node:fs/promises');
+  const { resolve, relative, join, dirname, basename, isAbsolute, sep } = await import('node:path');
+  const args = process.argv.slice(2);
+  if (!args.length || args.includes('--help') || args.includes('-h'))
+    return console.log(`mar-workbench describe | snapshot | console | network
+mar-workbench inspect (--ref REF | --selector CSS) [--styles color,width,...]
+mar-workbench click|focus (--ref REF | --selector CSS)
+mar-workbench fill (--ref REF | --selector CSS) --value TEXT
+mar-workbench scroll (--ref REF | --selector CSS) [--x PX] [--y PX]
+mar-workbench wait-for (--ref REF | --selector CSS) [--timeout MS] (1-20000, default 5000)
+mar-workbench evaluate < script.js  (async function body; use return for a result)
+mar-workbench screenshot -o NEW.png
+mar-workbench extension preview APP_ID --snapshot SNAPSHOT_ID
+mar-workbench extension stop APP_ID --instance INSTANCE_ID
+Start with describe: verify authorized (bound session), current page and extensions. Run one command at a time.
+Use snapshot.items[].ref until the next snapshot; CSS targets the first match. Verify the effect after each action.
+Preview uses appId and snapshotId from the upload receipt, not a DOM ref. Save its instanceId for stop.
+Check describe.extensions for source=agent, snapshotId and status. Do not stop card or published entries.
+Success: JSON on stdout. Failure: nonzero exit, JSON on stderr (error.code). On timeout, inspect state before acting; never replay an uncertain write.
+This operates the user's real tab. Only available in a manual Run after authorization in Settings > Developer.
+Screenshots require user selection. Upload with marapp only in supported Chat sessions; preview never publishes. Use --value=-text for leading dashes.`);
+  const fail = () => {
+    throw Error('INVALID_ARGUMENT');
+  };
+  const verb = args.shift();
+  const action =
+    verb === 'extension' ? 'extension.' + args.shift() : verb === 'wait-for' ? 'waitFor' : verb;
+  const locator = ['ref', 'selector'];
+  const flags = {
+    describe: [],
+    snapshot: [],
+    console: [],
+    network: [],
+    evaluate: [],
+    screenshot: ['output'],
+    inspect: [...locator, 'styles'],
+    click: locator,
+    focus: locator,
+    fill: [...locator, 'value'],
+    scroll: [...locator, 'x', 'y'],
+    waitFor: [...locator, 'timeout'],
+    'extension.preview': ['snapshot'],
+    'extension.stop': ['instance']
+  };
+  if (!Object.hasOwn(flags, action) || (verb === action && action.includes('.'))) fail();
+  const options = Object.fromEntries(
+    flags[action].map((name) => [
+      name,
+      { type: 'string', ...(name === 'output' ? { short: 'o' } : {}) }
+    ])
+  );
+  const {
+    positionals,
+    values: v,
+    tokens
+  } = parseArgs({ args, allowPositionals: true, options, tokens: true });
+  const supplied = tokens.filter((t) => t.kind === 'option').map((t) => t.name);
+  if (new Set(supplied).size !== supplied.length) fail();
+  const command = { action };
+  if (verb === 'extension') {
+    if (positionals.length !== 1 || !positionals[0] || !(v.snapshot || v.instance)) fail();
+    command.appId = positionals[0];
+    command.snapshotId = v.snapshot;
+    command.instanceId = v.instance;
+  } else if (positionals.length) fail();
+  if (action === 'screenshot' && !v.output) fail();
+  if (flags[action].includes('ref') && !!v.ref === !!v.selector) fail();
+  if (action === 'fill' && v.value === undefined) fail();
+  for (const k of ['ref', 'selector', 'value']) if (v[k] !== undefined) command[k] = v[k];
+  for (const k of ['x', 'y', 'timeout'])
+    if (v[k] !== undefined) {
+      if (!v[k].trim() || !Number.isFinite(Number(v[k]))) fail();
+      command[k] = Number(v[k]);
+    }
+  if (v.styles !== undefined) {
+    command.styles = v.styles.split(',').map((name) => name.trim());
+    if (command.styles.includes('')) fail();
+  }
+  if (action === 'evaluate') {
+    let script = '';
+    process.stdin.setEncoding('utf8');
+    for await (const s of process.stdin) {
+      script += s;
+      if (script.length > 65536) fail();
+    }
+    command.script = script;
+  }
+  let target, path;
+  if (v.output) {
+    const workspace = await realpath(process.env.MAR_WORKBENCH_ROOT || '/workspace');
+    target = join(await realpath(dirname(resolve(v.output))), basename(v.output));
+    path = relative(workspace, target);
+    if (
+      !path ||
+      path === '..' ||
+      path.startsWith('..' + sep) ||
+      isAbsolute(path) ||
+      !path.endsWith('.png')
+    )
+      fail();
+  }
+  const socketPath = process.env.MAR_WORKBENCH_SOCKET || '/mar-workbench/relay.sock';
+  const frame = await new Promise((ok, reject) => {
+    const req = request({ method: 'POST', socketPath, path: '/', agent: false }, (res) => {
+      let body = '';
+      res.setEncoding('utf8');
+      res.on('data', (part) => (body += part));
+      res.on('error', reject);
+      res.on('end', () => {
+        try {
+          ok(JSON.parse(body));
+        } catch {
+          reject(Error('OPERATOR_OUTCOME_UNKNOWN'));
+        }
+      });
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(command));
+  });
+  if (frame.error) {
+    console.error(JSON.stringify({ requestId: frame.requestId, error: frame.error }));
+    process.exitCode = 1;
+    return;
+  }
+  // evaluate may legitimately return null, but a missing result is not a receipt.
+  if (!Object.hasOwn(frame, 'result')) throw Error('OPERATOR_OUTCOME_UNKNOWN');
+  if (!target) return console.log(JSON.stringify(frame.result));
+  const image = Buffer.from(frame.result.png, 'base64');
+  if (image.length < 8 || image.readUInt32BE() !== 0x89504e47) fail();
+  const handle = await open(target, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(image);
+    } finally {
+      await handle.close();
+    }
+  } catch (e) {
+    await unlink(target).catch(() => {});
+    throw e;
+  }
+  console.log(JSON.stringify({ path }));
+}
+main().catch(async (e) => {
+  const { randomUUID } = await import('node:crypto');
+  const code =
+    e.code === 'EEXIST'
+      ? 'OUTPUT_EXISTS'
+      : e.message === 'INVALID_ARGUMENT' || e.code?.startsWith('ERR_PARSE_ARGS')
+        ? 'INVALID_ARGUMENT'
+        : e.code === 'ENOENT' || e.code === 'ECONNREFUSED'
+          ? 'OPERATOR_UNAVAILABLE'
+          : 'OPERATOR_OUTCOME_UNKNOWN';
+  console.error(
+    JSON.stringify({
+      requestId: randomUUID(),
+      error: {
+        code,
+        message:
+          code === 'INVALID_ARGUMENT'
+            ? 'Check the command and its flags with mar-workbench --help.'
+            : code === 'OUTPUT_EXISTS'
+              ? 'Choose a new PNG path.'
+              : code === 'OPERATOR_UNAVAILABLE'
+                ? 'Check the workbench binding and output directory.'
+                : 'Recheck state with mar-workbench describe. Do not replay uncertain actions.'
+      }
+    })
+  );
+  process.exitCode = 1;
+});

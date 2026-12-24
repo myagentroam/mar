@@ -1,5 +1,5 @@
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
-import type { MiniAppManifest } from '@myagentroam/protocol';
+import { miniAppManifestSchema, type MiniAppManifest } from '@myagentroam/protocol';
 import type { MiniAppOrganizations } from './mini-app-organization-policy.js';
 import type { applyMiniAppSettings } from './mini-app-setting-values.js';
 type Db = Pool | PoolConnection;
@@ -11,6 +11,7 @@ export interface MiniAppRow extends RowDataPacket {
   organization_id: number | null;
   canManage: boolean;
   canShare: boolean;
+  release_generation: number;
   personal_enabled: number | null;
   default_enabled: number;
   external_sharing: number;
@@ -38,7 +39,7 @@ export class MiniAppAccess {
     const { member, managed } = await this.organizations(user, 'release' in db ? db : undefined);
     const scope = [...new Set([...managed, ...(member === null ? [] : [member])])];
     const [rows] = await db.execute<MiniAppRow[]>(
-      `SELECT a.id,a.organization_id,a.draft_id,a.published_id,u.enabled AS personal_enabled,
+      `SELECT a.id,a.organization_id,a.draft_id,a.published_id,u.enabled AS personal_enabled,a.release_generation,
     COALESCE(u.enabled,p.default_enabled,1) AS enabled,u.pin_order,p.members,p.default_enabled,
     p.external_sharing,p.defaults_json,p.revision AS policy_revision
     FROM mini_apps a JOIN users actor ON actor.id=? AND actor.enabled=1 LEFT JOIN mini_app_users u ON u.app_id=a.id AND u.user_id=actor.id
@@ -84,7 +85,10 @@ export async function readMiniAppManifest(
   );
   if (!rows[0]) throw Error('APP_SNAPSHOT_NOT_FOUND');
   const value = rows[0].manifest;
-  return typeof value === 'string' ? JSON.parse(value) : value;
+  return storedManifest(value);
+}
+export function storedManifest(value: unknown) {
+  return miniAppManifestSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
 }
 export class MiniAppRevisionConflict extends Error {
   constructor(readonly currentRevision: number) {

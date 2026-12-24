@@ -4,15 +4,15 @@ import {
   type MiniAppPalette
 } from '@myagentroam/protocol';
 import { tryResolvedColorToHex } from '../../util/theme-palette.js';
-import { UI_THEME_COLORS } from '../../model/custom-theme.js';
+import { UI_THEME_COLORS } from '../../model/theme-colors.js';
 
-// The theme service already applied only deviations from the active UI defaults.
-// Read the allowlisted inline colors, not host geometry or derived control styles.
+// Read effective colors, including linked stylesheets.
 export function miniAppTheme() {
   const root = document.documentElement;
   const properties: Record<string, string> = {};
+  const css = getComputedStyle(root);
   for (const { property } of UI_THEME_COLORS) {
-    const value = root.style.getPropertyValue(property);
+    const value = css.getPropertyValue(property).trim();
     if (value) properties[property] = value;
   }
   return {
