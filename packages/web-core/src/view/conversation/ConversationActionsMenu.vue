@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OperatorMenuItem from '../workbench/OperatorMenuItem.vue';
 // Share conversation commands; only history rows manage directory placement and deletion.
 import type { Conversation, ConversationProject } from '@myagentroam/protocol';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
@@ -83,6 +84,7 @@ defineProps<{
     <MarDropdownItem @click="actions.editConversationTitle(conversation)"
       ><MarIcon name="edit" />{{ translate('conversations.editTitle') }}</MarDropdownItem
     >
+    <OperatorMenuItem v-if="surface === 'title'" :conversation-id="conversation.id" />
     <template v-if="surface === 'history'">
       <MarDropdownItem
         v-if="conversation.projectId !== null"

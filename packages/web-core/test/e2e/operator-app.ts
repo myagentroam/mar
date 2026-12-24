@@ -17,10 +17,12 @@ createApp({
       onUnauthenticated: () => {}
     });
     const catalog = createMiniAppCatalogService(http);
-    const connection = () => 'fixture';
+    const live = ref<string | undefined>('fixture');
+    const connection = () => live.value;
+    const account = ref(new URLSearchParams(location.search).get('account') ?? '1');
     const extensions = installExtensions(
       catalog,
-      ref('1'),
+      account,
       connection,
       ref({ page: 'work', locale: 'en-US', theme: 'dark', sessionId: 'sample' }),
       () => {}
@@ -33,26 +35,37 @@ createApp({
         {
           target: { nodeId: 'test', workspaceId: 'example', sessionId: 'sample' },
           title: 'Example session',
-          context: 'Work · example'
+          workspace: 'example'
         },
         ...(location.search === '?chat'
           ? [
               {
                 target: { nodeId: 'test', conversationId: 'synthetic-chat-id' },
-                title: 'Example chat',
-                context: 'Chat'
+                title: 'Example chat'
               }
             ]
           : [])
-      ])
+      ]),
+      account
     );
     Object.assign(window, {
       dispatchOperator: operator.handle,
+      switchAwayAndBack: () => {
+        const original = operator.targets.value;
+        operator.targets.value = original.slice(1);
+        operator.targets.value = original;
+      },
+      connectOperator: (id?: string) => {
+        live.value = id;
+      },
       previewCard: extensions.previewCard
     });
     return () =>
       h('main', { class: 'console-shell', style: 'height:100vh' }, [
         h('button', { id: 'sample' }, 'Example'),
+        ...operator.targets.value.map((choice) =>
+          h('button', { onClick: () => operator.enable(choice) }, choice.title)
+        ),
         h(DeveloperSettings),
         h(OperatorStatus),
         h(ExtensionPreviewBar)

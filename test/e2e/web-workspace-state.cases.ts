@@ -1351,24 +1351,28 @@ test('Mobile session title opens its actions without overlapping the collaborati
   const title = header.locator('.conversation-title-button');
   const entry = header.getByRole('button', { name: '查看协作网络' });
   const tools = header.locator('.conversation-header-tools');
-  await expect(tools.getByRole('button')).toHaveCount(3);
-  await expect(tools.locator('[data-mar-icon]')).toHaveCount(3);
+  await expect(tools.getByRole('button')).toHaveCount(4);
+  await expect(tools.locator('[data-mar-icon]')).toHaveCount(4);
   const icons = await tools
     .locator('[data-mar-icon]')
     .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-mar-icon')));
-  expect(icons).toEqual(['queue', 'collaboration-network', 'panel-right']);
-  const [titleBounds, networkBounds, listBounds, asideBounds, headerBounds] = await Promise.all([
-    title.boundingBox(),
-    entry.boundingBox(),
-    tools.getByRole('button', { name: '打开会话列表' }).boundingBox(),
-    tools.getByRole('button', { name: '打开辅助工作面' }).boundingBox(),
-    header.boundingBox()
-  ]);
+  expect(icons).toEqual(['queue', 'search', 'collaboration-network', 'panel-right']);
+  const [titleBounds, networkBounds, listBounds, searchBounds, asideBounds, headerBounds] =
+    await Promise.all([
+      title.boundingBox(),
+      entry.boundingBox(),
+      tools.getByRole('button', { name: '打开会话列表' }).boundingBox(),
+      tools.getByRole('button', { name: '在当前会话中查找' }).boundingBox(),
+      tools.getByRole('button', { name: '打开辅助工作面' }).boundingBox(),
+      header.boundingBox()
+    ]);
   const titleGap = listBounds!.x - (titleBounds!.x + titleBounds!.width);
-  const networkGap = networkBounds!.x - (listBounds!.x + listBounds!.width);
+  const searchGap = searchBounds!.x - (listBounds!.x + listBounds!.width);
+  const networkGap = networkBounds!.x - (searchBounds!.x + searchBounds!.width);
   const toolsGap = asideBounds!.x - (networkBounds!.x + networkBounds!.width);
   const rightInset = headerBounds!.x + headerBounds!.width - (asideBounds!.x + asideBounds!.width);
   // Compact header tools have adjacent, non-overlapping touch targets.
+  expect(searchGap).toBe(0);
   expect(networkGap).toBe(0);
   expect(networkGap).toBeCloseTo(toolsGap, 1);
   expect(titleGap).toBeGreaterThan(networkGap);

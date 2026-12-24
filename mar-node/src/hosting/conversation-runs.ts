@@ -500,7 +500,8 @@ export class ConversationRuns {
           this.options.relayServerUrl
         );
       }
-      if (!payload.automation && !payload.workWake && !delivery)
+      const manualDebug = !payload.automation && !payload.workWake && !delivery;
+      if (manualDebug)
         operator = await this.options.operator?.hosted(
           payload.userId,
           conversation.id,
@@ -624,7 +625,7 @@ export class ConversationRuns {
           ? { personalInstructions: payload.personalInstructions }
           : {}),
         ...(conversationPreferences !== undefined ? { conversationPreferences } : {}),
-        workbenchDebug: !!operator,
+        ...(manualDebug ? { workbenchDebug: !!operator } : {}),
         intelligentUi: payload.intelligentUi === true,
         homeDirectory: paths.homeDirectory,
         workspaceDirectory: version.templateDirectory,

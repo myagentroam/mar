@@ -59,4 +59,4 @@ const { last24Hours, last7Days } = await response.json();
 
 ## 通知预览
 
-在 `window` 监听 `mar:notification-preview`，把 `detail.title` 作为纯文本显示，点击时调用 `detail.open()`。只在替代提示已展示后调用 `preventDefault()`。当 `detail.signal` 或扩展信号中止时移除提示；无法展示时保留原预览。
+在 `window` 监听 `mar:notification-preview`，把标题 `detail.title` 和正文 `detail.message` 作为纯文本显示。没有正文时只显示标题。点击时调用 `detail.open()`。只在替代提示已展示后调用 `preventDefault()`。当 `detail.signal` 或扩展信号中止时移除提示；无法展示时保留原预览。

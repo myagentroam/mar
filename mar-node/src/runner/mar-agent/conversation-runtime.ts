@@ -1,4 +1,9 @@
-import { miniAppSkill, workbenchOperatorSkill, chatWorkbenchSkill } from './mini-app-skill.js';
+import {
+  miniAppSkill,
+  workbenchOperatorSkill,
+  chatWorkbenchSkill,
+  workbenchAccessSkill
+} from './mini-app-skill.js';
 import {
   advancesVisibleResponse,
   performanceRequest,
@@ -785,8 +790,18 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
               )
             ]
           : []),
-        ...(runInput?.workbenchDebug
-          ? [{ skills: [runInput.marapp ? chatWorkbenchSkill : workbenchOperatorSkill] }]
+        ...(runInput?.workbenchDebug !== undefined
+          ? [
+              {
+                skills: [
+                  !runInput.workbenchDebug
+                    ? workbenchAccessSkill
+                    : runInput.marapp
+                      ? chatWorkbenchSkill
+                      : workbenchOperatorSkill
+                ]
+              }
+            ]
           : []),
         ...(runInput?.marapp ? [{ skills: [miniAppSkill(runInput.marapp.palette)] }] : []),
         ...('memory' in input && input.memory && input.memoryRecall

@@ -1391,9 +1391,10 @@ test('Official Bot redirects only current notification previews and releases the
   await loadOfficialBot(page);
   await page.getByRole('button', { name: 'Preview notification' }).click();
   const bubble = page.locator('[data-mar-bot] output button');
-  await expect(bubble).toHaveText('Workspace: Background session');
+  await expect(bubble.locator('strong')).toHaveText('Workspace: Background session');
+  await expect(bubble.locator('span')).toHaveText('Task completed');
   await expect(page.locator('.activity-preview')).toHaveCount(0);
-  await bubble.click();
+  await bubble.locator('span').click();
   await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('run-preview');
   await page.evaluate(() => window.dispatchEvent(new Event('end-preview')));
   await expect(page.locator('[data-mar-bot]')).toHaveCount(0);
@@ -1402,4 +1403,38 @@ test('Official Bot redirects only current notification previews and releases the
       window.dispatchEvent(new CustomEvent('mar:notification-preview', { cancelable: true }))
     )
     .then((ok) => expect(ok).toBe(true));
+});
+
+test('Official Bot wraps text previews on narrow screens and omits empty messages', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await loadOfficialBot(page);
+  const preview = (message: string) =>
+    page.evaluate((message) => {
+      window.dispatchEvent(
+        new CustomEvent('mar:notification-preview', {
+          cancelable: true,
+          detail: {
+            title: 'MyAgentRoam: MAR Mini Apps',
+            message,
+            signal: new AbortController().signal,
+            open() {}
+          }
+        })
+      );
+    }, message);
+  const bubble = page.locator('[data-mar-bot] output');
+  const message = '<b>Task completed</b> ' + 'x'.repeat(400);
+  await preview(message);
+  await expect(bubble.locator('span')).toHaveText(message);
+  await expect(bubble).toBeInViewport({ ratio: 1 });
+  expect(
+    await bubble
+      .locator('span')
+      .evaluate((el) => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))
+  ).toBeLessThanOrEqual(3.1);
+  await preview('  ');
+  await expect(bubble.locator('button')).toHaveText('MyAgentRoam: MAR Mini Apps');
+  await expect(bubble.locator('span')).toHaveCount(0);
 });

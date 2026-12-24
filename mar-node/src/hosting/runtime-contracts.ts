@@ -145,6 +145,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
       ) => Promise<NotificationChannelsResult>)
     | undefined;
   readonly marpa?: boolean;
+  /** Manual requests only: false provides access instructions, true attaches the live channel. */
   readonly workbenchDebug?: boolean;
   readonly marapp?: {
     palette?: MiniAppPalette;

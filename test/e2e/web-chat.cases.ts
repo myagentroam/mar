@@ -3588,7 +3588,8 @@ for (const mobile of [false, true])
     await expect(actions.getByRole('menuitem')).toHaveText([
       '设为个人助理',
       '对话自动化',
-      '编辑标题'
+      '编辑标题',
+      '允许调试工作台'
     ]);
     await shot('title-menu');
     await page.keyboard.press('Escape');

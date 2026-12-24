@@ -23,22 +23,25 @@ export const miniAppsEnUS = {
     requesting: 'Requesting',
     switching: 'Switching'
   },
-  developer: 'Developer',
+  developer: 'Developer mode',
   debugTitle: 'Workbench debugging',
-  debugChoose: 'Choose a session to authorize',
   debugWork: 'Work · {workspace}',
   debugChat: 'Chat',
-  debugActive: 'Debugging',
   debugChanged: 'The selected session changed. Choose a session again.',
-  allowDebug: 'Allow Agent to debug this workbench',
-  stopDebug: 'Stop debugging',
+  allowDebug: 'Allow workbench debugging',
+  stopDebug: 'Revoke debugging access',
   operatorRisk:
     'This Agent can read the workbench, execute JavaScript, operate the UI and load unpublished extensions. It can call APIs, change or send real data as you. Only allow an Agent you trust.',
   nextRun:
-    'Access applies only to this tab. After approval, send a new message in the selected session to begin. Stopping or refreshing ends access but does not undo actions.',
-  noTarget: 'Open a MAR Agent session or Chat and connect outside safe mode first.',
+    'This browser remembers access for this account and session until revoked. After approval, send a new message in this session. Revoking access does not undo actions.',
+  noTarget:
+    'No sessions authorized in this browser. Click the session title and choose “Allow workbench debugging”.',
   debugFailed:
-    'Cannot start debugging. Stop existing bindings for this session or tab and check access.',
+    'Cannot connect to the workbench. Check the node connection and session permissions.',
+  revokeDebug: 'Revoke access',
+  debugSaved:
+    'This browser remembers access for these sessions. Revoking access ends debugging immediately without undoing past actions.',
+  debugStorage: 'Cannot update debugging access. Check site storage permissions in this browser.',
   capture: 'Capture this tab',
   enableColumn: 'Enabled',
   appEntry: 'App',

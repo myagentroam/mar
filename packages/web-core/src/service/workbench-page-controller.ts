@@ -467,6 +467,7 @@ export function createWorkbenchPageController<
         directTransport.nodeInvalidated(nodeId);
         nodeConnections.closeNode(nodeId);
       } else {
+        if (!wasConnected) operator.nodeReady(nodeId);
         void directTransport.refresh(nodeId);
         void refreshNodes();
       }
@@ -2566,21 +2567,32 @@ export function createWorkbenchPageController<
   );
   const operatorTargets = computed<OperatorChoice[]>(() => {
     const list: OperatorChoice[] = [];
-    const session = selectedSession.value;
     const workspace = selectedWorkspace.value;
+    const nodeIdForWork = workspaceNodeId.value;
     if (
-      workspaceNodeId.value &&
+      view.value === 'nodes' &&
       workspace &&
       workspace.id === activeWorkspaceId.value &&
-      session?.runner === 'mar-agent' &&
-      session.id === selectedSessionId.value
+      nodeIdForWork
     ) {
-      list.push({
-        target: { nodeId: workspaceNodeId.value, workspaceId: workspace.id, sessionId: session.id },
-        context: translate('miniApps.debugWork', { workspace: workspaceTabLabel(workspace) }),
-        title: sessionTitle(session)
-      });
+      const add = (session: typeof selectedSession.value, id: string | undefined) => {
+        if (
+          session?.runner === 'mar-agent' &&
+          session.workspaceId === workspace.id &&
+          session.id === id
+        )
+          list.push({
+            target: { nodeId: nodeIdForWork, workspaceId: workspace.id, sessionId: id },
+            workspace: workspaceTabLabel(workspace),
+            title: sessionTitle(session)
+          });
+      };
+      if (!draftSessionOpen.value && mainSurfaceVisible.value)
+        add(selectedSession.value, selectedSessionId.value);
+      if (asideVisible.value)
+        add(asidePaneController.configuration.selectedSession.value, asideTarget.value?.sessionId);
     }
+    if (view.value !== 'conversations') return list;
     const nodeId = conversationWorkspace.selectedNodeId.value;
     const conversationId = conversationWorkspace.selectedConversationId.value;
     if (nodeId && conversationId) {
@@ -2591,7 +2603,6 @@ export function createWorkbenchPageController<
       if (chat)
         list.push({
           target: { nodeId, conversationId },
-          context: translate('miniApps.debugChat'),
           title: conversationTitle(chat)
         });
     }
@@ -2601,7 +2612,8 @@ export function createWorkbenchPageController<
     workbenchHttpService,
     extensions,
     readyWorkbenchConnectionId,
-    operatorTargets
+    operatorTargets,
+    extensionAccount
   );
   const browserQuoteTarget = computed(() => {
     const draft = draftTarget.value;

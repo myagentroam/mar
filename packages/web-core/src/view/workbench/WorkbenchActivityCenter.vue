@@ -99,6 +99,7 @@ function showPreview(id: string): void {
     const detail = {
       id,
       title: notification.title,
+      message: notification.message,
       signal: lifetime.signal,
       open() {
         if (!lifetime.signal.aborted) selectNotification(notification);

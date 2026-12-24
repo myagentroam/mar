@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OperatorMenuItem from '../workbench/OperatorMenuItem.vue';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import type { Session } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -100,6 +101,7 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
       >
         <MarIcon name="automation" />{{ translate('generated.automation.title') }}
       </MarDropdownItem>
+      <OperatorMenuItem v-if="!listContext" :session-id="session.id" />
     </template>
     <template #destructive>
       <MarDropdownItem

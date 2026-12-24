@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { invokeMarapp } from '../../src/service/marapp-relay.js';
 import {
+  workbenchAccessSkill,
   miniAppSkill,
   workbenchOperatorSkill,
   chatWorkbenchSkill
@@ -46,6 +47,9 @@ it('loads one discovery guide without inlining the component catalog', async () 
   expect(guidance).not.toContain('](mini-apps');
 
   expect(guidance).toMatch(/APP_ARTIFACT_FAILED.*draftSnapshotId.*publishedSnapshotId/);
+  expect(workbenchAccessSkill.description).toContain('session title');
+  expect(await workbenchAccessSkill.load()).toContain('Allow workbench debugging');
+  expect(guidance).toContain('Allow workbench debugging');
   const debug = await workbenchOperatorSkill.load();
   expect(debug).toContain('describe.authorized');
   expect(debug).toContain('--instance');

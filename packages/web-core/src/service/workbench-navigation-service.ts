@@ -230,7 +230,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     { id: 'api-keys', label: translate('marAgentModels.keyTitle') },
     { id: 'memory', label: translate('memory.title') },
     { id: 'usage', label: translate('usageStatistics.title') },
-    { id: 'developer', label: translate('miniApps.developer') },
     { id: 'appearance', label: translate('settings.appearance') },
     {
       id: 'notifications',
@@ -241,6 +240,7 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
     { id: 'git', label: translate('personalGit.title') },
     { id: 'browser', label: translate('browser.settings') },
     { id: 'shortcuts', label: translate('navigation.shortcuts') },
+    { id: 'developer', label: translate('miniApps.developer') },
     { id: 'about', label: translate('navigation.about') }
   ]);
 

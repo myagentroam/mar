@@ -8,49 +8,38 @@ import {
   type InjectionKey,
   type Ref
 } from 'vue';
-import {
-  operatorRequestSchema,
-  operatorLimit,
-  type OperatorTarget,
-  type OperatorRequest
-} from '@myagentroam/protocol';
+import { operatorRequestSchema, operatorLimit, type OperatorRequest } from '@myagentroam/protocol';
 import { createDocumentOperator } from './document.js';
 import { collectDiagnostics } from './diagnostics.js';
 import { createCapture } from './capture.js';
 import type { installExtensions } from '../mini-apps/workbench-extensions.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
-import { MarMessageBox } from '../message-box-service.js';
+import { ApiError } from '../../util/api-error.js';
 import { translate as t } from '../locale-preference-service.js';
 import { showMessage } from '../message-feedback-service.js';
+import { operatorPermissions, targetKey, type OperatorChoice } from './operator-permissions.js';
 const key: InjectionKey<ReturnType<typeof installOperator>> = Symbol('workbench-operator');
 export const useOperator = () => inject(key, null);
 const root = '/api/workbench/operator';
-export interface OperatorChoice {
-  target: OperatorTarget;
-  title: string;
-  context: string;
-}
-export function targetName(choice: OperatorChoice) {
-  return [choice.context, choice.title].join(' · ');
-}
+export { targetName, type OperatorChoice } from './operator-permissions.js';
 export function installOperator(
   http: WorkbenchHttpService,
   extensions: ReturnType<typeof installExtensions>,
   connection: () => string | undefined,
-  targets: Ref<OperatorChoice[]>
+  targets: Ref<OperatorChoice[]>,
+  account: Ref<string>
 ) {
   const grant = shallowRef<OperatorChoice & { bindingId: string }>();
   const busy = shallowRef(false);
   const capture = createCapture();
-  let generation = 0;
+
   const page = computed(() => (extensions.available.value ? connection() : undefined));
   let current: { id: string; abort: AbortController } | undefined;
   let session: ReturnType<typeof open> | undefined;
-  function revoke(id: string) {
-    void http.request(root + '/' + id, { method: 'DELETE' }).catch(() => {});
+  function release(id: string) {
+    return http.request(root + '/' + id, { method: 'DELETE' }).catch(() => {});
   }
   function stop(notify = true) {
-    generation++;
     const old = grant.value;
     grant.value = undefined;
     current?.abort.abort();
@@ -58,7 +47,7 @@ export function installOperator(
     session?.abort.abort();
     session = undefined;
     extensions.stopAgent();
-    if (old && notify) revoke(old.bindingId);
+    if (old && notify) return release(old.bindingId);
   }
   function open(bindingId: string) {
     const abort = new AbortController();
@@ -99,54 +88,46 @@ export function installOperator(
     }
     return { run, abort };
   }
-  async function enable(choice: OperatorChoice) {
-    const { target } = choice;
+  const permissions = operatorPermissions(account, targets, page, busy);
+  // Serialize replacement POSTs behind DELETEs: a page can own only one live binding.
+  let pending = Promise.resolve();
+  let generation = 0;
+  let connecting = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  function reconcile(attempt = 0) {
+    clearTimeout(retry);
+    const choice = permissions.selected.value;
     const connectionId = page.value;
-    if (!connectionId || grant.value || busy.value) return;
-    busy.value = true;
     const token = ++generation;
-    try {
+    connecting = !!choice && !!connectionId;
+    const released = stop();
+    pending = pending.then(async () => {
+      await released;
+      if (!choice || !connectionId || token !== generation) return;
       try {
-        await MarMessageBox.confirm(
-          [targetName(choice), t('miniApps.operatorRisk'), t('miniApps.nextRun')].join('\n\n'),
-          t('miniApps.allowDebug'),
-          { confirmButtonText: t('miniApps.allowDebug'), type: 'danger' }
-        );
-      } catch {
-        return;
+        const { bindingId } = await http.request<{ bindingId: string }>(root, {
+          method: 'POST',
+          body: JSON.stringify({ target: choice.target, connectionId })
+        });
+        if (token !== generation || !permissions.has(choice)) {
+          await release(bindingId);
+          return;
+        }
+        grant.value = { ...choice, bindingId };
+        session = open(bindingId);
+      } catch (e) {
+        if (token !== generation) return;
+        stop();
+        if (e instanceof ApiError && e.code === 'CONFLICT' && attempt < 3) {
+          retry = setTimeout(() => reconcile(attempt + 1), 300 * (attempt + 1));
+          return;
+        }
+        if (!(e instanceof ApiError && e.code === 'CONFLICT'))
+          showMessage(t('miniApps.debugFailed'), 'error', e);
+      } finally {
+        if (token === generation) connecting = false;
       }
-      if (token !== generation) return;
-      // Never authorize a replacement session after the user reviewed a different target.
-      if (
-        !targets.value.some(
-          ({ target: current }) =>
-            current.nodeId === target.nodeId &&
-            ('sessionId' in target
-              ? 'sessionId' in current &&
-                current.workspaceId === target.workspaceId &&
-                current.sessionId === target.sessionId
-              : 'conversationId' in current && current.conversationId === target.conversationId)
-        )
-      ) {
-        showMessage(t('miniApps.debugChanged'), 'warning');
-        return;
-      }
-      const { bindingId } = await http.request<{ bindingId: string }>(root, {
-        method: 'POST',
-        body: JSON.stringify({ target, connectionId })
-      });
-      if (token !== generation) {
-        revoke(bindingId);
-        return;
-      }
-      grant.value = { bindingId, ...choice };
-      session = open(bindingId);
-    } catch (e) {
-      stop();
-      showMessage(t('miniApps.debugFailed'), 'error', e);
-    } finally {
-      busy.value = false;
-    }
+    });
   }
   async function handle(frame: Record<string, unknown>) {
     if (!grant.value || !session || frame.bindingId !== grant.value.bindingId) return;
@@ -196,9 +177,38 @@ export function installOperator(
       /* The caller handles ambiguous outcomes without replay. */
     }
   }
-  watch(page, () => stop(), { flush: 'sync' });
-  onBeforeUnmount(() => stop());
-  const api = { targets, grant, busy, page, enable, stop, handle, capture: capture.pending };
+  watch(
+    [
+      page,
+      account,
+      () => permissions.selected.value && targetKey(permissions.selected.value.target)
+    ],
+    () => reconcile(),
+    { flush: 'sync', immediate: true }
+  );
+  function nodeReady(nodeId: string) {
+    if (permissions.selected.value?.target.nodeId === nodeId) resume();
+  }
+  function resume() {
+    if (!connecting && !grant.value && permissions.selected.value && page.value) reconcile();
+  }
+  window.addEventListener('focus', resume);
+  onBeforeUnmount(() => {
+    window.removeEventListener('focus', resume);
+    generation++;
+    clearTimeout(retry);
+    stop();
+  });
+  const api = {
+    ...permissions,
+    targets,
+    grant,
+    busy,
+    page,
+    handle,
+    nodeReady,
+    capture: capture.pending
+  };
   provide(key, api);
   return api;
 }

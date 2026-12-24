@@ -10,7 +10,9 @@ const operator = useOperator();
       <span v-tooltip="{ content: targetName(operator.grant.value), overflowOnly: true }">{{
         targetName(operator.grant.value)
       }}</span
-      ><MarButton @click="operator.stop()">{{ t('miniApps.stopDebug') }}</MarButton>
+      ><MarButton link type="danger" icon="delete" @click="operator.forget(operator.grant.value)">{{
+        t('miniApps.stopDebug')
+      }}</MarButton>
       <template v-if="operator.capture.value"
         ><MarButton @click="operator.capture.value.start()">{{ t('miniApps.capture') }}</MarButton
         ><MarButton @click="operator.capture.value.reject()">{{

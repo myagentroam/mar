@@ -2,6 +2,10 @@
 import { useOperator } from '../../service/operator/workbench-operator.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate as t } from '../../service/locale-preference-service.js';
+import { ref } from 'vue';
+import { MarTabs, MarTabPane } from '@myagentroam/mar-ui/tabs';
+import { context, targetKey } from '../../service/operator/operator-permissions.js';
+const active = ref('workbench');
 const operator = useOperator();
 </script>
 <template>
@@ -9,41 +13,32 @@ const operator = useOperator();
     <header class="mar-settings-heading">
       <h2 class="mar-settings-page-title">{{ t('miniApps.developer') }}</h2>
     </header>
-    <h3>{{ t('miniApps.debugTitle') }}</h3>
-    <p>{{ t('miniApps.operatorRisk') }}</p>
-    <p>{{ t('miniApps.nextRun') }}</p>
-    <template v-if="operator?.grant.value">
-      <div class="mar-settings-option-row">
-        <div>
-          <span>{{ t('miniApps.debugActive') }} · {{ operator.grant.value.context }}</span
-          ><strong>{{ operator.grant.value.title }}</strong>
-        </div>
-        <MarButton @click="operator.stop()">{{ t('miniApps.stopDebug') }}</MarButton>
-      </div>
-    </template>
-    <template v-else-if="operator?.page.value && operator.targets.value.length">
-      <h3>{{ t('miniApps.debugChoose') }}</h3>
-      <div
-        v-for="choice in operator.targets.value"
-        :key="'sessionId' in choice.target ? choice.target.sessionId : choice.target.conversationId"
-        class="mar-settings-option-row"
-      >
-        <div>
-          <span>{{ choice.context }}</span
-          ><strong>{{ choice.title }}</strong>
-        </div>
-        <MarButton :disabled="operator.busy.value" @click="operator.enable(choice)">{{
-          t('miniApps.allowDebug')
-        }}</MarButton>
-      </div>
-    </template>
-    <p v-else>{{ t('miniApps.noTarget') }}</p>
+    <MarTabs v-model="active" class="developer-tabs">
+      <MarTabPane name="workbench" :label="t('miniApps.debugTitle')">
+        <p v-if="!operator?.saved.value.length">{{ t('miniApps.noTarget') }}</p>
+        <template v-else>
+          <p>{{ t('miniApps.debugSaved') }}</p>
+          <div
+            v-for="choice in operator.saved.value"
+            :key="targetKey(choice.target)"
+            class="mar-settings-option-row"
+          >
+            <div>
+              <strong>{{ choice.title }}</strong
+              ><span>{{ context(choice) }}</span>
+            </div>
+            <MarButton link type="danger" icon="delete" @click="operator.forget(choice)">{{
+              t('miniApps.revokeDebug')
+            }}</MarButton>
+          </div>
+        </template>
+      </MarTabPane>
+    </MarTabs>
   </section>
 </template>
 <style scoped>
-h3 {
-  font-size: var(--mar-font-size-body);
-  margin: 12px 0 4px;
+.developer-tabs {
+  margin-block-start: 12px;
 }
 p,
 .mar-settings-option-row {
@@ -55,7 +50,7 @@ span {
 }
 strong {
   display: block;
-  margin-top: 4px;
+  margin-bottom: 4px;
   font-weight: 500;
   white-space: pre-wrap;
 }

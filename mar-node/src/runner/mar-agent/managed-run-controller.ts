@@ -1,4 +1,4 @@
-import { workbenchOperatorSkill } from './mini-app-skill.js';
+import { workbenchAccessSkill, workbenchOperatorSkill } from './mini-app-skill.js';
 import {
   marAgentEnvelopeInput,
   matchesSteerConfiguration,
@@ -607,7 +607,9 @@ export class MarAgentManagedRunController {
       if (this.#disposed) throw new Error('MAR_AGENT_RUN_CONTROLLER_DISPOSED');
       controller.signal.throwIfAborted();
       const run = this.host.run(input.runId);
-      if (run?.initiatedByUserId && run.source !== 'SCHEDULED' && input.mode === 'run')
+      const manualDebug =
+        run?.initiatedByUserId && run.source !== 'SCHEDULED' && input.mode === 'run';
+      if (manualDebug)
         operator = await this.host.operator?.local(
           run.initiatedByUserId,
           run.workspaceId,
@@ -781,7 +783,7 @@ export class MarAgentManagedRunController {
               skills: [
                 ...(extensions.skills ?? []),
                 computerUseHostSkill,
-                ...(operator ? [workbenchOperatorSkill] : []),
+                ...(manualDebug ? [operator ? workbenchOperatorSkill : workbenchAccessSkill] : []),
                 ...(marctlSkill === undefined ? [] : [marctlSkill])
               ]
             },

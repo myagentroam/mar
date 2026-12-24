@@ -59,4 +59,4 @@ const { last24Hours, last7Days } = await response.json();
 
 ## Notification previews
 
-Listen on `window` for `mar:notification-preview`. Use `detail.title` as plain text and call `detail.open()` on click. Call `preventDefault()` only after displaying the replacement. Remove it when `detail.signal` or the extension signal aborts. Otherwise leave the original preview intact.
+Listen on `window` for `mar:notification-preview`. Display the title (`detail.title`) and message (`detail.message`) as plain text. If there is no message, show only the title. Call `detail.open()` on click. Call `preventDefault()` only after displaying the replacement. Remove it when `detail.signal` or the extension signal aborts. Otherwise leave the original preview intact.
