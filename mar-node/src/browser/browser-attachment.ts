@@ -70,6 +70,7 @@ export class BrowserAttachment {
   private answering: Promise<void> | undefined;
   private uploading: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
+  private mutedTabs = new Set<string>();
   private stopAudio: (() => void) | undefined;
   private closed = false;
   private icons: Map<string, { url: string }> | undefined;
@@ -106,6 +107,7 @@ export class BrowserAttachment {
     private readonly options: {
       relay: boolean;
       sendFrame: ConstructorParameters<typeof BrowserVncStream>[0]['send'];
+      sendAudio: (tabId: string, data: Uint8Array<ArrayBuffer>) => void;
       sendControl: (event: BrowserAttachmentEvent) => void;
       failed: (code: string) => void;
       deadlineMs: number;
@@ -153,9 +155,10 @@ export class BrowserAttachment {
       return;
     }
     if (message.type === 'audio.observe') {
-      this.stopAudio ??= this.borrow.resource.observeAudio((tabId, pcm) =>
-        this.options.sendControl({ type: 'tab.audio', tabId, pcm })
-      );
+      this.mutedTabs = new Set(message.muted);
+      this.stopAudio ??= this.borrow.resource.observeAudio((tabId, data) => {
+        if (!this.mutedTabs.has(tabId)) this.options.sendAudio(tabId, data);
+      });
       return;
     }
     if (message.type === 'tab.icons') {

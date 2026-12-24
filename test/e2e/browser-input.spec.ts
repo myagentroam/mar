@@ -1,3 +1,4 @@
+import { writeBrowserRecord } from '../../packages/protocol/src/browser-stream.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,7 +41,7 @@ test('Browser tab audio plays, mutes and resumes without activating the sounding
       const start = AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start = function (...args) {
         if (
-          this.buffer?.sampleRate === 24000 &&
+          this.buffer?.sampleRate === 48000 &&
           this.buffer.getChannelData(0).some((sample) => Math.abs(sample) > 0.1)
         )
           document.body.dataset.played = 'true';
@@ -52,13 +53,16 @@ test('Browser tab audio plays, mutes and resumes without activating the sounding
     const instance = await createBrowserLauncher(root, join(root, 'profiles'), () => {}).launch();
     try {
       const remote = instance.context.pages()[0]!;
-      const unsubscribe = instance.data.audio.subscribe((_, pcm) => {
+      const unsubscribe = instance.data.audio.subscribe((_, data) => {
+        const wire = writeBrowserRecord({
+          type: 'opus',
+          tabId: '64d4d952-12f2-4ce4-887f-e887cb9c7da5',
+          data
+        });
         void page
-          .evaluate((pcm) => {
-            document.dispatchEvent(
-              new CustomEvent('fixture-audio', { detail: { id: 'blank', pcm } })
-            );
-          }, pcm)
+          .evaluate((wire) => {
+            document.dispatchEvent(new CustomEvent('fixture-audio', { detail: wire }));
+          }, Array.from(wire))
           .catch(() => {});
       });
       try {

@@ -1,3 +1,4 @@
+import type { BrowserRecord } from '@myagentroam/protocol/browser-stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserAttachmentClient } from '../../src/service/browser-attachment-client.js';
 
@@ -12,8 +13,9 @@ vi.mock('../../src/service/browser-viewport.js', () => ({
 }));
 
 function testLink() {
-  let receive!: (data: string | Uint8Array<ArrayBuffer>) => void;
+  let receive!: (data: BrowserRecord) => void;
   return {
+    record: (record: BrowserRecord) => receive(record),
     send: vi.fn(),
     close: vi.fn(),
     subscribe: (handler: typeof receive) => {
@@ -29,31 +31,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each([true, false])('subscribes to audio only when supported: %s', (enabled) => {
-  const link = testLink();
-  const audio = vi.fn();
-  const client = new BrowserAttachmentClient(link, {} as HTMLCanvasElement, {
-    ...(enabled && { audio }),
-    failed: vi.fn(),
-    snapshot: vi.fn(),
-    frame: vi.fn(),
-    sample: vi.fn(),
-    ended: vi.fn()
-  });
-  const dispatch = (data: object) =>
-    link.dispatchEvent(new MessageEvent('message', { data: JSON.stringify(data) }));
-  dispatch({ type: 'ATTACHED', rfb: true });
-  expect(
-    link.send.mock.calls.some(([text]) => text === JSON.stringify({ type: 'audio.observe' }))
-  ).toBe(enabled);
-  const tabId = '64d4d952-12f2-4ce4-887f-e887cb9c7da5';
-  const pcm = Buffer.alloc(2048).toString('base64');
-  dispatch({ type: 'tab.audio', tabId, pcm });
-  client.close();
-  dispatch({ type: 'tab.audio', tabId, pcm });
-  expect(audio).toHaveBeenCalledTimes(enabled ? 1 : 0);
-  if (enabled) expect(audio).toHaveBeenCalledWith(tabId, pcm);
-});
+it.each(['supported', 'unsupported', 'closed during probe'])(
+  'gates the Opus subscription: %s',
+  async (scenario) => {
+    vi.useFakeTimers();
+    const probe = Promise.withResolvers<{ supported: boolean }>();
+    vi.stubGlobal('AudioContext', class {});
+    vi.stubGlobal('EncodedAudioChunk', class {});
+    const isConfigSupported = vi.fn(() => probe.promise);
+    vi.stubGlobal('AudioDecoder', { isConfigSupported });
+    const link = testLink(),
+      audio = vi.fn(),
+      ended = vi.fn();
+    const tabId = '64d4d952-12f2-4ce4-887f-e887cb9c7da5';
+    const client = new BrowserAttachmentClient(link, {} as HTMLCanvasElement, {
+      audio: { receive: audio, muted: () => [tabId] },
+      failed: vi.fn(),
+      snapshot: vi.fn(),
+      frame: vi.fn(),
+      sample: vi.fn(),
+      ended
+    });
+    link.record(JSON.stringify({ type: 'ATTACHED', rfb: true }));
+    expect(isConfigSupported).toHaveBeenCalledOnce();
+    expect(link.send).not.toHaveBeenCalled();
+    if (scenario === 'closed during probe') client.close();
+    probe.resolve({ supported: scenario !== 'unsupported' });
+    await vi.advanceTimersByTimeAsync(0);
+    const supported = scenario === 'supported';
+    expect(link.send.mock.calls.length).toBe(supported ? 1 : 0);
+    if (supported) {
+      expect(JSON.parse(link.send.mock.calls[0]![0])).toEqual({
+        type: 'audio.observe',
+        codec: 'opus',
+        muted: [tabId]
+      });
+      const record = { type: 'opus' as const, tabId, data: Uint8Array.of(248, 255, 254) };
+      link.record(record);
+      client.close();
+      link.record(record);
+      expect(audio).toHaveBeenCalledOnce();
+      expect(audio).toHaveBeenCalledWith(tabId, record.data);
+    }
+    client.close();
+    expect(ended).not.toHaveBeenCalled();
+  }
+);
 
 it.each([{ rfb: true }, {}, { rfb: true, hd: true }])(
   'requires an RFB attachment: %o',

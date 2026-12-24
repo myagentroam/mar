@@ -16,20 +16,19 @@ export async function serveBrowserStream(
   const write = browserRecordWriter(stream);
   const sendingAudio = new Set<string>();
   const channel: BrowserAttachmentChannel = {
-    sendControl(event) {
-      // Do not build up an audio backlog behind a congested picture stream.
-      if (event.type === 'tab.audio') {
-        if (sendingAudio.has(event.tabId)) return;
-        sendingAudio.add(event.tabId);
-        try {
-          void write(JSON.stringify(event))
-            .catch(() => stream.reset('BROWSER_LINK_UNAVAILABLE'))
-            .finally(() => sendingAudio.delete(event.tabId));
-        } catch {
-          sendingAudio.delete(event.tabId);
-        }
-        return;
+    sendAudio(tabId, data) {
+      // One pending packet per tab. Never queue audio behind an entire RFB frame.
+      if (sendingAudio.has(tabId)) return;
+      sendingAudio.add(tabId);
+      try {
+        void write({ type: 'opus', tabId, data })
+          .catch(() => stream.reset('BROWSER_LINK_UNAVAILABLE'))
+          .finally(() => sendingAudio.delete(tabId));
+      } catch {
+        sendingAudio.delete(tabId);
       }
+    },
+    sendControl(event) {
       void write(JSON.stringify(event)).catch(() => stream.reset('BROWSER_LINK_UNAVAILABLE'));
     },
     sendFrame: write,

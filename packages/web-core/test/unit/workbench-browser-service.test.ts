@@ -654,3 +654,50 @@ it.each(['unchanged', 'changed'] as const)(
     }
   }
 );
+
+it('keeps muted tabs on resume but never advertises them to a different browser', async () => {
+  const service = createWorkbenchBrowserService({
+    connectionId: () => 'workbench',
+    openStream: fixtureStream(),
+    send({ requestId, request }) {
+      queueMicrotask(() =>
+        service.handle({
+          type: 'browser.response',
+          requestId,
+          ...(request.action === 'attach' && {
+            result: { type: 'OPEN', attachmentId: randomUUID(), ticket: 'A'.repeat(32) }
+          })
+        })
+      );
+      return true;
+    }
+  });
+  const show = (browserId: string) =>
+    service.show(
+      { nodeId: 'n', workspaceId: 'w' },
+      { apiVersion: 1, vnc: true, ice: false, nodeGeneration: 'g', opusAudio: true },
+      {} as HTMLCanvasElement,
+      { action: 'resume', browserId },
+      {} as HTMLElement
+    );
+  const tab = randomUUID();
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      state = 'running';
+      async close() {}
+    }
+  );
+  try {
+    await show('first');
+    service.audio.receive(tab, Uint8Array.of(248, 255, 254));
+    service.audio.toggle(tab);
+    expect(mock.send).toHaveBeenCalledWith({ type: 'audio.observe', codec: 'opus', muted: [tab] });
+    await show('first');
+    expect(service.audio.muted()).toEqual([tab]);
+    await show('second');
+    expect(service.audio.muted()).toEqual([]);
+  } finally {
+    service.hide();
+  }
+});

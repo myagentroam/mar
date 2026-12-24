@@ -1,13 +1,30 @@
 import { reactive, ref } from 'vue';
 
+const config = { codec: 'opus', sampleRate: 48000, numberOfChannels: 1 };
+export async function supportsBrowserOpus() {
+  if (
+    typeof AudioContext === 'undefined' ||
+    typeof AudioDecoder === 'undefined' ||
+    typeof EncodedAudioChunk === 'undefined'
+  )
+    return false;
+  try {
+    return (await AudioDecoder.isConfigSupported(config)).supported === true;
+  } catch {
+    return false;
+  }
+}
+
 type Track = {
+  decoder?: AudioDecoder;
+  timestamp: number;
   next: number;
   sources: Set<AudioBufferSourceNode>;
   timer?: ReturnType<typeof setTimeout>;
 };
 
 /** A local mixer for one workbench. Never replay audio after the attachment ends. */
-export function createBrowserTabAudio() {
+export function createBrowserTabAudio(onMuted?: (ids: string[]) => void) {
   const tracks = new Map<string, Track>();
   const sounding = reactive(new Set<string>());
   const muted = reactive(new Set<string>());
@@ -18,6 +35,8 @@ export function createBrowserTabAudio() {
     if (sounding.has(id)) return running.value ? 'muteTab' : 'playTab';
   }
   function discard(track: Track) {
+    if (track.decoder?.state === 'configured') track.decoder.close();
+    delete track.decoder;
     for (const node of track.sources) node.stop();
     track.sources.clear();
     track.next = 0;
@@ -40,16 +59,17 @@ export function createBrowserTabAudio() {
     if (action(id) === 'muteTab') {
       muted.add(id);
       stop(id);
+      onMuted?.([...muted]);
       return;
     }
-    muted.delete(id);
+    if (muted.delete(id)) onMuted?.([...muted]);
     void context?.resume().catch(() => {});
   }
-  function receive(id: string, pcm: string) {
+  function receive(id: string, data: Uint8Array<ArrayBuffer>) {
     if (muted.has(id)) return;
     let track = tracks.get(id);
     if (!track) {
-      track = { next: 0, sources: new Set() };
+      track = { timestamp: 0, next: 0, sources: new Set() };
       tracks.set(id, track);
       sounding.add(id);
     }
@@ -61,24 +81,45 @@ export function createBrowserTabAudio() {
         context.onstatechange = syncPlayback;
       }
       syncPlayback();
-      if (running.value) schedule(context, track, pcm);
+      if (!running.value) return;
+      track.decoder ??= createDecoder(context, track);
+      if (track.decoder.decodeQueueSize >= 4) return;
+      track.decoder.decode(
+        new EncodedAudioChunk({ type: 'key', timestamp: track.timestamp, data })
+      );
+      track.timestamp += 20000;
     } catch {
       // A local output failure must not invalidate the shared picture stream.
       // Drop this block; the next block retries live playback.
       discard(track);
     }
   }
-  function schedule(context: AudioContext, track: Track, pcm: string) {
+  function createDecoder(output: AudioContext, track: Track) {
+    const decoder = new AudioDecoder({
+      output(frame) {
+        try {
+          if (track.decoder !== decoder || output.state !== 'running') return;
+          schedule(output, track, frame);
+        } catch {
+          discard(track);
+        } finally {
+          frame.close();
+        }
+      },
+      error() {
+        if (track.decoder === decoder) discard(track);
+      }
+    });
+    decoder.configure(config);
+    return decoder;
+  }
+  function schedule(context: AudioContext, track: Track, frame: AudioData) {
     const now = context.currentTime;
     // Keep a short jitter cushion, but discard late bursts rather than drifting behind video.
-    if (track.next > now + 0.2) return;
-    const bytes = atob(pcm);
-    const buffer = context.createBuffer(1, 1024, 24000);
-    const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++) {
-      const word = bytes.charCodeAt(i * 2) | (bytes.charCodeAt(i * 2 + 1) << 8);
-      samples[i] = ((word << 16) >> 16) / 32768;
-    }
+    if (track.next > now + 0.2 || frame.numberOfFrames !== 960 || frame.sampleRate !== 48000)
+      return;
+    const buffer = context.createBuffer(1, frame.numberOfFrames, frame.sampleRate);
+    frame.copyTo(buffer.getChannelData(0), { planeIndex: 0, format: 'f32-planar' });
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
@@ -103,5 +144,5 @@ export function createBrowserTabAudio() {
     }
     running.value = false;
   }
-  return { action, toggle, receive, retain, close };
+  return { action, toggle, receive, retain, close, muted: () => [...muted] };
 }

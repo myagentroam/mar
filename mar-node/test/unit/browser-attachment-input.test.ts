@@ -80,6 +80,7 @@ async function fixture(navigation?: {
     { resource: tabs, release: vi.fn(), activity },
     {
       relay: false,
+      sendAudio: vi.fn(),
       sendFrame: async (bytes) => {
         const frame = receiver.push(bytes);
         if (frame) frames.push(frame);

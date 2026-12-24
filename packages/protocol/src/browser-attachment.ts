@@ -59,7 +59,7 @@ export const browserPresentationSchema = z.strictObject({
 export const browserPageModeSchema = z.enum(['desktop', 'mobile']);
 export type BrowserPageMode = z.infer<typeof browserPageModeSchema>;
 export const browserCapabilitySchema = z.object({
-  audio: z.literal(true).optional(),
+  opusAudio: z.literal(true).optional(),
   pageMode: z.literal(true).optional(),
   apiVersion: z.literal(1),
   nodeGeneration: opaque,
@@ -159,7 +159,11 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ack'), sequence: positiveUint32 }),
   z.strictObject({ type: z.literal('presence') }),
   z.strictObject({ type: z.literal('downloads.observe'), progress: z.literal(true).optional() }),
-  z.strictObject({ type: z.literal('audio.observe') }),
+  z.strictObject({
+    type: z.literal('audio.observe'),
+    codec: z.literal('opus'),
+    muted: z.array(tabId).max(BROWSER_TAB_LIMIT)
+  }),
   z.strictObject({ type: z.literal('tab.icons') }),
   z.strictObject({ type: z.literal('agent.activity.observe') }),
   z.strictObject({ type: z.literal('viewport.resize'), width: viewportEdge, height: viewportEdge }),
@@ -267,15 +271,6 @@ export const browserTabSnapshotSchema = z.strictObject({
 });
 
 export const browserAttachmentEventSchema = z.discriminatedUnion('type', [
-  // 1024 signed 16-bit little-endian mono samples at 24 kHz.
-  z.strictObject({
-    type: z.literal('tab.audio'),
-    tabId,
-    pcm: z
-      .string()
-      .length(2732)
-      .regex(/^[A-Za-z0-9+/]{2731}=$/u)
-  }),
   z.strictObject({ type: z.literal('ATTACHED'), rfb: z.literal(true) }),
   z.strictObject({ type: z.literal('rfb'), data: rfbControl }),
   z.strictObject({ type: z.literal('quality'), quality: browserPictureQualitySchema }),

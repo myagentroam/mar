@@ -1,3 +1,4 @@
+import { readBrowserRecords } from '@myagentroam/protocol/browser-stream';
 import { computed, defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import type {
   BrowserAttachmentMessage,
@@ -38,9 +39,15 @@ const browser = createWorkbenchBrowserService({
 });
 browser.snapshot.value = { tabs: [], viewVersion: 1 };
 if (fixtureOptions.has('audio')) {
-  document.addEventListener('fixture-audio', (event) => {
-    const { id, pcm } = (event as CustomEvent<{ id: string; pcm: string }>).detail;
-    browser.audio.receive(id, pcm);
+  document.addEventListener('fixture-audio', async (event) => {
+    const wire = Uint8Array.from((event as CustomEvent<number[]>).detail);
+    async function* stream() {
+      yield wire;
+    }
+    for await (const record of readBrowserRecords(stream())) {
+      if (typeof record === 'object' && 'type' in record && record.type === 'opus')
+        browser.audio.receive('blank', record.data);
+    }
   });
 }
 const picker = fixtureOptions.has('pick');

@@ -10,6 +10,8 @@ import {
 } from '@myagentroam/protocol';
 import { BrowserViewport, type BrowserDrawnView } from './browser-viewport.js';
 
+import type { BrowserRecord } from '@myagentroam/protocol/browser-stream';
+import { supportsBrowserOpus } from './browser-tab-audio.js';
 import type { BrowserMessageLink } from './browser-record-link.js';
 export type BrowserStreamSample = Readonly<{ bitsPerSecond: number; framesPerSecond: number }>;
 
@@ -44,7 +46,10 @@ export class BrowserAttachmentClient {
       viewportElement?: HTMLElement;
       downloadManagement?: boolean;
       agentActivity?: boolean;
-      audio?: (tabId: string, pcm: string) => void;
+      audio?: {
+        receive: (tabId: string, data: Uint8Array<ArrayBuffer>) => void;
+        muted: () => string[];
+      };
       tabIcon?: (event: Extract<BrowserAttachmentEvent, { type: 'tab.icon' }>) => void;
       frame(frame: BrowserDrawnView): void;
       sample(value: BrowserStreamSample): void;
@@ -89,7 +94,7 @@ export class BrowserAttachmentClient {
     this.link.close();
   }
 
-  private async receive(data: unknown): Promise<void> {
+  private async receive(data: BrowserRecord): Promise<void> {
     if (this.closed) return;
     if (typeof data === 'string') {
       if (new TextEncoder().encode(data).byteLength > BROWSER_CONTROL_MAX_BYTES)
@@ -111,7 +116,12 @@ export class BrowserAttachmentClient {
           if (!this.sendSize()) return;
           this.observeSize(element);
         }
-        if (this.options.audio) this.sendText({ type: 'audio.observe' });
+        const audio = this.options.audio;
+        if (audio)
+          void supportsBrowserOpus().then((supported) => {
+            if (supported && !this.closed)
+              this.sendText({ type: 'audio.observe', codec: 'opus', muted: audio.muted() });
+          });
         if (this.options.tabIcon) this.sendText({ type: 'tab.icons' });
         if (this.options.tabControls)
           this.sendText({
@@ -149,8 +159,6 @@ export class BrowserAttachmentClient {
         this.options.pick?.(event);
       } else if (event.type === 'context.result') {
         this.options.contextMenu?.(event);
-      } else if (event.type === 'tab.audio') {
-        this.options.audio?.(event.tabId, event.pcm);
       } else if (event.type === 'tab.icon') {
         this.options.tabIcon?.(event);
       } else {
@@ -158,8 +166,11 @@ export class BrowserAttachmentClient {
       }
       return;
     }
-    if (!this.viewport || !this.ready || !(data instanceof Uint8Array))
-      throw new Error('Unexpected browser frame');
+    if (!this.viewport || !this.ready) throw new Error('Unexpected browser frame');
+    if (!(data instanceof Uint8Array)) {
+      this.options.audio?.receive(data.tabId, data.data);
+      return;
+    }
     this.receivedBytes += data.byteLength;
     const frame = await this.viewport.receive(data);
     if (this.closed || !frame || !this.sendText({ type: 'ack', sequence: frame.sequence })) return;

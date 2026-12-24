@@ -14,6 +14,7 @@ import type { BrowserSessionService } from './browser-session-service.js';
 import type { BrowserTabs } from './browser-tabs.js';
 
 export interface BrowserAttachmentChannel {
+  sendAudio(tabId: string, data: Uint8Array<ArrayBuffer>): void;
   sendControl(event: BrowserAttachmentEvent): void;
   sendFrame(chunk: Uint8Array, signal: AbortSignal): Promise<void>;
   close(code: string): void;
@@ -230,6 +231,7 @@ export class BrowserAttachmentService {
       entry.attachment = new BrowserAttachment(borrow, {
         relay: grant.route.type === 'relay',
         sendFrame: (chunk, signal) => channel.sendFrame(chunk, signal),
+        sendAudio: (tabId, data) => channel.sendAudio(tabId, data),
         sendControl: (event) => channel.sendControl(event),
         failed: (code) => void this.revoke(grant.attachmentId, code).catch(this.options.failed),
         deadlineMs: 5_000

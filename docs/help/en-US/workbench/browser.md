@@ -29,7 +29,9 @@ You can also switch on a blank tab or an error page such as “Too many redirect
 
 On supported Nodes, the browser in **Work** and **Chat** shows a speaker on each tab playing sound, including background tabs. Select the speaker to mute that tab without switching to it. Select it again to unmute. If your device browser blocks autoplay, select the crossed-out speaker to start listening.
 
-Muting only affects this workbench window. It doesn't pause the page or mute other connected windows. Playback stops when you disconnect and resumes at the current position when you reconnect. Only webpage audio is streamed. Your microphone isn't used.
+Muting stops audio transmission for that tab to this workbench window only. It doesn't pause the page or mute other connected windows. Playback stops when you disconnect and resumes at the current position when you reconnect. Only webpage audio is streamed. Your microphone isn't used.
+
+If a tab is playing sound but no speaker appears, open the workbench over HTTPS in a browser that supports Opus decoding through WebCodecs. You can still view and control pages without audio.
 
 ## Browse pages
 

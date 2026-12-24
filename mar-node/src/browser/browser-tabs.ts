@@ -250,11 +250,11 @@ export class BrowserTabs {
     return () => this.events.off('changed', changed);
   }
 
-  observeAudio(receive: (tabId: string, pcm: string) => void) {
-    return this.options.audio?.subscribe((target, pcm) => {
+  observeAudio(receive: (tabId: string, data: Uint8Array<ArrayBuffer>) => void) {
+    return this.options.audio?.subscribe((target, data) => {
       for (const tab of this.tabs.values())
         if (tab.targetId === target) {
-          receive(tab.id, pcm);
+          receive(tab.id, data);
           return;
         }
     });

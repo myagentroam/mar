@@ -109,7 +109,11 @@ export function createWorkbenchBrowserService(options: {
   }
   const snapshot = shallowRef<BrowserTabSnapshot>();
   const frame = shallowRef<BrowserDrawnView>();
-  const audio = createBrowserTabAudio();
+  let audioOwner: { nodeId: string; browserId: string } | undefined;
+  const audio = createBrowserTabAudio((muted) => {
+    if (current?.capability.opusAudio)
+      current.data?.send({ type: 'audio.observe', codec: 'opus', muted });
+  });
   const tabIcons = shallowRef(new Map<string, { url: string; png: string }>());
   const path = shallowRef<Path>();
   const pictureMode = shallowRef<BrowserPictureMode>('auto');
@@ -363,13 +367,15 @@ export function createWorkbenchBrowserService(options: {
       pageMode: capability.pageMode === true,
       tabControls: capability.tabControls === true,
       agentActivity: capability.agentActivity === true,
-      ...(capability.audio &&
-        typeof AudioContext !== 'undefined' && {
-          audio(tabId: string, pcm: string) {
+      ...(capability.opusAudio && {
+        audio: {
+          muted: audio.muted,
+          receive(tabId: string, data: Uint8Array<ArrayBuffer>) {
             if (attachedHere() && snapshot.value?.tabs.some((tab) => tab.id === tabId))
-              audio.receive(tabId, pcm);
+              audio.receive(tabId, data);
           }
-        }),
+        }
+      }),
       ...(capability.tabIcons && {
         tabIcon({ tabId, url, png }) {
           if (
@@ -485,6 +491,11 @@ export function createWorkbenchBrowserService(options: {
       if (!browserId) {
         status.value = 'idle';
         return;
+      }
+      // Audio may subscribe before the first tab snapshot. Only resume mute state for its owner.
+      if (audioOwner?.nodeId !== scope.nodeId || audioOwner.browserId !== browserId) {
+        audio.retain([]);
+        audioOwner = { nodeId: scope.nodeId, browserId };
       }
       connection.browserId = browserId;
       visibleBrowserId.value = browserId;

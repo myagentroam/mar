@@ -1,3 +1,4 @@
+import { BROWSER_OPUS_MAX_BYTES } from '@myagentroam/protocol/browser-stream';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -107,7 +108,7 @@ globalThis.audioRead = async () => {
 
 const documentScript = String.raw`
 const captures = new Map();
-const context = new AudioContext({ sampleRate: 24000 });
+const context = new AudioContext({ sampleRate: 48000 });
 const ready = context.audioWorklet.addModule('samples.js');
 async function capture({ target, stream }) {
   const media = await navigator.mediaDevices.getUserMedia({
@@ -122,15 +123,48 @@ async function capture({ target, stream }) {
       channelCountMode: 'explicit',
       channelCount: 1
     });
-    sink.port.onmessage = ({ data }) =>
-      chrome.runtime
-        .sendMessage({ target, pcm: btoa(String.fromCharCode(...new Uint8Array(data))) })
-        .catch(() => {});
+    // Runtime messaging is JSON-only inside Chromium; only compressed bytes leave the document.
+    const encoder = new AudioEncoder({
+      output(chunk) {
+        const packet = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(packet);
+        chrome.runtime.sendMessage({ target, packet: Array.from(packet) }).catch(() => {});
+      },
+      error() {
+        captures.get(target)?.();
+        chrome.runtime.sendMessage({ ended: true }).catch(() => {});
+      }
+    });
+    encoder.configure({
+      codec: 'opus',
+      sampleRate: 48000,
+      numberOfChannels: 1,
+      bitrate: 48000,
+      bitrateMode: 'constant',
+      opus: { format: 'opus', frameDuration: 20000 }
+    });
+    sink.port.onmessage = ({ data }) => {
+      if (encoder.state !== 'configured' || encoder.encodeQueueSize >= 3) return;
+      const samples = new AudioData({
+        format: 'f32-planar',
+        sampleRate: 48000,
+        numberOfChannels: 1,
+        numberOfFrames: 960,
+        timestamp: data.timestamp,
+        data: data.samples
+      });
+      try {
+        encoder.encode(samples);
+      } finally {
+        samples.close();
+      }
+    };
     source.connect(sink).connect(context.destination);
     captures.set(target, () => {
       source.disconnect();
       sink.disconnect();
       sink.port.close();
+      if (encoder.state !== 'closed') encoder.close();
       media.getTracks().forEach((t) => t.stop());
       captures.delete(target);
     });
@@ -160,24 +194,28 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 `;
 
-// 1024 signed samples per block. No physical output, storage or silent traffic.
+// Downmix to one 20 ms block. One trailing block drains Opus lookahead after speech.
 const processor = String.raw`
 registerProcessor(
   'samples',
   class extends AudioWorkletProcessor {
-    block = new Int16Array(1024);
+    block = new Float32Array(960);
     index = 0;
     audible = false;
+    trailing = false;
+    timestamp = 0;
     process(inputs) {
       const channel = inputs[0]?.[0];
       if (!channel) return true;
       for (const sample of channel) {
-        const value = Math.round(Math.min(1, Math.max(-1, sample)) * 32767);
-        if (Math.abs(value) > 2) this.audible = true;
-        this.block[this.index++] = value;
+        if (Math.abs(sample) > 0.000076) this.audible = true;
+        this.block[this.index++] = sample;
         if (this.index === this.block.length) {
-          if (this.audible) this.port.postMessage(this.block.buffer);
+          if (this.audible || this.trailing)
+            this.port.postMessage({ samples: this.block, timestamp: this.timestamp });
+          this.timestamp += 20000;
           this.index = 0;
+          this.trailing = this.audible;
           this.audible = false;
         }
       }
@@ -186,6 +224,7 @@ registerProcessor(
   }
 );
 `;
+
 export async function writeAudioDocuments(directory: string) {
   await Promise.all(
     Object.entries({
@@ -196,10 +235,10 @@ export async function writeAudioDocuments(directory: string) {
   );
 }
 
-type Receiver = (target: string, pcm: string) => void;
+type Receiver = (target: string, data: Uint8Array<ArrayBuffer>) => void;
 type AudioWorker = {
   audioEnabled: (enabled: boolean) => Promise<void>;
-  audioRead: () => Promise<{ target: string; pcm: string }[]>;
+  audioRead: () => Promise<{ target: string; packet: number[] }[]>;
 };
 /** One bounded reader per browser, shared by concurrent authorized attachments. */
 export class BrowserAudio {
@@ -230,8 +269,11 @@ export class BrowserAudio {
             (globalThis as unknown as AudioWorker).audioRead()
           );
           if (generation !== this.generation) break;
-          for (const { target, pcm } of frames)
-            for (const receive of this.listeners) receive(target, pcm);
+          for (const { target, packet } of frames) {
+            if (!packet.length || packet.length > BROWSER_OPUS_MAX_BYTES) continue;
+            const data = Uint8Array.from(packet);
+            for (const receive of this.listeners) receive(target, data);
+          }
         }
       } catch {
         if (this.listeners.size) await new Promise((resolve) => setTimeout(resolve, 1000));

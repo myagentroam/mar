@@ -64,9 +64,10 @@ it.runIf(
           tone.start();
         });
         await expect.poll(() => received.mock.calls.length, { timeout: 6000 }).toBeGreaterThan(1);
-        for (const [target, pcm] of received.mock.calls) {
+        for (const [target, packet] of received.mock.calls) {
           expect(target).toBe(tabId);
-          expect(Buffer.from(pcm, 'base64').some((x) => x !== 0)).toBe(true);
+          expect(packet).toBeInstanceOf(Uint8Array);
+          expect(packet.byteLength).toBe(120);
         }
         const second = vi.fn();
         const leave = tabs.observeAudio(second)!;

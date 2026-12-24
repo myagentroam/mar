@@ -6,18 +6,23 @@ import {
 } from '../../src/index.js';
 
 describe('Browser page input wire format', () => {
-  it('limits audio to one fixed-size PCM block from one tab', () => {
-    expect(browserAttachmentMessageSchema.parse({ type: 'audio.observe' })).toEqual({
-      type: 'audio.observe'
-    });
-    const block = {
-      type: 'tab.audio',
-      tabId: '64d4d952-12f2-4ce4-887f-e887cb9c7da5',
-      pcm: Buffer.alloc(2048).toString('base64')
-    };
-    expect(browserAttachmentEventSchema.parse(block)).toEqual(block);
-    for (const pcm of ['!', block.pcm + '=', block.pcm.slice(4)])
-      expect(browserAttachmentEventSchema.safeParse({ ...block, pcm }).success).toBe(false);
+  it('requires explicit Opus negotiation and bounds muted tabs', () => {
+    const type = 'audio.observe';
+    const muted = ['64d4d952-12f2-4ce4-887f-e887cb9c7da5'];
+    const request = { type, codec: 'opus', muted };
+    expect(browserAttachmentMessageSchema.parse(request)).toEqual(request);
+    expect(browserAttachmentMessageSchema.safeParse({ type }).success).toBe(false);
+    expect(
+      browserAttachmentMessageSchema.safeParse({ ...request, muted: Array(9).fill(muted[0]) })
+        .success
+    ).toBe(false);
+    expect(
+      browserAttachmentEventSchema.safeParse({
+        type: 'tab.audio',
+        tabId: muted[0],
+        pcm: Buffer.alloc(2048).toString('base64')
+      }).success
+    ).toBe(false);
   });
   it('keeps page modes opt-in and bound to the displayed version', () => {
     for (const request of [

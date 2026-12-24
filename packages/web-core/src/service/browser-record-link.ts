@@ -1,10 +1,14 @@
-import { browserRecordWriter, readBrowserRecords } from '@myagentroam/protocol/browser-stream';
+import {
+  type BrowserRecord,
+  browserRecordWriter,
+  readBrowserRecords
+} from '@myagentroam/protocol/browser-stream';
 import type { NodeStream } from '@myagentroam/protocol/node-stream';
 
 export interface BrowserMessageLink {
   send(text: string): void;
   close(): void;
-  subscribe(message: (data: string | Uint8Array<ArrayBuffer>) => void, close: () => void): void;
+  subscribe(message: (data: BrowserRecord) => void, close: () => void): void;
 }
 
 /** Wraps one Browser child stream without owning or closing its carrier. */
@@ -23,7 +27,7 @@ export class BrowserRecordLink implements BrowserMessageLink {
     this.stream.close();
   }
 
-  subscribe(message: (data: string | Uint8Array<ArrayBuffer>) => void, close: () => void): void {
+  subscribe(message: (data: BrowserRecord) => void, close: () => void): void {
     void (async () => {
       for await (const record of readBrowserRecords(this.stream)) message(record);
     })().then(close, close);
