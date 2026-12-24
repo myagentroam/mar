@@ -969,6 +969,26 @@ downloadTest(
     expect(await external.evaluate(() => window.opener === null)).toBe(true);
     await expect(external.frameLocator('iframe').getByText('Second')).toBeVisible();
     await external.close();
+
+    // A grant may expire after the URL is issued but before its frame loads.
+    await page.route(
+      '**/frame',
+      (route) => route.fulfill({ status: 403, json: { code: 'FILE_PREVIEW_UNAVAILABLE' } }),
+      {
+        times: 1
+      }
+    );
+    const reload = preview.getByRole('button', { name: 'Reload', exact: true });
+    const open = preview.getByRole('button', { name: 'Open in browser' });
+    const download = preview.getByRole('button', { name: 'Download file' });
+    await reload.click();
+    await expect(preview.getByRole('alert')).toBeVisible();
+    await expect(download).toBeDisabled();
+    await expect(open).toHaveCount(0);
+    await reload.click();
+    await expect(frame.getByText('Second')).toBeVisible();
+    await expect(download).toBeEnabled();
+    await expect(open).toBeEnabled();
   }
 );
 

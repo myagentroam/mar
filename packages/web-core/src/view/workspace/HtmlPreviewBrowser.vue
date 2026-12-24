@@ -82,6 +82,12 @@ onBeforeUnmount(() => {
   task?.abort();
   disconnect();
 });
+function failLoad(error: unknown) {
+  page.value = undefined;
+  failure.value = error;
+  loading.value = false;
+  present();
+}
 async function reload() {
   task?.abort();
   disconnect();
@@ -103,11 +109,7 @@ async function reload() {
       page.value = { document: htmlPreviewShell(next, current.value.path), icon: next.icon };
     }
   } catch (error) {
-    if (controller.signal.aborted) return;
-    failure.value = error;
-    loading.value = false;
-    page.value = undefined;
-    present();
+    if (!controller.signal.aborted) failLoad(error);
   }
 }
 function activateEntry() {
@@ -145,14 +147,11 @@ function navigate(href: string) {
   move(index.value + 1);
 }
 function loaded(element: HTMLIFrameElement) {
-  const child = element.contentWindow?.frames[0];
   if (!page.value) return;
-  if (!child) {
-    failure.value = new Error('FILE_PREVIEW_UNAVAILABLE');
-    loading.value = false;
-    present();
-    return;
-  }
+  // A missing index on a cross-origin window throws instead of returning undefined.
+  const shell = element.contentWindow;
+  if (!shell?.length) return failLoad(new Error('FILE_PREVIEW_UNAVAILABLE'));
+  const child = shell.frames[0]!;
   disconnect();
   const channel = new MessageChannel();
   port = channel.port1;
