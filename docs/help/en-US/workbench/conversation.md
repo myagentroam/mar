@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-25
 ---
 
 # Conversations, Tools, and Notifications
@@ -9,7 +9,11 @@ lastUpdated: 2026-12-24
 
 After a successful reply, finished files such as reports, slides, images and HTML pages can appear below the answer. Choose **Preview** to open a file, or Ctrl-click (⌘-click on macOS) for a separate window. For a ZIP archive, use the file link in the reply. If a preview fails, check that the file still exists and you have access.
 
-HTML links in messages open in the side pane. Use the same modifier to preview in a separate window. In Chat, the separate window loads only the HTML file. Use the side pane for pages with linked resources. See [file preview and security](files.md). Website links in Workspace sessions follow your [browser preferences](browser.md).
+HTML file links in messages open in the side pane. Ctrl-click (⌘-click on macOS) to preview in a separate window.
+
+In Chat, both the side pane and the separate window can load images, stylesheets, and other files from the same chat using relative paths in a saved HTML file. When the page or a file it loaded changes, the preview reloads automatically and **you lose any unsaved input**. Temporary HTML files and attachments open as single documents. They cannot load other local files and do not reload automatically. See [Preview an HTML page in Chat](hosted-conversations.md#preview-an-html-page).
+
+For Work, see [Workspace file previews and security](files.md). Website links in Workspace sessions follow your [browser preferences](browser.md).
 
 Local Markdown links in Agent replies open the [file preview](files.md). Add `#L29` to jump to a line or `#heading-title` to jump to a heading. If no heading matches, the file still opens. Ctrl/Cmd-click to open and jump in a separate file window. A heading fragment without a file path jumps within the current Markdown message only.
 
