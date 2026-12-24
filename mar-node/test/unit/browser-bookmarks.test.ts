@@ -63,3 +63,41 @@ it('keeps the last deliverable list intact at capacity and clears it on workspac
     db.close();
   }
 });
+
+it('publishes the same title as SQLite when the tab title limit splits a surrogate pair', () => {
+  const db = new NodeDatabase(':memory:', 'node');
+  try {
+    const store = new BrowserBookmarks(db.raw, { userId: 1, workspaceId: 'scope' });
+    const send = vi.fn();
+    store.observe(send);
+    const prefix = '🙂' + 'x'.repeat(253);
+    store.add('https://example.test/', (prefix + '🙂').slice(0, 256));
+    expect(send.mock.lastCall![0]).toEqual(store.list());
+    expect(store.list()[0]?.title).toBe(prefix);
+  } finally {
+    db.close();
+  }
+});
+
+it('keeps deletion and subscribers consistent if reading the list fails, then allows retry', () => {
+  const db = new NodeDatabase(':memory:', 'node');
+  try {
+    const store = new BrowserBookmarks(db.raw, { userId: 1, workspaceId: 'scope' });
+    store.add('https://example.test/', 'Page');
+    store.add('https://example.test/another', 'Another');
+    const [first, second] = store.list();
+    const send = vi.fn();
+    store.observe(send);
+    vi.spyOn(store, 'list').mockImplementationOnce(() => {
+      throw new Error('Read failed');
+    });
+    expect(() => store.remove(first!.id)).toThrow('Read failed');
+    expect(store.list()).toEqual([first, second]);
+    expect(send).toHaveBeenCalledOnce();
+    store.remove(first!.id);
+    expect(store.list()).toEqual([second]);
+    expect(send).toHaveBeenLastCalledWith([second]);
+  } finally {
+    db.close();
+  }
+});

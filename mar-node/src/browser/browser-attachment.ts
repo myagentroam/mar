@@ -488,7 +488,8 @@ export class BrowserAttachment {
         try {
           if (!tabs.bookmarks) throw new Error('BROWSER_BOOKMARK_FAILED');
           if (command.type === 'bookmarks.observe') {
-            this.stopBookmarks ??= tabs.bookmarks.observe((items) => {
+            if (this.stopBookmarks) return;
+            const stop = tabs.bookmarks.observe((items) => {
               if (this.closed) return;
               try {
                 this.options.sendControl({ type: 'bookmarks', items });
@@ -496,6 +497,9 @@ export class BrowserAttachment {
                 this.fail('BROWSER_FRAME_TRANSPORT_FAILED');
               }
             });
+            // The initial synchronous send can close this attachment before observe returns.
+            if (this.closed) stop();
+            else this.stopBookmarks = stop;
           } else if (command.type === 'bookmark.add')
             tabs.addBookmark(command.viewVersion, command.url);
           else tabs.bookmarks.remove(command.id);

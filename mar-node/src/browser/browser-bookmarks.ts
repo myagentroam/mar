@@ -25,7 +25,9 @@ export class BrowserBookmarks {
   add(url: string, title: string) {
     const items = this.list();
     if (items.some((item) => item.url === url)) return;
-    const item = { id: randomUUID(), url, title: title.trim() || new URL(url).host.slice(0, 256) };
+    // The tab title may end halfway through a surrogate pair at its length limit.
+    const label = title.replace(/\p{Surrogate}/gu, '').trim();
+    const item = { id: randomUUID(), url, title: label || new URL(url).host.slice(0, 256) };
     items.push(item);
     // Never persist a list that cannot be delivered on the next attachment.
     if (Buffer.byteLength(JSON.stringify({ type: 'bookmarks', items })) > BROWSER_CONTROL_MAX_BYTES)
@@ -38,12 +40,11 @@ export class BrowserBookmarks {
     for (const send of this.observers) send(items);
   }
   remove(id: string) {
+    // Prepare the update before committing so a failed read cannot hide a successful delete.
+    const remaining = this.list().filter((item) => item.id !== id);
     const result = this.db
       .prepare('DELETE FROM browser_bookmarks WHERE user_id=? AND browser_scope=? AND id=?')
       .run(this.scope.userId, this.scope.workspaceId, id);
-    if (result.changes) {
-      const items = this.list();
-      for (const send of this.observers) send(items);
-    }
+    if (result.changes) for (const send of this.observers) send(remaining);
   }
 }

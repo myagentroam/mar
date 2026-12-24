@@ -526,3 +526,53 @@ it('adds only the current page and releases the bookmark subscription on detach'
     db.close();
   }
 });
+
+it('releases the bookmark subscription when the initial list cannot be sent', async () => {
+  const { attachment, tabs, blocked, sendControl, failed } = await fixture();
+  const release = vi.fn();
+  Object.assign(tabs, {
+    bookmarks: {
+      observe(send: (items: []) => void) {
+        send([]);
+        return release;
+      }
+    }
+  });
+  sendControl.mockImplementation((event) => {
+    if (event.type === 'bookmarks') throw new Error('Transport closed');
+  });
+  blocked.resolve();
+  attachment.receive({ type: 'bookmarks.observe' });
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledWith('BROWSER_FRAME_TRANSPORT_FAILED'));
+  await attachment.close();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('keeps publishing to other clients when a subscribed transport fails', async () => {
+  const { attachment, tabs, blocked, sendControl, failed } = await fixture();
+  const db = new NodeDatabase(':memory:', 'node');
+  const bookmarks = new BrowserBookmarks(db.raw, { userId: 1, workspaceId: 'scope' });
+  Object.assign(tabs, { bookmarks });
+  try {
+    blocked.resolve();
+    attachment.receive({ type: 'bookmarks.observe' });
+    attachment.receive({ type: 'bookmarks.observe' });
+    await vi.waitFor(() =>
+      expect(sendControl).toHaveBeenCalledWith({ type: 'bookmarks', items: [] })
+    );
+    const other = vi.fn();
+    bookmarks.observe(other);
+    sendControl.mockImplementation((event) => {
+      if (event.type === 'bookmarks') throw new Error('Transport closed');
+    });
+    bookmarks.add('https://example.test/', 'Page');
+    expect(failed).toHaveBeenCalledOnce();
+    expect(other).toHaveBeenLastCalledWith(bookmarks.list());
+    bookmarks.remove(bookmarks.list()[0]!.id);
+    expect(other).toHaveBeenLastCalledWith([]);
+    expect(sendControl.mock.calls.filter(([event]) => event.type === 'bookmarks')).toHaveLength(2);
+  } finally {
+    await attachment.close();
+    db.close();
+  }
+});
