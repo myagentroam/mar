@@ -386,8 +386,15 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await refresh();
       await expect(first.locator('.workspace-tab-unread')).toBeVisible();
       await page.setViewportSize({ width: 390, height: 844 });
-      await first.getByRole('tab').click();
+      // The oldest tab is now at the far end. Wait for the mobile strip to reveal it itself.
+      const mobileTab = page.locator('.workspace-tab-strip-body').getByRole('tab', {
+        name: 'project-1',
+        exact: true
+      });
+      await expect(mobileTab).toBeInViewport({ ratio: 0.99 });
+      await mobileTab.click();
       await expect(header).toContainText('Priority outside-1');
+      await expect(page.getByText('outside-1 message 299', { exact: true })).toBeInViewport();
       await expect(first.locator('.workspace-tab-unread')).toHaveCount(0);
       expect(controls).toEqual([]);
       await page.screenshot({ path: test.info().outputPath('tab-priority-' + locale + '.png') });

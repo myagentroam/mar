@@ -3565,7 +3565,8 @@ for (const mobile of [false, true])
     await expect(more).toBeFocused();
     await row(conversation.title).click();
     const tab = page.locator('[data-type=chat]').filter({ hasText: conversation.title });
-    await expect(page.locator('.workspace-tab').first()).toContainText('project');
+    await expect(page.locator('.workspace-tab').first()).toContainText(conversation.title);
+    await expect(page.locator('.workspace-tab').last()).toContainText('project');
     await expect(
       tab.locator('.workspace-tab-content > span [data-mar-icon=conversation]')
     ).toBeVisible();

@@ -25,13 +25,13 @@ it('uses one recency clock for workspaces, chats and the single movable unpinnab
   expect(tabs.all.value[1]?.pinned).not.toBe(true);
   tabs.open(b);
   expect(release).toHaveBeenCalledWith(expect.objectContaining(work));
-  expect(ids()).toEqual([a.id, draftTab.id, b.id]);
+  expect(ids()).toEqual([a.id, b.id, draftTab.id]);
   tabs.open(a);
   tabs.setPinned(a.id, false);
   expect(ids()).toEqual([a.id, b.id]);
   expect(release).toHaveBeenLastCalledWith(expect.objectContaining(draftTab));
   tabs.open(work);
-  expect(ids()).toEqual([a.id, work.id]);
+  expect(ids()).toEqual([work.id, a.id]);
   expect(release).toHaveBeenLastCalledWith(expect.objectContaining(b));
 });
 it('promotes a draft in place, retaining order, membership and restored pins', () => {
@@ -41,7 +41,7 @@ it('promotes a draft in place, retaining order, membership and restored pins', (
   tabs.open(work);
   tabs.promoteDraft(a);
   expect(tabs.mostRecent()?.id).toBe(work.id);
-  expect(ids()).toEqual([a.id, work.id]);
+  expect(ids()).toEqual([work.id, a.id]);
   tabs.setPinned(a.id, true);
   tabs.restore(JSON.parse(JSON.stringify(tabs.all.value)));
   tabs.open(draftTab);
@@ -66,4 +66,19 @@ it('evicts across domains at eight without releasing a pin or promoted draft', (
   tabs.promoteDraft(chatTab('n', 'sent'));
   expect(release).toHaveBeenCalledTimes(2);
   expect(tabs.all.value[0]?.pinned).toBe(true);
+});
+
+it('inserts after pins without disturbing a manual order or promoting reactivated tabs', () => {
+  const tabs = createWorkbenchTabCollection({ maxTabs: 3, onEvict: vi.fn(), onChange: vi.fn() });
+  const a = chatTab('n', 'a');
+  const b = chatTab('n', 'b');
+  tabs.open(work);
+  tabs.setPinned(work.id, true);
+  tabs.open(a);
+  tabs.open(b);
+  tabs.move(a.id, 1);
+  expect(tabs.all.value.map((tab) => tab.id)).toEqual([work.id, a.id, b.id]);
+  tabs.open(draftTab);
+  tabs.open(b);
+  expect(tabs.all.value.map((tab) => tab.id)).toEqual([work.id, draftTab.id, a.id, b.id]);
 });

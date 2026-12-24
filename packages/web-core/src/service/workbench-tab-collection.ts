@@ -51,8 +51,9 @@ export function createWorkbenchTabCollection(options: {
     const existing = next.find((t) => t.id === item.id);
     clock = Math.max(Date.now(), clock + 1);
     const tab = { ...existing, ...item, lastActiveAt: clock };
+    // Insert only new tabs after the pins. Reactivation preserves the user's manual order.
     if (existing) next[next.indexOf(existing)] = tab;
-    else next.push(tab);
+    else next.splice(next.filter((t) => t.pinned).length, 0, tab);
     publish(next, item.id);
   }
   // An acknowledgement changes identity, not recency or the user's selection.

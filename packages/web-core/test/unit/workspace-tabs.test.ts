@@ -124,16 +124,16 @@ describe('Web Workspace tabs', () => {
     tabs.collection.setPinned('node-1:a', true);
     tabs.remember(node.id, node, workspace('c'));
     tabs.remember(node.id, node, workspace('d'));
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c', 'd']);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'd', 'c']);
     expect(onEvict).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'b' }));
     for (const tab of [...tabs.tabs.value]) tabs.collection.setPinned(tab.id, true);
     tabs.remember(node.id, node, workspace('e'));
     tabs.remember(node.id, node, workspace('f'));
     const snapshot = JSON.parse(JSON.stringify(tabs.tabs.value));
     tabs.restore(snapshot);
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c', 'd', 'e', 'f']);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'd', 'c', 'f', 'e']);
     tabs.remember(node.id, node, workspace('g'));
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'c', 'd', 'f', 'g']);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'd', 'c', 'g', 'f']);
     expect(onEvict.mock.calls.every(([tab]) => tab.pinned !== true)).toBe(true);
   });
 
@@ -179,13 +179,13 @@ describe('Web Workspace tabs', () => {
     tabs.remember(node.id, node, workspace('b'));
     tabs.rememberSession(node.id, 'b', 'session-b');
     tabs.remember(node.id, node, workspace('a'));
-    tabs.collection.move('node-1:b', 0);
+    tabs.collection.move('node-1:b', 1);
     const snapshot = JSON.parse(JSON.stringify(tabs.tabs.value));
     tabs.restore(snapshot);
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a']);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'b']);
     expect(tabs.takeRestoredSelection(node.id, 'a')?.selectedSessionId).toBe('session-a');
     expect(tabs.takeRestoredSelection(node.id, 'a')?.selectedSessionId).toBe('session-a');
-    tabs.remove(tabs.tabs.value[0]!);
+    tabs.remove(tabs.tabs.value[1]!);
     tabs.remember(node.id, node, workspace('b'));
     expect(tabs.takeRestoredSelection(node.id, 'b')).toBeUndefined();
     tabs.rememberSession(node.id, 'a');
@@ -195,7 +195,7 @@ describe('Web Workspace tabs', () => {
     );
   });
 
-  it('evicts the least recently used tab and appends the new tab', () => {
+  it('evicts the least recently used tab and prepends the new tab', () => {
     const onEvict = vi.fn();
     const onChange = vi.fn();
     const tabs = createWorkspaceTabService({
@@ -213,12 +213,12 @@ describe('Web Workspace tabs', () => {
     ]);
     tabs.remember(node.id, node, workspace('c'));
 
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'c']);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['c', 'b']);
     expect(onEvict).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'a' }));
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('appends new tabs and preserves display order when reactivating an existing tab', () => {
+  it('prepends new tabs and preserves display order when reactivating an existing tab', () => {
     const tabs = createWorkspaceTabService({
       maxTabs: 3,
       tabId: (nodeId, workspaceId) => `${nodeId}:${workspaceId}`,
@@ -232,8 +232,8 @@ describe('Web Workspace tabs', () => {
     tabs.remember(node.id, node, workspace('b'));
     tabs.remember(node.id, node, workspace('a'));
 
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'b']);
-    expect(tabs.tabs.value[0]?.lastActiveAt).toBeGreaterThan(tabs.tabs.value[1]?.lastActiveAt ?? 0);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a']);
+    expect(tabs.tabs.value[1]?.lastActiveAt).toBeGreaterThan(tabs.tabs.value[0]?.lastActiveAt ?? 0);
   });
 
   it('uses the greatest restored activity time as the subsequent LRU baseline', () => {

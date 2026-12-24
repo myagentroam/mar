@@ -252,19 +252,21 @@ test('A background first send promotes only its original tab without stealing se
   const pending = gate();
   const f = await openDraft(page, { messageGate: pending.promise });
   const selected = page.getByRole('tab', { name: 'Existing history' });
+  const tabIds = () =>
+    page
+      .locator('.workspace-tab')
+      .evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id')));
   try {
     await expect.poll(() => f.messages().length).toBe(1);
     await page.getByRole('button', { name: 'Existing history', exact: true }).click();
     await expect(selected).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(tabIds).toEqual(['chat/node-1/history', 'chat']);
     await page.locator('.conversation-main textarea').first().fill('New text');
   } finally {
     pending.release();
   }
   await expect(page.locator('[data-tab-id=chat]')).toHaveCount(0);
-  await expect(page.locator('.workspace-tab').first()).toHaveAttribute(
-    'data-tab-id',
-    'chat/node-1/created'
-  );
+  await expect.poll(tabIds).toEqual(['chat/node-1/history', 'chat/node-1/created']);
   await expect(selected).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.conversation-main textarea').first()).toHaveValue('New text');
 });

@@ -2680,6 +2680,7 @@ for (const language of [
     open: '进入控制台',
     work: '工作',
     menu: '全部已打开工作区',
+    browsePrevious: '向左浏览工作区标签',
     browseNext: '向右浏览工作区标签',
     unread: '未读',
     running: '运行中',
@@ -2691,6 +2692,7 @@ for (const language of [
     open: 'Open console',
     work: 'Work',
     menu: 'All open workspaces',
+    browsePrevious: 'Browse previous workspace tabs',
     browseNext: 'Browse next workspace tabs',
     unread: 'Unread',
     running: 'Running',
@@ -2886,10 +2888,13 @@ for (const language of [
       await invalidate({ type: 'recent-run.updated', run: recentRuns[0] });
       await expect(first.locator('.workspace-tab-unread')).toBeVisible();
       await page.setViewportSize({ width: 1024, height: 900 });
-      // Wait for the resize-driven scroll to finish before hovering; scrolling dismisses tooltips.
+      // The newest tab is at the left edge. Wait for scrolling to settle before hovering.
+      await expect(
+        page.getByRole('button', { name: language.browsePrevious, exact: true })
+      ).toBeDisabled();
       await expect(
         page.getByRole('button', { name: language.browseNext, exact: true })
-      ).toBeDisabled();
+      ).toBeEnabled();
       await page.getByRole('button', { name: language.menu, exact: true }).click();
       const menuItem = page
         .locator('.workspace-tab-menu-list [role="menuitem"]')
@@ -3976,11 +3981,17 @@ test('Reload restores Workspace Tabs and valid sessions, and defaults to a new d
     .poll(() =>
       page.evaluate(() =>
         JSON.parse(localStorage.getItem('mar.account.v1.1.mar.workbench.tabs.v1') ?? '[]').map(
-          (tab: { selectedSessionId?: string }) => tab.selectedSessionId
+          (tab: { workspaceId: string; selectedSessionId?: string }) => [
+            tab.workspaceId,
+            tab.selectedSessionId
+          ]
         )
       )
     )
-    .toEqual(['session-1', 'session-2']);
+    .toEqual([
+      ['workspace-2', 'session-2'],
+      ['workspace-1', 'session-1']
+    ]);
 
   sessionTwoReads = 0;
   await test.step('Hold and fail the first Node read without showing the welcome page or losing saved tabs', async () => {
@@ -4626,7 +4637,7 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   await page.getByRole('button', { name: '工作', exact: true }).click();
   const tree = page.locator('.workspace-tree');
   await tree.getByRole('button', { name: /node-1/ }).click();
-  for (let index = 1; index <= 3; index += 1)
+  for (const index of [3, 2, 1])
     await tree.getByRole('button', { name: `project-${index}` }).click();
 
   await page.getByRole('tab', { name: /project-1/ }).click();
@@ -4872,7 +4883,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await page.getByRole('button', { name: labels.work, exact: true }).click();
     const tree = page.locator('.workspace-tree');
     await tree.getByRole('button', { name: /node-1/ }).click();
-    for (let index = 1; index <= 3; index += 1)
+    for (const index of [3, 2, 1])
       await tree.getByRole('button', { name: `project-${index}`, exact: true }).click();
 
     const tab = (index: number) => page.getByRole('tab', { name: new RegExp(`project-${index}`) });
@@ -4890,6 +4901,8 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         }[];
         return Object.fromEntries(tabs.map((item) => [item.id, item.lastActiveAt]));
       });
+    await tab(2).click();
+    await tab(3).click();
     const originalActivity = await activity();
     await tab(1).click({ button: 'right' });
     await expect(previous).toHaveAttribute('aria-disabled', 'true');
@@ -5141,18 +5154,20 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   const first = page.getByRole('tab', { name: 'project-1', exact: true });
   const last = page.getByRole('tab', { name: 'project-10', exact: true });
   const allTabs = page.getByRole('button', { name: '全部已打开工作区', exact: true });
+  const oldest = page.getByRole('tab', { name: 'project-3', exact: true });
+  await expect(page.locator('.workspace-tab-content > span').nth(1)).toHaveText('project-10');
   await expect(last).toBeInViewport({ ratio: 0.99 });
-  await expect(first).not.toBeInViewport();
+  await expect(oldest).not.toBeInViewport();
   await allTabs.click();
-  await page.getByRole('menuitem', { name: /^project-1(?:\s|$)/ }).click();
-  await expect(first).toHaveAttribute('aria-selected', 'true');
-  await expect(first).toBeInViewport({ ratio: 0.99 });
-  await expect(last).not.toBeInViewport();
+  await page.getByRole('menuitem', { name: /^project-3(?:\s|$)/ }).click();
+  await expect(oldest).toHaveAttribute('aria-selected', 'true');
+  await expect(oldest).toBeInViewport({ ratio: 0.99 });
+  await expect(first).not.toBeInViewport();
   await allTabs.click();
   await page.getByRole('menuitem', { name: /^project-10(?:\s|$)/ }).click();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await expect(last).toBeInViewport({ ratio: 0.99 });
-  await expect(first).not.toBeInViewport();
+  await expect(oldest).not.toBeInViewport();
   await page.screenshot({
     path: test.info().outputPath('scrolled-workspace-tabs.png'),
     animations: 'disabled'
@@ -5171,6 +5186,19 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   await expect(allTabs).toBeVisible();
   await expect(last).toBeInViewport({ ratio: 0.99 });
   await expect(first).not.toBeInViewport();
+  const labels = page.locator('.workspace-tab-content > span');
+  const restoredOrder = await labels.allTextContents();
+  await allTabs.click();
+  await page.getByRole('menuitem', { name: /^project-1(?:\s|$)/ }).click();
+  await expect(first).toHaveAttribute('aria-selected', 'true');
+  await expect(first).toBeInViewport({ ratio: 0.99 });
+  await expect(last).not.toBeInViewport();
+  await expect(labels).toHaveText(restoredOrder);
+  await allTabs.click();
+  await page.getByRole('menuitem', { name: /^project-10(?:\s|$)/ }).click();
+  await expect(last).toHaveAttribute('aria-selected', 'true');
+  await expect(last).toBeInViewport({ ratio: 0.99 });
+  await expect(labels).toHaveText(restoredOrder);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(allTabs).toBeHidden();
   await expect(last).toBeInViewport({ ratio: 0.99 });
