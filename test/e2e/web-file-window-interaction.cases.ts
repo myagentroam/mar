@@ -146,6 +146,16 @@ test('Workspace HTML conversation links and Files preview use a single site with
   await expect(browserTab).toHaveCount(0);
   await first.click();
   await expectSharedSite();
+  await expect(browser.getByRole('button', { name: '下载文件' })).toBeEnabled();
+  await expect(browser.getByRole('button', { name: '在浏览器中打开' })).toHaveCount(1);
+  await expect(browser.getByRole('button', { name: /全屏|打开源码/ })).toHaveCount(0);
+  const address = await browser.locator('.html-preview-frame:not([inert])').getAttribute('src');
+  const opened = page.waitForEvent('popup');
+  await browser.getByRole('button', { name: '在浏览器中打开' }).click();
+  const site = await opened;
+  expect(site.url() === address).toBe(true);
+  await expect(site.frameLocator('iframe').getByText('saved workspace-1')).toBeVisible();
+  await site.close();
   await page.screenshot({
     path: testInfo.outputPath('html-aside-desktop.png'),
     animations: 'disabled'
@@ -385,7 +395,9 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
         .getByText(`saved ${workspaceId}`)
     ).toBeVisible();
     await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
-    await browser.getByRole('button', { name: '打开源码', exact: true }).click();
+    await expect(browser.getByRole('button', { name: '打开源码' })).toHaveCount(0);
+    await page.getByRole('tab', { name: '文件', exact: true }).click();
+    await page.locator('.file-tree-row[data-file-path="index.html"]').click();
     await expect(editor).toContainText(draft);
     await expect(editor).not.toContainText(otherDraft);
     await expect(page.getByRole('tablist', { name: '文件预览标签' }).getByRole('tab')).toHaveCount(

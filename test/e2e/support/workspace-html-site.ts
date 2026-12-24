@@ -19,13 +19,13 @@ export async function mockWorkspaceSite(page: Page) {
     const workspaceId = new URL(request.url()).pathname.split('/').at(-2)!;
     grants.push(workspaceId);
     const url = new URL(`/workspace-site/${previewId}/frame`, page.url());
-    await page.route(url.href, (r) =>
+    await page.context().route(url.href, (r) =>
       r.fulfill({
         contentType: 'text/html',
         body: '<iframe sandbox="allow-scripts" src="page"></iframe>'
       })
     );
-    await page.route(new URL('page', url).href, (r) =>
+    await page.context().route(new URL('page', url).href, (r) =>
       r.fulfill({
         contentType: 'text/html',
         body: `<script>${bridge}</script><title>${path}</title><h1>saved ${workspaceId}</h1><a href="details.html">Details</a>`

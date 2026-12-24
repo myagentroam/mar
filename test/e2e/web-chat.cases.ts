@@ -3886,6 +3886,11 @@ for (const mobile of [false, true])
     if (!mobile) {
       await timeline.getByText('Report', { exact: true }).click();
       await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
+      const toolbar = aside.locator('.html-browser header');
+      await expect(toolbar.getByRole('button', { name: '下载文件' })).toBeEnabled();
+      await expect(toolbar.getByRole('button', { name: '在浏览器中打开' })).toBeEnabled();
+      await expect(toolbar.getByRole('button', { name: /全屏/ })).toHaveCount(0);
+      await shot('html-actions');
     }
     await workspace.getByRole('tab').click();
     await expect(page.locator('.conversation-main')).toBeHidden();
@@ -3893,13 +3898,41 @@ for (const mobile of [false, true])
     await tab.getByRole('tab').click();
     await expect(text).toHaveValue('再核对一下变更清单');
     if (mobile) await toggle.click();
-    await expect(files).toBeVisible();
     await expect(browserTab).toHaveCount(0);
     expect(opens).toEqual([scope, scope, scope]);
-    if (mobile) await aside.locator('.workbench-aside-back').click();
     if (!mobile) {
+      const report = aside.getByRole('tab', { name: /Ready: two.htm/ });
+      const heading = aside
+        .frameLocator('iframe:not([inert])')
+        .frameLocator('iframe')
+        .getByRole('heading', { name: 'Second' });
+      await expect(report).toHaveAttribute('aria-selected', 'true');
+      await expect(heading).toBeVisible();
+      await other.getByRole('tab').click();
+      await expect(text).toHaveValue('第二个对话');
+      await expect(aside.getByRole('tab')).toHaveCount(1);
+      await expect(aside.locator('iframe')).toHaveCount(0);
+      await tab.getByRole('tab').click();
+      await expect(report).toHaveAttribute('aria-selected', 'true');
+      await expect(heading).toBeVisible();
+      await aside.getByRole('tab', { name: /文件/ }).click();
+      await workspace.getByRole('tab').click();
+      await expect(page.locator('.conversation-main')).toBeHidden();
+      await tab.getByRole('tab').click();
+      await expect(files).toBeVisible();
+      await expect(report).toHaveAttribute('aria-selected', 'false');
+      await expect(aside.locator('iframe')).toHaveCount(0);
+      await report.click();
+      await expect(heading).toBeVisible();
+      await aside.getByRole('button', { name: /关闭.*two.htm/ }).click();
+      await expect(aside.getByRole('tab')).toHaveCount(1);
+      await workspace.getByRole('tab').click();
+      await expect(page.locator('.conversation-main')).toBeHidden();
+      await tab.getByRole('tab').click();
       await expect(aside.getByRole('tab')).toHaveCount(1);
     }
+    await expect(files).toBeVisible();
+    if (mobile) await aside.locator('.workbench-aside-back').click();
     await tab.locator('.tab-close').click();
     await expect(page.locator('.workspace-tab')).toHaveCount(2);
     await expect(workspace.getByRole('tab')).toHaveAttribute('aria-selected', 'true');

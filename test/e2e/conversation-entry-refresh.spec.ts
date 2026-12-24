@@ -932,6 +932,46 @@ function conversationHistoryTurn(
   };
 }
 
+downloadTest(
+  'Conversation HTML downloads and opens the current page, not the original link',
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await previewFiles(page);
+    const turn = conversationHistoryTurn('session-1', 'Generate HTML');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'download-html',
+      kind: 'assistant_message',
+      payload: { text: '[Report](/workspace/files/one.html)', format: 'markdown', model: null }
+    });
+    await page.route('**/conversations/conversation-1/files/stream-ticket', (route) => {
+      expect(route.request().postDataJSON().path).toBe('/workspace/files/two.htm');
+      return route.fulfill({ json: { ticket: 'two.htm' } });
+    });
+    await openHostedSend(page, { paged: true, historyTurns: [turn] });
+    await page.getByText('Report', { exact: true }).click();
+    const preview = page.locator('#conversation-aside .html-browser');
+    const frame = preview.frameLocator('iframe:not([inert])').frameLocator('iframe');
+    await frame.getByText('Next').click();
+    await expect(frame.getByText('Second')).toBeVisible();
+    const pending = page.waitForEvent('download');
+    await preview.getByRole('button', { name: 'Download file' }).click();
+    const downloaded = await pending;
+    expect(downloaded.suggestedFilename()).toBe('two.htm');
+    expect(await readFile(await downloaded.path(), 'utf8')).toBe(
+      '<title>Ready: two.htm</title><h1>Second</h1>'
+    );
+    const address = await preview.locator('.html-preview-frame:not([inert])').getAttribute('src');
+    const popup = page.waitForEvent('popup');
+    await preview.getByRole('button', { name: 'Open in browser' }).click();
+    const external = await popup;
+    expect(external.url() === address).toBe(true);
+    expect(await external.evaluate(() => window.opener === null)).toBe(true);
+    await expect(external.frameLocator('iframe').getByText('Second')).toBeVisible();
+    await external.close();
+  }
+);
+
 test('Hosted HTML attachment opens without reading unrelated conversation assets', async ({
   page
 }) => {
@@ -953,6 +993,20 @@ test('Hosted HTML attachment opens without reading unrelated conversation assets
     page.locator('#conversation-aside').getByRole('tab', { name: /Preview source/ })
   ).toBeVisible();
   expect(source.reads).toEqual(['one.html']);
+  const aside = page.locator('#conversation-aside');
+  await expect(aside.getByRole('button', { name: 'Open in browser' })).toHaveCount(0);
+  await expect(aside.getByRole('button', { name: 'Download file' })).toBeEnabled();
+  const toggle = page.locator('[aria-controls="conversation-aside"]');
+  await aside.getByRole('tab', { name: 'Related files' }).click();
+  await toggle.click();
+  await expect(aside).toBeHidden();
+  await toggle.click();
+  const preview = aside.getByRole('tab', { name: /Preview source/ });
+  await expect(preview).toHaveAttribute('aria-selected', 'false');
+  await expect(aside.locator('iframe')).toHaveCount(0);
+  await preview.click();
+  await expect(aside.locator('iframe')).toBeVisible();
+  expect(source.reads).toEqual(['one.html', 'one.html']);
 });
 
 test('Hosted messages render video and image attachments in live and restored turns', async ({
@@ -4914,7 +4968,35 @@ test('Closing a conversation HTML tab cancels a pending replacement lookup', asy
   await external.close();
   await expect(aside.getByRole('tab')).toHaveCount(1);
   await expect(aside.locator('iframe')).toHaveCount(0);
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  await page.route(
+    '**/conversations/conversation-1/html-preview',
+    async (route) => {
+      started.resolve();
+      await finish.promise;
+      await route.abort();
+    },
+    { times: 1 }
+  );
+  const toggle = page.locator('[aria-controls="conversation-aside"]');
   await replacement.click();
+  try {
+    await started.promise;
+    const loading = aside.locator('.browser-tab-icon .mar-busy-indicator');
+    await expect(loading).toBeVisible();
+    await aside.getByRole('tab', { name: 'Related files' }).click();
+    await toggle.click();
+    await expect(aside).toBeHidden();
+    await toggle.click();
+    const parked = aside.getByRole('tab', { name: /one.html/ });
+    await expect(parked).toHaveAttribute('aria-selected', 'false');
+    await expect(loading).toHaveCount(0);
+    await expect(aside.locator('iframe')).toHaveCount(0);
+    await parked.click();
+  } finally {
+    finish.resolve();
+  }
   await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();
 });
 
@@ -5147,6 +5229,14 @@ for (const width of [1280, 800, 390])
     }
     const temporary = await aside.locator('.workbench-aside-back').isVisible();
     if (temporary) {
+      await aside.locator('.workbench-aside-back').click();
+      await expect(aside).toBeHidden();
+      await page.locator('[aria-controls="conversation-aside"]').click();
+      await expect(change).toBeVisible();
+      await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
       await aside.locator('.workbench-aside-back').click();
       await expect(aside).toBeHidden();
     }

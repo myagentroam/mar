@@ -31,7 +31,6 @@ import WorkspaceSearchPanel from '../workspace/WorkspaceSearchPanel.vue';
 import WorkspaceFilesPanel from '../workspace/WorkspaceFilesPanel.vue';
 import BrowserTabLabel from './BrowserTabLabel.vue';
 import HtmlSiteBrowser from '../workspace/HtmlSiteBrowser.vue';
-import HtmlFileActions from '../workspace/HtmlFileActions.vue';
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import type { HtmlPresentation } from '../workspace/html-preview-document.js';
 import WorkspaceNodeBrowser from './WorkspaceNodeBrowser.vue';
@@ -1211,16 +1210,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :change="page.aside.previewChange"
                     :watch-id="page.aside.previewWatchId"
                     :open="page.aside.openHtmlPreview"
+                    :download="page.files.downloadWorkspaceFile"
                     :error-message="filePreviewErrorMessage"
                     @presentation="htmlLabel = $event"
-                  >
-                    <template #default="{ path }"
-                      ><HtmlFileActions
-                        :path="path"
-                        @source="page.files.fileWorkbench.openFile($event)"
-                        @external="page.application.openHtmlExternal"
-                    /></template>
-                  </HtmlSiteBrowser>
+                  />
                   <p
                     v-if="
                       (tool === 'node-browser' || tool === 'html') && visible && workspacePaused

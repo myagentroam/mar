@@ -84,7 +84,8 @@ import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
 import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
-import { useConversationHtmlPreview } from './conversation-html-preview.js';
+import type { ConversationFileReference } from '../../util/conversation-file-reference.js';
+import { useConversationAside } from './conversation-aside.js';
 import ConversationHtmlBrowser from './ConversationHtmlBrowser.vue';
 import BrowserTabLabel from '../workbench/BrowserTabLabel.vue';
 import { isHtmlFile, isMarkdownFile } from '../../util/file-preview.js';
@@ -388,7 +389,6 @@ const entry = createConversationEntryService(props.request, {
 const mobileFilesOpen = defineModel<boolean>('mobileFilesOpen', { default: false });
 const content = ref<HTMLElement>();
 const available = ref(0);
-const collapsed = ref(new Set<string>());
 
 const browserTarget = computed(() => {
   const snapshot = props.workspace.snapshot.value;
@@ -404,51 +404,38 @@ const browserTarget = computed(() => {
     capability: snapshot.browser
   };
 });
-// Park only the tab selection. The mounted browser owns the live attachment.
-const browserTabs = ref(new Map<string, { workspaceId: string; active: boolean }>());
-const browserTab = computed(() => {
-  const tab = browserTabs.value.get(selectedConversationKey.value);
-  return tab && tab.workspaceId === browserTarget.value?.scope.workspaceId ? tab : undefined;
+const aside = useConversationAside({
+  selection: () => selectedConversationKey.value,
+  conversation: () => {
+    const chat = props.workspace.snapshot.value?.conversation;
+    return chat && conversationKey(chat) === selectedConversationKey.value ? chat.id : undefined;
+  },
+  browserId: () => browserTarget.value?.scope.workspaceId,
+  reveal: revealAside
 });
-const browserActive = computed(() => browserTab.value?.active === true);
-function closeBrowser() {
-  browserTabs.value.delete(selectedConversationKey.value);
-}
+const { html, active: activeTool, browserOpen, collapsed } = aside;
+const htmlEntry = html.entry;
 watch(
   () => props.workspace.snapshot.value,
   (snapshot) => {
     if (!snapshot) return;
-    const key = conversationKey(snapshot.conversation);
-    const tab = browserTabs.value.get(key);
-    if (!tab) return;
     const { id, templateId } = snapshot.conversation;
-    if (!snapshot.browser || tab.workspaceId !== conversationBrowserKey(id, templateId))
-      browserTabs.value.delete(key);
+    aside.reconcileBrowser(
+      conversationKey(snapshot.conversation),
+      snapshot.browser ? conversationBrowserKey(id, templateId) : undefined
+    );
   }
 );
 function revealAside() {
   if (props.mobileViewport) {
     closeMobileHistory();
     mobileFilesOpen.value = true;
-  } else collapsed.value.delete(selectedConversationKey.value);
+  } else if (narrowDesktop.value) narrowFilesOpen.value = true;
+  else collapsed.value = false;
 }
-const html = useConversationHtmlPreview({
-  conversation: () => props.workspace.snapshot.value?.conversation.id,
-  selection: () => selectedConversationKey.value,
-  reveal: () => {
-    if (browserTab.value) browserTab.value.active = false;
-    revealAside();
-  }
-});
 function selectAsideTool(tool: string) {
+  aside.select(tool);
   if (narrowDesktop.value) narrowFilesOpen.value = true;
-  if (tool === 'node-browser' && browserTarget.value) {
-    browserTabs.value.set(selectedConversationKey.value, {
-      workspaceId: browserTarget.value.scope.workspaceId,
-      active: true
-    });
-  } else if (browserTab.value) browserTab.value.active = false;
-  html.active.value = tool === 'html';
 }
 watch(
   () => props.browser?.presentation?.value,
@@ -462,14 +449,14 @@ watch(
       target.conversationId !== props.workspace.selectedConversationId.value
     )
       return;
-    selectAsideTool('node-browser');
-    if (!narrowDesktop.value) revealAside();
+    aside.select('node-browser');
+    revealAside();
   },
   { flush: 'sync' }
 );
 const mainMinWidth = 360;
 const asideMode = computed(() =>
-  browserActive.value || html.active.value
+  activeTool.value !== 'files'
     ? webPageAsideMode(props.asideWidth('content', available.value, mainMinWidth))
     : 'compact'
 );
@@ -484,9 +471,7 @@ watch([selectedConversationKey, narrowDesktop, () => props.active], () => {
 const filesVisible = computed(() => {
   if (!props.active) return false;
   if (props.mobileViewport) return mobileFilesOpen.value;
-  if (narrowDesktop.value && narrowFilesOpen.value) return true;
-  if (collapsed.value.has(selectedConversationKey.value)) return false;
-  return !narrowDesktop.value || html.active.value;
+  return narrowDesktop.value ? narrowFilesOpen.value : !collapsed.value;
 });
 function closeAsideSurface() {
   if (props.mobileViewport) {
@@ -494,7 +479,6 @@ function closeAsideSurface() {
     return;
   }
   narrowFilesOpen.value = false;
-  if (html.active.value) closeHtmlPreview();
   void nextTick(() => asideToggle.value?.focus({ preventScroll: true }));
 }
 const toggleLabel = computed(() =>
@@ -518,9 +502,7 @@ function toggleFiles(event: MouseEvent) {
     if (event.detail === 0) void nextTick(() => asideElement()?.focus({ preventScroll: true }));
     return;
   }
-  const key = selectedConversationKey.value;
-  if (collapsed.value.has(key)) collapsed.value.delete(key);
-  else collapsed.value.add(key);
+  collapsed.value = !collapsed.value;
 }
 watch(content, (el, _, cleanup) => {
   if (!el) return;
@@ -799,6 +781,14 @@ async function decideApproval(
 }
 const timelineTurns = computed(() => props.workspace.turns.value);
 const conversationScrollService = createConversationScrollService();
+async function downloadRelatedFile(reference: ConversationFileReference) {
+  const { selected } = fileOperation();
+  try {
+    await props.workspace.downloadFile(reference, relatedFilesController.signal);
+  } catch (error) {
+    if (selected()) showMessage(conversationErrorMessage(error), 'error', error);
+  }
+}
 const conversationImages = createConversationImageService(props.workspace.selectedNodeId, {
   downloadFor(source) {
     if (!source.startsWith('/api/nodes/')) return;
@@ -806,12 +796,7 @@ const conversationImages = createConversationImageService(props.workspace.select
     if (!path || props.workspace.contentUrl({ path }) !== source) return;
     const { selected } = fileOperation();
     return async () => {
-      if (!selected()) return;
-      try {
-        await props.workspace.downloadFile({ path }, relatedFilesController.signal);
-      } catch (error) {
-        if (selected()) showMessage(conversationErrorMessage(error), 'error', error);
-      }
+      if (selected()) await downloadRelatedFile({ path });
     };
   },
   sourceUrl: ({ nodeId, runId, imageSelector }) => {
@@ -1679,11 +1664,12 @@ function markdownResourceUrl(path: string): string {
 function closeHtmlPreview(): void {
   // Closing wins over pending link lookups and source-to-preview handoffs.
   linkSequence++;
-  html.close();
+  if (narrowDesktop.value && activeTool.value === 'html') closeAsideSurface();
+  aside.close('html');
 }
 
-function closePreview(): void {
-  closeHtmlPreview();
+function closeTransientPreviews(): void {
+  linkSequence++;
   filePreview.close();
   conversationImages.previewOpen.value = false;
   conversationImages.preview.value = undefined;
@@ -1790,7 +1776,7 @@ watch(
     uploadingDroppedFiles.value = false;
     deletingFiles.value = false;
     refreshingFiles.value = false;
-    closePreview();
+    closeTransientPreviews();
   },
   { flush: 'sync' }
 );
@@ -1852,7 +1838,7 @@ watch(
     }
     if (!active) {
       entry.suspend();
-      closePreview();
+      closeTransientPreviews();
       mobileFilesOpen.value = false;
       return;
     }
@@ -1883,9 +1869,7 @@ watch(
       )
     );
     for (const key of reading.keys()) if (!retained.has(key)) reading.delete(key);
-    for (const key of collapsed.value) if (!retained.has(key)) collapsed.value.delete(key);
-    for (const key of browserTabs.value.keys())
-      if (!retained.has(key)) browserTabs.value.delete(key);
+    aside.retain(retained);
   },
   { flush: 'post' }
 );
@@ -2727,21 +2711,23 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         :class="{ 'narrow-preview': narrowDesktop }"
         :state="{
           tools: browserTarget ? ['files', 'node-browser', 'html'] : ['files', 'html'],
-          browserOpen: !!browserTab,
-          htmlPath: html.target.value?.relativePath,
+          browserOpen,
+          htmlPath: htmlEntry?.file.relativePath,
           sessions: [],
           active: {
             kind: 'tool',
-            id: browserActive ? 'node-browser' : html.active.value ? 'html' : 'files'
+            id: activeTool
           }
         }"
         :tools="[
           { id: 'files', label: translate('conversations.filesTitle') },
           { id: 'node-browser', label: translate('browser.title') },
-          { id: 'html', label: html.label.value.label }
+          { id: 'html', label: htmlEntry?.title ?? '' }
         ]"
         @select-local-tool="selectAsideTool"
-        @close-local-tool="$event === 'node-browser' ? closeBrowser() : closeHtmlPreview()"
+        @close-local-tool="
+          $event === 'node-browser' ? aside.close('node-browser') : closeHtmlPreview()
+        "
         :sessions="[]"
         :tab-label="translate('generated.workbenchAside.tabs')"
         :close-label="(title) => translate('generated.workbenchAside.close', { value0: title })"
@@ -2765,14 +2751,16 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       >
         <template #label="{ tab }">
           <BrowserTabLabel
-            v-if="tab.name === 'tool:html' && html.target.value"
-            v-bind="html.label.value"
+            v-if="tab.name === 'tool:html' && htmlEntry"
+            :label="htmlEntry.title"
+            :loading="html.browser.value?.presentation?.loading ?? false"
+            :image-url="html.browser.value?.presentation?.imageUrl"
           />
           <span v-else class="workbench-aside-label mar-tab-label">{{ tab.label }}</span>
         </template>
         <template #tool="{ tool, visible }">
           <ConversationNodeBrowser
-            v-if="tool === 'node-browser' && visible && browserTab && browser && browserTarget"
+            v-if="tool === 'node-browser' && visible && browserOpen && browser && browserTarget"
             :key="
               selectedConversationKey +
               browserTarget.scope.workspaceId +
@@ -2782,20 +2770,21 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             :connected="!!browserConnected"
             :browser="browser"
             :label="workspace.snapshot.value?.conversation.title ?? ''"
-            @closed="closeBrowser"
+            @closed="aside.close('node-browser')"
             @settings="emit('browserSettings')"
           />
           <ConversationHtmlBrowser
             :visible="visible"
             :ref="html.browser"
-            v-else-if="tool === 'html' && html.target.value"
-            :key="html.key.value"
-            :file="html.target.value"
+            v-else-if="tool === 'html' && htmlEntry"
+            :key="htmlEntry.key"
+            :file="htmlEntry.file"
             :open="workspace.openHtmlPreview"
+            :download="downloadRelatedFile"
             :change="workspace.previewChange.value"
             :watch-id="workspace.watchReady.value ? workspace.selectedWatchId() : undefined"
             :read="workspace.readFile"
-            @presentation="html.present"
+            @title="html.setTitle"
           />
           <section
             v-else-if="tool === 'files'"

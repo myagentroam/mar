@@ -356,8 +356,7 @@ createTooltipApp({
             workspaceId: 'workspace',
             path: htmlPath.value,
             csrfToken: 'fixture-csrf',
-            renewCsrfToken: async () => 'fixture-csrf',
-            onSource: (path: string) => void fileWorkbench.openFile(path)
+            renewCsrfToken: async () => 'fixture-csrf'
           })
       ]);
     if (query.has('text-shortcuts'))

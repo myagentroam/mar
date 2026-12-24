@@ -20,10 +20,24 @@ const props = defineProps<{
   load: HtmlDocumentLoader;
   standalone?: boolean;
   hidden?: boolean;
+  download?: ((path: string) => Promise<void>) | undefined;
   errorMessage?: ((error: unknown, path: string) => string) | undefined;
 }>();
 const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>();
 const surface = ref<HTMLElement>();
+const downloading = ref(false);
+function openExternal(url: string) {
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+async function downloadCurrent() {
+  if (!props.download || downloading.value) return;
+  downloading.value = true;
+  try {
+    await props.download(current.value.path);
+  } finally {
+    downloading.value = false;
+  }
+}
 const fullscreen = typeof document !== 'undefined' && document.fullscreenEnabled;
 const page = shallowRef<HtmlFrameSource>();
 const loading = ref(false),
@@ -227,9 +241,31 @@ void reload();
       @traverse="traverse"
       @reload="reload"
     >
-      <slot :path="current.path" />
       <MarButton
-        v-if="fullscreen"
+        v-if="download"
+        class="mar-icon-action"
+        text
+        circle
+        icon="download"
+        :loading="downloading"
+        :disabled="loading || !!failure"
+        :aria-label="t('generated.filePreviewDialog.downloadFile')"
+        v-tooltip="t('generated.filePreviewDialog.downloadFile')"
+        @click="downloadCurrent"
+      />
+      <MarButton
+        v-if="page && 'url' in page"
+        class="mar-icon-action"
+        text
+        circle
+        icon="external-link"
+        :disabled="loading"
+        :aria-label="t('htmlPreview.external')"
+        v-tooltip="t('htmlPreview.external')"
+        @click="openExternal(page.url)"
+      />
+      <MarButton
+        v-if="standalone && fullscreen"
         class="mar-icon-action"
         text
         circle

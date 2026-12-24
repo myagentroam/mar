@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
-import { fileReference } from '../../util/conversation-file-reference.js';
+import {
+  fileReference,
+  type ConversationFileReference
+} from '../../util/conversation-file-reference.js';
 import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
 import type { createConversationWorkspaceService } from '../../service/conversation-workspace-service.js';
 import HtmlSiteBrowser from '../workspace/HtmlSiteBrowser.vue';
@@ -13,16 +16,27 @@ const props = defineProps<{
   file: ConversationFileProjection;
   visible: boolean;
   open: Workspace['openHtmlPreview'];
+  download: (reference: ConversationFileReference) => Promise<void>;
   read: Workspace['readFile'];
   change: { id: string } | undefined;
   watchId: string | undefined;
 }>();
-const emit = defineEmits<{ presentation: [value: HtmlPresentation] }>();
+const emit = defineEmits<{
+  title: [value: string];
+}>();
+// Loading and the icon belong to this document, not to the parked tab.
+const presentation = shallowRef<HtmlPresentation>();
+function present(value: HtmlPresentation) {
+  presentation.value = value;
+  emit('title', value.label);
+}
 const browser = ref<{ activateEntry: () => void }>();
-defineExpose({ activateEntry: () => browser.value?.activateEntry() });
+defineExpose({ presentation, activateEntry: () => browser.value?.activateEntry() });
 const single = computed(
   () => props.file.category === 'ATTACHMENT' || (props.file.logicalPath && !props.file.sitePath)
 );
+// Like a site, a restored attachment starts on first selection, then stays mounted.
+const singleStarted = computed<boolean>((started) => props.visible || !!started);
 const entry = computed(() =>
   props.file.sitePath ? 'files/' + props.file.sitePath : projectedFilePath(props.file)
 );
@@ -32,6 +46,11 @@ const load: HtmlDocumentLoader = async (path, signal) => {
   if (!result.eof) throw new Error('CONVERSATION_FILE_TOO_LARGE');
   return { html: new TextDecoder().decode(result.bytes) };
 };
+function downloadPage(path: string) {
+  return props.download(
+    path === entry.value ? fileReference(props.file) : { path: '/workspace/' + path }
+  );
+}
 const open: Workspace['openHtmlPreview'] = async (path, id, signal) => {
   if (!path.startsWith('files/')) throw new Error('CONVERSATION_FILE_INVALID');
   return props.open(path.slice(6), id, signal);
@@ -44,16 +63,18 @@ const open: Workspace['openHtmlPreview'] = async (path, id, signal) => {
     :visible="visible"
     :entry="entry"
     :open="open"
+    :download="downloadPage"
     :change="change"
     :watch-id="watchId"
-    @presentation="emit('presentation', $event)"
+    @presentation="present"
   />
   <HtmlPreviewBrowser
-    v-else
+    v-else-if="singleStarted"
     ref="browser"
     :hidden="!visible"
     :path="entry"
     :load="load"
-    @presentation="emit('presentation', $event)"
+    :download="downloadPage"
+    @presentation="present"
   />
 </template>

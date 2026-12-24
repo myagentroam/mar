@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { filePreviewErrorMessage } from '../../util/error-presentation.js';
-import HtmlFileActions from './HtmlFileActions.vue';
 import { inject, onBeforeUnmount } from 'vue';
 import { createHtmlPreviewService } from '../../service/html-preview-service.js';
 import {
@@ -19,7 +18,7 @@ const props = defineProps<{
   standalone?: boolean;
   http?: Pick<ScopedHttpService, 'request'>;
 }>();
-const emit = defineEmits<{ source: [path: string]; external: [path: string]; close: [] }>();
+const emit = defineEmits<{ close: [] }>();
 const service = createHtmlPreviewService(
   props.http ??
     inject(WORKBENCH_HTTP_KEY, undefined) ??
@@ -52,13 +51,5 @@ async function load(path: string, signal: AbortSignal) {
     :standalone="standalone"
     :error-message="filePreviewErrorMessage"
     @close="emit('close')"
-  >
-    <template #default="{ path: displayPath }"
-      ><HtmlFileActions
-        v-if="!standalone"
-        :path="displayPath"
-        @source="emit('source', $event)"
-        @external="emit('external', $event)"
-    /></template>
-  </HtmlPreviewBrowser>
+  />
 </template>

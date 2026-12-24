@@ -10,6 +10,7 @@ const props = defineProps<{
   open: OpenHtmlSite;
   change: { id: string } | undefined;
   watchId: string | undefined;
+  download?: ((path: string) => Promise<void>) | undefined;
   errorMessage?: (error: unknown, path: string) => string;
 }>();
 const emit = defineEmits<{ presentation: [value: HtmlPresentation] }>();
@@ -57,8 +58,8 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', refresh))
     :hidden="!visible"
     :path="entry"
     :load="load"
+    :download="download"
     :error-message="errorMessage"
     @presentation="emit('presentation', $event)"
-    ><template #default="slot"><slot v-bind="slot" /></template
-  ></HtmlPreviewBrowser>
+  />
 </template>

@@ -136,7 +136,6 @@ export const filePreviewEnUS = {
     back: 'Back',
     forward: 'Forward',
     reload: 'Reload',
-    source: 'Open source',
     external: 'Open in browser',
     savedVersion: 'Preview shows the saved version.',
     saving: 'Wait for file saving to finish before previewing.',

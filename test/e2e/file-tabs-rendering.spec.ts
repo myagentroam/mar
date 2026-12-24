@@ -424,7 +424,8 @@ for (const width of [1280, 390]) {
       await page.locator('#snapshot-html-source').click();
       await page.locator('#restore-html-source').click();
       await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
-      await page.getByRole('button', { name: 'Open source' }).click();
+      await expect(page.getByRole('button', { name: 'Open source' })).toHaveCount(0);
+      await page.locator('#open-html-source').click();
       await expect(editor).toContainText('draft');
       await expect(page.getByRole('tab', { name: /index\.html/ })).toHaveCount(1);
     } finally {

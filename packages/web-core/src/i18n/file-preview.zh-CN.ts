@@ -129,7 +129,6 @@ export const filePreviewZhCN = {
     back: '后退',
     forward: '前进',
     reload: '重新加载',
-    source: '打开源码',
     external: '在浏览器中打开',
     savedVersion: '预览显示已保存的版本。',
     saving: '请等待文件保存完成后再预览。',
