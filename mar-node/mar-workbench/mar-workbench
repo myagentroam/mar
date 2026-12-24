@@ -19,8 +19,8 @@ mar-workbench extension preview APP_ID --snapshot SNAPSHOT_ID
 mar-workbench extension stop APP_ID --instance INSTANCE_ID
 Start with describe: verify authorized (bound session), current page and extensions. Run one command at a time.
 Use snapshot.items[].ref until the next snapshot; CSS targets the first match. Verify the effect after each action.
-Preview uses appId and snapshotId from the upload receipt, not a DOM ref. The same snapshot can return an existing instanceId. Stop only previews you created.
-Check describe.extensions for source=agent, snapshotId and status. Do not stop card or published entries.
+Preview uses appId and snapshotId from the upload receipt, not a DOM ref. Each app shares one preview with the user. The same snapshot reuses the instance; a different snapshot replaces it.
+Check describe.extensions for snapshotId, instanceId and status. Stop only the intended preview by instanceId, regardless of source.
 Success: JSON on stdout. Failure: nonzero exit, JSON on stderr (error.code). On timeout, inspect state before acting; never replay an uncertain write.
 This operates the user's real tab. Manual Runs only. If needed, use the session title menu (Allow workbench debugging), then send a new message.
 Screenshots require user selection. Preview never publishes. Use --value=-text for leading dashes.`);

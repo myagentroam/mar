@@ -7,7 +7,6 @@ export const miniAppsEnUS = {
   previewOne: 'Previewing · {name}',
   previewCount: 'Previewing · {count}',
   previewUnavailable: 'Preview requires a live workbench and permission to manage this snapshot.',
-  previewBusy: 'Stop the current debugging preview first.',
   alreadyRunning: 'This version is already running.',
   enableRisk:
     '{name} can read and change the workbench, call APIs as you and send data to third parties. Only enable trusted extensions. This setting applies to this account in this browser only.',

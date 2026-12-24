@@ -1,9 +1,12 @@
-import { createApp, h, ref } from 'vue';
+import { createApp, h, provide, ref } from 'vue';
 import '../../src/styles.css';
 import '../../src/view/settings/settings-layout.css';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createWorkbenchHttpService } from '../../src/service/workbench-http-service.js';
-import { createMiniAppCatalogService } from '../../src/service/mini-apps/mini-app-catalog-service.js';
+import {
+  createMiniAppCatalogService,
+  MINI_APP_CATALOG
+} from '../../src/service/mini-apps/mini-app-catalog-service.js';
 import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
 import { installOperator } from '../../src/service/operator/workbench-operator.js';
 import DeveloperSettings from '../../src/view/settings/DeveloperSettings.vue';
@@ -17,6 +20,7 @@ createApp({
       onUnauthenticated: () => {}
     });
     const catalog = createMiniAppCatalogService(http);
+    provide(MINI_APP_CATALOG, catalog);
     const live = ref<string | undefined>('fixture');
     const connection = () => live.value;
     const account = ref(new URLSearchParams(location.search).get('account') ?? '1');

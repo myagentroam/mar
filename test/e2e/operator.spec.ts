@@ -43,6 +43,21 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
     await expect(choices).toContainText('Example session');
     await expect(choices).not.toContainText('synthetic-chat-id');
     expect(await control.local(1, 'example', 'another', '1', work)).toBeUndefined();
+    const openCard = (snapshotId: string) =>
+      page.evaluate(
+        ({ appId, snapshotId }) =>
+          (
+            window as unknown as {
+              previewCard(id: string, snapshot: string, name: string): Promise<void>;
+            }
+          ).previewCard(appId, snapshotId, 'Sample'),
+        { appId, snapshotId }
+      );
+    const card = async (snapshotId: string) => {
+      const request = openCard(snapshotId);
+      await confirm.getByRole('button', { name: 'Start preview' }).click();
+      await request;
+    };
     const a = await acquire();
     let instance: string;
     try {
@@ -64,8 +79,12 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
       await expect(cli('extension', 'stop', appId, '--snapshot', first)).rejects.toThrow(
         'INVALID_ARGUMENT'
       );
+      await card(first);
+      const [fromCard] = (await cli('describe')).extensions;
+      expect(fromCard.source).toBe('card');
       const target = await cli('extension', 'preview', appId, '--snapshot', first);
       instance = target.instanceId;
+      expect(instance).toBe(fromCard.instanceId);
       expect((await cli('extension', 'preview', appId, '--snapshot', first)).instanceId).toBe(
         instance
       );
@@ -77,21 +96,97 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
     try {
       const { cli } = b;
       expect((await cli('describe')).extensions[0].instanceId).toBe(instance);
+      const stalePrompt = openCard(js);
+      await expect(confirm.getByRole('button', { name: 'Start preview' })).toBeVisible();
       const next = await cli('extension', 'preview', appId, '--snapshot', second);
       expect(next.instanceId).not.toBe(instance);
+      await expect(confirm).toHaveCount(0);
+      await stalePrompt;
+      expect((await cli('describe')).extensions[0].instanceId).toBe(next.instanceId);
       await expect(cli('extension', 'stop', appId, '--instance', instance)).rejects.toThrow(
         'PREVIEW_CHANGED'
       );
       expect((await cli('inspect', '--selector', '#sample')).styles.color).toBe('rgb(37, 98, 69)');
+      const delayedCard = async () => {
+        const resume = Promise.withResolvers<void>();
+        const route = '**/extension-preview/*';
+        await page.route(
+          route,
+          async (request) => {
+            await resume.promise;
+            await request.fallback();
+          },
+          { times: 1 }
+        );
+        const started = page.waitForRequest(
+          (r) => r.method() === 'POST' && r.url().includes('/extension-preview/')
+        );
+        const done = card(first);
+        await started;
+        return async () => {
+          resume.resolve();
+          await done;
+        };
+      };
+      const finish = await delayedCard();
+      await expect(cli('extension', 'stop', appId, '--instance', next.instanceId)).rejects.toThrow(
+        'PREVIEW_CHANGED'
+      );
+      await finish();
+      const [replacement] = (await cli('describe')).extensions;
+      expect(replacement).toMatchObject({ source: 'card', snapshotId: first });
+      await expect(cli('extension', 'stop', appId, '--instance', next.instanceId)).rejects.toThrow(
+        'PREVIEW_CHANGED'
+      );
+      await cli('extension', 'stop', appId, '--instance', replacement.instanceId);
+      expect((await cli('describe')).extensions).toEqual([]);
       await expect(cli('extension', 'preview', appId, '--snapshot', broken)).rejects.toThrow(
         'ACTIVATION_FAILED'
       );
       expect((await cli('describe')).extensions).toEqual([]);
+      const exit = page.locator('.preview-controls').getByRole('button', { name: 'Exit preview' });
+      // Exiting must release the command even when a module import has not settled.
+      const held = Promise.withResolvers<void>();
+      const importing = Promise.withResolvers<void>();
+      await page.route(
+        (url) => url.pathname.includes('/' + js + '/') && url.pathname.endsWith('/extension.js'),
+        async (route) => {
+          importing.resolve();
+          await held.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+      const stopped = cli('extension', 'preview', appId, '--snapshot', js).then(
+        () => 'activated',
+        (error: Error) => error.message
+      );
+      try {
+        await Promise.race([
+          importing.promise,
+          stopped.then((message) => {
+            throw Error(message);
+          })
+        ]);
+        await exit.click();
+        await expect(stopped).resolves.toContain('PREVIEW_CHANGED');
+        expect((await cli('describe')).extensions).toEqual([]);
+      } finally {
+        held.resolve();
+      }
       await cli('extension', 'preview', appId, '--snapshot', js);
       await expect(page.locator('body')).toHaveAttribute('data-sample', 'work');
-      await choices.getByRole('button', { name: 'Revoke access' }).click();
+      const release = await delayedCard();
+      await exit.click();
       await expect(page.locator('body')).not.toHaveAttribute('data-sample', 'work');
+      await release();
+      expect((await cli('describe')).extensions).toEqual([]);
+      await cli('extension', 'preview', appId, '--snapshot', js);
+      await choices.getByRole('button', { name: 'Revoke access' }).click();
       await expect(cli('describe')).rejects.toThrow();
+      await expect(page.locator('body')).toHaveAttribute('data-sample', 'work');
+      await exit.click();
+      await expect(page.locator('body')).not.toHaveAttribute('data-sample', 'work');
     } finally {
       await b.close();
     }

@@ -10,14 +10,14 @@ import { useExtensions } from '../../service/mini-apps/workbench-extensions.js';
 const extensions = useExtensions();
 const catalog = useMiniAppCatalog();
 const apps = computed(() => new Map(catalog.apps.value.map((a) => [a.appId, a])));
-const rows = computed(() => extensions?.previews.value.filter((p) => p.source === 'card') ?? []);
+const rows = computed(() => extensions?.previews.value ?? []);
 const open = ref(false),
   anchor = ref<InstanceType<typeof MarButton>>();
 watch(rows, (value) => {
   if (!value.length) open.value = false;
 });
 function exit(id?: string) {
-  extensions?.stopCard(id);
+  extensions?.stopPreview(id);
   if (rows.value.length) void nextTick(() => anchor.value?.focus());
 }
 function stage(id: string) {

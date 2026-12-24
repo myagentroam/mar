@@ -34,7 +34,6 @@ export function registerWorkbenchOperator(
       target: OperatorTarget
     ) => Promise<boolean>;
     send: (node: string, type: string, data: unknown) => boolean;
-    release: (bindingId: string) => void;
   }
 ) {
   const grants = new Map<string, Grant>();
@@ -53,7 +52,6 @@ export function registerWorkbenchOperator(
   function revoke(g: Grant) {
     grants.delete(g.bindingId);
     cancel(g);
-    d.release(g.bindingId);
     const frame = { bindingId: g.bindingId };
     d.send(g.target.nodeId, 'operator.stop', frame);
     void d.pages.sendDirectConnection(g.connectionId, { type: 'operator.stop', ...frame });

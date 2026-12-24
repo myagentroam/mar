@@ -2389,18 +2389,70 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
       await title.click();
       await expect(page.getByRole('menuitem', { name: '撤销调试授权' })).toBeVisible();
       await page.keyboard.press('Escape');
-      await secondPage.getByRole('button', { name: '设置', exact: true }).first().click();
-      await secondPage.getByRole('button', { name: '开发者模式', exact: true }).click();
-      const developer = secondPage.locator('.settings-panel').filter({ hasText: '工作台调试' });
-      await expect(developer.getByRole('tab', { name: '工作台调试' })).toBeVisible();
-      await expect(developer.getByText('Operator sample', { exact: true })).toBeVisible();
-      await expect(developer).not.toContainText(session.id);
-      await expect(developer.getByRole('button', { name: '允许调试工作台' })).toHaveCount(0);
-      await developer.getByRole('button', { name: '撤销授权' }).click();
-      await title.click();
-      await expect(allow).toBeVisible();
-      await page.keyboard.press('Escape');
-      await expect(developer).not.toContainText('Operator sample');
+      const shared = await control.local(user, workspace.id, session.id, randomUUID(), tmpdir());
+      expect(shared).toBeDefined();
+      const uploadPreview = await page.request.post(
+        '/api/experimental/apps?creationId=' + randomUUID(),
+        {
+          headers: { ...(await owner.headers()), 'content-type': 'application/zip' },
+          data: exportMiniAppPackage({
+            files: new Map([
+              [
+                'app.json',
+                Buffer.from(
+                  JSON.stringify({ name: 'Shared preview', extension: { entry: 'shared.css' } })
+                )
+              ],
+              ['shared.css', Buffer.from(':root{--shared-preview:active}')]
+            ])
+          })
+        }
+      );
+      expect(uploadPreview.ok()).toBe(true);
+      const { appId, draftSnapshotId } = await uploadPreview.json();
+      try {
+        const { stdout } = await promisify(execFile)(
+          'mar-workbench',
+          ['extension', 'preview', appId, '--snapshot', draftSnapshotId],
+          {
+            env: {
+              ...shared!.environment,
+              PATH: shared!.environment.PATH + ':' + process.env['PATH']
+            },
+            timeout: 8000
+          }
+        );
+        const instance = JSON.parse(stdout).instanceId;
+        const resource = `/api/experimental/apps/${appId}/extensions/${user}/${draftSnapshotId}/${instance}/shared.css`;
+        const exit = page.locator('.preview-controls').getByRole('button', { name: '退出预览' });
+        await expect(exit).toBeVisible();
+        await secondPage.getByRole('button', { name: '设置', exact: true }).first().click();
+        await secondPage.getByRole('button', { name: '开发者模式', exact: true }).click();
+        const developer = secondPage.locator('.settings-panel').filter({ hasText: '工作台调试' });
+        await expect(developer.getByRole('tab', { name: '工作台调试' })).toBeVisible();
+        await expect(developer.getByText('Operator sample', { exact: true })).toBeVisible();
+        await expect(developer).not.toContainText(session.id);
+        await expect(developer.getByRole('button', { name: '允许调试工作台' })).toHaveCount(0);
+        await developer.getByRole('button', { name: '撤销授权' }).click();
+        await title.click();
+        await expect(allow).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(developer).not.toContainText('Operator sample');
+        await expect
+          .poll(
+            async () =>
+              !!(await page.evaluate(() =>
+                getComputedStyle(document.documentElement).getPropertyValue('--shared-preview')
+              ))
+          )
+          .toBe(true);
+        expect((await page.request.get(resource)).status()).toBe(200);
+        await exit.click();
+        await expect(exit).toHaveCount(0);
+        await expect.poll(async () => (await page.request.get(resource)).status()).toBe(403);
+      } finally {
+        await shared?.close();
+      }
       await page.reload();
       await title.click();
       await expect(allow).toBeVisible();

@@ -7,7 +7,6 @@ export const miniAppsZhCN = {
   previewOne: '预览中 · {name}',
   previewCount: '预览中 · {count} 个',
   previewUnavailable: '需在已连接的工作台中拥有此快照的管理权限才能预览。',
-  previewBusy: '请先结束当前调试预览。',
   alreadyRunning: '该版本已在运行。',
   enableRisk:
     '「{name}」可读取和修改工作台内容，以你的身份调用任意接口，并将数据发送给第三方。仅启用你信任的扩展。此设置仅对当前浏览器中的当前账号生效。',

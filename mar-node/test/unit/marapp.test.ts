@@ -56,7 +56,10 @@ it('provides access and live preview guidance without development references', a
   expect(debug).toContain('describe.authorized');
   expect(debug).toContain('extension preview APP_ID --snapshot SNAPSHOT_ID');
   expect(debug).toMatch(/same snapshot.*reuses.*instanceId/i);
-  expect(debug).toContain('Stop only instances you created');
+  expect(debug).toContain('one preview shared with the user');
+  expect(debug).toContain('replaces it regardless of source');
+  expect(debug).toContain('Leave the preview running for the user unless asked to stop it');
+  expect(debug).toContain('PREVIEW_CHANGED');
   expect(debug).toContain('extension stop APP_ID --instance INSTANCE_ID');
   expect(debug).not.toMatch(/mini-app-dev|marapp|mar-app\/references|mar:notification-preview/);
   expect(Buffer.byteLength(debug)).toBeLessThan(2000);

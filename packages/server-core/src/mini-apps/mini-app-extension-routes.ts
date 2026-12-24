@@ -7,7 +7,6 @@ import type { MiniAppSnapshotRepository } from './mini-app-snapshot-repository.j
 
 type Actor = { userId: number; sessionHash: string };
 type Preview = Actor & {
-  bindingId?: string | undefined;
   appId: string;
   snapshotId: string;
   connectionId: string;
@@ -57,7 +56,6 @@ export function registerExtensionRoutes(
       })
       .parse(req.body);
     const target = {
-      bindingId,
       userId: actor.userId,
       sessionHash: actor.sessionHash,
       connectionId,

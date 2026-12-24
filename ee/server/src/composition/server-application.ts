@@ -902,7 +902,6 @@ export async function composeServerApplication(
       publicOrigin,
       pages: nodeControl.workbenchPages,
       send: (id, type, value) => nodeControl.sendAuthenticatedNode(id, type, value),
-      release: (id): void => miniApps.releaseOperator(id),
       authorize: async (actor, target) => {
         if ('conversationId' in target)
           return authorizeOwnedConversation(actor.userId, target.nodeId, target.conversationId);

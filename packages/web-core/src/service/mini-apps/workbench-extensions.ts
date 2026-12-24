@@ -16,7 +16,7 @@ import {
 import type { createMiniAppCatalogService } from './mini-app-catalog-service.js';
 import { miniAppsRoot } from './mini-app-runtime-client.js';
 import { translate as t } from '../locale-preference-service.js';
-import { MarMessageBox } from '../message-box-service.js';
+import { MarMessageBox, useMessageBoxSignal } from '../message-box-service.js';
 import { showMessage } from '../message-feedback-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 
@@ -24,7 +24,6 @@ type Preview = ExtensionTarget & {
   instanceId: string;
   name: string;
   source: 'card' | 'agent';
-  bindingId?: string | undefined;
 };
 const key: InjectionKey<ReturnType<typeof installExtensions>> = Symbol('extensions');
 export const useExtensions = () => inject(key, null);
@@ -73,13 +72,11 @@ export function installExtensions(
     publish();
     if (changed && restore) align();
   }
-  function stopCard(id?: string) {
-    remove((p) => p.source === 'card' && (!id || id === p.appId));
-  }
-  function stopAgent(id?: string, instance?: string) {
-    const p = id && (active.get(id) ?? pending.get(id));
-    if (p && (p.source !== 'agent' || p.instanceId !== instance)) throw Error('PREVIEW_CHANGED');
-    remove((item) => item.source === 'agent' && (!id || item.instanceId === instance));
+  const currentPreview = (id: string) => pending.get(id) ?? active.get(id);
+  function stopPreview(id?: string, instanceId?: string) {
+    if (instanceId && (!id || currentPreview(id)?.instanceId !== instanceId))
+      throw Error('PREVIEW_CHANGED');
+    remove((item) => !id || item.appId === id);
   }
   async function preview(
     appId: string,
@@ -92,11 +89,9 @@ export function installExtensions(
   ) {
     const connectionId = connection();
     if (!connectionId || !available.value) throw Error('PREVIEW_UNAVAILABLE');
-    const current = pending.get(appId) ?? active.get(appId);
-    if (current && current.source !== source) throw Error('PREVIEW_BUSY');
+    const current = currentPreview(appId);
     if (current?.snapshotId === snapshotId) return tasks.get(current.instanceId) ?? current;
     const target: Preview = {
-      bindingId,
       appId,
       snapshotId,
       entry: '',
@@ -108,26 +103,48 @@ export function installExtensions(
     const cancel = () => remove((item) => item === target);
     signal?.throwIfAborted();
     signal?.addEventListener('abort', cancel, { once: true });
-    const ready = load(target, connectionId).finally(() =>
-      signal?.removeEventListener('abort', cancel)
+    // Release the command on exit even if admission or a dynamic import is still blocked.
+    const retired = Promise.withResolvers<never>();
+    const unwatch = watch(
+      previews,
+      () => {
+        if (pending.get(appId) !== target && active.get(appId) !== target)
+          retired.reject(new DOMException('PREVIEW_CHANGED', 'AbortError'));
+      },
+      { flush: 'sync' }
     );
+    const ready = load(target, connectionId, retired.promise, bindingId).finally(() => {
+      unwatch();
+      tasks.delete(target.instanceId);
+      signal?.removeEventListener('abort', cancel);
+    });
     tasks.set(target.instanceId, ready);
     return ready;
   }
   const tasks = new Map<string, Promise<Preview>>();
-  async function load(p: Preview, connectionId: string) {
+  async function load(
+    p: Preview,
+    connectionId: string,
+    retired: Promise<never>,
+    bindingId?: string
+  ) {
     const id = p.appId;
     pending.set(id, p);
     publish();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const data = await catalog.http.request<{ entry: string; name?: string }>(path(p), {
-        method: 'POST',
-        body: JSON.stringify({ bindingId: p.bindingId, snapshotId: p.snapshotId, connectionId })
-      });
+      const admission = catalog.http
+        .request<{ entry: string; name?: string }>(path(p), {
+          method: 'POST',
+          body: JSON.stringify({ bindingId, snapshotId: p.snapshotId, connectionId })
+        })
+        .finally(() => {
+          if (pending.get(id) !== p) drop(p);
+        });
+      const data = await Promise.race([admission, retired]);
       if (pending.get(id) !== p) {
         drop(p);
-        throw new DOMException('Cancelled', 'AbortError');
+        throw new DOMException('PREVIEW_CHANGED', 'AbortError');
       }
       p.entry = data.entry;
       p.name = data.name ?? p.name;
@@ -140,11 +157,12 @@ export function installExtensions(
       const instance = host.instance(id)!;
       await Promise.race([
         instance.ready,
+        retired,
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(Error('PREVIEW_TIMEOUT')), 30000);
         })
       ]);
-      if (active.get(id) !== p) throw new DOMException('Cancelled', 'AbortError');
+      if (active.get(id) !== p) throw new DOMException('PREVIEW_CHANGED', 'AbortError');
       return p;
     } catch (error) {
       if (pending.get(id) === p) {
@@ -156,13 +174,12 @@ export function installExtensions(
       throw error;
     } finally {
       clearTimeout(timer);
-      tasks.delete(p.instanceId);
     }
   }
+  const pageSignal = useMessageBoxSignal(account, connection);
   async function previewCard(appId: string, snapshotId: string, name: string) {
     if (!available.value) return showMessage(t('miniApps.previewUnavailable'), 'warning');
-    const current = pending.get(appId) ?? active.get(appId);
-    if (current?.source === 'agent') return showMessage(t('miniApps.previewBusy'), 'warning');
+    const current = currentPreview(appId);
     if (
       current?.snapshotId === snapshotId ||
       (!current &&
@@ -170,18 +187,28 @@ export function installExtensions(
         host.status.value.get(appId) === 'active')
     )
       return showMessage(t('miniApps.alreadyRunning'), 'info');
-    const scope = account.value,
-      connectionId = connection();
+    // The user confirmed replacing this instance, not a later Agent preview.
+    const changed = new AbortController();
+    const signal = AbortSignal.any([pageSignal(), changed.signal]);
+    const unwatch = watch(
+      previews,
+      () => {
+        if (currentPreview(appId) !== current) changed.abort();
+      },
+      { flush: 'sync' }
+    );
     try {
       await MarMessageBox.confirm(
         t('miniApps.extensionRisk', { name }) + (current ? t('miniApps.replacePreview') : ''),
         t('miniApps.previewExtension'),
-        { confirmButtonText: t('miniApps.startPreview') }
+        { confirmButtonText: t('miniApps.startPreview'), signal }
       );
     } catch {
       return;
+    } finally {
+      unwatch();
     }
-    if (scope !== account.value || connectionId !== connection()) return;
+    if (signal.aborted) return;
     try {
       await preview(appId, snapshotId, name, 'card');
     } catch (e) {
@@ -209,8 +236,7 @@ export function installExtensions(
     previews,
     preview,
     previewCard,
-    stopCard,
-    stopAgent,
+    stopPreview,
     status: host.status,
     active: (id: string) => active.get(id),
     pending: (id: string) => pending.get(id),

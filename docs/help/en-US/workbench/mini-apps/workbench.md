@@ -23,7 +23,11 @@ mar-workbench describe
 mar-workbench extension stop APP_ID --instance INSTANCE_ID
 ```
 
-Run these inside the Agent environment. Replace uppercase placeholders with the app and snapshot IDs from upload and the instance ID returned by preview. In Chat use `marapp` to upload; in Work use an existing draft you can manage. Upload a changed snapshot and preview it without publishing. After a timeout check `describe` before retrying; refresh stale references with `snapshot`. Card previews and debugging stop separately.
+Run these inside the Agent environment. Replace uppercase placeholders with the app and snapshot IDs from upload and the instance ID returned by preview. In Chat use `marapp` to upload; in Work use an existing draft you can manage. Upload a changed snapshot and preview it without publishing. After a timeout check `describe` before retrying; refresh stale references with `snapshot`.
+
+Each app has one extension preview per workbench tab, shared by you and the authorized Agent. The same snapshot reuses the instance. A different snapshot replaces it. Agent updates need no further clicks or confirmation. Ending debugging or revoking access leaves the preview running.
+
+For one preview, choose **Exit preview** at the top right. For multiple previews, open the **Previewing** list and choose **Exit preview** next to the app. **Exit all** stops every app preview. The Agent must use the current instance ID to stop a preview. On `PREVIEW_CHANGED`, check `describe` and leave the replacement running.
 
 `evaluate` reads an async function body from stdin. `console` and `network` cover only some events during debugging.
 

@@ -716,9 +716,6 @@ export function registerMiniAppRoutes(
   const invoke = createMiniAppCommands(snapshots, store, preview);
   return {
     chat,
-    releaseOperator(id: string) {
-      previews.drop((p) => p.bindingId === id);
-    },
     invalidateLogin(hash: string) {
       previews.drop((t) => t.sessionHash === hash);
       runs.revoke((t) => t.source !== 'share' && t.sessionHash === hash);

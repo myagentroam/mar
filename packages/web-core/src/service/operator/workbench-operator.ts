@@ -50,7 +50,6 @@ export function installOperator(
     current = undefined;
     session?.abort.abort();
     session = undefined;
-    extensions.stopAgent();
     if (old && notify) return release(old.bindingId);
   }
   function open(bindingId: string) {
@@ -84,7 +83,7 @@ export function installOperator(
           return { appId, snapshotId, instanceId };
         }
         case 'extension.stop':
-          extensions.stopAgent(cmd.appId, cmd.instanceId);
+          extensions.stopPreview(cmd.appId, cmd.instanceId);
           return { stopped: true };
         default:
           return execute(cmd, signal);
