@@ -45,11 +45,25 @@ test('Dark Select hover is distinct from its popup and does not replace selectio
     parseInt(hover.slice(1, 3), 16) - parseInt(surface.slice(1, 3), 16)
   ).toBeGreaterThanOrEqual(20);
   expect(hover).not.toBe(resolvedColorToHex(swatch));
+  // Separate the two fills without leaving a dead strip between pointer targets.
+  for (const row of [selected, option]) {
+    await expect(row).toHaveCSS('background-clip', 'padding-box');
+    const edges = await row.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderBlockStartWidth, style.borderBlockEndWidth];
+    });
+    expect(edges).toEqual(['1px', '1px']);
+  }
+  const first = (await selected.boundingBox())!;
+  const second = (await option.boundingBox())!;
+  expect(first.y + first.height).toBeCloseTo(second.y, 1);
   await expect(selected).toHaveCSS('background-color', swatch);
   await selected.hover();
   await expect(selected).toHaveCSS('background-color', swatch);
   await option.hover();
   await list.screenshot({ path: testInfo.outputPath('select-dark-hover.png') });
+  await page.mouse.click(second.x + second.width / 2, second.y);
+  await expect(page.getByRole('combobox', { name: 'Record state' })).toHaveText('0');
 });
 
 test('a filterable multiple select creates tags without crossing the selection limit', async ({
