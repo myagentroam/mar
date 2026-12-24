@@ -54,7 +54,7 @@ strong {
   font-weight: 500;
   white-space: pre-wrap;
 }
-.mar-settings-option-row > button {
-  justify-self: end;
+.developer-tabs .mar-settings-option-row {
+  grid-template-columns: minmax(0, 1fr) max-content;
 }
 </style>

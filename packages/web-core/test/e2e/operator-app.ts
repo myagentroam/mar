@@ -1,12 +1,12 @@
 import { createApp, h, ref } from 'vue';
 import '../../src/styles.css';
+import '../../src/view/settings/settings-layout.css';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createWorkbenchHttpService } from '../../src/service/workbench-http-service.js';
 import { createMiniAppCatalogService } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
 import { installOperator } from '../../src/service/operator/workbench-operator.js';
 import DeveloperSettings from '../../src/view/settings/DeveloperSettings.vue';
-import OperatorStatus from '../../src/view/workbench/OperatorStatus.vue';
 import ExtensionPreviewBar from '../../src/view/mini-apps/ExtensionPreviewBar.vue';
 localePreferenceService().setLocale('en-US');
 createApp({
@@ -50,6 +50,12 @@ createApp({
     );
     Object.assign(window, {
       dispatchOperator: operator.handle,
+      renameSession: () => {
+        operator.targets.value = operator.targets.value.map((choice) => ({
+          ...choice,
+          title: 'Renamed session'
+        }));
+      },
       switchAwayAndBack: () => {
         const original = operator.targets.value;
         operator.targets.value = original.slice(1);
@@ -61,15 +67,22 @@ createApp({
       previewCard: extensions.previewCard
     });
     return () =>
-      h('main', { class: 'console-shell', style: 'height:100vh' }, [
-        h('button', { id: 'sample' }, 'Example'),
-        ...operator.targets.value.map((choice) =>
-          h('button', { onClick: () => operator.enable(choice) }, choice.title)
-        ),
-        h(DeveloperSettings),
-        h(OperatorStatus),
-        h(ExtensionPreviewBar)
-      ]);
+      h(
+        'main',
+        {
+          class: 'console-shell',
+          'data-bound': operator.grant.value?.title,
+          style: 'height:100vh'
+        },
+        [
+          h('button', { id: 'sample' }, 'Example'),
+          ...operator.targets.value.map((choice) =>
+            h('button', { onClick: () => operator.enable(choice) }, choice.title)
+          ),
+          h('div', { class: 'settings-content' }, [h(DeveloperSettings)]),
+          h(ExtensionPreviewBar)
+        ]
+      );
   }
 })
   .use(i18n)

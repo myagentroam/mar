@@ -25,4 +25,6 @@ mar-workbench extension stop APP_ID --instance INSTANCE_ID
 
 Run these inside the Agent environment. Replace uppercase placeholders with the app and snapshot IDs from upload and the instance ID returned by preview. In Chat use `marapp` to upload; in Work use an existing draft you can manage. Upload a changed snapshot and preview it without publishing. After a timeout check `describe` before retrying; refresh stale references with `snapshot`. Card previews and debugging stop separately.
 
-`evaluate` reads an async function body from stdin. `console` and `network` cover only some events during debugging. `screenshot -o check.png` requires the user to select this tab and a new file in the workspace. Use `inspect` if capture is unavailable.
+`evaluate` reads an async function body from stdin. `console` and `network` cover only some events during debugging.
+
+When `screenshot -o check.png` requests a capture, check the session, click **Capture this tab**, then select the current tab in the browser. Complete both steps within 30 seconds. Other workbench debugging commands cannot run while this request is pending. The screenshot is saved to a new workspace file. Use `inspect` if capture is unavailable.

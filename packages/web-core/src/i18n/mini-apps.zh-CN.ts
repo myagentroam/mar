@@ -24,6 +24,8 @@ export const miniAppsZhCN = {
     switching: '切换中'
   },
   developer: '开发者模式',
+  capture: '截取当前标签页',
+  captureHint: '请在浏览器中选择当前标签页，将一张截图发送给此会话。',
   debugTitle: '工作台调试',
   debugWork: '工作 · {workspace}',
   debugChat: '对话',
@@ -39,7 +41,6 @@ export const miniAppsZhCN = {
   revokeDebug: '撤销授权',
   debugSaved: '以下会话已获此浏览器的长期授权。撤销授权会立即结束调试，但不会回滚已执行的操作。',
   debugStorage: '无法更新调试授权，请检查浏览器的站点存储权限。',
-  capture: '截取当前标签页',
   enableColumn: '启用',
   appEntry: '应用',
   extensionEntry: '扩展',

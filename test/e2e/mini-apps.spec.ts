@@ -2307,9 +2307,9 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
     await expect(dialog).toContainText('Operator sample');
     await expect(dialog).toContainText('此浏览器');
     await expect(dialog).not.toContainText(session.id);
-    await dialog.getByRole('button', { name: '允许调试工作台' }).click();
-    const status = page.locator('.operator-status');
-    await expect(status).toContainText('Operator sample');
+    const bound = () => page.waitForResponse((r) => r.url().endsWith(path) && r.ok());
+    await Promise.all([bound(), dialog.getByRole('button', { name: '允许调试工作台' }).click()]);
+    await expect(page.locator('.operator-status')).toHaveCount(0);
     expect((await bind(second.connectionId)).status()).toBe(409);
     expect(
       await control.local(user, workspace.id, 'wrong', randomUUID(), tmpdir())
@@ -2385,8 +2385,7 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
           ).toBe(204);
         }
       expect(second.events).toEqual([]);
-      await page.reload();
-      await expect(status).toContainText('Operator sample');
+      await Promise.all([bound(), page.reload()]);
       await title.click();
       await expect(page.getByRole('menuitem', { name: '撤销调试授权' })).toBeVisible();
       await page.keyboard.press('Escape');
@@ -2398,7 +2397,9 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
       await expect(developer).not.toContainText(session.id);
       await expect(developer.getByRole('button', { name: '允许调试工作台' })).toHaveCount(0);
       await developer.getByRole('button', { name: '撤销授权' }).click();
-      await expect(status).toHaveCount(0);
+      await title.click();
+      await expect(allow).toBeVisible();
+      await page.keyboard.press('Escape');
       await expect(developer).not.toContainText('Operator sample');
       await page.reload();
       await title.click();

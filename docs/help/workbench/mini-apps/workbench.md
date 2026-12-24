@@ -25,4 +25,6 @@ mar-workbench extension stop APP_ID --instance INSTANCE_ID
 
 在 Agent 执行环境中，将大写占位符替换为上传回执中的应用、快照标识和预览返回的实例标识。托管对话可用 `marapp` 上传；工作模式用已有可管理草稿。修改后上传新快照再预览，不必发布。发生超时先用 `describe` 核对实例，引用失效时重新 `snapshot`。用户预览与 Agent 调试分开退出。
 
-`evaluate` 从标准输入读取异步函数体。`console` 和 `network` 只展示调试期间的部分记录。`screenshot -o check.png` 需要用户选择当前标签页并写到工作区新文件；不支持时改用 `inspect`。
+`evaluate` 从标准输入读取异步函数体。`console` 和 `network` 只展示调试期间的部分记录。
+
+收到 `screenshot -o check.png` 请求时，先核对会话，点击「截取当前标签页」，再在浏览器中选择当前标签页。命令等待期间不能同时执行其他工作台调试命令。请在 30 秒内完成选择。成功后截图写入工作区新文件；不支持截图时可改用 `inspect`。

@@ -11,13 +11,18 @@ import {
 import { operatorRequestSchema, operatorLimit, type OperatorRequest } from '@myagentroam/protocol';
 import { createDocumentOperator } from './document.js';
 import { collectDiagnostics } from './diagnostics.js';
-import { createCapture } from './capture.js';
+import { captureTab } from './capture.js';
 import type { installExtensions } from '../mini-apps/workbench-extensions.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { ApiError } from '../../util/api-error.js';
 import { translate as t } from '../locale-preference-service.js';
 import { showMessage } from '../message-feedback-service.js';
-import { operatorPermissions, targetKey, type OperatorChoice } from './operator-permissions.js';
+import {
+  targetName,
+  operatorPermissions,
+  targetKey,
+  type OperatorChoice
+} from './operator-permissions.js';
 const key: InjectionKey<ReturnType<typeof installOperator>> = Symbol('workbench-operator');
 export const useOperator = () => inject(key, null);
 const root = '/api/workbench/operator';
@@ -31,7 +36,6 @@ export function installOperator(
 ) {
   const grant = shallowRef<OperatorChoice & { bindingId: string }>();
   const busy = shallowRef(false);
-  const capture = createCapture();
 
   const page = computed(() => (extensions.available.value ? connection() : undefined));
   let current: { id: string; abort: AbortController } | undefined;
@@ -66,7 +70,7 @@ export function installOperator(
         case 'network':
           return diagnostics.read(cmd.action);
         case 'screenshot':
-          return capture.request(signal);
+          return captureTab(targetName(permissions.selected.value!), signal);
         case 'extension.preview': {
           const { appId, snapshotId, instanceId } = await extensions.preview(
             cmd.appId,
@@ -206,8 +210,7 @@ export function installOperator(
     busy,
     page,
     handle,
-    nodeReady,
-    capture: capture.pending
+    nodeReady
   };
   provide(key, api);
   return api;

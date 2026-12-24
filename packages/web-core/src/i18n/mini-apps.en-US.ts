@@ -24,6 +24,8 @@ export const miniAppsEnUS = {
     switching: 'Switching'
   },
   developer: 'Developer mode',
+  capture: 'Capture this tab',
+  captureHint: 'Choose the current tab in the browser to send one screenshot to this session.',
   debugTitle: 'Workbench debugging',
   debugWork: 'Work · {workspace}',
   debugChat: 'Chat',
@@ -42,7 +44,6 @@ export const miniAppsEnUS = {
   debugSaved:
     'This browser remembers access for these sessions. Revoking access ends debugging immediately without undoing past actions.',
   debugStorage: 'Cannot update debugging access. Check site storage permissions in this browser.',
-  capture: 'Capture this tab',
   enableColumn: 'Enabled',
   appEntry: 'App',
   extensionEntry: 'Extension',

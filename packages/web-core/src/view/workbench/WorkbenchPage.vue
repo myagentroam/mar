@@ -1,5 +1,4 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
-import OperatorStatus from './OperatorStatus.vue';
 import ExtensionPreviewBar from '../mini-apps/ExtensionPreviewBar.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -342,7 +341,6 @@ function closeStandaloneFileWindow(): void {
     />
     <p class="sr-only" data-testid="web-health">{{ t('common.webReady') }}</p>
   </main>
-  <OperatorStatus v-if="!gated" />
   <ExtensionPreviewBar v-if="!gated" />
   <Teleport to="body">
     <div
