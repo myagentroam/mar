@@ -2561,6 +2561,7 @@ it.each([
             return;
           }
           if (i === 2) {
+            expect(JSON.stringify(request.tools)).toContain('in a card below your final reply');
             const input = { path: 'summary.pdf', title: 'Summary' };
             yield {
               type: 'client_tool.call',

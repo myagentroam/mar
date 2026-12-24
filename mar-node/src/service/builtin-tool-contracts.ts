@@ -13,6 +13,7 @@ import { scheduleTimeGuidance } from '../schedule-guidance.js';
 export const deliveryFallback = 'For other formats, use a Markdown link instead.';
 export const deliveryToolDescription =
   'Deliver only requested final files (HTML, PDF, DOCX, XLSX, PPTX, images, audio or video), not project edits or intermediate files. ' +
+  'Delivered files appear in a card below your final reply. ' +
   deliveryFallback;
 export const deliveryToolInput = z.strictObject({
   path: z

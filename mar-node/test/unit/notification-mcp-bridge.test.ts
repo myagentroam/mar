@@ -103,6 +103,7 @@ describe('notification MCP capability', () => {
       expect(tools.tools.map((tool) => tool.name)).toEqual(['send_notification', 'deliver']);
       const delivery = tools.tools.find((t) => t.name === 'deliver')!;
       expect(delivery.description).toContain('Markdown link');
+      expect(delivery.description).toContain('in a card below your final reply');
       expect(delivery.inputSchema.required).toEqual(['path']);
       expect(Object.keys(delivery.inputSchema.properties ?? {})).toEqual(['path', 'title']);
       expect(await invoke(endpoint, token, { path: 'results.zip' }, 'deliver')).toMatchObject({
