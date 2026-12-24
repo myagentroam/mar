@@ -1,11 +1,11 @@
 ---
 title: MAR UI 控件目录
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # MAR UI 控件目录
 
-标准表单、筛选器、表格、仪表盘和弹窗可优先使用内置 Vue 与 MAR UI，无需安装、构建或外网。专用画布、游戏和自定义布局也可用原生 HTML 和 CSS。
+平台内置 MAR UI 和 Vue，无需安装、构建或访问外网。小窗优先使用 MAR UI 标准控件，默认跟随工作台主题配色。独立页以用户意图为先，按需使用 MAR UI 标准控件。
 
 先选任务，再看对应的属性、事件和完整示例。不要套用其他组件库的 API。
 
@@ -41,7 +41,7 @@ HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写
 </script>
 ```
 
-使用 `--mar-bg`、`--mar-text` 和 `--mar-accent`，在 `mar:themechange` 事件中重绘图表。通过 `mar.app.context.get()` 读取 `theme`、`locale` 和 `mode`。用 `mar.app.open({path:'#/reports/1'})` 定位当前应用内的记录；片段中不要带凭据或命令。启动时和收到 `hashchange` 时读取 `location.hash`。导航不代表保存成功。
+使用公开的 `--mar-ui-*` 变量，并在 `mar:themechange` 事件中重绘图表。不要依赖 Workbench 内部 CSS 变量。通过 `mar.app.context.get()` 读取 `theme`、`locale` 和 `mode`。用 `mar.app.open({path:'#/reports/1'})` 定位当前应用内的记录；片段中不要带凭据或命令。启动时和收到 `hashchange` 时读取 `location.hash`。导航不代表保存成功。
 
 ## 表单与输入 {#forms}
 
@@ -464,44 +464,44 @@ HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写
 
 ## 跟随主题或自定义配色 {#theme}
 
-默认跟随工作台。图表或品牌区域可只替换局部颜色；游戏、画布或独立品牌页可以完全自定。`app.json` 的 `themeColor` 和 `backgroundColor` 用于安装外观，不会替换页面 CSS。
+请使用下方公开的 `--mar-ui-*` 变量，不要依赖工作台内部变量。`app.json` 的 `themeColor` 和 `backgroundColor` 用于安装外观，不会替换页面 CSS。
 
 在工作台对话中请 Agent 开发小程序时，它可以参考你发消息时的配色。需要固定配色时，直接说明想用的颜色。之后切换主题会更新跟随主题的样式，不会改变这份快照。
 
 ### 工作台提供哪些值
 
-所有入口页面都会自动收到主题值，无需导入 Vue。工作台将解析后的值发给应用，SDK 在应用的 `html` 元素写入以下变量、`data-theme` 和 `color-scheme`，然后在 `window` 触发 `mar:themechange`。
+所有入口页面都会自动收到主题值，无需导入 Vue。在 `html` 上用 `getComputedStyle` 读取当前 `--mar-ui-*` 值，不要只读内联样式。明暗模式见 `data-theme` 和 `color-scheme`。主题更新后，`window` 会触发 `mar:themechange`。字号、圆角和动效由应用视口和系统偏好决定。
 
-| 变量                   | 用途                                 |
-| ---------------------- | ------------------------------------ |
-| `--mar-bg`             | 页面背景                             |
-| `--mar-surface`        | 面板背景                             |
-| `--mar-text`           | 正文                                 |
-| `--mar-muted`          | 次要文字                             |
-| `--mar-border`         | 分隔与边框                           |
-| `--mar-accent`         | 强调色                               |
-| `--mar-on-accent`      | 强调色上的候选前景，使用前检查对比度 |
-| `--mar-focus`          | 焦点轮廓                             |
-| `--mar-danger`         | 危险操作文字                         |
-| `--mar-fill-row-hover` | 悬停行                               |
-| `--mar-fill-selection` | 选中背景                             |
-| `--mar-font`           | 字体族                               |
-| `--mar-radius`         | 面板圆角                             |
+| 变量                         | 用途                                 |
+| ---------------------------- | ------------------------------------ |
+| `--mar-ui-bg-page`           | 页面背景                             |
+| `--mar-ui-bg-panel`          | 面板背景                             |
+| `--mar-ui-text-primary`      | 正文                                 |
+| `--mar-ui-text-secondary`    | 次要文字                             |
+| `--mar-ui-border-default`    | 分隔与边框                           |
+| `--mar-ui-color-accent`      | 强调色                               |
+| `--mar-ui-color-on-accent`   | 强调色上的候选前景，使用前检查对比度 |
+| `--mar-ui-control-focus`     | 焦点轮廓                             |
+| `--mar-ui-color-danger-text` | 危险操作文字                         |
+| `--mar-ui-fill-row-hover`    | 悬停行                               |
+| `--mar-ui-fill-selection`    | 选中背景                             |
+| `--mar-ui-font-sans`         | 字体族                               |
+| `--mar-ui-radius-surface`    | 面板圆角                             |
 
 ```css
 body {
   margin: 0;
-  font-family: var(--mar-font, sans-serif);
-  background: var(--mar-bg, Canvas);
-  color: var(--mar-text, CanvasText);
+  font-family: var(--mar-ui-font-sans, sans-serif);
+  background: var(--mar-ui-bg-page, Canvas);
+  color: var(--mar-ui-text-primary, CanvasText);
 }
 .card {
-  background: var(--mar-surface);
-  border: 1px solid var(--mar-border);
-  border-radius: var(--mar-radius);
+  background: var(--mar-ui-bg-panel);
+  border: 1px solid var(--mar-ui-border-default);
+  border-radius: var(--mar-ui-radius-surface);
 }
 :focus-visible {
-  outline: 2px solid var(--mar-focus, Highlight);
+  outline: 2px solid var(--mar-ui-control-focus, Highlight);
   outline-offset: 3px;
 }
 ```
@@ -510,17 +510,17 @@ body {
 
 在容器上覆盖**控件变量**，只改页面强调色不会改变主按钮。主按钮的背景、文字、边框、悬停和按下状态分别配色。表单内的输入框使用表单边框变量。下面的示例只改变订单面板。添加一行，悬停表格行并用 Tab 键切换焦点，检查各状态的对比度。
 
-下表每个名字前都要加 `--mar-ui-`，例如 `--mar-ui-primary-button-bg`。未覆盖的颜色继续跟随工作台。`control-intent-fg` 没有固定值时，按钮按自身语义取色。挂载在 `body` 下的浮层不会继承触发按钮容器的配色，请把变量设在 `body` 或浮层自身。
+下表每个名字前都要加 `--mar-ui-`，例如 `--mar-ui-primary-button-bg`。未覆盖的颜色继续跟随工作台。挂载在 `body` 下的浮层不会继承触发按钮容器的配色，请把变量设在 `body` 或浮层自身。
 
-| 区域             | 去掉前缀后的颜色名                                                                                                                                                                                                                                                                      |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 按钮与焦点       | `control-focus`, `control-intent-fg`, `control-intent-fill-base`, `control-primary-active`, `control-primary-bg`, `control-primary-fg`, `control-primary-hover`, `primary-button-active`, `primary-button-bg`, `primary-button-border`, `primary-button-fg`, `primary-button-hover`     |
-| 输入框           | `form-border`, `form-border-focus`, `form-border-hover`, `input-border`, `input-border-focus`, `input-border-hover`                                                                                                                                                                     |
-| 表格与选中态     | `action-hover-overlay`, `fill-row-hover`, `fill-selection`, `fill-soft`, `fill-subtle`, `scrollbar-thumb`, `table-bg`, `table-header-bg`, `table-row-hover-bg`                                                                                                                          |
-| 面板、边框与文字 | `bg-panel`, `bg-subtle`, `border-default`, `border-medium`, `border-subtle`, `text-disabled`, `text-muted`, `text-primary`, `text-secondary`                                                                                                                                            |
-| 链接             | `control-link-hover`, `control-link-text`, `link-hover-text-color`, `link-text-color`                                                                                                                                                                                                   |
-| 反馈             | `color-danger-bg`, `color-danger-text`, `color-success-bg`, `color-success-text`, `color-warning-bg`, `color-warning-text`, `control-color-danger`, `control-color-warning`, `loading-mask`, `message-error-color`, `message-success-color`, `message-surface`, `message-warning-color` |
-| 浮层             | `dialog-scrim`, `dialog-surface`, `overlay-border`, `overlay-row-hover`, `overlay-surface`                                                                                                                                                                                              |
+| 区域             | 去掉前缀后的颜色名                                                                                                                                                                                                                 |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 按钮与焦点       | `control-focus`, `control-primary-active`, `control-primary-bg`, `control-primary-fg`, `control-primary-hover`, `primary-button-active`, `primary-button-bg`, `primary-button-border`, `primary-button-fg`, `primary-button-hover` |
+| 输入框           | `form-border`, `form-border-focus`, `form-border-hover`, `input-border`, `input-border-focus`, `input-border-hover`                                                                                                                |
+| 表格与选中态     | `action-hover-overlay`, `fill-row-hover`, `fill-selection`, `fill-soft`, `fill-subtle`, `scrollbar-thumb`, `table-header-bg`, `table-row-hover-bg`                                                                                 |
+| 面板、边框与文字 | `bg-panel`, `bg-subtle`, `border-default`, `border-medium`, `border-subtle`, `text-disabled`, `text-muted`, `text-primary`, `text-secondary`                                                                                       |
+| 链接             | `control-link-hover`, `control-link-text`, `link-hover-text-color`, `link-text-color`                                                                                                                                              |
+| 反馈             | `color-danger-bg`, `color-danger-text`, `color-success-bg`, `color-success-text`, `color-warning-bg`, `color-warning-text`, `control-color-danger`, `control-color-warning`, `control-color-success`, `message-surface`            |
+| 浮层             | `overlay-scrim`, `overlay-border`, `overlay-row-hover`, `overlay-surface`                                                                                                                                                          |
 
 ```html
 <style>
@@ -532,7 +532,6 @@ body {
     --mar-ui-primary-button-active: #093c35;
     --mar-ui-input-border-focus: #147064;
     --mar-ui-form-border-focus: #147064;
-    --mar-ui-table-bg: #fff;
     --mar-ui-table-header-bg: #d9f4ec;
     --mar-ui-table-row-hover-bg: #edfaf6;
     --mar-ui-text-primary: #142f29;
@@ -578,7 +577,7 @@ body {
 ```js
 function refresh() {
   const css = getComputedStyle(document.documentElement);
-  const accent = css.getPropertyValue('--mar-accent').trim();
+  const accent = css.getPropertyValue('--mar-ui-color-accent').trim();
   if (accent)
     document.querySelectorAll('canvas').forEach((canvas) => {
       const ctx = canvas.getContext('2d');
@@ -594,14 +593,14 @@ refresh();
 
 ### 局部品牌色或完全独立
 
-给自己的容器设置变量。普通区域跟随工作台，`.brand` 只改强调色，`.studio` 固定整套深色。不要改写根元素上的工作台变量；下次主题同步可能重设它们。
+给自己的容器设置变量。普通区域跟随工作台，`.brand` 只改强调色，`.studio` 固定整套深色。不要改写根元素上的 `--mar-ui-*` 变量；下次主题同步可能重设它们。
 
 ```css
 .app {
-  --ink: var(--mar-text, CanvasText);
-  --paper: var(--mar-bg, Canvas);
-  --action: var(--mar-accent, Highlight);
-  --label: var(--mar-on-accent, HighlightText);
+  --ink: var(--mar-ui-text-primary, CanvasText);
+  --paper: var(--mar-ui-bg-page, Canvas);
+  --action: var(--mar-ui-color-accent, Highlight);
+  --label: var(--mar-ui-color-on-accent, HighlightText);
   background: var(--paper);
   color: var(--ink);
   min-height: 100dvh;

@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
-// @test-covers packages/web-core/src/styles/mar-ui-theme.css
+// @test-covers packages/mar-ui/styles/theme.css
 // @test-covers packages/mar-ui/components/tabs/MarTabsHeader.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchActivityCenter.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchNotificationList.vue

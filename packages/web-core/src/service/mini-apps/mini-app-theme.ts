@@ -1,62 +1,40 @@
 import {
-  miniAppColorNames,
   miniAppUiColorNames,
   miniAppColorSchema,
   type MiniAppPalette
 } from '@myagentroam/protocol';
 import { tryResolvedColorToHex } from '../../util/theme-palette.js';
+import { UI_THEME_COLORS } from '../../model/custom-theme.js';
 
-const properties = {
-  bg: 'bg-page',
-  surface: 'bg-panel',
-  'fill-selection': 'fill-selection',
-  'fill-row-hover': 'fill-row-hover',
-  text: 'text-primary',
-  muted: 'text-secondary',
-  border: 'border-default',
-  accent: 'color-accent',
-  'on-accent': 'bg-panel',
-  danger: 'color-danger-text',
-  focus: 'color-accent',
-  radius: 'radius-surface',
-  font: 'font-sans'
-};
-// Project the same public palette into the iframe and the optional message snapshot.
-function colors(css: CSSStyleDeclaration) {
-  const result: MiniAppPalette = {};
-  for (const key of miniAppColorNames)
-    result[key] = css.getPropertyValue('--mar-' + properties[key]).trim();
-  for (const key of miniAppUiColorNames) result[key] = css.getPropertyValue('--mar-' + key).trim();
-  return result;
-}
-
+// The theme service already applied only deviations from the active UI defaults.
+// Read the allowlisted inline colors, not host geometry or derived control styles.
 export function miniAppTheme() {
-  const root = document.documentElement,
-    css = getComputedStyle(root);
-  const theme = root.dataset.theme === 'dark' ? 'dark' : 'light';
+  const root = document.documentElement;
+  const properties: Record<string, string> = {};
+  for (const { property } of UI_THEME_COLORS) {
+    const value = root.style.getPropertyValue(property);
+    if (value) properties[property] = value;
+  }
   return {
-    theme,
+    theme: root.dataset.theme === 'dark' ? 'dark' : 'light',
     locale: root.lang || navigator.language,
-    properties: {
-      ...Object.fromEntries(
-        Object.entries(colors(css)).map(([name, value]) => ['--mar-' + name, value])
-      ),
-      '--mar-radius': css.getPropertyValue('--mar-' + properties.radius).trim(),
-      '--mar-font': css.getPropertyValue('--mar-' + properties.font).trim()
-    }
+    properties
   };
 }
 
 /** Custom properties can retain color-mix expressions. Only send their computed color. */
 export function miniAppPalette(): MiniAppPalette | undefined {
   if (typeof document === 'undefined') return;
-  const palette = colors(getComputedStyle(document.documentElement));
+  const css = getComputedStyle(document.documentElement);
+  const palette: MiniAppPalette = {};
   let probe: HTMLElement | undefined;
   try {
-    for (const key of Object.keys(palette) as (keyof MiniAppPalette)[]) {
-      const value = palette[key];
-      if (value && miniAppColorSchema.safeParse(value).success) continue;
-      delete palette[key];
+    for (const key of miniAppUiColorNames) {
+      const value = css.getPropertyValue('--mar-' + key).trim();
+      if (miniAppColorSchema.safeParse(value).success) {
+        palette[key] = value;
+        continue;
+      }
       if (!value || !globalThis.CSS?.supports('color', value)) continue;
       if (!probe) {
         probe = document.createElement('span');

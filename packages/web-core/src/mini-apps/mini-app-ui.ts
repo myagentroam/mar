@@ -42,8 +42,7 @@ import { createApp as createVueApp, shallowRef } from 'vue';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import zh from '@myagentroam/mar-ui/locale/zh-cn';
 import en from '@myagentroam/mar-ui/locale/en';
-import '../styles/theme.css';
-import '../styles/mar-ui-theme.css';
+import './mini-app-ui.css';
 import '@myagentroam/mar-ui/icon.css';
 export * from 'vue';
 export {

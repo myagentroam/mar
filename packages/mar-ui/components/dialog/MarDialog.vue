@@ -414,7 +414,7 @@ defineExpose({
   align-items: center;
 }
 .mar-ui-dialog-overlay::backdrop {
-  background: var(--mar-ui-dialog-scrim, rgb(0 0 0 / 50%));
+  background: var(--mar-ui-overlay-scrim, rgb(0 0 0 / 50%));
 }
 .mar-ui-dialog {
   display: flex;
@@ -424,9 +424,11 @@ defineExpose({
   inline-size: var(--mar-ui-dialog-width, 50%);
   padding: var(--mar-ui-dialog-padding, 16px);
   border-radius: var(--mar-ui-radius-surface);
-  background: var(--mar-ui-dialog-surface, var(--mar-ui-bg-panel));
+  --mar-ui-dialog-shadow:
+    0 3px 10px var(--mar-ui-shadow-soft), 0 18px 48px var(--mar-ui-shadow-medium);
+  background: var(--mar-ui-bg-panel);
   color: var(--mar-ui-text-primary);
-  box-shadow: var(--mar-ui-dialog-shadow, var(--mar-ui-overlay-shadow));
+  box-shadow: var(--mar-ui-dialog-shadow);
 }
 /* The panel is a reading start, not an action. Tab still highlights the actual controls. */
 .mar-ui-dialog:focus {
@@ -436,7 +438,7 @@ defineExpose({
   border-radius: var(--mar-ui-radius-dialog, var(--mar-ui-radius-surface));
   box-shadow:
     inset 0 0 0 1px var(--mar-ui-overlay-border),
-    var(--mar-ui-dialog-shadow, var(--mar-ui-overlay-shadow));
+    var(--mar-ui-dialog-shadow);
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
   --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);

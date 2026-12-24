@@ -93,8 +93,8 @@ for (const width of [1280, 390]) {
 
         await page.evaluate(() => {
           const style = document.documentElement.style;
-          style.setProperty('--mar-text-secondary', '#c5bfac');
-          style.setProperty('--mar-fill-selection', '#35322c');
+          style.setProperty('--mar-ui-text-secondary', '#c5bfac');
+          style.setProperty('--mar-ui-fill-selection', '#35322c');
         });
         const custom = await unreadContrast(second);
         expect(custom.background).not.toBe(selected.background);

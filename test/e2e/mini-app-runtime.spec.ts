@@ -17,7 +17,7 @@ test('Mini App runs relative modules in an opaque frame and releases the last of
     await input.evaluate((el) => {
       window.addEventListener('mar:themechange', () => {
         el.dataset.accent = getComputedStyle(document.documentElement)
-          .getPropertyValue('--mar-accent')
+          .getPropertyValue('--mar-ui-color-accent')
           .trim();
       });
     });
@@ -29,7 +29,7 @@ test('Mini App runs relative modules in an opaque frame and releases the last of
       await page.evaluate(
         ([mode, color]) => {
           document.documentElement.dataset.theme = mode;
-          document.documentElement.style.setProperty('--mar-color-accent', color!);
+          document.documentElement.style.setProperty('--mar-ui-color-accent', color!);
         },
         [mode, color]
       );
@@ -39,6 +39,23 @@ test('Mini App runs relative modules in an opaque frame and releases the last of
       ).toBe(mode);
       await expect(input).toBeFocused();
     }
+    await page.evaluate(() =>
+      document.documentElement.style.removeProperty('--mar-ui-color-accent')
+    );
+    await expect(input).toHaveAttribute('data-accent', '#59d5ea');
+    expect(
+      await input.evaluate(() => {
+        const root = document.documentElement;
+        const css = getComputedStyle(root);
+        return [
+          css.getPropertyValue('--mar-ui-bg-panel').trim(),
+          css.getPropertyValue('--mar-ui-font-sans').includes('Inter'),
+          css.getPropertyValue('--mar-terminal-background'),
+          css.getPropertyValue('--mar-bg-panel'),
+          root.style.getPropertyValue('--mar-ui-color-accent')
+        ];
+      })
+    ).toEqual(['#1e1e1e', true, '', '', '']);
     await context.setOffline(true);
     await input.fill('A');
     await input.fill('B');

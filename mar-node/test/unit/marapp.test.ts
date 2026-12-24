@@ -14,14 +14,30 @@ import { RunAuthorizationControl } from '../../src/service/run-authorization-con
 
 it('loads one discovery guide without inlining the component catalog', async () => {
   const guidance = await miniAppSkill({
-    accent: '#aaccff',
-    'ui-primary-button-bg': '#286731'
+    'ui-color-accent': '#aaccff',
+    'ui-bg-panel': '#286731'
   }).load();
-  expect(guidance).toContain('at send time: --mar-accent: #aaccff');
-  expect(guidance).toContain('--mar-ui-primary-button-bg: #286731');
-  expect(await miniAppSkill().load()).not.toContain('#aaccff');
+  expect(guidance).toContain('at send time: --mar-ui-color-accent: #aaccff');
+  expect(guidance).toContain('--mar-ui-bg-panel: #286731');
+  const withoutPalette = await miniAppSkill().load();
+  expect(withoutPalette).not.toContain('#aaccff');
+  expect(withoutPalette).not.toContain('Use this snapshot for reference');
+  expect(guidance).toContain('Use this snapshot for reference');
   expect(guidance).toContain('mar:ui');
   expect(guidance).toContain('/mar-app/references/ui.md');
+  // The attached guide must not mask missing instructions in the execution prompt.
+  const [instructions] = guidance.split('Product reference only');
+  expect(instructions).toMatch(
+    /Widget: Prefer standard MAR UI controls and the workbench theme by default/
+  );
+  expect(instructions).toMatch(
+    /Standalone: Prioritize the user's intent.*MAR UI controls when they fit/
+  );
+  expect(instructions).toContain('Before using MAR UI controls');
+  expect(instructions).toContain('(await mar.app.context.get()).surface');
+  expect(instructions).toContain('not viewport size');
+  expect(instructions).toContain('not internal workbench tokens');
+  expect(guidance).not.toContain('Start with a summary and one primary action');
   expect(guidance).toContain('index.html');
   expect(guidance).toContain('New apps are personal');
   expect(guidance).toContain('only if you manage the target organization');

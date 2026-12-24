@@ -18,7 +18,8 @@ const artwork = read('illustrations.svg').replace(
 const page = read('preview.template.html')
   .replace(
     '<!-- inline-styles -->',
-    () => `<style>\n${read('../../styles/theme.css')}\n${read('preview.css')}\n</style>`
+    () =>
+      `<style>\n${read('../../styles/theme.css').replace("@import '@myagentroam/mar-ui/theme.css';", read('../../../../mar-ui/styles/theme.css'))}\n${read('preview.css')}\n</style>`
   )
   .replace('<!-- inline-artwork -->', () => artwork)
   .replace(

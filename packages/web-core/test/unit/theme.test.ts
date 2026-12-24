@@ -1,3 +1,4 @@
+import { themeStyles, UI_THEME_COLORS } from '../../src/model/custom-theme.js';
 import { miniAppUiColorNames } from '@myagentroam/protocol';
 import { miniAppTheme, miniAppPalette } from '../../src/service/mini-apps/mini-app-theme.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +17,7 @@ function sharedStyles(): string {
   return [
     'styles.css',
     'styles/theme.css',
-    'styles/mar-ui-theme.css',
+    '../../mar-ui/styles/theme.css',
     'styles/product-primitives.css'
   ]
     .map((path) => readFileSync(new URL(`../../src/${path}`, import.meta.url), 'utf8'))
@@ -41,7 +42,7 @@ it('defines every shared font role and MAR status token consumed by components',
   for (const type of ['success', 'warning', 'danger']) {
     for (const suffix of ['text', 'bg']) {
       expect(css).toContain(`--mar-color-${type}-${suffix}:`);
-      expect(css).toContain(`--mar-ui-color-${type}-${suffix}: var(--mar-color-${type}-${suffix})`);
+      expect(css).toContain(`--mar-color-${type}-${suffix}: var(--mar-ui-color-${type}-${suffix})`);
     }
   }
 });
@@ -264,23 +265,47 @@ describe('Web theme preference', () => {
   });
 });
 
-it('keeps public control colors aligned with the stylesheet and both Mini App surfaces', () => {
-  const styles = sharedStyles();
+it('projects editable colors without re-sending defaults or workbench-only colors', () => {
+  const base = { '--mar-bg-panel': '#ffffff', '--mar-border-medium': '#778899aa' };
+  const colors = {
+    '--mar-bg-panel': '#FFFf',
+    '--mar-border-medium': '#789A',
+    '--mar-control-primary-fg': '#123456',
+    '--mar-terminal-foreground': '#fee',
+    '--mar-conversation-canvas': '#abc'
+  };
+  expect(themeStyles(colors, base)).toEqual({
+    ...colors,
+    '--mar-ui-control-primary-fg': '#123456'
+  });
+  const css = sharedStyles();
+  for (const { token: field, property: name } of UI_THEME_COLORS) {
+    expect(css.includes(field + ': var(' + name + ')'), field).toBe(true);
+    expect(css.includes(name + ':'), name).toBe(true);
+  }
+});
+
+it('separates the live theme overrides from the message snapshot', () => {
   const values = new Map(miniAppUiColorNames.map((name) => ['--mar-' + name, '#345678']));
-  for (const name of values.keys()) expect(styles).toContain(name + ':');
-  vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: { theme: 'dark' } } });
+  const inline = new Map<string, string>();
+  vi.stubGlobal('document', {
+    documentElement: {
+      lang: 'en',
+      dataset: { theme: 'dark' },
+      style: { getPropertyValue: (key: string) => inline.get(key) ?? '' }
+    }
+  });
   vi.stubGlobal('getComputedStyle', () => ({
     getPropertyValue: (key: string) => values.get(key) ?? ''
   }));
-  try {
-    const properties = miniAppTheme().properties;
-    const snapshot = miniAppPalette();
-    expect(Object.keys(snapshot ?? {})).toEqual([...miniAppUiColorNames]);
-    for (const name of miniAppUiColorNames)
-      expect(Reflect.get(properties, '--mar-' + name)).toBe(snapshot?.[name]);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  expect(Object.keys(miniAppPalette() ?? {})).toEqual([...miniAppUiColorNames]);
+  for (const name of values.keys()) expect(sharedStyles()).toContain(name + ':');
+  expect(miniAppTheme().properties).toEqual({});
+  inline.set('--mar-ui-primary-button-bg', '#123456');
+  inline.set('--mar-terminal-background', '#111111');
+  inline.set('--mar-ui-radius-surface', '12px');
+  inline.set('--mar-conversation-activity-fg', '#123abc');
+  expect(miniAppTheme().properties).toEqual({ '--mar-ui-primary-button-bg': '#123456' });
 });
 
 it('omits an unconvertible control color without blocking other message colors', () => {
@@ -296,15 +321,15 @@ it('omits an unconvertible control color without blocking other message colors',
       ? { color: 'color(srgb 0.1 none 0.5)' }
       : {
           getPropertyValue: (key: string) =>
-            key === '--mar-color-accent'
+            key === '--mar-ui-color-accent'
               ? '#123456'
-              : key === '--mar-ui-form-border'
+              : key === '--mar-ui-text-secondary'
                 ? 'color(srgb 0.1 none 0.5)'
                 : ''
         }
   );
   try {
-    expect(miniAppPalette()).toEqual({ accent: '#123456', focus: '#123456' });
+    expect(miniAppPalette()).toEqual({ 'ui-color-accent': '#123456' });
     expect(probe.remove).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllGlobals();

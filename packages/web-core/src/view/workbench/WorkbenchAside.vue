@@ -410,7 +410,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 767px) {
   .workbench-aside-header {
-    --mar-tab-strip-item-height: 30px;
+    --mar-ui-tab-strip-item-height: 30px;
   }
   .workbench-aside-tabs :deep(.mar-tab-strip-tab:only-child) {
     padding-inline: 4px;

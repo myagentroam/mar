@@ -304,9 +304,9 @@ describe('Web Conversation Workspace Service', () => {
     vi.stubGlobal('document', { documentElement: { lang: 'en', dataset: { theme: 'dark' } } });
     vi.stubGlobal('getComputedStyle', () => ({
       getPropertyValue: (key: string) =>
-        key === '--mar-color-accent'
+        key === '--mar-ui-color-accent'
           ? ' #123abc '
-          : key === '--mar-ui-primary-button-bg'
+          : key === '--mar-ui-fill-selection'
             ? '#184272'
             : 'not a color'
     }));
@@ -329,9 +329,8 @@ describe('Web Conversation Workspace Service', () => {
             clientMessageId: 'replacement-message-1',
             prompt: 'Replace the active Run.',
             miniAppPalette: {
-              accent: '#123abc',
-              focus: '#123abc',
-              'ui-primary-button-bg': '#184272'
+              'ui-color-accent': '#123abc',
+              'ui-fill-selection': '#184272'
             },
             attachmentIds: [],
             deliveryIntent: 'REPLACE_CURRENT'

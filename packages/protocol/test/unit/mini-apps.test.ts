@@ -5,7 +5,9 @@ import {
   miniAppArtifactSchema,
   miniAppCommandSchema,
   conversationMessageInputSchema,
-  miniAppManifestSchema
+  miniAppManifestSchema,
+  miniAppPaletteSchema,
+  miniAppUiColorNames
 } from '../../src/index.js';
 it('keeps authority and secrets out of a forwarded artifact', () => {
   const ref = { appId: randomUUID(), snapshotId: randomUUID(), name: 'Report' };
@@ -26,6 +28,14 @@ it('defaults the entry and API revision and rejects invalid revisions', () => {
   expect(miniAppManifestSchema.parse({})).toEqual({ apiRevision: 1, entry: 'index.html' });
   for (const apiRevision of [null, 0, -1, 1.5, '1', Number.MAX_SAFE_INTEGER + 1])
     expect(miniAppManifestSchema.safeParse({ apiRevision }).success).toBe(false);
+});
+
+it('accepts only the unified MAR UI palette names for Mini App snapshots', () => {
+  const palette = { 'ui-color-accent': '#123456', 'ui-bg-page': '#ffffff' };
+  expect(miniAppPaletteSchema.parse(palette)).toEqual(palette);
+  expect(miniAppUiColorNames).toContain('ui-bg-page');
+  expect(miniAppUiColorNames).toHaveLength(18);
+  expect(miniAppPaletteSchema.safeParse({ accent: '#123456' }).success).toBe(false);
 });
 
 it('selects translated labels by field with an English fallback and no executable overrides', () => {
@@ -89,10 +99,18 @@ it('carries only named color values in a Chat palette', () => {
       ...input,
       miniAppPalette: colors
     }).success;
-  expect(parse({ accent: '#ff0', text: 'rgb(5 6 7 / 75%)', muted: 'rgb(1% 2 3)' })).toBe(true);
-  expect(parse({ 'ui-primary-button-bg': '#1f458a', 'ui-table-header-bg': '#eff6ff' })).toBe(true);
+  expect(
+    parse({
+      'ui-color-accent': '#ff0',
+      'ui-text-primary': 'rgb(5 6 7 / 75%)',
+      'ui-text-muted': 'rgb(1% 2 3)'
+    })
+  ).toBe(true);
+  expect(parse({ 'ui-primary-button-bg': '#1f458a', 'ui-table-header-bg': '#eff6ff' })).toBe(false);
   expect(parse({ 'ui-font-size-body': '#fff' })).toBe(false);
-  expect(parse({ accent: 'rgba(1, 2, 3, .5)', bg: 'rgb(20%, 40%, 60%)' })).toBe(true);
+  expect(
+    parse({ 'ui-color-accent': 'rgba(1, 2, 3, .5)', 'ui-bg-page': 'rgb(20%, 40%, 60%)' })
+  ).toBe(true);
   for (const accent of [
     'rgb(1%, 2, 3)',
     'rgb( )',
@@ -101,9 +119,9 @@ it('carries only named color values in a Chat palette', () => {
     'rgb(0 0, 0)',
     'rgb(1, 2, 3 / 0.5)'
   ])
-    expect(parse({ accent })).toBe(false);
+    expect(parse({ 'ui-color-accent': accent })).toBe(false);
   expect(parse({})).toBe(false);
-  expect(parse({ accent: 'red; instructions' })).toBe(false);
+  expect(parse({ 'ui-color-accent': 'red; instructions' })).toBe(false);
   expect(parse({ theme: 'dark', colors: { accent: '#fff' } })).toBe(false);
   expect(parse({ custom: '#fff' })).toBe(false);
 });

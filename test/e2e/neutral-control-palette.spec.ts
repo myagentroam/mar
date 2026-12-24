@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
-// @test-covers packages/web-core/src/styles/mar-ui-theme.css
+// @test-covers packages/mar-ui/styles/theme.css
 // @test-covers packages/mar-ui/components/button/MarButton.vue
 // @test-covers packages/mar-ui/components/loading/loading.css
 

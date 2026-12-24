@@ -404,14 +404,14 @@ async function palette(page: Page) {
 async function customPalette(page: Page) {
   await page.locator('html').evaluate((element) => {
     for (const [token, value] of Object.entries({
-      '--mar-text-primary': '#d6dfc9',
-      '--mar-text-secondary': '#8295a4',
-      '--mar-text-muted': '#778998',
+      '--mar-ui-text-primary': '#d6dfc9',
+      '--mar-ui-text-secondary': '#8295a4',
+      '--mar-ui-text-muted': '#778998',
       '--mar-conversation-activity-fg': '#9672d1',
-      '--mar-control-focus': '#af79d0',
-      '--mar-action-hover-overlay': '#4d627340',
-      '--mar-fill-row-hover': '#25334280',
-      '--mar-fill-selection': '#35475a'
+      '--mar-ui-control-focus': '#af79d0',
+      '--mar-ui-action-hover-overlay': '#4d627340',
+      '--mar-ui-fill-row-hover': '#25334280',
+      '--mar-ui-fill-selection': '#35475a'
     }))
       element.style.setProperty(token, value);
   });

@@ -409,12 +409,12 @@ for (const theme of ['daylight', 'midnight']) {
       for (const custom of [false, true]) {
         if (custom)
           await page.locator('html').evaluate((element) => {
-            element.style.setProperty('--mar-text-primary', '#d6dfc9');
-            element.style.setProperty('--mar-text-secondary', '#8295a4');
+            element.style.setProperty('--mar-ui-text-primary', '#d6dfc9');
+            element.style.setProperty('--mar-ui-text-secondary', '#8295a4');
             element.style.setProperty('--mar-conversation-activity-fg', '#9672d1');
-            element.style.setProperty('--mar-control-focus', '#af79d0');
-            element.style.setProperty('--mar-fill-row-hover', '#25334280');
-            element.style.setProperty('--mar-action-hover-overlay', '#38445c80');
+            element.style.setProperty('--mar-ui-control-focus', '#af79d0');
+            element.style.setProperty('--mar-ui-fill-row-hover', '#25334280');
+            element.style.setProperty('--mar-ui-action-hover-overlay', '#38445c80');
           });
         const colors = await help.evaluate((element) => {
           const probe = document.createElement('span');
@@ -736,7 +736,7 @@ test('Mobile menus preserve shared tokens, reduced motion, focus and transient p
   await page.setViewportSize({ width: 390, height: 700 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html`);
   await page.evaluate(() => {
-    document.documentElement.style.setProperty('--mar-bg-panel', '#243247');
+    document.documentElement.style.setProperty('--mar-ui-bg-panel', '#243247');
     document.documentElement.style.setProperty('--mar-workbench-divider', '#43546b');
   });
   const trigger = page.getByRole('button', {
@@ -1373,7 +1373,7 @@ for (const source of ['conversation', 'attachment']) {
       const dialog = page.getByRole('dialog', { name: 'Sample image', exact: true });
       const surface = dialog.locator('.file-preview-surface');
       await surface.evaluate((el: HTMLElement) =>
-        el.style.setProperty('--mar-control-bg-color-overlay', '#173b4a')
+        el.style.setProperty('--mar-ui-message-surface', '#173b4a')
       );
       await expect(surface).toHaveCSS('background-color', 'rgb(23, 59, 74)');
       const image = dialog.getByRole('img', { name: 'Sample image', exact: true });

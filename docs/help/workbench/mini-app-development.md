@@ -1,6 +1,6 @@
 ---
 title: 开发小程序
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # 开发小程序
@@ -28,7 +28,10 @@ lastUpdated: 2026-12-23
 
 ## 界面与配色 {#ui}
 
-标准界面可直接使用内置 Vue 和 [MAR UI](mini-apps/ui.md)，无需安装。可以跟随工作台主题，也可以[自定义配色](mini-apps/ui.md#theme)。
+- **小窗（Widget）**：优先使用 MAR UI 标准控件，默认跟随工作台主题配色。
+- **独立页（Standalone）**：以用户意图为先，按需使用 MAR UI 标准控件。
+
+开始使用 MAR UI 控件前，先查[控件目录和对应示例](mini-apps/ui.md)。主题变量与自定义配色见[主题参考](mini-apps/ui.md#theme)。
 
 ## 记录与本地草稿 {#store}
 
@@ -65,7 +68,7 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 ```js
 const { surface } = await mar.app.context.get();
-document.body.classList.toggle('compact', surface === 'widget');
+document.body.dataset.surface = surface;
 ```
 
-小窗先展示摘要和一个主要动作。允许换行，长列表在内容区滚动；改变尺寸时保留输入和焦点。独立页和小窗使用相同的[记录键和修订规则](#store)，不要假定切换入口后页面内存还在。分别预览两个入口，检查窄屏、键盘、空态和[配色](mini-apps/ui.md#theme)。
+调整小窗大小时保留输入和焦点。独立页和小窗使用相同的[记录键和修订规则](#store)，不要假定切换入口后页面内存还在。分别预览两个入口，检查窄屏、键盘、空态和[配色](mini-apps/ui.md#theme)。

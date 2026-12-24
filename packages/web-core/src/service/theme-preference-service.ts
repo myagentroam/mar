@@ -1,6 +1,7 @@
 import { computed, ref, type Ref } from 'vue';
 import {
   CUSTOM_THEME_TOKENS,
+  themeStyles,
   type BuiltinTheme,
   type CustomTheme,
   type ThemePreference
@@ -112,7 +113,7 @@ export function createThemePreferenceService(
   function apply(): void {
     const root = document.documentElement;
     for (const token of appliedTokens) root.style.removeProperty(token);
-    const colors = activeColors.value;
+    const colors = active.value ? themeStyles(activeColors.value, palette(baseTheme.value)) : {};
     appliedTokens = Object.keys(colors);
     applyThemePreference(baseTheme.value);
     if (active.value) root.setAttribute('data-custom-theme', '');

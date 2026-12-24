@@ -27,7 +27,7 @@
 /* Passive and selectable hints share one inset, without the native popover padding. */
 .mar-ui-popup[role='tooltip'] {
   --mar-ui-popup-radius: var(--mar-ui-radius-selection);
-  --mar-ui-overlay-shadow: var(--mar-ui-tooltip-shadow);
+  --mar-ui-overlay-shadow: 0 2px 8px var(--mar-ui-shadow-medium);
   --mar-ui-popup-padding: 6px 10px;
   padding: 0;
   font-size: var(--mar-ui-font-size-meta);

@@ -794,8 +794,8 @@ test('Markdown copy hints share the tooltip host across content replacement and 
 
 async function expectHintChrome(hint: Locator) {
   await hint.page().evaluate(() => {
-    document.documentElement.style.setProperty('--mar-control-bg-color-overlay', '#25364940');
-    document.documentElement.style.setProperty('--mar-overlay-border', '#7689a1');
+    document.documentElement.style.setProperty('--mar-ui-message-surface', '#25364940');
+    document.documentElement.style.setProperty('--mar-ui-overlay-border', '#7689a1');
   });
   await expect(hint).toHaveAttribute('data-arrow', '');
   await expect(hint).toHaveCSS('border-radius', '8px');
@@ -2224,7 +2224,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(second).toHaveCSS('transform', 'none');
     expect((await second.boundingBox())?.x).toBe(before?.x);
     await page.evaluate(() =>
-      document.documentElement.style.setProperty('--mar-fill-selection', 'rgb(61, 66, 71)')
+      document.documentElement.style.setProperty('--mar-ui-fill-selection', 'rgb(61, 66, 71)')
     );
     await second.click();
     await expect(second).toHaveCSS('background-color', 'rgb(61, 66, 71)');

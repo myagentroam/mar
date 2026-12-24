@@ -133,8 +133,8 @@ test('Console focus and link colors are independent in built-in and custom theme
     await expect(button).toHaveCSS('outline-color', 'rgb(117, 183, 255)');
     await expect(link).toHaveCSS('color', 'rgb(117, 183, 255)');
     await root.evaluate((element) => {
-      element.style.setProperty('--mar-control-focus', '#ffcc66');
-      element.style.setProperty('--mar-link-text', '#99ffff');
+      element.style.setProperty('--mar-ui-control-focus', '#ffcc66');
+      element.style.setProperty('--mar-ui-link-text-color', '#99ffff');
     });
     await expect(button).toHaveCSS('outline-color', 'rgb(255, 204, 102)');
     await expect(link).toHaveCSS('color', 'rgb(153, 255, 255)');

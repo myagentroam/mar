@@ -413,8 +413,8 @@ for (const theme of ['daylight', 'dark']) {
       );
       await expectSendColors(fill, foreground);
       await page.locator('html').evaluate((root) => {
-        root.style.setProperty('--mar-color-danger-bg', '#411322');
-        root.style.setProperty('--mar-control-color-danger', '#ff99aa');
+        root.style.setProperty('--mar-ui-color-danger-bg', '#411322');
+        root.style.setProperty('--mar-ui-control-color-danger', '#ff99aa');
       });
       await expectStopFill();
       await expect.poll(usageFill).toBe('#8ac7ff');

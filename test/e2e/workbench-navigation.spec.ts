@@ -248,8 +248,8 @@ test('Custom translucent selection and hover are painted once across the whole t
 }) => {
   await page.goto(`${fixture.url}workbench-navigation.html`);
   await page.evaluate(() => {
-    document.documentElement.style.setProperty('--mar-fill-selection', '#34567880');
-    document.documentElement.style.setProperty('--mar-fill-row-hover', '#98765440');
+    document.documentElement.style.setProperty('--mar-ui-fill-selection', '#34567880');
+    document.documentElement.style.setProperty('--mar-ui-fill-row-hover', '#98765440');
   });
   const inactive = page.locator('[data-tab-id="protocol"]');
   const button = inactive.getByRole('tab');

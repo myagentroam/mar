@@ -12,6 +12,7 @@
   "exports": {
     "./code-syntax.css": "./styles/code-syntax-theme.css",
     "./code-highlighter": "./syntax/code-highlighter.ts",
+    "./theme.css": "./styles/theme.css",
     "./styles.css": "./styles/base.css",
     "./alert": "./components/alert/index.ts",
     "./button": "./components/button/index.ts",

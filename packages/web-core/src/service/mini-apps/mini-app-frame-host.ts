@@ -1,3 +1,4 @@
+import themeCss from '@myagentroam/mar-ui/theme.css?inline';
 import { miniAppTheme } from './mini-app-theme.js';
 import { ApiError } from '../../util/api-error.js';
 import type { createMiniAppLocalStorage } from './mini-app-local-storage.js';
@@ -79,7 +80,8 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
       return;
     window.removeEventListener('message', connect);
     port = event.ports[0]!;
-    port.postMessage({ type: 'appearance', ...miniAppTheme() });
+    // Install the shared stylesheet once, including for plain HTML without mar:ui.
+    port.postMessage({ type: 'appearance', themeCss, ...miniAppTheme() });
     observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['class', 'style', 'data-theme', 'lang', 'data-custom-theme']

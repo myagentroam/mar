@@ -1,80 +1,25 @@
 import { z } from 'zod';
 
-/** Only palette values may enter the developer guide; no CSS expressions or arbitrary text. */
-export const miniAppColorNames = [
-  'bg',
-  'surface',
-  'fill-selection',
-  'fill-row-hover',
-  'text',
-  'muted',
-  'border',
-  'accent',
-  'on-accent',
-  'danger',
-  'focus'
-] as const;
-
-/** Inheritable MAR UI colors, excluding dimensions, shadows and component-private state. */
+/** A message carries design context, not the frame's theme or component state. */
 export const miniAppUiColorNames = [
-  'ui-action-hover-overlay',
+  'ui-bg-page',
   'ui-bg-panel',
   'ui-bg-subtle',
-  'ui-border-default',
-  'ui-border-medium',
-  'ui-border-subtle',
-  'ui-color-danger-bg',
-  'ui-color-danger-text',
-  'ui-color-success-bg',
-  'ui-color-success-text',
-  'ui-color-warning-bg',
-  'ui-color-warning-text',
-  'ui-control-color-danger',
-  'ui-control-color-warning',
-  'ui-control-focus',
-  'ui-control-intent-fg',
-  'ui-control-intent-fill-base',
-  'ui-control-link-hover',
-  'ui-control-link-text',
-  'ui-control-primary-active',
-  'ui-control-primary-bg',
-  'ui-control-primary-fg',
-  'ui-control-primary-hover',
-  'ui-dialog-scrim',
-  'ui-dialog-surface',
-  'ui-fill-row-hover',
-  'ui-fill-selection',
-  'ui-fill-soft',
-  'ui-fill-subtle',
-  'ui-form-border',
-  'ui-form-border-focus',
-  'ui-form-border-hover',
-  'ui-input-border',
-  'ui-input-border-focus',
-  'ui-input-border-hover',
-  'ui-link-hover-text-color',
-  'ui-link-text-color',
-  'ui-loading-mask',
-  'ui-message-error-color',
-  'ui-message-success-color',
-  'ui-message-surface',
-  'ui-message-warning-color',
-  'ui-overlay-border',
-  'ui-overlay-row-hover',
-  'ui-overlay-surface',
-  'ui-primary-button-active',
-  'ui-primary-button-bg',
-  'ui-primary-button-border',
-  'ui-primary-button-fg',
-  'ui-primary-button-hover',
-  'ui-scrollbar-thumb',
-  'ui-table-bg',
-  'ui-table-header-bg',
-  'ui-table-row-hover-bg',
-  'ui-text-disabled',
-  'ui-text-muted',
   'ui-text-primary',
-  'ui-text-secondary'
+  'ui-text-secondary',
+  'ui-text-muted',
+  'ui-border-default',
+  'ui-border-subtle',
+  'ui-color-accent',
+  'ui-color-on-accent',
+  'ui-fill-selection',
+  'ui-fill-row-hover',
+  'ui-color-success-text',
+  'ui-color-success-bg',
+  'ui-color-warning-text',
+  'ui-color-warning-bg',
+  'ui-color-danger-text',
+  'ui-color-danger-bg'
 ] as const;
 // Allow literal hex and numeric RGB only, never arbitrary CSS in the model prompt.
 const decimal = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
@@ -89,7 +34,7 @@ export const miniAppColorSchema = z
   .max(64)
   .refine((value) => /^#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/iu.test(value) || rgb.test(value));
 export const miniAppPaletteSchema = z
-  .record(z.enum([...miniAppColorNames, ...miniAppUiColorNames]), miniAppColorSchema)
+  .record(z.enum(miniAppUiColorNames), miniAppColorSchema)
   .refine((colors) => Object.keys(colors).length > 0);
 export type MiniAppPalette = z.infer<typeof miniAppPaletteSchema>;
 

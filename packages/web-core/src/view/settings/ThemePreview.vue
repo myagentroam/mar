@@ -4,6 +4,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { themeStyles } from '../../model/custom-theme.js';
 import { themeColorScheme } from '../../util/custom-theme.js';
 defineProps<{
   name: string;
@@ -19,7 +20,7 @@ const sampleInput = ref('');
     class="mar-theme-preview"
     :class="{ expanded }"
     :data-theme="themeColorScheme(colors)"
-    :style="colors"
+    :style="themeStyles(colors)"
     role="group"
     :aria-label="t('customThemes.preview')"
   >

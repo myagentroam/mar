@@ -72,13 +72,37 @@ function handleClick(event: MouseEvent): void {
   </component>
 </template>
 
+<style>
+/* Resolve intent mixing at the nearest theme boundary, including nested previews. */
+:root,
+.mar-theme-preview {
+  --_mar-button-intent-fg: #ffffff;
+  --_mar-button-intent-fill-base: #000000;
+  --_mar-button-intent-fill-strength: 100%;
+  --_mar-button-intent-hover-strength: 90%;
+  --_mar-button-intent-active-strength: 82%;
+  --_mar-button-intent-border-strength: 100%;
+  --_mar-button-intent-hover-border-strength: 90%;
+}
+:root[data-theme='dark'],
+.mar-theme-preview[data-theme='dark'] {
+  --_mar-button-intent-fg: initial;
+  --_mar-button-intent-fill-base: var(--mar-ui-bg-panel);
+  --_mar-button-intent-fill-strength: 8%;
+  --_mar-button-intent-hover-strength: 12%;
+  --_mar-button-intent-active-strength: 16%;
+  --_mar-button-intent-border-strength: 64%;
+  --_mar-button-intent-hover-border-strength: 64%;
+}
+</style>
+
 <style scoped>
 .mar-ui-button:is(.mar-icon-action, .mar-text-action) {
   --mar-ui-button-bg: transparent;
   --mar-ui-button-border: transparent;
-  --mar-ui-button-hover-bg: var(--mar-action-hover-bg);
+  --mar-ui-button-hover-bg: var(--mar-ui-action-hover-bg);
   --mar-ui-button-hover-border: transparent;
-  --mar-ui-button-active-bg: var(--mar-action-hover-bg);
+  --mar-ui-button-active-bg: var(--mar-ui-action-hover-bg);
   --mar-ui-button-active-border: transparent;
   --mar-ui-button-disabled-bg: transparent;
   --mar-ui-button-disabled-border: transparent;
@@ -92,7 +116,7 @@ function handleClick(event: MouseEvent): void {
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, [aria-disabled='true']) {
-  background: var(--mar-action-hover-bg);
+  background: var(--mar-ui-action-hover-bg);
   color: var(--mar-ui-button-hover-fg);
 }
 
@@ -101,8 +125,8 @@ function handleClick(event: MouseEvent): void {
     .is-disabled,
     [aria-disabled='true']
   ) {
-  --mar-ui-button-hover-bg: var(--mar-action-hover-bg);
-  --mar-ui-button-active-bg: var(--mar-action-hover-bg);
+  --mar-ui-button-hover-bg: var(--mar-ui-action-hover-bg);
+  --mar-ui-button-active-bg: var(--mar-ui-action-hover-bg);
   --mar-ui-button-hover-fg: var(--mar-action-hover-color, var(--mar-ui-text-primary));
   --mar-ui-button-active-fg: var(--mar-ui-button-hover-fg);
 }
@@ -206,31 +230,31 @@ function handleClick(event: MouseEvent): void {
   --mar-ui-button-tone: var(--mar-ui-control-color-warning);
 }
 .mar-ui-button:is(.mar-ui-button--danger, .mar-ui-button--warning) {
-  --mar-ui-button-fg: var(--mar-ui-control-intent-fg, var(--mar-ui-button-tone));
+  --mar-ui-button-fg: var(--_mar-button-intent-fg, var(--mar-ui-button-tone));
   --mar-ui-button-bg: color-mix(
     in srgb,
-    var(--mar-ui-button-tone) var(--mar-ui-control-intent-fill-strength),
-    var(--mar-ui-control-intent-fill-base)
+    var(--mar-ui-button-tone) var(--_mar-button-intent-fill-strength),
+    var(--_mar-button-intent-fill-base)
   );
   --mar-ui-button-border: color-mix(
     in srgb,
-    var(--mar-ui-button-tone) var(--mar-ui-control-intent-border-strength),
+    var(--mar-ui-button-tone) var(--_mar-button-intent-border-strength),
     var(--mar-ui-bg-panel)
   );
   --mar-ui-button-hover-bg: color-mix(
     in srgb,
-    var(--mar-ui-button-tone) var(--mar-ui-control-intent-hover-strength),
-    var(--mar-ui-control-intent-fill-base)
+    var(--mar-ui-button-tone) var(--_mar-button-intent-hover-strength),
+    var(--_mar-button-intent-fill-base)
   );
   --mar-ui-button-hover-border: color-mix(
     in srgb,
-    var(--mar-ui-button-tone) var(--mar-ui-control-intent-hover-border-strength),
-    var(--mar-ui-control-intent-fill-base)
+    var(--mar-ui-button-tone) var(--_mar-button-intent-hover-border-strength),
+    var(--_mar-button-intent-fill-base)
   );
   --mar-ui-button-active-bg: color-mix(
     in srgb,
-    var(--mar-ui-button-tone) var(--mar-ui-control-intent-active-strength),
-    var(--mar-ui-control-intent-fill-base)
+    var(--mar-ui-button-tone) var(--_mar-button-intent-active-strength),
+    var(--_mar-button-intent-fill-base)
   );
   --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
 }

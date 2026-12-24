@@ -67,7 +67,7 @@ for (const theme of ['daylight', 'dark', 'custom']) {
       if (theme === 'custom') {
         await page.evaluate(() => {
           document.documentElement.style.setProperty('--mar-conversation-activity-fg', '#854e9a');
-          document.documentElement.style.setProperty('--mar-control-color-success', '#23834a');
+          document.documentElement.style.setProperty('--mar-ui-control-color-success', '#23834a');
         });
         await expect(badge).toHaveCSS('background-color', 'rgb(35, 131, 74)');
       }

@@ -167,6 +167,7 @@ function fileView(standaloneFileMode = false) {
       document.documentElement.dataset['fileNotice'] = message;
     },
     standaloneFileMode,
+    htmlAvailable: query.has('html-handoff'),
     onOpenHtmlPreview: (path: string) => {
       htmlPath.value = path;
     }

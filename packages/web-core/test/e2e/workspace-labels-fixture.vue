@@ -12,7 +12,7 @@ const workspaceProps = {
   mobileViewport: false,
   canLoadMore: false,
   loadingMore: false,
-  active: false,
+  active: true,
   watchStatus: 'ready' as const,
   nodeReady: false,
   loading: false,

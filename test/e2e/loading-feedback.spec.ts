@@ -299,7 +299,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.screenshot({ path: testInfo.outputPath(`read-loading-${width}.png`) });
       await page
         .locator('html')
-        .evaluate((element) => element.style.setProperty('--mar-control-primary-bg', '#a64bd4'));
+        .evaluate((element) => element.style.setProperty('--mar-ui-control-primary-bg', '#a64bd4'));
       for (const loading of previews)
         await expectReadIndicator(loading.locator('.mar-busy-indicator'), 1.25);
       for (const indicator of indicators) await expectReadIndicator(indicator, 0.875);

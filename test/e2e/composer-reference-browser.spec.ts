@@ -304,7 +304,7 @@ test('mixed results render once and session selection removes the trigger in one
 test('file insertion, quick prompt and their undo preserve surrounding text', async ({ page }) => {
   await page.goto(`${fixture.url}/composer-reference-browser.html`);
   await page.locator('html').evaluate((element) => {
-    element.style.setProperty('--mar-control-bg-color-overlay', '#25364940');
+    element.style.setProperty('--mar-ui-message-surface', '#25364940');
   });
   const editor = page.locator('textarea.composer-input');
   await editor.fill('before @alphaSuffix after');

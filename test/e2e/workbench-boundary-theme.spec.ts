@@ -4,7 +4,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 // @test-covers packages/web-core/src/styles/theme.css
-// @test-covers packages/web-core/src/styles/mar-ui-theme.css
+// @test-covers packages/mar-ui/styles/theme.css
 // @test-covers packages/web-core/src/view/workbench/WorkbenchAside.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchSurface.vue
 // @test-covers packages/mar-ui/components/segmented/MarSegmented.vue

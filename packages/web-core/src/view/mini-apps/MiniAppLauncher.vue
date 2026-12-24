@@ -775,7 +775,11 @@ small {
   height: 12px;
 }
 .tile-actions {
-  --mar-action-hover-bg: color-mix(in srgb, var(--mar-fill-selection), var(--mar-text-primary) 22%);
+  --mar-ui-action-hover-bg: color-mix(
+    in srgb,
+    var(--mar-fill-selection),
+    var(--mar-text-primary) 22%
+  );
   position: relative;
   width: 20px;
   height: 20px;

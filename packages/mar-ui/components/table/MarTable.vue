@@ -482,7 +482,7 @@ ColumnView.props = ['loading', 'empty'];
   position: relative;
   min-inline-size: 0;
   inline-size: 100%;
-  background: var(--mar-ui-table-bg);
+  background: var(--mar-ui-bg-panel);
   color: var(--mar-ui-text-primary);
   font-size: calc(var(--mar-ui-font-size-body) - 1px);
 }
@@ -557,7 +557,7 @@ ColumnView.props = ['loading', 'empty'];
   color: var(--mar-ui-text-secondary);
 }
 .mar-ui-table__loading.has-rows {
-  background: color-mix(in srgb, var(--mar-ui-table-bg) 55%, transparent);
+  background: color-mix(in srgb, var(--mar-ui-bg-panel) 55%, transparent);
 }
 .mar-ui-table__loading :slotted([role='progressbar'] > *) {
   vertical-align: middle;

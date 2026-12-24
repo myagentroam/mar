@@ -34,12 +34,12 @@ for (const scheme of ['Light', 'Dark']) {
           await page.locator('html').evaluate((element) => {
             for (const [token, value] of Object.entries({
               '--mar-conversation-activity-fg': '#bf6ac9',
-              '--mar-control-focus': '#8899aa',
-              '--mar-text-primary': '#dae5cf',
-              '--mar-text-secondary': '#b6c3af',
-              '--mar-text-disabled': '#8293a4',
-              '--mar-fill-row-hover': '#334455',
-              '--mar-overlay-row-hover': '#394b5c'
+              '--mar-ui-control-focus': '#8899aa',
+              '--mar-ui-text-primary': '#dae5cf',
+              '--mar-ui-text-secondary': '#b6c3af',
+              '--mar-ui-text-disabled': '#8293a4',
+              '--mar-ui-fill-row-hover': '#334455',
+              '--mar-ui-overlay-row-hover': '#394b5c'
             }))
               element.style.setProperty(token, value);
           });

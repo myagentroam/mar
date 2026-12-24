@@ -14,6 +14,7 @@ export async function startMiniAppFixture({ image = false } = {}) {
       entryPoints: ['packages/web-core/test/e2e/mini-app-runtime-app.ts'],
       bundle: true,
       write: false,
+      loader: { '.css': 'text' },
       platform: 'browser'
     }),
     readFile('mar-web-console/public/mini-app-sdk.js')

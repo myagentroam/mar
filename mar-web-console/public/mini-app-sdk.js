@@ -56,6 +56,7 @@
       pending.set(id, { resolve, reject, method });
     });
   }
+  let appliedColors = [];
   port1.onmessage = ({ data }) => {
     if (data.type === 'navigate') {
       if (location.hash !== data.path) location.hash = data.path;
@@ -66,7 +67,14 @@
       root.lang = data.locale;
       root.style.colorScheme = data.theme;
       root.dataset.theme = data.theme;
-      root.classList.add('mar-theme-preview');
+      if (data.themeCss) {
+        const sheet = document.createElement('style');
+        sheet.textContent = data.themeCss;
+        document.head.prepend(sheet);
+      }
+      // Each event replaces the previous set; never clear an application's own styles.
+      for (const name of appliedColors) root.style.removeProperty(name);
+      appliedColors = Object.keys(data.properties);
       root.dataset.marTheme = data.theme;
       for (const [name, value] of Object.entries(data.properties))
         root.style.setProperty(name, value);

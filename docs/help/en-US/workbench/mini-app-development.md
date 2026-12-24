@@ -1,6 +1,6 @@
 ---
 title: Develop a Mini App
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # Develop a Mini App
@@ -28,7 +28,10 @@ For bilingual apps, put the English `name`, `shortName`, and `description` at th
 
 ## Interface and colors {#ui}
 
-Use built-in Vue and [MAR UI](mini-apps/ui.md) for standard interfaces without installing packages. Follow the workbench theme or [choose your own colors](mini-apps/ui.md#theme).
+- **Widget:** Prefer standard MAR UI controls and the workbench theme by default.
+- **Standalone:** Prioritize the user's intent. Use standard MAR UI controls when they fit.
+
+Before using MAR UI controls, read the [catalog and relevant examples](mini-apps/ui.md). See the [theme reference](mini-apps/ui.md#theme) for theme variables and custom palettes.
 
 ## Records and local drafts {#store}
 
@@ -65,7 +68,7 @@ In a module script, use the actual surface, not screen width, to choose content.
 
 ```js
 const { surface } = await mar.app.context.get();
-document.body.classList.toggle('compact', surface === 'widget');
+document.body.dataset.surface = surface;
 ```
 
-Start with a summary and one primary action. Wrap text, scroll long lists within the content area and keep focus and input on resize. Share [record keys and revisions](#store) across surfaces; do not rely on page memory surviving a switch. Preview both surfaces and check narrow widths, keyboard access, empty states and [colors](mini-apps/ui.md#theme).
+Keep focus and input when the widget is resized. Share [record keys and revisions](#store) across surfaces; do not rely on page memory surviving a switch. Preview both surfaces and check narrow widths, keyboard access, empty states and [colors](mini-apps/ui.md#theme).

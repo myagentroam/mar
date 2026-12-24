@@ -329,7 +329,7 @@ for (const [width, radii] of [
     expect(levels).toEqual(radii.map((value) => `${value}px`));
     await page
       .locator('html')
-      .evaluate((el) => el.style.setProperty('--mar-overlay-border', '#7689a1'));
+      .evaluate((el) => el.style.setProperty('--mar-ui-overlay-border', '#7689a1'));
     for (const [trigger, panel, role] of [
       [sample.getByRole('combobox', { name: 'MAR choice' }), sample.getByRole('listbox'), 'option'],
       [sample.getByRole('button', { name: 'MAR commands' }), sample.getByRole('menu'), 'menuitem']
@@ -763,11 +763,11 @@ test('Message, Dialog and MessageBox close controls share the icon action surfac
   await expect(page.getByTestId('show-info-feedback')).toBeVisible();
   await page.evaluate(() => {
     for (const [token, value] of Object.entries({
-      '--mar-action-hover-overlay': 'rgba(52, 86, 120, 0.5)',
-      '--mar-text-primary': '#ddeeff',
-      '--mar-text-secondary': '#8899aa',
+      '--mar-ui-action-hover-overlay': 'rgba(52, 86, 120, 0.5)',
+      '--mar-ui-text-primary': '#ddeeff',
+      '--mar-ui-text-secondary': '#8899aa',
       '--mar-conversation-activity-fg': '#5d97d8',
-      '--mar-control-focus': '#a5a5a5'
+      '--mar-ui-control-focus': '#a5a5a5'
     }))
       document.documentElement.style.setProperty(token, value);
   });
@@ -847,8 +847,8 @@ for (const scheme of ['Dark', 'Light']) {
       if (custom)
         await page.evaluate((dark) => {
           const root = document.documentElement.style;
-          root.setProperty('--mar-control-color-warning', dark ? '#ffeda8' : '#2b1900');
-          root.setProperty('--mar-control-color-danger', dark ? '#ffd2dd' : '#300511');
+          root.setProperty('--mar-ui-control-color-warning', dark ? '#ffeda8' : '#2b1900');
+          root.setProperty('--mar-ui-control-color-danger', dark ? '#ffd2dd' : '#300511');
         }, scheme === 'Dark');
       for (const width of [1440, 390]) {
         await page.setViewportSize({ width, height: 900 });
@@ -942,8 +942,8 @@ for (const scheme of ['Light', 'Dark']) {
     for (const custom of [false, true]) {
       if (custom)
         await page.locator('html').evaluate((root) => {
-          root.style.setProperty('--mar-fill-row-hover', '#345678');
-          root.style.setProperty('--mar-text-primary', '#e5d6c7');
+          root.style.setProperty('--mar-ui-fill-row-hover', '#345678');
+          root.style.setProperty('--mar-ui-text-primary', '#e5d6c7');
         });
       await trigger.click();
       const item = page.getByRole('menuitem', { name: 'Rename', exact: true });
@@ -1454,12 +1454,12 @@ for (const scheme of ['Light', 'Dark']) {
         await page.locator('html').evaluate((element) => {
           for (const [token, value] of Object.entries({
             '--mar-conversation-activity-fg': '#bf6ac9',
-            '--mar-control-focus': '#9c9c9c',
-            '--mar-text-primary': '#dae5cf',
-            '--mar-text-disabled': '#8293a4',
-            '--mar-border-medium': '#718293',
-            '--mar-fill-row-hover': '#334455',
-            '--mar-fill-selection': '#445566'
+            '--mar-ui-control-focus': '#9c9c9c',
+            '--mar-ui-text-primary': '#dae5cf',
+            '--mar-ui-text-disabled': '#8293a4',
+            '--mar-ui-border-medium': '#718293',
+            '--mar-ui-fill-row-hover': '#334455',
+            '--mar-ui-fill-selection': '#445566'
           }))
             element.style.setProperty(token, value);
         });
@@ -1680,13 +1680,13 @@ for (const scheme of ['Light', 'Dark']) {
       if (custom)
         await page.locator('html').evaluate((element) => {
           for (const [token, value] of Object.entries({
-            '--mar-text-primary': '#dae5cf',
-            '--mar-text-secondary': '#a5b6c7',
+            '--mar-ui-text-primary': '#dae5cf',
+            '--mar-ui-text-secondary': '#a5b6c7',
             '--mar-conversation-activity-fg': '#bf6ac9',
-            '--mar-control-focus': '#9c9c9c',
-            '--mar-fill-row-hover': '#334455',
-            '--mar-fill-selection': '#445566',
-            '--mar-border-medium': '#718293'
+            '--mar-ui-control-focus': '#9c9c9c',
+            '--mar-ui-fill-row-hover': '#334455',
+            '--mar-ui-fill-selection': '#445566',
+            '--mar-ui-border-medium': '#718293'
           }))
             element.style.setProperty(token, value);
         });
@@ -1981,10 +1981,13 @@ for (const scheme of ['Light', 'Dark']) {
           resolvedColorToHex(await apply.evaluate((element) => getComputedStyle(element).color))
         )
         .toBe(palette.utility);
+      await page.mouse.move(0, 0);
       await help.focus();
       await help.press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Theme color reference', exact: true });
       await expect(dialog).toBeVisible();
+      // Escape belongs to the hovered action's tooltip until it finishes closing.
+      await expect(page.locator('[role=tooltip]:popover-open')).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await more.focus();
@@ -1996,9 +1999,9 @@ for (const scheme of ['Light', 'Dark']) {
       });
       await page.keyboard.press('Escape');
       await page.locator('html').evaluate((element) => {
-        element.style.setProperty('--mar-text-primary', '#d9e2d0');
+        element.style.setProperty('--mar-ui-text-primary', '#d9e2d0');
         element.style.setProperty('--mar-conversation-activity-fg', '#8a4fc7');
-        element.style.setProperty('--mar-action-hover-overlay', 'rgba(52, 86, 120, 0.5)');
+        element.style.setProperty('--mar-ui-action-hover-overlay', 'rgba(52, 86, 120, 0.5)');
       });
       for (const control of [help, more]) {
         await control.hover();
@@ -2291,14 +2294,14 @@ for (const [scheme, width] of [
       path: testInfo.outputPath(`standard-fields-${scheme.toLowerCase()}.png`)
     });
     await page.locator('html').evaluate((element) => {
-      element.style.setProperty('--mar-border-default', '#5c7097');
-      element.style.setProperty('--mar-border-subtle', '#4e5e73');
-      element.style.setProperty('--mar-border-medium', '#718293');
-      element.style.setProperty('--mar-text-secondary', '#93a5b6');
+      element.style.setProperty('--mar-ui-border-default', '#5c7097');
+      element.style.setProperty('--mar-ui-border-subtle', '#4e5e73');
+      element.style.setProperty('--mar-ui-border-medium', '#718293');
+      element.style.setProperty('--mar-ui-text-secondary', '#93a5b6');
       element.style.setProperty('--mar-conversation-activity-fg', '#bf6ac9');
-      element.style.setProperty('--mar-control-focus', '#9c9c9c');
-      element.style.setProperty('--mar-overlay-border', '#7689a1');
-      element.style.setProperty('--mar-overlay-surface', '#37485e80');
+      element.style.setProperty('--mar-ui-control-focus', '#9c9c9c');
+      element.style.setProperty('--mar-ui-overlay-border', '#7689a1');
+      element.style.setProperty('--mar-ui-overlay-surface', '#37485e80');
     });
     await check();
     for (const [trigger, selector] of [
@@ -2422,10 +2425,10 @@ test('theme preview input uses its own palette independently of the active theme
   // The same custom palette must produce the same field states in both scheme contexts.
   for (const root of [page.locator('html'), preview]) {
     await root.evaluate((element) => {
-      element.style.setProperty('--mar-border-default', '#54687a');
-      element.style.setProperty('--mar-border-strong', '#8594ae');
-      element.style.setProperty('--mar-text-muted', '#b7c4d8');
-      element.style.setProperty('--mar-text-secondary', '#d4dff0');
+      element.style.setProperty('--mar-ui-border-default', '#54687a');
+      element.style.setProperty('--mar-ui-border-strong', '#8594ae');
+      element.style.setProperty('--mar-ui-text-muted', '#b7c4d8');
+      element.style.setProperty('--mar-ui-text-secondary', '#d4dff0');
     });
   }
   const custom = async (field: Locator) => {

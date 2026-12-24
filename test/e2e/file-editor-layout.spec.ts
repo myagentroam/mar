@@ -775,7 +775,7 @@ for (const shape of ['small', 'landscape', 'portrait']) {
     await page.goto(`${fixture.url}file-editor-layout.html?image=${shape}`);
     const surface = page.locator('.file-preview-surface');
     await surface.evaluate((el: HTMLElement) =>
-      el.style.setProperty('--mar-control-bg-color-overlay', '#173b4a')
+      el.style.setProperty('--mar-ui-message-surface', '#173b4a')
     );
     await expect(surface).toHaveCSS('background-color', 'rgb(23, 59, 74)');
     const image = surface.getByRole('img', { name: 'sample.svg', exact: true });
@@ -1018,7 +1018,7 @@ for (const theme of ['light', 'dark']) {
     });
     await expect(selection).toHaveCSS('background-color', before);
     await page.locator('html').evaluate((element) => {
-      element.style.setProperty('--mar-fill-selection', '#424242');
+      element.style.setProperty('--mar-ui-fill-selection', '#424242');
     });
     await expect
       .poll(() => selection.evaluate((element) => getComputedStyle(element).backgroundColor))

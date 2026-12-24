@@ -2245,7 +2245,7 @@ for (const theme of ['daylight', 'dark']) {
 
       // Registered surface tokens and the shared syntax palette remain live CSS consumers.
       await block.evaluate((element) => {
-        element.style.setProperty('--mar-fill-subtle', 'rgb(30, 40, 50)');
+        element.style.setProperty('--mar-ui-fill-subtle', 'rgb(30, 40, 50)');
         element.style.setProperty('--mar-editor-keyword', 'rgb(90, 180, 210)');
       });
       await expect(block).toHaveCSS('background-color', 'rgb(30, 40, 50)');

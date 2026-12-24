@@ -252,14 +252,14 @@ const MessageBody = () => props.message;
   color: var(--mar-ui-text-secondary);
 }
 [data-tone='warning'] > .mar-message-box__icon {
-  color: var(--mar-ui-message-warning-color);
+  color: var(--mar-ui-control-color-warning);
 }
 [data-tone='error'] > .mar-message-box__icon,
 .mar-message-box__error {
-  color: var(--mar-ui-message-error-color);
+  color: var(--mar-ui-control-color-danger);
 }
 [data-tone='success'] > .mar-message-box__icon {
-  color: var(--mar-ui-message-success-color);
+  color: var(--mar-ui-control-color-success);
 }
 .mar-message-box__error {
   margin-block: 6px 0;

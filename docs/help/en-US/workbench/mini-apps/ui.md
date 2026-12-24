@@ -1,11 +1,11 @@
 ---
 title: MAR UI catalog
-lastUpdated: 2026-12-23
+lastUpdated: 2026-12-24
 ---
 
 # MAR UI catalog
 
-For forms, filters, tables, dashboards and dialogs, start with built-in Vue and MAR UI. No install, build or network access is required. Native HTML and CSS work well for specialized layouts, games and canvases.
+MAR UI is bundled with Vue and requires no installation, build step or network access. For widgets, prefer standard MAR UI controls and the workbench theme by default. For standalone apps, prioritize the user's intent and use MAR UI controls when they fit.
 
 Choose a task below for props, events and runnable examples. Do not assume other libraries’ APIs.
 
@@ -41,7 +41,7 @@ A plain HTML page can use `mar.app` directly. For Vue, import from `mar:ui` in a
 </script>
 ```
 
-Use `--mar-bg`, `--mar-text`, and `--mar-accent`. Redraw charts on `mar:themechange`. Read `theme`, `locale`, and `mode` with `mar.app.context.get()`. Use `mar.app.open({path:'#/reports/1'})` to locate a record in this app; do not include credentials or commands. Read `location.hash` at startup and on `hashchange`. Navigation does not confirm a save.
+Use the public `--mar-ui-*` variables and redraw charts on `mar:themechange`. Do not depend on internal workbench CSS variables. Read `theme`, `locale`, and `mode` with `mar.app.context.get()`. Use `mar.app.open({path:'#/reports/1'})` to locate a record in this app; do not include credentials or commands. Read `location.hash` at startup and on `hashchange`. Navigation does not confirm a save.
 
 ## Forms and inputs {#forms}
 
@@ -464,44 +464,44 @@ Use `--mar-bg`, `--mar-text`, and `--mar-accent`. Redraw charts on `mar:themecha
 
 ## Theme and custom colors {#theme}
 
-Follow the workbench by default. A chart or brand panel can override a few colors; games, canvases and branded pages can use an independent palette. `themeColor` and `backgroundColor` in `app.json` affect installation appearance, not page CSS.
+Use the public `--mar-ui-*` variables below, not internal workbench variables. `themeColor` and `backgroundColor` in `app.json` affect installation appearance, not page CSS.
 
 When you ask the Agent to build an app in a workbench chat, it can use the colors at the time you sent the message. For a fixed palette, specify the colors you want. A later theme change updates theme-aware CSS, not that snapshot.
 
 ### What the workbench supplies
 
-Every entry page receives theme values automatically, even without Vue. The workbench sends resolved values. The SDK sets these properties, `data-theme` and `color-scheme` on the app’s `html` element before dispatching `mar:themechange` on `window`.
+Every entry page receives theme values automatically, even without Vue. Read live `--mar-ui-*` values with `getComputedStyle(document.documentElement)`, not just inline styles. The root exposes `data-theme` and `color-scheme`. Listen for `mar:themechange` on `window` after updates. Font sizes, radii and motion respond to the app viewport and system preferences.
 
-| Property               | Use                                             |
-| ---------------------- | ----------------------------------------------- |
-| `--mar-bg`             | Page background                                 |
-| `--mar-surface`        | Panel surface                                   |
-| `--mar-text`           | Body text                                       |
-| `--mar-muted`          | Secondary text                                  |
-| `--mar-border`         | Borders                                         |
-| `--mar-accent`         | Accent                                          |
-| `--mar-on-accent`      | Candidate foreground on accent; verify contrast |
-| `--mar-focus`          | Focus ring                                      |
-| `--mar-danger`         | Destructive action text                         |
-| `--mar-fill-row-hover` | Hovered row                                     |
-| `--mar-fill-selection` | Selection fill                                  |
-| `--mar-font`           | Font family                                     |
-| `--mar-radius`         | Surface radius                                  |
+| Property                     | Use                                             |
+| ---------------------------- | ----------------------------------------------- |
+| `--mar-ui-bg-page`           | Page background                                 |
+| `--mar-ui-bg-panel`          | Panel surface                                   |
+| `--mar-ui-text-primary`      | Body text                                       |
+| `--mar-ui-text-secondary`    | Secondary text                                  |
+| `--mar-ui-border-default`    | Borders                                         |
+| `--mar-ui-color-accent`      | Accent                                          |
+| `--mar-ui-color-on-accent`   | Candidate foreground on accent; verify contrast |
+| `--mar-ui-control-focus`     | Focus ring                                      |
+| `--mar-ui-color-danger-text` | Destructive action text                         |
+| `--mar-ui-fill-row-hover`    | Hovered row                                     |
+| `--mar-ui-fill-selection`    | Selection fill                                  |
+| `--mar-ui-font-sans`         | Font family                                     |
+| `--mar-ui-radius-surface`    | Surface radius                                  |
 
 ```css
 body {
   margin: 0;
-  font-family: var(--mar-font, sans-serif);
-  background: var(--mar-bg, Canvas);
-  color: var(--mar-text, CanvasText);
+  font-family: var(--mar-ui-font-sans, sans-serif);
+  background: var(--mar-ui-bg-page, Canvas);
+  color: var(--mar-ui-text-primary, CanvasText);
 }
 .card {
-  background: var(--mar-surface);
-  border: 1px solid var(--mar-border);
-  border-radius: var(--mar-radius);
+  background: var(--mar-ui-bg-panel);
+  border: 1px solid var(--mar-ui-border-default);
+  border-radius: var(--mar-ui-radius-surface);
 }
 :focus-visible {
-  outline: 2px solid var(--mar-focus, Highlight);
+  outline: 2px solid var(--mar-ui-control-focus, Highlight);
   outline-offset: 3px;
 }
 ```
@@ -510,17 +510,17 @@ body {
 
 Use the **component** variables on a wrapper, not just the page accent. For example, the primary button uses separate background, foreground, border, hover and active colors. Fields inside a form use the form border tokens. The example below changes only the order panel. Add an item, hover over a row and tab through the controls to check contrast.
 
-Prefix each name with `--mar-ui-`, for example `--mar-ui-primary-button-bg`. Omitted colors continue to follow the workbench. If `control-intent-fg` has no fixed value, the button uses its own tone. For popups mounted under `body`, apply variables to `body` or to the popup itself, not just its trigger.
+Prefix each name with `--mar-ui-`, for example `--mar-ui-primary-button-bg`. Omitted colors continue to follow the workbench. For popups mounted under `body`, apply variables to `body` or to the popup itself, not just its trigger.
 
-| Area                     | Color names after the prefix                                                                                                                                                                                                                                                            |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Buttons and focus        | `control-focus`, `control-intent-fg`, `control-intent-fill-base`, `control-primary-active`, `control-primary-bg`, `control-primary-fg`, `control-primary-hover`, `primary-button-active`, `primary-button-bg`, `primary-button-border`, `primary-button-fg`, `primary-button-hover`     |
-| Fields                   | `form-border`, `form-border-focus`, `form-border-hover`, `input-border`, `input-border-focus`, `input-border-hover`                                                                                                                                                                     |
-| Tables and selection     | `action-hover-overlay`, `fill-row-hover`, `fill-selection`, `fill-soft`, `fill-subtle`, `scrollbar-thumb`, `table-bg`, `table-header-bg`, `table-row-hover-bg`                                                                                                                          |
-| Panels, borders and text | `bg-panel`, `bg-subtle`, `border-default`, `border-medium`, `border-subtle`, `text-disabled`, `text-muted`, `text-primary`, `text-secondary`                                                                                                                                            |
-| Links                    | `control-link-hover`, `control-link-text`, `link-hover-text-color`, `link-text-color`                                                                                                                                                                                                   |
-| Feedback                 | `color-danger-bg`, `color-danger-text`, `color-success-bg`, `color-success-text`, `color-warning-bg`, `color-warning-text`, `control-color-danger`, `control-color-warning`, `loading-mask`, `message-error-color`, `message-success-color`, `message-surface`, `message-warning-color` |
-| Popups                   | `dialog-scrim`, `dialog-surface`, `overlay-border`, `overlay-row-hover`, `overlay-surface`                                                                                                                                                                                              |
+| Area                     | Color names after the prefix                                                                                                                                                                                                       |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Buttons and focus        | `control-focus`, `control-primary-active`, `control-primary-bg`, `control-primary-fg`, `control-primary-hover`, `primary-button-active`, `primary-button-bg`, `primary-button-border`, `primary-button-fg`, `primary-button-hover` |
+| Fields                   | `form-border`, `form-border-focus`, `form-border-hover`, `input-border`, `input-border-focus`, `input-border-hover`                                                                                                                |
+| Tables and selection     | `action-hover-overlay`, `fill-row-hover`, `fill-selection`, `fill-soft`, `fill-subtle`, `scrollbar-thumb`, `table-header-bg`, `table-row-hover-bg`                                                                                 |
+| Panels, borders and text | `bg-panel`, `bg-subtle`, `border-default`, `border-medium`, `border-subtle`, `text-disabled`, `text-muted`, `text-primary`, `text-secondary`                                                                                       |
+| Links                    | `control-link-hover`, `control-link-text`, `link-hover-text-color`, `link-text-color`                                                                                                                                              |
+| Feedback                 | `color-danger-bg`, `color-danger-text`, `color-success-bg`, `color-success-text`, `color-warning-bg`, `color-warning-text`, `control-color-danger`, `control-color-warning`, `control-color-success`, `message-surface`            |
+| Popups                   | `overlay-scrim`, `overlay-border`, `overlay-row-hover`, `overlay-surface`                                                                                                                                                          |
 
 ```html
 <style>
@@ -532,7 +532,6 @@ Prefix each name with `--mar-ui-`, for example `--mar-ui-primary-button-bg`. Omi
     --mar-ui-primary-button-active: #093c35;
     --mar-ui-input-border-focus: #147064;
     --mar-ui-form-border-focus: #147064;
-    --mar-ui-table-bg: #fff;
     --mar-ui-table-header-bg: #d9f4ec;
     --mar-ui-table-row-hover-bg: #edfaf6;
     --mar-ui-text-primary: #142f29;
@@ -578,7 +577,7 @@ Prefix each name with `--mar-ui-`, for example `--mar-ui-primary-button-bg`. Omi
 ```js
 function refresh() {
   const css = getComputedStyle(document.documentElement);
-  const accent = css.getPropertyValue('--mar-accent').trim();
+  const accent = css.getPropertyValue('--mar-ui-color-accent').trim();
   if (accent)
     document.querySelectorAll('canvas').forEach((canvas) => {
       const ctx = canvas.getContext('2d');
@@ -594,14 +593,14 @@ refresh();
 
 ### Brand accents or independent colors
 
-Define your own properties on a container. Normal sections follow the workbench, `.brand` changes only the accent, and `.studio` stays dark. Do not overwrite the root properties: the next theme update can reset them.
+Define your own properties on a container. Normal sections follow the workbench, `.brand` changes only the accent, and `.studio` stays dark. Do not overwrite the root `--mar-ui-*` properties: the next theme update can reset them.
 
 ```css
 .app {
-  --ink: var(--mar-text, CanvasText);
-  --paper: var(--mar-bg, Canvas);
-  --action: var(--mar-accent, Highlight);
-  --label: var(--mar-on-accent, HighlightText);
+  --ink: var(--mar-ui-text-primary, CanvasText);
+  --paper: var(--mar-ui-bg-page, Canvas);
+  --action: var(--mar-ui-color-accent, Highlight);
+  --label: var(--mar-ui-color-on-accent, HighlightText);
   background: var(--paper);
   color: var(--ink);
   min-height: 100dvh;

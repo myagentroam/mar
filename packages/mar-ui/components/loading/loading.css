@@ -10,7 +10,7 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: var(--mar-ui-loading-mask);
+  background: var(--mar-ui-overlay-scrim);
 }
 
 .mar-ui-loading__indicator {

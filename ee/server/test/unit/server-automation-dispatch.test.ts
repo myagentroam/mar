@@ -209,7 +209,7 @@ test(
       expect(control.automationConnection(nodeId)).toBeUndefined();
       expect(control.supportsMiniApps(nodeId)).toBe(false);
       const message = { conversationId: 'chat', prompt: 'Build a form', attachmentIds: [] };
-      const miniAppPalette = { accent: '#ff0' };
+      const miniAppPalette = { 'ui-color-accent': '#ff0' };
       const forwardMessage = async (clientMessageId: string) => {
         const frame = new Promise<unknown>((resolve) => {
           const receive = (raw: Buffer) => {

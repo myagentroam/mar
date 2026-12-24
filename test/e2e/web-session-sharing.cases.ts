@@ -550,7 +550,7 @@ for (const labels of [
     await expect(dialog.locator('.share-note')).toHaveCount(0);
     await page.locator('html').evaluate((element) => {
       element.style.setProperty('--mar-fill-muted', '#dde9f6');
-      element.style.setProperty('--mar-border-subtle', '#a6b7cc');
+      element.style.setProperty('--mar-ui-border-subtle', '#a6b7cc');
     });
     await dialog.getByRole('button', { name: labels.create, exact: true }).click();
     const shareReceipt = dialog.locator('.created-share');

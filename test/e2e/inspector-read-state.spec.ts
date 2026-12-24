@@ -557,9 +557,9 @@ for (const theme of ['daylight', 'dark']) {
     const matchColors = theme === 'daylight' ? ['#261900', '#ffd386'] : ['#fff4dc', '#653700'];
     await page.locator('html').evaluate(
       (root, { customHover, matchColors }) => {
-        root.style.setProperty('--mar-fill-row-hover', customHover);
-        root.style.setProperty('--mar-color-warning-bg', matchColors[0]!);
-        root.style.setProperty('--mar-color-warning-text', matchColors[1]!);
+        root.style.setProperty('--mar-ui-fill-row-hover', customHover);
+        root.style.setProperty('--mar-ui-color-warning-bg', matchColors[0]!);
+        root.style.setProperty('--mar-ui-color-warning-text', matchColors[1]!);
       },
       { customHover, matchColors }
     );

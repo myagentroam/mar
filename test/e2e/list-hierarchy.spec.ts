@@ -1295,13 +1295,13 @@ for (const theme of ['daylight', 'dark']) {
           await page.locator('html').evaluate((element) => {
             for (const [token, value] of Object.entries({
               '--mar-conversation-activity-fg': '#bf6ac9',
-              '--mar-control-focus': '#8899aa',
-              '--mar-input-border-focus': '#a7b3bd',
-              '--mar-text-primary': '#dae5cf',
-              '--mar-action-hover-overlay': 'rgba(91, 112, 120, 0.24)',
-              '--mar-fill-row-hover': '#334455',
-              '--mar-fill-selection': '#445566',
-              '--mar-border-medium': '#718293'
+              '--mar-ui-control-focus': '#8899aa',
+              '--mar-ui-input-border-focus': '#a7b3bd',
+              '--mar-ui-text-primary': '#dae5cf',
+              '--mar-ui-action-hover-overlay': 'rgba(91, 112, 120, 0.24)',
+              '--mar-ui-fill-row-hover': '#334455',
+              '--mar-ui-fill-selection': '#445566',
+              '--mar-ui-border-medium': '#718293'
             }))
               element.style.setProperty(token, value);
           });

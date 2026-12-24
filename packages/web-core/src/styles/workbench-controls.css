@@ -77,7 +77,7 @@
 }
 button.mar-workbench-tab-add {
   position: relative;
-  width: calc(var(--mar-tab-strip-item-height, 28px) - 2px);
+  width: calc(var(--mar-ui-tab-strip-item-height, 28px) - 2px);
   aspect-ratio: 1;
   height: auto;
 }

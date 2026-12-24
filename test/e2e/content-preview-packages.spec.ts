@@ -1216,7 +1216,7 @@ test('Mermaid theme roles and readable legacy fills survive theme changes', asyn
   await expect(spans('Navy')).toHaveCSS('fill', 'rgb(21, 37, 54)');
   await expect(label('Transparent')).toHaveCSS('fill', 'rgb(238, 238, 238)');
   await page.evaluate(() =>
-    document.documentElement.style.setProperty('--mar-color-success-bg', '#ffffff')
+    document.documentElement.style.setProperty('--mar-ui-color-success-bg', '#ffffff')
   );
   await page.getByRole('button', { name: 'Use custom chart palette' }).click();
   await expect(label('Skip')).toHaveCSS('fill', 'rgb(0, 0, 0)');

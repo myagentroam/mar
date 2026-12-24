@@ -1,0 +1,5 @@
+/* Match the dark control canvas without styling plain HTML applications. */
+:root[data-theme='dark'] {
+  color: var(--mar-ui-text-primary);
+  background: var(--mar-ui-bg-page);
+}

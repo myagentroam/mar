@@ -2409,7 +2409,7 @@ for (const theme of ['daylight', 'dark']) {
         await page.mouse.move(0, 0);
         await expect(hint).toHaveCount(0);
         await page.evaluate(() => {
-          document.documentElement.style.setProperty('--mar-control-primary-fg', '#c94b71');
+          document.documentElement.style.setProperty('--mar-ui-control-primary-fg', '#c94b71');
         });
         await expect(syncTag).toHaveCSS('color', colors.gitBlue);
         await page.evaluate(() => {
@@ -2418,7 +2418,7 @@ for (const theme of ['daylight', 'dark']) {
         await expect(syncTag).toHaveCSS('color', 'rgb(148, 84, 192)');
         await expect(root.locator('.repository-current')).toHaveCSS('color', colors.secondary);
         await page.evaluate(() => {
-          document.documentElement.style.removeProperty('--mar-control-primary-fg');
+          document.documentElement.style.removeProperty('--mar-ui-control-primary-fg');
           document.documentElement.style.removeProperty('--mar-color-git-graph-main');
         });
       }
@@ -3455,7 +3455,7 @@ for (const theme of ['daylight', 'dark']) {
     await history.screenshot({ path: testInfo.outputPath('git-branch-labels-mobile.png') });
     await page.locator('html').evaluate((root) => {
       root.style.setProperty('--mar-color-git-graph-main', '#9454c0');
-      root.style.setProperty('--mar-color-success-text', '#aabbcc');
+      root.style.setProperty('--mar-ui-color-success-text', '#aabbcc');
     });
     await expect(mainLane).toHaveCSS('stroke', 'rgb(148, 84, 192)');
     await expect(branchRefs.nth(0)).toHaveCSS('color', 'rgb(148, 84, 192)');

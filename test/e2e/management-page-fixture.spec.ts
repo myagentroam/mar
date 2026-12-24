@@ -749,7 +749,7 @@ for (const [theme, warning, danger] of [
       }
     });
     await page.locator('html').evaluate((root) => {
-      root.style.setProperty('--mar-color-warning-text', '#9460da');
+      root.style.setProperty('--mar-ui-color-warning-text', '#9460da');
     });
     await expect(warningTag).toHaveCSS('color', 'rgb(148, 96, 218)');
     await expect(dangerTag).toHaveCSS('color', danger);
@@ -969,7 +969,7 @@ test('Usage distribution follows the theme activity color and preserves radio ty
   }
   await page.locator('html').evaluate((root) => {
     root.style.setProperty('--mar-conversation-activity-fg', '#3167cc');
-    root.style.setProperty('--mar-control-primary-bg', '#df7820');
+    root.style.setProperty('--mar-ui-control-primary-bg', '#df7820');
   });
   for (const track of await tracks.all()) {
     await expect(track.locator('span')).toHaveCSS('background-color', 'rgb(49, 103, 204)');

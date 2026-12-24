@@ -400,7 +400,7 @@ function activate(name: Name): void {
   display: inline-flex;
   flex-shrink: 0;
   min-width: 0;
-  height: var(--mar-tab-strip-item-height, 28px);
+  height: var(--mar-ui-tab-strip-item-height, 28px);
   max-width: min(15rem, 100%);
   align-items: center;
   border: 1px solid transparent;
@@ -522,7 +522,7 @@ function activate(name: Name): void {
     --mar-tab-fade-end: calc(100% - 12px);
   }
   .mar-tab-strip-item {
-    min-height: var(--mar-tab-strip-item-height, 28px);
+    min-height: var(--mar-ui-tab-strip-item-height, 28px);
   }
   :is(.mar-tab-label, :slotted(.mar-tab-label)) {
     max-width: 120px;

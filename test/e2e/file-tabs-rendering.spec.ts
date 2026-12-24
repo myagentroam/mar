@@ -29,7 +29,7 @@ for (const theme of ['daylight', 'dark']) {
         const tabs = header.getByRole('tablist');
         const active = tabs.getByRole('tab').first();
         const navigationSize = await header.evaluate((element) =>
-          getComputedStyle(element).getPropertyValue('--mar-ui-font-size-navigation').trim()
+          getComputedStyle(element).getPropertyValue('--mar-font-size-navigation').trim()
         );
         await expect(active).toHaveCSS('font-size', width < 768 ? '13px' : navigationSize);
         await expect(active).toHaveCSS('font-weight', '400');
@@ -626,8 +626,8 @@ for (const width of [1280, 390]) {
         ).toBe(true);
       }
       await page.locator('html').evaluate((element) => {
-        element.style.setProperty('--mar-text-primary', '#d6dfc9');
-        element.style.setProperty('--mar-control-focus', '#af79d0');
+        element.style.setProperty('--mar-ui-text-primary', '#d6dfc9');
+        element.style.setProperty('--mar-ui-control-focus', '#af79d0');
       });
       for (const [close, inline] of [
         [page.locator('.workspace-file-tab-close').first(), true],
@@ -830,7 +830,7 @@ for (const width of [1280, 390]) {
       const content = frame.locator('.unified-diff-content');
       for (const panel of ['#171e28', '#ffffff', '#263b32']) {
         await page.locator('html').evaluate((element, color) => {
-          element.style.setProperty('--mar-bg-panel', color);
+          element.style.setProperty('--mar-ui-bg-panel', color);
         }, panel);
         const background = await frame
           .locator('.unified-history-diff')
@@ -838,7 +838,7 @@ for (const width of [1280, 390]) {
         await expect(content).toHaveCSS('background-color', background);
       }
       await page.locator('html').evaluate((element) => {
-        element.style.removeProperty('--mar-bg-panel');
+        element.style.removeProperty('--mar-ui-bg-panel');
       });
       for (const [key, path] of [
         ['ArrowRight', paths[2]],

@@ -258,7 +258,7 @@ test('Table uses solid neutral sort indicators and a low-contrast dark header su
   await page.locator('html').evaluate((root) => root.removeAttribute('data-theme'));
   await expect(name).toHaveCSS('background-color', 'rgb(241, 246, 252)');
   await page.locator('html').evaluate((root) => {
-    root.style.setProperty('--mar-table-header-bg', '#324951');
+    root.style.setProperty('--mar-ui-table-header-bg', '#324951');
   });
   await expect(name).toHaveCSS('background-color', 'rgb(50, 73, 81)');
 });

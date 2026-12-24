@@ -36,14 +36,14 @@
 }
 
 .mar-icon-action {
-  --mar-action-hover-bg: var(--mar-ui-action-hover-overlay);
+  --mar-ui-action-hover-bg: var(--mar-ui-action-hover-overlay);
   border: 0;
   cursor: pointer;
 }
 
 .mar-icon-action--inline,
 .mar-text-action {
-  --mar-action-hover-bg: transparent;
+  --mar-ui-action-hover-bg: transparent;
 }
 
 .mar-icon-action--panel-toggle > .mar-icon {
@@ -56,7 +56,7 @@
     .is-active,
     [aria-expanded='true']:not(:where(.mar-icon-action--panel-toggle))
   ):not(:disabled, .is-disabled, [aria-disabled='true']) {
-  background: var(--mar-action-hover-bg);
+  background: var(--mar-ui-action-hover-bg);
   color: var(--mar-action-hover-color, var(--mar-ui-text-primary));
 }
 
@@ -67,7 +67,7 @@
       .is-disabled,
       [aria-disabled='true']
     ) {
-    background: var(--mar-action-hover-bg);
+    background: var(--mar-ui-action-hover-bg);
     color: var(--mar-action-hover-color, var(--mar-ui-text-primary));
   }
 }

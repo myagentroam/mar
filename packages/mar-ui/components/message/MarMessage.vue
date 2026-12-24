@@ -109,13 +109,13 @@ onBeforeUnmount(pause);
   }
 }
 .mar-ui-message[data-variant='success'] {
-  --mar-ui-message-icon-color: var(--mar-ui-message-success-color);
+  --mar-ui-message-icon-color: var(--mar-ui-control-color-success);
 }
 .mar-ui-message[data-variant='warning'] {
-  --mar-ui-message-icon-color: var(--mar-ui-message-warning-color);
+  --mar-ui-message-icon-color: var(--mar-ui-control-color-warning);
 }
 .mar-ui-message[data-variant='error'] {
-  --mar-ui-message-icon-color: var(--mar-ui-message-error-color);
+  --mar-ui-message-icon-color: var(--mar-ui-control-color-danger);
 }
 .mar-ui-message__icon {
   color: var(--mar-ui-message-icon-color);

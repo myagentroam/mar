@@ -3266,8 +3266,8 @@ for (const theme of ['daylight', 'dark']) {
     await page.goto(`${fixture.url}conversation-style.html?theme=${theme}&reconnecting`);
     await page.locator('html').evaluate((root) => {
       root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff');
-      root.style.setProperty('--mar-text-secondary', '#777777');
-      root.style.setProperty('--mar-control-focus', '#888888');
+      root.style.setProperty('--mar-ui-text-secondary', '#777777');
+      root.style.setProperty('--mar-ui-control-focus', '#888888');
     });
     const status = page.locator('.composer-working');
     const shell = page.locator('.composer-shell');
@@ -3301,7 +3301,7 @@ for (const theme of ['daylight', 'dark']) {
     await page.goto(`${fixture.url}conversation-style.html?theme=${theme}&process-stopping`);
     await page.locator('html').evaluate((root) => {
       root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff');
-      root.style.setProperty('--mar-text-secondary', '#777777');
+      root.style.setProperty('--mar-ui-text-secondary', '#777777');
     });
     await expect(page.locator('.process-activity-label')).toHaveText('Stopping');
     await expect(page.locator('.process-activity-indicator')).toHaveCSS(
@@ -3316,9 +3316,9 @@ for (const theme of ['daylight', 'dark']) {
     await page.goto(`${fixture.url}conversation-style.html?theme=${theme}&composer-focus`);
     await page.locator('html').evaluate((root) => {
       root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff');
-      root.style.setProperty('--mar-control-focus', '#888888');
-      root.style.setProperty('--mar-border-default', '#444444');
-      root.style.setProperty('--mar-text-muted', '#999999');
+      root.style.setProperty('--mar-ui-control-focus', '#888888');
+      root.style.setProperty('--mar-ui-border-default', '#444444');
+      root.style.setProperty('--mar-ui-text-muted', '#999999');
     });
     const shell = page.locator('.composer-shell');
     const status = page.locator('.composer-working');
@@ -3359,7 +3359,7 @@ for (const theme of ['daylight', 'dark']) {
       await page.goto(`${fixture.url}conversation-style.html?theme=${theme}&composer-${mode}`);
       await page.locator('html').evaluate((root) => {
         root.style.setProperty('--mar-conversation-activity-fg', '#ff00ff');
-        root.style.setProperty('--mar-control-focus', '#888888');
+        root.style.setProperty('--mar-ui-control-focus', '#888888');
       });
       const shell = page.locator('.composer-shell');
       const status = page.locator('.composer-working');

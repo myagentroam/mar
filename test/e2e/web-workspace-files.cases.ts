@@ -609,11 +609,11 @@ test('Quick Open filters match Workspace Tab selection and tab labels keep their
         document.documentElement.setAttribute('data-theme', value === 'custom' ? 'dark' : value);
         document.documentElement.classList.toggle('dark', value !== 'daylight');
         if (value === 'custom') {
-          document.documentElement.style.setProperty('--mar-fill-selection', '#294039');
-          document.documentElement.style.setProperty('--mar-text-primary', '#d8e9df');
+          document.documentElement.style.setProperty('--mar-ui-fill-selection', '#294039');
+          document.documentElement.style.setProperty('--mar-ui-text-primary', '#d8e9df');
         } else {
-          document.documentElement.style.removeProperty('--mar-fill-selection');
-          document.documentElement.style.removeProperty('--mar-text-primary');
+          document.documentElement.style.removeProperty('--mar-ui-fill-selection');
+          document.documentElement.style.removeProperty('--mar-ui-text-primary');
         }
       }, scheme);
       const reference = await workspaceTab.evaluate((element) => {
@@ -1020,12 +1020,12 @@ test('File navigation uses rounded selection and the editor fills its surface wi
     );
     await expect(selection).toHaveCSS('background-color', before);
     await page.evaluate(() =>
-      document.documentElement.style.setProperty('--mar-fill-selection', '#765432')
+      document.documentElement.style.setProperty('--mar-ui-fill-selection', '#765432')
     );
     await expect(selection).not.toHaveCSS('background-color', before);
     await page.evaluate(() => {
       document.documentElement.style.removeProperty('--mar-conversation-activity-fg');
-      document.documentElement.style.removeProperty('--mar-fill-selection');
+      document.documentElement.style.removeProperty('--mar-ui-fill-selection');
     });
   }
   for (const width of [1365, 390]) {

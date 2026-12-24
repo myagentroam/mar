@@ -7,7 +7,7 @@ export function miniAppSkill(palette?: MiniAppPalette) {
   const colors = palette
     ? `Current workbench palette at send time: ${Object.entries(palette)
         .map(([name, value]) => `--mar-${name}: ${value}`)
-        .join('; ')}.`
+        .join('; ')}. Use this snapshot for reference only, not as fixed CSS values.`
     : 'No client palette was supplied for this execution.';
   return {
     name: 'mini-app-dev',
@@ -20,9 +20,13 @@ export function miniAppSkill(palette?: MiniAppPalette) {
 - For existing apps use list and info. Identify the intended app by ID, not just name. Across chats download its ZIP, unpack in a clean Workspace folder and inspect the selected snapshot. Start edits from the current draft, not a historical or published copy.
 - Build a static website in a writable Workspace folder with normal file tools, Shell and local tests. Package all assets with entry files at the ZIP root (for example, python3 -m zipfile -c ../app.zip index.html app.json assets). Exclude secrets and unrelated files. Upload the ZIP, not snippets. Generate one UUID per new app and reuse it for identical creation retries. For updates supply the same app and the reviewed draft as base. If needsAdaptation, migrate the code first and explicitly request adaptation.
 - Check info after uncertain writes. On conflict download the latest draft and merge before uploading again. Never just replace the base. For Chat-side records use marapp data get/list/set/delete; use the revision returned by a read, including for absent keys. Reconcile conflicting records. Use marapp callback only for the current trusted delivery.
-- MAR includes Vue and MAR UI via mar:ui. No installation or build step is needed. Prefer these for standard forms, filters, tables, dashboards and dialogs. Native HTML, CSS and custom components are appropriate for specialized layouts, games and visualizations.
-- For standard interfaces start from the working MAR UI examples, even for temporary or offline apps. Before writing code, read the catalog AND the relevant examples in /mar-app/references/ui.md using run_command. For example, for an editable list: sed -n '1,18p;/^### Input and validation/,/^### Lists/p;/^### Tables and paging/,/^### Details/p' /mar-app/references/ui.md. For other tasks locate headings with grep -n '^##' and read the matching ranges. Use the documented bindings, not another library's conventions.
-- Custom colors are supported. Page colors use --mar-*; component colors use --mar-ui-*. For custom MAR UI, read the theme examples in ui.md and override component variables on a wrapper (body for dialogs), including hover, active and focus states. Changing --mar-accent alone does not recolor buttons. ${colors} Use var(--mar-*) for live theming, not fixed copies of the snapshot. For a branded or independent palette read the theme section of ui.md and scope your own variables. Do not query the client just to discover colors.
+
+MAR UI and Vue are available via mar:ui without installation or a build step.
+- Widget: Prefer standard MAR UI controls and the workbench theme by default.
+- Standalone: Prioritize the user's intent. Use standard MAR UI controls when they fit.
+- If one page serves both, use (await mar.app.context.get()).surface to identify the surface, not viewport size.
+- Before using MAR UI controls, read the catalog and relevant examples in /mar-app/references/ui.md with run_command. Use documented bindings rather than guessing APIs.
+- To follow the live theme, use public --mar-ui-* CSS variables, not internal workbench tokens. They also work in plain HTML. ${colors} Do not query the client just to discover colors.
 - Inside the app use mar.app.store, not mar.app.data. Keep the same keys and record format across edits. The sandbox blocks form submission, including submit handlers. Use explicit button actions instead. Match native controls to the page's color scheme.
 
 Verification and publication:
