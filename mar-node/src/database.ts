@@ -1,3 +1,4 @@
+import { browserBookmarkMigration } from './migrations/v034.js';
 import { miniAppAdmissionMigration } from './migrations/v033.js';
 import type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 import type { NativeSessionMetadata } from './session/contracts.js';
@@ -28,7 +29,10 @@ import type { NodeMcpInstallation } from './mcp/model.js';
 
 type SqlRow = Record<string, string | number | bigint | Uint8Array | null>;
 // Future released migrations must be contiguous, immutable and begin at v33; Demo is excluded.
-export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [miniAppAdmissionMigration];
+export const NODE_SCHEMA_MIGRATIONS: readonly NodeSchemaMigration[] = [
+  miniAppAdmissionMigration,
+  browserBookmarkMigration
+];
 export type { NodeWorkspace, WorkspaceSettings } from './workspace/contracts.js';
 export type {
   NativeSessionControl,
@@ -385,6 +389,7 @@ export class NodeDatabase {
       this.raw
         .prepare('UPDATE terminal_sessions SET workspace_id=NULL WHERE workspace_id=?')
         .run(id);
+      this.raw.prepare('DELETE FROM browser_bookmarks WHERE browser_scope=?').run(id);
       this.raw.prepare('DELETE FROM workspaces WHERE id = ?').run(id);
       this.raw.exec('COMMIT');
       return current;

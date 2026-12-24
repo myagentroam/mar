@@ -1,15 +1,5 @@
 <script setup lang="ts">
-import {
-  computed,
-  inject,
-  nextTick,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  shallowRef,
-  useId,
-  watch
-} from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useId, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -20,6 +10,8 @@ import { MarTabs } from '@myagentroam/mar-ui/tabs';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import {
   BROWSER_TAB_LIMIT,
+  isBrowserBookmarkUrl,
+  type BrowserBookmark,
   browserProfileDescriptionSchema,
   isBrowserWorkspacePreview,
   type BrowserHistoryResult,
@@ -39,11 +31,6 @@ import type {
   WorkbenchBrowserService
 } from '../../service/workbench-browser-service.js';
 import { browserAddress, isBrowserLoopback } from '../../service/browser-link-routing.js';
-import {
-  ACCOUNT_STORAGE_KEY,
-  unboundAccountStorage
-} from '../../service/account-storage-service.js';
-import { bookmarkAddress, createBrowserBookmarks } from '../../service/browser-bookmark-service.js';
 import BrowserAddressInput from './BrowserAddressInput.vue';
 import BrowserFindBar from './BrowserFindBar.vue';
 import BrowserUploadDialog from './BrowserUploadDialog.vue';
@@ -381,53 +368,56 @@ const external = computed(() => {
   const url = active.value?.url;
   return url?.match(/^https?:\/\//iu) && !isBrowserWorkspacePreview(url) ? url : undefined;
 });
-const storage = inject(ACCOUNT_STORAGE_KEY, shallowRef(unboundAccountStorage)).value;
-const { items: bookmarks, refresh, save } = createBrowserBookmarks(storage);
-onMounted(() => window.addEventListener('storage', refresh));
-onBeforeUnmount(() => window.removeEventListener('storage', refresh));
-const bookmarkUrl = computed(() => bookmarkAddress(active.value?.url));
-const bookmarked = computed(() => bookmarks.value.some((item) => item.url === bookmarkUrl.value));
+const bookmarks = computed(() => props.browser.bookmarks.value ?? []);
+const bookmarkUrl = computed(() => {
+  const url = active.value?.url;
+  return url && isBrowserBookmarkUrl(url) ? url : undefined;
+});
+const bookmarked = computed(() => bookmarks.value.find((item) => item.url === bookmarkUrl.value));
+function addBookmark() {
+  if (!snapshot.value || !bookmarkUrl.value) return;
+  if (
+    !props.browser.send({
+      type: 'bookmark.add',
+      viewVersion: snapshot.value.viewVersion,
+      url: bookmarkUrl.value
+    })
+  )
+    feedback(t('browser.bookmarkError'), 'error');
+}
 const bookmarkLabel = computed(() =>
   t(bookmarked.value ? 'browser.unbookmark' : 'browser.bookmark')
 );
-async function changeBookmark(url: string, title?: string) {
-  if (title === undefined) {
-    const item = bookmarks.value.find((entry) => entry.url === url);
-    if (!item) return;
-    // A second window can remove the bookmark while this dialog is open.
-    const removed = new AbortController();
-    const signal = AbortSignal.any([lifetime.signal, removed.signal]);
-    const stop = watch(
-      bookmarks,
-      (entries) => {
-        if (
-          !entries.some(
-            (entry) => entry.url === url && entry.id === item.id && entry.title === item.title
-          )
-        )
-          removed.abort();
-      },
-      { flush: 'sync' }
+async function removeBookmark(item: BrowserBookmark) {
+  // A second window can remove the bookmark while this dialog is open.
+  const removed = new AbortController();
+  const signal = AbortSignal.any([lifetime.signal, removed.signal]);
+  const stop = watch(
+    bookmarks,
+    (entries) => {
+      if (!entries.some((entry) => entry.id === item.id)) removed.abort();
+    },
+    { flush: 'sync' }
+  );
+  try {
+    await MarMessageBox.confirm(
+      t('browser.confirmBookmark', { title: item.title }),
+      t('browser.deleteBookmark'),
+      {
+        type: 'danger',
+        confirmButtonText: t('browser.delete'),
+        cancelButtonText: t('browser.cancel'),
+        signal
+      }
     );
-    try {
-      await MarMessageBox.confirm(
-        t('browser.confirmBookmark', { title: item.title }),
-        t('browser.deleteBookmark'),
-        {
-          type: 'danger',
-          confirmButtonText: t('browser.delete'),
-          cancelButtonText: t('browser.cancel'),
-          signal
-        }
-      );
-    } catch {
-      return;
-    } finally {
-      stop();
-    }
-    if (signal.aborted) return;
+  } catch {
+    return;
+  } finally {
+    stop();
   }
-  if (!save(url, title)) feedback(t('browser.bookmarkError'), 'error');
+  if (signal.aborted) return;
+  if (!props.browser.send({ type: 'bookmark.remove', id: item.id }))
+    feedback(t('browser.bookmarkError'), 'error');
 }
 function audioLabel(id: string, label: string) {
   const action = props.browser.audio.action(id);
@@ -1387,17 +1377,14 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
         </template>
         <template #suffix>
           <MarButton
-            v-if="storage !== unboundAccountStorage"
+            v-if="browser.bookmarks.value !== undefined"
             text
             class="node-browser-icon mar-icon-action node-browser-star"
             :icon="bookmarked ? 'star-filled' : 'star'"
             :aria-label="bookmarkLabel"
             v-tooltip="bookmarkLabel"
             :disabled="!hasCommands || !bookmarkUrl"
-            @click="
-              bookmarkUrl &&
-              changeBookmark(bookmarkUrl, bookmarked ? undefined : active?.title || '')
-            "
+            @click="bookmarked ? removeBookmark(bookmarked) : addBookmark()"
           />
           <MarButton
             tag="a"
@@ -1581,7 +1568,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
       class="node-browser-bookmarks"
       :aria-label="t('browser.bookmarks')"
     >
-      <div v-for="item in bookmarks" :key="item.url" class="node-browser-bookmark">
+      <div v-for="item in bookmarks" :key="item.id" class="node-browser-bookmark">
         <MarButton
           text
           icon="web"
@@ -1596,7 +1583,7 @@ function insertText(value: string, viewVersion = frame.value?.viewVersion): void
           class="mar-tab-action mar-icon-action mar-icon-action--inline"
           :aria-label="t('browser.removeBookmark', { title: item.title })"
           v-tooltip="t('browser.deleteBookmark')"
-          @click="changeBookmark(item.url)"
+          @click="removeBookmark(item)"
         >
           <MarIcon name="close" aria-hidden="true" />
         </button>

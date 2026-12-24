@@ -1,3 +1,6 @@
+import { ConversationFileView } from '../../src/hosting/conversation-file-page.js';
+import { conversationBrowserKey } from '@myagentroam/protocol';
+import { BrowserBookmarks } from '../../src/browser/browser-bookmarks.js';
 import { readMemoryPage } from '../../src/runner/mar-agent/memory-tools.js';
 import {
   mkdir,
@@ -222,7 +225,13 @@ describe('Node hosted conversation store', () => {
     await fixture.store.initialize();
     expect(await readFile(join(prepared.paths.filesDirectory, 'kept.txt'), 'utf8')).toBe('kept');
     await expect(fixture.store.rebuildConversationIndex()).resolves.toHaveLength(1);
+    const bookmarks = new BrowserBookmarks(fixture.database.raw, {
+      userId: 1,
+      workspaceId: conversationBrowserKey(conversation.id, conversation.templateId)
+    });
+    bookmarks.add('https://example.test/', 'Example');
     await fixture.store.permanentDeleteConversation(conversation.id);
+    expect(bookmarks.list()).toEqual([]);
     await mkdir(staged);
     await fixture.store.initialize();
     expect(await readdir(fixture.store.garbageDirectory)).toEqual([]);
@@ -871,10 +880,7 @@ describe('Node hosted conversation store', () => {
       quota: { usedBytes: 0, maxBytes: 1_000_000 }
     });
     await writeFile(join(prepared.paths.filesDirectory, 'result.txt'), 'result');
-    const internals = fixture.store as unknown as {
-      scanConversationFiles(manifest: unknown, paths: unknown, input: unknown): Promise<unknown>;
-    };
-    const scanConversationFiles = internals.scanConversationFiles.bind(fixture.store);
+    const page = ConversationFileView.prototype.page;
     let releaseScan!: () => void;
     let reportScanStarted!: () => void;
     const scanReleased = new Promise<void>((resolve) => {
@@ -883,13 +889,14 @@ describe('Node hosted conversation store', () => {
     const scanStarted = new Promise<void>((resolve) => {
       reportScanStarted = resolve;
     });
-    vi.spyOn(internals, 'scanConversationFiles').mockImplementation(
-      async (manifest, paths, input) => {
-        reportScanStarted();
-        await scanReleased;
-        return scanConversationFiles(manifest, paths, input);
-      }
-    );
+    vi.spyOn(ConversationFileView.prototype, 'page').mockImplementationOnce(async function (
+      this: ConversationFileView,
+      input
+    ) {
+      reportScanStarted();
+      await scanReleased;
+      return page.call(this, input);
+    });
 
     const reconciliation = fixture.store.filePage(42, {
       conversationId: conversation.id,

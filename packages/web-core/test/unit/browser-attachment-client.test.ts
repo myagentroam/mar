@@ -230,3 +230,24 @@ it('sends the content size before the first frame or navigation and debounces re
   expect(disconnect).toHaveBeenCalledOnce();
   expect(link.send).toHaveBeenCalledTimes(4);
 });
+
+it('subscribes to the remote bookmark list after attachment and ignores late updates', () => {
+  const link = testLink(),
+    bookmarks = vi.fn();
+  const client = new BrowserAttachmentClient(link, {} as HTMLCanvasElement, {
+    bookmarks,
+    failed: vi.fn(),
+    snapshot: vi.fn(),
+    frame: vi.fn(),
+    sample: vi.fn(),
+    ended: vi.fn()
+  });
+  link.record(JSON.stringify({ type: 'ATTACHED', rfb: true }));
+  expect(JSON.parse(link.send.mock.calls[0]![0])).toEqual({ type: 'bookmarks.observe' });
+  const event = JSON.stringify({ type: 'bookmarks', items: [] });
+  link.record(event);
+  expect(bookmarks).toHaveBeenCalledWith([]);
+  client.close();
+  link.record(event);
+  expect(bookmarks).toHaveBeenCalledOnce();
+});

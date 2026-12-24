@@ -1,11 +1,8 @@
-import {
-  ACCOUNT_STORAGE_KEY,
-  createAccountStorage
-} from '../../src/service/account-storage-service.js';
 import { readBrowserRecords } from '@myagentroam/protocol/browser-stream';
 import { computed, defineComponent, h, nextTick, ref, shallowRef } from 'vue';
 import type {
   BrowserAttachmentMessage,
+  BrowserBookmark,
   BrowserContextOptions,
   BrowserPageInput,
   BrowserPickOperation,
@@ -244,7 +241,16 @@ browser.queryContextMenu = async (viewVersion, point) => {
     browser.frame.value = { ...browser.frame.value };
   return options && { ...options, id, viewVersion };
 };
+declare function fixtureBookmarks(message: BrowserAttachmentMessage): Promise<void>;
+if (fixtureOptions.has('bookmarks')) {
+  document.addEventListener('fixture-bookmarks', (event) => {
+    browser.bookmarks.value = (event as CustomEvent<BrowserBookmark[]>).detail;
+  });
+  void fixtureBookmarks({ type: 'bookmarks.observe' });
+}
 browser.send = (message) => {
+  if (message.type === 'bookmark.add' || message.type === 'bookmark.remove')
+    void fixtureBookmarks(message);
   if (message.type === 'tab.restore')
     document.body.dataset.restoredAddresses = JSON.stringify(message.addresses);
   if (message.type === 'navigate') document.body.dataset.navigated = message.address;
@@ -317,10 +323,6 @@ createTooltipApp(
       })
   })
 )
-  .provide(
-    ACCOUNT_STORAGE_KEY,
-    shallowRef(createAccountStorage(localStorage, Number(fixtureOptions.get('account') ?? 1)))
-  )
   .use(i18n)
   .mount('#app');
 await nextTick();

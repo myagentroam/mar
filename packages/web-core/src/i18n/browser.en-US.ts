@@ -14,8 +14,8 @@ export const browserEnUS = {
   deleteBookmark: 'Delete bookmark',
   confirmBookmark: 'Delete the bookmark “{title}”?',
   removeBookmark: 'Remove bookmark: {title}',
-  bookmarkError:
-    'Could not save bookmark changes. Check browser storage settings and available space.',
+  bookmarkError: 'Could not update bookmarks. Check the current page and try again.',
+  bookmarkLimit: 'The bookmarks bar is full. Remove an unused bookmark and try again.',
   address: 'Address',
   pickElement: 'Reference element',
   exitPicker: 'Exit element picking',

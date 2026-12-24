@@ -1,3 +1,5 @@
+import { BrowserBookmarks } from '../../mar-node/src/browser/browser-bookmarks.js';
+import { NodeDatabase } from '../../mar-node/src/database.js';
 import { writeBrowserRecord } from '../../packages/protocol/src/browser-stream.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -2101,14 +2103,50 @@ for (const [locale, width, title, viewport, raster, codec, preference] of [
   });
 }
 
-test('Browser bookmarks use the active page, persist per account and open in the current tab', async ({
-  page
+test('Browser bookmarks follow a remote browser across devices and open in the current tab', async ({
+  page,
+  browser
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/browser-input.html', {
     protocolSource: true
   });
+  const db = new NodeDatabase(':memory:', 'fixture');
+  const other = await browser.newPage();
+  const stores = new Map<string, BrowserBookmarks>();
+  const detach = new Map<Page, () => void>();
   try {
-    const url = `${fixture.url}browser-input.html?blank-tab`;
+    for (const client of [page, other])
+      await client.exposeBinding(
+        'fixtureBookmarks',
+        ({ page: sender }, message: BrowserAttachmentMessage) => {
+          const query = new URL(sender.url()).searchParams;
+          const scope = {
+            userId: Number(query.get('account') ?? 1),
+            workspaceId: query.get('workspace') ?? 'default'
+          };
+          const key = JSON.stringify(scope);
+          let store = stores.get(key);
+          if (!store) {
+            store = new BrowserBookmarks(db.raw, scope);
+            stores.set(key, store);
+          }
+          if (message.type === 'bookmarks.observe') {
+            detach.get(sender)?.();
+            detach.set(
+              sender,
+              store.observe((items) => {
+                void sender
+                  .evaluate((detail) => {
+                    document.dispatchEvent(new CustomEvent('fixture-bookmarks', { detail }));
+                  }, items)
+                  .catch(() => {});
+              })
+            );
+          } else if (message.type === 'bookmark.add') store.add(message.url, 'Example page');
+          else if (message.type === 'bookmark.remove') store.remove(message.id);
+        }
+      );
+    const url = `${fixture.url}browser-input.html?blank-tab&bookmarks`;
     await page.goto(url);
     const bar = page.getByRole('navigation', { name: 'Bookmarks' });
     const add = page.getByRole('button', { name: 'Bookmark this page' });
@@ -2118,9 +2156,12 @@ test('Browser bookmarks use the active page, persist per account and open in the
     await page.setViewportSize({ width: 275, height: 550 });
     const address = page.getByRole('combobox', { name: 'Address', exact: true });
     expect((await address.boundingBox())!.width).toBeGreaterThan(100);
-    const other = await page.context().newPage();
+
     await other.goto(url);
     await expect(other.getByRole('navigation', { name: 'Bookmarks' })).toBeVisible();
+    await page.goto(`${url}&workspace=another`);
+    await expect(add).toBeEnabled();
+    await expect(bar).toHaveCount(0);
     await page.goto(`${url}&account=2`);
     await expect(add).toBeEnabled();
     await expect(bar).toHaveCount(0);
@@ -2161,13 +2202,15 @@ test('Browser bookmarks use the active page, persist per account and open in the
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(bar).toHaveCount(0);
     await expect(other.getByRole('navigation', { name: 'Bookmarks' })).toHaveCount(0);
-    await other.close();
+    detach.get(other)?.();
     await page.reload();
     await add.click();
     await page.getByRole('button', { name: 'Remove this bookmark', exact: true }).click();
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(bar).toHaveCount(0);
   } finally {
+    await other.close();
+    db.close();
     await fixture.close();
   }
 });

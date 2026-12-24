@@ -1,3 +1,5 @@
+import { NodeDatabase } from '../../src/database.js';
+import { BrowserBookmarks } from '../../src/browser/browser-bookmarks.js';
 import { randomUUID } from 'node:crypto';
 import sharp from 'sharp';
 import { expect, it, vi } from 'vitest';
@@ -121,6 +123,7 @@ async function fixture(navigation?: {
   await vi.waitFor(() => expect(input).toHaveBeenCalledWith(key('down')));
   return {
     attachment,
+    tabs,
     setPageMode,
     page,
     select,
@@ -486,5 +489,40 @@ it('does not renew the browser for acknowledgements or stale input', async () =>
   } finally {
     blocked.resolve();
     await attachment.close();
+  }
+});
+
+it('adds only the current page and releases the bookmark subscription on detach', async () => {
+  const db = new NodeDatabase(':memory:', 'node');
+  const { attachment, tabs, blocked, sendControl } = await fixture();
+  const bookmarks = new BrowserBookmarks(db.raw, { userId: 1, workspaceId: 'scope' });
+  const url = 'https://example.test/';
+  Object.assign(tabs, {
+    bookmarks,
+    addBookmark: BrowserTabs.prototype.addBookmark,
+    snapshot: () => ({ viewVersion: 1, activeId, tabs: [{ id: activeId, url, title: 'Page' }] })
+  });
+  try {
+    blocked.resolve();
+    attachment.receive({ type: 'bookmarks.observe' });
+    attachment.receive({ type: 'bookmark.add', url, viewVersion: 2 });
+    attachment.receive({ type: 'bookmark.add', url: url + 'changed', viewVersion: 1 });
+    attachment.receive({ type: 'bookmark.add', url, viewVersion: 1 });
+    await vi.waitFor(() => expect(bookmarks.list()).toHaveLength(1));
+    expect(
+      sendControl.mock.calls.filter(([event]) => event.type === 'command.failed')
+    ).toHaveLength(2);
+    const items = bookmarks.list();
+    expect(items[0]).toMatchObject({ url, title: 'Page' });
+    expect(sendControl).toHaveBeenCalledWith({ type: 'bookmarks', items });
+    attachment.receive({ type: 'bookmark.remove', id: items[0]!.id });
+    await vi.waitFor(() => expect(bookmarks.list()).toEqual([]));
+    await attachment.close();
+    sendControl.mockClear();
+    bookmarks.add(url, 'Later');
+    expect(sendControl).not.toHaveBeenCalled();
+  } finally {
+    await attachment.close();
+    db.close();
   }
 });

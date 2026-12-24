@@ -35,7 +35,9 @@ If a tab is playing sound but no speaker appears, open the workbench over HTTPS 
 
 ## Bookmark a page
 
-Work and Chat share bookmarks for your account in the browser you use to access the workbench. Bookmarks survive closing the remote browser but don’t sync across devices. Clearing site data for the workbench deletes them.
+Each remote browser in Work and Chat has its own bookmarks bar. Sign in with the same account and open the same workspace or chat on another device to see the same bookmarks. Different workspaces, chats, and accounts have separate bookmarks.
+
+The node keeps your bookmarks even if you close the browser, clear the cache or history, or other browser data expires. Unregistering a workspace or permanently deleting a chat also deletes its bookmarks.
 
 Open a page and select the outlined star in the address bar. The star fills in and the page appears on the bookmarks bar below. Select its title to open it in the current tab. To remove a bookmark, select the filled star on that page or the **×** next to the bookmark. Check the title, then select **Delete**.
 

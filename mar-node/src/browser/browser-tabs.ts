@@ -115,6 +115,7 @@ export class BrowserTabs {
   constructor(
     private readonly context: BrowserContext,
     private readonly options: {
+      bookmarks?: import('./browser-bookmarks.js').BrowserBookmarks;
       modes?: BrowserProfileMode;
       limit: number;
       failed: (error: unknown) => void;
@@ -149,6 +150,18 @@ export class BrowserTabs {
     context.once('close', () => this.downloads.dispose());
     for (const page of context.pages()) this.add(page, false);
     context.on('page', (page) => this.add(page, true));
+  }
+
+  get bookmarks() {
+    return this.options.bookmarks;
+  }
+
+  addBookmark(version: number, url: string) {
+    const snapshot = this.snapshot();
+    const tab = snapshot.tabs.find((entry) => entry.id === snapshot.activeId);
+    if (!tab || snapshot.viewVersion !== version || tab.url !== url || !this.bookmarks)
+      throw new Error('BROWSER_BOOKMARK_FAILED');
+    this.bookmarks.add(url, tab.title);
   }
 
   get activeView(): BrowserPageView | undefined {

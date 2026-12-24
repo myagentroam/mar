@@ -42,6 +42,7 @@ export class BrowserNodeService {
 
   constructor(
     private readonly options: {
+      database?: import('node:sqlite').DatabaseSync | undefined;
       root: string;
       generation: string;
       requireWorkspace: (id: string) => void;
@@ -57,6 +58,7 @@ export class BrowserNodeService {
     const profileRoot = join(options.root, 'profiles');
     this.launcher = createBrowserLauncher(join(options.root, 'runs'), profileRoot, options.failed);
     this.browser = new BrowserRuntime({
+      database: options.database,
       maxBrowsers: 16,
       profileRoot,
       profileUnused: async (path) => (await chromiumProfileLock(path)) !== 'live',

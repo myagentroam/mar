@@ -13,6 +13,10 @@ export function browserProfileLabel(target: BrowserProfileTarget): string {
 
 export function browserError(code: string): string {
   switch (code) {
+    case 'BROWSER_BOOKMARK_LIMIT':
+      return translate('browser.bookmarkLimit');
+    case 'BROWSER_BOOKMARK_FAILED':
+      return translate('browser.bookmarkError');
     case 'BROWSER_NOT_AUTHORIZED':
       return translate('browser.denied');
     case 'BROWSER_OUTCOME_UNKNOWN':

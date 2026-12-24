@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 describe('model usage outbox schema', () => {
-  const expectedMigrations = [{ version: 32 }, { version: 33 }];
+  const expectedMigrations = [{ version: 32 }, { version: 33 }, { version: 34 }];
 
   it('creates and validates the baseline usage table through NodeDatabase', () => {
     const database = new NodeDatabase(':memory:', 'model-usage-baseline');

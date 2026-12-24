@@ -2825,6 +2825,7 @@ export class NodeConnector {
     }
     const service = new BrowserNodeService({
       root: resolve(nodeDataDirectory(config, this.configPath), 'browser'),
+      database: this.database?.raw,
       conversationLocation: (userId, target) =>
         this.conversationHosting.browserLocation(userId, target),
       generation: this.nodeGeneration,
@@ -2854,6 +2855,7 @@ export class NodeConnector {
       ? {
           browserSettings: true,
           browser: {
+            ...(this.database && { bookmarks: true as const }),
             opusAudio: true,
             pageMode: true,
             apiVersion: 1,

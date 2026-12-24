@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import type {
+  BrowserBookmark,
   BrowserAttachmentOpen,
   BrowserControlRequest,
   BrowserTabSnapshot,
@@ -21,6 +22,7 @@ vi.mock('../../src/service/workspace-direct-download-stream-service.js', () => (
 const mock = vi.hoisted(() => ({
   send: vi.fn(() => true),
   open: undefined as BrowserAttachmentOpen | undefined,
+  bookmarks: undefined as ((items: BrowserBookmark[]) => void) | undefined,
   snapshot: undefined as ((value: BrowserTabSnapshot) => void) | undefined,
   frame: undefined as
     ((value: { viewVersion: number; width: number; height: number }) => void) | undefined,
@@ -34,12 +36,14 @@ vi.mock('../../src/service/browser-attachment-client.js', () => ({
       _link: unknown,
       _canvas: unknown,
       callbacks: {
+        bookmarks?: (items: BrowserBookmark[]) => void;
         snapshot: (value: BrowserTabSnapshot) => void;
         frame: NonNullable<typeof mock.frame>;
         ended: (code: string) => void;
         attached: () => void;
       }
     ) {
+      mock.bookmarks = callbacks.bookmarks;
       mock.snapshot = callbacks.snapshot;
       mock.frame = callbacks.frame;
       mock.ended = callbacks.ended;
@@ -675,7 +679,14 @@ it('keeps muted tabs on resume but never advertises them to a different browser'
   const show = (browserId: string) =>
     service.show(
       { nodeId: 'n', workspaceId: 'w' },
-      { apiVersion: 1, vnc: true, ice: false, nodeGeneration: 'g', opusAudio: true },
+      {
+        apiVersion: 1,
+        vnc: true,
+        ice: false,
+        nodeGeneration: 'g',
+        opusAudio: true,
+        bookmarks: true
+      },
       {} as HTMLCanvasElement,
       { action: 'resume', browserId },
       {} as HTMLElement
@@ -695,7 +706,15 @@ it('keeps muted tabs on resume but never advertises them to a different browser'
     expect(mock.send).toHaveBeenCalledWith({ type: 'audio.observe', codec: 'opus', muted: [tab] });
     await show('first');
     expect(service.audio.muted()).toEqual([tab]);
+    const old = mock.bookmarks!;
+    const items = [{ id: randomUUID(), title: 'First', url: 'https://example.test/' }];
+    old(items);
+    expect(service.bookmarks.value).toEqual(items);
     await show('second');
+    old(items);
+    expect(service.bookmarks.value).toBeUndefined();
+    mock.bookmarks!([]);
+    expect(service.bookmarks.value).toEqual([]);
     expect(service.audio.muted()).toEqual([]);
   } finally {
     service.hide();

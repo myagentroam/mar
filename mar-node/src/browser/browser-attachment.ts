@@ -43,6 +43,8 @@ const POINTER_COMMAND_LIMIT = 256;
 const isPointerCommand = (command: Command) =>
   command.type === 'input' && (command.action.type === 'move' || command.action.type === 'wheel');
 const COMMAND_ERRORS = new Set([
+  'BROWSER_BOOKMARK_LIMIT',
+  'BROWSER_BOOKMARK_FAILED',
   'BROWSER_TAB_LIMIT',
   'BROWSER_TAB_ENDED',
   'BROWSER_NAVIGATION_FAILED',
@@ -269,6 +271,7 @@ export class BrowserAttachment {
   close(): Promise<void> {
     if (this.closing) return this.closing;
     this.closed = true;
+    this.stopBookmarks?.();
     this.stopAudio?.();
     this.unobserve();
     this.stream.close();
@@ -297,6 +300,7 @@ export class BrowserAttachment {
     if (failure) throw failure.reason;
   }
 
+  private stopBookmarks: (() => void) | undefined;
   private downloadsSubscribed = false;
   private downloadProgressSubscribed = false;
   private agentActivitySubscribed = false;
@@ -478,6 +482,29 @@ export class BrowserAttachment {
   private async dispatch(command: Command): Promise<void> {
     const tabs = this.borrow.resource;
     switch (command.type) {
+      case 'bookmarks.observe':
+      case 'bookmark.add':
+      case 'bookmark.remove': {
+        try {
+          if (!tabs.bookmarks) throw new Error('BROWSER_BOOKMARK_FAILED');
+          if (command.type === 'bookmarks.observe') {
+            this.stopBookmarks ??= tabs.bookmarks.observe((items) => {
+              if (this.closed) return;
+              try {
+                this.options.sendControl({ type: 'bookmarks', items });
+              } catch {
+                this.fail('BROWSER_FRAME_TRANSPORT_FAILED');
+              }
+            });
+          } else if (command.type === 'bookmark.add')
+            tabs.addBookmark(command.viewVersion, command.url);
+          else tabs.bookmarks.remove(command.id);
+        } catch (error) {
+          if (error instanceof Error && error.message === 'BROWSER_BOOKMARK_LIMIT') throw error;
+          throw new Error('BROWSER_BOOKMARK_FAILED');
+        }
+        return;
+      }
       case 'viewport.resize':
         return tabs.resizeFor(this, { width: command.width, height: command.height });
       case 'tab.open':

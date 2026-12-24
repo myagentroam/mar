@@ -3,6 +3,7 @@ import {
   BROWSER_VIEWPORT_MAX,
   BROWSER_VIEWPORT_MIN,
   browserAttachmentEventSchema,
+  type BrowserBookmark,
   type BrowserAttachmentEvent,
   type BrowserAttachmentMessage,
   type BrowserPictureQuality,
@@ -36,6 +37,7 @@ export class BrowserAttachmentClient {
     private readonly link: BrowserMessageLink,
     private readonly canvas: HTMLCanvasElement,
     private readonly options: {
+      bookmarks?(items: BrowserBookmark[]): void;
       snapshot(snapshot: BrowserTabSnapshot): void;
       selection?(id: string, text: string): void;
       find?(event: Extract<BrowserAttachmentEvent, { type: 'find.result' }>): void;
@@ -122,6 +124,7 @@ export class BrowserAttachmentClient {
             if (supported && !this.closed)
               this.sendText({ type: 'audio.observe', codec: 'opus', muted: audio.muted() });
           });
+        if (this.options.bookmarks) this.sendText({ type: 'bookmarks.observe' });
         if (this.options.tabIcon) this.sendText({ type: 'tab.icons' });
         if (this.options.tabControls)
           this.sendText({
@@ -143,6 +146,8 @@ export class BrowserAttachmentClient {
         this.viewport.handshake(event.data);
       } else if (event.type === 'quality') {
         this.options.quality?.(event.quality);
+      } else if (event.type === 'bookmarks') {
+        this.options.bookmarks?.(event.items);
       } else if (event.type === 'snapshot') {
         const version = event.snapshot.viewVersion;
         if (version !== this.version) {

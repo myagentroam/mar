@@ -88,3 +88,23 @@ describe('Browser page input wire format', () => {
     ).toBe(false);
   });
 });
+
+it('negotiates bookmarks without accepting a client-selected owner or arbitrary title', async () => {
+  const { browserCapabilitySchema } = await import('../../src/index.js');
+  const capability = { apiVersion: 1, nodeGeneration: 'n', ice: false, bookmarks: true };
+  expect(browserCapabilitySchema.parse({ ...capability, extra: 1 })).toEqual(capability);
+  expect(browserCapabilitySchema.safeParse({ ...capability, bookmarks: 1 }).success).toBe(false);
+  const request = { type: 'bookmark.add', viewVersion: 1, url: 'https://example.test/' };
+  expect(browserAttachmentMessageSchema.parse(request)).toEqual(request);
+  for (const extra of [
+    { userId: 1 },
+    { title: 'Override' },
+    { url: 'javascript:void(0)' },
+    { url: 'https://user:pass@example.test/' }
+  ])
+    expect(browserAttachmentMessageSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+  expect(browserAttachmentEventSchema.parse({ type: 'bookmarks', items: [] })).toEqual({
+    type: 'bookmarks',
+    items: []
+  });
+});

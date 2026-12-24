@@ -17,6 +17,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import {
+  conversationBrowserKey,
   conversationFileProjectionSchema,
   conversationDirectoryChangeSchema,
   memoryReadySchema,
@@ -486,6 +487,9 @@ export class ConversationStore {
           database
             .prepare('DELETE FROM hosted_conversation_messages WHERE conversation_id=?')
             .run(conversation.id);
+          database
+            .prepare('DELETE FROM browser_bookmarks WHERE browser_scope=?')
+            .run(conversationBrowserKey(conversation.id, conversation.templateId));
           const deleted = database
             .prepare('DELETE FROM hosted_conversations WHERE id=?')
             .run(conversation.id);

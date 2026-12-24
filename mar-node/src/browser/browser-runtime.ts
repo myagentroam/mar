@@ -20,6 +20,7 @@ import { BrowserProfiles } from './browser-profiles.js';
 import type { BrowserProfileData } from './browser-profile-data.js';
 import { BrowserSessionService, type BrowserSessionKey } from './browser-session-service.js';
 import { BrowserProfileMode } from './browser-mode.js';
+import { BrowserBookmarks } from './browser-bookmarks.js';
 import { BrowserTabs } from './browser-tabs.js';
 
 type RunningBrowser = {
@@ -56,6 +57,7 @@ export class BrowserRuntime {
 
   constructor(
     private readonly options: {
+      database?: import('node:sqlite').DatabaseSync | undefined;
       maxBrowsers: number;
       profileRoot: string;
       profileUnused: (path: string) => Promise<boolean>;
@@ -107,6 +109,7 @@ export class BrowserRuntime {
         await modes.observe(browser.context).catch(options.failed);
         const tabs = new BrowserTabs(browser.context, {
           modes,
+          ...(options.database && { bookmarks: new BrowserBookmarks(options.database, scope) }),
           limit: BROWSER_TAB_LIMIT,
           failed: options.failed,
           directory: browser.directory,

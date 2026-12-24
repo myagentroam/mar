@@ -59,6 +59,7 @@ export const browserPresentationSchema = z.strictObject({
 export const browserPageModeSchema = z.enum(['desktop', 'mobile']);
 export type BrowserPageMode = z.infer<typeof browserPageModeSchema>;
 export const browserCapabilitySchema = z.object({
+  bookmarks: z.literal(true).optional(),
   opusAudio: z.literal(true).optional(),
   pageMode: z.literal(true).optional(),
   apiVersion: z.literal(1),
@@ -150,6 +151,22 @@ const rfbControl = z
   .max(2732)
   .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u);
 
+export function isBrowserBookmarkUrl(value: string): boolean {
+  const url = URL.parse(value);
+  return (
+    !!url &&
+    (url.protocol === 'https:' || url.protocol === 'http:') &&
+    !url.username &&
+    !url.password &&
+    !isBrowserWorkspacePreview(value) &&
+    url.href === value &&
+    value.length <= 8192
+  );
+}
+const bookmarkUrl = z.string().max(8192).refine(isBrowserBookmarkUrl);
+const bookmarkSchema = z.strictObject({ id, url: bookmarkUrl, title: z.string().min(1).max(256) });
+export type BrowserBookmark = z.infer<typeof bookmarkSchema>;
+
 export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('rfb'), data: rfbControl }),
   z.strictObject({
@@ -158,6 +175,13 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('ack'), sequence: positiveUint32 }),
   z.strictObject({ type: z.literal('presence') }),
+  z.strictObject({ type: z.literal('bookmarks.observe') }),
+  z.strictObject({
+    type: z.literal('bookmark.add'),
+    viewVersion: positiveUint32,
+    url: bookmarkUrl
+  }),
+  z.strictObject({ type: z.literal('bookmark.remove'), id }),
   z.strictObject({ type: z.literal('downloads.observe'), progress: z.literal(true).optional() }),
   z.strictObject({
     type: z.literal('audio.observe'),
@@ -274,6 +298,7 @@ export const browserAttachmentEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ATTACHED'), rfb: z.literal(true) }),
   z.strictObject({ type: z.literal('rfb'), data: rfbControl }),
   z.strictObject({ type: z.literal('quality'), quality: browserPictureQualitySchema }),
+  z.strictObject({ type: z.literal('bookmarks'), items: z.array(bookmarkSchema) }),
   z.strictObject({ type: z.literal('snapshot'), snapshot: browserTabSnapshotSchema }),
   z.strictObject({
     type: z.literal('tab.icon'),

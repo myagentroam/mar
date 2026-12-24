@@ -17,6 +17,7 @@ import {
   type BrowserPictureQuality,
   type BrowserPickOperation,
   type BrowserPickResult,
+  type BrowserBookmark,
   type BrowserTabSnapshot
 } from '@myagentroam/protocol';
 import { browserStreamGrant } from '@myagentroam/protocol/browser-stream';
@@ -107,6 +108,7 @@ export function createWorkbenchBrowserService(options: {
     )
       presentation.value = { nodeId: frame.nodeId, conversationId: frame.conversationId };
   }
+  const bookmarks = shallowRef<BrowserBookmark[]>();
   const snapshot = shallowRef<BrowserTabSnapshot>();
   const frame = shallowRef<BrowserDrawnView>();
   let audioOwner: { nodeId: string; browserId: string } | undefined;
@@ -190,6 +192,7 @@ export function createWorkbenchBrowserService(options: {
     connection.presence?.abort();
     delete connection.presence;
     connection.data?.close();
+    bookmarks.value = undefined;
     audio.close();
     tabIcons.value = new Map();
     streamSample.value = undefined;
@@ -367,6 +370,11 @@ export function createWorkbenchBrowserService(options: {
       pageMode: capability.pageMode === true,
       tabControls: capability.tabControls === true,
       agentActivity: capability.agentActivity === true,
+      ...(capability.bookmarks && {
+        bookmarks(items: BrowserBookmark[]) {
+          if (attachedHere()) bookmarks.value = items;
+        }
+      }),
       ...(capability.opusAudio && {
         audio: {
           muted: audio.muted,
@@ -771,6 +779,7 @@ export function createWorkbenchBrowserService(options: {
   }
 
   return {
+    bookmarks,
     snapshot,
     frame,
     tabIcons,
