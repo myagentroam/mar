@@ -30,8 +30,8 @@ export const zhSidebar = [
     text: '工作 / 对话使用指南',
     items: [
       { text: '工作模式、节点与工作区', link: '/workbench/navigation' },
-      { text: '小程序', link: '/workbench/mini-apps' },
-      { text: '开发小程序', link: '/workbench/mini-app-development' },
+      { text: 'MAR 应用', link: '/workbench/mini-apps' },
+      { text: '开发 MAR 应用', link: '/workbench/mini-app-development' },
       { text: 'MAR UI 控件目录', link: '/workbench/mini-apps/ui' },
       { text: '开发工作台扩展', link: '/workbench/mini-apps/extension' },
       { text: '制作工作台主题', link: '/workbench/mini-apps/theme' },

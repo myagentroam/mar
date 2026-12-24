@@ -1,13 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { MiniAppSummary } from '../../service/mini-apps/mini-app-catalog-service.js';
 import { miniAppsRoot } from '../../service/mini-apps/mini-app-runtime-client.js';
-const props = defineProps<{
-  app: MiniAppSummary;
-  label: string;
-  snapshot?: string;
-  size?: number;
-}>();
+const props = defineProps<{ app: MiniAppSummary; snapshot?: string; size?: number }>();
 const failed = ref<string>();
 const source = computed(() => {
   const id = props.snapshot ?? props.app.publishedSnapshotId;
@@ -35,7 +31,7 @@ const candidates = computed(() =>
       alt=""
       @error="failed = source"
     />
-    <slot v-else>{{ Array.from(label)[0] }}</slot>
+    <MarIcon v-else name="mini-apps" class="fallback" />
     <b v-if="!snapshot && app.indicator" :data-status="app.indicator.status">{{
       app.indicator.text
     }}</b>
@@ -48,6 +44,10 @@ const candidates = computed(() =>
   position: relative;
   width: 100%;
   height: 100%;
+}
+.fallback {
+  width: 66%;
+  height: 66%;
 }
 img {
   position: absolute;

@@ -434,12 +434,10 @@ onBeforeUnmount(() => {
     >
       <header v-if="widget === current">
         <MiniAppIcon
-          v-if="widget.app.published?.icon"
           class="widget-icon"
           :size="24"
           :app="widget.app"
           :snapshot="widget.app.publishedSnapshotId!"
-          :label="label(widget.app)"
         />
         <strong>{{ label(widget.app) }}</strong
         ><span
@@ -562,7 +560,7 @@ onBeforeUnmount(() => {
             target="_blank"
             rel="noopener"
             @click="!editing && select($event, app)"
-            ><span><MiniAppIcon :app="app" :size="48" :label="name" /></span
+            ><span><MiniAppIcon :app="app" :size="48" /></span
             ><small
               v-tooltip="{
                 content: name,
@@ -661,7 +659,7 @@ onBeforeUnmount(() => {
     rel="noopener"
     @keydown.esc="open = false"
     @click="select($event, app, true)"
-    ><MiniAppIcon :app="app" :size="24" :label="label(app)"
+    ><MiniAppIcon :app="app" :size="24"
   /></a>
   <button
     v-if="pinOverflow"

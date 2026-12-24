@@ -27,7 +27,7 @@ Create: save one UUID and the original ZIP. If creation is uncertain and no appI
 An app, widget and extension may coexist or be delivered separately. For HTML read /mar-app/references/app.md. Use preview for an HTML surface only. For extensions read /mar-app/references/extension.md; use mar-workbench only when explicitly authorized. APP_ARTIFACT_FAILED means the write succeeded but its Chat card failed. Run marapp info with details.appId. Compare details.snapshotId to draftSnapshotId after upload or publishedSnapshotId after publish. Do not repeat the write.
 APP_OUTCOME_UNKNOWN: never blindly repeat a write. For known apps check info for package changes or data get for record changes.
 Download refuses overwrites. Paths must be in the Workspace. Preview: await require('/mar-app/preview.cjs').openPreview(page, result.previewId) on a new Playwright page in this Run. Never log navigation credentials.
-New apps are personal. Publish personal apps only on explicit request. Managers can edit organization drafts here. Use Mini Apps management to copy your own app to an organization you manage or publish an organization app. Re-read on conflict; never blindly retry.`;
+New apps are personal. Publish personal apps only on explicit request. Managers can edit organization drafts here. Use MAR Mini Apps management to copy your own app to an organization you manage or publish an organization app. Re-read on conflict; never blindly retry.`;
   const args = process.argv.slice(2);
   const separator = args.indexOf('--');
   const optionsOnly = separator < 0 ? args : args.slice(0, separator);
@@ -226,7 +226,7 @@ main().catch((error) => {
     console.log(
       JSON.stringify({
         error: 'MARAPP_UNAVAILABLE',
-        message: 'The Mini App command channel is unavailable. Use a supported Chat run.'
+        message: 'The MAR Mini App command channel is unavailable. Use a supported Chat run.'
       })
     );
     return;

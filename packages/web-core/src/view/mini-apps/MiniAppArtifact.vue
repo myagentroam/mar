@@ -33,7 +33,7 @@ const manifest = computed(() =>
 const main = computed(() => (manifest.value ? !!manifest.value.app : props.artifact.app !== false));
 const widget = computed(() => !!(manifest.value?.widget ?? props.artifact.widget));
 const extension = computed(() => !!(manifest.value?.extension ?? props.artifact.extension));
-const title = computed(() => manifest.value?.name ?? props.artifact.name ?? t('miniApps.title'));
+const title = computed(() => manifest.value?.name ?? props.artifact.name ?? t('miniApps.item'));
 const description = computed(() => manifest.value?.description ?? props.artifact.description);
 const visible = ref(false),
   full = ref(false),
@@ -74,13 +74,11 @@ async function publish() {
         :size="44"
         :app="current"
         :snapshot="artifact.snapshotId"
-        :label="title"
-        ><MarIcon name="mini-apps"
-      /></MiniAppIcon>
+      />
       <span v-else class="artifact-icon"><MarIcon name="mini-apps" aria-hidden="true" /></span>
       <span class="summary">
         <span class="kind"
-          >{{ t('miniApps.title') }} ·
+          >{{ t('miniApps.item') }} ·
           {{
             t(
               published

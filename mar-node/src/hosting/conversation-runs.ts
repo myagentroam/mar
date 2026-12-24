@@ -426,7 +426,7 @@ export class ConversationRuns {
     );
     const delivery = payload.miniAppDelivery;
     const prompt = delivery
-      ? `Mini App ${delivery.appId}. ${delivery.callback ? `Report using marapp callback ${delivery.deliveryId} --status success|failed [--stdin] (JSON data).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
+      ? `MAR Mini App ${delivery.appId}. ${delivery.callback ? `Report using marapp callback ${delivery.deliveryId} --status success|failed [--stdin] (JSON data).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
       : payload.automation
         ? automationPrompt(input.prompt, payload.automation.webhookContext)
         : sources.modelText(steerPrompt ?? input.prompt);

@@ -1,9 +1,9 @@
 ---
-title: Develop a Mini App
+title: Develop a MAR Mini App
 lastUpdated: 2026-12-24
 ---
 
-# Develop a Mini App
+# Develop a MAR Mini App
 
 Choose `app` for a standalone page, `widget` for a panel, and [extension](mini-apps/extension.md) for trusted workbench code. Declare one, two or all three in `app.json`. Only `app` supports sharing and installation. A package declaring only `widget` has no full page. Legacy HTML packages without these declarations still open as pages. See [themes](mini-apps/theme.md), [debugging](mini-apps/workbench.md) and [runtime API](mini-apps/api.md).
 

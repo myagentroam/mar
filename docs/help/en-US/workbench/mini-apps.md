@@ -1,11 +1,11 @@
 ---
-title: Mini Apps
+title: MAR Mini Apps
 lastUpdated: 2026-12-24
 ---
 
-# Mini Apps
+# MAR Mini Apps
 
-Open **Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+Open **MAR Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
 
 When you reopen a widget in the same tab, you can usually pick up where you left off. The workbench keeps up to three recently used widgets open. A widget may reload after a page refresh, an app update, or a long period of inactivity. Save important changes as you go.
 
@@ -13,15 +13,17 @@ On desktop, drag the top-right or bottom-right corner to resize a widget. You ca
 
 Select **Edit** next to the search field. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Select **Done** to open apps normally again. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
 
-Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
+Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **MAR Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
 
-Open **Admin → Mini Apps**. Switch from **Manage** to **My apps**, select **Enable apps**, and search for the app. Switch it on here, even if you previously disabled it.
+Open **Admin → MAR Mini Apps**. Switch from **Manage** to **My apps**, find the app or extension, and toggle it in the **Enabled** column. **App** controls the standalone page and widget together for your account. Disabled items stay in the list so you can turn them back on.
 
-Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **Mini App details → Organization defaults**. For example, import Notes, leave it enabled by default, and publish it to organization members so it appears in their launchers. Your choice overrides the organization default and survives updates. Select **Restore default** under **Enable apps** to follow the organization setting again.
+In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
+
+Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. For example, import Notes, leave it enabled by default, and publish it to organization members so it appears in their launchers. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.
 
 ## Enable an extension {#extensions}
 
-An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Admin → Mini Apps → My apps**, turn on the extension and confirm. This affects only this account in the current browser, including its other tabs. An app’s account setting is separate. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
+An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Admin → MAR Mini Apps → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. After a release change review the new code and enable it again. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
@@ -29,15 +31,15 @@ Use **Preview extension** on the Chat card to try a draft you can manage in this
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
 
-Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → Mini Apps → Manage**. Chat data commands access only your own records.
+Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → MAR Mini Apps → Manage**. Chat data commands access only your own records.
 
 For a one-off tool, use the draft on the card without publishing. To keep working on it, tell the Agent which app to edit, even in a different chat. If someone else changed the draft, review and merge both sets of changes first.
 
-1. In a supported chat, ask the Agent to create an app. When the reply ends, select the app name on the card below it to preview that snapshot. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → Mini Apps → Manage**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
+1. In a supported chat, ask the Agent to create an app. When the reply ends, select the app name on the card below it to preview that snapshot. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → MAR Mini Apps → Manage**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
 3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
 
-Under **Admin → Mini Apps → Manage**, click the row or focus the app name and press Enter to open **Mini App details**. On narrow screens, open previews from the details. Managers can preview drafts even before publication or with personal access turned off.
+Under **Admin → MAR Mini Apps → Manage**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, open previews from the details. Managers can preview drafts even before publication or with personal access turned off.
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. Before handing off a personal draft, check the code and assets for secrets or other private content.
 
@@ -48,11 +50,11 @@ Both options preserve your original. Configure and publish the organization copy
 
 To update an existing app, select **Update ZIP** from that app’s details instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. Select **Publish update** in the details without unpublishing first. New visits and existing share links open the new release. If a conflict occurs, close the dialog, refresh, and check the latest version and audience before retrying.
 
-- **Pause your access**: Select **Disable** under **My apps**. This hides the app from your launcher and pauses your links without changing other members’ own access. Turning it back on restores unexpired links that have not been revoked.
+- **Pause your access**: Disable **App** in the **My apps** list. This hides the app from your launcher and pauses your links without changing other members’ own access. Turning it back on restores unexpired links that have not been revoked.
 - **Take the app offline for everyone**: Select **Unpublish** in the app row and confirm. Live access ends and all share links are permanently revoked. The draft, settings and data remain. Create new links after republishing.
 - **Delete the app**: This permanently removes its data, including data for every member of an organization app. If you no longer need it, select **Delete** in the app row, check the app name and confirm.
 
-For code examples, see [Develop a Mini App](mini-app-development.md).
+For code examples, see [Develop a MAR Mini App](mini-app-development.md).
 
 ## Install on a device
 
@@ -64,12 +66,12 @@ Open the published app in its own tab and choose **Install** or **Add to Home Sc
 
 Choose **Share** under **My apps**, set the validity period, create a link, and copy it. Send the six-digit passcode separately. If you choose **Public link (no passcode)**, anyone who receives the link can open it, even if someone forwarded it. Both modes grant the same app permissions. Organization managers must allow external sharing first.
 
-If the app is disabled, go to **My apps → Enable apps** and select **Existing links** for that app. You do not need to enable it again.
+If the app is disabled, go to **My apps** and select **Existing links** for that app. You do not need to enable it again.
 
 Under **Existing links**, select **Revoke** and confirm to end access. Turning off external sharing in the organization defaults and confirming the change revokes all members’ links for this app. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
 
 ## Notes
 
-**Upgrading permanently deletes the old built-in notes. They are not migrated.** Copy anything you need before upgrading. Notes is now an optional Mini App. Import and publish the Notes ZIP or use your organization’s release.
+**Upgrading permanently deletes the old built-in notes. They are not migrated.** Copy anything you need before upgrading. Notes is now an optional MAR Mini App. Import and publish the Notes ZIP or use your organization’s release.
 
 Type in the quick note or select `+` to create a note. Select a regular note and open **…** next to **New note** to rename or delete it. If you have multiple regular notes, you can also move the selected note left or right. Wait for sync before switching devices. Keep the original tab open if changes are pending and retry after reconnecting. If edits conflict, compare the remote version and save a copy to keep both. Discarding local edits loses unsynced changes.

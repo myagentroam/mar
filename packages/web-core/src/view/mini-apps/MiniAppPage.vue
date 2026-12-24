@@ -61,7 +61,7 @@ async function enter() {
       if (!preview) throw Error('APP_PREVIEW_INVALID');
     }
     if (disposed) return;
-    const title = t('miniApps.title');
+    const title = t('miniApps.item');
     active = await openMiniAppRuntime(http, target.value!, {
       appId: props.appId,
       embedded: !!props.embedded,

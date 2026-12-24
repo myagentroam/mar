@@ -17,9 +17,9 @@ lastUpdated: 2026-12-24
 
 ## 写法
 
-每段 HTML 可单独保存为 `index.html` 在小程序中预览。未注明的控件无需绑定模型。
+每段 HTML 可单独保存为 `index.html` 在 MAR 应用中预览。未注明的控件无需绑定模型。
 
-HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写为 `<mar-input-number></mar-input-number>`。用 `:` 传入数字、布尔值或对象，用 `@` 监听事件，用 `#` 指定插槽。小程序不依赖原生表单提交，用按钮的 `@click`。
+HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写为 `<mar-input-number></mar-input-number>`。用 `:` 传入数字、布尔值或对象，用 `@` 监听事件，用 `#` 指定插槽。MAR 应用不依赖原生表单提交，用按钮的 `@click`。
 
 纯 HTML 页面可直接调用 `mar.app`。使用 Vue 时，在模块脚本中从 `mar:ui` 导入，`createApp` 会注册控件。外部文本只作为值绑定，不要拼接成模板。
 
@@ -53,7 +53,7 @@ HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写
 | `MarFormItem`    | `label: string`, `prop: string or string[]`, `for: string`, `required: boolean`                                 | 把默认槽的控件关联到字段；`#label` 自定义标签。`prop` 对应 model 中的路径，校验规则写在表单上。                                                |
 | `MarInput`       | `type: text/password/email/number/textarea`, `clearable: boolean`, `rows: number`, `maxlength: number`          | 短文本或多行输入。`v-model` 输出字符串，即使 type 为 number。`@input`、`@change`、`@clear`；`#prefix`、`#suffix` 放辅助内容。                  |
 | `MarInputNumber` | `min/max/step: number`, `step-strictly: boolean`, `controls: boolean`                                           | 数量输入。`v-model` 为数字，清空为 `null`。`@change(next, previous)`；`#increase-icon` 和 `#decrease-icon` 替换步进图标。                      |
-| `MarButton`      | `type: default/primary/danger/warning`, `loading/disabled: boolean`, `native-type: button/submit`               | 默认槽写动作，`@click` 执行。小程序用默认 button，不依赖提交事件；等待时设 loading。                                                           |
+| `MarButton`      | `type: default/primary/danger/warning`, `loading/disabled: boolean`, `native-type: button/submit`               | 默认槽写动作，`@click` 执行。MAR 应用使用默认 button，不依赖提交事件；等待时设 loading。                                                       |
 
 ```html
 <div id="app">
@@ -466,7 +466,7 @@ HTML 模板使用短横线命名并写出结束标签，如 `MarInputNumber` 写
 
 请使用下方公开的 `--mar-ui-*` 变量，不要依赖工作台内部变量。`app.json` 的 `themeColor` 和 `backgroundColor` 用于安装外观，不会替换页面 CSS。
 
-在工作台对话中请 Agent 开发小程序时，它可以参考你发消息时的配色。需要固定配色时，直接说明想用的颜色。之后切换主题会更新跟随主题的样式，不会改变这份快照。
+在工作台对话中请 Agent 开发 MAR 应用时，它可以参考你发消息时的配色。需要固定配色时，直接说明想用的颜色。之后切换主题会更新跟随主题的样式，不会改变这份快照。
 
 ### 工作台提供哪些值
 

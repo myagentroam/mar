@@ -171,7 +171,7 @@ function canPublish(app: MiniAppSummary) {
         <div class="mar-management-list app-list" v-if="tab === 'manage'">
           <div class="mar-resource-filters">
             <label class="mar-filter-field"
-              ><span>{{ t('miniApps.title') }}</span
+              ><span>{{ t('miniApps.appEntry') }}</span
               ><MarInput
                 v-model="query"
                 clearable
@@ -241,14 +241,13 @@ function canPublish(app: MiniAppSummary) {
               prop="name"
               sortable
               :min-width="compact ? 150 : 190"
-              :label="t('miniApps.title')"
+              :label="t('miniApps.appEntry')"
               ><template #default="{ row }">
                 <div class="identity">
                   <MiniAppIcon
                     class="draft-icon"
                     :app="row.app"
                     :snapshot="row.app.draftSnapshotId"
-                    :label="row.name"
                   />
                   <div class="details">
                     <MarButton link class="name" @click.stop="selectedId = row.appId">{{
@@ -378,7 +377,7 @@ function canPublish(app: MiniAppSummary) {
         <MarDescriptionsItem :label="t('miniApps.objectId')">{{
           detail.appId
         }}</MarDescriptionsItem>
-        <MarDescriptionsItem :label="t('miniApps.title')">{{ detail.name }}</MarDescriptionsItem>
+        <MarDescriptionsItem :label="t('miniApps.appEntry')">{{ detail.name }}</MarDescriptionsItem>
         <MarDescriptionsItem
           v-if="detail.app.draft.description"
           :label="t('miniApps.description')"

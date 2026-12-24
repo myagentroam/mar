@@ -94,7 +94,7 @@ for (const { width, theme } of [
     if (mobile) {
       await expect(dividers).toHaveCount(0);
       await expect(navigation.getByRole('button')).toHaveCount(1);
-      const appsEntry = rail.getByRole('button', { name: '小程序', exact: true });
+      const appsEntry = rail.getByRole('button', { name: 'MAR 应用', exact: true });
       await expect(appsEntry).toBeInViewport({ ratio: 1 });
       const appsBox = (await appsEntry.boundingBox())!;
       expect(inboxBox.x).toBeGreaterThan(workBox.x + workBox.width);
@@ -138,7 +138,7 @@ for (const { width, theme } of [
       expect(second.height).toBe(1);
       expect(second.y).toBeGreaterThan(automationBox.y + automationBox.height);
       const apps = (await navigation
-        .getByRole('button', { name: '小程序', exact: true })
+        .getByRole('button', { name: 'MAR 应用', exact: true })
         .boundingBox())!;
       expect(apps.y - second.y).toBeCloseTo(workBox.y - line.y, 0);
       await expect(conversations).toHaveCount(0);

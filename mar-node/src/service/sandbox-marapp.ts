@@ -102,7 +102,7 @@ export async function acquireSandboxMarapp(
               ? { error: error.code, message: error.publicMessage, details: error.details }
               : {
                   error: 'APP_REQUEST_INVALID',
-                  message: 'Invalid Mini App request. See marapp --help.'
+                  message: 'Invalid MAR Mini App request. See marapp --help.'
                 }
           )
         );

@@ -25,18 +25,21 @@ import { showMessage } from '../message-feedback-service.js';
 const key: InjectionKey<ReturnType<typeof installOperator>> = Symbol('workbench-operator');
 export const useOperator = () => inject(key, null);
 const root = '/api/workbench/operator';
-export function targetName(target: OperatorTarget) {
-  return 'sessionId' in target
-    ? [target.nodeId, target.workspaceId, target.sessionId].join(' / ')
-    : [target.nodeId, target.conversationId].join(' / ');
+export interface OperatorChoice {
+  target: OperatorTarget;
+  title: string;
+  context: string;
+}
+export function targetName(choice: OperatorChoice) {
+  return [choice.context, choice.title].join(' · ');
 }
 export function installOperator(
   http: WorkbenchHttpService,
   extensions: ReturnType<typeof installExtensions>,
   connection: () => string | undefined,
-  targets: Ref<OperatorTarget[]>
+  targets: Ref<OperatorChoice[]>
 ) {
-  const grant = shallowRef<{ bindingId: string; target: OperatorTarget }>();
+  const grant = shallowRef<OperatorChoice & { bindingId: string }>();
   const busy = shallowRef(false);
   const capture = createCapture();
   let generation = 0;
@@ -96,7 +99,8 @@ export function installOperator(
     }
     return { run, abort };
   }
-  async function enable(target: OperatorTarget) {
+  async function enable(choice: OperatorChoice) {
+    const { target } = choice;
     const connectionId = page.value;
     if (!connectionId || grant.value || busy.value) return;
     busy.value = true;
@@ -104,7 +108,7 @@ export function installOperator(
     try {
       try {
         await MarMessageBox.confirm(
-          t('miniApps.operatorRisk') + ' ' + targetName(target),
+          [targetName(choice), t('miniApps.operatorRisk'), t('miniApps.nextRun')].join('\n\n'),
           t('miniApps.allowDebug'),
           { confirmButtonText: t('miniApps.allowDebug'), type: 'danger' }
         );
@@ -112,6 +116,21 @@ export function installOperator(
         return;
       }
       if (token !== generation) return;
+      // Never authorize a replacement session after the user reviewed a different target.
+      if (
+        !targets.value.some(
+          ({ target: current }) =>
+            current.nodeId === target.nodeId &&
+            ('sessionId' in target
+              ? 'sessionId' in current &&
+                current.workspaceId === target.workspaceId &&
+                current.sessionId === target.sessionId
+              : 'conversationId' in current && current.conversationId === target.conversationId)
+        )
+      ) {
+        showMessage(t('miniApps.debugChanged'), 'warning');
+        return;
+      }
       const { bindingId } = await http.request<{ bindingId: string }>(root, {
         method: 'POST',
         body: JSON.stringify({ target, connectionId })
@@ -120,7 +139,7 @@ export function installOperator(
         revoke(bindingId);
         return;
       }
-      grant.value = { bindingId, target };
+      grant.value = { bindingId, ...choice };
       session = open(bindingId);
     } catch (e) {
       stop();

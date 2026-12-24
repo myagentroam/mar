@@ -42,8 +42,8 @@ export const enSidebar = [
     text: 'Work and Chat',
     items: [
       { text: 'Work Mode, Nodes, and Workspaces', link: '/en-US/workbench/navigation' },
-      { text: 'Mini Apps', link: '/en-US/workbench/mini-apps' },
-      { text: 'Develop a Mini App', link: '/en-US/workbench/mini-app-development' },
+      { text: 'MAR Mini Apps', link: '/en-US/workbench/mini-apps' },
+      { text: 'Develop a MAR Mini App', link: '/en-US/workbench/mini-app-development' },
       { text: 'MAR UI catalog', link: '/en-US/workbench/mini-apps/ui' },
       { text: 'Build a workbench extension', link: '/en-US/workbench/mini-apps/extension' },
       { text: 'Create a workbench theme', link: '/en-US/workbench/mini-apps/theme' },

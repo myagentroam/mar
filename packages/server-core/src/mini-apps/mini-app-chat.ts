@@ -75,7 +75,7 @@ export function createMiniAppChat(
       await sendHostedInput(runtime(), {
         ...t,
         messageId: t.deliveryId,
-        prompt: 'Recover queued Mini App input',
+        prompt: 'Recover queued MAR Mini App input',
         miniAppDelivery: { ...hint(t), recover: true }
       });
       return 'accepted' as const;

@@ -1,5 +1,5 @@
-import { installOperator } from './operator/workbench-operator.js';
-import type { OperatorTarget } from '@myagentroam/protocol';
+import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
+import { conversationTitle } from '../util/conversation-title.js';
 import { installExtensions } from './mini-apps/workbench-extensions.js';
 import { themePreferenceService, notifyPaletteChange } from './theme-preference-service.js';
 import { authenticatedMiniAppTarget } from './mini-apps/mini-app-navigation.js';
@@ -2564,23 +2564,37 @@ export function createWorkbenchPageController<
     })),
     notifyPaletteChange
   );
-  const operatorTargets = computed<OperatorTarget[]>(() => {
-    const list: OperatorTarget[] = [];
+  const operatorTargets = computed<OperatorChoice[]>(() => {
+    const list: OperatorChoice[] = [];
     const session = selectedSession.value;
+    const workspace = selectedWorkspace.value;
     if (
       workspaceNodeId.value &&
-      activeWorkspaceId.value &&
+      workspace &&
+      workspace.id === activeWorkspaceId.value &&
       session?.runner === 'mar-agent' &&
       session.id === selectedSessionId.value
-    )
+    ) {
       list.push({
-        nodeId: workspaceNodeId.value,
-        workspaceId: activeWorkspaceId.value,
-        sessionId: session.id
+        target: { nodeId: workspaceNodeId.value, workspaceId: workspace.id, sessionId: session.id },
+        context: translate('miniApps.debugWork', { workspace: workspaceTabLabel(workspace) }),
+        title: sessionTitle(session)
       });
-    const nodeId = conversationWorkspace.selectedNodeId.value,
-      conversationId = conversationWorkspace.selectedConversationId.value;
-    if (nodeId && conversationId) list.push({ nodeId, conversationId });
+    }
+    const nodeId = conversationWorkspace.selectedNodeId.value;
+    const conversationId = conversationWorkspace.selectedConversationId.value;
+    if (nodeId && conversationId) {
+      const current = conversationWorkspace.snapshot.value?.conversation;
+      const chat =
+        conversationWorkspace.findConversation(nodeId, conversationId) ??
+        (current?.id === conversationId && current.nodeId === nodeId ? current : undefined);
+      if (chat)
+        list.push({
+          target: { nodeId, conversationId },
+          context: translate('miniApps.debugChat'),
+          title: conversationTitle(chat)
+        });
+    }
     return list;
   });
   const operator = installOperator(

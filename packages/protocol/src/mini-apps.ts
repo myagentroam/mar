@@ -103,17 +103,17 @@ export const miniAppManifestSchema = z
       (value.entry && (value.app || value.extension)) ||
       (value.widget && !value.widget.entry && (value.app || value.extension))
     )
-      ctx.addIssue({ code: 'custom', message: 'Ambiguous or missing Mini App entry' });
+      ctx.addIssue({ code: 'custom', message: 'Ambiguous or missing MAR Mini App entry' });
     const settings = Object.values(value.settings ?? {});
     if (settings.length > 128)
-      ctx.addIssue({ code: 'custom', message: 'Invalid Mini App settings' });
+      ctx.addIssue({ code: 'custom', message: 'Invalid MAR Mini App settings' });
     for (const item of settings)
       if (
         item.type === 'select' &&
         (new Set(item.options).size !== item.options.length ||
           (item.default !== undefined && !item.options.includes(item.default)))
       )
-        ctx.addIssue({ code: 'custom', message: 'Invalid Mini App selection' });
+        ctx.addIssue({ code: 'custom', message: 'Invalid MAR Mini App selection' });
   })
   .transform(({ entry, app, widget, ...rest }) => {
     // Old stored snapshots always have top-level entry. A new explicit widget stands alone.

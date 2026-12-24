@@ -33,7 +33,7 @@ export async function invokeMarapp(
   zip?: Buffer
 ): Promise<MiniAppResult> {
   if (!config?.nodeId || !config.credential || !origin)
-    throw new AgentError('APP_SERVER_UNAVAILABLE', 'The Mini App server is unavailable.');
+    throw new AgentError('APP_SERVER_UNAVAILABLE', 'The MAR Mini App server is unavailable.');
   try {
     const metadata = JSON.stringify(input);
     const response = await fetch(origin + marappEndpoint, {

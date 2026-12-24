@@ -1323,7 +1323,7 @@ for (const width of [390, 1280]) {
         '1.55'
       );
       if (width === 390) await page.keyboard.press('Escape');
-      const appsEntry = rail.getByRole('button', { name: 'Mini Apps', exact: true });
+      const appsEntry = rail.getByRole('button', { name: 'MAR Mini Apps', exact: true });
       const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
       const help = rail.getByRole('link', { name: 'Help', exact: true });
       const appsIcon = appsEntry.locator('[data-mar-icon="mini-apps"]');

@@ -55,11 +55,11 @@ test.describe('Mobile launcher', () => {
     await page.goto(owner.origin + '/console');
     const trigger = page
       .locator('.activity-rail')
-      .getByRole('button', { name: '小程序', exact: true });
+      .getByRole('button', { name: 'MAR 应用', exact: true });
     const launcher = page.locator('.mini-app-launcher');
     const activity = page.locator('.activity-center-trigger');
     await trigger.tap();
-    await launcher.getByPlaceholder('搜索小程序').tap();
+    await launcher.getByPlaceholder('搜索应用').tap();
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await page.touchscreen.tap(195, 740);
     await expect(launcher).toBeHidden();
@@ -93,15 +93,18 @@ test('Launcher distinguishes an empty catalog from an unmatched search', async (
     });
   });
   const emptyLauncher = page.locator('.mini-app-launcher');
-  await page.locator('.activity-rail').getByRole('button', { name: '小程序', exact: true }).click();
-  const emptySearch = emptyLauncher.getByPlaceholder('搜索小程序');
+  await page
+    .locator('.activity-rail')
+    .getByRole('button', { name: 'MAR 应用', exact: true })
+    .click();
+  const emptySearch = emptyLauncher.getByPlaceholder('搜索应用');
   const status = emptyLauncher.getByRole('status');
   await expect(status).toHaveText('没有已启用的发布版');
   await expect(status).toHaveCSS('text-align', 'center');
   await emptySearch.fill('   ');
   await expect(status).toHaveText('没有已启用的发布版');
   await emptySearch.fill('Example');
-  await expect(status).toHaveText('没有匹配的小程序');
+  await expect(status).toHaveText('没有匹配的应用');
   await expect(page.locator('body')).toHaveAttribute('data-launcher-motion', 'enter');
   await emptySearch.clear();
   await expect(status).toHaveText('没有已启用的发布版');
@@ -111,7 +114,10 @@ test('Launcher distinguishes an empty catalog from an unmatched search', async (
   await expect(page.locator('body')).toHaveAttribute('data-exit-filter', 'Example');
   await expect(page.locator('body')).toHaveAttribute('data-launcher-motion', 'exit');
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.locator('.activity-rail').getByRole('button', { name: '小程序', exact: true }).click();
+  await page
+    .locator('.activity-rail')
+    .getByRole('button', { name: 'MAR 应用', exact: true })
+    .click();
   await expect(emptyLauncher).toBeVisible();
   await expect(emptySearch).toHaveValue('');
   expect(
@@ -543,7 +549,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await dialog.getByRole('button', { name: '取消' }).click();
   const controls = manager.getByRole('row').filter({ hasText: 'Controls' });
   const chooser = page.waitForEvent('filechooser');
-  const details = page.getByRole('dialog', { name: '小程序详情' });
+  const details = page.getByRole('dialog', { name: '应用详情' });
   await controls.getByRole('button', { name: 'Controls', exact: true }).press('Enter');
   await details.getByRole('button', { name: '更新 ZIP' }).click();
   await dialog.getByRole('button', { name: '选择 ZIP 文件' }).click();
@@ -618,7 +624,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await dialog.getByRole('button', { name: '发布', exact: true }).click();
   const launcher = page
     .locator('.activity-rail')
-    .getByRole('button', { name: '小程序', exact: true });
+    .getByRole('button', { name: 'MAR 应用', exact: true });
   await expect(row.getByText('已发布', { exact: true })).toBeVisible();
 
   await expect(manager.getByRole('button', { name: '固定', exact: true })).toHaveCount(0);
@@ -634,7 +640,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   };
   await launcher.click();
   await expect(grid.getByRole('link', { name: '管理' })).toHaveCount(0);
-  const search = grid.getByPlaceholder('搜索小程序');
+  const search = grid.getByPlaceholder('搜索应用');
   await search.fill('Example');
   await expect(tiles).toHaveCount(1);
   await search.clear();
@@ -834,8 +840,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await expect(launcher).toBeFocused();
   await manager.getByRole('tab', { name: '我的应用' }).click();
-  await row.getByRole('button', { name: '停用' }).press('Enter');
-  await expect(row).toHaveCount(0);
+  await row.getByRole('switch').press('Space');
+  await expect(row.getByRole('switch')).not.toBeChecked();
+  await expect(row).toBeVisible();
   await expect(details).not.toBeVisible();
   await manager.getByRole('tab', { name: '管理', exact: true }).click();
   await row.getByRole('button', { name: 'Example', exact: true }).click();
@@ -865,7 +872,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const dialog = page.getByRole('dialog');
   const launcher = page
     .locator('.activity-rail')
-    .getByRole('button', { name: '小程序', exact: true });
+    .getByRole('button', { name: 'MAR 应用', exact: true });
   await manager.getByRole('button', { name: '导入 ZIP', exact: true }).click();
   await dialog.locator('input[type=file]').setInputFiles(notebook!);
   await dialog.getByRole('button', { name: '导入 ZIP', exact: true }).click();
@@ -897,7 +904,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await page.reload();
   await expect(notes).toBeVisible();
   await notes.getByRole('button', { name: '配置', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('此小程序无需配置');
+  await expect(dialog.getByRole('status')).toHaveText('此应用无需配置');
   await expect(dialog.getByRole('textbox')).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: '保存' })).toHaveCount(0);
   await dialog.getByText('关闭', { exact: true }).click();
@@ -1364,7 +1371,7 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
   await withPinnedWidgets(page, owner, names, async () => {
     const rail = page.locator('.activity-rail');
     const pins = rail.locator('.mini-app-pin');
-    const trigger = rail.getByRole('button', { name: '小程序', exact: true });
+    const trigger = rail.getByRole('button', { name: 'MAR 应用', exact: true });
     await expect(pins).toHaveCount(5);
     await expect(pins.last()).toHaveAccessibleName('Music');
     const pin = pins.first();
@@ -1422,7 +1429,7 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await expect(more).toHaveCSS('color', idle.color);
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 844 });
-    const overflow = rail.getByRole('button', { name: '更多固定小程序' });
+    const overflow = rail.getByRole('button', { name: '更多固定应用' });
     await expect(overflow).toBeInViewport({ ratio: 1 });
     await expect(pins.first()).toHaveAccessibleName('Calendar');
     const count = await pins.count();
@@ -1637,8 +1644,9 @@ test('Mini App management separates audience selection from publishing and prote
   );
   const row = manager.getByRole('row').filter({ hasText: '项目周报' });
   const dialog = page.getByRole('dialog', { name: '发布新版' });
-  const details = page.getByRole('dialog', { name: '小程序详情' });
+  const details = page.getByRole('dialog', { name: '应用详情' });
   await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  await expect(row.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
   const layout = async () => ({
     search: (await manager.locator('.mar-filter-field').first().boundingBox())!.width,
     height: (await row.boundingBox())!.height,
@@ -1655,7 +1663,7 @@ test('Mini App management separates audience selection from publishing and prote
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const managedLayout = await layout();
   await manager.getByRole('tab', { name: '我的应用' }).click();
-  await expect(row.getByRole('link', { name: draft.name })).toBeVisible();
+  await expect(row.getByRole('button', { name: draft.name })).toBeVisible();
   expect(await layout()).toEqual(managedLayout);
   await row.getByText(draft.description).hover();
   await expect(page.getByRole('tooltip').filter({ hasText: draft.description })).toBeVisible();
@@ -1772,27 +1780,15 @@ test('Mini App management separates audience selection from publishing and prote
   team = '产品中心';
   await refresh.click();
   await expect(row.getByText('研发中心 / 产品中心', { exact: true })).toBeVisible();
-  const disable = row.getByRole('button', { name: '停用' });
-  await expect(disable).toHaveClass(/mar-ui-button--warning/);
-  await expect(disable.locator('[data-mar-icon=power]')).toBeInViewport({ ratio: 1 });
-  const settings = row.getByRole('button', { name: '配置', exact: true });
-  await expect(disable).not.toHaveCSS(
-    'color',
-    await settings.evaluate((el) => getComputedStyle(el).color)
-  );
-  await manager.getByRole('button', { name: '启用应用' }).click();
-  const picker = page.getByRole('dialog', { name: '启用应用' });
-  const toggle = picker.getByRole('switch', { name: '启用：项目周报' });
+  const toggle = row.getByRole('switch', { name: '启用：项目周报' });
+  await expect(toggle).toBeChecked();
   await expect(toggle).toBeInViewport({ ratio: 1 });
   try {
     await toggle.click();
     await expect(toggle).toBeDisabled();
-    await picker.getByRole('button', { name: '关闭', exact: true }).click();
-    await expect(picker).not.toBeVisible();
+    await expect(details).not.toBeVisible();
     await manager.getByRole('tab', { name: '管理', exact: true }).click();
     await manager.getByRole('tab', { name: '我的应用' }).click();
-    await expect(disable).toBeDisabled();
-    await manager.getByRole('button', { name: '启用应用' }).click();
     await expect(toggle).toBeDisabled();
   } finally {
     release();
@@ -1800,11 +1796,9 @@ test('Mini App management separates audience selection from publishing and prote
   await expect(toggle).not.toBeChecked();
   await expect(details).not.toBeVisible();
   expect(preference).toBe(false);
-  await page.keyboard.press('Escape');
-  await expect(manager.getByRole('button', { name: '启用应用' })).toBeFocused();
-  await expect(manager.getByText('暂无已启用的应用')).toBeVisible();
-  await manager.getByRole('button', { name: '启用应用' }).click();
-  await picker.getByRole('button', { name: '恢复默认' }).click();
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: draft.name }).click();
+  await details.getByRole('button', { name: '恢复默认' }).click();
   await expect(toggle).toBeChecked();
   expect(preference).toBeNull();
   await page.keyboard.press('Escape');
@@ -1857,9 +1851,7 @@ test('A member revokes a paused link without enabling the app', async ({ page, o
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
   const manager = page.getByTestId('mini-app-management');
   await manager.getByRole('tab', { name: '我的应用' }).click();
-  await manager.getByRole('button', { name: '启用应用' }).click();
-  const picker = page.getByRole('dialog', { name: '启用应用' });
-  const links = picker.getByRole('button', { name: '已有链接' });
+  const links = manager.getByRole('button', { name: '已有链接' });
   await links.click();
   const dialog = page.getByRole('dialog', { name: '分享', exact: true });
   const revoke = dialog.getByRole('button', { name: '撤销' });
@@ -1870,7 +1862,7 @@ test('A member revokes a paused link without enabling the app', async ({ page, o
   await expect(dialog.getByText('暂无分享链接')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(links).toBeFocused();
-  await expect(picker.getByRole('switch')).not.toBeChecked();
+  await expect(manager.getByRole('switch')).not.toBeChecked();
   expect(writes).toEqual(['DELETE ' + root + '/' + appId + '/shares/' + id]);
 });
 
@@ -2000,10 +1992,24 @@ test('A browser extension remains available when its standalone app is disabled'
   await manager.getByRole('tab', { name: '我的应用' }).click();
   const row = manager.getByRole('row').filter({ hasText: 'Mixed' });
   await expect(row).toBeVisible();
-  await expect(row.getByRole('link', { name: 'Mixed' })).toHaveCount(0);
-  await row.getByRole('switch').click();
-  await page.getByRole('dialog').getByRole('button', { name: '启用扩展', exact: true }).click();
-  await expect(row.getByRole('switch')).toBeChecked();
+  const account = row.getByRole('switch', { name: '启用：Mixed' });
+  const local = row.getByRole('switch', { name: /Mixed 扩展/ });
+  await expect(account).not.toBeChecked();
+  await local.click();
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(local).not.toBeChecked();
+  await local.click();
+  await page.getByRole('button', { name: '启用扩展', exact: true }).click();
+  await expect(local).toBeChecked();
+  await expect(account).not.toBeChecked();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('link')).toHaveCount(0);
+  const details = page.getByRole('dialog', { name: '应用详情' });
+  await row.getByText('Mixed', { exact: true }).click();
+  await expect(details).toBeVisible();
+  await expect(details.getByRole('link')).toHaveCount(0);
+  await expect(details.getByRole('switch', { name: /Mixed 扩展/ })).toBeChecked();
+  await page.keyboard.press('Escape');
   const style = () =>
     page.evaluate(() =>
       getComputedStyle(document.documentElement).getPropertyValue('--mixed-active')
@@ -2011,10 +2017,15 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect.poll(style).toBe('yes');
   app.enabled = true;
   await manager.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(row.getByRole('link', { name: 'Mixed' })).toBeVisible();
-  await row.getByRole('switch').click();
+  await row.getByRole('button', { name: 'Mixed' }).press('Enter');
+  await expect(details.getByRole('link', { name: '独立打开' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(account).toBeChecked();
+  await local.click();
   await expect.poll(style).toBe('');
-  await expect(row.getByRole('link', { name: 'Mixed' })).toBeVisible();
+  await expect(details).not.toBeVisible();
+  await expect(account).toBeChecked();
+  await expect(local).not.toBeChecked();
 });
 
 test('Official extensions load together in the workbench and are skipped on safe launch', async ({
@@ -2057,13 +2068,20 @@ test('Official extensions load together in the workbench and are skipped on safe
   const other = await page.context().newPage();
   await other.goto(owner.origin + '/console?view=conversations');
   for (const name of ['MAR Theme', 'MAR Bot']) {
-    const row = manager.getByRole('row').filter({ hasText: name });
-    const toggle = row.getByRole('switch');
+    const toggle = manager.getByRole('switch', { name: new RegExp(name) });
     await expect(toggle).not.toBeChecked();
     await toggle.click();
-    await page.getByRole('dialog').getByRole('button', { name: '启用扩展', exact: true }).click();
+    await page.getByRole('button', { name: '启用扩展', exact: true }).click();
     await expect(toggle).toBeChecked();
   }
+  await expect(
+    manager.getByRole('row').filter({ hasText: 'MAR Theme' }).locator('[data-mar-icon="mini-apps"]')
+  ).toBeVisible();
+  const customIcon = manager.getByRole('row').filter({ hasText: 'MAR Bot' });
+  await expect(customIcon.locator('img')).toBeVisible();
+  await customIcon.locator('img').dispatchEvent('error');
+  await expect(customIcon.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
+  await expect(manager.getByRole('button', { name: '启用应用' })).toHaveCount(0);
   await expect(other.locator('[data-mar-bot]')).toHaveCount(1);
   const mobile = await browser.newContext({
     storageState: { cookies: await page.context().cookies(), origins: [] },
@@ -2075,9 +2093,14 @@ test('Official extensions load together in the workbench and are skipped on safe
     await tab.goto(owner.origin + '/console?view=management&management=mini-apps');
     const panel = tab.getByTestId('mini-app-management');
     await panel.getByRole('tab', { name: '我的应用' }).click();
-    await expect(panel.getByRole('switch')).toHaveCount(2);
-    await expect(panel.getByRole('switch').first()).not.toBeChecked();
-    await expect(panel.getByRole('switch').last()).not.toBeChecked();
+
+    await expect(panel.getByRole('switch', { name: /MAR (Bot|Theme) 扩展/ })).toHaveCount(2);
+    await expect(
+      panel.getByRole('switch', { name: /MAR (Bot|Theme) 扩展/ }).first()
+    ).not.toBeChecked();
+    await expect(
+      panel.getByRole('switch', { name: /MAR (Bot|Theme) 扩展/ }).last()
+    ).not.toBeChecked();
     await expect(tab.locator('[data-mar-bot]')).toHaveCount(0);
   } finally {
     await mobile.close();
@@ -2136,12 +2159,25 @@ test('Official extensions load together in the workbench and are skipped on safe
   await release('publish', null);
   await page.goto('/console?view=management&management=mini-apps');
   await manager.getByRole('tab', { name: '我的应用' }).click();
-  await expect(
-    manager.getByRole('row').filter({ hasText: 'MAR Bot' }).getByRole('switch')
-  ).not.toBeChecked();
-  await expect(
-    manager.getByRole('row').filter({ hasText: 'MAR Theme' }).getByRole('switch')
-  ).toBeChecked();
+  await expect(manager.getByRole('row').filter({ hasText: 'MAR Bot' })).toBeVisible();
+  const theme = manager.getByRole('row').filter({ hasText: 'MAR Theme' });
+  await expect(theme).toBeVisible();
+  await expect(manager.getByRole('switch', { name: /MAR Bot/ })).not.toBeChecked();
+  await expect(manager.getByRole('switch', { name: /MAR Theme/ })).toBeChecked();
+  await theme.getByRole('button', { name: 'MAR Theme', exact: true }).click();
+  const detail = page.getByRole('dialog', { name: '应用详情' });
+  await expect(detail.getByRole('switch')).toBeChecked();
+  await expect(detail).not.toContainText('分享链接');
+  await detail.getByRole('switch').click();
+  await expect(detail.getByRole('switch')).not.toBeChecked();
+  await expect(theme).toBeVisible();
+  await detail.getByRole('switch').click();
+  await page.getByRole('button', { name: '启用扩展', exact: true }).click();
+  await expect(detail.getByRole('switch')).toBeChecked();
+  await page.keyboard.press('Escape');
+  await theme.getByRole('switch').click();
+  await expect(theme.getByRole('switch')).not.toBeChecked();
+  await expect(theme).toBeVisible();
   await expect(bot).toHaveCount(0);
   for (const { base } of installed)
     expect((await page.request.delete(base, { headers: await owner.headers() })).status()).toBe(
@@ -2267,8 +2303,13 @@ test('Workbench debugging grants bind one page and reject a second tab or stale 
     await page.getByRole('button', { name: '开发者', exact: true }).click();
     const allow = page.getByRole('button', { name: '允许 Agent 调试工作台' });
     await expect(allow).toBeVisible({ timeout: 5000 });
+    const developer = page.locator('.settings-panel').filter({ has: allow });
+    await expect(developer.getByText('Operator sample', { exact: true })).toBeVisible();
+    await expect(developer).not.toContainText(session.id);
     await allow.click();
+    await expect(page.getByRole('dialog')).toContainText('Operator sample');
     await page.getByRole('dialog').getByRole('button', { name: '允许 Agent 调试工作台' }).click();
+    await expect(page.locator('.operator-status')).toContainText('Operator sample');
     await expect(page.locator('.operator-status')).toBeVisible();
     expect((await bind(second.connectionId)).status()).toBe(409);
     expect(

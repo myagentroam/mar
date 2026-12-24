@@ -72,9 +72,7 @@ function stage(id: string) {
                 class="app-icon"
                 :app="apps.get(p.appId)!"
                 :snapshot="p.snapshotId"
-                :label="p.name"
-                ><MarIcon name="mini-apps"
-              /></MiniAppIcon>
+              />
               <div class="details">
                 <span class="label"
                   >{{ p.name

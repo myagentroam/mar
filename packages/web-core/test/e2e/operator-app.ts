@@ -29,7 +29,22 @@ createApp({
       http,
       extensions,
       connection,
-      ref([{ nodeId: 'test', workspaceId: 'example', sessionId: 'sample' }])
+      ref([
+        {
+          target: { nodeId: 'test', workspaceId: 'example', sessionId: 'sample' },
+          title: 'Example session',
+          context: 'Work · example'
+        },
+        ...(location.search === '?chat'
+          ? [
+              {
+                target: { nodeId: 'test', conversationId: 'synthetic-chat-id' },
+                title: 'Example chat',
+                context: 'Chat'
+              }
+            ]
+          : [])
+      ])
     );
     Object.assign(window, {
       dispatchOperator: operator.handle,

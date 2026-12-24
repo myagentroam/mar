@@ -1190,13 +1190,21 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   const pendingWork = page.getByLabel('待执行工作');
   await expect(pendingWork).toContainText('移动端排队消息');
   async function expectQueueBottomAligned(): Promise<void> {
-    await expect(pendingWork).toHaveCSS('padding-bottom', '2px');
+    await expect(pendingWork).toHaveCSS('padding-bottom', '0px');
+    const divider = pendingWork.locator('.composer-work-list');
+    expect(
+      await divider.evaluate((list) => {
+        const rule = getComputedStyle(list, '::after');
+        return [rule.marginTop, rule.borderTopWidth];
+      })
+    ).toEqual(['2px', '1px']);
     const bottomGap = await pendingWork.evaluate((section) => {
       const lastItem = section.querySelector('ol')!.lastElementChild!;
       return (
         section.getBoundingClientRect().bottom -
         parseFloat(getComputedStyle(section).borderBottomWidth) -
         parseFloat(getComputedStyle(section).paddingBottom) -
+        3 - // Two pixels of spacing and the sticky divider.
         lastItem.getBoundingClientRect().bottom
       );
     });
@@ -1305,11 +1313,11 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   ).toBeLessThan(3);
   expect(mobileGoalLayout.kindFontSize).toBe(mobileGoalLayout.objectiveFontSize);
   expect(mobileGoalLayout.itemHeight).toBeLessThanOrEqual(32);
-  const appsEntry = page.getByRole('button', { name: '小程序', exact: true });
+  const appsEntry = page.getByRole('button', { name: 'MAR 应用', exact: true });
   await expect(appsEntry).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(
-    page.locator('.activity-rail nav').getByRole('button', { name: '小程序' })
+    page.locator('.activity-rail nav').getByRole('button', { name: 'MAR 应用' })
   ).toBeVisible();
   await expectQueueBottomAligned();
   const desktopQueueLayout = await pendingWork.locator('.queue-item').evaluate((item) => {
@@ -1354,7 +1362,7 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
   expect(desktopGoalLayout.itemHeight).toBeLessThanOrEqual(32);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(
-    page.locator('.activity-rail-mini-apps').getByRole('button', { name: '小程序' })
+    page.locator('.activity-rail-mini-apps').getByRole('button', { name: 'MAR 应用' })
   ).toBeVisible();
   const goalCard = pendingWork.locator('.goal-card');
   await goalCard.getByRole('button', { name: '编辑', exact: true }).click();
@@ -1368,21 +1376,33 @@ test('Mobile messages entered during a Run can be sent to the queue', async ({ p
     .locator('.queue-item.editing')
     .evaluate((item) => {
       const kind = item.querySelector('.work-item-kind')?.getBoundingClientRect();
-      const input = item.querySelector('textarea')?.getBoundingClientRect();
+      const field = item.querySelector('textarea')!;
+      const input = field.getBoundingClientRect();
+      const style = getComputedStyle(field);
       const actions = item.querySelector('.queue-item-actions')?.getBoundingClientRect();
       const section = item.closest('.composer-queue')?.getBoundingClientRect();
       const itemBounds = item.getBoundingClientRect();
       return {
         itemHeight: itemBounds.height,
-        inputHeight: input?.height,
+        inputHeight: input.height,
+        singleLineHeight: Math.ceil(
+          parseFloat(style.lineHeight) +
+            parseFloat(style.paddingTop) +
+            parseFloat(style.paddingBottom) +
+            parseFloat(style.borderTopWidth) +
+            parseFloat(style.borderBottomWidth)
+        ),
         kindCenter: kind === undefined ? undefined : kind.top + kind.height / 2,
         inputCenter: input === undefined ? undefined : input.top + input.height / 2,
         actionsCenter: actions === undefined ? undefined : actions.top + actions.height / 2,
         bottomGap: section === undefined ? undefined : section.bottom - itemBounds.bottom
       };
     });
-  expect(mobileQueueEditLayout.itemHeight).toBeLessThanOrEqual(32);
-  expect(mobileQueueEditLayout.inputHeight).toBeLessThanOrEqual(28);
+  // Editing reserves a single line, 3px on either side and a 1px divider.
+  expect(mobileQueueEditLayout.itemHeight).toBe(mobileQueueEditLayout.inputHeight + 7);
+  expect(
+    Math.abs(mobileQueueEditLayout.inputHeight - mobileQueueEditLayout.singleLineHeight)
+  ).toBeLessThanOrEqual(1);
   expect(
     Math.abs(mobileQueueEditLayout.kindCenter! - mobileQueueEditLayout.inputCenter!)
   ).toBeLessThan(3);

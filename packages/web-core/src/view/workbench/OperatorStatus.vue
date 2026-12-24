@@ -7,8 +7,8 @@ const operator = useOperator();
 <template>
   <Teleport to="body"
     ><div v-if="operator?.grant.value" class="operator-status" role="status">
-      <span :title="targetName(operator.grant.value.target)">{{
-        targetName(operator.grant.value.target)
+      <span v-tooltip="{ content: targetName(operator.grant.value), overflowOnly: true }">{{
+        targetName(operator.grant.value)
       }}</span
       ><MarButton @click="operator.stop()">{{ t('miniApps.stopDebug') }}</MarButton>
       <template v-if="operator.capture.value"
@@ -42,6 +42,5 @@ const operator = useOperator();
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  direction: rtl;
 }
 </style>

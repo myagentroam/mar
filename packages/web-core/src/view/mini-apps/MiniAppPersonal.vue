@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { miniAppSurface } from '@myagentroam/protocol';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
-import { MarSwitch } from '@myagentroam/mar-ui/switch';
+import MiniAppSwitches from './MiniAppSwitches.vue';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import {
   mountMobileDialogReturn,
@@ -30,9 +31,12 @@ import { showMessage } from '../../service/message-feedback-service.js';
 const catalog = useMiniAppCatalog();
 const { apps, enterprise, ownerLabel, refreshManagement: refresh, loading, error } = catalog;
 const extensions = useExtensions();
-async function toggleExtension(app: MiniAppSummary) {
+const changing = ref(new Set<string>());
+async function toggleExtension(app: MiniAppSummary, enabled: boolean) {
+  if (changing.value.has(app.appId)) return;
+  changing.value.add(app.appId);
   try {
-    const changed = await catalog.setExtension(app, !app.extensionEnabled, (signal) =>
+    const changed = await catalog.setExtension(app, enabled, (signal) =>
       MarMessageBox.confirm(
         t('miniApps.enableRisk', { name: app.published?.name ?? app.appId }),
         t('miniApps.enableExtension'),
@@ -45,6 +49,8 @@ async function toggleExtension(app: MiniAppSummary) {
     if (changed === false) showMessage(t('miniApps.releaseChanged'), 'warning');
   } catch (e) {
     showMessage(t('miniApps.extensionStorageFailed'), 'error', e);
+  } finally {
+    changing.value.delete(app.appId);
   }
 }
 function stateOf(id: string) {
@@ -54,9 +60,7 @@ function stateOf(id: string) {
       ? 'previewing'
       : (extensions?.status.value.get(id) ?? 'loading');
 }
-const query = ref(''),
-  filter = ref(''),
-  choosing = ref(false);
+const query = ref('');
 // Only published identities belong here, even for a manager editing a renamed draft.
 const available = computed(() =>
   apps.value.flatMap((app) =>
@@ -65,6 +69,8 @@ const available = computed(() =>
           {
             app,
             appId: app.appId,
+            hasApp: !!miniAppSurface(app.published),
+            hasExtension: !!app.published.extension,
             name: app.published.name || app.published.shortName || app.appId,
             owner: ownerLabel(app.organizationId)
           }
@@ -72,24 +78,30 @@ const available = computed(() =>
       : []
   )
 );
-function matching(text: string) {
-  const term = text.trim().toLowerCase();
-  return available.value.filter((row) =>
-    [row.name, row.owner, row.appId].some((value) => value.toLowerCase().includes(term))
-  );
-}
-const enabled = computed(() =>
-  matching(query.value).filter((row) => row.app.enabled || row.app.published?.extension)
-);
-const choices = computed(() =>
-  matching(filter.value).filter((row) => row.app.published?.app || row.app.published?.widget)
-);
+const rows = computed(() => {
+  const term = query.value.trim().toLowerCase();
+  return available.value
+    .filter(
+      (row) =>
+        !term ||
+        [row.name, row.owner, row.appId].some((value) => value.toLowerCase().includes(term))
+    )
+    .map((row) => ({
+      ...row,
+      status: row.hasExtension && row.app.extensionEnabled ? stateOf(row.appId) : undefined
+    }));
+});
+const selectedId = ref<string>();
+const detail = computed(() => available.value.find((row) => row.appId === selectedId.value));
+watch(detail, (row) => {
+  if (!row) selectedId.value = undefined;
+});
 </script>
 <template>
   <div class="mar-management-list personal-list">
     <div class="mar-resource-filters" :class="{ enterprise }">
       <label class="mar-filter-field"
-        ><span>{{ t('miniApps.title') }}</span
+        ><span>{{ t('miniApps.appEntry') }}</span
         ><MarInput
           v-model="query"
           clearable
@@ -100,19 +112,17 @@ const choices = computed(() =>
     <div class="mar-table-actions">
       <MarButton icon="refresh" :disabled="loading" @click="refresh">{{
         t('miniApps.refresh')
-      }}</MarButton
-      ><MarButton
-        icon="plus"
-        type="primary"
-        @click="
-          filter = '';
-          choosing = true;
-        "
-        >{{ t('miniApps.enableApps') }}</MarButton
-      >
+      }}</MarButton>
     </div>
     <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }}</MarRegionStatus>
-    <MarTable :data="enabled" row-key="appId" :aria-label="t('miniApps.mine')" :aria-busy="loading">
+    <MarTable
+      class="clickable-rows"
+      @row-click="selectedId = $event.appId"
+      :data="rows"
+      row-key="appId"
+      :aria-label="t('miniApps.mine')"
+      :aria-busy="loading"
+    >
       <template #empty
         ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
           t(
@@ -120,7 +130,7 @@ const choices = computed(() =>
               ? 'miniApps.loading'
               : query.trim()
                 ? 'miniApps.noResults'
-                : 'miniApps.noEnabled'
+                : 'miniApps.noAvailable'
           )
         }}</MarRegionStatus></template
       >
@@ -128,23 +138,23 @@ const choices = computed(() =>
         prop="name"
         sortable
         :min-width="compact ? 130 : 220"
-        :label="t('miniApps.title')"
+        :label="t('miniApps.appEntry')"
         ><template #default="{ row }"
           ><div class="identity">
-            <MiniAppIcon class="app-icon" :app="row.app" :label="row.name" />
+            <MiniAppIcon class="app-icon" :app="row.app" />
             <div class="summary">
-              <a
-                v-if="row.app.enabled && row.app.published.app"
-                :href="miniAppUrl(row.app)"
-                target="_blank"
-                rel="noopener"
-                >{{ row.name }}</a
-              ><span v-else>{{ row.name }}</span>
-              <div class="meta" v-if="row.app.extensionEnabled">
-                {{ t('miniApps.extensionState.' + stateOf(row.appId)) }}
-                <MarButton v-if="stateOf(row.appId) === 'failed'" link @click="refresh">{{
-                  t('miniApps.refresh')
-                }}</MarButton>
+              <MarButton link class="name" @click.stop="selectedId = row.appId">{{
+                row.name
+              }}</MarButton>
+              <div class="meta" v-if="row.status && row.status !== 'active'">
+                {{ t('miniApps.extensionState.' + row.status) }}
+                <MarButton
+                  v-if="row.status === 'failed'"
+                  link
+                  :disabled="loading"
+                  @click.stop="refresh"
+                  >{{ t('miniApps.retryExtension') }}</MarButton
+                >
               </div>
               <div v-if="compact" class="meta">{{ row.owner }}</div>
               <div
@@ -165,118 +175,99 @@ const choices = computed(() =>
         min-width="140"
         :label="t('miniApps.scope')"
       />
-      <MarTableColumn :min-width="compact ? 155 : 220" :label="t('miniApps.actions')"
-        ><template #default="{ row: { app } }"
-          ><div class="mar-row-actions">
-            <label v-if="app.published?.extension" class="local-extension"
-              ><MarSwitch
-                :aria-label="
-                  t('miniApps.extensionLabel', { name: app.published.name ?? app.appId })
-                "
-                :model-value="!!app.extensionEnabled"
-                @update:model-value="toggleExtension(app)"
-              />{{ t('miniApps.localExtension') }}</label
-            >
-            <MarButton link icon="settings" @click="emit('settings', app)">{{
+      <MarTableColumn :min-width="compact ? 108 : 170" :label="t('miniApps.enableColumn')">
+        <template #default="{ row }"
+          ><MiniAppSwitches
+            :app="row.app"
+            :name="row.name"
+            :pending="pending.has(row.appId)"
+            :changing="changing.has(row.appId)"
+            @account="emit('enable', row.app, $event)"
+            @extension="toggleExtension(row.app, $event)"
+        /></template>
+      </MarTableColumn>
+      <MarTableColumn :min-width="compact ? 82 : 180" :label="t('miniApps.actions')">
+        <template #default="{ row }">
+          <div class="mar-row-actions mar-row-actions--wrap" @click.stop>
+            <MarButton link icon="settings" @click="emit('settings', row.app)">{{
               t('miniApps.settings')
-            }}</MarButton
-            ><MarButton
-              v-if="app.canShare && (app.published?.app || app.activeShares)"
+            }}</MarButton>
+            <MarButton
+              v-if="row.app.canShare && (row.app.published?.app || row.app.activeShares)"
               link
               icon="share"
-              @click="emit('share', app)"
-              >{{ t('miniApps.share') }}</MarButton
-            ><MarButton
-              v-if="app.enabled && (app.published?.app || app.published?.widget)"
-              link
-              type="warning"
-              icon="power"
-              :disabled="pending.has(app.appId)"
-              @click="emit('enable', app, false)"
-              >{{ t('miniApps.disable') }}</MarButton
+              :disabled="pending.has(row.appId)"
+              @click="emit('share', row.app)"
+              >{{ t(row.app.enabled ? 'miniApps.share' : 'miniApps.shareList') }}</MarButton
             >
-          </div></template
-        ></MarTableColumn
-      >
+          </div>
+        </template>
+      </MarTableColumn>
     </MarTable>
     <MarDialog
-      v-if="choosing"
-      v-model="choosing"
+      v-if="detail"
+      :model-value="true"
+      @update:model-value="selectedId = undefined"
       :width="560"
-      :title="t('miniApps.enableApps')"
+      :title="t('miniApps.details')"
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
     >
-      <MarInput
-        v-model="filter"
-        clearable
-        :placeholder="t('miniApps.search')"
-        :aria-label="t('miniApps.search')"
-      />
       <MarRegionStatus v-if="error" role="alert"
         >{{ errorMessage(error) }}
         <MarButton link @click="refresh">{{ t('miniApps.refresh') }}</MarButton></MarRegionStatus
       >
-      <div v-for="row in choices" :key="row.appId" class="identity choice">
-        <MiniAppIcon class="app-icon" :app="row.app" :label="row.name" />
-        <div class="summary">
-          {{ row.name }}
-          <div class="meta">{{ row.owner }}</div>
-          <MarButton
-            v-if="
-              !row.app.enabled &&
-              row.app.canShare &&
-              (row.app.published?.app || row.app.activeShares)
-            "
-            link
-            icon="share"
-            :disabled="pending.has(row.appId)"
-            @click="emit('share', row.app)"
-            >{{ t('miniApps.shareList') }}</MarButton
-          >
+      <div class="choice">
+        <div class="identity">
+          <MiniAppIcon class="app-icon" :app="detail.app" />
+          <div class="summary">
+            <strong>{{ detail.name }}</strong>
+            <div class="meta">{{ detail.owner }}</div>
+          </div>
         </div>
+        <div v-if="detail.app.published?.description" class="full-description">
+          {{ detail.app.published.description }}
+        </div>
+        <MiniAppSwitches
+          expanded
+          :app="detail.app"
+          :name="detail.name"
+          :pending="pending.has(detail.appId)"
+          :changing="changing.has(detail.appId)"
+          @account="emit('enable', detail.app, $event)"
+          @extension="toggleExtension(detail.app, $event)"
+        />
         <MarButton
-          v-if="row.app.organizationId && row.app.personalEnabled !== null"
+          v-if="detail.hasApp && detail.app.organizationId && detail.app.personalEnabled !== null"
           link
-          :disabled="pending.has(row.appId)"
-          @click="emit('enable', row.app, null)"
+          :disabled="pending.has(detail.appId)"
+          @click="emit('enable', detail.app, null)"
           >{{ t('miniApps.restoreEnabled') }}</MarButton
         >
-        <MarSwitch
-          :aria-label="t('miniApps.personalLabel', { name: row.name })"
-          :model-value="row.app.enabled"
-          :loading="pending.has(row.appId)"
-          @update:model-value="emit('enable', row.app, $event)"
-        />
       </div>
-      <MarRegionStatus
-        v-if="!choices.length && !error"
-        role="status"
-        class="mar-region-status--list"
-        >{{
-          t(
-            loading
-              ? 'miniApps.loading'
-              : filter.trim()
-                ? 'miniApps.noResults'
-                : 'miniApps.noAvailable'
-          )
-        }}</MarRegionStatus
-      >
-      <div v-if="choices.length" class="meta hint">{{ t('miniApps.personalHint') }}</div>
-      <template #footer
-        ><MarButton @click="choosing = false">{{ t('miniApps.close') }}</MarButton></template
-      >
+      <div class="meta hint">
+        <span v-if="detail.hasApp && detail.app.canShare">{{ t('miniApps.personalHint') }}</span>
+        <span v-if="detail.hasExtension">{{ t('miniApps.extensionHint') }}</span>
+      </div>
+      <template #footer>
+        <MarButton icon="settings" @click="emit('settings', detail.app)">{{
+          t('miniApps.settings')
+        }}</MarButton>
+        <MarButton
+          v-if="detail.app.enabled && detail.app.published?.app"
+          tag="a"
+          type="primary"
+          :href="miniAppUrl(detail.app)"
+          target="_blank"
+          rel="noopener noreferrer"
+          >{{ t('miniApps.open') }}</MarButton
+        >
+        <MarButton v-else @click="selectedId = undefined">{{ t('miniApps.close') }}</MarButton>
+      </template>
     </MarDialog>
   </div>
 </template>
 <style scoped>
-.local-extension {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--mar-font-size-meta);
-}
 .personal-list {
   display: flex;
   flex-direction: column;
@@ -306,13 +297,19 @@ const choices = computed(() =>
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.summary a {
-  color: var(--mar-text-primary);
+.name {
+  border: 0;
+  --mar-ui-button-fg: var(--mar-ui-text-primary);
+  --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
+  font: inherit;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
   font-weight: 500;
-  text-decoration: none;
 }
-.summary a:hover {
-  text-decoration: underline;
+.full-description {
+  width: 100%;
+  overflow-wrap: anywhere;
 }
 .meta {
   font-size: var(--mar-font-size-detail);
@@ -325,10 +322,22 @@ const choices = computed(() =>
   text-overflow: ellipsis;
 }
 .choice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
   padding-block: 12px;
   border-bottom: 1px solid var(--mar-workbench-divider);
 }
-.hint {
+.choice .identity {
+  flex: 1 1 148px;
+  min-width: 0;
+}
+.hint:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: 12px;
 }
 </style>

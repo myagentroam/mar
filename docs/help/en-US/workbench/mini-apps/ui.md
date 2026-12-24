@@ -17,7 +17,7 @@ Choose a task below for props, events and runnable examples. Do not assume other
 
 ## Template syntax
 
-Save any HTML example as `index.html` and preview it as a Mini App. No model binding is needed unless noted.
+Save any HTML example as `index.html` and preview it as a MAR Mini App. No model binding is needed unless noted.
 
 Use kebab-case and explicit closing tags in HTML: `MarInputNumber` becomes `<mar-input-number></mar-input-number>`. Use `:` for numbers, booleans or objects, `@` for events, and `#` for named slots. Use button `@click` instead of native form submission.
 

@@ -129,7 +129,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
       expect(guide).toContain('agent.subscribe');
       expect(guide).toContain('ifRevision');
       expect(guide).toContain('## Build a widget');
-      expect(guide).toContain('# Develop a Mini App');
+      expect(guide).toContain('# Develop a MAR Mini App');
       expect(guide).not.toContain('](mini-apps');
       const check = await shell.spawn({
         cwd: workspaceDirectory,

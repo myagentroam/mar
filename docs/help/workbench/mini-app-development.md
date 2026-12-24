@@ -1,9 +1,9 @@
 ---
-title: 开发小程序
+title: 开发 MAR 应用
 lastUpdated: 2026-12-24
 ---
 
-# 开发小程序
+# 开发 MAR 应用
 
 在 `app.json` 里选择独立页 `app`、小窗 `widget` 或直接运行在工作台的[扩展](mini-apps/extension.md)，可任意组合。只有独立页能分享和安装。只声明小窗就没有独立页。未声明这三项的旧 HTML 包仍按独立页打开。另见[主题](mini-apps/theme.md)、[调试](mini-apps/workbench.md)和[运行接口](mini-apps/api.md)。
 

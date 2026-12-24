@@ -11,9 +11,17 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
   const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
   const { appId, first, second, broken, js, control, acquire } = await attachOperator(page, work);
   try {
-    await page.goto(vite.url + 'operator.html');
+    await page.goto(vite.url + 'operator.html?chat');
+    const choices = page.locator('.mar-settings-option-row');
+    await expect(choices).toHaveCount(2);
+    await expect(page.locator('.settings-panel')).not.toContainText('synthetic-chat-id');
+    await choices.filter({ hasText: 'Example chat' }).getByRole('button').click();
+    const confirm = page.getByRole('dialog');
+    await expect(confirm).toContainText('Chat · Example chat');
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
     await expect(acquire()).rejects.toThrow('NOT_BOUND');
-    await page.getByRole('button', { name: 'Allow Agent to debug this workbench' }).click();
+    await choices.filter({ hasText: 'Example session' }).getByRole('button').click();
+    await expect(confirm).toContainText('Work · example · Example session');
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Allow Agent to debug this workbench' })

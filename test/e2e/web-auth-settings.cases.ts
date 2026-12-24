@@ -1127,7 +1127,7 @@ test('English mobile navigation stays on one line without hiding notifications',
   await page.keyboard.press('Escape');
   const activity = bar.getByRole('button', { name: 'Sessions & notifications', exact: true });
   await expect(activity).toBeInViewport({ ratio: 1 });
-  await expect(bar.getByRole('button', { name: 'Mini Apps', exact: true })).toBeInViewport({
+  await expect(bar.getByRole('button', { name: 'MAR Mini Apps', exact: true })).toBeInViewport({
     ratio: 1
   });
   const row = await bar.getByRole('button').evaluateAll((buttons) =>
