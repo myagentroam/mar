@@ -32,16 +32,20 @@ it('resumes only fresh calls on the same grant, never replays or revives revoked
   bind();
   const lease = await control.local(1, 'work', 'a', randomUUID(), tmpdir());
   expect(lease).toBeDefined();
-  const run = () =>
+  const run = (timeout = 3000) =>
     promisify(execFile)('mar-workbench', ['describe'], {
       env: { ...lease!.environment, PATH: lease!.environment.PATH + ':' + process.env['PATH'] },
-      timeout: 3000
+      timeout
     });
   try {
     const interrupted = expect(run()).rejects.toThrow('OPERATOR_OUTCOME_UNKNOWN');
     await sent.promise;
-    control.disconnect();
-    await interrupted;
+    try {
+      await expect(run(1500)).rejects.toThrow('OPERATOR_BUSY');
+    } finally {
+      control.disconnect();
+      await interrupted;
+    }
     bind(randomUUID());
     await expect(run()).rejects.toThrow('OPERATOR_UNAVAILABLE');
     control.disconnect();

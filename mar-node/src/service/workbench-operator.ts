@@ -19,7 +19,6 @@ const bin = new URL('../../mar-workbench/mar-workbench', import.meta.url);
 type Channel = {
   binding: OperatorBinding;
   life: AbortController;
-  tail: Promise<void>;
   reply?: { id: string; resolve: (v: OperatorReply) => void };
 };
 function unavailable(requestId: string, reason: unknown) {
@@ -54,8 +53,7 @@ export class WorkbenchOperatorControl {
         const binding = data.data;
         this.channels.set(binding.bindingId, {
           binding,
-          life: new AbortController(),
-          tail: Promise.resolve()
+          life: new AbortController()
         });
       }
       return true;
@@ -85,7 +83,7 @@ export class WorkbenchOperatorControl {
       res.once('close', () => stop.abort());
       // Server owns terminal routing. Only a disconnect can resume the same route.
       if (c.life.signal.reason === 'disconnected') c = this.channels.get(c.binding.bindingId) ?? c;
-      // Pin this request before reading its body. Queued commands never migrate.
+      // Pin this request before reading its body. In-flight commands never migrate.
       const channel = c;
       const signal = AbortSignal.any([life.signal, channel.life.signal, stop.signal]);
       const respond = (v: unknown) => {
@@ -94,6 +92,7 @@ export class WorkbenchOperatorControl {
       // Retired Run sockets can explain why they stopped, never dispatch on a new binding.
       if (channel.life.signal.aborted)
         return respond(unavailable(requestId, channel.life.signal.reason));
+      let command: OperatorCommand;
       try {
         let body = '';
         req.setEncoding('utf8');
@@ -101,15 +100,23 @@ export class WorkbenchOperatorControl {
           body += chunk;
           if (body.length > 400000) throw Error();
         }
-        const command = operatorCommandSchema.parse(JSON.parse(body));
-        channel.tail = channel.tail
-          .then(async () => {
-            if (signal.aborted) return respond(unavailable(requestId, channel.life.signal.reason));
-            respond(await this.call(channel, runId, requestId, command, signal));
-          })
-          .catch(() => respond(failure(requestId, 'OPERATOR_OUTCOME_UNKNOWN')));
+        command = operatorCommandSchema.parse(JSON.parse(body));
       } catch {
-        respond(failure(requestId, 'INVALID_ARGUMENT'));
+        return respond(failure(requestId, 'INVALID_ARGUMENT'));
+      }
+      if (signal.aborted) return respond(unavailable(requestId, channel.life.signal.reason));
+      if (channel.reply)
+        return respond({
+          requestId,
+          error: {
+            code: 'OPERATOR_BUSY',
+            message: 'Another command is pending. Wait for its result before continuing.'
+          }
+        });
+      try {
+        respond(await this.call(channel, runId, requestId, command, signal));
+      } catch {
+        respond(failure(requestId, 'OPERATOR_OUTCOME_UNKNOWN'));
       }
     });
     life.signal.addEventListener(
