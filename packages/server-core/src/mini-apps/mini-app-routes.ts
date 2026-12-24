@@ -334,19 +334,21 @@ export function registerMiniAppRoutes(
         return path === root ? { items: list } : list[0];
       });
     const renderIcon = createMiniAppIcons();
-    async function snapshotIcon(snapshot: string, manifest: MiniAppManifest) {
+    async function snapshotIcon(snapshot: string, manifest: MiniAppManifest, size = 180) {
       if (!manifest.icon) return;
       const data = await snapshots.file(snapshot, manifest.icon);
-      return (await renderIcon(manifest.icon, data)).icons.get(180);
+      return (await renderIcon(manifest.icon, data, size)).icons.get(size);
     }
     app.get(item + '/icon', async (request, reply) => {
       const actor = protectedAdmin(database, request, reply);
       if (!actor) return;
       const row = await access.require(pool, actor.userId, id(request), 'use');
-      const { v } = z.strictObject({ v: uuid }).parse(request.query);
+      const { v, size } = z
+        .strictObject({ v: uuid, size: z.enum(['32', '48', '64', '96', '180']).default('180') })
+        .parse(request.query);
       if (!row.canManage && row.published_id !== v) return reply.code(404).send();
       const manifest = await readMiniAppManifest(pool, row.id, v);
-      const png = await snapshotIcon(v, manifest);
+      const png = await snapshotIcon(v, manifest, Number(size));
       if (!png) return reply.code(404).send();
       return reply.header('X-Content-Type-Options', 'nosniff').type('image/png').send(png);
     });

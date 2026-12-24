@@ -71,6 +71,7 @@ async function publish() {
       <MiniAppIcon
         v-if="current && (published || current.canManage)"
         class="artifact-icon"
+        :size="44"
         :app="current"
         :snapshot="artifact.snapshotId"
         :label="title"

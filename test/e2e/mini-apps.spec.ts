@@ -172,6 +172,17 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect(await (await request.post(url, upload('first'))).json()).toEqual(first);
   expect((await request.post(url, upload('other'))).status()).toBe(409);
   const app = api + '/' + first.appId;
+  const iconUrl = app + '/icon?v=' + first.draftSnapshotId;
+  for (const [suffix, size] of [
+    ['', 180],
+    ['&size=48', 48],
+    ['&size=96', 96]
+  ] as const) {
+    const icon = await request.get(iconUrl + suffix);
+    expect(icon.headers()['content-type']).toBe('image/png');
+    expect((await icon.body()).readUInt32BE(16)).toBe(size);
+  }
+  expect((await request.get(iconUrl + '&size=4096')).status()).toBe(400);
   const publish = (snapshotId: string, expectedPublishedSnapshotId: string | null) =>
     request.post(app + '/publish', {
       headers: auth,
@@ -185,6 +196,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   const installPath = '/apps/' + first.appId + '/';
   const signedOut = await browser.newPage({ baseURL: baseURL! });
   try {
+    expect((await signedOut.request.get(iconUrl + '&size=48')).status()).toBe(401);
     await signedOut.goto(installPath + '#/record/5');
     await expect(signedOut).toHaveURL(
       new RegExp('/console[?]miniApp=' + first.appId + '#/record/5$')
@@ -634,6 +646,14 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await appMenu('Config 2', '固定上移');
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
   await expect(tiles.first()).toContainText('Config 2');
+  const selectedSize = (image: import('@playwright/test').Locator) =>
+    image.evaluate((img: HTMLImageElement) =>
+      img.naturalWidth ? new URL(img.currentSrc).searchParams.get('size') : null
+    );
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  const expectedSize = (width: number) =>
+    String([32, 48, 64, 96, 180].find((size) => size >= width * dpr) ?? 180);
+  await expect.poll(() => selectedSize(tiles.first().locator('img'))).toBe(expectedSize(48));
 
   await tiles.first().locator('a').dragTo(tiles.nth(1).locator('a'));
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Example/);
@@ -643,6 +663,8 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await page.reload();
   await manager.getByRole('tab', { name: '管理', exact: true }).click();
   await expect(railPins.first()).toHaveAttribute('aria-label', /^Config 2/);
+  // Before reload the browser can reuse the larger candidate from the open grid.
+  await expect.poll(() => selectedSize(railPins.first().locator('img'))).toBe(expectedSize(24));
   await railPins.last().click();
   await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
     'Widget content'

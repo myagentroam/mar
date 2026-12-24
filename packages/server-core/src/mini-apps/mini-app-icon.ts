@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const sizes = [32, 180, 192, 512];
+const installationSizes = [32, 180, 192, 512];
 /** Only bounded static shapes are eligible for host display. Other assets stay
  * in the original package and can still be used by the isolated app itself. */
 const shapes = new Set([
@@ -78,7 +78,7 @@ export function miniAppIconType(path: string, bytes: Buffer) {
 }
 /** Bound both decoding work and the number of retained derived icons. Source
  * bytes are never served by these public routes. */
-async function rasterize(bytes: Buffer) {
+async function rasterize(bytes: Buffer, sizes: readonly number[]) {
   const sharp = require('sharp');
   const image = sharp(bytes, { limitInputPixels: 2048 * 2048, failOn: 'warning' });
   const icons = new Map<number, Buffer>();
@@ -94,15 +94,20 @@ async function rasterize(bytes: Buffer) {
 }
 export function createMiniAppIcons() {
   const cache = new Map<string, Promise<Map<number, Buffer>>>();
-  return async (path: string | undefined, bytes: Buffer | null | undefined) => {
+  return async (path: string | undefined, bytes: Buffer | null | undefined, size?: number) => {
     if (!path || !bytes || !miniAppIconType(path, bytes))
       return { digest: '', icons: new Map<number, Buffer>() };
     const digest = createHash('sha256').update(bytes).digest('hex');
-    let pending = cache.get(digest);
+    // Only installation metadata needs the complete set. A rail icon should
+    // never trigger a 512px rasterization or change the public content digest.
+    const key = digest + ':' + (size ?? 'install');
+    let pending = cache.get(key);
     if (!pending) {
       if (cache.size >= 16) cache.delete(cache.keys().next().value!);
-      pending = rasterize(bytes).catch(() => new Map<number, Buffer>());
-      cache.set(digest, pending);
+      pending = rasterize(bytes, size === undefined ? installationSizes : [size]).catch(
+        () => new Map<number, Buffer>()
+      );
+      cache.set(key, pending);
     }
     return { digest, icons: await pending };
   };

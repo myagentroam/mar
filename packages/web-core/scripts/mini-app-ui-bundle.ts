@@ -18,9 +18,14 @@ async function bundle() {
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       write: false,
-      lib: { entry: resolve(root, 'src/mini-apps/mini-app-ui.ts'), formats: ['es'] },
+      // This is a final browser module, not an intermediate library. Minify it
+      // as an application entry but preserve every export used by import maps.
       cssCodeSplit: false,
-      rollupOptions: { output: { inlineDynamicImports: true } }
+      rollupOptions: {
+        input: resolve(root, 'src/mini-apps/mini-app-ui.ts'),
+        preserveEntrySignatures: 'strict',
+        output: { format: 'es', inlineDynamicImports: true }
+      }
     }
   });
   const result = Array.isArray(output) ? output[0] : output;

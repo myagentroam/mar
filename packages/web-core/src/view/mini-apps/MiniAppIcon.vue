@@ -2,7 +2,12 @@
 import { computed, ref } from 'vue';
 import type { MiniAppSummary } from '../../service/mini-apps/mini-app-catalog-service.js';
 import { miniAppsRoot } from '../../service/mini-apps/mini-app-runtime-client.js';
-const props = defineProps<{ app: MiniAppSummary; label: string; snapshot?: string }>();
+const props = defineProps<{
+  app: MiniAppSummary;
+  label: string;
+  snapshot?: string;
+  size?: number;
+}>();
 const failed = ref<string>();
 const source = computed(() => {
   const id = props.snapshot ?? props.app.publishedSnapshotId;
@@ -14,12 +19,17 @@ const source = computed(() => {
     return;
   return miniAppsRoot + '/' + props.app.appId + '/icon?v=' + id;
 });
+const candidates = computed(() =>
+  [32, 48, 64, 96, 180].map((width) => `${source.value}&size=${width} ${width}w`).join(', ')
+);
 </script>
 <template>
   <span class="symbol" aria-hidden="true">
     <img
       v-if="source && source !== failed"
       :key="source"
+      :sizes="`${size ?? 32}px`"
+      :srcset="candidates"
       :src="source"
       draggable="false"
       alt=""
