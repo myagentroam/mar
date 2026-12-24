@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 // @test-covers packages/web-core/src/service/conversation-render-window-service.ts
+// @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture('test/e2e/support/conversation-style.html');
@@ -171,3 +172,99 @@ test('Returning to long cached replies does not build a temporary full first bat
   expect(frames.at(-1)!.count).toBeLessThan(10);
   expect(Math.max(...frames.map((sample) => sample.count))).toBe(frames.at(-1)!.count);
 });
+
+for (const action of ['switch', 'return', 'release', 'reentry', 'stationary', 'upward'] as const) {
+  test(`A virtual timeline preserves scroll intent after ${action}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch`
+    );
+    const region = page.locator('.conversation-scroll');
+    const last = region.locator('[data-entry-key="previous-session:live-499"]');
+    await expect(last).toBeInViewport();
+    const displacement = await region.evaluate(async (el, action) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      el.style.overflowAnchor = 'none';
+      const style = document.createElement('style');
+      const row = action === 'return' ? 488 : 498;
+      style.textContent = `[data-entry-key="previous-session:live-${row}"] { height: 27000px }`;
+      const returning = action === 'release' || action === 'reentry';
+      const switching = action === 'switch' || action === 'return';
+      if (switching) {
+        const change = () =>
+          document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+        change();
+        await frame();
+        await frame();
+        document.head.append(style);
+        change();
+      } else if (returning) {
+        el.scrollTop = 500;
+      }
+      // Let progressive mounting and the first row measurements finish.
+      for (let i = 0; i < 8; i++) await frame();
+      let displacement = 0;
+      if (action === 'return') {
+        // Return within the same mounted slice after a measurement while reading.
+        el.scrollTop -= 2;
+        await frame();
+        style.textContent = style.textContent!.replace('27000px', '27100px');
+        for (let i = 0; i < 4; i++) await frame();
+        el.scrollTop = el.scrollHeight;
+        for (let i = 0; i < 4; i++) await frame();
+      }
+      if (switching) {
+        // A preview loses and regains its intrinsic size before resize delivery.
+        const before = el.scrollTop;
+        style.disabled = true;
+        displacement = before - el.scrollTop;
+        style.disabled = false;
+      } else {
+        // The detached tail has grown since the last measurement. Release the
+        // thumb at the old end before the native scroll event is delivered.
+        if (returning) document.head.append(style);
+        Object.defineProperty(el, 'offsetWidth', {
+          configurable: true,
+          value: el.clientWidth + 16
+        });
+        el.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            button: 0,
+            pointerType: 'mouse',
+            clientX: el.getBoundingClientRect().right - 8
+          })
+        );
+        Reflect.deleteProperty(el, 'offsetWidth');
+        await frame();
+        if (returning) el.scrollTop = el.scrollHeight;
+        if (action === 'upward') {
+          const before = el.scrollTop;
+          el.scrollTop -= 1;
+          displacement = before - el.scrollTop;
+        }
+        if (action === 'reentry') {
+          // A release outside the window may only be observed on returning.
+          el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 0 }));
+        } else window.dispatchEvent(new PointerEvent('pointerup'));
+      }
+      for (let i = 0; i < 6; i++) await frame();
+      return displacement;
+    }, action);
+    if (action === 'upward') {
+      expect(displacement).toBe(1);
+      await expect(page.getByTestId('following')).toHaveText('false');
+      await region.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+    } else if (action === 'switch' || action === 'return') {
+      expect(Math.abs(displacement)).toBeLessThanOrEqual(1);
+    }
+    await expect(page.getByTestId('following')).toHaveText('true');
+    await expect(last).toBeInViewport();
+    await expect(page.locator('.conversation-latest')).toHaveCount(0);
+    expect(
+      Math.abs(await region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+    ).toBeLessThanOrEqual(1);
+  });
+}

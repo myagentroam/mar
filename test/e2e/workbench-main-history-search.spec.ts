@@ -962,7 +962,11 @@ test('Search opens the main-session hit, pages in both directions and returns to
   await expect(hit).toBeInViewport();
   await expect(pane.getByText(latest, { exact: true })).toHaveCount(0);
 
-  await pane.getByRole('button', { name: '加载更早记录', exact: true }).click();
+  // Scrolling the offscreen control into view can itself request the older page
+  // before the click. Activate it without moving the history viewport first.
+  const older = pane.getByRole('button', { name: '加载更早记录', exact: true });
+  await older.evaluate((button: HTMLElement) => button.focus({ preventScroll: true }));
+  await page.keyboard.press('Enter');
   const retry = pane.getByRole('button', { name: '加载失败，点击重试', exact: true });
   await expect(retry).toHaveAttribute(
     'aria-description',

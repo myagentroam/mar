@@ -935,6 +935,9 @@ for (const mode of [
       const preview = el.lastElementChild!;
       for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
       const bottom = scroll.scrollTop;
+      // Exercise recovery independently of the indexed height floor. A preview
+      // can change before the virtual window has a measurement to protect it.
+      el.closest<HTMLElement>('.conversation-timeline')!.style.minHeight = '0';
       // Force layout between removing the old preview and mounting its replacement.
       preview.remove();
       const clamped = scroll.scrollTop;
@@ -1081,7 +1084,13 @@ for (const change of ['growth', 'shrink', 'group-shrink', 'resize-shrink', 'inte
           const rect = row.getBoundingClientRect();
           return rect.top <= mid && rect.bottom >= mid;
         });
-        frames.push([covered, el.scrollHeight - el.scrollTop - el.clientHeight]);
+        // Firefox exposes fractional offsets but rounds scrollHeight and clientHeight.
+        // Compare both ends in the same units without rounding away a real step.
+        const end =
+          'scrollTopMax' in el && typeof el.scrollTopMax === 'number'
+            ? el.scrollTopMax
+            : el.scrollHeight - el.clientHeight;
+        frames.push([covered, end - el.scrollTop]);
       }
       return frames;
     }, change);
@@ -1281,7 +1290,10 @@ test('Collapsing a tail process resumes following only when it reaches the botto
   await region.hover();
   await page.mouse.wheel(0, -16);
   await expect.poll(gap).toBeGreaterThan(1);
-  await heading.click();
+  // Clicking via a locator can scroll a partially visible heading back to the
+  // bottom in Firefox. Click its visible portion without changing the reader.
+  const box = (await heading.boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + 4);
   await expect.poll(gap).toBeGreaterThan(2000);
   await expect(latest).toBeVisible();
   await region.evaluate((el) => {

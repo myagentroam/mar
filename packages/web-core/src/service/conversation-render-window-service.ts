@@ -1,5 +1,7 @@
 import {
+  computed,
   inject,
+  type CSSProperties,
   type InjectionKey,
   nextTick,
   onBeforeUnmount,
@@ -9,7 +11,7 @@ import {
   watchEffect,
   type Ref
 } from 'vue';
-import { conversationJumpEvent } from './conversation-scroll-service.js';
+import { atConversationBottom, conversationJumpEvent } from './conversation-scroll-service.js';
 import type { ConversationItem } from '../model/workbench.js';
 import { CONVERSATION_RENDER_BATCH_ITEMS } from '../util/conversation-history.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
@@ -42,7 +44,8 @@ export function createConversationRenderWindow(options: {
   capture: (landingKey?: string) => () => void;
 }) {
   const windowed = shallowRef(false);
-  const trackStyle = shallowRef<Record<string, string>>();
+  const track = shallowRef<{ tailHeight: number } | CSSProperties>();
+  const measuredHeight = shallowRef(0);
   const mounted = shallowRef<MountedBlock[]>([]);
   const heights = new Map<string, number>();
   const estimates = new Map<string, number>();
@@ -58,6 +61,17 @@ export function createConversationRenderWindow(options: {
   let lastRange = '';
   let renderedTop = 0;
   const scrollState = inject(conversationViewportKey, undefined);
+  // Following can change without a new slice. Protect only the measured part of
+  // the indexed tail: an expanding group may not yet occupy its estimated space.
+  const trackStyle = computed<CSSProperties | undefined>(() => {
+    const current = track.value;
+    if (!current || !('tailHeight' in current)) return current;
+    if (!scrollState?.following()) return;
+    return {
+      minHeight: Math.min(current.tailHeight, measuredHeight.value) + 'px',
+      alignContent: 'end'
+    };
+  });
   // Gestures must not invalidate the entire row projection.
   let following = scrollState?.following() ?? false;
   let dragging = false;
@@ -146,10 +160,6 @@ export function createConversationRenderWindow(options: {
     return keys;
   }
 
-  function atBottom(element: HTMLElement) {
-    return element.scrollTop + element.clientHeight >= element.scrollHeight - 1;
-  }
-
   function render(top: number, force: boolean, compensate: boolean) {
     if (!index) return;
     const size = viewport?.clientHeight || 600;
@@ -194,13 +204,15 @@ export function createConversationRenderWindow(options: {
       keep,
       dragging
     );
-    trackStyle.value = dragging
+    track.value = dragging
       ? {
           height: height + 'px',
           '--before': before + 'px',
           '--window-edge': Math.min(0, size - extent) + 'px'
         }
-      : undefined;
+      : last === index.rows.length - 1
+        ? { tailHeight: height }
+        : undefined;
     mounted.value = blocks;
     if (restore) void nextTick(restore);
   }
@@ -254,7 +266,7 @@ export function createConversationRenderWindow(options: {
       // the reader. Let the scroll owner compensate only a surviving anchor.
       const restore =
         index && !following && !dragging && next.rows.length ? options.capture() : undefined;
-      trackStyle.value = undefined;
+      track.value = undefined;
       windowed.value = false;
       index = undefined;
       prefix = root && viewport ? prepareShortWindow(next, switching) : undefined;
@@ -314,7 +326,7 @@ export function createConversationRenderWindow(options: {
     const root = options.root.value;
     if (!index || !root || !viewport || !root.clientWidth) return;
     if (dragging) return;
-    const pinned = following && atBottom(viewport);
+    const pinned = following && atConversationBottom(viewport);
     let top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     const resized = width !== root.clientWidth;
     if (resized) measureWidth(root);
@@ -340,10 +352,10 @@ export function createConversationRenderWindow(options: {
     render(top, changed, true);
   }
   function onScroll() {
-    if (prefix && viewport && !atBottom(viewport)) extendPrefix(true);
+    if (prefix && viewport && !atConversationBottom(viewport)) extendPrefix(true);
     const root = options.root.value;
     if (!index || !root || !viewport) return;
-    const bottom = !dragging && atBottom(viewport);
+    const bottom = !dragging && atConversationBottom(viewport);
     // Native scrollTop can include several screens of growth before the index
     // does. Keep the tail mounted until the observer measures the growing row.
     const top =
@@ -445,7 +457,7 @@ export function createConversationRenderWindow(options: {
     viewport?.removeEventListener('focusout', schedule);
     viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
     viewport = undefined;
-    columnWidth = viewportHeight = 0;
+    measuredHeight.value = columnWidth = viewportHeight = 0;
     heights.clear();
     estimates.clear();
     entering = undefined;
@@ -462,7 +474,10 @@ export function createConversationRenderWindow(options: {
       const previousWidth = columnWidth;
       const previousHeight = viewportHeight;
       for (const { target, borderBoxSize, contentRect } of entries) {
-        if (target === root) columnWidth = contentRect.width;
+        if (target === root) {
+          columnWidth = contentRect.width;
+          measuredHeight.value = contentRect.height;
+        }
         if (target === viewport) viewportHeight = contentRect.height;
         const row = target as HTMLElement;
         if (!observed.has(row)) continue;

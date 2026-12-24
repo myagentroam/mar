@@ -768,7 +768,7 @@ function stepDuration(item: ConversationItem): string | undefined {
     data-content-reveal="off"
     :data-windowed="windowed || undefined"
     :style="trackStyle"
-    :data-seeking="trackStyle ? true : undefined"
+    :data-seeking="trackStyle?.height ? true : undefined"
     :class="{ 'is-initializing': initializing }"
     :aria-hidden="initializing"
     :inert="initializing"

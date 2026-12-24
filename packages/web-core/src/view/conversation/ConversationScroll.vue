@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate } from '../../service/locale-preference-service.js';
-import { hasWindowedTimeline } from '../../service/conversation-scroll-service.js';
+import {
+  atConversationBottom,
+  hasWindowedTimeline
+} from '../../service/conversation-scroll-service.js';
 import { conversationViewportKey } from '../../service/conversation-render-window-service.js';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import {
@@ -16,7 +19,8 @@ import {
   watch
 } from 'vue';
 
-const dragging = ref(false);
+const dragStart = ref<{ top: number; following: boolean }>();
+const dragging = computed(() => dragStart.value !== undefined);
 const scrollbarGutter = ref(0);
 
 const props = defineProps<{
@@ -119,9 +123,7 @@ function updateScrollRange(): void {
   // Layout can reach the end without a downward scroll gesture.
   canScrollUp.value = !!current && current.scrollTop > 1 && canScroll(current);
   canScrollDown.value =
-    current !== undefined &&
-    current.clientHeight > 0 &&
-    current.scrollHeight - current.clientHeight - current.scrollTop > 1;
+    current !== undefined && current.clientHeight > 0 && !atConversationBottom(current);
 }
 
 function onScroll(): void {
@@ -190,12 +192,7 @@ function onDownwardIntent(wheel?: WheelEvent): void {
   // A fast response can extend the range before Chromium applies the wheel's
   // default scroll. Consume only the outward gesture at the local history end.
   const current = element.value;
-  if (
-    wheel?.cancelable &&
-    current &&
-    current.scrollTop + current.clientHeight >= current.scrollHeight - 1
-  )
-    wheel.preventDefault();
+  if (wheel?.cancelable && current && atConversationBottom(current)) wheel.preventDefault();
   loadNewer();
 }
 
@@ -267,8 +264,27 @@ function onScrollKeydown(event: KeyboardEvent): void {
 // Native scrollbar releases can land outside the pane. Own this short-lived
 // gesture here, alongside the existing gutter hit test and paging intent.
 function releaseScrollbar() {
+  // Resolve the landing before measurements resume, even if no scroll event
+  // arrived. The end of a history window is not the live tail.
+  const start = dragStart.value;
+  const current = element.value;
+  if (start && current?.clientHeight) {
+    // Only a stationary thumb needs explicit resumption. Even a one-pixel
+    // upward step within the bottom tolerance belongs to the scroll service.
+    if (
+      start.following &&
+      !props.readingHistory &&
+      current.scrollTop === start.top &&
+      atConversationBottom(current)
+    )
+      emit('latest');
+    else onScroll();
+  }
+  clearScrollbar();
+}
+function clearScrollbar() {
   scrollbarPointerY = undefined;
-  dragging.value = false;
+  dragStart.value = undefined;
   window.removeEventListener('pointerup', releaseScrollbar, true);
   window.removeEventListener('pointercancel', releaseScrollbar, true);
   window.removeEventListener('blur', releaseScrollbar);
@@ -302,7 +318,7 @@ function onScrollPointerdown(event: PointerEvent): void {
   if (event.clientX >= right - scrollbarWidth && event.clientX < right) {
     scrollbarPointerY = event.clientY;
     if (hasWindowedTimeline(current)) {
-      dragging.value = true;
+      dragStart.value = { top: current.scrollTop, following: props.following };
       window.addEventListener('pointerup', releaseScrollbar, true);
       window.addEventListener('pointercancel', releaseScrollbar, true);
       window.addEventListener('blur', releaseScrollbar);
@@ -337,7 +353,7 @@ watch(
   () => props.contextKey,
   () => {
     collapseRevision++;
-    if (dragging.value) releaseScrollbar();
+    clearScrollbar();
     initialLayoutChecked = false;
   }
 );
@@ -470,7 +486,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   collapseRevision++;
-  releaseScrollbar();
+  clearScrollbar();
   if (initialLayoutFrame !== undefined) cancelAnimationFrame(initialLayoutFrame);
   contentObserver?.disconnect();
   motionPreference?.removeEventListener('change', updateMotionPreference);

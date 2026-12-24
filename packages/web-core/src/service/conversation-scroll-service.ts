@@ -13,6 +13,10 @@ export function hasWindowedTimeline(viewport: HTMLElement): boolean {
   );
 }
 
+export function atConversationBottom(element: HTMLElement): boolean {
+  return element.scrollHeight - element.clientHeight - element.scrollTop <= 1;
+}
+
 const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
@@ -73,10 +77,7 @@ export function createConversationScrollService() {
           if (top >= lastScrollTop) return;
           // Proximity alone is not a clamp: a one-pixel native step is valid.
           const shortened = scrollHeight !== undefined && next.scrollHeight < scrollHeight;
-          if (
-            (shortened && top + next.clientHeight >= next.scrollHeight - 1) ||
-            replacedContent(records)
-          )
+          if ((shortened && atConversationBottom(next)) || replacedContent(records))
             clampedTop = top;
         });
         replacements.observe(next, { childList: true, subtree: true });
@@ -100,9 +101,7 @@ export function createConversationScrollService() {
     // A height-only resize can clamp the viewport to its new bottom, but it
     // cannot explain an upward move that leaves space below the reader.
     const pendingUp =
-      following.value &&
-      current.scrollTop <= lastScrollTop - 1 &&
-      current.scrollTop + clientHeight < scrollHeight - 1;
+      following.value && current.scrollTop <= lastScrollTop - 1 && !atConversationBottom(current);
     return !pendingUp;
   }
 
@@ -146,8 +145,7 @@ export function createConversationScrollService() {
     clampedTop = undefined;
     const layoutChanged = updateLayout(current);
     if (latestScrollTarget !== undefined) {
-      const bottom = current.scrollHeight - current.clientHeight;
-      if (current.scrollTop >= bottom - 1) scrollToLatest();
+      if (atConversationBottom(current)) scrollToLatest();
       else if (!Reflect.has(current, 'onscrollend') && current.scrollTop >= latestScrollTarget - 1)
         jumpToLatest();
       return;
@@ -179,7 +177,7 @@ export function createConversationScrollService() {
       !movedUp &&
       (following.value
         ? distanceFromBottom < FOLLOW_RETENTION_PX
-        : movedDown && distanceFromBottom <= 1);
+        : movedDown && atConversationBottom(current));
     if (following.value) readingAnchor = undefined;
     else if (movedUp || movedDown || readingAnchor === undefined) captureReadingAnchor(current);
     if (
@@ -254,7 +252,7 @@ export function createConversationScrollService() {
     if (current === undefined || historyReading) return;
     const bottom = current.scrollHeight - current.clientHeight;
     if (
-      current.scrollTop >= bottom - 1 ||
+      atConversationBottom(current) ||
       current.ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches
     ) {
       scrollToLatest();
@@ -285,10 +283,7 @@ export function createConversationScrollService() {
     // A jump to the local history boundary can land on an estimated spacer.
     // Anchor that edge for this slice replacement only, never for a page append.
     const historyEnd =
-      mode === 'window' &&
-      historyReading &&
-      previousTop > 0 &&
-      previousTop + target.clientHeight >= previousHeight - 1;
+      mode === 'window' && historyReading && previousTop > 0 && atConversationBottom(target);
     const wasFollowing = mode !== 'prepend' && following.value;
     // ResizeObserver runs after the row changed height. Hit testing now can pick
     // the newly expanded row instead of the one the reader was looking at.
