@@ -238,35 +238,20 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     );
     const code = f.requests[0]!.tools.find((tool) => tool.name === 'run_code')!;
     const directory = JSON.parse(code.description.split('\nProgrammatic tools: ')[1]!);
-    expect(
-      directory.find((tool: ClientToolDefinition) => tool.name === 'todo').inputSchema.properties
-    ).not.toHaveProperty('permission');
-    expect(directory).toContainEqual(
-      expect.objectContaining({
-        name: effect.name,
-        inputSchema: effect.inputSchema
-      })
+    const signatures = new Map<string, string>(
+      directory.map(({ name, signature }: { name: string; signature: string }) => [name, signature])
     );
-    expect(directory).toContainEqual(
-      expect.objectContaining({
-        name: wrapped.name,
-        inputSchema: {
-          type: 'object',
-          properties: { input: wrapped.inputSchema },
-          required: ['input'],
-          additionalProperties: false
-        }
-      })
-    );
+    expect(signatures.get('todo')).toContain('action:');
+    expect(signatures.get('todo')).not.toContain('permission');
+    expect(signatures.get(effect.name)).toBe('{target: string}');
+    expect(signatures.get(wrapped.name)).toBe('{input: {permission: string}}');
     expect(code.inputSchema.properties).toHaveProperty('permission');
     expect(
       f.requests[0]!.tools.find((tool) => tool.name === effect.name)?.inputSchema.properties
     ).toHaveProperty('permission');
     expect(f.requests[0]!.tools.some((tool) => tool.name === 'run_command')).toBe(false);
-    expect(
-      directory.find((tool: ClientToolDefinition) => tool.name === 'run_command').inputSchema
-        .properties
-    ).not.toHaveProperty('permission');
+    expect(signatures.get('run_command')).toContain('command: string');
+    expect(signatures.get('run_command')).not.toContain('permission');
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
       expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
     );

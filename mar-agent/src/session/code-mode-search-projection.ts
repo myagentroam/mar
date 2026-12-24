@@ -3,15 +3,12 @@ import type { SessionModelMessage as ModelMessage } from './model-request.js';
 import { stableToolDefinition, stableToolSchema } from '../model/tool-definition-projection.js';
 import { allowsDirectTool, allowsToolCaller } from './tool-callers.js';
 
-export function projectProgrammaticTool(
-  tool: ClientToolDefinition,
-  { includeCallerHint = true }: { includeCallerHint?: boolean } = {}
+function projectProgrammaticTool(
+  tool: ClientToolDefinition
 ): Pick<ClientToolDefinition, 'name' | 'description' | 'inputSchema'> {
   return {
     name: tool.name,
-    description: includeCallerHint
-      ? `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside run_code.` : `Use tools.${tool.name} inside run_code.`}\n${tool.description}`
-      : tool.description,
+    description: `${allowsDirectTool(tool, true) ? `Call directly or as tools.${tool.name} inside run_code.` : `Use tools.${tool.name} inside run_code.`}\n${tool.description}`,
     inputSchema: stableToolSchema(tool.inputSchema)
   };
 }

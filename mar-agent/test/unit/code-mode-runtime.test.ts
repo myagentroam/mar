@@ -411,20 +411,16 @@ describe('Code Mode SDK and protocol integration', () => {
             expect.arrayContaining([
               expect.objectContaining({
                 name: 'run_command',
-                inputSchema: expect.objectContaining({
-                  properties: expect.objectContaining({
-                    timeoutMs: expect.objectContaining({
-                      description: expect.stringContaining('Omitted means no process timeout')
-                    })
-                  })
-                })
+                signature: expect.stringMatching(
+                  /timeoutMs\?: int 1\.\.3600000[^}]*Omitted means no process timeout/
+                )
               }),
               expect.objectContaining({
                 name: 'run_command_wait',
                 description: expect.stringContaining(
                   'Wait for or control a Session-owned run_command process by processId.'
                 ),
-                inputSchema: expect.objectContaining({ required: ['processId'] })
+                signature: expect.stringContaining('processId: string len >=1')
               })
             ])
           );
@@ -1252,7 +1248,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'read',
-              inputSchema: expect.objectContaining({ required: ['reads'] })
+              signature: expect.stringContaining('reads: Array<')
             })
           );
           expect(description).not.toContain('other schemas are provided by their direct');

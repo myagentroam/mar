@@ -212,9 +212,7 @@ describe('Code Mode exec exposure', () => {
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'run_command',
-              inputSchema: expect.objectContaining({
-                required: expect.arrayContaining(['command'])
-              })
+              signature: expect.stringContaining('command: string')
             })
           );
           expect(effectiveInstructions(request)).not.toContain('Available client tools:');

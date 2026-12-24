@@ -493,7 +493,7 @@ describe('QuickJS Code Mode', () => {
     const marker = 'Programmatic tools: ';
     const directory = JSON.parse(
       description.slice(description.lastIndexOf(marker) + marker.length)
-    ) as ClientToolDefinition[];
+    ) as { name: string; description: string }[];
     const byName = new Map(directory.map((tool) => [tool.name, tool.description]));
 
     expect(byName.get('read')).toContain('data.results[].content');
@@ -827,14 +827,14 @@ HDOC_TEXT
     const marker = 'Programmatic tools: ';
     const directory = JSON.parse(
       outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
-    ) as ClientToolDefinition[];
+    );
     expect(directory).toEqual(
       row.programmatic
         ? [
             {
               name: tool.name,
               description: tool.description,
-              inputSchema: tool.inputSchema
+              signature: 'Record<string, unknown>'
             }
           ]
         : []
@@ -898,7 +898,7 @@ HDOC_TEXT
     const directoryMarker = 'Programmatic tools: ';
     const directory = JSON.parse(
       description.slice(description.lastIndexOf(directoryMarker) + directoryMarker.length)
-    ) as ClientToolDefinition[];
+    ) as { name: string }[];
     const programmaticNames = directory.map((tool) => tool.name);
 
     expect(toolCallers(defaultsToDirect)).toEqual(['direct']);
@@ -929,7 +929,7 @@ HDOC_TEXT
     ]);
     expect(description).not.toContain('callableNames');
     expect(description).toContain('"programmatic_only"');
-    expect(description).toContain('"inputSchema"');
+    expect(description).toContain('"signature"');
     expect(description).not.toContain('secretOutputContract');
     expect(description).not.toContain('outputSchema');
     expect(description).not.toContain('ToolResults');
@@ -963,7 +963,7 @@ HDOC_TEXT
         .sort()
     );
     expect(directory).toContainEqual(
-      expect.objectContaining({ name: 'read', inputSchema: expect.any(Object) })
+      expect.objectContaining({ name: 'read', signature: expect.stringContaining('reads: Array<') })
     );
     expect(description).not.toContain('A single direct tool call is preferable');
     const withoutCodeMode = projectCodeModeTools(
@@ -1009,7 +1009,9 @@ HDOC_TEXT
     expect(definitions.find((tool) => tool.name === direct.name)).toEqual(direct);
     for (const tool of directory) expect(tool).not.toHaveProperty('inputMode');
     const visible = directory.find((tool: { name: string }) => tool.name === raw.name);
-    expect(visible.inputSchema).toEqual(raw.inputSchema);
+    expect(visible.signature).toBe(
+      '{input: string /* Complete patch text, including the opening and closing markers. */}'
+    );
     const message = {
       role: 'tool' as const,
       name: 'tool_search',
@@ -1094,7 +1096,7 @@ HDOC_TEXT
     const directory = JSON.parse(serialized);
     expect(directory).toEqual(
       tools
-        .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+        .map(({ name, description }) => ({ name, description, signature: '{value: string}' }))
         .sort((a, b) => a.name.localeCompare(b.name))
     );
   });
@@ -1103,7 +1105,7 @@ HDOC_TEXT
     const tool: ClientToolDefinition = {
       name: 'bounded_programmatic_tool',
       description: '',
-      inputSchema: { type: 'object' },
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       allowedCallers: ['programmatic']
     };
     const directoryBytes = (tools: ClientToolDefinition[]) => {

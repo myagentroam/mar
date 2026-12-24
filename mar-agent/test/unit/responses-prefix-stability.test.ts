@@ -270,9 +270,9 @@ describe('Responses serialized prefix stability', () => {
     expect(first[0]!.description.indexOf('"alpha"')).toBeLessThan(
       first[0]!.description.indexOf('"zeta"')
     );
-    expect(first[0]!.description.indexOf('"title":"Z"')).toBeLessThan(
-      first[0]!.description.indexOf('"title":"A"')
-    );
+    const [{ signature }] = JSON.parse(first[0]!.description.split('\nProgrammatic tools: ')[1]!);
+    expect(signature).toContain('"title":"Z"');
+    expect(signature.indexOf('"title":"Z"')).toBeLessThan(signature.indexOf('"title":"A"'));
     expect(JSON.stringify(schema)).toBe(original);
   });
 

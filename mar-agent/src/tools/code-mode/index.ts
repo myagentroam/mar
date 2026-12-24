@@ -13,9 +13,13 @@ import { WorkerPool } from './worker-pool.js';
 import type { LocalProcessExecutor, LocalProcessSpawnRequest } from '../../process/contracts.js';
 
 import { allowsDirectTool, allowsToolCaller } from '../callers.js';
-import { projectProgrammaticTool } from '../../session/code-mode-search-projection.js';
+import { inputSignature } from './input-signature.js';
 export { projectCodeModeSearchResult } from '../../session/code-mode-search-projection.js';
-import { orderToolDefinitions, stableToolDefinition } from '../definition-projection.js';
+import {
+  orderToolDefinitions,
+  stableToolDefinition,
+  stableToolSchema
+} from '../definition-projection.js';
 import { CodeCells, type CellOutput } from './cells.js';
 import { parseCodeInput, type CodeProgram } from './source.js';
 import { newObservationId } from './observations.js';
@@ -67,7 +71,7 @@ HDOC_PATCH
 );
 
 Tool calls:
-- tools.NAME(input) returns an awaitable. Input must match the tool's inputSchema; only parameterless tools accept omitted input.
+- tools.NAME(input) returns an awaitable. Only parameterless tools accept omitted input. Input signatures are API docs, not code: ? marks optional fields; objects in signatures allow only listed keys unless additional keys are indicated. Write JavaScript.
 - For light text processing, use JS split/match, filter/map, Set for deduplication and Map or reduce for grouped totals. Observe only the needed output.
 - Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
@@ -153,14 +157,31 @@ export function projectCodeModeTools(
     residentTools.filter((tool) => allowsToolCaller(tool, 'programmatic'))
   );
   // The resident directory is already scoped by run_code; keep caller hints on standalone discovery.
-  const directory = JSON.stringify(
-    programmatic.map((tool) => projectProgrammaticTool(tool, { includeCallerHint: false }))
-  );
-  if (Buffer.byteLength(directory) > 48 * 1024)
-    throw new AgentError(
-      'MAR_AGENT_TOOL_EXPOSURE_LIMIT',
-      'Programmatic tool directory is too large.'
+  const schemas = programmatic.map((tool) => stableToolSchema(tool.inputSchema));
+  const entries = programmatic.map(({ name, description }, i) => ({
+    name,
+    signature: inputSignature(schemas[i]),
+    description
+  }));
+  const limit = 48 * 1024;
+  let directory = JSON.stringify(entries);
+  if (Buffer.byteLength(directory) > limit) {
+    // Escaped fallback fragments can exceed the size of the original definition. Only pay
+    // for a second serialization on overflow; keep compact tools and never truncate inputs.
+    directory = JSON.stringify(
+      entries.map((entry, i) => {
+        const raw = { name: entry.name, inputSchema: schemas[i], description: entry.description };
+        return Buffer.byteLength(JSON.stringify(raw)) < Buffer.byteLength(JSON.stringify(entry))
+          ? raw
+          : entry;
+      })
     );
+    if (Buffer.byteLength(directory) > limit)
+      throw new AgentError(
+        'MAR_AGENT_TOOL_EXPOSURE_LIMIT',
+        'Programmatic tool directory is too large.'
+      );
+  }
   return direct.map((tool) =>
     tool.name === 'run_code'
       ? {
