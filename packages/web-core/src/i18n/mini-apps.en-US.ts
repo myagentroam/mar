@@ -23,8 +23,6 @@ export const miniAppsEnUS = {
     switching: 'Switching'
   },
   developer: 'Developer mode',
-  capture: 'Capture this tab',
-  captureHint: 'Choose the current tab in the browser to send one screenshot to this session.',
   debugTitle: 'Workbench debugging',
   debugWork: 'Work · {workspace}',
   debugChat: 'Chat',
@@ -32,7 +30,7 @@ export const miniAppsEnUS = {
   allowDebug: 'Allow workbench debugging',
   stopDebug: 'Revoke debugging access',
   operatorRisk:
-    'This Agent can read the workbench, execute JavaScript, operate the UI and load unpublished extensions. It can call APIs, change or send real data as you. Only allow an Agent you trust.',
+    'This Agent can read the workbench, repeatedly save screenshots of its visible area to the workspace without further confirmation, execute JavaScript, operate the UI and load unpublished extensions. It can call APIs, change or send real data as you. Only allow an Agent you trust.',
   nextRun:
     'This browser remembers access for this account and session until revoked. After approval, send a new message in this session. Revoking access does not undo actions.',
   noTarget:

@@ -5,7 +5,7 @@ lastUpdated: 2026-12-24
 
 # 授权与调试工作台
 
-只向可信的 Agent 授权。它能读取工作台内容、执行 JavaScript、操作界面并加载未发布的代码，可能以你的身份修改或发送真实数据。
+只向可信的 Agent 授权。它能读取工作台内容、连续截图、执行 JavaScript、操作界面并加载未发布的代码，可能以你的身份修改或发送真实数据。
 
 1. 在「工作」中打开一个 MAR Agent 会话，或在「对话」中打开要授权的对话。
 2. 点击消息上方的会话标题，选择「允许调试工作台」，核对会话名称后确认。
@@ -31,4 +31,17 @@ mar-workbench extension stop APP_ID --instance INSTANCE_ID
 
 `evaluate` 从标准输入读取异步函数体。`console` 和 `network` 只展示调试期间的部分记录。
 
-收到 `screenshot -o check.png` 请求时，先核对会话，点击「截取当前标签页」，再在浏览器中选择当前标签页。命令等待期间不能同时执行其他工作台调试命令。请在 30 秒内完成选择。成功后截图写入工作区新文件；不支持截图时可改用 `inspect`。
+## 截取可见区域
+
+授权后，Agent 可连续截取当前工作台标签页，不再逐次确认或选择共享标签页。优先截取相关区域。以下命令任选一种，输出路径必须是工作区内的新 PNG 文件：
+
+```sh
+mar-workbench screenshot --selector '.composer' -o composer.png
+mar-workbench screenshot --ref e12 -o element.png
+mar-workbench screenshot --clip 100,200,600,400 -o region.png
+mar-workbench screenshot -o viewport.png
+```
+
+CSS 选择器取首个匹配元素；`e12` 请替换为最近一次 `snapshot` 返回的引用；`--clip` 依次指定距视口左上角的横向、纵向偏移和宽、高，单位为 CSS 像素。不指定选区时截取整个视口。截图不会自动滚动，只保留选区与视口的交集，包括遮挡目标的浮层。目标在屏幕外时，请先将它移到可见区域。
+
+截图根据页面 DOM 渲染，可能与实际画面略有差异。嵌入页面、视频、外部图片和受限画布可能缺失。大图可能缩小；需要看清细节或遇到大小限制时，请缩小选区。已有文件不会被覆盖。

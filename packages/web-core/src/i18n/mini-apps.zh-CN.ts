@@ -23,8 +23,6 @@ export const miniAppsZhCN = {
     switching: '切换中'
   },
   developer: '开发者模式',
-  capture: '截取当前标签页',
-  captureHint: '请在浏览器中选择当前标签页，将一张截图发送给此会话。',
   debugTitle: '工作台调试',
   debugWork: '工作 · {workspace}',
   debugChat: '对话',
@@ -32,7 +30,7 @@ export const miniAppsZhCN = {
   allowDebug: '允许调试工作台',
   stopDebug: '撤销调试授权',
   operatorRisk:
-    '此 Agent 可读取当前工作台内容、执行 JavaScript、操作界面，并加载未发布的扩展。它可能以你的身份调用接口、修改或发送真实数据。请仅在信任该 Agent 时开启。',
+    '此 Agent 可读取当前工作台内容、连续截取可见区域并保存至工作区（不再逐次确认）、执行 JavaScript、操作界面，并加载未发布的扩展。它可能以你的身份调用接口、修改或发送真实数据。请仅在信任该 Agent 时开启。',
   nextRun:
     '授权保存在此浏览器，仅对当前账号和此会话长期生效。确认后，请在此会话再发一条消息。撤销授权不会回滚已执行的操作。',
   noTarget: '此浏览器尚无已授权的会话。请点击会话标题，选择「允许调试工作台」。',

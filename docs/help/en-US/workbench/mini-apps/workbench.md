@@ -5,7 +5,7 @@ lastUpdated: 2026-12-24
 
 # Authorize workbench debugging
 
-Only authorize an Agent you trust. It can read the workbench, execute JavaScript, operate controls and load unpublished code. It can change or transmit real data as you.
+Only authorize an Agent you trust. It can read and repeatedly capture the visible workbench, execute JavaScript, operate controls and load unpublished code. It can change or transmit real data as you.
 
 1. In Work, open a MAR Agent session. In Chat, open the conversation you want to authorize.
 2. Click the session title above the messages and choose **Allow workbench debugging**. Check the title and confirm.
@@ -31,4 +31,17 @@ For one preview, choose **Exit preview** at the top right. For multiple previews
 
 `evaluate` reads an async function body from stdin. `console` and `network` cover only some events during debugging.
 
-When `screenshot -o check.png` requests a capture, check the session, click **Capture this tab**, then select the current tab in the browser. Complete both steps within 30 seconds. Other workbench debugging commands cannot run while this request is pending. The screenshot is saved to a new workspace file. Use `inspect` if capture is unavailable.
+## Capture a visible region
+
+The Agent can save screenshots of this workbench tab without another prompt or a tab picker. Prefer the smallest relevant region. Choose one of the following commands and a new PNG file in the workspace:
+
+```sh
+mar-workbench screenshot --selector '.composer' -o composer.png
+mar-workbench screenshot --ref e12 -o element.png
+mar-workbench screenshot --clip 100,200,600,400 -o region.png
+mar-workbench screenshot -o viewport.png
+```
+
+Use a CSS selector for the first match, replace `e12` with a reference from the latest `snapshot`, or pass `x,y,width,height` in CSS pixels from the top left of the viewport. Without a region, the command captures the viewport. It never scrolls. Only the visible intersection is captured, including overlapping panels. If the target is outside the viewport, bring it into view first.
+
+Rendering from the page DOM is approximate. Embedded pages, videos, external images and protected canvases may be missing. Large images may be downscaled. For finer detail or a size error, request a smaller region. Existing files are never overwritten.

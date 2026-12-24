@@ -1,5 +1,5 @@
 import { test, expect, chromium } from '@playwright/test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { attachOperator } from './support/operator-channel.js';
@@ -197,9 +197,8 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
   }
 });
 
-test('Workbench capture requires confirmation, validates the tab and releases stalled requests', async ({
-  page,
-  browserName
+test('Workbench renders visible DOM regions without a prompt or changing the live tab', async ({
+  page
 }) => {
   const work = await mkdtemp(join(tmpdir(), 'operator-capture-'));
   const vite = await startCustomThemeFixture('test/e2e/support/operator.html');
@@ -213,91 +212,166 @@ test('Workbench capture requires confirmation, validates the tab and releases st
     const lease = await acquire();
     try {
       const { cli } = lease;
-      await page.evaluate((engine) => {
-        // WebKit only plays synthetic canvas streams on a visible video element.
-        if (engine === 'webkit') {
-          const play = HTMLVideoElement.prototype.play;
-          HTMLVideoElement.prototype.play = function () {
-            this.style.cssText = 'position:fixed;inset:0;z-index:9999';
-            document.body.append(this);
-            return play.call(this).finally(() => this.remove());
-          };
-        }
-        (window as unknown as { renameSession(): void }).renameSession();
-        let handle = '';
-        Object.defineProperty(navigator, 'mediaDevices', {
-          value: {
-            setCaptureHandleConfig(config: { handle: string }) {
-              handle = config.handle;
-            },
-            async getDisplayMedia(options: { selfBrowserSurface?: string }) {
-              document.body.dataset.surface = options.selfBrowserSurface;
-              document.body.dataset.captureRequested = String(navigator.userActivation.isActive);
-              const source = document.body.dataset.source;
-              if (!source) throw new DOMException('Denied', 'NotAllowedError');
-              const canvas = document.createElement('canvas');
-              const stream = canvas.captureStream();
-              const track = stream.getVideoTracks()[0]!;
-              Object.assign(track, {
-                getCaptureHandle: () => ({ handle: source === 'current' ? handle : 'other' })
-              });
-              Object.assign(window, { captureTrack: track });
-              canvas.getContext('2d')!.fillRect(0, 0, 30, 30);
-              return stream;
-            }
-          }
-        });
-      }, browserName);
-      const requestCapture = () =>
-        expect(cli('screenshot', '-o', 'viewport.png')).rejects.toThrow('CAPTURE_UNAVAILABLE');
-      const cancelled = requestCapture();
-      await expect(confirm).toContainText('Work · example · Renamed session');
-      await confirm.getByRole('button', { name: 'Cancel' }).click();
-      await cancelled;
-      await expect(page.locator('body')).not.toHaveAttribute('data-capture-requested');
-      const denied = requestCapture();
-      await confirm.getByRole('button', { name: 'Capture this tab' }).click();
-      await denied;
-      await expect(confirm).toHaveCount(0);
-      await expect(page.locator('body')).toHaveAttribute('data-capture-requested', 'true');
-      await expect(page.locator('.operator-status')).toHaveCount(0);
-      await expect(page.locator('body')).toHaveAttribute('data-surface', 'include');
-      for (const source of ['other', 'current']) {
-        await page.evaluate((value) => {
-          document.body.dataset.source = value;
-        }, source);
-        const capture =
-          source === 'other' ? requestCapture() : cli('screenshot', '-o', 'viewport.png');
-        await confirm.getByRole('button', { name: 'Capture this tab' }).click();
-        await capture;
-        expect(
-          await page.evaluate(
-            () => (window as unknown as { captureTrack: MediaStreamTrack }).captureTrack.readyState
-          )
-        ).toBe('ended');
-      }
-      // A shared stream may never provide a first frame. Expiry must release the command.
+      const shot = async (name: string, ...args: string[]) => {
+        await cli('screenshot', ...args, '-o', name + '.png');
+        const data = await readFile(join(work, name + '.png'));
+        return [data.readUInt32BE(16), data.readUInt32BE(20)];
+      };
+      const ref = (await cli('snapshot')).items.find(
+        (item: { name: string }) => item.name === 'Example'
+      ).ref;
+      await page.setViewportSize({ width: 640, height: 480 });
       await page.evaluate(() => {
-        const deadline = new AbortController();
-        const timeout = AbortSignal.timeout;
-        AbortSignal.timeout = (ms) => {
-          if (ms !== 30000) return timeout(ms);
-          AbortSignal.timeout = timeout;
-          return deadline.signal;
-        };
-        const play = HTMLVideoElement.prototype.play;
-        HTMLVideoElement.prototype.play = function () {
-          HTMLVideoElement.prototype.play = play;
-          deadline.abort();
-          return new Promise<void>(() => {});
-        };
+        const sample = document.querySelector<HTMLElement>('#sample')!;
+        sample.style.cssText =
+          'position:fixed;left:-10px;top:60px;width:100px;height:50px;background:blue;box-sizing:border-box;margin:0;';
+        sample.focus();
+        const cover = document.createElement('div');
+        cover.style.cssText =
+          'position:fixed;left:0;top:60px;width:22px;height:22px;background:#ff0000;z-index:99999';
+        // A broken image URL must not prevent capturing the rest of the page.
+        const broken = new Image();
+        broken.src = 'https://[invalid';
+        document.body.append(broken);
+        document.body.append(cover);
       });
-      const expired = requestCapture();
-      await confirm.getByRole('button', { name: 'Capture this tab' }).click();
-      await expired;
+      expect(await shot('viewport')).toEqual([640, 480]);
+      expect(await shot('element', '--ref', ref)).toEqual([90, 50]);
+      expect(await shot('css', '--selector', '#sample')).toEqual([90, 50]);
+      expect(await shot('region', '--clip', '0,60,90,50')).toEqual([90, 50]);
+      expect(await shot('partial', '--clip', '-30,10,65,100')).toEqual([35, 100]);
+      expect(await shot('large', '--clip', '0,0,100000000,100000000')).toEqual([640, 480]);
+      const data = await readFile(join(work, 'css.png'));
+      const pixel = (png: Buffer) =>
+        page.evaluate(async (base64) => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + base64;
+          await image.decode();
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.drawImage(image, 0, 0);
+          return Array.from(ctx.getImageData(10, 10, 1, 1).data);
+        }, png.toString('base64'));
+      expect(await pixel(data)).toEqual([255, 0, 0, 255]);
+      await expect(page.locator('#sample')).toBeFocused();
+      await expect(confirm).toHaveCount(0);
+      await expect(shot('css')).rejects.toThrow('OUTPUT_EXISTS');
+      expect(await readFile(join(work, 'css.png'))).toEqual(data);
+      await cli('snapshot');
+      for (const [code, ...args] of [
+        ['INVALID_ARGUMENT', '--clip', '0,0,-1,2'],
+        ['INVALID_ARGUMENT', '--clip', '1,2,3,4', '--selector', 'main'],
+        ['INVALID_ARGUMENT', '--ref', 'e1', '--selector', 'main'],
+        ['STALE_REFERENCE', '--ref', ref],
+        ['TARGET_NOT_FOUND', '--selector', '#absent'],
+        ['INVALID_SELECTOR', '--selector', '['],
+        ['TARGET_NOT_VISIBLE', '--clip', '700,0,1,2']
+      ])
+        await expect(shot('invalid', ...args)).rejects.toThrow(code!);
+      await page.evaluate(() => {
+        const el = document.createElement('div');
+        el.style.cssText = 'position:fixed;top:0;height:20px;overflow:hidden';
+        el.innerHTML = '<div style="height:50px"></div><button id="clipped">Hidden</button>';
+        document.body.append(el);
+      });
+      await expect(shot('hidden', '--selector', '#clipped')).rejects.toThrow('TARGET_NOT_VISIBLE');
+      // Compare the rendered header with the browser's actual sticky geometry.
+      await page.evaluate(() => {
+        const scroller = document.createElement('div');
+        scroller.id = 'scroller';
+        scroller.style.cssText =
+          'position:fixed;left:120px;top:20px;width:160px;height:120px;overflow:auto;background:black;z-index:2000';
+        scroller.innerHTML =
+          '<div style="height:60px"></div><section style="height:160px"><div id="sticky" style="position:sticky;top:0;background:lime;height:20px"></div></section><div style="height:300px"></div>';
+        document.body.append(scroller);
+      });
+      for (const top of [20, 90, 210]) {
+        const y = await page.evaluate((offset) => {
+          const scroller = document.querySelector('#scroller')!;
+          scroller.scrollTop = offset;
+          return (
+            document.querySelector('#sticky')!.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top
+          );
+        }, top);
+        await shot('scroll' + top, '--selector', '#scroller');
+        const png = await readFile(join(work, 'scroll' + top + '.png'));
+        const rows = await page.evaluate(async (base64) => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + base64;
+          await image.decode();
+          const ctx = document.createElement('canvas').getContext('2d')!;
+          ctx.drawImage(image, 0, 0);
+          return Array.from({ length: 120 }, (_, i) => i).filter(
+            (i) => ctx.getImageData(40, i, 1, 1).data[1] === 255
+          );
+        }, png.toString('base64'));
+        expect.soft([rows[0], rows.at(-1)], 'scrollTop ' + top).toEqual([Math.max(0, y), y + 19]);
+      }
+      await page.evaluate(() => {
+        const list = document.querySelector<HTMLElement>('#scroller')!;
+        list.innerHTML =
+          '<div style="position:sticky;top:0;height:20px;background:lime"></div><div style="height:600px"></div>';
+        list.scrollTop = 300;
+      });
+      await shot('pinned', '--selector', '#scroller');
+      expect.soft(await pixel(await readFile(join(work, 'pinned.png')))).toEqual([0, 255, 0, 255]);
+      // A horizontal flex strip must not become a stack when scrolled.
+      await page.evaluate(() => {
+        const strip = document.querySelector<HTMLElement>('#scroller')!;
+        strip.style.display = 'flex';
+        strip.scrollTop = 0;
+        strip.style.gap = '10px';
+        strip.innerHTML =
+          '<div style="flex:none;width:160px;height:100px;background:red"></div><div style="flex:none;width:160px;height:100px;background:blue"></div>';
+        strip.scrollLeft = 170;
+      });
+      await shot('strip', '--selector', '#scroller');
+      const strip = await readFile(join(work, 'strip.png'));
+      expect(await pixel(strip)).toEqual([0, 0, 255, 255]);
+      await page.evaluate(() => {
+        const strip = document.querySelector<HTMLElement>('#scroller')!;
+        strip.style.display = 'grid';
+        strip.style.gridTemplateColumns = '160px 160px';
+        strip.scrollLeft = 170;
+      });
+      await shot('grid', '--selector', '#scroller');
+      expect(await pixel(await readFile(join(work, 'grid.png')))).toEqual([0, 0, 255, 255]);
+      // Stall image decoding after capture starts. Expiry and revocation must both discard it.
+      const stall = (expire: boolean) =>
+        page.evaluate((expire) => {
+          let controller: AbortController | undefined;
+          if (expire) {
+            const timeout = AbortSignal.timeout;
+            AbortSignal.timeout = (ms) => {
+              if (ms !== 30000) return timeout(ms);
+              AbortSignal.timeout = timeout;
+              controller = new AbortController();
+              return controller.signal;
+            };
+          }
+          const decode = HTMLImageElement.prototype.decode;
+          HTMLImageElement.prototype.decode = function () {
+            if (!this.src.startsWith('data:image/svg+xml')) return decode.call(this);
+            HTMLImageElement.prototype.decode = decode;
+            controller?.abort();
+            return new Promise<void>((resolve) => {
+              Object.assign(window, { releaseDecode: resolve });
+            });
+          };
+        }, expire);
+      const resume = () =>
+        page.evaluate(() => {
+          const w = window as unknown as { releaseDecode?: () => void };
+          w.releaseDecode!();
+          delete w.releaseDecode;
+        });
+      await stall(true);
+      await expect(shot('expired')).rejects.toThrow('CAPTURE_TIMEOUT');
+      await resume();
       expect((await cli('describe')).sessionId).toBe('sample');
-      const revoked = expect(cli('screenshot', '-o', 'revoked.png')).rejects.toThrow();
-      await expect(confirm).toBeVisible();
+      await stall(false);
+      const revoked = expect(shot('revoked')).rejects.toThrow();
+      await page.waitForFunction(() => 'releaseDecode' in window);
       const other = await page.context().newPage();
       await other.route('**/revoke', (route) =>
         route.fulfill({ contentType: 'text/html', body: '<main></main>' })
@@ -309,7 +383,9 @@ test('Workbench capture requires confirmation, validates the tab and releases st
       });
       await expect(confirm).toHaveCount(0);
       await expect(page.locator('main[data-bound]')).toHaveCount(0);
+      await resume();
       await revoked;
+      await expect(readFile(join(work, 'revoked.png'))).rejects.toMatchObject({ code: 'ENOENT' });
       await other.close();
     } finally {
       await lease.close();

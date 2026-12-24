@@ -48,14 +48,14 @@ it('loads one discovery guide without inlining the component catalog', async () 
 });
 
 it('provides access and live preview guidance without development references', async () => {
-  // Resumed sessions must discard the old name-only, exclusive preview guidance.
   expect(workbenchDebugSkill).toMatchObject({
     name: 'workbench-debug',
-    revision: 'shared-preview-v1'
+    revision: 'dom-screenshot-v1'
   });
   const debug = await workbenchDebugSkill.load();
   expect(debug).toMatch(/session title.*Allow workbench debugging.*new message/);
   expect(debug).toContain('manual Run');
+  expect(debug).toContain('--clip x,y,width,height');
   expect(debug).toContain('Revoke debugging access');
   expect(debug).toContain('extensions=off');
   expect(debug).toContain('describe.authorized');

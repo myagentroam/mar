@@ -14,7 +14,21 @@ export const operatorBindingSchema = z.strictObject({
 export type OperatorBinding = z.infer<typeof operatorBindingSchema>;
 const locator = { ref: id.optional(), selector: z.string().min(1).max(2048).optional() };
 export const operatorCommandSchema = z.union([
-  z.strictObject({ action: z.enum(['describe', 'snapshot', 'console', 'network', 'screenshot']) }),
+  z.strictObject({ action: z.enum(['describe', 'snapshot', 'console', 'network']) }),
+  z
+    .strictObject({
+      action: z.literal('screenshot'),
+      ...locator,
+      clip: z
+        .tuple([
+          z.number().finite(),
+          z.number().finite(),
+          z.number().positive().finite(),
+          z.number().positive().finite()
+        ])
+        .optional()
+    })
+    .refine((v) => [v.ref, v.selector, v.clip].filter((value) => value !== undefined).length <= 1),
   z.strictObject({ action: z.literal('evaluate'), script: z.string().min(1).max(65536) }),
   z
     .strictObject({

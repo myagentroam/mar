@@ -54,12 +54,6 @@ createApp({
     );
     Object.assign(window, {
       dispatchOperator: operator.handle,
-      renameSession: () => {
-        operator.targets.value = operator.targets.value.map((choice) => ({
-          ...choice,
-          title: 'Renamed session'
-        }));
-      },
       switchAwayAndBack: () => {
         const original = operator.targets.value;
         operator.targets.value = original.slice(1);

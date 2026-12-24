@@ -49,12 +49,28 @@ export function createDocumentOperator() {
       const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
       return await new AsyncFunction('signal', cmd.script)(signal);
     }
-    if (!('ref' in cmd || 'selector' in cmd)) throw Error('INVALID_ARGUMENT');
+    if (!('ref' in cmd || 'selector' in cmd || cmd.action === 'screenshot'))
+      throw Error('INVALID_ARGUMENT');
     const resolve = () => {
-      const el = cmd.ref ? refs.get(cmd.ref) : document.querySelector<HTMLElement>(cmd.selector!);
+      let el: HTMLElement | null | undefined;
+      try {
+        el = cmd.ref ? refs.get(cmd.ref) : document.querySelector<HTMLElement>(cmd.selector!);
+      } catch {
+        throw Error('INVALID_SELECTOR');
+      }
       if (cmd.ref && !el?.isConnected) throw Error('STALE_REFERENCE');
+      if (cmd.action === 'screenshot') {
+        if (!el) throw Error('TARGET_NOT_FOUND');
+        if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+          throw Error('TARGET_NOT_VISIBLE');
+        return el;
+      }
       return el && visible(el) ? el : undefined;
     };
+    if (cmd.action === 'screenshot') {
+      const { captureViewport } = await import('./capture.js');
+      return captureViewport(cmd.clip, cmd.ref || cmd.selector ? resolve() : undefined, signal);
+    }
     let el = resolve();
     if (cmd.action === 'waitFor') {
       const end = performance.now() + (cmd.timeout ?? 5000);

@@ -14,7 +14,7 @@ mar-workbench fill (--ref REF | --selector CSS) --value TEXT
 mar-workbench scroll (--ref REF | --selector CSS) [--x PX] [--y PX]
 mar-workbench wait-for (--ref REF | --selector CSS) [--timeout MS] (1-20000, default 5000)
 mar-workbench evaluate < script.js  (async function body; use return for a result)
-mar-workbench screenshot -o NEW.png
+mar-workbench screenshot [--ref REF | --selector CSS | --clip x,y,width,height] -o NEW.png
 mar-workbench extension preview APP_ID --snapshot SNAPSHOT_ID
 mar-workbench extension stop APP_ID --instance INSTANCE_ID
 Start with describe: verify authorized (bound session), current page and extensions. Run one command at a time.
@@ -23,13 +23,17 @@ Preview uses appId and snapshotId from the upload receipt, not a DOM ref. Each a
 Check describe.extensions for snapshotId, instanceId and status. Stop only the intended preview by instanceId, regardless of source.
 Success: JSON on stdout. Failure: nonzero exit, JSON on stderr (error.code). On timeout, inspect state before acting; never replay an uncertain write.
 This operates the user's real tab. Manual Runs only. If needed, use the session title menu (Allow workbench debugging), then send a new message.
-Screenshots require user selection. Preview never publishes. Use --value=-text for leading dashes.`);
+DOM screenshots approximate the visible tab without scrolling or a sharing prompt. Prefer small regions; clip uses CSS pixels. Omit region for the viewport. Preview never publishes. Use --value=-text for leading dashes.`);
   const fail = () => {
     throw Error('INVALID_ARGUMENT');
   };
   const verb = args.shift();
   const action =
     verb === 'extension' ? 'extension.' + args.shift() : verb === 'wait-for' ? 'waitFor' : verb;
+  // parseArgs treats a negative first coordinate as another flag.
+  const clipIndex = args.indexOf('--clip');
+  if (action === 'screenshot' && clipIndex >= 0 && /^-\d/.test(args[clipIndex + 1]))
+    args.splice(clipIndex, 2, '--clip=' + args[clipIndex + 1]);
   const locator = ['ref', 'selector'];
   const flags = {
     describe: [],
@@ -37,7 +41,7 @@ Screenshots require user selection. Preview never publishes. Use --value=-text f
     console: [],
     network: [],
     evaluate: [],
-    screenshot: ['output'],
+    screenshot: [...locator, 'clip', 'output'],
     inspect: [...locator, 'styles'],
     click: locator,
     focus: locator,
@@ -68,8 +72,28 @@ Screenshots require user selection. Preview never publishes. Use --value=-text f
     command.snapshotId = v.snapshot;
     command.instanceId = v.instance;
   } else if (positionals.length) fail();
-  if (action === 'screenshot' && !v.output) fail();
-  if (flags[action].includes('ref') && !!v.ref === !!v.selector) fail();
+  if (action === 'screenshot') {
+    if (
+      !v.output ||
+      [v.ref, v.selector, v.clip].filter((x) => x !== undefined).length > 1 ||
+      v.ref === '' ||
+      v.selector === ''
+    )
+      fail();
+    if (v.clip !== undefined) {
+      const values = v.clip.split(',');
+      const clip = values.map(Number);
+      if (
+        clip.length !== 4 ||
+        values.some((x) => !x.trim()) ||
+        !clip.every(Number.isFinite) ||
+        clip[2] <= 0 ||
+        clip[3] <= 0
+      )
+        fail();
+      command.clip = clip;
+    }
+  } else if (flags[action].includes('ref') && !!v.ref === !!v.selector) fail();
   if (action === 'fill' && v.value === undefined) fail();
   for (const k of ['ref', 'selector', 'value']) if (v[k] !== undefined) command[k] = v[k];
   for (const k of ['x', 'y', 'timeout'])

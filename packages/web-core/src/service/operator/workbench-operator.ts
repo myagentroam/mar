@@ -11,18 +11,12 @@ import {
 import { operatorRequestSchema, operatorLimit, type OperatorRequest } from '@myagentroam/protocol';
 import { createDocumentOperator } from './document.js';
 import { collectDiagnostics } from './diagnostics.js';
-import { captureTab } from './capture.js';
 import type { installExtensions } from '../mini-apps/workbench-extensions.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { ApiError } from '../../util/api-error.js';
 import { translate as t } from '../locale-preference-service.js';
 import { showMessage } from '../message-feedback-service.js';
-import {
-  targetName,
-  operatorPermissions,
-  targetKey,
-  type OperatorChoice
-} from './operator-permissions.js';
+import { operatorPermissions, targetKey, type OperatorChoice } from './operator-permissions.js';
 const key: InjectionKey<ReturnType<typeof installOperator>> = Symbol('workbench-operator');
 export const useOperator = () => inject(key, null);
 const root = '/api/workbench/operator';
@@ -68,8 +62,6 @@ export function installOperator(
         case 'console':
         case 'network':
           return diagnostics.read(cmd.action);
-        case 'screenshot':
-          return captureTab(targetName(permissions.selected.value!), signal);
         case 'extension.preview': {
           const { appId, snapshotId, instanceId } = await extensions.preview(
             cmd.appId,
