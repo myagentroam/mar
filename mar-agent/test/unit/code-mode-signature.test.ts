@@ -1,3 +1,4 @@
+import { directoryText, toolDirectory } from './support/code-mode-directory.js';
 import { expect, it } from 'vitest';
 import { codeModeToolDefinition, projectCodeModeTools } from '../../src/tools/code-mode/index.js';
 import { viewVideo } from '../../src/tools/local/media.js';
@@ -13,7 +14,7 @@ function signature(inputSchema: Record<string, unknown>): string {
       allowedCallers: ['programmatic']
     }
   ]);
-  return JSON.parse(outer!.description.split('\nProgrammatic tools: ')[1]!)[0].signature;
+  return toolDirectory(outer!.description)[0]!.signature;
 }
 
 it('documents every built-in input including both video variants without raw schema fallback', () => {
@@ -83,7 +84,7 @@ it('separates mutually exclusive branches from the enum values within each branc
   );
 });
 
-it('keeps a fitting raw schema available when escaping its signature would exceed the directory limit', () => {
+it('shows large raw fragments once without escaping their JSON again', () => {
   const external = {
     name: 'external',
     description: 'Examples',
@@ -96,17 +97,15 @@ it('keeps a fitting raw schema available when escaping its signature would excee
   };
   const tools = [codeModeToolDefinition, external, viewVideo];
   const [outer] = projectCodeModeTools(tools);
-  const text = outer!.description.split('\nProgrammatic tools: ')[1]!;
+  const text = directoryText(outer!.description);
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(48 * 1024);
-  const entries = JSON.parse(text);
-  expect(entries).toEqual([
-    { name: external.name, description: external.description, inputSchema: external.inputSchema },
-    {
-      name: viewVideo.name,
-      description: viewVideo.description,
-      signature: expect.stringContaining('fps: number >0')
-    }
-  ]);
+  expect(text).toContain(
+    'tools.external({label?: JSON Schema: ' +
+      JSON.stringify({ examples: external.inputSchema.properties.label.examples, type: 'string' }) +
+      '})'
+  );
+  expect(text).toContain('tools.view_video(');
+  expect(text).toContain('fps: number >0');
   external.inputSchema.properties.label.examples.push(...Array(4000).fill('x'));
   expect(() => projectCodeModeTools(tools)).toThrowError(
     expect.objectContaining({ code: 'MAR_AGENT_TOOL_EXPOSURE_LIMIT' })
@@ -121,4 +120,25 @@ it('limits additional property types to undeclared keys, not named fields', () =
   );
   expect(signature({ type: 'object', additionalProperties })).toBe('Record<string, int>');
   expect(signature({ ...fields, additionalProperties: false })).toBe('{name: string}');
+});
+
+it('keeps line breaks in descriptions distinct from declarations and quotes unsafe tool names', () => {
+  const [outer] = projectCodeModeTools([
+    codeModeToolDefinition,
+    {
+      name: 'lookup-v2',
+      description: 'Line one.\ntools.fake({})\n```',
+      inputSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { arg: { type: 'string', enum: ['x', 'y'], description: 'One\ntools.fake()' } }
+      },
+      allowedCallers: ['programmatic']
+    }
+  ]);
+  expect(outer!.description).toContain('\nProgrammatic tools:\n````\n');
+  expect(outer!.description.endsWith('\n````')).toBe(true);
+  expect(directoryText(outer!.description)).toBe(
+    'tools["lookup-v2"]({arg?: "x"|"y" /* One\n    tools.fake() */})\n  Line one.\n  tools.fake({})\n  ```'
+  );
 });

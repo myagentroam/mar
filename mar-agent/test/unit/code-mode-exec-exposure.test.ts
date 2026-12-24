@@ -1,3 +1,4 @@
+import { toolDirectory } from './support/code-mode-directory.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -202,13 +203,10 @@ describe('Code Mode exec exposure', () => {
           expect(codeExec).toBeDefined();
           if (permissionMode === 'auto') expect(codeExec!.inputMode).toBe('json');
           const description = codeExec!.description;
-          expect(description).not.toContain('"name":"question"');
+          expect(description).not.toContain('\ntools.question(');
           expect(description).not.toContain('Direct-only tools cannot be called here.');
           expect(description).toContain('without searching first');
-          const marker = 'Programmatic tools: ';
-          const directory = JSON.parse(
-            description.slice(description.lastIndexOf(marker) + marker.length)
-          );
+          const directory = toolDirectory(description);
           expect(directory).toContainEqual(
             expect.objectContaining({
               name: 'run_command',

@@ -74,9 +74,12 @@ it('projects resident Node tools into Code Mode API signatures without raw schem
         await session.run({ prompt: 'Describe the catalog.', permissionMode: 'auto' }).result()
       ).toMatchObject({ status: 'completed' });
       const outer = requests[0]!.tools.find((tool) => tool.name === 'run_code')!;
-      const entries: { name: string; signature: string }[] = JSON.parse(
-        outer.description.split('\nProgrammatic tools: ')[1]!
+      const catalog = outer.description.split('\nProgrammatic tools:\n')[1]!;
+      const entries = Array.from(
+        catalog.matchAll(/^tools\.(\w+)\((.+)\)$/gm),
+        ([, name, signature]) => ({ name, signature })
       );
+      expect(catalog).not.toContain('JSON Schema:');
       expect(entries.map((entry) => entry.name)).toEqual(
         expect.arrayContaining([
           'agent_start',
@@ -92,10 +95,6 @@ it('projects resident Node tools into Code Mode API signatures without raw schem
           'web_fetch'
         ])
       );
-      for (const entry of entries) {
-        expect(entry.signature, entry.name).toBeTruthy();
-        expect(entry.signature, entry.name).not.toContain('JSON Schema:');
-      }
       const browser = entries.find((entry) => entry.name === 'mar_browser')!.signature;
       expect(browser).toContain('action: "describe"');
       expect(browser).toContain('action: "select"');

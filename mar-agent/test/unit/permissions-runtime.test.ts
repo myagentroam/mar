@@ -1,3 +1,4 @@
+import { toolDirectory } from './support/code-mode-directory.js';
 import { activeSessionDirectory } from '../support/jsonl-session-path.js';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -237,7 +238,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       }
     );
     const code = f.requests[0]!.tools.find((tool) => tool.name === 'run_code')!;
-    const directory = JSON.parse(code.description.split('\nProgrammatic tools: ')[1]!);
+    const directory = toolDirectory(code.description);
     const signatures = new Map<string, string>(
       directory.map(({ name, signature }: { name: string; signature: string }) => [name, signature])
     );

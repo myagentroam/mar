@@ -1,3 +1,4 @@
+import { toolDirectory } from './support/code-mode-directory.js';
 import { openAiInput } from '../../src/model/responses-request.js';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -406,7 +407,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(request.tools.some((tool) => tool.name === 'run_command_wait')).toBe(false);
           expect(request.tools.some((tool) => tool.name === 'run_command')).toBe(false);
           const description = request.tools.find((tool) => tool.name === 'run_code')!.description;
-          const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
+          const directory = toolDirectory(description);
           expect(directory).toEqual(
             expect.arrayContaining([
               expect.objectContaining({
@@ -514,7 +515,7 @@ describe('Code Mode SDK and protocol integration', () => {
         ).toEqual(['direct', 'programmatic']);
         expect(requests[0]!.tools.find((tool) => tool.name === 'skill_load')).toBeUndefined();
         expect(requests[0]!.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
-          '"name":"skill_load"'
+          '\ntools.skill_load('
         );
         expect(
           requests[1]!.messages.find(
@@ -1243,7 +1244,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(effectiveInstructions(request)).not.toContain('Code Mode Only:');
           expect(effectiveInstructions(request)).not.toContain('# Subagents');
           const description = request.tools.find((tool) => tool.name === 'run_code')!.description;
-          const directory = JSON.parse(description.split('\nProgrammatic tools: ')[1]!);
+          const directory = toolDirectory(description);
           expect(directory).toContainEqual(expect.objectContaining({ name: 'apply_patch' }));
           expect(directory).toContainEqual(
             expect.objectContaining({
@@ -1812,7 +1813,7 @@ describe('Code Mode SDK and protocol integration', () => {
             const controls = ['agent_start', 'agent_wait', 'agent_send', 'agent_stop'];
             for (const name of controls) {
               expect(request.tools.find((tool) => tool.name === 'run_code')!.description).toContain(
-                `"${name}"`
+                `\ntools.${name}(`
               );
             }
             const name = ['agent_start', 'agent_wait', 'agent_send', 'agent_wait', 'agent_stop'][
@@ -1887,8 +1888,8 @@ describe('Code Mode SDK and protocol integration', () => {
         expect(childCodeModeDescription).toContain('Programmatic tools');
         expect(childCodeModeDescription).not.toContain('callableNames');
         expect(childCodeModeDescription).not.toContain('ToolResults');
-        expect(childCodeModeDescription).toContain('"agent_start"');
-        expect(childCodeModeDescription).toContain('"run_command"');
+        expect(childCodeModeDescription).toContain('\ntools.agent_start(');
+        expect(childCodeModeDescription).toContain('\ntools.run_command(');
         expect(child.tools.some((tool) => tool.name === 'run_command')).toBe(false);
         expect(child.messages).toContainEqual(
           expect.objectContaining({

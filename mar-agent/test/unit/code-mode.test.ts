@@ -1,3 +1,4 @@
+import { directoryBlock, directoryText, toolDirectory } from './support/code-mode-directory.js';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -490,10 +491,7 @@ describe('QuickJS Code Mode', () => {
   it('shows where to find selectable output in the programmatic tool directory', () => {
     const projected = projectCodeModeTools(BUILTIN_TOOL_DEFINITIONS);
     const description = projected.find((tool) => tool.name === 'run_code')!.description;
-    const marker = 'Programmatic tools: ';
-    const directory = JSON.parse(
-      description.slice(description.lastIndexOf(marker) + marker.length)
-    ) as { name: string; description: string }[];
+    const directory = toolDirectory(description);
     const byName = new Map(directory.map((tool) => [tool.name, tool.description]));
 
     expect(byName.get('read')).toContain('data.results[].content');
@@ -824,10 +822,7 @@ HDOC_TEXT
     const definitions = projectCodeModeTools([codeModeToolDefinition, tool]);
     expect(definitions.some((entry) => entry.name === tool.name)).toBe(row.direct);
     const outer = definitions.find((entry) => entry.name === 'run_code')!;
-    const marker = 'Programmatic tools: ';
-    const directory = JSON.parse(
-      outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
-    );
+    const directory = toolDirectory(outer.description);
     expect(directory).toEqual(
       row.programmatic
         ? [
@@ -895,10 +890,7 @@ HDOC_TEXT
     ]);
     const names = definitions.map((tool) => tool.name);
     const description = definitions.find((tool) => tool.name === 'run_code')!.description;
-    const directoryMarker = 'Programmatic tools: ';
-    const directory = JSON.parse(
-      description.slice(description.lastIndexOf(directoryMarker) + directoryMarker.length)
-    ) as { name: string }[];
+    const directory = toolDirectory(description);
     const programmaticNames = directory.map((tool) => tool.name);
 
     expect(toolCallers(defaultsToDirect)).toEqual(['direct']);
@@ -928,8 +920,8 @@ HDOC_TEXT
       'default_direct'
     ]);
     expect(description).not.toContain('callableNames');
-    expect(description).toContain('"programmatic_only"');
-    expect(description).toContain('"signature"');
+    expect(description).toContain('\ntools.programmatic_only(');
+    expect(description).not.toContain('"signature":');
     expect(description).not.toContain('secretOutputContract');
     expect(description).not.toContain('outputSchema');
     expect(description).not.toContain('ToolResults');
@@ -996,10 +988,7 @@ HDOC_TEXT
     const original = structuredClone(tools);
     const definitions = projectCodeModeTools(tools);
     const outer = definitions.find((tool) => tool.name === 'run_code')!;
-    const marker = 'Programmatic tools: ';
-    const directory = JSON.parse(
-      outer.description.slice(outer.description.lastIndexOf(marker) + marker.length)
-    );
+    const directory = toolDirectory(outer.description);
     expect(outer.inputMode).toBe('json');
     expect(outer.inputSchema).toMatchObject({
       required: ['activity', 'code'],
@@ -1007,9 +996,9 @@ HDOC_TEXT
     });
     expect(Object.keys(outer.inputSchema.properties as object)).toEqual(['activity', 'code']);
     expect(definitions.find((tool) => tool.name === direct.name)).toEqual(direct);
-    for (const tool of directory) expect(tool).not.toHaveProperty('inputMode');
+    expect(directoryText(outer.description)).not.toContain('inputMode');
     const visible = directory.find((tool: { name: string }) => tool.name === raw.name);
-    expect(visible.signature).toBe(
+    expect(visible!.signature).toBe(
       '{input: string /* Complete patch text, including the opening and closing markers. */}'
     );
     const message = {
@@ -1090,10 +1079,9 @@ HDOC_TEXT
     );
     const description = projected.find((tool) => tool.name === 'run_code')!.description;
     expect(description).toContain(codeModeToolDefinition.description);
-    const marker = 'Programmatic tools: ';
-    const serialized = description.slice(description.lastIndexOf(marker) + marker.length);
+    const serialized = directoryText(description);
     expect(Buffer.byteLength(serialized)).toBeLessThanOrEqual(32 * 1024);
-    const directory = JSON.parse(serialized);
+    const directory = toolDirectory(description);
     expect(directory).toEqual(
       tools
         .map(({ name, description }) => ({ name, description, signature: '{value: string}' }))
@@ -1110,8 +1098,7 @@ HDOC_TEXT
     };
     const directoryBytes = (tools: ClientToolDefinition[]) => {
       const description = tools.find((item) => item.name === 'run_code')!.description;
-      const marker = 'Programmatic tools: ';
-      return Buffer.byteLength(description.slice(description.lastIndexOf(marker) + marker.length));
+      return Buffer.byteLength(directoryBlock(description));
     };
     const tools = [codeModeToolDefinition, tool];
     const targetBytes = 48 * 1024 + offset;

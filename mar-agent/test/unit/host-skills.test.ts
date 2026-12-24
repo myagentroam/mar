@@ -234,14 +234,14 @@ describe('Host-provided skills', () => {
       ).toMatchObject({ source: 'runtime', authority: 'context' });
       const codeCatalog = (request: ModelRequest) =>
         request.tools.find((tool) => tool.name === 'run_code')?.description;
-      expect(codeCatalog(requests[0]!)).toContain('"name":"skill_load"');
+      expect(codeCatalog(requests[0]!)).toContain('\ntools.skill_load(');
       expect(requests[0]?.tools.map((tool) => tool.name)).toContain('host_action');
       host.unbindExecutionMcp(binding);
       await expect(
         session.run({ modelId: 'text', prompt: 'Continue the explanation.' }).result()
       ).resolves.toMatchObject({ status: 'completed' });
       expect(skillCatalog(requests[1]!)).toBe('');
-      expect(codeCatalog(requests[1]!)).not.toContain('"name":"skill_load"');
+      expect(codeCatalog(requests[1]!)).not.toContain('\ntools.skill_load(');
       expect(requests[1]?.tools.map((tool) => tool.name)).not.toContain('host_action');
       expect(host.events.filter((event) => event.type === 'tool.started')).toEqual([]);
       expect(provider.acquire).not.toHaveBeenCalled();
@@ -350,7 +350,7 @@ describe('Host-provided skills', () => {
         if (codeMode)
           expect(
             firstRequest.tools.find((tool) => tool.name === 'run_code')?.description
-          ).toContain('"name":"skill_load"');
+          ).toContain('\ntools.skill_load(');
         const followUp = requests[1]!;
         const toolResult = followUp.messages.find(
           (message) => message.callId === 'load-revision-1' && message.role === 'tool'

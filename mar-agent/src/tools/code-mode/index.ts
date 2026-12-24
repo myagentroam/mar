@@ -157,36 +157,35 @@ export function projectCodeModeTools(
     residentTools.filter((tool) => allowsToolCaller(tool, 'programmatic'))
   );
   // The resident directory is already scoped by run_code; keep caller hints on standalone discovery.
-  const schemas = programmatic.map((tool) => stableToolSchema(tool.inputSchema));
-  const entries = programmatic.map(({ name, description }, i) => ({
-    name,
-    signature: inputSignature(schemas[i]),
-    description
-  }));
-  const limit = 48 * 1024;
-  let directory = JSON.stringify(entries);
-  if (Buffer.byteLength(directory) > limit) {
-    // Escaped fallback fragments can exceed the size of the original definition. Only pay
-    // for a second serialization on overflow; keep compact tools and never truncate inputs.
-    directory = JSON.stringify(
-      entries.map((entry, i) => {
-        const raw = { name: entry.name, inputSchema: schemas[i], description: entry.description };
-        return Buffer.byteLength(JSON.stringify(raw)) < Buffer.byteLength(JSON.stringify(entry))
-          ? raw
-          : entry;
-      })
-    );
-    if (Buffer.byteLength(directory) > limit)
-      throw new AgentError(
-        'MAR_AGENT_TOOL_EXPOSURE_LIMIT',
-        'Programmatic tool directory is too large.'
+  // Emit docs, not JSON strings containing JSON: fallback fragments must be escaped only once.
+  // Keep declarations at the start of a line, even for multiline third-party descriptions.
+  const reference = programmatic
+    .map(({ name, inputSchema, description }) => {
+      const call = /^[a-zA-Z_$][\w$]*$/.test(name)
+        ? `tools.${name}`
+        : `tools[${JSON.stringify(name)}]`;
+      const signature = inputSignature(stableToolSchema(inputSchema)).replace(
+        /\r\n?|\n|\u2028|\u2029/g,
+        '\n    '
       );
-  }
+      return `${call}(${signature})\n  ${description.replace(/\r\n?|\n|\u2028|\u2029/g, '\n  ')}`;
+    })
+    .join('\n');
+  // A tool description may itself contain a fenced example. Do not rewrite its content.
+  let width = 3;
+  for (const [ticks] of reference.matchAll(/`{3,}/g)) width = Math.max(width, ticks.length + 1);
+  const fence = '`'.repeat(width);
+  const directory = `${fence}\n${reference}\n${fence}`;
+  if (Buffer.byteLength(directory) > 48 * 1024)
+    throw new AgentError(
+      'MAR_AGENT_TOOL_EXPOSURE_LIMIT',
+      'Programmatic tool directory is too large.'
+    );
   return direct.map((tool) =>
     tool.name === 'run_code'
       ? {
           ...tool,
-          description: `${codeModeToolDefinition.description}\nProgrammatic tools: ${directory}`
+          description: `${codeModeToolDefinition.description}\nProgrammatic tools:\n${directory}`
         }
       : tool
   );

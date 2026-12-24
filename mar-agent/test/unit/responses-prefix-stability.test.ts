@@ -1,3 +1,4 @@
+import { toolDirectory } from './support/code-mode-directory.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -267,10 +268,9 @@ describe('Responses serialized prefix stability', () => {
       tool('zeta', rebuilt)
     ]);
     expect(first[0]!.description).toBe(next[0]!.description);
-    expect(first[0]!.description.indexOf('"alpha"')).toBeLessThan(
-      first[0]!.description.indexOf('"zeta"')
-    );
-    const [{ signature }] = JSON.parse(first[0]!.description.split('\nProgrammatic tools: ')[1]!);
+    const directory = toolDirectory(first[0]!.description);
+    expect(directory.map((tool) => tool.name)).toEqual(['alpha', 'zeta']);
+    const { signature } = directory[0]!;
     expect(signature).toContain('"title":"Z"');
     expect(signature.indexOf('"title":"Z"')).toBeLessThan(signature.indexOf('"title":"A"'));
     expect(JSON.stringify(schema)).toBe(original);
