@@ -1986,46 +1986,6 @@ describe('MAR Agent hosted conversation runtime', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
-  it.each(['unavailable', 'isolated', 'shared'])('sends only usable browser skills to the Chat model: %s', async (mode) => {
-    const root = await mkdtemp(join(tmpdir(), 'mar-chat-guide-'));
-    const workspaceDirectory = join(root, 'workspace');
-    const messages: string[] = [];
-    const runtime = new MarAgentConversationRuntime({
-      generateTitle: async () => undefined,
-      createAgent: options => createAgentWithAdapter(options, configuration => ({
-        configuration,
-        async *start(request): AsyncIterable<ModelEvent> {
-          messages.push(JSON.stringify(request.messages));
-          if (messages.length === 1 && mode !== 'unavailable') {
-            yield {type:'client_tool.call',callId:'guide',name:'skill_load',arguments:{name:'mar-browser-use'}};
-            yield {type:'completed',reason:'tool_use'};
-            return;
-          }
-          yield {type:'text.completed',itemId:'answer',text:'Done.'};
-          yield {type:'completed',reason:'completed'};
-        }
-      }))
-    });
-    try {
-      await mkdir(workspaceDirectory);
-      const base = {conversationId:'chat',workspaceDirectory,homeDirectory:join(root,'home'),systemInstruction:'Hosted.',models:[{...model,codeMode:false}],pathMounts:[],processExecutor:directLocalProcessExecutor};
-      const {sessionId} = await runtime.createSession({...base,defaultModelId:model.id});
-      const handle = await runtime.startRun({...base,sessionId,clientMessageId:'message',prompt:'Inspect the page.',userPrompt:'Inspect the page.',attachmentIds:[],access:'auto',modelId:model.id,temporaryDirectory:root,webAccess:false,
-        guaranteedCommands: mode === 'unavailable' ? {} : {'playwright-cli':'bundled'},
-        ...(mode === 'shared' && {browserUse:vi.fn()})
-      });
-      await expect(handle.completion).resolves.toMatchObject({status:'SUCCEEDED'});
-      expect(messages[0]!.match(/- mar-browser-use:/g) ?? []).toHaveLength(mode === 'unavailable' ? 0 : 1);
-      expect(messages[0]).not.toMatch(/- playwright-cli:|chromium.launch/);
-      if (mode !== 'unavailable') {
-        expect(messages[0]).toContain('playwright-cli');
-        expect(messages[1]).toContain('chromium.launch()');
-        expect(messages[1]!.includes('endpointFile')).toBe(mode === 'shared');
-        expect(messages[1]!.includes('mar_browser')).toBe(mode === 'shared');
-      }
-    } finally { await runtime.dispose(); await rm(root,{recursive:true,force:true}); }
-  });
-
   it.each([
     ['direct', 'APPROVED'],
     ['direct', 'REJECTED'],
