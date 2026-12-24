@@ -87,7 +87,11 @@ import type { CompactFlight } from '../runtime/compaction/coordinator.js';
 import { CompactionOperation } from '../runtime/compaction/operation.js';
 import { currentLocalTimeContext } from '../runtime/context/environment.js';
 import { ContextGcRuntime } from '../runtime/context/gc-runtime.js';
-import { loadAgentInstructions, renderAgentInstructions } from '../runtime/context/instructions.js';
+import {
+  loadAgentInstructions,
+  renderAgentInstructions,
+  skillContextKey
+} from '../runtime/context/instructions.js';
 import { normalizeMessagesForModel } from '../runtime/context/normalize.js';
 import { compactSummaryFromCheckpoint } from '../session/record-projection.js';
 import type { ToolHost, ToolRuntimeImage } from '../tools/runtime-context.js';
@@ -726,11 +730,16 @@ export function createSessionExecutionFactory(ports: {
         // An old catalog must not lend guidance to another version, owner or execution scope.
         const catalogKeys = new Set<string>();
         for (const skill of instructionContext.skills.values()) {
-          const group = skill.source === 'host' ? undefined : skill.catalog;
-          if (group) catalogKeys.add(group.contextKey);
-          if (!group?.loader) hasSkills = true;
+          const key = skillContextKey(skill);
+          if (key) catalogKeys.add(key);
+          if (skill.source === 'host' || !skill.catalog?.loader) hasSkills = true;
         }
-        const stale = (key: string) => key.startsWith('catalog/') && !catalogKeys.has(key);
+        const stale = (key: string) => {
+          if (key.startsWith('catalog/')) return !catalogKeys.has(key);
+          // Upgrading a Host skill to revisions also retires its old name-only body.
+          const current = instructionContext.skills.get(key);
+          return current?.source === 'host' && current.revision !== undefined;
+        };
         const world = modelContext.worldState;
         const entries = world.entries.filter(
           (entry) =>

@@ -34,10 +34,10 @@ export function bundledCommands(): Command[] {
   return commands;
 }
 
-/** Resolve the command metadata, mounts and environment once for the same Run. */
+/** Only the internal browser worker needs raw Playwright without a user CLI. */
 export function sandboxCommands(
   sourceWorkspacePath?: string,
-  mode: 'none' | 'shared' | 'cli' = 'cli'
+  mode: 'none' | 'worker' | 'cli' = 'cli'
 ) {
   const browser =
     mode === 'none' ? undefined : sandboxPlaywright(sourceWorkspacePath, undefined, mode === 'cli');

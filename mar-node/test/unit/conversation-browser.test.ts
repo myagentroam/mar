@@ -196,7 +196,7 @@ it.runIf(
     existsSync('/usr/bin/bwrap') &&
     existsSync(chromium.executablePath())
 )(
-  'lets only the authorized Chat execution use the displayed browser without a CLI',
+  'keeps isolated Chat automation independent of authorized shared tabs',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-browser-access-'));
     const lifetime = new AbortController();
@@ -240,7 +240,19 @@ it.runIf(
       const separate = await prepareConversationBrowser({ ...input, enabled: false });
       expect(separate.browserUse).toBeUndefined();
       expect(separate.bundled.commands.some((cmd) => cmd.name === 'playwright-cli')).toBe(true);
+      for (const overrides of [{ interactive: false }, { owner: undefined }]) {
+        expect(await prepareConversationBrowser({ ...input, ...overrides })).toEqual(separate);
+      }
+      const missing = await prepareConversationBrowser({
+        ...input,
+        sourceWorkspacePath: '/node_modules'
+      });
+      expect(missing.browserUse).toBeUndefined();
+      expect(missing.bundled.mounts).toEqual([]);
+      expect(missing.bundled.commands.some((cmd) => cmd.name === 'playwright-cli')).toBe(false);
       const { bundled, browserUse } = await prepareConversationBrowser(input);
+      expect(bundled.commands).toEqual(separate.bundled.commands);
+      expect(bundled.mounts).toEqual(expect.arrayContaining(separate.bundled.mounts));
       expect(browserUse).toBeDefined();
       const request = (command: object) =>
         service.execute('resource', {
@@ -285,13 +297,24 @@ it.runIf(
         cwd: workspaceDirectory,
         command: `
     set -e
-    test ! -e /runtime/.commands/playwright-cli
-    test ! -e /node_modules/playwright/playwright-cli
+    playwright-cli open about:blank
+    playwright-cli screenshot --filename=/workspace/scratch/isolated.png
+    test -s /workspace/scratch/isolated.png
+    playwright-cli close
     node --input-type=commonjs <<'JS'
     (async()=>{
       const endpoint = require('node:fs').readFileSync(${JSON.stringify(resource.endpointFile)},'utf8');
       const client = await require('playwright').chromium.connect(endpoint);
       await client.contexts()[0].pages()[0].setContent('<title>Agent operated</title>');
+      const isolated = await require('playwright').chromium.launch();
+      try {
+        const page = await isolated.newPage();
+        await page.setContent('<button onclick="this.textContent=42">Click</button>');
+        await page.click('button');
+        require('node:assert/strict').equal(await page.textContent('button'), '42');
+        await page.screenshot({path:'/workspace/scratch/sdk.png'});
+      } finally { await isolated.close(); }
+      require('node:assert/strict').equal(await client.contexts()[0].pages()[0].title(), 'Agent operated');
       await client.close();
     })().catch(()=>process.exit(1));
 JS`,

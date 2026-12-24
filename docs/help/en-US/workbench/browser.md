@@ -11,7 +11,9 @@ In **Work**, open the side pane and select **+ → Browser**. Pages run in Chrom
 
 **Browser Use** is on by default under **Settings → Browser**. It lets MAR Agent use this Workspace’s shared browser, including your open pages and sign-ins. If a task needs you to sign in, do so in the MAR browser, then ask the Agent to continue. You can use the page at the same time. A brief indicator shows Agent activity without blocking your input.
 
-Turning Browser Use off disconnects the Agent from the shared browser without closing your tabs. MAR Agent can still test pages with Playwright in a separate Chromium instance that doesn’t use your shared browser sign-ins.
+Turning Browser Use off disconnects the Agent from the shared browser without closing your tabs.
+
+In **Work** and [**Chat**](hosted-conversations.md#chat-browser), MAR Agent can test pages in a separate browser with Browser Use on or off, provided Chromium is available on the Node and network policy allows it. These tests do not reuse your shared sign-ins. The Node provides the `mar-browser-use` skill, the `playwright-cli` command and the Playwright SDK. No extra skill installation is needed. To test a signed-in page, enable sharing and tell the Agent which tab to use.
 
 When the Agent shows you a page, the browser opens in the active Session. If you missed it, select **+ → Browser**. Enter passwords and verification codes only on the website, never in chat.
 

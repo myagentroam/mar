@@ -1,3 +1,4 @@
+import { chromium } from 'playwright';
 import { executionActivity } from './support/execution-activity.js';
 import { access, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -6,7 +7,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import * as operational from '../../src/operational.js';
 import type { ExecutionHandle } from '@myagentroam/agent';
-import type { LocalAgentHost } from '@myagentroam/agent/host';
+import { LocalAgentHost } from '@myagentroam/agent/host';
 import { createEnvelope, type MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 import * as browserCli from '../../src/browser/browser-cli-scope.js';
 import { MarAgentRunner } from '../../src/runner/mar-agent-runner.js';
@@ -119,6 +120,8 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     return agent;
   });
   if (phase === 'browser') {
+    // Exercise real scope creation and cleanup even on hosts without Chromium.
+    vi.spyOn(chromium, 'executablePath').mockReturnValue(process.execPath);
     const open = browserCli.openBrowserCliScope;
     vi.spyOn(browserCli, 'openBrowserCliScope').mockImplementation(async (scope) => {
       const binding = await open(scope);
@@ -234,6 +237,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
     controller
   );
   return {
+    cwd,
     controller,
     computerUse,
     runners: new RunnerRegistry([runner]),
@@ -1147,6 +1151,29 @@ it('prepares and retires an isolated CLI scope without requesting shared access'
     f.unblock();
     await running;
     await expect(access(root)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await f.close();
+  }
+});
+
+it('continues ordinary execution without a browser installation', async () => {
+  const f = await fixture('admission');
+  f.host.browserUse.mockResolvedValue(vi.fn());
+  const bind = vi.spyOn(LocalAgentHost.prototype, 'bindExecutionExtensions');
+  vi.spyOn(chromium, 'executablePath').mockReturnValue(join(f.cwd, 'missing-chrome'));
+  try {
+    await f.run('missing-browser', { browserUseEnabled: true });
+    const [extensions] = bind.mock.calls[0]!;
+    expect(extensions.environment).not.toHaveProperty('MAR_PLAYWRIGHT_CLI');
+    expect(extensions.skills?.map((skill) => skill.name)).not.toContain('mar-browser-use');
+    expect((extensions.tools ?? []).map((tool) => tool.name)).not.toContain('mar_browser');
+    expect(f.session.run).toHaveBeenCalledOnce();
+    expect(f.host.emit).toHaveBeenCalledWith(
+      'missing-browser',
+      expect.any(String),
+      expect.anything(),
+      'SUCCEEDED'
+    );
   } finally {
     await f.close();
   }

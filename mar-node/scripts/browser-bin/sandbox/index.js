@@ -1,4 +1,4 @@
-// Only the Chat package entry selects full Chromium. Keep the upstream singleton
+// Only the bundled SDK entry selects full Chromium. Keep the upstream singleton
 // untouched: the CLI and project dependencies must retain their own defaults.
 const playwright = require('../.mar-playwright');
 const { chromium } = playwright;

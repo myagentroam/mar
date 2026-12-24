@@ -24,8 +24,8 @@ export function conversationBrowserCapability(
   return network === 'UNRESTRICTED' ? owner?.capability() : undefined;
 }
 
-/** Select commands, mounts and the Host tool together. A preference change alters
- * the SDK sandbox profile, so the old CLI namespace cannot be reused. */
+/** Network policy gates the command sandbox. Only the access mount and tool
+ * depend on interactive sharing; never replace the isolated SDK or CLI. */
 export async function prepareConversationBrowser(input: {
   owner: ConversationBrowserAccess | undefined;
   network: 'UNRESTRICTED' | 'NONE';
@@ -45,9 +45,9 @@ export async function prepareConversationBrowser(input: {
   if (input.network === 'NONE') {
     return { bundled: sandboxCommands(sourceWorkspacePath, 'none') };
   }
-  if (!input.enabled) return { bundled: sandboxCommands(sourceWorkspacePath, 'cli') };
-  const bundled = sandboxCommands(sourceWorkspacePath, 'shared');
+  const bundled = sandboxCommands(sourceWorkspacePath);
   if (
+    !input.enabled ||
     !input.interactive ||
     !owner ||
     !conversationBrowserCapability(owner, input.network) ||

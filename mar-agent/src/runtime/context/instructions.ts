@@ -42,6 +42,21 @@ interface FileAgentSkill {
 
 export type AgentSkill = FileAgentSkill | (HostSkill & { source: 'host' });
 
+function catalogKey(source: string | null, revision: string, key: string) {
+  return (
+    'catalog/' +
+    createHash('sha256')
+      .update(JSON.stringify([source, revision, key]))
+      .digest('hex')
+  );
+}
+
+/** A null source keeps inline Host revisions disjoint from file catalogs. */
+export function skillContextKey(skill: AgentSkill): string | undefined {
+  if (skill.source !== 'host') return skill.catalog?.contextKey;
+  return skill.revision === undefined ? undefined : catalogKey(null, skill.revision, skill.name);
+}
+
 export function skillLookupKey(name: string, loader?: string) {
   return loader === undefined ? name : loader + '\0' + name;
 }
@@ -177,11 +192,7 @@ export async function loadAgentInstructions(input: {
         if (!content) continue;
         description = skillDescription(content);
       }
-      const contextKey =
-        'catalog/' +
-        createHash('sha256')
-          .update(JSON.stringify([catalog.source, catalog.revision, key]))
-          .digest('hex');
+      const contextKey = catalogKey(catalog.source, catalog.revision, key);
       skills.set(key, {
         name,
         path,

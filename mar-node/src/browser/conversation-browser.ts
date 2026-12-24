@@ -22,7 +22,7 @@ export async function launchConversationBrowser(
   location: ConversationBrowserLocation,
   failed: (error: unknown) => void
 ) {
-  const bundled = sandboxCommands(undefined, 'shared');
+  const bundled = sandboxCommands(undefined, 'worker');
   if (!bundled.mounts.length) throw new Error('BROWSER_UNAVAILABLE');
   const home = join(location.dataDirectory, 'browser');
   await mkdir(home, { recursive: true, mode: 0o700 });

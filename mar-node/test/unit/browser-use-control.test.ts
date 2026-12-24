@@ -1,3 +1,4 @@
+import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
@@ -49,7 +50,7 @@ describe('Browser Use account authorization', () => {
   });
 });
 
-it('guides Chat through the sandbox SDK without Workspace CLI instructions', async () => {
+it('guides Chat through its local CLI and shared SDK without Workspace paths', async () => {
   const extensions = conversationBrowserExtensions(vi.fn());
   expect(extensions.environment).toBeUndefined();
   expect(extensions.tools).toMatchObject([
@@ -63,14 +64,34 @@ it('guides Chat through the sandbox SDK without Workspace CLI instructions', asy
   const instructions = await skill!.load();
   expect(instructions).toContain('tools.mar_browser');
   expect(instructions).not.toContain('More → Browser');
+  expect(instructions).toContain('playwright-cli open');
   expect(instructions).toContain('endpointFile');
   expect(instructions).toContain('chromium.connect');
   expect(instructions).toContain('separate filesystems');
   expect(instructions).toContain('pageIndex');
   expect(instructions).toContain('this execution');
   expect(JSON.stringify([extensions.tools, skill!.description, instructions])).not.toMatch(
-    /playwright-cli|MAR_PLAYWRIGHT|--mar-resource|this Workspace/i
+    /MAR_PLAYWRIGHT|--mar-resource|this Workspace/i
   );
+});
+
+it('keeps one browser catalog entry and adds shared instructions only with a binding', async () => {
+  const input = { runId: 'run', cliScope: 'a'.repeat(32), commandPath: undefined };
+  const shared = createBrowserUseExtensions({ ...input, execute: vi.fn() });
+  for (const extension of [createBrowserUseExtensions(input), conversationBrowserExtensions()]) {
+    expect(extension.tools).toBeUndefined();
+    expect(extension.skills).toMatchObject([
+      {
+        name: 'mar-browser-use',
+        description: shared.skills![0]!.description,
+        requiredTools: ['run_command']
+      }
+    ]);
+    const body = await extension.skills![0]!.load();
+    expect(body).toContain('playwright-cli open');
+    expect(body).toContain('chromium.launch()');
+    expect(body).not.toMatch(/mar_browser|endpointFile|--mar-resource|chromium.connect/);
+  }
 });
 
 it('publishes a model-compatible shared tool for access and tab selection, not page commands', async () => {
@@ -240,6 +261,8 @@ it.runIf(process.platform !== 'win32')(
   'runs the bundled command and resolves Playwright without shared browser access',
   async () => {
     const cliScope = randomUUID().replaceAll('-', '');
+    // Version and module resolution do not launch a browser.
+    using executable = vi.spyOn(chromium, 'executablePath').mockReturnValue(process.execPath);
     const binding = await openBrowserCliScope(cliScope);
     const cwd = await mkdtemp(join(tmpdir(), 'mar-pw-isolated-'));
     try {
@@ -252,7 +275,9 @@ it.runIf(process.platform !== 'win32')(
       });
       expect(extension.environment?.['PLAYWRIGHT_CLI_SESSION']).toBe('mar-isolated');
       expect(extension.tools).toBeUndefined();
-      expect(extension.skills).toBeUndefined();
+      expect(extension.skills).toMatchObject([
+        { name: 'mar-browser-use', requiredTools: ['run_command'] }
+      ]);
       expect(extension.executeTool).toBeUndefined();
       const options = {
         cwd,
@@ -260,7 +285,10 @@ it.runIf(process.platform !== 'win32')(
         encoding: 'utf8' as const,
         timeout: 5000
       };
-      expect(await readdir(extension.environment!['NODE_PATH']!)).toEqual(['playwright']);
+      expect((await readdir(extension.environment!['NODE_PATH']!)).sort()).toEqual([
+        '.mar-playwright',
+        'playwright'
+      ]);
       const version = execFileSync(
         'node',
         ['-p', 'require("playwright/package.json").version'],

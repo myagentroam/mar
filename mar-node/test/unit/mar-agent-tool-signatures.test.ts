@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
@@ -7,35 +7,39 @@ import { SecretValue, type AgentModelConfiguration } from '@myagentroam/agent';
 import { createAgentWithAdapter } from '../../../mar-agent/dist/sdk/agent.js';
 import type { ModelEvent, ModelRequest } from '../../../mar-agent/dist/model/contracts.js';
 import { orchestrationExtension } from '../../src/orchestration/orchestration-extension.js';
-import { conversationBrowserExtensions } from '../../src/runner/mar-agent/browser-use-extensions.js';
+import {
+  conversationBrowserExtensions,
+  createBrowserUseExtensions
+} from '../../src/runner/mar-agent/browser-use-extensions.js';
 import { memoryTools } from '../../src/runner/mar-agent/memory-tools.js';
 import {
   webSearchToolDefinition,
   webFetchToolDefinition
 } from '../../src/runner/mar-agent/web-tools-extensions.js';
 
+const configuration: AgentModelConfiguration = {
+  id: 'fixture',
+  name: 'Fixture',
+  protocol: 'OPENAI_RESPONSES',
+  baseUrl: 'https://example.test',
+  apiKey: new SecretValue('fixture'),
+  modelId: 'fixture',
+  contextWindowTokens: 200000,
+  maxOutputTokens: 4096,
+  inputCapabilities: ['TEXT'],
+  outputCapabilities: ['TEXT'],
+  reasoningEfforts: [],
+  titleGeneration: false,
+  codeMode: true,
+  hostedWebSearch: false,
+  responsesPreviousResponseId: false,
+  enabled: true
+};
+
 it('projects resident Node tools into Code Mode API signatures without raw schema fragments', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mar-tool-signatures-'));
   const unused = (): never => {
     throw new Error('No tool should execute during catalog projection');
-  };
-  const configuration: AgentModelConfiguration = {
-    id: 'fixture',
-    name: 'Fixture',
-    protocol: 'OPENAI_RESPONSES',
-    baseUrl: 'https://example.test',
-    apiKey: new SecretValue('fixture'),
-    modelId: 'fixture',
-    contextWindowTokens: 200000,
-    maxOutputTokens: 4096,
-    inputCapabilities: ['TEXT'],
-    outputCapabilities: ['TEXT'],
-    reasoningEfforts: [],
-    titleGeneration: false,
-    codeMode: true,
-    hostedWebSearch: false,
-    responsesPreviousResponseId: false,
-    enabled: true
   };
   const requests: ModelRequest[] = [];
   try {
@@ -105,5 +109,70 @@ it('projects resident Node tools into Code Mode API signatures without raw schem
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+it('refreshes Work browser guidance without changing discovery or hiding custom skills', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-work-guide-'));
+  const host = new LocalAgentHost({ mode: 'node', homeDirectory: root, workspace: root });
+  const requests: ModelRequest[] = [];
+  const agent = await createAgentWithAdapter(
+    { mode: 'node', host, models: [{ ...configuration, codeMode: false }] },
+    (model) => ({
+      configuration: model,
+      async *start(request): AsyncIterable<ModelEvent> {
+        requests.push(request);
+        if (requests.length === 1) {
+          yield {
+            type: 'client_tool.call',
+            callId: 'guide',
+            name: 'skill_load',
+            arguments: { name: 'mar-browser-use' }
+          };
+          yield { type: 'completed', reason: 'tool_use' };
+          return;
+        }
+        yield { type: 'text.completed', itemId: 'reply', text: 'Done.' };
+        yield { type: 'completed', reason: 'completed' };
+      }
+    })
+  );
+  try {
+    const custom = join(root, '.agents', 'skills', 'playwright-cli');
+    await mkdir(custom, { recursive: true });
+    await writeFile(
+      join(custom, 'SKILL.md'),
+      '---\ndescription: Custom workflow\n---\nUser guidance'
+    );
+    const session = await agent.createSession({ workspace: root });
+    for (const shared of [true, false]) {
+      requests.length = 0;
+      const binding = host.bindExecutionExtensions(
+        createBrowserUseExtensions({
+          runId: 'work',
+          cliScope: 'c'.repeat(32),
+          commandPath: undefined,
+          ...(shared && { execute: async () => ({ content: 'unused' }) })
+        })
+      );
+      try {
+        expect(
+          await session.run({ prompt: 'Inspect the page.', permissionMode: 'auto' }).result()
+        ).toMatchObject({ status: 'completed' });
+        const before = JSON.stringify(requests[0]!.messages);
+        expect(before.match(/- mar-browser-use:/g)).toHaveLength(1);
+        expect(before).toContain('playwright-cli: Custom workflow');
+        expect(before).not.toContain('endpointFile');
+        const after = JSON.stringify(requests[1]!.messages);
+        expect(after).toContain('MAR_PLAYWRIGHT_CLI');
+        expect(after.includes('endpointFile')).toBe(shared);
+        expect(after.includes('--mar-resource')).toBe(shared);
+      } finally {
+        host.unbindExecutionMcp(binding);
+      }
+    }
+  } finally {
+    await agent.dispose();
+    await rm(root, { recursive: true, force: true });
   }
 });

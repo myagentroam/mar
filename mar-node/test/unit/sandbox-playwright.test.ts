@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { chromium } from 'playwright';
 import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
 import { it, expect, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { openBrowserCliScope } from '../../src/browser/browser-cli-scope.js';
 import { sandboxPlaywright } from '../../src/browser/sandbox-playwright.js';
 import { commandVersions, sandboxCommands } from '../../src/bundled-commands.js';
 import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
@@ -19,26 +21,21 @@ it('keeps the pinned Playwright version and runtime subpaths in Chat', () => {
   expect(Object.keys(sandbox.exports).sort()).toEqual(runtime.sort());
 });
 
-it('selects exactly one hosted browser entry without touching template skills', () => {
-  const shared = sandboxCommands(undefined, 'shared');
+it('omits all browser assets when policy denies browser commands', () => {
   const none = sandboxCommands(undefined, 'none');
-  expect(commandVersions(shared.commands)).not.toHaveProperty('playwright-cli');
   expect(commandVersions(none.commands)).not.toHaveProperty('playwright-cli');
   expect(none.mounts).toEqual([]);
   expect(none.environment).toEqual({});
-  if (sandboxPlaywright()) {
-    expect(shared.mounts.length).toBeGreaterThan(0);
-    expect(commandVersions(sandboxCommands(undefined, 'cli').commands)).toHaveProperty(
-      'playwright-cli'
-    );
-  }
 });
 
-it('omits the optional command if the browser is absent', () => {
+it('omits Chat assets and declines the Work scope if Chromium is absent', async () => {
   const path = vi
     .spyOn(chromium, 'executablePath')
     .mockReturnValue('/missing/chrome-linux64/chrome');
   try {
+    await expect(openBrowserCliScope(randomUUID().replaceAll('-', ''))).rejects.toMatchObject({
+      code: 'ENOENT'
+    });
     const bundled = sandboxCommands();
     expect(commandVersions(bundled.commands)).not.toHaveProperty('playwright-cli');
     expect(bundled.mounts).toEqual([]);

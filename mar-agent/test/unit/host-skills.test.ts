@@ -278,11 +278,11 @@ describe('Host-provided skills', () => {
       let revision = 1;
       const load = vi.fn(async () => `## Host workflow\nRevision ${revision}: use host_action.`);
       const requests: ModelRequest[] = [];
-      const create = async () => {
+      const create = async (version?: string) => {
         const host = new LocalAgentHost({ homeDirectory: paths.home, workspace: paths.workspace });
         host.bindExecutionExtensions({
           ...hostExtensions,
-          skills: [{ ...hostSkill, load }]
+          skills: [{ ...hostSkill, load, ...(version && { revision: version }) }]
         });
         return createMarAgent(
           {
@@ -426,6 +426,23 @@ describe('Host-provided skills', () => {
         expect(skillCatalog(requests.at(-1)!)).toContain('host-workflow');
         await run('Refresh the workflow.');
         expect(bodies(requests.at(-1)!)).toHaveLength(1);
+
+        await agent.dispose();
+        agent = await create('first');
+        // Upgrade the same Session from name-only guidance to a versioned Host skill.
+        session = await agent.openSession(sessionId);
+        await run('Continue after restart.');
+        expect(bodies(requests.at(-1)!)).toEqual([]);
+        await run('Load the workflow.');
+        const catalog = skillCatalog(requests.at(-1)!);
+        for (const version of ['first', 'second']) {
+          await agent.dispose();
+          agent = await create(version);
+          session = await agent.openSession(sessionId);
+          await run('Continue after restart.');
+          expect(skillCatalog(requests.at(-1)!)).toEqual(catalog);
+          expect(bodies(requests.at(-1)!)).toHaveLength(version === 'first' ? 1 : 0);
+        }
       } finally {
         await agent.dispose();
       }

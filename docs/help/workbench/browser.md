@@ -13,7 +13,9 @@ lastUpdated: 2026-12-24
 
 「设置 → 浏览器」中的 **Browser Use** 默认开启，允许 MAR Agent 使用当前工作区的共享浏览器，包括已打开的网页和登录状态。需要登录时，请在 MAR 浏览器中亲自登录，再让 Agent 继续。你可以与 Agent 同时操作同一网页；Agent 操作时会短暂显示提示，不会锁住页面。
 
-关闭 Browser Use 会撤销 Agent 对共享浏览器的访问，但不会关闭网页。MAR Agent 仍可用 Playwright 在独立的 Chromium 中测试网页，不会沿用共享浏览器的登录状态。
+关闭 Browser Use 会撤销 Agent 对共享浏览器的访问，但不会关闭网页。
+
+在「工作」和[「对话」](hosted-conversations.md#chat-browser)中，无论开关是否开启，只要节点已准备好 Chromium 且网络策略允许，MAR Agent 都可以在独立浏览器中测试网页，不会沿用共享浏览器的登录状态。节点自带 `mar-browser-use` 指引、`playwright-cli` 命令和 Playwright SDK，无需另外安装 Skill。要测试已登录的页面，请开启共享并告诉 Agent 使用哪个标签页。
 
 当 Agent 主动展示网页时，当前会话会自动打开浏览器。错过时可点「+ → 浏览器」查看。密码和验证码只在网站上输入，不要发送到会话里。
 

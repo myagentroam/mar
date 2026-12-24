@@ -19,6 +19,8 @@ export interface HostSkillCatalog {
 }
 
 export interface HostSkill {
+  /** Opt into catalog invalidation when guidance changes or leaves the execution. */
+  readonly revision?: string;
   readonly name: string;
   readonly description: string;
   readonly requiredTools: readonly string[];

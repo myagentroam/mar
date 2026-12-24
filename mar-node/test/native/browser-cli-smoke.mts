@@ -11,8 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { browserCliRoot, openBrowserCliScope } from '../../src/browser/browser-cli-scope.js';
+import {
+  browserCliModules,
+  browserCliRoot,
+  openBrowserCliScope
+} from '../../src/browser/browser-cli-scope.js';
 import { BrowserAgentAccess } from '../../src/browser/browser-agent-access.js';
+import { BrowserRuntime } from '../../src/browser/browser-runtime.js';
 import { BrowserTabs } from '../../src/browser/browser-tabs.js';
 
 const execute = promisify(execFile);
@@ -127,6 +132,32 @@ async function sharedLoginSmoke(url: string, scope: string, otherScope: string):
     assert.equal(actions, 0, 'Discovery and connection initialization do not renew the lifetime');
     assert.equal(tabs.agentActive, false);
     assert.equal(access.hasClients(), true);
+    // Exercise the fallback SDK while a user's existing tab is connected.
+    const original = context.pages()[0]!;
+    await original.setContent('<title>Existing user tab</title>');
+    await execute(
+      process.execPath,
+      [
+        '-e',
+        `
+      (async () => {
+        const browser = await require('playwright').chromium.launch();
+        try {
+          const page = await browser.newPage();
+          await page.goto(process.argv[1]);
+          await page.getByRole('textbox').fill('isolated');
+          await page.getByRole('button', {name:'Save'}).click();
+          require('node:assert/strict').equal(await page.evaluate(() => localStorage.getItem('message')), 'isolated');
+          await page.screenshot({path:'isolated.png'});
+        } finally { await browser.close(); }
+      })();`,
+        url
+      ],
+      { cwd, env: { ...process.env, NODE_PATH: browserCliModules(scope) } }
+    );
+    assert((await readFile(join(cwd, 'isolated.png'))).length > 0);
+    assert.equal(await original.title(), 'Existing user tab');
+    assert.equal(context.pages().length, 1);
     const flag = `--mar-resource=${first.resourceId}`;
     await Promise.all([cli(scope, flag, 'tab-list'), cli(scope, flag, 'tab-list')]);
     const opened = await cli(scope, flag, 'tab-new', url);
@@ -177,7 +208,27 @@ async function sharedLoginSmoke(url: string, scope: string, otherScope: string):
         throw new Error('Shared Playwright client was not disconnected after revocation');
       })
     ]);
-    await assert.rejects(access.describe(execution), /BROWSER_USE_DISABLED/);
+    // New actions are authorized by the runtime, not the connection registry.
+    const runtime = new BrowserRuntime({
+      maxBrowsers: 1,
+      profileRoot: join(cwd, 'denied-profiles'),
+      profileUnused: async () => true,
+      launch: async () => assert.fail('Denied access must not launch a browser'),
+      failed: (error) => errors.push(error)
+    });
+    try {
+      await assert.rejects(
+        runtime.agentAction(
+          { workspaceId: 'demo', userId: 1 },
+          { action: 'describe' },
+          execution,
+          lifetime.signal
+        ),
+        /BROWSER_USE_DISABLED/
+      );
+    } finally {
+      await runtime.shutdown();
+    }
     assert.equal(
       await sdkPage.evaluate(() => localStorage.getItem('message')),
       'signed in by the user'

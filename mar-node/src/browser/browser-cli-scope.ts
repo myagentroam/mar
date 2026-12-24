@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { playwrightAssets, sdkAssets } from './playwright-assets.js';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -23,13 +23,19 @@ export function browserCliModules(scope: string): string {
 /** Owns the CLI registry and sockets for one authorized Run, not its shared browser. */
 export async function openBrowserCliScope(scope: string): Promise<{ close(): Promise<void> }> {
   const root = browserCliRoot(scope);
+  const { playwright } = playwrightAssets();
   await mkdir(root, { mode: 0o700 });
   try {
     // Expose only Playwright, not every sibling in the Node installation.
     const modules = browserCliModules(scope);
-    const playwright = dirname(createRequire(import.meta.url).resolve('playwright/package.json'));
     await mkdir(modules);
-    await symlink(playwright, join(modules, 'playwright'), 'junction');
+    // Mirror Chat's SDK entry without changing the project or the CLI's own
+    // Playwright singleton. The launcher and file-access policy are Chat-only.
+    await symlink(playwright, join(modules, '.mar-playwright'), 'junction');
+    await cp(sdkAssets, join(modules, 'playwright'), {
+      recursive: true,
+      filter: (path) => !['playwright-cli', 'config.json'].includes(basename(path))
+    });
     await writeFile(join(root, 'active'), '', { flag: 'wx', mode: 0o600 });
   } catch (error) {
     await rm(root, { recursive: true, force: true });

@@ -760,7 +760,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
-        ...(runInput?.browserUse ? [conversationBrowserExtensions(runInput.browserUse)] : []),
+        ...(runInput?.guaranteedCommands?.['playwright-cli']
+          ? [conversationBrowserExtensions(runInput.browserUse)]
+          : []),
         ...(runInput?.marpa
           ? [
               {

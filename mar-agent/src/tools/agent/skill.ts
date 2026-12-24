@@ -4,6 +4,7 @@ import { AgentError } from '../../error.js';
 import {
   agentSkillSource,
   skillLookupKey,
+  skillContextKey,
   loadAgentSkill
 } from '../../runtime/context/instructions.js';
 import type { ToolRuntimeContext } from '../runtime-context.js';
@@ -51,7 +52,7 @@ export async function deliverSkill(context: ToolRuntimeContext, name: string, lo
   const content = await loadAgentSkill(skill);
   if (!content) throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Skill could not be loaded.');
   context.signal.throwIfAborted();
-  await context.publishSkillContext(group?.contextKey ?? skill.name, content, context.signal);
+  await context.publishSkillContext(skillContextKey(skill) ?? skill.name, content, context.signal);
   const data = { success: true };
   return {
     content: JSON.stringify(data),

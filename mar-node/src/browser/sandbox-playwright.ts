@@ -1,11 +1,9 @@
 import { accessSync, constants, lstatSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { playwrightAssets, sdkAssets as assets } from './playwright-assets.js';
 
 const browsers = '/node_modules/.browsers';
-const assets = fileURLToPath(new URL('../../scripts/browser-bin/sandbox', import.meta.url));
 
 /** Mount only the pinned packages and Linux browser revision. Node resolves
  * /node_modules from any workspace without inheriting a host search path.
@@ -22,25 +20,16 @@ export function sandboxPlaywright(
   )
     return;
   try {
-    const manifest = createRequire(from).resolve('playwright/package.json');
-    const playwright = dirname(manifest);
+    const { manifest, playwright, executable } = playwrightAssets(from);
     const core = dirname(createRequire(manifest).resolve('playwright-core/package.json'));
-    const executable = chromium.executablePath();
     // Node installs the full Linux browser (<revision>/chrome-linux*/chrome), not the shell.
     const revision = dirname(dirname(executable));
     const launcher = join(assets, 'playwright-cli');
-    if (
-      (includeCli && !lstatSync(launcher).isFile()) ||
-      !lstatSync(revision).isDirectory() ||
-      !lstatSync(executable).isFile()
-    )
-      return;
-    accessSync(executable, constants.X_OK);
+    if ((includeCli && !lstatSync(launcher).isFile()) || !lstatSync(revision).isDirectory()) return;
     if (includeCli) {
       accessSync(launcher, constants.X_OK);
       for (const file of ['config.json', 'package.json', 'index.js', 'index.mjs'])
         accessSync(join(assets, file), constants.R_OK);
-      accessSync(join(playwright, 'cli.js'), constants.R_OK);
     }
     // npm can nest core inside Playwright. PLAYWRIGHT_BROWSERS_PATH=0 also
     // nests the browser in core. The SDK rejects overlapping source mounts.
