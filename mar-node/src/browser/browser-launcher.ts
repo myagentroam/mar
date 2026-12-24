@@ -40,6 +40,9 @@ export function browserLaunchOptions(extension: string, downloadsPath: string) {
       '--disable-blink-features=AutomationControlled',
       // Silence only the physical device, not the tab's capture graph.
       '--disable-audio-output',
+      // The receiving display has no fixed subpixel order. Keep antialiasing
+      // neutral so monochrome glyphs also fit a lossless Tight palette.
+      '--disable-lcd-text',
       `--allowlisted-extension-id=${audioExtensionId(extension)}`,
       // Screencast uses the native scale; deviceScaleFactor alone only changes emulation.
       `--force-device-scale-factor=${BROWSER_DEVICE_SCALE_FACTOR}`,

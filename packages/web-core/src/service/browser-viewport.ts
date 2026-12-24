@@ -1,4 +1,8 @@
-import { BrowserFrameReceiver } from '@myagentroam/protocol';
+import {
+  BROWSER_RFB_SCROLL_WINDOW,
+  BrowserFrameReceiver,
+  type BrowserFrame
+} from '@myagentroam/protocol';
 import { createVncClient, type VncClient } from './vnc-client.js';
 
 export type BrowserDrawnView = {
@@ -7,6 +11,20 @@ export type BrowserDrawnView = {
   height: number;
   raster: { width: number; height: number };
 };
+
+// noVNC flushes SetEncodings as a single message. Older MAR peers ignore
+// unknown encodings; never rewrite a partial or unrelated RFB message.
+function advertiseWindow(bytes: Uint8Array): Uint8Array {
+  if (bytes[0] !== 2 || bytes.length < 4) return bytes;
+  const count = new DataView(bytes.buffer, bytes.byteOffset).getUint16(2);
+  if (bytes.length !== 4 + 4 * count || count >= 64) return bytes;
+  const result = new Uint8Array(bytes.length + 4);
+  result.set(bytes);
+  const header = new DataView(result.buffer);
+  header.setUint16(2, count + 1);
+  header.setInt32(bytes.length, BROWSER_RFB_SCROLL_WINDOW);
+  return result;
+}
 
 /** Bridges only RFB display traffic. Browser input stays on the MAR control path. */
 export class BrowserViewport {
@@ -19,6 +37,8 @@ export class BrowserViewport {
   private activeId: string | undefined;
   private pending: { remaining: number; complete: () => void } | undefined;
   private closed = false;
+  private painting: Promise<unknown> | undefined;
+  private depth = 0;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -36,7 +56,7 @@ export class BrowserViewport {
       onclose: null as ((event: Event) => void) | null,
       onerror: null as ((event: Event) => void) | null,
       onmessage: null as ((event: MessageEvent) => void) | null,
-      send: (bytes: Uint8Array) => send(btoa(String.fromCharCode(...bytes))),
+      send: (bytes: Uint8Array) => send(btoa(String.fromCharCode(...advertiseWindow(bytes)))),
       close() {
         this.readyState = 'closed';
         this.onclose?.(new Event('close'));
@@ -73,7 +93,22 @@ export class BrowserViewport {
     if (this.closed) return;
     const frame = this.assembler.push(bytes);
     if (!frame) return;
-    if (this.pending) throw new Error('Browser frame exceeded credit');
+    if (this.depth >= 2) throw new Error('Browser frame exceeded credit');
+    // Decode against the previous flip, never against a partially drawn frame.
+    // Only pixels wait here; snapshots and controls still take effect immediately.
+    this.depth++;
+    const draw = this.painting ? this.painting.then(() => this.paint(frame)) : this.paint(frame);
+    this.painting = draw;
+    try {
+      return await draw;
+    } finally {
+      this.depth--;
+      if (this.painting === draw) this.painting = undefined;
+    }
+  }
+
+  private async paint(frame: BrowserFrame & { data: Uint8Array<ArrayBuffer> }) {
+    if (this.closed) return;
     const { promise, resolve } = Promise.withResolvers<void>();
     // A resize is encoded as a DesktopSize-only update followed by pixels.
     // Wait for both flips so size changes cannot acknowledge blank pixels.

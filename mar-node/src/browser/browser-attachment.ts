@@ -443,6 +443,37 @@ export class BrowserAttachment {
     }
   }
 
+  private dequeue(): Command | undefined {
+    const command = this.queue.shift();
+    if (!command) return;
+    if (isPointerCommand(command)) this.queuedPointerCommands--;
+    if (command.type !== 'input' || command.action.type !== 'wheel') return command;
+
+    // Chromium may take a display interval per wheel. Fold only the backlog at
+    // dispatch so the first sample stays immediate and admission still counts
+    // every queued input. Any intervening move can change the scroll target.
+    const { viewVersion } = command.action;
+    let { x, y } = command.action;
+    while (true) {
+      const next = this.queue[0];
+      if (next?.type !== 'input' || next.action.type !== 'wheel') break;
+      const { x: dx, y: dy } = next.action;
+      if (
+        next.action.viewVersion !== viewVersion ||
+        x * dx < 0 ||
+        y * dy < 0 ||
+        Math.abs(x + dx) > 0xffff ||
+        Math.abs(y + dy) > 0xffff
+      )
+        break;
+      x += dx;
+      y += dy;
+      this.queue.shift();
+      this.queuedPointerCommands--;
+    }
+    return { type: 'input', action: { type: 'wheel', viewVersion, x, y } };
+  }
+
   private drain(): void {
     if (this.running || this.closed || (!this.queue.length && !this.pressed)) return;
     this.running = Promise.resolve()
@@ -453,9 +484,8 @@ export class BrowserAttachment {
             continue;
           }
           if (this.closed) break;
-          const command = this.queue.shift();
+          const command = this.dequeue();
           if (!command) break;
-          if (isPointerCommand(command)) this.queuedPointerCommands--;
           if (
             command.type !== 'viewport.resize' &&
             command.type !== 'input' &&

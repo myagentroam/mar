@@ -238,6 +238,15 @@ function scrollAreas(frame: Raster, base: Raster, dy: number, x = 0, width = fra
 function findScroll(frame: Raster, base: Raster, hint: number) {
   let dy = Number.isInteger(hint) && Math.abs(hint) < frame.height ? hint : 0;
   let areas = dy ? scrollAreas(frame, base, dy) : [];
+  // A native scrollbar thumb can invalidate full rows even when all text
+  // moved exactly as reported. Verify a narrower band before inferring motion.
+  if (dy && frame.width >= 256) {
+    const rows = areas.reduce((sum, a) => sum + a.height, 0);
+    if (rows * frame.width < (frame.height - Math.abs(dy)) * (frame.width - 16)) {
+      const inner = scrollAreas(frame, base, dy, 0, frame.width - 16);
+      if (inner.reduce((sum, a) => sum + a.height * a.width, 0) > rows * frame.width) areas = inner;
+    }
+  }
   if (
     frame.width >= 128 &&
     frame.height >= 96 &&
@@ -245,17 +254,29 @@ function findScroll(frame: Raster, base: Raster, hint: number) {
   ) {
     const shift = inferScroll(frame, base) || dy;
     if (shift) {
+      const pixels = (list: Area[]) => list.reduce((sum, a) => sum + a.width * a.height, 0);
+
       const strip = movingStrip(frame, base, shift);
       if (strip.width >= 64) {
         const partial = scrollAreas(frame, base, shift, strip.x, strip.width);
-        const pixels = (list: Area[]) => list.reduce((sum, a) => sum + a.width * a.height, 0);
         if (pixels(partial) > pixels(areas)) {
           areas = partial;
           dy = shift;
         }
       }
+      // Repeated rows may differ only in a leading counter and the scrollbar.
+      // Copying alternating blank lines fragments the text into costly strips.
+      if (frame.width >= 512 && areas.length > 4) {
+        const body = scrollAreas(frame, base, shift, TILE, frame.width - 2 * TILE);
+        if (pixels(body) > pixels(areas)) {
+          areas = body;
+          dy = shift;
+        }
+      }
     }
   }
+  // A fragmented minority of matches costs more than contiguous Tight data.
+  if (areas.length > 4 && areas.reduce((n, a) => n + a.height, 0) < frame.height / 2) areas = [];
   return { dy, areas };
 }
 
@@ -267,6 +288,46 @@ function pixels(frame: Raster, area: Area): Buffer {
     frame.rgb.copy(result, y * rowBytes, offset, offset + rowBytes);
   }
   return result;
+}
+
+// Previously moved pixels already have their final values on the RFB backbuffer.
+// Repeated list rows can reuse those pixels even in the newly exposed strip.
+function reuseStrip(frame: Raster, band: Area, area: Area): Rectangle | undefined {
+  if (
+    area.height < 8 ||
+    area.height > band.height ||
+    area.x < band.x ||
+    area.x + area.width > band.x + band.width
+  )
+    return;
+  const stride = frame.width * 3;
+  const start = area.y * stride + area.x * 3;
+  const width = area.width * 3;
+  let anchor = 0;
+  for (let row = 0; row < area.height; row++) {
+    const offset = start + row * stride;
+    if (
+      !frame.rgb
+        .subarray(offset, offset + width - 3)
+        .equals(frame.rgb.subarray(offset + 3, offset + width))
+    ) {
+      anchor = row;
+      break;
+    }
+  }
+  const at = start + anchor * stride;
+  let matches = 0;
+  for (let y = band.y; y <= band.y + band.height - area.height; y++) {
+    const source = (y + anchor) * stride + area.x * 3;
+    if (frame.rgb.compare(frame.rgb, source, source + width, at, at + width) !== 0) continue;
+    if (identical(frame, frame, area, area.x, y)) {
+      const payload = Buffer.alloc(4);
+      payload.writeUInt16BE(area.x, 0);
+      payload.writeUInt16BE(y, 2);
+      return { ...area, encoding: RFB_COPY_RECT, payload };
+    }
+    if (++matches === 4) break;
+  }
 }
 
 function tightLength(size: number): Buffer {
@@ -345,6 +406,29 @@ function hasTexture(rgb: Buffer, width: number): boolean {
   return false;
 }
 
+// The standard Tight palette supports all 256 antialiasing levels. Avoid
+// building a per-pixel Map for text and reject any non-gray color exactly.
+const grayHeader = Buffer.from([
+  0x41,
+  1,
+  255,
+  ...Array.from({ length: 768 }, (_, i) => Math.floor(i / 3))
+]);
+function grayText(rgb: Buffer) {
+  if (rgb.length < 12 * 1024) return;
+  if (rgb[0] !== rgb[1] || rgb[0] !== rgb[2]) return;
+  const indices = Buffer.allocUnsafe(rgb.length / 3);
+  let flat = 0;
+  for (let i = 0; i < rgb.length; i += 3) {
+    const value = rgb[i]!;
+    if (value !== rgb[i + 1] || value !== rgb[i + 2]) return;
+    indices[i / 3] = value;
+    if (value === rgb[i - 3]) flat++;
+  }
+  // Let textured photographs keep the regular motion/JPEG decision.
+  if (flat >= indices.length / 2) return indices;
+}
+
 async function rectangle(
   frame: Raster,
   area: Area,
@@ -367,6 +451,18 @@ async function rectangle(
     return { ...area, encoding: RFB_TIGHT, payload: Buffer.from([0x80, ...rgb.subarray(0, 3)]) };
   if (palette && rgb.length >= 96)
     return { ...area, encoding: RFB_TIGHT, payload: await tightPalette(rgb, area.width, palette) };
+  const gray = !palette && grayText(rgb);
+  if (gray) {
+    const indices = await tightData(gray);
+    // For flat gradients the palette can dwarf the compressed pixels. Only
+    // pay for a second deflate when the header dominates the indexed payload.
+    if (indices.length < grayHeader.length) {
+      const direct = await tightData(rgb);
+      if (1 + direct.length <= grayHeader.length + indices.length)
+        return { ...area, encoding: RFB_TIGHT, payload: Buffer.concat([Buffer.of(1), direct]) };
+    }
+    return { ...area, encoding: RFB_TIGHT, payload: Buffer.concat([grayHeader, indices]) };
+  }
   const jpeg = options.jpeg;
   if ((!motion && !track) || !jpeg || rgb.length < 48 * 1024)
     return {
@@ -415,7 +511,7 @@ function update(rects: Rectangle[]): Buffer {
   ]);
 }
 
-/** Produce standard RFB framebuffer updates relative to the exact, confirmed
+/** Produce standard RFB framebuffer updates relative to the exact, ordered
  * raster. The caller owns pacing, acknowledgments and coverage of lossy pixels. */
 export async function encodeBrowserVncUpdate(
   frame: Raster,
@@ -462,7 +558,7 @@ export async function encodeBrowserVncUpdate(
       rects.push({ ...area, encoding: RFB_COPY_RECT, payload });
     }
   }
-  const { areas, changedPixels } = changedAreas(
+  const { areas: deltas, changedPixels: changed } = changedAreas(
     frame,
     base,
     copied,
@@ -478,6 +574,34 @@ export async function encodeBrowserVncUpdate(
         );
       })
   );
+  let changedPixels = changed;
+  const band = copied.find((r) => r.height >= frame.height / 2);
+  const areas: Delta[] = [];
+  for (const area of deltas) {
+    if (!band || area.width < 128 || area.height < 8) {
+      areas.push(area);
+      continue;
+    }
+    for (let x = area.x; x < area.x + area.width; x += 128) {
+      const strip = { ...area, x, width: Math.min(128, area.x + area.width - x) };
+      const reuse = reuseStrip(frame, band, strip);
+      if (reuse) {
+        rects.push(reuse);
+        changedPixels -= strip.width * strip.height;
+        continue;
+      }
+      const last = areas.at(-1);
+      if (
+        last &&
+        x > area.x &&
+        last.x + last.width === x &&
+        last.y === area.y &&
+        last.height === area.height
+      )
+        last.width += strip.width;
+      else areas.push(strip);
+    }
+  }
   if (!areas.length && !rects.length) return undefined;
   // Coarse tiles make discovery and merging cheap. Trim the merged delta
   // when it is local so a caret does not retransmit the text behind it.

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import sharp from 'sharp';
 import {
   BROWSER_FRAME_MAX_BYTES,
+  BROWSER_RFB_SCROLL_WINDOW,
   BrowserFrameReceiver,
   type BrowserFrame
 } from '@myagentroam/protocol';
@@ -26,7 +27,8 @@ function fixture(
   send?: (chunk: Uint8Array, signal: AbortSignal) => Promise<void>,
   tight = true,
   jpeg = false,
-  copyRect = false
+  copyRect = false,
+  windowed = false
 ) {
   const receiver = new BrowserFrameReceiver();
   const frames: BrowserFrame[] = [];
@@ -50,6 +52,11 @@ function fixture(
   const encodings = [2, 0, 0, 1, 255, 255, 255, 33];
   if (tight) encodings.push(0, 0, 0, 7);
   if (copyRect) encodings.push(0, 0, 0, 1);
+  if (windowed) {
+    const marker = Buffer.alloc(4);
+    marker.writeInt32BE(BROWSER_RFB_SCROLL_WINDOW);
+    encodings.push(...marker);
+  }
   if (jpeg) encodings.push(255, 255, 255, 233); // JPEG quality pseudo-encoding (-23).
   encodings[3] = (encodings.length - 4) / 4;
   stream.receive(Buffer.from(encodings));
@@ -412,17 +419,58 @@ it('reports an oversized encoded update as an encode failure before sending any 
   expect(frames).toHaveLength(0);
 });
 
+async function scrolling(i: number) {
+  const rgb = Buffer.alloc(64 * 80 * 3);
+  for (let y = 0; y < 80; y++) rgb.fill((y + i * 3) % 256, y * 64 * 3, (y + 1) * 64 * 3);
+  const png = await sharp(rgb, { raw: { width: 64, height: 80, channels: 3 } })
+    .png()
+    .toBuffer();
+  return { viewVersion: 1, width: 64, height: 80, png, scrollY: i * 3 };
+}
+
+it('pipelines at most two ordered scrolls and drains them before switching views', async () => {
+  const { stream, frames, next } = fixture(undefined, true, false, true, true);
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const offer = async (i: number) => {
+    clock += 50;
+    stream.offer(await scrolling(i));
+    await vi.waitFor(() => expect(frames).toHaveLength(i + 1), { interval: 5, timeout: 200 });
+  };
+  for (let i = 0; i < 5; i++) {
+    await offer(i);
+    clock += 30;
+    next();
+    expect(stream.acknowledge(i + 1)).toBe(1);
+    await Promise.resolve();
+  }
+  expect(stream.fps).toBe(48);
+  await offer(5);
+  await offer(6);
+  expect(stream.acknowledge(7)).toBeUndefined();
+  clock += 50;
+  stream.offer(await scrolling(7));
+  next();
+  expect(stream.acknowledge(6)).toBe(1);
+  await vi.waitFor(() => expect(frames).toHaveLength(8), { interval: 5, timeout: 200 });
+  expect(Buffer.from(frames[7]!.data).readInt32BE(12)).toBe(vnc.RFB_COPY_RECT);
+  stream.setView(2);
+  stream.offer(await capture(55, 2));
+  next();
+  expect(stream.acknowledge(7)).toBe(1);
+  expect(stream.acknowledge(8)).toBe(1);
+  await vi.waitFor(() => expect(frames).toHaveLength(9));
+  expect(frames[8]!.viewVersion).toBe(2);
+  expect(frames[8]!.data[17]).toBe(55);
+});
+
 it('accelerates only confirmed lightweight scrolls and backs off on a slow draw or a new view', async () => {
   const { stream, frames, next } = fixture(undefined, true, false, true);
   let clock = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => clock);
   let lastPng!: Buffer;
   const send = async (i: number, latency: number) => {
-    const rgb = Buffer.alloc(64 * 80 * 3);
-    for (let y = 0; y < 80; y++) rgb.fill((y + i * 3) % 256, y * 64 * 3, (y + 1) * 64 * 3);
-    const png = await sharp(rgb, { raw: { width: 64, height: 80, channels: 3 } })
-      .png()
-      .toBuffer();
+    const { png } = await scrolling(i);
     clock += 50;
     lastPng = png;
     if (i) next();
@@ -482,3 +530,124 @@ it('skips identical confirmed PNGs before decoding and still draws changed pixel
   expect(frames[2]!.data[17]).toBe(1);
   expect(stream.acknowledge(3)).toBe(1);
 });
+
+it('expires the oldest scroll independently of a second write and refuses late credit', async () => {
+  const { stream, frames, next, failed } = fixture(undefined, true, false, true, true);
+  for (let i = 0; i < 4; i++) {
+    stream.offer(await scrolling(i));
+    await vi.waitFor(() => expect(frames).toHaveLength(i + 1), { interval: 5 });
+    if (i < 2) {
+      next();
+      expect(stream.acknowledge(i + 1)).toBe(1);
+    }
+  }
+  next();
+  stream.offer(await scrolling(4));
+  await vi.waitFor(() => expect(failed).toHaveBeenCalledExactlyOnceWith('BROWSER_FRAME_TIMEOUT'));
+  expect(frames).toHaveLength(4);
+  expect(stream.acknowledge(3)).toBeUndefined();
+  expect(stream.acknowledge(4)).toBeUndefined();
+});
+
+it.each(['slow draw', 'slow encode', 'ack before request'])(
+  'checks scroll credit before writing: %s',
+  async (reason) => {
+    const { stream, frames, next } = fixture(undefined, true, false, true, true);
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const waitFrames = (n: number) =>
+      vi.waitFor(() => expect(frames).toHaveLength(n), { interval: 5, timeout: 200 });
+    for (let i = 0; i < 3; i++) {
+      clock += 50;
+      stream.offer(await scrolling(i));
+      await waitFrames(i + 1);
+      if (i < 2) {
+        next();
+        expect(stream.acknowledge(i + 1)).toBe(1);
+      }
+    }
+    const real = vnc.encodeBrowserVncUpdate;
+    const finished = Promise.withResolvers<void>();
+    vi.spyOn(vnc, 'encodeBrowserVncUpdate').mockImplementationOnce(async (...args) => {
+      const update = await real(...args);
+      if (reason === 'slow encode') clock += 60;
+      if (reason === 'slow draw') clock += 175;
+      if (reason === 'ack before request') stream.acknowledge(3);
+      finished.resolve();
+      return update;
+    });
+    clock += 50;
+    stream.offer(await scrolling(3));
+    await finished.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(frames).toHaveLength(3);
+    if (reason !== 'ack before request') expect(stream.acknowledge(3)).toBe(1);
+    clock += 50;
+    next();
+    await waitFrames(4);
+    expect(stream.acknowledge(4)).toBe(1);
+    next();
+    clock += 50;
+    stream.offer(await scrolling(4));
+    await waitFrames(5);
+    next();
+    expect(stream.acknowledge(5)).toBe(1);
+    clock += 50;
+    stream.offer(await scrolling(5));
+    await waitFrames(6);
+    clock += 50;
+    stream.offer(await scrolling(6));
+    await waitFrames(7);
+  }
+);
+
+it.each(['duplicate', 'newer'])(
+  'finishes a speculative wide change with a %s capture while credit returns',
+  async (replacement) => {
+    const { stream, frames, next } = fixture(undefined, true, false, true, true);
+    let clock = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const samples = await Promise.all([
+      scrolling(0),
+      scrolling(1),
+      scrolling(2),
+      capture(77),
+      capture(99)
+    ]);
+    for (let i = 0; i < 3; i++) {
+      clock += 50;
+      stream.offer(samples[i]!);
+      await vi.waitFor(() => expect(frames).toHaveLength(i + 1), { interval: 5 });
+      if (i < 2) {
+        next();
+        expect(stream.acknowledge(i + 1)).toBe(1);
+      }
+    }
+    const real = vnc.encodeBrowserVncUpdate;
+    const encode = vi.spyOn(vnc, 'encodeBrowserVncUpdate');
+    const finished = Promise.withResolvers<void>();
+    encode.mockImplementationOnce(async (...args) => {
+      const update = await real(...args);
+      if (replacement === 'newer') {
+        stream.offer(samples[4]!);
+        next();
+        stream.acknowledge(3);
+      }
+      finished.resolve();
+      return update;
+    });
+    clock += 50;
+    stream.offer(samples[3]!);
+    await finished.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    clock += 50;
+    if (replacement === 'duplicate') {
+      stream.offer({ ...samples[3]!, png: Buffer.from(samples[3]!.png) });
+      next();
+      expect(stream.acknowledge(3)).toBe(1);
+    }
+    await vi.waitFor(() => expect(frames).toHaveLength(4), { interval: 5, timeout: 200 });
+    expect(frames[3]!.data[17]).toBe(replacement === 'duplicate' ? 77 : 99);
+    expect(encode).toHaveBeenCalledTimes(replacement === 'duplicate' ? 1 : 2);
+  }
+);

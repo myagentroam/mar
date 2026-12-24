@@ -10,6 +10,7 @@ import {
 } from '@myagentroam/browser-vnc';
 import {
   BROWSER_FRAME_MAX_BYTES,
+  BROWSER_RFB_SCROLL_WINDOW,
   encodeBrowserFrame,
   type BrowserFrame
 } from '@myagentroam/protocol';
@@ -18,12 +19,21 @@ type Capture = Pick<BrowserFrame, 'viewVersion' | 'width' | 'height'> & {
   png: Buffer;
   scrollY?: number;
 };
-type Flight = { sequence: number; view: number; final: boolean; acknowledged: () => void };
+type Flight = {
+  started: number;
+  sequence: number;
+  view: number;
+  final: boolean;
+  acknowledged: () => void;
+  done: Promise<void>;
+};
 const SCROLL_FPS = 48;
+const WINDOW_ACK_MS = 200;
+const WINDOW_WORK_MS = 1000 / 24;
 const FAST_SCROLL_STREAK = 4;
 const TRANSFER_DEADLINE_MULTIPLIER = 4;
 
-/** One attachment owns one RFB peer, one confirmed framebuffer and a single latest capture. */
+/** One attachment owns one RFB peer, one ordered framebuffer and a single latest capture. */
 export class BrowserVncStream {
   private readonly controller = new AbortController();
   private readonly peer: BrowserRfbPeer;
@@ -32,7 +42,8 @@ export class BrowserVncStream {
   private rasterGeneration = 0;
   private sequence = 0;
   private pending: Capture | undefined;
-  private current: Flight | undefined;
+  private readonly flights: Flight[] = [];
+  private allowOverlap = false;
   private busy = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private deadline: ReturnType<typeof setTimeout> | undefined;
@@ -118,6 +129,7 @@ export class BrowserVncStream {
     this.motionResize =
       downscale && this.motionReadyAt !== -Infinity && performance.now() < this.movingUntil;
     this.rasterGeneration++;
+    this.allowOverlap = false;
     this.cheapScrolls = 0;
     this.wheel = 0;
     if (!this.motionResize) {
@@ -146,6 +158,7 @@ export class BrowserVncStream {
       // A busy encoder can take longer than a frame interval at 1080p.
       if (now - this.lastOfferAt < 500) this.movingUntil = now + 500;
       else {
+        this.allowOverlap = false;
         this.cheapScrolls = 0;
         this.texture = new Set();
       }
@@ -156,17 +169,28 @@ export class BrowserVncStream {
   }
 
   acknowledge(sequence: number): number | undefined {
-    const flight = this.current;
+    const flight = this.flights[0];
     if (!flight || !flight.final || flight.sequence !== sequence) return;
-    flight.final = false;
+    this.flights.shift();
     flight.acknowledged();
     return flight.view;
   }
 
   close() {
     this.controller.abort();
+    for (const flight of this.flights.splice(0)) flight.acknowledged();
     clearTimeout(this.deadline);
     this.resetRaster();
+  }
+
+  private get windowOpen() {
+    return (
+      this.allowOverlap &&
+      this.peer.supports(BROWSER_RFB_SCROLL_WINDOW) &&
+      this.rate.profile.fps >= 12 &&
+      performance.now() < this.movingUntil &&
+      (!this.flights.length || performance.now() - this.flights[0]!.started < WINDOW_ACK_MS)
+    );
   }
 
   private flush() {
@@ -175,11 +199,11 @@ export class BrowserVncStream {
       this.busy ||
       this.timer ||
       !this.pending ||
-      !this.peer.requested
+      (this.flights.length ? !this.windowOpen || this.flights.length >= 2 : !this.peer.requested)
     )
       return;
     const now = performance.now();
-    // Drop a confirmed duplicate before reserving an encoding slot. Due JPEG
+    // Drop an exact ordered duplicate before reserving an encoding slot. Due JPEG
     // repairs must still run even when the source PNG has not changed.
     if (now < this.repairAt && this.sentPng?.equals(this.pending.png)) {
       this.wheel = 0;
@@ -266,21 +290,55 @@ export class BrowserVncStream {
     const signal = this.controller.signal;
     const generation = this.rasterGeneration;
     const currentRaster = () => !signal.aborted && generation === this.rasterGeneration;
+    const speculative = this.flights.length > 0;
     const processingStarted = performance.now();
     const encoded = await this.encodeCapture(capture, motion, currentRaster).catch(() => {
       if (currentRaster()) this.fail('BROWSER_FRAME_ENCODE_FAILED');
     });
     if (!encoded || !currentRaster()) return;
     const { frame, resize, previous, update } = encoded;
+    const windowed = this.peer.supports(BROWSER_RFB_SCROLL_WINDOW);
+    const lightweight =
+      motion &&
+      update.copied &&
+      !update.motion &&
+      !update.lossy &&
+      !resize &&
+      !this.lossyTiles.size &&
+      this.rate.profile.fps >= 12 &&
+      update.data.length * 8 * this.fps <= this.rate.motionBudget;
+    // An extra credit only covers a small lossless scroll. A broad change or
+    // resize may overlap encoding, but must wait for the previous draw to send.
+    const prior = this.flights[0];
+    const encodedAt = performance.now();
+    const overlap =
+      prior && lightweight && this.windowOpen && encodedAt - processingStarted <= WINDOW_WORK_MS;
+    if (prior && !overlap) {
+      await prior.done;
+      if (!currentRaster()) return;
+    }
+    // Credit can return during encoding or while awaiting the prior draw. In
+    // either case only discard speculative work for genuinely newer pixels.
+    // A regular encode must still make progress under continuous capture.
+    if (speculative && !overlap && this.pending && !capture.png.equals(this.pending.png)) return;
+    // The preceding ACK can race encoding. Without an outstanding dependency
+    // the extra slot no longer applies: wait for a normal framebuffer request.
+    if (!overlap && !this.peer.requested) {
+      this.pending ??= capture;
+      return;
+    }
     this.peer.consume();
     const ack = Promise.withResolvers<void>();
-    const current: Flight = (this.current = {
+    const started = performance.now();
+    const current: Flight = {
+      started,
       sequence: ++this.sequence,
       view: capture.viewVersion,
       final: false,
-      acknowledged: ack.resolve
-    });
-    const started = performance.now();
+      acknowledged: ack.resolve,
+      done: ack.promise
+    };
+    this.flights.push(current);
     // Keep the short stall timeout, but let a large lossless frame make
     // progress on a slow link. One frame can never hold credit indefinitely.
     this.deadline?.refresh();
@@ -288,6 +346,7 @@ export class BrowserVncStream {
       () => this.fail('BROWSER_FRAME_TIMEOUT'),
       this.options.deadlineMs * TRANSFER_DEADLINE_MULTIPLIER
     ).unref();
+    let deferred = false;
     const aborted = () => {
       clearTimeout(transferDeadline);
       ack.resolve();
@@ -306,29 +365,67 @@ export class BrowserVncStream {
         if (!signal.aborted) this.deadline?.refresh();
       }
       const written = performance.now();
-      await ack.promise;
+      const work = encodedAt - processingStarted + (written - started);
+      const motionBytes = update.motion ? update.data.length - update.repairBytes : 0;
+      const observeRate = () => {
+        if (!currentRaster()) return;
+        // Neither a repair timer nor a duplicate sample is waiting for fresh pixels.
+        const superseded = this.pending !== undefined && !capture.png.equals(this.pending.png);
+        if (
+          this.rate.observe(
+            written - started,
+            performance.now() - started,
+            superseded,
+            motionBytes,
+            update.motion && !update.repairBytes ? work : undefined
+          )
+        )
+          this.options.changed(this.quality);
+      };
+      const pipeline = lightweight && this.windowOpen && work <= WINDOW_WORK_MS;
+      const observe = () => {
+        if (!currentRaster()) return;
+        const elapsed = performance.now() - processingStarted;
+        const fast =
+          lightweight &&
+          this.rate.profile.fps === 24 &&
+          work <= 1000 / SCROLL_FPS &&
+          elapsed <= (windowed ? 2000 : 1000) / SCROLL_FPS &&
+          update.data.length * 8 * SCROLL_FPS <= this.rate.motionBudget / 2;
+        this.cheapScrolls = fast ? Math.min(FAST_SCROLL_STREAK, this.cheapScrolls + 1) : 0;
+        this.allowOverlap =
+          windowed && lightweight && work <= WINDOW_WORK_MS && elapsed < WINDOW_ACK_MS;
+      };
+      if (pipeline) {
+        // Transfer the stall timer to this slot. The ordered transport makes
+        // the fully written raster the next copy source; a lost ACK is fatal.
+        const deadline = this.deadline;
+        this.deadline = undefined;
+        deferred = true;
+        void ack.promise
+          .then(() => {
+            clearTimeout(deadline);
+            clearTimeout(transferDeadline);
+            observe();
+            observeRate();
+            this.flush();
+          })
+          .catch(() => this.fail('BROWSER_FRAME_TRANSPORT_FAILED'));
+      } else {
+        await ack.promise;
+        observe();
+      }
       const confirmed = performance.now();
       if (signal.aborted) return;
       this.dimensions = { width: frame.width, height: frame.height };
       this.sentVersion = capture.viewVersion;
       if (!currentRaster()) return;
-      // Only lift the cadence cap after repeated cheap, drawn scrolls. Never
-      // grant additional in-flight credit or bypass the motion budget.
-      const fastScroll =
-        motion &&
-        update.copied &&
-        !update.motion &&
-        !update.lossy &&
-        this.rate.profile.fps === 24 &&
-        confirmed - processingStarted <= 1000 / SCROLL_FPS &&
-        update.data.length * 8 * SCROLL_FPS <= this.rate.motionBudget / 2;
-      this.cheapScrolls = fastScroll ? Math.min(FAST_SCROLL_STREAK, this.cheapScrolls + 1) : 0;
       this.sentPng = capture.png;
       this.texture = update.texture;
       this.sentRaster = frame;
       this.sentScroll = capture.scrollY;
       this.motionResize = false;
-      const motionBytes = update.motion ? update.data.length - update.repairBytes : 0;
+
       // Pace broad motion by actual encoded bytes. Bounded debt allows a
       // large still/resize/repair to remain responsive and never queues frames.
       this.motionReadyAt = update.motion
@@ -343,22 +440,10 @@ export class BrowserVncStream {
       );
       for (const tile of update.lossyTiles) this.lossyTiles.set(tile, repairAt);
       this.scheduleRepair();
-      // Neither a repair timer nor a duplicate sample is waiting for fresh pixels.
-      const superseded = this.pending !== undefined && !capture.png.equals(this.pending.png);
-      if (
-        this.rate.observe(
-          written - started,
-          confirmed - started,
-          superseded,
-          motionBytes,
-          update.motion && !update.repairBytes ? written - processingStarted : undefined
-        )
-      )
-        this.options.changed(this.quality);
+      if (!pipeline) observeRate();
     } finally {
-      clearTimeout(transferDeadline);
+      if (!deferred) clearTimeout(transferDeadline);
       signal.removeEventListener('abort', aborted);
-      this.current = undefined;
     }
   }
 

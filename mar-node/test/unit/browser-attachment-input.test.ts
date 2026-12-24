@@ -394,6 +394,40 @@ it.each(['none', 'geometry', 'target', 'target closes', 'resize fails'])(
   }
 );
 
+it('drains adjacent wheel deltas together without crossing direction, target, key or range boundaries', async () => {
+  const { attachment, send, input, blocked } = await fixture();
+  const wheel = (x: number, y: number) => ({ type: 'wheel', viewVersion: 1, x, y }) as const;
+  const move = { type: 'move', viewVersion: 1, x: 30, y: 60 } as const;
+  try {
+    send(wheel(0, 1.5));
+    send(wheel(2, 3));
+    send(wheel(-1, 2));
+    send(wheel(0, -4));
+    send(move);
+    send(wheel(0, -1));
+    send(key('up'));
+    send(wheel(0, -100));
+    send(wheel(0, -65500));
+    send(wheel(0, -35));
+    blocked.resolve();
+    await vi.waitFor(() => expect(input).toHaveBeenLastCalledWith(wheel(0, -65535)));
+    expect(input.mock.calls.map(([action]) => action)).toEqual([
+      key('down'),
+      wheel(2, 4.5),
+      wheel(-1, 2),
+      wheel(0, -4),
+      move,
+      wheel(0, -1),
+      key('up'),
+      wheel(0, -100),
+      wheel(0, -65535)
+    ]);
+  } finally {
+    blocked.resolve();
+    await attachment.close();
+  }
+});
+
 it('keeps the attachment and wheel targets intact when alternating wheel input fills the queue', async () => {
   const { attachment, send, input, failed, blocked } = await fixture();
   try {

@@ -1,3 +1,5 @@
+// Private MAR RFB pseudo-encoding: permit one additional ordered scroll update.
+export const BROWSER_RFB_SCROLL_WINDOW = 0x4d415232; // MAR2
 export const BROWSER_FRAME_MESSAGE_BYTES = 16 * 1024;
 // Bounded by a full 1920×1080 RGBX framebuffer plus rectangle headers.
 export const BROWSER_FRAME_MAX_BYTES = 8 * 1024 * 1024;

@@ -526,3 +526,95 @@ test('reuses sustained fine texture evidence for embedded motion but not one-off
   expect(repair?.lossy).toBe(false);
   expect(repair?.restoredTiles).toEqual(video.lossyTiles);
 });
+
+test('reuses exact repeated columns in newly exposed rows after scrolling in either direction', async () => {
+  const width = 384,
+    height = 256,
+    stride = width * 3;
+  const base = raster(
+    width,
+    height,
+    Buffer.from(
+      Uint8Array.from(
+        { length: stride * height },
+        (_, i) => (Math.floor(i / stride) * 7 + (i % stride)) % 251
+      )
+    )
+  );
+  for (const scroll of [32, -32]) {
+    const frame = raster(width, height, Buffer.from(base.rgb));
+    const start = scroll > 0 ? 0 : 32;
+    base.rgb.copy(
+      frame.rgb,
+      start * stride,
+      (start + scroll) * stride,
+      (start + scroll + 224) * stride
+    );
+    const exposed = scroll > 0 ? 224 : 0;
+    frame.rgb.copy(frame.rgb, exposed * stride, 96 * stride, 128 * stride);
+    frame.rgb[(exposed + 23) * stride + 13] ^= 1;
+    const { data } = (await encodeBrowserVncUpdate(frame, base, {
+      ...options,
+      tight: false,
+      scroll
+    }))!;
+    const actual = Buffer.from(base.rgb);
+    let offset = 4,
+      reused = 0;
+    for (let n = data.readUInt16BE(2); n > 0; n--) {
+      const x = data.readUInt16BE(offset),
+        y = data.readUInt16BE(offset + 2),
+        w = data.readUInt16BE(offset + 4),
+        h = data.readUInt16BE(offset + 6);
+      const encoding = data.readInt32BE(offset + 8);
+      offset += 12;
+      if (encoding === 1) {
+        const srcX = data.readUInt16BE(offset),
+          srcY = data.readUInt16BE(offset + 2);
+        offset += 4;
+        const snapshot = Buffer.from(actual);
+        for (let i = 0; i < h; i++) {
+          const from = (srcY + i) * stride + srcX * 3;
+          snapshot.copy(actual, (y + i) * stride + x * 3, from, from + w * 3);
+        }
+        if (y === exposed) reused += w * h;
+      } else {
+        expect(encoding).toBe(0);
+        for (let row = y; row < y + h; row++)
+          for (let col = x; col < x + w; col++) {
+            data.copy(actual, row * stride + col * 3, offset, offset + 3);
+            offset += 4;
+          }
+      }
+    }
+    expect(actual.equals(frame.rgb)).toBe(true);
+    expect(reused).toBeGreaterThanOrEqual(256 * 32);
+  }
+});
+
+test('preserves all 256 gray levels in Tight and never rounds a colored pixel to gray', async () => {
+  const frame = raster(128, 128);
+  for (let i = 0; i < frame.rgb.length; i += 3) frame.rgb.fill(Math.floor(i / 24) % 256, i, i + 3);
+  const data = (await encodeBrowserVncUpdate(frame, undefined, options))!.data.subarray(16);
+  expect([...data.subarray(0, 3)]).toEqual([0x41, 1, 255]);
+  let pos = 771;
+  if (data[pos++]! & 128) if (data[pos++]! & 128) pos++;
+  const indices = inflateSync(data.subarray(pos), { finishFlush: constants.Z_SYNC_FLUSH });
+  const rgb = Buffer.alloc(frame.rgb.length);
+  for (const [i, index] of indices.entries()) data.copy(rgb, i * 3, 3 + index * 3, 6 + index * 3);
+  expect(rgb.equals(frame.rgb)).toBe(true);
+  frame.rgb[frame.rgb.length - 1] = 254;
+  expect((await encodeBrowserVncUpdate(frame, undefined, options))!.data[16]).toBe(1);
+});
+
+test('avoids a full gray palette when a gradient compresses below the header alone', async () => {
+  const frame = raster(64, 64);
+  for (let y = 0; y < 64; y++) frame.rgb.fill(y, y * 192, (y + 1) * 192);
+  const data = (await encodeBrowserVncUpdate(frame, undefined, options))!.data;
+  expect(data.length).toBeLessThan(768);
+  expect(data[16]).toBe(1);
+  const offset = data[17]! & 128 ? 19 : 18;
+  expect(
+    inflateSync(data.subarray(offset), { finishFlush: constants.Z_SYNC_FLUSH }).equals(frame.rgb)
+  ).toBe(true);
+});

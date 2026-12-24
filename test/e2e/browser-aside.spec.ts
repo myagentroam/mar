@@ -136,6 +136,8 @@ test('Browser Aside projects real Node Chromium over ICE and Server relay', asyn
     browserName !== 'chromium',
     'This journey verifies the Chromium RFB and ICE implementation.'
   );
+  // Bound individual actions so a missing event cannot exhaust account cleanup time.
+  page.setDefaultTimeout(15_000);
   await browserAsideJourney(page, baseURL, testInfo, 'full');
 });
 
@@ -1431,13 +1433,25 @@ async function browserAsideJourney(
     await expect(suggestions).toBeHidden();
     await expect(address).toHaveValue(`${origin}/relay`);
 
+    // History selection updates the address before the remote navigation commits.
+    await expect(reload).toBeEnabled();
+    await expect
+      .poll(() =>
+        canvas.evaluate((element: HTMLCanvasElement) => [
+          ...element.getContext('2d')!.getImageData(0, 0, 1, 1).data
+        ])
+      )
+      .toEqual([200, 0, 0, 255]);
     const commands = page.getByRole('button', { name: /^(Browser commands|浏览器命令)$/u });
     await expect(commands).toBeEnabled();
     await commands.click();
     const browserMenu = page.getByRole('menu', { name: /^(Browser commands|浏览器命令)$/u });
     const browserCommands = browserMenu.getByRole('menuitem');
-    await expect(browserCommands).toHaveCount(9);
-    await expect(browserCommands.locator('svg')).toHaveCount(8);
+    await expect(browserCommands).toHaveCount(10);
+    await expect(browserCommands.locator('svg')).toHaveCount(10);
+    const siteMode = browserMenu.getByRole('menuitem', { name: /^(Desktop site|桌面版)$/u });
+    await expect(siteMode).toHaveAttribute('aria-haspopup', 'menu');
+    await expect(siteMode.locator('svg')).toHaveCount(2);
     for (const name of [
       /^(Find in page|在网页中查找)$/u,
       /^(Browsing history|浏览历史)$/u,
@@ -1462,7 +1476,9 @@ async function browserAsideJourney(
       animations: 'disabled'
     });
     await browserMenu.getByRole('menuitem', { name: /^(Zoom in|放大网页)$/u }).click();
-    await browserMenu.getByRole('menuitem', { name: /^(Reset zoom|重置缩放).*110%/u }).click();
+    const resetZoom = browserMenu.getByRole('menuitem', { name: /^(Reset zoom|重置缩放).*110%/u });
+    await expect(resetZoom).toBeEnabled();
+    await resetZoom.click();
     await expect(
       browserMenu.getByRole('menuitem', { name: /^(Reset zoom|重置缩放).*100%/u })
     ).toBeDisabled();
@@ -1676,13 +1692,14 @@ async function browserAsideJourney(
     ).toBeVisible();
     await expect(browserTab).toBeVisible();
     const touch = await page.context().newCDPSession(page);
-    // Report a missing mobile control at its action, leaving time for account cleanup.
-    page.setDefaultTimeout(15_000);
     await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
     await page.setViewportSize({ width: 390, height: 750 });
     await openWorkspaceBrowser();
-    await address.fill(`${origin}/touch`);
-    await address.press('Enter');
+    // The sandboxed HTML preview owns an Aside tab, not a Chromium page.
+    await expect(tabRow.getByRole('tab')).toHaveCount(2);
+    await newWebTab.click();
+    await blankAddress.fill(`${origin}/touch`);
+    await blankAddress.press('Enter');
     await expect(address).toHaveValue(`${origin}/touch`);
     await expect.poll(() => requests.includes('/touch')).toBe(true);
     await expectViewportFits();
@@ -1795,6 +1812,9 @@ async function browserAsideJourney(
     const toolbarCommands = toolbar.getByRole('button', {
       name: /^(Browser commands|浏览器命令)$/u
     });
+    await expect(
+      toolbar.getByRole('button', { name: /^(Bookmark this page|添加书签)$/u })
+    ).toBeVisible();
     await expect(toolbarDownloads).toBeVisible();
     expect((await toolbarDownloads.boundingBox())!.x).toBeLessThan(
       (await toolbarCommands.boundingBox())!.x
@@ -1807,7 +1827,7 @@ async function browserAsideJourney(
             .map((control) => control.getBoundingClientRect())
             .filter(({ width, height }) => width > 0 && height > 0);
           return (
-            controls.length === 7 &&
+            controls.length === 8 &&
             controls.every(
               (rect) =>
                 Math.abs(rect.y + rect.height / 2 - (row.y + row.height / 2)) < 2 &&
