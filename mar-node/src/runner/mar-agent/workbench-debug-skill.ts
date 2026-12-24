@@ -1,6 +1,7 @@
 /** Discovery is constant. Only the runtime can attach a live tab to a manual Run. */
 export const workbenchDebugSkill = {
   name: 'workbench-debug',
+  revision: 'shared-preview-v1',
   requiredTools: [],
   description:
     'Debug MAR workbench: access, DOM, styles, screenshots, console, network, JS, UI actions and existing extension snapshot previews.',
