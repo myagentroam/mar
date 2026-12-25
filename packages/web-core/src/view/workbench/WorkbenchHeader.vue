@@ -161,10 +161,6 @@ const emit = defineEmits<{
   .breadcrumb {
     font-size: var(--mar-font-size-body);
   }
-  .breadcrumb strong,
-  .breadcrumb h1 {
-    font-size: 0.9375rem;
-  }
   .workbench-header {
     height: auto;
     min-block-size: 42px;

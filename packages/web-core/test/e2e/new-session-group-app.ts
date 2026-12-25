@@ -20,7 +20,7 @@ const workbench = defineComponent({
       createWorkbenchPageController({
         navigation: createWorkbenchNavigationService<WorkbenchView, SettingsSection, string>({
           initialView: parseWorkbenchRoute(window.location).view ?? 'nodes',
-          initialSettingsSection: 'account',
+          initialSettingsSection: 'appearance',
           initialManagementSection: 'system',
           opensMobileSidebar: (view) => view === 'nodes'
         }),
