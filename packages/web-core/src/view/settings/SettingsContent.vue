@@ -230,7 +230,11 @@ async function confirmLogout(): Promise<void> {
     await MarMessageBox.confirm(
       translate('generated.settingsContent.confirmSignOut'),
       translate('generated.settingsContent.signOut2'),
-      { signal: dialogSignal(), confirmButtonText: translate('generated.settingsContent.signOut2') }
+      {
+        type: 'danger',
+        signal: dialogSignal(),
+        confirmButtonText: translate('generated.settingsContent.signOut2')
+      }
     );
   } catch {
     return;
@@ -338,13 +342,14 @@ async function confirmLogout(): Promise<void> {
         </ul>
       </section>
       <slot name="account-identity" />
-      <div class="account-actions mar-settings-actions">
+      <div class="account-actions mar-settings-actions mar-workbench-control">
         <MarButton type="primary" :icon="marIcon('key')" @click="passwordDialogOpen = true">{{
           translate('generated.settingsContent.changePassword')
         }}</MarButton>
         <MarButton
           :loading="loading"
           :disabled="sessionRevoking !== undefined"
+          type="danger"
           plain
           :icon="marIcon('power')"
           @click="confirmLogout"
@@ -1136,6 +1141,7 @@ async function confirmLogout(): Promise<void> {
 }
 
 .account-actions {
+  justify-content: flex-end;
   padding-top: 12px;
 }
 

@@ -203,7 +203,6 @@ const sections = [
   { id: 'api-keys', body: 'ul', selector: '.user-api-keys', title: 'h2' },
   { id: 'usage', body: '.overview', selector: '.usage-content', title: 'h2' },
   { id: 'memory', body: '.memory-preference', selector: '.memory-settings', title: 'h1' },
-  { id: 'custom-themes', body: '.theme-options', selector: '.theme-settings', title: 'h2' },
   {
     id: 'notifications',
     body: '.notification-preference',
@@ -260,7 +259,7 @@ for (const theme of ['daylight', 'dark']) {
           await expect(divider).toHaveCSS('border-bottom-width', '1px');
           const body = panel.locator(section.body).first();
           await expect(body).toBeVisible();
-          const wide = ['usage', 'custom-themes', 'personal-instructions'].includes(section.id);
+          const wide = ['usage', 'personal-instructions'].includes(section.id);
           const outerBox = (await content.boundingBox())!;
           const headerBox = (await divider.boundingBox())!;
           if (width >= 768) expect(headerBox.height).toBe(48);
@@ -413,14 +412,11 @@ for (const theme of ['daylight', 'dark']) {
             for (const name of actions)
               await expect(row.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
           }
-          if (section.id === 'custom-themes') {
-            const editor = content.locator('.json-editor');
-            const preview = content.locator('.editor-layout > aside');
-            await expect(editor).toBeVisible();
-            const left = (await editor.boundingBox())!;
-            const right = (await preview.boundingBox())!;
-            if (width < 768) expect(right.y).toBeGreaterThanOrEqual(left.y + left.height);
-            else expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+          if (section.id === 'account') {
+            const actions = panel.locator('.account-actions');
+            const logout = (await actions.getByRole('button').last().boundingBox())!;
+            expect(logout.y).toBeGreaterThanOrEqual(bodyBox.y + bodyBox.height);
+            expect(logout.x + logout.width).toBeCloseTo(bodyBox.x + bodyBox.width, 0);
           }
           if (section.id === 'personal-instructions') {
             await expect(content.getByRole('textbox')).toHaveValue(
@@ -465,6 +461,26 @@ test('Account actions and instruction actions use one gap, including on narrow p
       await page.goto(`${fixture.url}settings-layout.html?section=${section}&locale=en-US`);
       const group = page.locator(selector);
       await expect(group).toBeVisible();
+      if (section === 'account') {
+        await expect(page.locator('.admin-sessions + .account-actions')).toBeVisible();
+        const buttons = group.getByRole('button');
+        await expect(buttons).toHaveCount(2);
+        await expect(buttons.first()).toHaveClass(/mar-ui-button--primary/);
+        await expect(buttons.last()).toHaveClass(/mar-ui-button--danger/);
+        const sessions = (await page.locator('.admin-sessions').boundingBox())!;
+        const end = (await buttons.last().boundingBox())!;
+        expect(end.x + end.width).toBeCloseTo(sessions.x + sessions.width, 0);
+        for (const button of await buttons.all()) {
+          await expect(button).toHaveCSS('height', width < 768 ? '32px' : '30px');
+        }
+        const logout = group.getByRole('button', { name: 'Sign out' });
+        await logout.press('Enter');
+        const confirmation = page.locator('.mar-message-box');
+        await expect(confirmation.getByRole('button', { name: 'Cancel' })).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(confirmation).toHaveCount(0);
+        await expect(logout).toBeFocused();
+      }
       const spacing = await group.evaluate((el) => {
         const [a, b] = Array.from(el.querySelectorAll('button'), (button) =>
           button.getBoundingClientRect()
@@ -476,49 +492,49 @@ test('Account actions and instruction actions use one gap, including on narrow p
   }
 });
 
-test('Both built-in themes leave room for the JSON editor on a short phone', async ({ page }) => {
+test('Both built-in themes are selectable in Appearance on a short phone', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto(`${fixture.url}settings-layout.html?section=custom-themes&locale=en-US`);
-  await expect(page.locator('.theme-choice')).toHaveCount(2);
-  for (const item of await page.locator('.theme-option').all()) {
-    await expect(item.locator('.theme-apply')).toBeInViewport();
-    expect(await item.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  await page.goto(`${fixture.url}settings-layout.html?section=appearance&locale=en-US&theme=dark`);
+  const selector = page.locator('.appearance-options').getByRole('combobox').first();
+  for (const [index, theme] of ['daylight', 'dark'].entries()) {
+    await expect(selector).toBeInViewport({ ratio: 1 });
+    await selector.click();
+    const options = page.getByRole('option');
+    await expect(options).toHaveCount(2);
+    const option = options.nth(index);
+    await expect(option).toBeInViewport({ ratio: 1 });
+    const label = await option.innerText();
+    await option.click();
+    await expect(selector).toHaveText(label);
+    expect(await page.evaluate(() => document.documentElement.dataset.theme ?? 'daylight')).toBe(
+      theme
+    );
+    expect(
+      await page.locator('.appearance-options').evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBe(0);
   }
-  await expect(page.locator('.json-editor textarea')).toHaveCSS('font-size', '14px');
-  await expect(page.locator('.json-editor textarea')).toBeInViewport({ ratio: 0.12 });
 });
 
-test('Settings navigation and theme editor respond to the available content width', async ({
-  page
-}) => {
+test('Account actions follow the settings body when the sidebar collapses', async ({ page }) => {
   await page.setViewportSize({ width: 1000, height: 900 });
-  await page.goto(`${fixture.url}settings-layout.html?section=appearance&theme=daylight`);
-  await page.getByRole('button', { name: 'Themes', exact: true }).click();
-  const content = page.locator('.settings-content');
-  await expect(content.locator('.theme-settings')).toBeVisible();
-  const editor = content.locator('.json-editor');
-  const preview = content.locator('.editor-layout > aside');
-  const containerWidth = await content.locator('.theme-settings').evaluate((element) => {
-    const style = getComputedStyle(element);
-    return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  });
-  // Start just below the inclusive 760px two-column breakpoint.
-  await page.setViewportSize({ width: Math.floor(1000 - containerWidth + 759), height: 900 });
-  await expect
-    .poll(async () => {
-      const left = (await editor.boundingBox())!;
-      const right = (await preview.boundingBox())!;
-      return right.y >= left.y + left.height;
-    })
-    .toBe(true);
+  await page.goto(
+    `${fixture.url}settings-layout.html?section=appearance&theme=daylight&locale=en-US`
+  );
+  await page.locator('.settings-nav button').first().click();
+  const sessions = page.locator('.admin-sessions');
+  const logout = page.locator('.account-actions button').last();
+  await expect(logout).toBeVisible();
+  const before = (await sessions.boundingBox())!;
+  expect(before.width).toBeLessThan(780);
+  expect((await logout.boundingBox())!.x + (await logout.boundingBox())!.width).toBeCloseTo(
+    before.x + before.width,
+    0
+  );
   await page.getByRole('button', { name: 'Collapse sidebar', exact: true }).click();
-  await expect
-    .poll(async () => {
-      const left = (await editor.boundingBox())!;
-      const right = (await preview.boundingBox())!;
-      return right.x >= left.x + left.width;
-    })
-    .toBe(true);
+  await expect.poll(async () => (await sessions.boundingBox())!.width).toBe(780);
+  const after = (await sessions.boundingBox())!;
+  const button = (await logout.boundingBox())!;
+  expect(button.x + button.width).toBeCloseTo(after.x + after.width, 0);
 });
 
 for (const theme of ['dark', 'daylight']) {

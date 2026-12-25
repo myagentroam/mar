@@ -1405,7 +1405,9 @@ for (const theme of ['daylight', 'dark']) {
   }) => {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await page.goto(`${fixture.url}workbench-mobile-drawer.html?theme=${theme}&locale=en-US`);
+      await page.goto(
+        `${fixture.url}workbench-mobile-drawer.html?theme=${theme}&locale=en-US&sidebar-scroll`
+      );
       for (const [name, entry] of [
         ['Settings', 'Account'],
         ['Admin', 'System']
@@ -1414,6 +1416,18 @@ for (const theme of ['daylight', 'dark']) {
         else await page.getByRole('button', { name, exact: true }).click();
         const current = page.locator('.settings-nav button[aria-current="page"]');
         await expect(current).toHaveText(entry);
+        if (name === 'Settings') {
+          const next = page.locator('.settings-nav button').nth(1);
+          if (width >= 768) await next.hover();
+          await expect(current).toHaveCSS('background-color', (await colors(page)).selected);
+          expect(
+            await current.evaluate(
+              (el) =>
+                el.nextElementSibling!.getBoundingClientRect().top -
+                el.getBoundingClientRect().bottom
+            )
+          ).toBeCloseTo(3, 0);
+        }
         await expect(current).toHaveCSS('font-weight', '400');
       }
       await page.goto(

@@ -230,7 +230,7 @@ if (previewQuery.has('sidebar-scroll')) {
   settingsItems.push(
     { id: 'usage', label: 'Usage' },
     { id: 'appearance', label: 'Appearance' },
-    { id: 'custom-themes', label: 'Custom themes' },
+    { id: 'my-apps', label: 'My apps' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'quick-prompts', label: 'Quick prompts' },
     { id: 'personal-instructions', label: 'Personal instructions' },

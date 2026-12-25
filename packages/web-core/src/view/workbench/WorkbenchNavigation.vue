@@ -927,9 +927,13 @@ function runBlankMenuCommand(command: string): void {
   border-right: 0;
 }
 
-.settings-nav {
+.settings-nav,
+.settings-nav .section-group {
   display: grid;
   gap: 3px;
+}
+
+.settings-nav {
   padding: 8px 0;
 }
 
@@ -954,14 +958,13 @@ function runBlankMenuCommand(command: string): void {
 }
 
 .settings-nav .section-group {
-  display: grid;
   min-width: 0;
 }
 .settings-nav:has(.section-group) {
   gap: 8px;
 }
 .section-label {
-  padding: 0 16px 4px;
+  padding: 0 16px 1px;
   font-size: var(--mar-font-size-meta);
   font-weight: 500;
   line-height: 1.5;

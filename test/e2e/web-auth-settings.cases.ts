@@ -618,10 +618,13 @@ test('Account security shows at most five redacted login sessions', async ({ pag
   const updatePassword = page.getByRole('button', { name: '修改密码' });
   await expect(updatePassword).toBeEnabled();
   const logout = page.getByRole('button', { name: '退出登录' });
-  await expect(logout).toHaveCSS('min-block-size', '26px');
+  await expect(updatePassword).toHaveCSS('min-block-size', '30px');
+  await expect(logout).toHaveCSS('min-block-size', '30px');
   await logout.click();
   await expect(confirmation.locator('.mar-message-box__message [data-mar-icon]')).toHaveCount(0);
-  await expect(confirmation.locator('.mar-ui-button--primary')).toBeVisible();
+  await expect(confirmation.getByRole('button', { name: '退出登录', exact: true })).toHaveClass(
+    /mar-ui-button--danger/
+  );
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);
   await expect(page.locator('.admin-sessions')).toHaveCSS('border-bottom-width', '0px');
