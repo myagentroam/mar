@@ -594,7 +594,7 @@ describe('AGENTS model context', () => {
     }
 
     expect(adapter.requests[1]?.system).toBe(adapter.requests[0]?.system);
-    expect(adapter.requests[1]?.system).not.toContain('# Retained Session resources');
+    expect(adapter.requests[1]?.system).not.toContain('# Earlier work (snapshot)');
     expect(JSON.stringify(adapter.requests)).not.toContain('retained-process');
     expect(JSON.stringify(adapter.requests)).not.toContain('retained-cell');
     expect(JSON.stringify(adapter.requests)).not.toContain('Historical resource IDs');
@@ -673,7 +673,7 @@ describe('AGENTS model context', () => {
       );
       expect(
         postCompactRequest?.messages.filter((message) =>
-          message.content.includes('# Retained Session resources')
+          message.content.includes('# Earlier work (snapshot)')
         )
       ).toHaveLength(1);
     }
@@ -708,7 +708,7 @@ describe('AGENTS model context', () => {
       for (const request of adapter.requests.slice(2)) {
         expect(
           request.messages.filter((message) =>
-            message.content.includes('# Retained Session resources')
+            message.content.includes('# Earlier work (snapshot)')
           )
         ).toHaveLength(1);
         expect(JSON.stringify(request.messages)).toContain('retained-cell');
@@ -734,7 +734,7 @@ describe('AGENTS model context', () => {
       expect(
         adapter.requests
           .at(-1)!
-          .messages.filter((message) => message.content.includes('# Retained Session resources'))
+          .messages.filter((message) => message.content.includes('# Earlier work (snapshot)'))
       ).toHaveLength(1);
     } finally {
       await reopened.dispose();
@@ -768,7 +768,7 @@ describe('AGENTS model context', () => {
       expect((await session.compact().result()).status).toBe('failed');
       expect((await session.run({ prompt: 'resume' }).result()).status).toBe('completed');
       expect(host.reads).toBe(0);
-      expect(JSON.stringify(requests)).not.toContain('# Retained Session resources');
+      expect(JSON.stringify(requests)).not.toContain('# Earlier work (snapshot)');
     } finally {
       await agent.dispose();
     }
@@ -842,9 +842,7 @@ describe('AGENTS model context', () => {
       );
       expect(ruleIndex).toBeLessThan(mode === 'mid-turn' ? summaryIndex : userIndex);
       expect(
-        resumed.messages.filter((message) =>
-          message.content.includes('# Retained Session resources')
-        )
+        resumed.messages.filter((message) => message.content.includes('# Earlier work (snapshot)'))
       ).toHaveLength(1);
       expect(JSON.stringify(resumed.messages)).toContain('retained-process');
       expect(JSON.stringify(resumed.messages)).toContain('retained-cell');

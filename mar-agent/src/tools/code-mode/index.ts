@@ -88,9 +88,9 @@ Built-in namespaces:
   Edit nested objects and arrays directly. Stored functions don't capture local variables.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
-- Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs defaults to ${limits.defaultYieldMs} ms and controls this call's wait window (0..${limits.maxYieldMs}), not nested tool timeouts or wait windows. ${cellWaitDescription} A running result includes a cellId for run_code_wait.
-- waitOutcome separates snapshot, completion, timeout, and yield from the cell status. A foreground steer returns interrupted with reason=steer without stopping the cell or its internal tool waits.
-- Registered cells are Session warm resources: ending or cancelling the model Execution cancels its wait, not the cell. Host cleanup or explicit termination stops the cell.`,
+- Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs sets only this wait (0..${limits.maxYieldMs} ms, default ${limits.defaultYieldMs}), not nested waits or timeouts. ${cellWaitDescription}
+- status shows the cell state; waitOutcome shows why the wait ended. A wait timeout or steer (waitOutcome=interrupted, reason=steer) leaves the cell and nested waits running.
+- Cells can keep running after your turn ends or is cancelled. Use run_code_wait with cellId to poll or cancel. Processes can outlive the cell; cancel them separately with run_command_wait.`,
   inputMode: 'json',
   inputSchema: {
     type: 'object',
@@ -112,14 +112,13 @@ Built-in namespaces:
 export const codeExecWaitToolDefinition: ClientToolDefinition = {
   name: 'run_code_wait',
   description:
-    'Wait for a retained cell in the current Session. Poll returns only new output or a bounded terminal snapshot marked cached on repeat reads. Ending the wait does not stop the cell; on steer, waitOutcome is interrupted with reason=steer. Cells do not survive Host restart. Call directly.',
+    'Call directly to poll or cancel a cell. Poll returns only new output. Repeat reads may replay a bounded final result marked cached. Cells do not survive a restart.',
   inputSchema: {
     type: 'object',
     properties: {
       cellId: {
         type: 'string',
-        description:
-          'Copy the complete cellId returned by run_code (c_ followed by 12 lowercase hex characters). Never use a processId (p_); use run_command_wait for processes.'
+        description: 'Copy the full cellId from run_code (c_ plus 12 lowercase hex characters).'
       },
       yieldMs: {
         type: 'integer',
@@ -131,7 +130,7 @@ export const codeExecWaitToolDefinition: ClientToolDefinition = {
       action: {
         type: 'string',
         enum: ['poll', 'cancel'],
-        description: 'Defaults to poll. Use cancel to stop the cell and wait for cleanup.'
+        description: 'Default: poll. cancel stops the cell and waits for pending calls.'
       }
     },
     required: ['cellId'],

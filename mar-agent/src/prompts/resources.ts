@@ -46,8 +46,8 @@ export function retainedSessionResourcesSnapshot(
       ? cwdPreview(cwd)
       : undefined;
   return [
-    '# Retained Session resources',
-    'Reuse existing IDs instead of starting duplicates. Terminal entries need no cleanup; retrieve missing output before eviction.',
+    '# Earlier work (snapshot)',
+    'Reuse IDs instead of starting duplicates. Collect missing output before it expires. Finished work needs no cleanup.',
     ...(input.codeCells?.length
       ? [
           'Code Mode cells (run_code_wait):',
@@ -56,11 +56,11 @@ export function retainedSessionResourcesSnapshot(
       : []),
     input.idleTtlMs === undefined
       ? ''
-      : `Unclaimed resources are retained for up to ${input.idleTtlMs} ms after the Session becomes idle.`,
+      : `After this conversation goes idle, unused IDs remain available for at most ${input.idleTtlMs} ms.`,
     processes.length === 0
       ? ''
       : [
-          `Managed processes (run_command_wait${sharedCwd === undefined ? '' : `; shared cwd: ${sharedCwd}`}):`,
+          `Processes (run_command_wait${sharedCwd === undefined ? '' : `; shared cwd: ${sharedCwd}`}):`,
           ...processes.map((process) => {
             const directory = sharedCwd === undefined ? `; cwd: ${cwdPreview(process.cwd)}` : '';
             const command =

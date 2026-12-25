@@ -419,7 +419,7 @@ describe('Code Mode SDK and protocol integration', () => {
               expect.objectContaining({
                 name: 'run_command_wait',
                 description: expect.stringContaining(
-                  'Wait for or control a Session-owned run_command process by processId.'
+                  'Poll, write to, or cancel a run_command process. Check incremental data.stdout and data.stderr on every call, including write.'
                 ),
                 signature: expect.stringContaining('processId: string len >=1')
               })
@@ -691,7 +691,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(JSON.stringify(request.messages)).not.toContain(
             'No retained processes, code cells or subagents remain.'
           );
-          expect(JSON.stringify(request.messages)).not.toContain('# Retained Session resources');
+          expect(JSON.stringify(request.messages)).not.toContain('# Earlier work (snapshot)');
         }
         expect(requests[2]!.messages.slice(0, requests[1]!.messages.length)).toEqual(
           requests[1]!.messages

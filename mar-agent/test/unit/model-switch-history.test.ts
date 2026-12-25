@@ -400,7 +400,7 @@ describe('model switch history recovery', () => {
         protocol === 'OPENAI_RESPONSES' ? (request.input as unknown[])[0] : request.system
       );
       expect(systems.slice(1)).toEqual([systems[0], systems[0], systems[0]]);
-      expect(JSON.stringify(systems)).not.toContain('Retained Session resources');
+      expect(JSON.stringify(systems)).not.toContain('Earlier work (snapshot)');
       const semantic = (value: unknown): unknown => {
         if (!Array.isArray(value)) return value;
         return value.map((item) => {

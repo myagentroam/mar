@@ -3167,7 +3167,7 @@ describe('agent runtime', () => {
         'completed'
       );
       expect(JSON.stringify(adapter.requests[2]!.messages)).not.toContain(
-        '# Retained Session resources'
+        '# Earlier work (snapshot)'
       );
       expect((await session.compact().result()).status).toBe('completed');
       expect((await session.run({ prompt: 'Resume after Compact.' }).result()).status).toBe(
@@ -3176,8 +3176,8 @@ describe('agent runtime', () => {
 
       const resumedRequest = adapter.requests.at(-1)!;
       const resumedContext = resumedRequest.messages.map((message) => message.content).join('\n');
-      expect(resumedRequest.system).not.toContain('# Retained Session resources');
-      expect(resumedContext).toContain('# Retained Session resources');
+      expect(resumedRequest.system).not.toContain('# Earlier work (snapshot)');
+      expect(resumedContext).toContain('# Earlier work (snapshot)');
       expect(resumedContext).toContain('; status: running; cwd: /workspace/output;');
       expect(resumedContext).not.toContain(physicalWorkspace);
       expect(resumedContext).not.toContain(physicalOutput);

@@ -671,9 +671,9 @@ describe('context GC runtime integration', () => {
         expect(captured.runtime(session.id).contextualWorldState).toBe(latestWorld);
         const next = adapter.requests[nextRequestIndex]!.messages;
         expect(next.filter((message) => message.content === 'GC_ADOPTION_APPEND')).toHaveLength(1);
-        expect(
-          next.some((message) => message.content.includes('# Retained Session resources'))
-        ).toBe(false);
+        expect(next.some((message) => message.content.includes('# Earlier work (snapshot)'))).toBe(
+          false
+        );
       } finally {
         release();
         await result;
@@ -781,7 +781,7 @@ describe('context GC runtime integration', () => {
       ).toBe(true);
       expect(JSON.stringify(messages)).not.toContain('old context old context');
       expect(
-        messages.some((message) => message.content.includes('# Retained Session resources'))
+        messages.some((message) => message.content.includes('# Earlier work (snapshot)'))
       ).toBe(false);
     } finally {
       await resumed.dispose();
@@ -1315,7 +1315,7 @@ describe('context GC runtime integration', () => {
         .join('\n');
       expect(retainedContext).not.toContain('cellId: running-cell');
       expect(retainedContext).not.toContain('cellId: completed-cell');
-      expect(retainedContext).not.toContain('# Retained Session resources');
+      expect(retainedContext).not.toContain('# Earlier work (snapshot)');
       expect(JSON.stringify(adapter.requests[0]!.messages).includes('cellId: running-cell')).toBe(
         afterCompact
       );
@@ -1464,7 +1464,7 @@ describe('context GC runtime integration', () => {
       ).toBe(true);
       expect(JSON.stringify(restoredMessages)).not.toContain('old context old context');
       expect(JSON.stringify(restoredMessages)).not.toContain('resumed-cell');
-      expect(JSON.stringify(restoredMessages)).not.toContain('# Retained Session resources');
+      expect(JSON.stringify(restoredMessages)).not.toContain('# Earlier work (snapshot)');
       // GC may inspect current resources again; recovery still uses the persisted projection.
       expect(resumedResources).toHaveBeenCalledTimes(1);
       await reopened.dispose();

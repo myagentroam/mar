@@ -931,8 +931,8 @@ describe('resource lifecycle', () => {
       .filter((message) => message.role === 'user')
       .map((message) => message.content)
       .join('\n');
-    expect(resumedRequest?.system).not.toContain('# Retained Session resources');
-    expect(resumedContext).not.toContain('# Retained Session resources');
+    expect(resumedRequest?.system).not.toContain('# Earlier work (snapshot)');
+    expect(resumedContext).not.toContain('# Earlier work (snapshot)');
     expect(
       resumedRequest?.messages.some(
         (message) => message.role === 'tool' && message.content.includes('processId')
@@ -960,7 +960,7 @@ describe('resource lifecycle', () => {
     );
     const records = await store.read(session.id);
     await store.close();
-    expect(JSON.stringify(records)).not.toContain('# Retained Session resources');
+    expect(JSON.stringify(records)).not.toContain('# Earlier work (snapshot)');
   });
 
   it('retains managed processes after the parent execution is interrupted', async () => {

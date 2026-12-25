@@ -46,7 +46,7 @@ export const execToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Start a platform-native command, script, or program (cwd defaults to the workspace). Returns a stable data.processId (p_ plus 12 lowercase hex characters), status, bounded data.stdout and data.stderr, per-stream cumulative and dropped byte counts, and data.truncated. Check data.exitCode and data.stderr; completed does not imply success. Use run_command_wait with processId to wait, write stdin, or cancel. waitOutcome distinguishes completion from a wait timeout. Truncation or cancelling the initial wait does not stop the process. A direct wait interrupted by steer returns waitOutcome=interrupted and reason=steer. In Code Mode, steer interrupts only the outer cell wait; the nested process wait continues.',
+    'Start a platform-native command, script, or program (cwd defaults to the workspace). Use data.processId with run_command_wait to poll, write stdin, or cancel. data.status shows the process state; data.waitOutcome shows why the wait ended. Wait timeouts and output truncation do not stop the process. The process may continue after your turn ends or is cancelled. Steer interrupts direct waits (waitOutcome=interrupted, reason=steer), not waits inside cells. Returns bounded data.stdout and data.stderr, cumulative and dropped byte counts per stream, and data.truncated. Check data.exitCode and data.stderr even if completed.',
   outputSchema: {
     type: 'object',
     required: ['content', 'data'],
@@ -105,14 +105,14 @@ export const execToolDefinition: ClientToolDefinition = {
         minimum: 1,
         maximum: TOOL_EXECUTION_LIMITS.execMaxTimeoutMs,
         description:
-          'Optional process lifetime limit in milliseconds. Omitted means no process timeout; yieldMs only controls waiting.'
+          'timeoutMs limits process runtime in milliseconds. Omitted means no process timeout. yieldMs only limits waiting.'
       },
       yieldMs: {
         type: 'integer',
         minimum: 0,
         maximum: TOOL_EXECUTION_LIMITS.maxYieldMs,
         default: TOOL_EXECUTION_LIMITS.defaultYieldMs,
-        description: `Initial wait window in milliseconds (default: ${TOOL_EXECUTION_LIMITS.defaultYieldMs}; floor: ${TOOL_EXECUTION_LIMITS.minYieldMs}).`
+        description: `Initial wait window in milliseconds (default: ${TOOL_EXECUTION_LIMITS.defaultYieldMs}; floor: ${TOOL_EXECUTION_LIMITS.minYieldMs} even for zero).`
       }
     },
     required: ['command'],
@@ -125,7 +125,7 @@ export const execWaitToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Wait for or control a Session-owned run_command process by processId. Default poll collects output until termination or the wait window ends; new output does not end the wait. run_command and run_command_wait share the buffer for incremental data.stdout and data.stderr. Only a new poll that starts waiting on the same process takes over the older poll, which returns normally with waitOutcome=interrupted and reason=superseded without consuming pending output or stopping the process. write sends data to stdin; cancel terminates the process or removes its cached result. For up to five minutes after terminal collection, later polls can replay a bounded terminal snapshot (data.cached=true), not new output. Cancelling the wait or interruption with reason=steer does not stop the process. Cannot start a process or extend its timeout. Check data.exitCode and data.stderr; completed does not imply success.',
+    'Poll, write to, or cancel a run_command process. Check incremental data.stdout and data.stderr on every call, including write. Default poll waits for exit or the end of the wait window, not new output. A new poll that starts waiting on the same process interrupts the old poll (waitOutcome=interrupted, reason=superseded) without taking pending output. Ending a wait does not stop the process. write sends data to stdin. cancel stops the process or clears its cached result. For up to five minutes after final output is collected, polls may replay a bounded result (data.cached=true), not new output. Cannot start a process or extend its timeout.',
   outputSchema: execToolDefinition.outputSchema!,
   inputSchema: {
     type: 'object',
@@ -134,7 +134,7 @@ export const execWaitToolDefinition: ClientToolDefinition = {
         type: 'string',
         minLength: 1,
         description:
-          'Copy the complete processId returned by run_command (p_ followed by 12 lowercase hex characters). Never use a cellId (c_); use run_code_wait for cells.'
+          'Copy the full processId from run_command (p_ plus 12 lowercase hex characters).'
       },
       action: { enum: ['poll', 'write', 'cancel'], default: 'poll' },
       yieldMs: {
