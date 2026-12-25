@@ -339,18 +339,17 @@ for (const mobile of [false, true])
       };
       const back = button('返回来源');
       await expect(back).toHaveCount(0);
-      await expect(
-        button('在我的应用中管理工作台扩展').locator('[data-mar-icon="external-link"]')
-      ).toBeVisible();
+      const appearanceHeader = page.locator('.mar-settings-heading').filter({
+        has: page.getByRole('heading', { name: '外观', exact: true })
+      });
+      await expect(appearanceHeader).toBeVisible();
+      await expect(appearanceHeader.locator('button, a')).toHaveCount(0);
       await capture('appearance');
-      await button('在我的应用中管理工作台扩展').click();
-      await expect(back).toBeVisible();
-      await choose('外观');
-      await expect(back).toHaveCount(0);
       await choose('快捷键');
+      await expect(page.getByRole('heading', { name: '快捷键', exact: true })).toBeVisible();
       await expect(back).toHaveCount(0);
-      await choose('外观');
-      await button('在我的应用中管理工作台扩展').click();
+      await choose('我的应用');
+      await expect(back).toHaveCount(0);
       const list = page.getByTestId('personal-apps');
       await expect(list.getByRole('listitem')).toHaveCount(3);
       async function checkAppToolbar() {
@@ -537,26 +536,24 @@ for (const mobile of [false, true])
           .locator('[data-mar-icon="external-link"]')
       ).toBeVisible();
       await capture('manage-apps');
-      await page
-        .getByTestId('mini-app-management')
-        .getByRole('button', { name: '我的应用' })
-        .click();
+      const openMyApps = appManager.getByRole('button', { name: '我的应用', exact: true });
+      await openMyApps.click();
       await expect(list).toBeVisible();
+      await back.click();
+      await expect(appManager).toBeVisible();
+      await expect(back).toHaveCount(0);
+      await openMyApps.click();
+      await expect(list).toBeVisible();
+      await expect(back).toBeVisible();
       await choose('外观');
-      await button('在我的应用中管理工作台扩展').click();
-      await expect(list).toBeVisible();
-      if (mobile) await page.goBack();
-      else await back.click();
       await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
+      await expect(back).toBeVisible();
       if (mobile) await page.goBack();
       else await back.click();
       await expect(page.getByTestId('mini-app-management')).toBeVisible();
       await expect(back).toHaveCount(0);
       if (!mobile) {
-        await page
-          .getByTestId('mini-app-management')
-          .getByRole('button', { name: '我的应用' })
-          .click();
+        await openMyApps.click();
         await choose('我的模型顺序');
         await editor.getByRole('button', { name: '调整我的顺序' }).click();
         await editor.locator('li').nth(1).getByRole('button').first().click();

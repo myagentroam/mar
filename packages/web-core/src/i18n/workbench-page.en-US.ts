@@ -15,7 +15,6 @@ export const workbenchPageEnUS = {
     returnContext: 'Back to source',
     connectors: 'Connectors',
     personalKey: 'Personal API keys',
-    extensionLink: 'Manage workbench extensions in My apps',
     groups: {
       marAgent: 'MAR Agent',
       resources: 'Resources',

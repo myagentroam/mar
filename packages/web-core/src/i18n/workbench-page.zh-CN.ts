@@ -15,7 +15,6 @@ export const workbenchPageZhCN = {
     returnContext: '返回来源',
     connectors: '连接器',
     personalKey: '个人 API Key',
-    extensionLink: '在我的应用中管理工作台扩展',
     groups: {
       marAgent: 'MAR Agent',
       resources: '工作资源',

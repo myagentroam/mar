@@ -18,16 +18,7 @@ import type { WorkbenchIdentityView } from '../../service/admin-auth-service.js'
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import {
-  inject,
-  defineAsyncComponent,
-  computed,
-  onBeforeUnmount,
-  onMounted,
-  ref,
-  useId,
-  watch
-} from 'vue';
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 import {
   activityToggleKeys,
@@ -81,8 +72,6 @@ import type { QuickPrompt } from '../../model/workbench.js';
 import './settings-layout.css';
 
 const documentationAvailable = useDocumentationAvailability();
-import { settingsNavigationKey } from '../../service/settings-navigation.js';
-const settingsNavigation = inject(settingsNavigationKey, undefined);
 const PersonalModelOrder = defineAsyncComponent(() => import('./PersonalModelOrder.vue'));
 const PersonalApps = defineAsyncComponent(() => import('../mini-apps/PersonalApps.vue'));
 const uiLocale = useMarUiLocale();
@@ -424,9 +413,6 @@ async function confirmLogout(): Promise<void> {
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
       <header class="mar-settings-heading">
         <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
-        <MarButton link icon="external-link" @click="settingsNavigation?.open('my-apps')">{{
-          t('navigation.extensionLink')
-        }}</MarButton>
       </header>
       <p class="account-summary">{{ t('settings.appearanceSummary') }}</p>
       <div class="appearance-options">
