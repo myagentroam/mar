@@ -195,7 +195,7 @@ for (const english of [false, true]) {
             : []
       });
     });
-    await page.goto('/console?view=management&management=resource-nodes');
+    await page.goto('/console?view=management&management=resource-nodes&nodes.scope=ORGANIZATION');
     const grant = { name: english ? 'Grant' : '授权', exact: true };
     const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Organization Node' });
     await row.getByRole('button', grant).click();
@@ -234,7 +234,7 @@ for (const english of [false, true]) {
         ]
       })
     );
-    await page.goto('/console?view=management&management=resource-nodes');
+    await page.goto('/console?view=management&management=resource-nodes&nodes.scope=ORGANIZATION');
     const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Organization Node' });
     await expect(row).toContainText('Root / Platform');
     await row.click();
@@ -325,7 +325,7 @@ test('Grant user search retries locally and excludes suspended users from 49 can
   await page.route('**/api/resource-grants**', (r) =>
     json(r, { grants: [{ id: 'kept', targetType: 'USER', targetUserId: 50 }] })
   );
-  await page.goto('/console?view=management&management=resource-nodes');
+  await page.goto('/console?view=management&management=resource-nodes&nodes.scope=ORGANIZATION');
   const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Organization Node' });
   await expect(row).toBeVisible();
   let reads = 0;

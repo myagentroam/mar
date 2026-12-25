@@ -1,6 +1,20 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
+const personalNodeIds = Array.from(
+  { length: 45 },
+  (_, index) => `node-${String(index).padStart(2, '0')}`
+);
+
+async function captureUpgrades(page: Page) {
+  const upgraded: string[] = [];
+  await page.route('**/api/nodes/*/upgrade', (route) => {
+    upgraded.push(new URL(route.request().url()).pathname.split('/')[3]!);
+    return json(route, { accepted: true });
+  });
+  return upgraded;
+}
+
 async function setupNodes(page: Page, failSecond = false, role = 'ADMIN') {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route('**/api/auth/me', (route) =>
@@ -17,8 +31,8 @@ async function setupNodes(page: Page, failSecond = false, role = 'ADMIN') {
       managementWritable: true
     })
   );
-  const nodes = Array.from({ length: 45 }, (_, index) => ({
-    id: `node-${String(index).padStart(2, '0')}`,
+  const nodes = personalNodeIds.map((id, index) => ({
+    id,
     displayName: `Fixture Node ${String(index).padStart(2, '0')}`,
     connected: true,
     disabled: false,
@@ -36,6 +50,11 @@ async function setupNodes(page: Page, failSecond = false, role = 'ADMIN') {
       return json(route, {
         nodes: [
           ...nodes,
+          {
+            ...nodes[0],
+            id: 'organization',
+            ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
+          },
           {
             ...nodes[0],
             id: 'private',
@@ -94,6 +113,8 @@ test('Desktop management requests backend pages and push-all ignores the current
   page
 }) => {
   const queries = await setupNodes(page);
+  await page.getByRole('radio', { name: '全部节点' }).check();
+  await expect.poll(() => queries.at(-1)?.get('management')).toBe('all');
   const table = page.locator('.resource-management-panel .mar-ui-table');
   await expect(table.locator('tbody tr.mar-ui-table__row')).toHaveCount(20);
   expect(
@@ -110,17 +131,13 @@ test('Desktop management requests backend pages and push-all ignores the current
   expect(queries.at(-1)?.get('sortOrder')).toBe('desc');
   await page.locator('.mar-resource-filters input').first().fill('Fixture Node 44');
   await expect(table.locator('tbody tr.mar-ui-table__row')).toHaveCount(1);
-  const upgraded: string[] = [];
-  await page.route('**/api/nodes/*/upgrade', (route) => {
-    upgraded.push(new URL(route.request().url()).pathname.split('/')[3]!);
-    return json(route, { accepted: true });
-  });
+  const upgraded = await captureUpgrades(page);
   await page.getByRole('button', { name: '推送全部', exact: true }).click();
   const confirmation = page.locator('.mar-message-box');
-  await expect(confirmation).toContainText('45');
+  await expect(confirmation).toContainText('46');
   await confirmation.getByRole('button', { name: '推送全部', exact: true }).click();
-  await expect.poll(() => upgraded.length).toBe(45);
-  expect(new Set(upgraded).size).toBe(45);
+  await expect.poll(() => upgraded.length).toBe(46);
+  expect(upgraded.sort()).toEqual([...personalNodeIds, 'organization']);
   expect(
     queries.filter((query) => !query.has('page') && query.get('management') === 'all')
   ).toHaveLength(1);
@@ -176,13 +193,14 @@ test('Registry scope separates personal, organization and foreign deletion-only 
 }) => {
   const queries = await setupNodes(page);
   const panel = page.locator('.resource-management-panel');
-  await expect(panel.getByRole('radio', { name: '全部节点' })).toBeChecked();
-  await panel.locator('label').filter({ hasText: '我的节点' }).click();
+  await expect(panel.getByRole('radio', { name: '我的节点' })).toBeChecked();
   await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('PERSONAL');
   expect(queries.at(-1)?.has('management')).toBe(false);
   await expect(panel.getByRole('columnheader', { name: '归属' })).toHaveCount(0);
   await panel.locator('label').filter({ hasText: '组织节点' }).click();
   await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('ORGANIZATION');
+  await page.reload();
+  await expect(panel.getByRole('radio', { name: '组织节点' })).toBeChecked();
   const deleted: string[] = [];
   await page.route('**/api/management/nodes/private', (route) => {
     deleted.push(route.request().method());
@@ -207,6 +225,9 @@ test('Registry scope separates personal, organization and foreign deletion-only 
     })
   );
   await panel.locator('label').filter({ hasText: '全部节点' }).click();
+  await expect(page).toHaveURL(/nodes[.]scope=ALL/);
+  await page.reload();
+  await expect(panel.getByRole('radio', { name: '全部节点' })).toBeChecked();
   const row = panel.getByRole('row').filter({ hasText: 'Other machine' });
   await expect(row).toBeVisible();
   await expect(row.getByRole('button')).toHaveCount(1);
@@ -222,6 +243,8 @@ test('Switching ownership scope discards a pending push-all preview', async ({ p
   await setupNodes(page);
   const panel = page.locator('.resource-management-panel');
   await expect(panel.getByText('Fixture Node 00', { exact: true })).toBeVisible();
+  await panel.getByRole('radio', { name: '全部节点' }).check();
+  await expect(panel.getByRole('columnheader', { name: '归属', exact: true })).toBeVisible();
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await page.route('**/api/management/nodes', async (route) => {
@@ -239,16 +262,62 @@ test('Switching ownership scope discards a pending push-all preview', async ({ p
   await push.click();
   const preview = page.locator('.mar-message-box');
   await expect(preview).toContainText('45');
+  const upgraded = await captureUpgrades(page);
   await preview.getByRole('button', { name: '取消' }).click();
+  await expect(push).toBeEnabled();
+  expect(upgraded).toEqual([]);
+  await push.click();
+  await preview.getByRole('button', { name: '推送全部', exact: true }).click();
+  await expect.poll(() => upgraded.length).toBe(45);
+  expect(upgraded.sort()).toEqual(personalNodeIds);
 });
 
-test('Organization managers default to their subtree without a global registry', async ({
+test('An empty personal workspace list stays personal even after viewing all nodes', async ({
+  page
+}) => {
+  await setupNodes(page);
+  const panel = page.locator('.resource-management-panel');
+  await panel.getByRole('radio', { name: '全部节点' }).check();
+  await expect(page).toHaveURL(/nodes[.]scope=ALL/);
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/resources*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('resourceType') !== 'WORKSPACE') return route.fallback();
+    requests.push(query);
+    return json(route, {
+      nodes: [],
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false
+    });
+  });
+  await page.getByRole('button', { name: '工作区', exact: true }).click();
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  await expect(panel.getByRole('radio', { name: '我的工作区' })).toBeChecked();
+  await expect(panel.locator('.mar-ui-table__row')).toHaveCount(0);
+  expect(requests.every((q) => q.get('ownerType') === 'PERSONAL' && !q.has('management'))).toBe(
+    true
+  );
+});
+
+test('Organization managers start with personal nodes and can switch to their subtree', async ({
   page
 }) => {
   const queries = await setupNodes(page, false, 'ORG_ADMIN');
   const panel = page.locator('.resource-management-panel');
-  await expect(panel.getByRole('radio', { name: '组织节点' })).toBeChecked();
+  await expect(panel.getByRole('radio', { name: '我的节点' })).toBeChecked();
+  await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('PERSONAL');
   await expect(panel.getByRole('radio')).toHaveCount(2);
+  const link = new URL(page.url());
+  link.searchParams.set('nodes.scope', 'ALL');
+  link.searchParams.set('nodes.ownerType', 'PERSONAL');
+  link.searchParams.set('nodes.ownerUser', '2');
+  await page.goto(link.href);
+  await expect(panel.getByRole('radio', { name: '我的节点' })).toBeChecked();
+  await expect(page).not.toHaveURL(/nodes[.](scope|ownerType|ownerUser)=/);
+  await panel.getByRole('radio', { name: '组织节点' }).check();
   await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('ORGANIZATION');
   expect(queries.at(-1)?.has('management')).toBe(false);
 });

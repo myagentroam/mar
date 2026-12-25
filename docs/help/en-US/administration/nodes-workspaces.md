@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Manage Nodes and Workspaces
@@ -9,7 +9,8 @@ Use **Admin → Nodes** to register hosts, review their status, and manage upgra
 
 ## Check your permissions
 
-- In **Admin → Nodes** or **Admin → Workspaces**, choose **My nodes** or **My workspaces** for your personal registrations. Organization administrators start with their organization and its descendants. System administrators start with **All nodes** or **All workspaces**. With only one scope, there is no switch.
+- **Admin → Nodes** and **Admin → Workspaces** default to **My nodes** and **My workspaces** for everyone, including administrators. If the list is empty, administrators can switch to **Organization nodes** or **Organization workspaces** to see their organization and its descendants. System administrators can also select **All nodes** or **All workspaces**. The switch is hidden when only one scope is available.
+- Refreshing the page or opening a link with a selected scope restores that scope if you still have access. Otherwise, the list shows your own registrations.
 - For another user’s personal Node or Workspace, a system administrator can only review basic registration information and remove the registration. Check the owner and the impact before confirming. You cannot open details, edit settings, push an upgrade, share the resource, or access its files, terminals or Agents.
 - You can inspect Nodes and Workspaces shown in the **Work** resource tree. Registering and grouping Workspaces require permission to register a Workspace on the Node. Unregistering a Workspace requires permission to manage it, except when a system administrator removes another user’s personal registration as described above. Renaming and managing secrets have separate permissions.
 
@@ -19,7 +20,7 @@ Use **Admin → Nodes** to register hosts, review their status, and manage upgra
 2. Copy the one-time registration key before closing the confirmation dialog. Keep it private. Follow [Install and Register a Node](../deployment/node-installation.md) on the host. Confirm the Node is online and check its platform, version, and supported Agents.
 3. In **Work**, open **More** beside the Node and [register the directory](../getting-started/register-workspace.md). The new Workspace opens automatically. Check that an authorized user can open it and see the expected files.
 
-Admin lists show 20 entries per page. Filtering and sorting cover all resources you manage. The **Work** tree is not limited to that page; its filter only searches loaded names, groups, and paths.
+Admin lists show 20 entries per page. Filtering and sorting apply to all resources in the selected scope. The **Work** tree is not limited to that page; its filter only searches loaded names, groups, and paths.
 
 If you manage an organization resource, select **Grant** beside its Node or Workspace to grant or revoke access. You can close the dialog while the list loads, but not while a grant or revocation is being submitted. Check the resource and recipient in the result message. If the list fails to load or the result is unclear, reopen the same resource’s grant list to verify access before trying again.
 

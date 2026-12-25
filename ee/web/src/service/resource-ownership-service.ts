@@ -91,11 +91,9 @@ export function createResourceOwnershipService(
     'organization',
     'ownerUser'
   ]);
-  const scope = ref(
-    scopes.value.find((item) => item === initialFilters.scope) ?? scopes.value.at(-1)!
-  );
+  const scope = ref(scopes.value.find((item) => item === initialFilters.scope) ?? 'PERSONAL');
   watch(scopes, (options) => {
-    if (!options.some((item) => item === scope.value)) scope.value = options.at(-1)!;
+    if (!options.some((item) => item === scope.value)) scope.value = 'PERSONAL';
   });
   const effectiveType = computed(() => (scope.value === 'ALL' ? ownerType.value : scope.value));
   watch(scope, () => {
@@ -112,13 +110,17 @@ export function createResourceOwnershipService(
     ownerOrganizationId.value = ownerFilterId(initialFilters.organization);
   if (scope.value === 'ALL' && effectiveType.value === 'PERSONAL')
     ownerUserId.value = ownerFilterId(initialFilters.ownerUser);
-  watch([scope, ownerType, ownerOrganizationId, ownerUserId], () =>
-    replaceManagementUrlValues(urlNamespace, {
-      scope: scope.value === scopes.value.at(-1) ? undefined : scope.value,
-      ownerType: ownerType.value || undefined,
-      organization: ownerOrganizationId.value,
-      ownerUser: ownerUserId.value
-    })
+  // A personal fallback must not leave a broader scope in a copied or reloaded link.
+  watch(
+    [scope, ownerType, ownerOrganizationId, ownerUserId],
+    () =>
+      replaceManagementUrlValues(urlNamespace, {
+        scope: scope.value === 'PERSONAL' ? undefined : scope.value,
+        ownerType: ownerType.value || undefined,
+        organization: ownerOrganizationId.value,
+        ownerUser: ownerUserId.value
+      }),
+    { immediate: scope.value === 'PERSONAL' && Object.keys(initialFilters).length > 0 }
   );
   watch(ownerType, (value) => {
     if (value === 'PERSONAL') ownerOrganizationId.value = undefined;

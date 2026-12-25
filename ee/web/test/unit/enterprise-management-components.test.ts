@@ -113,6 +113,10 @@ describe('Enterprise management components', () => {
       });
       try {
         await flushComponent();
+        const all = view.findAll('input').find((node) => node.props.value === 'ALL')!;
+        await trigger(all, 'onChange');
+        await flushComponent();
+        expect(request.mock.calls.some(([path]) => path.includes('management=all'))).toBe(true);
         const actionRows = view
           .findAll('div')
           .filter((node) => node.props['class'] === 'mar-row-actions');
