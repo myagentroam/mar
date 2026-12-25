@@ -487,7 +487,9 @@ for (const mobile of [false, true])
       await page.goto('/console?view=management&management=connectors');
       await expect(page.locator('.connector-management')).toBeVisible();
       await capture('connectors');
-      await page.locator('.connector-management .mar-table-actions button').first().click();
+      const actions = page.locator('.connector-management .mar-table-actions');
+      await expect(actions.getByRole('button')).toHaveText(['刷新', '添加连接器']);
+      await actions.getByRole('button', { name: '添加连接器', exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
       await capture('connector-edit');
       await page.route('**/api/admin/mar-agent/models', (r) => json(r, { models: [] }));

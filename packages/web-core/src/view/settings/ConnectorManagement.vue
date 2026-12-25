@@ -645,6 +645,9 @@ onBeforeUnmount(() => {
 <template>
   <section class="connector-management">
     <div class="mar-table-actions">
+      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="refresh">{{
+        translate('marAgentModels.refresh')
+      }}</MarButton>
       <MarButton
         v-if="writable"
         type="primary"
@@ -653,9 +656,6 @@ onBeforeUnmount(() => {
         @click="startCreate"
         >{{ translate('marAgentModels.connectorNew') }}</MarButton
       >
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="refresh">{{
-        translate('marAgentModels.refresh')
-      }}</MarButton>
     </div>
     <MarTable
       :data="rows"
@@ -776,7 +776,7 @@ onBeforeUnmount(() => {
           ? 'marAgentModels.connectorUpdate'
           : editing
             ? 'marAgentModels.connectorEdit'
-            : 'marAgentModels.connectorNewTitle'
+            : 'marAgentModels.connectorNew'
       )
     "
     width="min(620px, calc(100vw - 32px))"

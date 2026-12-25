@@ -90,7 +90,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     const labels =
       locale === 'zh-CN'
         ? {
-            add: '新建',
+            add: '添加连接器',
             kind: '连接器类型',
             create: '创建',
             name: '图片生成',
@@ -103,7 +103,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
             proxy: 'SOCKS5 代理'
           }
         : {
-            add: 'New',
+            add: 'Add connector',
             kind: 'Connector type',
             create: 'Create',
             name: 'Image generation',
@@ -414,7 +414,7 @@ test('installation never opens a replacement version for credential entry', asyn
     });
   });
   await page.goto(fixture.url + 'connector-management.html?locale=en-US');
-  await page.getByRole('button', { name: 'New', exact: true }).click();
+  await page.getByRole('button', { name: 'Add connector', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Connector type' }).click();
   await page.getByRole('option', { name: 'Custom connector' }).click();
@@ -666,7 +666,7 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
     ).setFiles({ name: 'hello.zip', mimeType: 'application/zip', buffer: Buffer.from('fixture') });
   };
   await expect(page.getByRole('link')).toHaveCount(0);
-  await button('New').click();
+  await button('Add connector').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Connector type' }).click();
   await page.getByRole('option', { name: 'Custom connector' }).click();
@@ -774,11 +774,11 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
   );
   await button('Refresh').click();
   await expect(page.getByRole('table').getByText('No data')).toBeVisible();
-  await expect(button('New')).toBeDisabled();
+  await expect(button('Add connector')).toBeDisabled();
   await expect(button('Edit')).toHaveCount(0);
   await page.unroute('**/api/connectors/instances');
   await button('Refresh').click();
-  await expect(button('New')).toBeEnabled();
+  await expect(button('Add connector')).toBeEnabled();
   await expect(button('Edit')).toBeVisible();
 });
 
@@ -896,7 +896,7 @@ test('ImageGen submits a resource binding instead of the proxy URL', async ({ pa
     });
   });
   await page.goto(fixture.url + 'connector-management.html?locale=zh-CN');
-  await page.getByText('新建', { exact: true }).click();
+  await page.getByText('添加连接器', { exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: '连接器类型' }).click();
   await page.getByRole('option', { name: '图片生成' }).click();

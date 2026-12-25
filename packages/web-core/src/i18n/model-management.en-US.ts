@@ -75,8 +75,7 @@ export const modelManagementEnUS = {
     keyOnce: 'Save this value now. You cannot view it again after closing this dialog.',
     keyValue: 'API key',
     keySummary: 'Manage keys for the MAR API.',
-    connectorNew: 'New',
-    connectorNewTitle: 'New connector',
+    connectorNew: 'Add connector',
     connectorCreate: 'Create',
     connectorKind: 'Connector type',
     connectorKindPlaceholder: 'Select a connector type',
@@ -86,7 +85,7 @@ export const modelManagementEnUS = {
     connectorType: 'Type',
     connectorDuplicate:
       'This owner already has this connector. Edit the existing instance or choose another owner.',
-    connectorEmpty: 'No connectors yet. Select New to add one.',
+    connectorEmpty: 'No connectors yet.',
     connectorPackage: 'Connector package',
     connectorChoose: 'Choose file',
     connectorUpdate: 'Update version',

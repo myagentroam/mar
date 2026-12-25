@@ -238,13 +238,13 @@ If page fetching is unavailable, check the Node service environment using [Insta
 
 ## Connector configuration and image generation
 
-Under **Admin → Connectors**, the list shows only existing instances you can manage. Select **New**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen and Media Tools each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
+Under **Admin → Connectors**, the list shows only existing instances you can manage. Select **Add connector**, choose a built-in connector and its owner, then configure it and select **Create**. ImageGen and Media Tools each have at most one instance per personal or organization owner. Authorized administrators manage organization instances and grant connector use. For script connectors, credential handles are not a security sandbox: other commands in the same execution may also read the raw API key or proxy credentials available to the script. Use dedicated, quota-limited, rotatable credentials. Connector configuration is independent of MAR Agent text models, the OAuth credential catalog, Compact, Skill installation, and MCP configuration.
 
 **Media Tools** edits files locally without API keys or uploads. Ask the Agent to mix music with narration, join video clips, extract a frame or add selectable or burned-in subtitles. It works in Run, Plan and conversations. For a processing error, ask the Agent to check `ffmpeg -version` and the available codecs in the same session. Either bundled or system FFmpeg works. If the command fails to start, ask the administrator to check installation and permissions.
 
 **Speech Tools** is a separate custom connector. Upgrading does not transfer speech keys, grants or template associations from Media Tools. Transcription sends the selected audio to a remote service; synthesis sends the text and returns MP3 audio. Check the result before repeating a request.
 
-1. Under **New → Custom connector**, choose the owner and upload a trusted `speech-tools.zip`. Only enable it after checking the settings.
+1. Under **Add connector → Custom connector**, choose the owner and upload a trusted `speech-tools.zip`. Only enable it after checking the settings.
 2. Choose the service in **Provider**. Select the transcription and synthesis models and a default voice. Enter the API key for each service you use and optionally a SOCKS5 proxy. Saving a different provider discards the previous keys and proxy. Enable the instance, check target activation and wait for synchronization.
 3. Ask the Agent to list available models or voices. This reads local settings without generating audio. You can override the model or voice for one request. For timestamps, ask for word or segment timing in JSON. If the default is `gpt-transcribe`, select `whisper-1` for that request. If timing is unavailable, choose another supported model or request plain text.
 
@@ -299,7 +299,7 @@ On Linux, conversations use `/opt/mar/packages` first. Only when that entry is a
 
 For personal packages, use real directories without symlinks from the home directory through the package and command directories. They must be owned by the service account or root and not writable by group or others. On shared Nodes, publish reviewed dependencies under `/opt/mar/releases/<version>` and point `/opt/mar/packages` at the release. Keep the tree and its parents root-owned and non-writable by group and others. Keep the previous release until active runs finish. Never store credentials or user files in dependency directories.
 
-In **Connectors → New**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration.
+In **Connectors → Add connector**, choose **Custom connector** and an owner, select a ZIP package and click **Create**. Configuration opens after installation. If the version has changed, review the current version and open **Edit** manually. Canceling leaves the instance disabled for later configuration.
 
 New instances start with both switches off. Review the source and scripts first: scripts can access the workspace and credentials available during the run. In **Edit**, switch on **Enabled**, then choose where to use the connector:
 

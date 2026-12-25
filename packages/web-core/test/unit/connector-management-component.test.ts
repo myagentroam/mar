@@ -94,6 +94,15 @@ describe('Connector management component', () => {
           .find((node) => textContent(node).trim() === i18n.global.t('marAgentModels.' + key))!;
       const table = () => view.findAll('MarTable')[0]!.props['data'];
       expect(table()).toHaveLength(1);
+      expect(
+        view
+          .findAll('MarButton')
+          .slice(0, 2)
+          .map((node) => textContent(node).trim())
+      ).toEqual([
+        i18n.global.t('marAgentModels.refresh'),
+        i18n.global.t('marAgentModels.connectorNew')
+      ]);
       await trigger(button('connectorNew'), 'onClick');
       await trigger(view.findAll('MarSelect')[0]!, 'onUpdate:modelValue', 'imagegen');
       expect(button('connectorCreate').props['disabled']).toBe(true);
