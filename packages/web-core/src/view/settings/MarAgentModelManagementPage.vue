@@ -716,6 +716,7 @@ function changeProtocol(protocol: ProtocolChoice): void {
 
 function startSorting() {
   if (!canAdjustOrder.value) return;
+  modelDialogSequence += 1;
   managedModels.invalidateRead();
   order.startSorting();
 }
@@ -1339,6 +1340,8 @@ async function importCatalogModels(): Promise<void> {
       ...(ownership === undefined ? {} : { ownership })
     };
     await catalogInteraction.importModels(sequence, credential.id, request, async (result) => {
+      if (result.items.some((item) => item.status === 'CREATED'))
+        managedModels.invalidateMembership();
       importResult.value = result;
       catalogDialog.value = false;
       showMessage(translate('marAgentModels.codexImportSucceeded'), 'success');

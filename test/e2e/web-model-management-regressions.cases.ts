@@ -364,9 +364,11 @@ for (const english of [false, true]) {
     const modelRows = modelPanel.locator('.mar-ui-table__row');
     await expect(modelRows).toHaveCount(21);
     await expect(modelPanel.getByRole('columnheader').getByRole('button')).toHaveCount(0);
-    await expect(
-      modelPanel.getByRole('button', { name: english ? 'Adjust order' : '调整排序', exact: true })
-    ).toBeEnabled();
+    const adjustOrder = modelPanel.getByRole('button', {
+      name: english ? 'Adjust order' : '调整排序',
+      exact: true
+    });
+    await expect(adjustOrder).toBeEnabled();
     await expect(modelPanel.locator('.mar-ui-pagination')).toHaveCount(0);
     await expect(modelRows.last()).toContainText('Model 21');
     const actionsBounds = await modelPanel.locator('.mar-table-actions').boundingBox();
@@ -416,8 +418,27 @@ for (const english of [false, true]) {
       const row = page.locator('.mar-ui-table__row').filter({ hasText: name });
       await row.getByRole('button', { name: strings.remove, exact: true }).click();
       const confirmation = page.locator('.mar-message-box');
-      await confirmation.getByRole('button', { name: strings.remove, exact: true }).click();
+      const read = Promise.withResolvers<void>();
+      await page.route(
+        '**/api/admin/mar-agent/models',
+        async (route) => {
+          await read.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+      try {
+        await confirmation.getByRole('button', { name: strings.remove, exact: true }).click();
+        await expect(confirmation).not.toBeVisible();
+        await expect(adjustOrder).toBeDisabled();
+        await expect(
+          modelPanel.getByRole('button', { name: strings.add, exact: true })
+        ).toBeEnabled();
+      } finally {
+        read.resolve();
+      }
       await expect(row).toHaveCount(0);
+      await expect(adjustOrder).toBeEnabled();
       await expect(modelRows).toHaveCount(index === 0 ? 20 : 19);
       await expect(modelPanel.locator('.mar-ui-pagination')).toHaveCount(0);
     }
@@ -1067,7 +1088,27 @@ for (const english of [false, true]) {
         .getByRole('combobox')
     ).toContainText(english ? 'Personal' : '个人');
     await selectOrganization(page, reopenedCopy, strings);
-    await reopenedCopy.getByRole('button', { name: strings.save, exact: true }).click();
+    const read = Promise.withResolvers<void>();
+    await page.route(
+      '**/api/admin/mar-agent/models',
+      async (route) => {
+        await read.promise;
+        await route.fallback();
+      },
+      { times: 1 }
+    );
+    const adjustOrder = page.getByRole('button', {
+      name: english ? 'Adjust order' : '调整排序',
+      exact: true
+    });
+    try {
+      await reopenedCopy.getByRole('button', { name: strings.save, exact: true }).click();
+      await expect(reopenedCopy).not.toBeVisible();
+      await expect(adjustOrder).toBeDisabled();
+    } finally {
+      read.resolve();
+    }
+    await expect(adjustOrder).toBeEnabled();
 
     await expect(
       page.getByRole('tabpanel', { name: strings.modelTab }).locator('.mar-ui-table__row').last()

@@ -548,6 +548,99 @@ describe('Model management component behavior', () => {
     }
   });
 
+  it('discards a pending duplicate form when ordering takes over the model list', async () => {
+    const details = deferred<unknown>();
+    const base = requestFixture([model, { ...model, id: 'model-2' }]);
+    const request = (path: string, init?: RequestInit) =>
+      path.endsWith('/connection') ? details.promise : base(path, init);
+    const view = renderComponent(Page, {
+      request,
+      canManageModels: true,
+      writable: true,
+      nodes: []
+    });
+    try {
+      await flushComponent();
+      const opening = trigger(button(view, messages.duplicate), 'onClick');
+      await flushComponent();
+      await trigger(button(view, messages.adjustOrder), 'onClick');
+      details.resolve({ details: { socks5Url: null } });
+      await opening;
+      expect(button(view, messages.saveOrder)).toBeDefined();
+      expect(view.findAll('MarDialog')).toHaveLength(0);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each(['add', 'duplicate', 'remove'] as const)(
+    'requires a complete model list after %s before accepting an order',
+    async (action) => {
+      const path = '/api/admin/mar-agent/models';
+      const before = [model, { ...model, id: 'model-2' }, { ...model, id: 'model-3' }];
+      const after =
+        action === 'remove' ? before.slice(1) : [...before, { ...model, id: 'model-4' }];
+      const base = requestFixture(before);
+      const pending = Promise.withResolvers<unknown>();
+      let changed = false;
+      let reads = 0;
+      const request = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === path + '/order') return {};
+        if (init?.method === 'POST' || init?.method === 'DELETE') {
+          changed = true;
+          return {};
+        }
+        if (url === path && changed) return ++reads === 1 ? pending.promise : { models: after };
+        return base(url, init);
+      });
+      vi.spyOn(MarMessageBox, 'confirm').mockImplementation(async (_message, _title, options) => {
+        await options?.submit?.(new AbortController().signal);
+        return 'confirm' as const;
+      });
+      const view = renderComponent(
+        Page,
+        { request, canManageModels: true, writable: true, nodes: [] },
+        {},
+        { validate: async () => true }
+      );
+      try {
+        await flushComponent();
+        if (action !== 'remove') await trigger(button(view, messages[action]), 'onClick');
+        const saving = trigger(
+          button(view, action === 'remove' ? messages.remove : messages.save),
+          'onClick'
+        );
+        await flushComponent();
+        expect(reads).toBe(1);
+        const adjust = () => button(view, messages.adjustOrder);
+        expect(adjust().props.disabled).toBe(true);
+        expect(button(view, messages.add).props.disabled).not.toBe(true);
+        await trigger(adjust(), 'onClick');
+        expect(button(view, messages.saveOrder)).toBeUndefined();
+        if (action === 'duplicate') {
+          pending.reject(new Error('Directory unavailable'));
+          await saving;
+          expect(adjust().props.disabled).toBe(true);
+          expect(button(view, messages.refresh).props.disabled).toBe(false);
+          await trigger(button(view, messages.refresh), 'onClick');
+        } else {
+          pending.resolve({ models: after });
+          await saving;
+        }
+        expect(adjust().props.disabled).toBe(false);
+        await trigger(adjust(), 'onClick');
+        await trigger(button(view, messages.saveOrder), 'onClick');
+        expect(request).toHaveBeenCalledWith(path + '/order', {
+          method: 'PUT',
+          body: JSON.stringify({ modelIds: after.map((item) => item.id) })
+        });
+      } finally {
+        pending.resolve({ models: after });
+        view.unmount();
+      }
+    }
+  );
+
   it('loads the full authoritative model set, preserves protocol labels and refreshes without paging', async () => {
     const models = Array.from({ length: 27 }, (_, index) => ({
       ...model,

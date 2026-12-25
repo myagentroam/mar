@@ -79,6 +79,13 @@ export function createModelManagementCollectionService(
     }
   }
 
+  // Keep the visible rows, but require a full read started after the membership change
+  // before an order can use their IDs. A failed background read must not restore readiness.
+  function invalidateMembership(): void {
+    ready.value = false;
+    invalidateRead();
+  }
+
   async function commitModelMutation(
     endpoint: string,
     init: RequestInit
@@ -91,6 +98,7 @@ export function createModelManagementCollectionService(
       throw error;
     }
     if (disposed) return undefined;
+    if (init.method === 'POST' || init.method === 'DELETE') invalidateMembership();
     return canRefresh()
       ? {
           refresh: load(false).then(
@@ -144,6 +152,7 @@ export function createModelManagementCollectionService(
   }
 
   return {
+    invalidateMembership,
     invalidateRead,
     models,
     loading,
