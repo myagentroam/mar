@@ -373,7 +373,7 @@ describe('system prompt', () => {
     } as const;
     const id = 'core:tool-call-preference';
     const preference =
-      'When you already know which tool calls are needed and none needs to wait for another, prefer issuing them together.';
+      'Prefer issuing independent tool calls together. Wait for prerequisites to finish before starting dependent calls.';
     const request = splitContextualPrompt({
       text: buildSystemPrompt(input),
       sections: buildSystemPromptSections(input)

@@ -22,7 +22,7 @@ export const progressCommunicationPrompt =
   '# Progress communication\nKeep the user informed during extended work. Share meaningful progress, findings, changes of direction, or blockers when useful.\n\nStart working directly when the next step is clear. Avoid routine announcements, tool-by-tool narration, and repeated status updates.';
 
 export const toolCallPreferencePrompt =
-  '# Tool calls\nWhen you already know which tool calls are needed and none needs to wait for another, prefer issuing them together.';
+  '# Tool calls\nPrefer issuing independent tool calls together. Wait for prerequisites to finish before starting dependent calls.';
 
 export function environmentPrompt(input: { mode: ExecutionMode; worktreeRoot?: string }): string {
   const worktreeFact = input.worktreeRoot

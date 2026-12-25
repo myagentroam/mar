@@ -431,6 +431,8 @@ describe('QuickJS Code Mode', () => {
     const description = codeModeToolDefinition.description;
     for (const removed of [
       'catalog.tools',
+      'split/match',
+      'Run independent calls concurrently',
       'Promise.all',
       'sequential await',
       'Examples (',
@@ -438,6 +440,8 @@ describe('QuickJS Code Mode', () => {
       'result.data.results[0].text'
     ])
       expect(description).not.toContain(removed);
+    expect(description).toContain('Keep related calls in one cell');
+    expect(description).toContain('Process results in JavaScript and observe only what you need.');
     expect(description).toContain('returns an awaitable');
     expect(description).toContain('unconsumed tool calls or pending operations');
     expect(description).not.toContain(
