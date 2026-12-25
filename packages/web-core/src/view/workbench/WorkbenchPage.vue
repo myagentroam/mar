@@ -1,8 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
-import {
-  createSettingsNavigation,
-  settingsNavigationKey
-} from '../../service/settings-navigation.js';
+import { settingsNavigationKey } from '../../service/settings-navigation.js';
 import OperatorStatus from './OperatorStatus.vue';
 import ExtensionPreviewBar from '../mini-apps/ExtensionPreviewBar.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -23,7 +20,8 @@ import { useI18n } from 'vue-i18n';
 
 import WorkspaceGroupMoveDialog from '../workspace/WorkspaceGroupMoveDialog.vue';
 import { workspaceMenuKey } from '../workspace/workspace-menu.js';
-import { computed, provide, ref, watchEffect } from 'vue';
+import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
+import { onMounted, onBeforeUnmount, computed, provide, ref, watchEffect } from 'vue';
 import { observeWorkbenchViewport } from '../../service/workbench-viewport.js';
 import NodeDetailsDialogs from '../settings/NodeDetailsDialogs.vue';
 import type { NodeDetailsData, WorkspaceDetailsData } from '../../model/node-details.js';
@@ -34,12 +32,14 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ openWorkspaceDetails: [nodeId: string, workspace: Workspace] }>();
 const { t } = useI18n();
-const sections = createSettingsNavigation((section) => {
-  const app = props.page.application;
-  if (app.view !== 'settings') app.selectNavigation('settings');
-  app.selectSettingsSection(section);
-});
+const sections = props.page.application.sections;
 provide(settingsNavigationKey, sections);
+const contextHistory = createMobileLayerHistoryService({
+  isOpen: () => !gated.value && props.page.application.canReturn,
+  close: () => props.page.application.returnContext()
+});
+onMounted(() => contextHistory.start());
+onBeforeUnmount(() => contextHistory.dispose());
 const shell = ref<HTMLElement>();
 const gated = computed(
   () =>
@@ -238,7 +238,7 @@ function closeStandaloneFileWindow(): void {
           (section) =>
             section === page.application.settingsSection
               ? page.application.selectSettingsSection(section)
-              : sections.open(section)
+              : sections.request(() => page.application.selectSettingsSection(section))
         "
         @select-management="
           (section) =>
@@ -260,13 +260,8 @@ function closeStandaloneFileWindow(): void {
         @reorder-workspace="page.tree.reorderWorkspace"
         @move-workspace-to-group="page.tree.moveWorkspaceToGroup"
         @remove-workspace="page.tree.removeWorkspace"
-        @open-notification="
-          (notice) =>
-            notice.target || notice.action === 'RELOAD_PAGE'
-              ? sections.request(() => page.application.openWorkbenchNotification(notice))
-              : page.application.openWorkbenchNotification(notice)
-        "
-        @open-recent-run="(run) => sections.request(() => page.application.openRecentRun(run))"
+        @open-notification="page.application.openWorkbenchNotification"
+        @open-recent-run="page.application.openRecentRun"
         @open-session-target="page.selection.openSessionGroupTarget"
         @retry-upload="page.uploads.retryWorkspaceUpload"
         @cancel-upload="page.uploads.cancelWorkspaceUpload"

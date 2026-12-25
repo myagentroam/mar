@@ -1,4 +1,5 @@
 import { ref } from 'vue';
+import { createSettingsNavigation } from '../../src/service/settings-navigation.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceTarget } from '../../src/model/workbench.js';
 import {
@@ -106,7 +107,9 @@ describe('Workspace notification navigation', () => {
     );
   });
 
-  function guardedNavigation() {
+  function guardedNavigation(
+    guards: Partial<Parameters<typeof createWorkbenchTargetNavigation>[0]> = {}
+  ) {
     const target = { nodeId: 'node-2', workspaceId: 'workspace-2' };
     const workspaceTarget = ref<WorkspaceTarget>(target);
     const openLinkedSchedule = vi.fn();
@@ -118,6 +121,7 @@ describe('Workspace notification navigation', () => {
     const chatRevision = ref(0);
     const view = ref<WorkbenchView>('nodes');
     const navigation = createWorkbenchTargetNavigation({
+      ...guards,
       chatRevision: () => chatRevision.value,
       dismissDialogs,
       workspaceTarget,
@@ -169,6 +173,66 @@ describe('Workspace notification navigation', () => {
     };
   }
 
+  it('shares one decision for runs and notifications but never guards read-only actions', async () => {
+    const authorizeTarget = vi.fn(() => false);
+    const sections = createSettingsNavigation(() => {});
+    sections.register({ editing: () => true, authorize: authorizeTarget, discard: vi.fn() });
+    const { navigation, entry, selectView } = guardedNavigation({ sections });
+    const begin = vi.fn(() => true);
+    const run = {
+      ...entry.target,
+      sessionTitle: 'Test',
+      runId: '1',
+      status: 'RUNNING',
+      runner: 'codex',
+      version: 1,
+      startedAt: 1,
+      sortAt: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      completedAt: null
+    } as const;
+    await navigation.openRecentRun(run);
+    await navigation.openWorkbenchNotification(entry, begin);
+    expect(authorizeTarget).toHaveBeenCalledTimes(2);
+    expect(begin).not.toHaveBeenCalled();
+    expect(selectView).not.toHaveBeenCalled();
+    authorizeTarget.mockReturnValue(true);
+    await navigation.openWorkbenchNotification(entry, () => false);
+    expect(selectView).not.toHaveBeenCalled();
+    await navigation.openRecentRun(run);
+    expect(selectView).toHaveBeenCalledExactlyOnceWith('nodes');
+    await navigation.openWorkbenchNotification(
+      {
+        id: 'preview',
+        source: 'local',
+        kind: 'web-update',
+        version: 'new',
+        createdAt: 1,
+        updatedAt: 1,
+        expiresAt: 100,
+        read: false
+      },
+      begin
+    );
+    expect(begin).toHaveBeenCalledOnce();
+    expect(authorizeTarget).toHaveBeenCalledTimes(4);
+  });
+  it('does not commit an invalid or superseded lookup after confirmation', async () => {
+    const lookup = Promise.withResolvers<boolean>();
+    const sections = createSettingsNavigation(() => {});
+    const validateTarget = vi.fn(async () => false).mockReturnValueOnce(lookup.promise);
+    const { navigation, entry, selectView } = guardedNavigation({ sections, validateTarget });
+    const begin = vi.fn(() => true);
+    const opening = navigation.openWorkbenchNotification(entry, begin);
+    sections.invalidate();
+    lookup.resolve(true);
+    await opening;
+    await navigation.openWorkbenchNotification(entry, begin);
+    expect(validateTarget).toHaveBeenCalledTimes(2);
+    expect(begin).not.toHaveBeenCalled();
+    expect(selectView).not.toHaveBeenCalled();
+  });
   it('does not override a new Chat selection while waiting for dismissal', async () => {
     const { navigation, view, chatRevision, entry, dismissDialogs, selectView } =
       guardedNavigation();
@@ -194,6 +258,32 @@ describe('Workspace notification navigation', () => {
     await navigation.openSessionGroupTarget(target);
     expect(selectView).toHaveBeenCalledExactlyOnceWith('conversations');
     expect(openConversationTarget).toHaveBeenCalledExactlyOnceWith('node', 'chat');
+  });
+
+  it('keeps the active order confirmation when a second click is refused', async () => {
+    const decision = Promise.withResolvers<boolean>();
+    const sections = createSettingsNavigation(() => {});
+    sections.register({
+      editing: () => true,
+      authorize: vi
+        .fn<() => boolean | Promise<boolean>>()
+        .mockReturnValue(false)
+        .mockReturnValueOnce(decision.promise),
+      discard: vi.fn()
+    });
+    const { navigation, entry, openNavigatedSession } = guardedNavigation({ sections });
+    const begin = vi.fn(() => true);
+    const first = navigation.openWorkbenchNotification(entry, begin);
+    await navigation.openWorkbenchNotification(
+      { ...entry, id: 'other', target: { ...entry.target, sessionId: 'other' } },
+      begin
+    );
+    expect(begin).not.toHaveBeenCalled();
+    decision.resolve(true);
+    await first;
+    expect(begin).toHaveBeenCalledOnce();
+    expect(openNavigatedSession).toHaveBeenCalledOnce();
+    expect(openNavigatedSession.mock.calls[0]?.[0]).toBe(entry.target.sessionId);
   });
 
   it('keeps the original navigation when another click is blocked by its confirmation', async () => {

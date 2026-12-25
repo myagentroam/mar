@@ -3490,10 +3490,14 @@ for (const mobile of [false, true])
       await page.route('**/api/conversations/node-1/' + item.id, (route) =>
         json(route, { conversation: item, project: null })
       );
+    const stops: string[] = [];
     const starts: string[] = [];
     for (const item of [conversation, second])
       await page.route('**/api/nodes/node-1/conversations/' + item.id + '/watch', async (route) => {
-        if (route.request().method() === 'DELETE') return json(route, {});
+        if (route.request().method() === 'DELETE') {
+          stops.push(item.id);
+          return json(route, {});
+        }
         starts.push(item.id);
         await fulfillMockConversationWatch(
           page,
@@ -3595,6 +3599,28 @@ for (const mobile of [false, true])
     await page.keyboard.press('Escape');
     await expect(actions).toHaveCount(0);
     await expect(titleButton).toBeFocused();
+    await page.route('**/api/auth/preferences/browser-use', (r) => json(r, { enabled: true }));
+    await page.route('**/api/auth/preferences/browser-settings', (r) =>
+      json(r, { cacheCleanupDays: 30 })
+    );
+    const contextBack = page.getByRole('button', { name: '返回来源', exact: true });
+    await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
+      json(route, { items: [], nodes: [], unavailableNodeIds: [], page: 1, pageSize: 20, total: 0 })
+    );
+    await text.fill('临时检查前的草稿');
+    await titleButton.click();
+    await actions.getByRole('menuitem', { name: '对话自动化', exact: true }).click();
+    await expect(page).toHaveURL(/view=automations/);
+    await expect(contextBack).toBeVisible();
+    await expect(page.locator('.workbench-header h1')).toHaveText('对话自动化');
+    await expect.poll(() => stops).toEqual([conversation.id]);
+    expect(starts).toEqual([conversation.id]);
+    if (mobile) await page.goBack();
+    else await contextBack.click();
+    await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(text).toHaveValue('临时检查前的草稿');
+    await expect.poll(() => starts).toEqual([conversation.id, conversation.id]);
+    await text.fill('');
     await titleButton.press('Enter');
     await actions.getByRole('menuitem', { name: '编辑标题', exact: true }).click();
     const prompt = page.locator('.mar-message-box');
@@ -3715,6 +3741,15 @@ for (const mobile of [false, true])
     await browserMenu.click();
     await openBrowser.click();
     await expect(aside.locator('.node-browser')).toBeVisible();
+    await aside.getByRole('button', { name: '浏览器命令' }).click();
+    await page.getByRole('menuitem', { name: '浏览器设置' }).click();
+    await expect(page.getByRole('heading', { name: '浏览器设置' })).toBeVisible();
+    await expect.poll(() => stops).toEqual([conversation.id, conversation.id]);
+    expect(starts).toEqual([conversation.id, conversation.id]);
+    if (mobile) await page.goBack();
+    else await contextBack.click();
+    await expect(aside.locator('.node-browser')).toBeVisible();
+    await expect(tab.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     await aside.getByRole('tab', { name: /文件/ }).click();
     await expect(aside.locator('.node-browser')).toHaveCount(0);
     await browserMenu.click();
@@ -3800,7 +3835,8 @@ for (const mobile of [false, true])
     await expect(tab.locator('.workspace-tab-running')).toBeVisible();
     await expect(other.locator('.workspace-tab-running')).toHaveCount(0);
     await expect(other.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
-    expect(starts).toEqual([conversation.id, second.id]);
+    expect(starts).toEqual([conversation.id, conversation.id, conversation.id, second.id]);
+    await expect.poll(() => stops).toEqual([conversation.id, conversation.id, conversation.id]);
     await expect(other).toBeInViewport({ ratio: 0.99 });
     await shot('second');
     await publishChatActivity(page, { status: 'IDLE', version: 11, updatedAt: 11 });

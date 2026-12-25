@@ -357,13 +357,13 @@ describe('Automations workbench', () => {
     'identifies the %s section and %s ownership with a title and summary (session context: %s)',
     async (section, ownership, sessionScoped, title, summary) => {
       const request = vi.fn().mockResolvedValue(taskPage([]));
-      const onBackToSchedules = vi.fn();
+      const onShowAllSchedules = vi.fn();
       const view = renderComponent(AutomationsPanel, {
         request,
         section,
         ownership,
         session: sessionScoped ? sessionContext : undefined,
-        onBackToSchedules
+        onShowAllSchedules
       });
       try {
         await flushComponent();
@@ -385,10 +385,10 @@ describe('Automations workbench', () => {
         if (section === 'mine' && sessionScoped) {
           const back = view
             .findAll('button')
-            .find((node) => textContent(node) === 'Back to My automations');
+            .find((node) => textContent(node) === 'View all automations');
           expect(back).toBeDefined();
           await trigger(back!, 'onClick');
-          expect(onBackToSchedules).toHaveBeenCalledOnce();
+          expect(onShowAllSchedules).toHaveBeenCalledOnce();
           expect(textContent(view.root)).toContain('No automations for this session.');
         }
       } finally {

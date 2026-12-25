@@ -2404,6 +2404,191 @@ test('Official extensions load together in the workbench and are skipped on safe
     await bot.locator('button#pet').press('Escape');
     await expect(bot.locator('#inbox .stats')).toBeHidden();
   }
+  await test.step('Bot checks the shared order guard for runs and target notifications', async () => {
+    const now = Date.now();
+    const models = ['First', 'Second'].map((name, index) => ({
+      name,
+      id: String(index),
+      modelId: name,
+      protocol: 'OPENAI_RESPONSES',
+      reasoningEfforts: ['medium'],
+      defaultReasoningEffort: 'medium'
+    }));
+    await page.route('**/api/mar-agent/models', (r) => r.fulfill({ json: { models } }));
+    await page.route('**/api/notifications', (r) =>
+      r.fulfill({
+        json: {
+          notifications: [
+            {
+              id: 'bot-notice',
+              kind: 'schedule',
+              title: 'Bot target',
+              message: 'Review this task',
+              createdAt: now,
+              updatedAt: now,
+              expiresAt: now + 300000,
+              read: true,
+              target: {
+                targetType: 'SCHEDULED_TASK',
+                nodeId: 'node-1',
+                workspaceId: 'workspace-1',
+                taskId: 'task-1',
+                taskName: 'Review',
+                reference: { kind: 'occurrence', id: 'attempt-1' }
+              }
+            }
+          ],
+          recentRuns: [
+            {
+              nodeId: 'node-1',
+              workspaceId: 'workspace-1',
+              sessionId: 'session-1',
+              sessionTitle: 'Bot review',
+              runId: 'run-1',
+              runner: 'codex',
+              status: 'RUNNING',
+              createdAt: now,
+              startedAt: now,
+              completedAt: null,
+              sortAt: now,
+              updatedAt: now,
+              version: 1
+            }
+          ]
+        }
+      })
+    );
+    await page.goto('/console?view=settings');
+    await page.getByRole('button', { name: '我的模型顺序', exact: true }).click();
+    const editor = page.getByTestId('personal-model-order');
+    const openRun = async () => {
+      await bot.locator('button#pet').click();
+      await bot.locator('#inbox nav button').last().click();
+      await bot.locator('#inbox article button').filter({ hasText: 'Bot review' }).click();
+    };
+    await editor.getByRole('button', { name: '调整我的顺序' }).click();
+    await editor.getByRole('button', { name: '向上移动 Second' }).click();
+    await openRun();
+    const dialog = page.locator('.mar-message-box');
+    await expect(dialog).toHaveCount(1);
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await expect(editor.getByRole('listitem').first()).toContainText('Second');
+    const gate = Promise.withResolvers<void>();
+    let writes = 0;
+    await page.route('**/api/mar-agent/models/order', async (r) => {
+      writes++;
+      await gate.promise;
+      await r.fulfill({ status: 204 });
+    });
+    try {
+      await editor.getByRole('button', { name: '保存排序' }).click();
+      await expect.poll(() => writes).toBe(1);
+      await openRun();
+      await expect(editor.getByRole('button', { name: '保存排序' })).toBeDisabled();
+      await expect(dialog).toHaveCount(0);
+    } finally {
+      gate.resolve();
+    }
+    await expect(editor.getByRole('button', { name: '调整我的顺序' })).toBeVisible();
+    expect(writes).toBe(1);
+    await editor.getByRole('button', { name: '调整我的顺序' }).click();
+    await editor.getByRole('button', { name: '向上移动 Second' }).click();
+    const lookup = '**/api/agent-sessions/session-1?nodeId=node-1';
+    await page.route(lookup, (r) =>
+      r.fulfill({ status: 404, json: { code: 'SESSION_NOT_FOUND', message: 'Session not found' } })
+    );
+    await openRun();
+    const failed = page.waitForResponse(
+      (r) => r.url().endsWith('session-1?nodeId=node-1') && r.status() === 404
+    );
+    await dialog.getByRole('button', { name: '放弃修改' }).click();
+    await failed;
+    await expect(editor.getByRole('listitem').first()).toContainText('Second');
+    await expect(editor.getByRole('button', { name: '保存排序' })).toBeEnabled();
+    await page.unroute(lookup);
+    const delayed = Promise.withResolvers<void>();
+    await page.route(
+      lookup,
+      async (r) => {
+        await delayed.promise;
+        await r.fulfill({ json: { session: { id: 'session-1', workspaceId: 'workspace-1' } } });
+      },
+      { times: 1 }
+    );
+    await openRun();
+    const oldRequest = page.waitForRequest((r) => r.url().endsWith('session-1?nodeId=node-1'));
+    try {
+      await dialog.getByRole('button', { name: '放弃修改' }).click();
+      await oldRequest;
+      await page
+        .getByRole('navigation', { name: '设置菜单' })
+        .getByRole('button', { name: '外观', exact: true })
+        .click();
+      await dialog.getByRole('button', { name: '取消' }).click();
+    } finally {
+      delayed.resolve();
+    }
+    const resolved = await (await oldRequest).response();
+    expect(resolved?.ok()).toBe(true);
+    await resolved!.finished();
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
+    await expect(editor.getByRole('listitem').first()).toContainText('Second');
+    await expect(editor.getByRole('button', { name: '保存排序' })).toBeEnabled();
+    const pending = Promise.withResolvers<void>();
+    await page.route(lookup, async (r) => {
+      await pending.promise;
+      await r.fulfill({ json: { session: { id: 'session-1', workspaceId: 'workspace-1' } } });
+    });
+    await openRun();
+    const read = page.waitForRequest((r) => r.url().endsWith('session-1?nodeId=node-1'));
+    await dialog.getByRole('button', { name: '放弃修改' }).click();
+    try {
+      await read;
+      await editor.getByRole('button', { name: '向下移动 Second' }).click();
+    } finally {
+      pending.resolve();
+    }
+    await page.unroute(lookup);
+    await expect(editor.getByRole('listitem').first()).toContainText('First');
+    await editor.getByRole('button', { name: '向上移动 Second' }).click();
+    const openNotice = async () => {
+      await bot.locator('button#pet').click();
+      await bot.locator('#inbox nav button').first().click();
+      await bot.locator('#inbox article button').filter({ hasText: 'Bot target' }).click();
+    };
+    await openNotice();
+    await dialog.getByRole('button', { name: '取消' }).click();
+    await expect(editor.getByRole('listitem').first()).toContainText('Second');
+    await page.route('**/api/automation-runs/attempt-1?*', (r) =>
+      r.fulfill({
+        json: {
+          occurrence: {
+            occurrenceId: 'attempt-1',
+            nodeId: 'node-1',
+            workspaceId: 'workspace-1',
+            taskId: 'task-1',
+            taskName: 'Review',
+            status: 'FAILED',
+            createdAt: now
+          }
+        }
+      })
+    );
+    await openNotice();
+    await dialog.getByRole('button', { name: '放弃修改' }).click();
+    await expect(page).toHaveURL(/view=automations/);
+    await expect(editor).not.toBeAttached();
+    await expect(dialog).toHaveCount(0);
+    await page.unroute('**/api/automation-runs/attempt-1?*');
+    await page.unroute('**/api/notifications');
+    await page.unroute('**/api/mar-agent/models');
+    await page.unroute('**/api/mar-agent/models/order');
+  });
   await page.goto('/console?extensions=off');
   await expect(shell).toBeVisible();
   await expect(bot).toHaveCount(0);

@@ -57,6 +57,14 @@ On mobile, select **Work** again from the logo menu to open the drawer. Choose *
 
 **Settings** opens **Appearance** on first use. Go to **My apps** to enable an app or update an extension, and **My model order** to rearrange the choices in your model picker. In **Settings → Personal Instructions**, Work combines **Common** with the selected Agent's instructions. **Chat** is independent: [set preferences for all your conversations](hosted-conversations.md#automatically-maintain-conversation-requirements) without changing any Workspace files. Appearance defaults to the dark color theme. Under **Settings → Appearance → Icon theme**, MAR File Icons is the only option. File icons are independent of interface colors, and appearance preferences stay in the current browser. About shows the current Web version, links to the documentation center, and groups major open-source components across Web, Server, Node/MAR Agent, bundled tools, icons, and the optional Computer Use Runtime. This is a selection, not a complete dependency inventory. "View Web third-party notices" covers Web only; consult the corresponding Server, Node, and optional runtime distributions for their license and notice files. The `@myagentroam/binaries` package used by Node contains tool materials under `vendor/ripgrep/` and `vendor/ctags/`. External Agents, SDKs, and separately installed tools remain subject to their own terms. Runtime status and License management remain under Admin > System Information.
 
+## Return after a quick change
+
+If you opened **Browser settings** from a Workspace or chat browser, select **Back to source** beside the title to return to your work. The same arrow takes you from **My model order** back to **MAR Agent Models**, or from **My apps** back to **MAR Mini Apps** or **Appearance**, depending on where you started.
+
+On mobile, use Back or your browser’s back gesture. Close any open dialog, drawer or tool first. Each shortcut adds one return step; switching categories does not. Switching modules from the main menu or reloading the page clears the return path. If the original item is no longer available, choose another one from the menu.
+
+If you have unsaved model order changes, cancel the prompt to keep editing. Wait for a pending save to finish. If a recent run or notification can no longer open its target, check your changes before choosing another destination.
+
 ## MAR Mini Apps
 
 Open [MAR Mini Apps](mini-apps.md) below **Automation** in the desktop activity rail to launch a published app. Notes is optional. [Copy old notes before upgrading](mini-apps.md#notes).

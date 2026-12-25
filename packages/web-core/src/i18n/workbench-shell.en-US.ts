@@ -189,7 +189,7 @@ export const workbenchShellEnUS = {
       allSummary: 'View all automations you have access to.',
       sessionTitle: 'Session automations',
       currentSession: 'Current session: {name}',
-      backToSchedules: 'Back to My automations',
+      showAllSchedules: 'View all automations',
       historySummary: 'See when automations ran and how they ended.',
       tasks: 'Tasks',
       refresh: 'Refresh',

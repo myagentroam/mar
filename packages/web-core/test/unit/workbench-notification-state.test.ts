@@ -161,37 +161,79 @@ function recoveryFixture(
 }
 
 describe('Workspace session unread queries', () => {
-  it('keeps a cancelled target unread and rechecks availability after dismissal', async () => {
+  it('does not start an old notification lookup after a newer workbench navigation', async () => {
     const open = vi.fn(async () => {});
-    const pending = Promise.withResolvers<boolean>();
-    const beforeTargetOpen = vi
-      .fn()
-      .mockResolvedValueOnce(false)
-      .mockReturnValueOnce(pending.promise);
-    let rows = [notification('guarded')];
+    let revision = 1;
     const state = createWorkbenchNotificationService({ value: 'admin' } as never, {
-      request: vi.fn(async () => ({ notifications: rows })) as never,
-      onNotificationClick: async (_, begin) => {
-        if ((await beforeTargetOpen()) && begin()) await open();
-      }
+      request: vi.fn(async () => ({ notifications: [notification('late')] })) as never,
+      navigationRevision: () => revision,
+      onNotificationClick: open
     });
     try {
-      await state.load();
-      const row = state.notifications.value[0]!;
-      await state.openNotification(row);
+      const loading = state.openNotification('late');
+      revision++;
+      await loading;
+      expect(open).not.toHaveBeenCalled();
       expect(state.notifications.value[0]?.read).toBe(false);
-      expect(open).not.toHaveBeenCalled();
-      const opening = state.openNotification(row);
-      rows = [];
-      await state.load();
-      pending.resolve(true);
-      await opening;
-      expect(beforeTargetOpen).toHaveBeenCalledTimes(2);
-      expect(open).not.toHaveBeenCalled();
     } finally {
       state.dispose();
     }
   });
+  it('does not redirect a visible row to a replacement target before confirmation', async () => {
+    const onNotificationClick = vi.fn(async () => {});
+    const state = createWorkbenchNotificationService({ value: 'admin' } as never, {
+      onNotificationClick
+    });
+    try {
+      const row = { ...notification('same'), source: 'server' as const };
+      state.notifications.value = [{ ...notification('same', 'other'), source: 'server' }];
+      await state.openNotification(row);
+      expect(onNotificationClick).not.toHaveBeenCalled();
+      expect(state.notifications.value[0]?.read).toBe(false);
+    } finally {
+      state.dispose();
+    }
+  });
+  it.each(['removed', 'replaced', 'renamed'])(
+    'keeps a cancelled target unread and rechecks a %s notification after dismissal',
+    async (change) => {
+      const open = vi.fn(async () => {});
+      const pending = Promise.withResolvers<boolean>();
+      const beforeTargetOpen = vi
+        .fn()
+        .mockResolvedValueOnce(false)
+        .mockReturnValueOnce(pending.promise);
+      let rows = [notification('guarded')];
+      const state = createWorkbenchNotificationService({ value: 'admin' } as never, {
+        request: vi.fn(async () => ({ notifications: rows })) as never,
+        onNotificationClick: async (_, begin) => {
+          if ((await beforeTargetOpen()) && begin()) await open();
+        }
+      });
+      try {
+        await state.load();
+        const row = state.notifications.value[0]!;
+        await state.openNotification(row);
+        expect(state.notifications.value[0]?.read).toBe(false);
+        expect(open).not.toHaveBeenCalled();
+        const opening = state.openNotification(row);
+        const original = rows[0]!;
+        rows =
+          change === 'removed'
+            ? []
+            : change === 'renamed'
+              ? [{ ...original, target: { ...original.target, sessionName: 'Renamed' } }]
+              : [notification('guarded', 'replacement')];
+        await state.load();
+        pending.resolve(true);
+        await opening;
+        expect(beforeTargetOpen).toHaveBeenCalledTimes(2);
+        expect(open).toHaveBeenCalledTimes(change === 'renamed' ? 1 : 0);
+      } finally {
+        state.dispose();
+      }
+    }
+  );
   it.each(['complete', 'cancel', 'fail'] as const)(
     'confirms an independent Aside while Main readiness stays pending, then %s',
     async (outcome) => {

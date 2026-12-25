@@ -69,7 +69,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   openTarget: [target: AutomationSessionScope];
-  backToSchedules: [];
+  showAllSchedules: [];
   'update:ownership': [ownership: AutomationOwnership];
 }>();
 const client = automationClient(props.request);
@@ -473,9 +473,9 @@ watch(
       <div class="schedule-toolbar">
         <MarButton
           v-if="sessionContext"
-          :icon="marIcon('chevron-left')"
-          @click="emit('backToSchedules')"
-          >{{ msg('backToSchedules') }}</MarButton
+          :icon="marIcon('automation')"
+          @click="emit('showAllSchedules')"
+          >{{ msg('showAllSchedules') }}</MarButton
         >
         <MarButton
           :icon="marIcon('refresh')"

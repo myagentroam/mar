@@ -114,6 +114,7 @@ import type { WorkbenchBrowserService } from '../../service/workbench-browser-se
 
 const props = defineProps<{
   readonly browser?: WorkbenchBrowserService;
+  readonly browserResume?: { id: string | undefined } | undefined;
   readonly browserConnected?: boolean;
   readonly activityNow?: number;
   readonly automationOwner?: number | undefined;
@@ -166,7 +167,8 @@ async function openChangeSourceFile(path: string): Promise<void> {
   if (filePreview.visible.value) toolReview.clear();
 }
 const emit = defineEmits<{
-  browserSettings: [];
+  browserSettings: [id: string | undefined];
+  browserRestored: [];
   schedule: [target: { nodeId: string; id: string; title: string }];
   resizeAside: [width: number, mode: 'compact' | 'content'];
   closeMobileHistory: [];
@@ -468,6 +470,18 @@ const asideToggle = ref<HTMLButtonElement>();
 watch([selectedConversationKey, narrowDesktop, () => props.active], () => {
   narrowFilesOpen.value = false;
 });
+watch(
+  () => props.browserResume,
+  (resume) => {
+    if (!resume || !props.active) return;
+    if (!browserTarget.value || !browserOpen.value) {
+      emit('browserRestored');
+      return;
+    }
+    revealAside();
+    if (!resume.id) emit('browserRestored');
+  }
+);
 const filesVisible = computed(() => {
   if (!props.active) return false;
   if (props.mobileViewport) return mobileFilesOpen.value;
@@ -2772,7 +2786,9 @@ const timeline = computed<WindowTimeline | undefined>(() => {
             :browser="browser"
             :label="workspace.snapshot.value?.conversation.title ?? ''"
             @closed="aside.close('node-browser')"
-            @settings="emit('browserSettings')"
+            :restore-id="browserResume?.id"
+            @restored="emit('browserRestored')"
+            @settings="emit('browserSettings', $event)"
           />
           <ConversationHtmlBrowser
             :visible="visible"

@@ -11,6 +11,7 @@ export const workbenchPageEnUS = {
     webReady: 'Web Console ready'
   },
   navigation: {
+    returnContext: 'Back to source',
     connectors: 'Connectors',
     personalKey: 'Personal API keys',
     extensionLink: 'Manage workbench extensions in My apps',

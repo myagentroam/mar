@@ -16,7 +16,7 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     runnerTitle: title,
     activity: 'IDLE',
     nativeControl: 'EXTERNAL',
-    runtime: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
+    control: { level: 'MANAGED', capabilities: ['history.read', 'turn.start'] }
   };
   await page.route('**/api/agent-sessions/session-1?nodeId=node-1', (route) =>
     json(route, { session })
@@ -40,10 +40,16 @@ test('Session automations identify an empty scope, lock creation, and exit for a
       }
     })
   );
+  const other = {
+    ...session,
+    id: 'session-2',
+    externalSessionId: 'other-thread',
+    runnerTitle: '另一个会话'
+  };
   let candidateSessionReads = 0;
   await page.route(/\/api\/agent-sessions\?nodeId=node-1(?:&.*)?$/, (route) => {
     if (new URL(route.request().url()).searchParams.get('limit') === '50') candidateSessionReads++;
-    return json(route, { sessions: [session], nextCursor: null });
+    return json(route, { sessions: [session, other], nextCursor: null });
   });
   const reads: Record<string, string>[] = [];
   await page.route('**/api/automations/session-indicators', (route) =>
@@ -165,6 +171,23 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     await conversation.click();
     await page.getByRole('menuitem', { name: '自动化', exact: true }).click();
   };
+  const back = page.getByRole('button', { name: '返回来源', exact: true });
+  await expect(back).toHaveCount(0);
+  await expect(conversation).toBeVisible();
+  const composer = page.getByRole('textbox', { name: '输入消息' });
+  await composer.fill('未发送的工作草稿', { timeout: 4000 });
+  const row = page.locator('.session-row').filter({ hasText: other.runnerTitle });
+  await row.click({ button: 'right', timeout: 4000 });
+  await page.getByRole('menuitem', { name: '自动化', exact: true }).click();
+  await expect(page.getByText('当前会话：' + other.runnerTitle, { exact: true })).toBeVisible();
+  await expect.poll(() => reads.at(-1)?.['sessionId']).toBe(other.externalSessionId);
+  await back.click();
+  await expect(conversation).toBeVisible();
+  await expect(composer).toHaveValue('未发送的工作草稿');
+  await openFromSession();
+  await back.click();
+  await expect(conversation).toBeVisible();
+  await expect(back).toHaveCount(0);
   await openFromSession();
 
   const scoped = page.getByRole('region', { name: '会话自动化', exact: true });
@@ -176,13 +199,21 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     animations: 'disabled'
   });
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(scoped.getByRole('button', { name: '返回我的自动化' })).toBeInViewport();
+  await expect(scoped.getByRole('button', { name: '查看全部自动化' })).toBeInViewport();
   await expect(scoped.getByText(`当前会话：${title}`, { exact: true })).toBeInViewport();
   await page.screenshot({
     path: info.outputPath('session-schedules-empty-mobile.png'),
     animations: 'disabled'
   });
+  await page.locator('.workbench-header .workbench-tree-toggle').click();
+  await page.goBack();
+  await expect(page.locator('.settings-nav:visible')).toHaveCount(0);
+  await expect(scoped).toBeVisible();
+  await page.goBack();
+  await expect(conversation).toBeVisible();
+  await expect(composer).toHaveValue('未发送的工作草稿');
   await page.setViewportSize({ width: 1280, height: 860 });
+  await openFromSession();
 
   const priorReads = candidateSessionReads;
   await scoped.getByRole('button', { name: '新建自动化', exact: true }).click();
@@ -212,17 +243,52 @@ test('Session automations identify an empty scope, lock creation, and exit for a
     target: { kind: 'existing', sessionId: session.externalSessionId }
   });
 
-  await scoped.getByRole('button', { name: '返回我的自动化' }).click();
+  await scoped.getByRole('button', { name: '查看全部自动化' }).click();
   const mine = page.getByRole('region', { name: '我的自动化', exact: true });
   await expect(mine.getByRole('radio', { name: '全部可见', exact: true })).toBeChecked();
-  await expect(mine.getByRole('combobox', { name: '工作区' })).toBeVisible();
   await expect.poll(() => reads.at(-1)).toEqual({ mine: 'false', page: '1' });
+  await expect(back).toBeVisible();
+  await expect(mine.getByRole('combobox', { name: '工作区' })).toHaveCount(0);
+  await mine.getByRole('radio', { name: '工作', exact: true }).click();
+  await expect(mine.getByRole('combobox', { name: '工作区' })).toBeVisible();
+  await mine.getByRole('radio', { name: '全部', exact: true }).click();
 
   await page.getByRole('button', { name: '会话与通知', exact: true }).click();
   const activity = page.locator('.workbench-activity-panel:visible');
   await activity.getByRole('tab', { name: '通知', exact: true }).click();
+  const sessionUrl = '**/api/agent-sessions/session-1?nodeId=node-1';
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route(
+    sessionUrl,
+    async (route) => {
+      started.resolve();
+      await pending.promise;
+      await json(route, { session });
+    },
+    { times: 1 }
+  );
+  const categories = page.getByRole('navigation', { name: '自动化', exact: true });
+  const response = page.waitForResponse((r) =>
+    r.url().endsWith('/agent-sessions/session-1?nodeId=node-1')
+  );
+  try {
+    await activity.getByRole('button', { name: /^巡检已完成/ }).click();
+    await started.promise;
+    await categories.getByRole('button', { name: '执行记录' }).click();
+  } finally {
+    pending.resolve();
+  }
+  await (await response).finished();
+  await expect(page.locator('.workbench-header h1')).toHaveText('执行记录');
+  await expect(back).toBeVisible();
+  await categories.getByRole('button', { name: '我的自动化' }).click();
+  await expect(mine).toBeVisible();
+  await page.getByRole('button', { name: '会话与通知', exact: true }).click();
+  await activity.getByRole('tab', { name: '通知', exact: true }).click();
   await activity.getByRole('button', { name: /^巡检已完成/ }).click();
   await expect(mine).toHaveCount(0);
+  await expect(back).toHaveCount(0);
   await expect(conversation).toBeVisible();
 
   await openFromSession();
@@ -259,6 +325,7 @@ test('Session automations identify an empty scope, lock creation, and exit for a
   await page.setViewportSize({ width: 1280, height: 860 });
   const schedules = page.getByRole('button', { name: '自动化', exact: true });
   await schedules.click();
+  await expect(back).toHaveCount(0);
   await schedules.click();
   await page
     .getByRole('navigation', { name: '自动化', exact: true })

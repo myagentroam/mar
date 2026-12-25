@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-25
 ---
 
 # Create and Manage Sessions
@@ -119,7 +119,7 @@ This section covers Work sessions. For chats, see [Schedule a task and handle ap
 
 Next to **Work**, select the calendar icon with a sparkle in its upper-right corner to open **Automations**. To see only one session's tasks, select **Automation** from that session's menu. **My automations** defaults to **Only mine**, showing tasks you currently own and can still access. Set **Task scope** to **All visible** to include other tasks you have access to. **Source** defaults to **All**, showing both Work and Chat tasks. Select **Work** to filter by Workspace. The Node name distinguishes Workspaces with the same name. **Chat** shows only your own chat tasks. To create one, open the [menu in the corresponding chat](hosted-conversations.md#chat-automations). Task cards load 20 at a time. Select a page on desktop, or scroll to the bottom on mobile to load more automatically. Each card shows the next scheduled run when there is one, or **Waiting for Webhook** when Webhook is the only remaining trigger. You can still open task details, view execution records, and delete tasks when the Node is offline. Editing requires an online Node.
 
-In the session list, the same calendar icon marks a session with an automation, even if the automation is Webhook-only, paused, or has no upcoming run. **Session automations** shows the current session name even if it has no tasks. Select **Back to My automations** to return to the global list with **All visible** selected. New automations created here are locked to this node, Workspace, and session. Opening a conversation notification leaves the Automations page and shows the target conversation.
+In the session list, the same calendar icon marks a session with an automation, even if the automation is Webhook-only, paused, or has no upcoming run. **Session automations** shows the current session name even if it has no tasks. Select **View all automations** to clear the session filter and show **All visible**. To resume your work instead, select **Back to source** beside the title. You return to the session or chat you were viewing, even if you opened automations for another session. Opening **Automations** from the main menu does not add a return arrow. New automations created here are locked to this node, Workspace, and session. Opening a conversation notification leaves the Automations page and shows the target conversation.
 
 1. Select **New automation**, then choose an online node, a Workspace, and a run target. Conversations do not support automations.
    - **Existing session**: In **Session**, type part of the title to search the current Workspace or scroll down to load more sessions. The task uses the selected session’s settings at trigger time.

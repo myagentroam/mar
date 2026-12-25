@@ -59,6 +59,12 @@ export async function navigateWorkbenchNotification(
 
 /** Coordinates explicit activity and scheduled-record links without overriding newer navigation. */
 export function createWorkbenchTargetNavigation(input: {
+  readonly validateTarget?: (target: NavigationTarget) => Promise<boolean> | undefined;
+  readonly isRecent?: (run: import('./workbench-notification-service.js').RecentRun) => boolean;
+  readonly sections?: Pick<
+    ReturnType<typeof import('./settings-navigation.js').createSettingsNavigation>,
+    'decide' | 'revision'
+  >;
   readonly workspaceTarget: Readonly<Ref<WorkspaceTarget | undefined>>;
   readonly view: Readonly<Ref<WorkbenchView>>;
   readonly sessions: Readonly<Ref<readonly Session[]>>;
@@ -117,7 +123,15 @@ export function createWorkbenchTargetNavigation(input: {
     notification: WorkbenchNotification,
     begin: () => boolean
   ): Promise<void> {
-    if (notification.action === 'RELOAD_PAGE') return applyWebUpdate();
+    if (notification.action === 'RELOAD_PAGE') {
+      const decision = input.sections?.decide();
+      if (decision && (!(await decision.allowed) || !decision.current())) return;
+      if (begin()) {
+        targetRevision++;
+        await applyWebUpdate();
+      }
+      return;
+    }
     if (!notification.target) {
       begin();
       return;
@@ -143,6 +157,9 @@ export function createWorkbenchTargetNavigation(input: {
       selectView(view);
       expectedViewRevision = viewRevision;
     };
+    let committed = false;
+    const token = input.sections?.revision;
+    let decisionCurrent = () => token === input.sections?.revision;
     try {
       // All explicit target links share this boundary, including same-workspace reuse.
       const workspace = workspaceTarget.value;
@@ -151,6 +168,7 @@ export function createWorkbenchTargetNavigation(input: {
       if (!inChat) paneRevision = input.selection().currentNavigationRevision();
       const current = () =>
         isCurrent() &&
+        decisionCurrent() &&
         (inChat ? input.chatRevision() === chatRevision : workspaceTarget.value === workspace);
       const dismissal = input.dismissDialogs?.(current);
       if (dismissal) {
@@ -159,8 +177,23 @@ export function createWorkbenchTargetNavigation(input: {
         if (result === 'blocked') notice(translate('activityCenter.dismissBlocked'), 'warning');
         if (result !== 'closed') return;
       }
-      if (begin && !begin()) return;
+      const decision = input.sections?.decide();
+      if (decision) {
+        decisionCurrent = decision.current;
+        const { allowed } = decision;
+        if (!(typeof allowed === 'boolean' ? allowed : await allowed) || !current()) return;
+      }
+      // Claim only an admitted intent. Resolution does not change the live pane,
+      // dismiss the order editor or consume the workbench return path.
       revision = ++targetRevision;
+      const validation = input.validateTarget?.(target);
+      if (validation) {
+        const valid = await validation;
+        if (!current()) return;
+        if (!valid) throw new Error('NOTIFICATION_TARGET_NOT_SELECTED');
+      }
+      if (begin && !begin()) return;
+      committed = true;
       paneRevision = undefined;
       if (target.targetType === 'SCHEDULED_TASK') {
         input.openLinkedSchedule({
@@ -223,7 +256,7 @@ export function createWorkbenchTargetNavigation(input: {
         openConversation: openConversationTarget
       });
     } catch (error) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || (!committed && !decisionCurrent())) return;
       notice(
         translate('generated.workbenchPageController.unableToOpenTheSessionLinkedTo', {
           value0: message(error)
@@ -252,7 +285,8 @@ export function createWorkbenchTargetNavigation(input: {
             sessionId: run.sessionId,
             sessionName: run.sessionTitle
           },
-      'main'
+      'main',
+      () => input.isRecent?.(run) ?? true
     );
   }
 

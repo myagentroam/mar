@@ -1679,6 +1679,11 @@ async function browserAsideJourney(
       path: testInfo.outputPath('browser-personal-settings.png'),
       animations: 'disabled'
     });
+    await page.getByRole('button', { name: /^(Back to source|返回来源)$/u }).click();
+    await expect(address).toHaveValue(`${origin}/relay`);
+    await expectViewportFits();
+    await commands.click();
+    await page.getByRole('menuitem', { name: /^(Browser settings|浏览器设置)$/u }).click();
     await page.getByRole('button', { name: /^(Work|工作)$/u }).click();
     await expect(address).toHaveValue(`${origin}/relay`);
 

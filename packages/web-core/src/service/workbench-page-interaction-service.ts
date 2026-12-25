@@ -271,6 +271,12 @@ export interface WorkbenchApplicationView<ManagementSection extends string> {
   liveConnected: boolean;
   scheduleInvalidation?: import('./automation-client.js').AutomationInvalidation | undefined;
   scheduleLocation: import('../view/automation/automation-navigation.js').AutomationsLocation;
+  sections: ReturnType<typeof import('./settings-navigation.js').createSettingsNavigation>;
+  openContextSettings: (section: SettingsSection, browserId?: string) => void;
+  canReturn: boolean;
+  returnContext: () => void;
+  browserResume: { id: string | undefined } | undefined;
+  consumeBrowserResume: () => void;
   openSchedules: (
     session: import('../view/automation/automation-navigation.js').AutomationSessionContext
   ) => void;

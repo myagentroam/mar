@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed } from 'vue';
 import WorkbenchSidebarToggle from './WorkbenchSidebarToggle.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -9,10 +10,11 @@ import type { AutomationSection } from '../automation/automation-navigation.js';
 type ManagementSection = string;
 
 const props = defineProps<{
+  readonly canReturn?: boolean;
   readonly mobileViewport: boolean;
   readonly view: WorkbenchView;
   readonly scheduleSection?: AutomationSection | undefined;
-  readonly scheduleSessionScoped?: boolean;
+  readonly scheduleScope?: 'chat' | 'session' | undefined;
   readonly sidebarCollapsed: boolean;
 
   readonly settingsSection: SettingsSection;
@@ -38,8 +40,10 @@ const rootLabelKey = computed(() =>
 const currentLabel = computed(() => {
   if (props.view === 'automations')
     return translate(
-      props.scheduleSessionScoped
-        ? 'generated.automation.sessionTitle'
+      props.scheduleScope
+        ? props.scheduleScope === 'chat'
+          ? 'generated.automation.chatTitle'
+          : 'generated.automation.sessionTitle'
         : `generated.automation.${props.scheduleSection ?? 'mine'}`
     );
 
@@ -51,6 +55,7 @@ const currentLabel = computed(() => {
 });
 
 const emit = defineEmits<{
+  returnContext: [];
   toggleSidebar: [];
 }>();
 </script>
@@ -58,6 +63,15 @@ const emit = defineEmits<{
 <template>
   <header :class="['workbench-header', { 'workspace-tabs-active': workspaceTabsActive }]">
     <WorkbenchSidebarToggle :expanded="!sidebarCollapsed" @toggle="emit('toggleSidebar')" />
+    <MarButton
+      v-if="canReturn"
+      link
+      icon="chevron-left"
+      class="context-back"
+      :aria-label="$t('navigation.returnContext')"
+      :title="$t('navigation.returnContext')"
+      @click="emit('returnContext')"
+    />
     <div v-if="workspaceTabsActive" class="workspace-tabs-slot">
       <slot name="workspace-tabs"></slot>
     </div>
@@ -89,6 +103,11 @@ const emit = defineEmits<{
   padding: 0 64px 0 4px;
 }
 
+.context-back {
+  flex: none;
+  min-inline-size: 32px;
+  min-block-size: 32px;
+}
 .workbench-header.workspace-tabs-active {
   gap: 0;
 }

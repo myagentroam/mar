@@ -7,7 +7,11 @@ import { ApiError, errorCode } from '../../util/api-error.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
 import { useSurfaceConnection } from '../../service/surface-connection.js';
-import { automationExecutionApiVersion, conversationAutomationScope } from '@myagentroam/protocol';
+import {
+  automationExecutionApiVersion,
+  conversationAutomationScope,
+  isConversationAutomationScope
+} from '@myagentroam/protocol';
 
 import {
   computed,
@@ -120,8 +124,6 @@ const schedules = computed(() =>
     ? props.page.application.scheduleLocation
     : undefined
 );
-const browserSource = ref<AsideWorkspace & { browserId: string }>();
-const browserReturn = ref<AsideWorkspace & { browserId: string }>();
 const browserData = ref<AsideWorkspace & { browserId: string; kind: 'cache' | 'history' }>();
 const browserScopeLabel = computed(
   () =>
@@ -139,12 +141,6 @@ function atBrowserScope(scope: AsideWorkspace | undefined): boolean {
     current?.nodeId === scope.nodeId &&
     current.workspaceId === scope.workspaceId
   );
-}
-function openBrowserSettings(browserId: string | undefined): void {
-  const scope = props.page.selection.workspaceTarget;
-  browserSource.value = scope && browserId ? { ...scope, browserId } : undefined;
-  props.page.application.selectNavigation('settings');
-  props.page.application.selectSettingsSection('browser');
 }
 function openBrowserData(kind: 'cache' | 'history', browserId: string): void {
   const scope = props.page.selection.workspaceTarget;
@@ -196,12 +192,7 @@ function routeBrowserLink(link: WorkbenchBrowserLink, alternate: boolean): boole
 }
 watch(
   () => props.page.application.view,
-  (view, from) => {
-    if (from === 'settings' && browserSource.value) {
-      browserReturn.value =
-        view === 'nodes' && atBrowserScope(browserSource.value) ? browserSource.value : undefined;
-      browserSource.value = undefined;
-    }
+  (view) => {
     if (view !== 'nodes') browserData.value = undefined;
   }
 );
@@ -212,7 +203,7 @@ watch(
     props.page.identity.admin.userId
   ],
   () => {
-    browserSource.value = browserReturn.value = browserData.value = undefined;
+    browserData.value = undefined;
     props.page.browser.clearDestination();
   }
 );
@@ -797,12 +788,20 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :mobile-viewport="page.layout.mobileViewport"
       :view="page.application.view"
       :schedule-section="schedules?.section"
-      :schedule-session-scoped="schedules?.session !== undefined"
+      :schedule-scope="
+        schedules?.session
+          ? isConversationAutomationScope(schedules.session.scope.workspaceId)
+            ? 'chat'
+            : 'session'
+          : undefined
+      "
       :sidebar-collapsed="!sidebarExpanded"
       :settings-section="page.application.settingsSection"
       :management-section="page.application.managementSection"
       :settings-items="page.application.settingsItems"
       :management-items="page.application.managementItems"
+      :can-return="page.application.canReturn"
+      @return-context="page.application.returnContext"
       @toggle-sidebar="toggleSidebar"
     >
       <template v-if="showTabs && !page.layout.mobileViewport" #workspace-tabs>
@@ -864,7 +863,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :invalidation="page.application.scheduleInvalidation"
       @open-target="page.selection.openSessionGroupTarget"
       @update:ownership="page.application.selectScheduleSection('mine', $event)"
-      @back-to-schedules="page.application.selectScheduleSection('mine', 'all')"
+      @show-all-schedules="page.application.selectScheduleSection('mine', 'all')"
     />
     <section
       v-show="page.application.view === 'nodes'"
@@ -1251,13 +1250,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                         ? browserDestination?.target
                         : undefined
                     "
-                    :restore-id="
-                      atBrowserScope(browserReturn) ? browserReturn?.browserId : undefined
-                    "
+                    :restore-id="page.application.browserResume?.id"
                     @consumed="page.browser.clearDestination"
-                    @restored="browserReturn = undefined"
+                    @restored="page.application.consumeBrowserResume"
                     @closed="page.aside.closeAsideBrowser"
-                    @settings="openBrowserSettings"
+                    @settings="page.application.openContextSettings('browser', $event)"
                     @data="openBrowserData"
                   />
                   <WorkspaceFilesPanel
@@ -1481,10 +1478,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :strip="page.selection.strip"
       :browser="page.browser"
       :browser-connected="page.browserConnectionReady()"
-      @browser-settings="
-        page.application.selectNavigation('settings');
-        page.application.selectSettingsSection('browser');
+      :browser-resume="
+        page.application.view === 'conversations' ? page.application.browserResume : undefined
       "
+      @browser-restored="page.application.consumeBrowserResume"
+      @browser-settings="page.application.openContextSettings('browser', $event)"
       :aside-width="page.aside.asideWidth"
       @resize-aside="(width, mode) => page.layout.setPanelWidth(mode, width)"
       :connected="page.application.liveConnected && !page.application.networkUnavailable"

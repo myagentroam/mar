@@ -26,7 +26,7 @@ const order = createManagementOrderState(
   () => props.writable && ready.value && !loading.value && !savingOrder.value
 );
 const { sorting, draggedId } = order;
-useOrderLeave(order, savingOrder);
+useOrderLeave(order, savingOrder, models);
 const list = ref<HTMLOListElement>();
 const adjust = ref<InstanceType<typeof MarButton>>();
 async function start(event?: MouseEvent) {

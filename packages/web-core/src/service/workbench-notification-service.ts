@@ -211,6 +211,7 @@ export function createWorkbenchNotificationService(
     readonly request?: <T>(path: string, init?: RequestInit) => Promise<T>;
     readonly activeTargets?: () => readonly ActiveNotificationTarget[];
     readonly onWorkspaceRunCompleted?: (nodeId: string, workspaceId: string) => void;
+    readonly navigationRevision?: () => number;
     readonly onNotificationClick?: NotificationClickHandler;
   } = {}
 ): WorkbenchNotificationService {
@@ -669,6 +670,7 @@ export function createWorkbenchNotificationService(
     const account = username.value;
     const generation = loadGeneration;
     const clickGeneration = ++notificationClickGeneration;
+    const revision = options.navigationRevision?.();
     const id = typeof input === 'string' ? input : input.id;
     openingNotificationCount += 1;
     try {
@@ -681,7 +683,12 @@ export function createWorkbenchNotificationService(
         await load();
       const currentAccount = () => generation === loadGeneration && account === username.value;
       // Only the latest lookup can start. Once dispatched, navigation owns supersession.
-      if (!currentAccount() || clickGeneration !== notificationClickGeneration) return;
+      if (
+        !currentAccount() ||
+        clickGeneration !== notificationClickGeneration ||
+        revision !== options.navigationRevision?.()
+      )
+        return;
       const resolve = () =>
         notifications.value.find(
           (item) =>
@@ -691,12 +698,17 @@ export function createWorkbenchNotificationService(
         );
       const notification = resolve();
       if (!notification) return;
-      // Only the accepted navigation may enable destination reads. The row can disappear
-      // while the user decides whether to leave the current work surface.
+      // ID-only system links resolve the current destination. Visible rows must
+      // still point to the clicked destination before and after confirmation.
+      const clicked = typeof input === 'string' ? notification : input;
+      const key = targetKey(clicked.target);
+      const matches = (row: WorkbenchNotification | undefined) =>
+        row && row.action === clicked.action && targetKey(row.target) === key;
+      if (!matches(notification)) return;
       const begin = () => {
-        if (!currentAccount() || !resolve()) return false;
+        if (!currentAccount() || !matches(resolve())) return false;
         if (notification.source === 'server' && notification.target.targetType !== 'SCHEDULED_TASK')
-          openingTarget = { click: clickGeneration, key: activeTargetKey(notification.target) };
+          openingTarget = { click: clickGeneration, key };
         else markRead(notification.id);
         return true;
       };
@@ -714,7 +726,7 @@ export function createWorkbenchNotificationService(
       if (dependency.account !== account) recoveryReadiness.delete(key);
     }
     if (readiness !== undefined) {
-      const key = activeTargetKey(readiness.target);
+      const key = targetKey(readiness.target);
       const ready = readiness.ready.then(
         (completed) => completed !== false,
         () => false
@@ -741,7 +753,7 @@ export function createWorkbenchNotificationService(
       // Focus recovery cannot erase or bypass a captured target's own snapshot dependency.
       targets: [
         ...new Map(
-          [...inherited, ...targets].map((target) => [activeTargetKey(target), { ...target }])
+          [...inherited, ...targets].map((target) => [targetKey(target), { ...target }])
         ).values()
       ],
       account
@@ -787,7 +799,7 @@ export function createWorkbenchNotificationService(
         }
         for (const target of active) {
           const operation = (async () => {
-            const key = activeTargetKey(target);
+            const key = targetKey(target);
             let dependency: ReturnType<typeof recoveryReadiness.get>;
             do {
               if (generation !== loadGeneration || account !== username.value) return;
@@ -931,11 +943,24 @@ export function createWorkbenchNotificationService(
     return true;
   }
 
-  function activeTargetKey(target: ActiveNotificationTarget): string {
+  // Navigation and foreground reads identify destinations by resource IDs, not labels.
+  function targetKey(
+    target: WorkbenchNotificationTarget | ActiveNotificationTarget | undefined
+  ): string {
+    if (!target) return 'none';
+    if (target.targetType === 'SCHEDULED_TASK')
+      return JSON.stringify([
+        target.targetType,
+        target.nodeId,
+        target.workspaceId,
+        target.taskId,
+        target.reference.kind,
+        target.reference.id
+      ]);
     return JSON.stringify(
-      target.targetType === 'WORKSPACE_SESSION'
-        ? [target.targetType, target.nodeId, target.workspaceId, target.sessionId]
-        : [target.targetType, target.nodeId, target.conversationId]
+      target.targetType === 'CONVERSATION'
+        ? [target.targetType, target.nodeId, target.conversationId]
+        : [target.targetType, target.nodeId, target.workspaceId, target.sessionId]
     );
   }
 
@@ -1099,7 +1124,7 @@ export function createWorkbenchNotificationService(
     retryOnFailure = false,
     isCurrent?: () => boolean
   ): Promise<void> {
-    const key = activeTargetKey(target);
+    const key = targetKey(target);
     if (
       (openingNotificationCount > 0 && openingTarget?.key !== key) ||
       systemNotifications.hasPending() ||

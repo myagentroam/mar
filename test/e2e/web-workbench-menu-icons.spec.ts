@@ -329,7 +329,24 @@ for (const mobile of [false, true])
       };
       await page.goto('/console?view=settings');
       await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
+      const openRecent = async () => {
+        await page.locator('.activity-center-trigger').click();
+        await page.getByRole('tab', { name: '最近运行' }).click();
+        await page
+          .locator('.recent-sessions-list button')
+          .filter({ hasText: 'Review run' })
+          .click();
+      };
+      const back = button('返回来源');
+      await expect(back).toHaveCount(0);
       await capture('appearance');
+      await button('在我的应用中管理工作台扩展').click();
+      await expect(back).toBeVisible();
+      await choose('外观');
+      await expect(back).toHaveCount(0);
+      await choose('快捷键');
+      await expect(back).toHaveCount(0);
+      await choose('外观');
       await button('在我的应用中管理工作台扩展').click();
       const list = page.getByTestId('personal-apps');
       await expect(list.getByRole('listitem')).toHaveCount(3);
@@ -422,12 +439,7 @@ for (const mobile of [false, true])
       await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
       expect(writes).toEqual([]);
       if (!mobile) {
-        await page.locator('.activity-center-trigger').click();
-        await page.getByRole('tab', { name: '最近运行' }).click();
-        await page
-          .locator('.recent-sessions-list button')
-          .filter({ hasText: 'Review run' })
-          .click();
+        await openRecent();
         await expect(button('放弃修改')).toBeVisible();
         await page
           .locator('.mar-message-box')
@@ -447,6 +459,11 @@ for (const mobile of [false, true])
         );
         expect((await saveOrder.boundingBox())!.width).toBe(beforeSave!.width);
         await capture('saving');
+        if (!mobile) {
+          await openRecent();
+          await expect(page.locator('.mar-message-box')).toHaveCount(0);
+          await expect(saveOrder).toBeDisabled();
+        }
         await choose('外观');
         await expect(editor).toBeAttached();
       } finally {
@@ -479,6 +496,19 @@ for (const mobile of [false, true])
       await capture('models');
       await button('我的模型顺序').click();
       await expect(editor).toBeVisible();
+      await editor.getByRole('button', { name: '调整我的顺序' }).click();
+      await editor.locator('li').nth(1).getByRole('button').first().click();
+      if (mobile) await page.goBack();
+      else await back.click();
+      await page
+        .locator('.mar-message-box')
+        .getByRole('button', { name: '取消', exact: true })
+        .click();
+      await expect(editor).toBeVisible();
+      await back.click();
+      await button('放弃修改').click();
+      await expect(page).toHaveURL(/management=mar-agent-models/);
+      await expect(back).toHaveCount(0);
       await page.route('**/api/experimental/apps/organizations', (r) =>
         json(r, { managed: [], directory: [] })
       );
@@ -487,5 +517,40 @@ for (const mobile of [false, true])
         page.getByTestId('mini-app-management').getByRole('row').filter({ hasText: 'MAR Theme' })
       ).toBeVisible();
       await capture('manage-apps');
+      await page
+        .getByTestId('mini-app-management')
+        .getByRole('button', { name: '我的应用' })
+        .click();
+      await expect(list).toBeVisible();
+      await choose('外观');
+      await button('在我的应用中管理工作台扩展').click();
+      await expect(list).toBeVisible();
+      if (mobile) await page.goBack();
+      else await back.click();
+      await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
+      if (mobile) await page.goBack();
+      else await back.click();
+      await expect(page.getByTestId('mini-app-management')).toBeVisible();
+      await expect(back).toHaveCount(0);
+      if (!mobile) {
+        await page
+          .getByTestId('mini-app-management')
+          .getByRole('button', { name: '我的应用' })
+          .click();
+        await choose('我的模型顺序');
+        await editor.getByRole('button', { name: '调整我的顺序' }).click();
+        await editor.locator('li').nth(1).getByRole('button').first().click();
+        await openRecent();
+        const watchStarted = page.waitForRequest(
+          (r) => r.url().includes('/agent-sessions/session-1/watch') && r.method() === 'POST',
+          { timeout: 8000 }
+        );
+        await button('放弃修改').click();
+        await watchStarted;
+        await expect(page.locator('.conversation-header')).toBeVisible();
+        await expect(page).not.toHaveURL(/view=settings/);
+        await expect(editor).not.toBeAttached();
+        await expect(back).toHaveCount(0);
+      }
     });
   });

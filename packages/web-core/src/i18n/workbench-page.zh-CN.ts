@@ -11,6 +11,7 @@ export const workbenchPageZhCN = {
     webReady: 'Web Console 已就绪'
   },
   navigation: {
+    returnContext: '返回来源',
     connectors: '连接器',
     personalKey: '个人 API Key',
     extensionLink: '在我的应用中管理工作台扩展',

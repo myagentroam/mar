@@ -182,7 +182,7 @@ export const workbenchShellZhCN = {
       allSummary: '查看你有权访问的所有自动化。',
       sessionTitle: '会话自动化',
       currentSession: '当前会话：{name}',
-      backToSchedules: '返回我的自动化',
+      showAllSchedules: '查看全部自动化',
       historySummary: '查看自动化的触发时间与执行结果。',
       tasks: '任务',
       refresh: '刷新',

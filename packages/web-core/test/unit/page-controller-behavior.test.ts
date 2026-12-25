@@ -517,6 +517,29 @@ function controller(pwaApplication?: PwaApplicationService, initialView: Workben
 }
 
 describe('Workbench controller composition behavior', () => {
+  it('returns to the active mode, not the automation target, and forgets detours on account changes', () => {
+    const { page } = controller(undefined, 'conversations');
+    const app = page.application;
+    app.openSchedules({
+      scope: { nodeId: 'other', workspaceId: 'work', sessionId: 'unselected' },
+      title: 'Other'
+    });
+    expect(app.scheduleLocation.session?.scope.sessionId).toBe('unselected');
+    const beforeCategory = app.sections.revision;
+    app.selectScheduleSection('history');
+    expect(app.sections.revision).not.toBe(beforeCategory);
+    expect(app.canReturn).toBe(true);
+    app.returnContext();
+    expect(app.view).toBe('conversations');
+    expect(app.canReturn).toBe(false);
+    app.openContextSettings('browser', 'live');
+    expect(app.canReturn).toBe(true);
+    captured.accountChanged!(2);
+    expect(app.canReturn).toBe(false);
+    app.returnContext();
+    expect(app.view).toBe('settings');
+    expect(app.browserResume).toBeUndefined();
+  });
   it('starts realtime and restores the hosted deep link while the initial Node list is still pending', async () => {
     window.location.search = '?view=conversations&node=host-node&conversation=old-conversation';
     const { page } = controller(undefined, 'conversations');

@@ -212,7 +212,7 @@ const order = createManagementOrderState(
   models,
   () => props.writable && !savingOrder.value && !loading.value
 );
-const settingsNavigation = useOrderLeave(order, savingOrder);
+const settingsNavigation = useOrderLeave(order, savingOrder, models);
 const {
   sorting,
   draggedId: draggedModelId,

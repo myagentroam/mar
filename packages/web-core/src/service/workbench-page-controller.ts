@@ -96,6 +96,8 @@ import {
   type WorkbenchNavigationService
 } from './workbench-navigation-service.js';
 import type { WorkspaceRegistrationInput } from './workspace-registration-service.js';
+import { createSettingsNavigation } from './settings-navigation.js';
+import { createWorkbenchContextNavigation } from './workbench-context-navigation.js';
 import type { SettingsSection } from '../model/settings.js';
 import type { WorkbenchView } from '../util/workbench-route.js';
 import {
@@ -220,6 +222,7 @@ export function createWorkbenchPageController<
     sessionPageSize: WORKSPACE_SESSION_PAGE_SIZE,
     onUnauthenticated: () => returnToLogin(),
     onWorkspaceRunCompleted: refreshCurrentVisibleTool,
+    navigationRevision: () => sections.revision,
     onNotificationClick: (notification, begin) =>
       targetNavigation.openWorkbenchNotification(notification, begin),
     visibleWorkspaceTargets: () => visibleWorkspaceNotificationTargets(),
@@ -811,6 +814,31 @@ export function createWorkbenchPageController<
     closeConversationMobileFiles
   } = navigationPresentation;
 
+  const contextNavigation = createWorkbenchContextNavigation<ManagementSection>({
+    navigation: navigationService,
+    select: selectNavigation,
+    canManage: (id) => managementItems.value.some((item) => item.id === id),
+    canConfigure: (id) => settingsItems.value.some((item) => item.id === id),
+    browserScope: (mode) =>
+      JSON.stringify(
+        mode === 'nodes'
+          ? [workspaceTarget.value?.nodeId, workspaceTarget.value?.workspaceId]
+          : [
+              conversationWorkspace.selectedNodeId.value,
+              conversationWorkspace.selectedConversationId.value
+            ]
+      ),
+    revealBrowser(mode) {
+      if (!mobileViewport.value) return;
+      if (mode === 'nodes') openMobileWorkspaceSurface('inspector');
+      else conversationMobileFilesOpen.value = true;
+    }
+  });
+  const sections = createSettingsNavigation(contextNavigation.openSettings);
+  // A category change supersedes pending target lookups even within the same module.
+  watch([view, settingsSection, managementSection, scheduleLocation], sections.invalidate, {
+    flush: 'sync'
+  });
   function setScheduleLocation(location: typeof scheduleLocation.value): void {
     closeMobileSidebar();
     closeMobileWorkspaceSurface();
@@ -821,8 +849,10 @@ export function createWorkbenchPageController<
   function openSchedules(
     session: import('../view/automation/automation-navigation.js').AutomationSessionContext
   ): void {
-    setScheduleLocation({ section: 'mine', session });
-    if (view.value !== 'automations') selectNavigation('automations');
+    contextNavigation.enter(() => {
+      setScheduleLocation({ section: 'mine', session });
+      if (view.value !== 'automations') selectNavigation('automations');
+    });
   }
 
   function selectScheduleSection(
@@ -1245,7 +1275,50 @@ export function createWorkbenchPageController<
     dispose: disposeWorkspaceUploads
   } = workspaceUploadService;
   const asideSessionLocation = shallowRef<import('./workbench-aside-service.js').AsideSession>();
+  async function lookupSession(nodeId: string, sessionId: string) {
+    const result = await request<{ session: Session }>(
+      `/api/agent-sessions/${agentSessionPathId(sessionId)}?nodeId=${encodeURIComponent(nodeId)}`
+    );
+    return result.session;
+  }
+  const protectedOrigin = () => sections.editing || contextNavigation.canReturn.value;
   const targetNavigation = createWorkbenchTargetNavigation({
+    sections,
+    isRecent: (run) =>
+      !protectedOrigin() ||
+      workbenchNotificationService.recentRuns.value.some(
+        (item) =>
+          item.runId === run.runId &&
+          item.nodeId === run.nodeId &&
+          item.workspaceId === run.workspaceId &&
+          item.sessionId === run.sessionId &&
+          item.conversationId === run.conversationId
+      ),
+    validateTarget(target) {
+      // Only detours and order drafts need a read before foreground activation.
+      if (!protectedOrigin()) return;
+      if (target.targetType === 'CONVERSATION')
+        return conversationWorkspace
+          .locateConversation(target.nodeId, target.conversationId)
+          .then(() => true);
+      const client = automationClient(request);
+      const signal = new AbortController().signal;
+      if (target.targetType === 'SCHEDULED_TASK') {
+        const scope = { nodeId: target.nodeId, workspaceId: target.workspaceId };
+        return target.reference.kind === 'occurrence'
+          ? client
+              .occurrence({ ...scope, occurrenceId: target.reference.id }, signal)
+              .then(() => true)
+          : client.detail({ ...scope, id: target.taskId }, signal).then(() => true);
+      }
+      if (target.workspaceId && target.sessionId)
+        return lookupSession(target.nodeId, target.sessionId).then(
+          (session) =>
+            session.workspaceId === target.workspaceId &&
+            (session.id === target.sessionId || session.externalSessionId === target.sessionId)
+        );
+      return Promise.resolve(nodes.value.some((node) => node.id === target.nodeId));
+    },
     dismissDialogs: (current) =>
       typeof document !== 'undefined' && getMarDialogLayer(document)
         ? dismissMarDialogs(document, current)
@@ -1269,6 +1342,7 @@ export function createWorkbenchPageController<
     chatRevision: () => conversationSelection.revision(),
     openConversationTarget: (...args) => openConversationTarget(...args),
     openLinkedSchedule: (link) => {
+      contextNavigation.clear();
       setScheduleLocation({
         section: link.reference.kind === 'occurrence' ? 'history' : 'mine',
         link
@@ -1585,6 +1659,8 @@ export function createWorkbenchPageController<
   }
 
   function handleSignedOut(): void {
+    sections.invalidate();
+    contextNavigation.clear();
     // Disconnect persistent snapshots before clearing reactive Workspace state.
     composerSendHistory.clearAccount();
     workbenchLayoutService.bindStorage({
@@ -1640,6 +1716,8 @@ export function createWorkbenchPageController<
 
   function bindAccountStorage(userId: number): void {
     if (storageUserId === userId) return;
+    sections.invalidate();
+    contextNavigation.clear();
     const local = createAccountStorage(localStorage, userId);
     const session = createAccountStorage(sessionStorage, userId);
     // Remove only retired Notes state for the authenticated account.
@@ -2109,12 +2187,7 @@ export function createWorkbenchPageController<
     settingsSection,
     activateWorkspace: (target) => selectWorkspace(target, false),
     openSession,
-    lookupSession: async (nodeId, sessionId) => {
-      const result = await request<{ session: Session }>(
-        `/api/agent-sessions/${agentSessionPathId(sessionId)}?nodeId=${encodeURIComponent(nodeId)}`
-      );
-      return result.session;
-    },
+    lookupSession,
     openDraft: () => showDraftSessionComposer(),
     notice: (error) => notice(message(error), 'error', error),
     currentSelectionRevision: () =>
@@ -2961,6 +3034,12 @@ export function createWorkbenchPageController<
       scheduleInvalidation,
       scheduleLocation,
       openSchedules,
+      sections,
+      openContextSettings: contextNavigation.openSettings,
+      canReturn: contextNavigation.canReturn,
+      returnContext: () => sections.request(contextNavigation.back),
+      browserResume: contextNavigation.resume,
+      consumeBrowserResume: contextNavigation.consumed,
       selectScheduleSection,
       networkUnavailable: workbenchHttpService.networkUnavailable,
       codeNavigationReady,
@@ -2975,7 +3054,7 @@ export function createWorkbenchPageController<
       selectManagementSection,
       selectNavigation,
       selectPrimaryNavigation: (target: WorkbenchView) =>
-        selectNavigation(target === 'nodes' ? workbenchRouteService.workMode() : target),
+        contextNavigation.primary(target === 'nodes' ? workbenchRouteService.workMode() : target),
       selectSettingsSection,
       settingsItems,
       settingsSection,

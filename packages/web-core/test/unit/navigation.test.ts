@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
+import { createWorkbenchContextNavigation } from '../../src/service/workbench-context-navigation.js';
 import {
   createWorkbenchNavigationPresentation,
   createWorkbenchNavigationService
@@ -174,4 +175,63 @@ describe('Public Navigation Layout', () => {
       mobileWorkspaceSurface: 'conversation'
     });
   });
+});
+
+it('drops revoked origins, skips identical sections and isolates live browser handoff', () => {
+  vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
+  const navigation = createWorkbenchNavigationService<WorkbenchView, SettingsSection, string>({
+    initialView: 'management',
+    initialSettingsSection: 'appearance',
+    initialManagementSection: 'models',
+    opensMobileSidebar: () => false
+  });
+  const allowed = ref(true);
+  const scope = ref('workspace-1');
+  const revealBrowser = vi.fn();
+  const context = createWorkbenchContextNavigation({
+    navigation,
+    select: navigation.selectView,
+    canManage: () => allowed.value,
+    canConfigure: () => true,
+    browserScope: () => scope.value,
+    revealBrowser
+  });
+  context.openSettings('my-apps');
+  navigation.selectSettings('appearance');
+  context.openSettings('my-apps');
+  navigation.selectSettings('appearance');
+  navigation.selectSettings('model-order');
+  expect(context.canReturn.value).toBe(true);
+  context.back();
+  expect(navigation.view.value).toBe('management');
+  expect(navigation.managementSection.value).toBe('models');
+  expect(context.canReturn.value).toBe(false);
+  context.openSettings('model-order');
+  navigation.selectSettings('appearance');
+  context.openSettings('my-apps');
+  allowed.value = false;
+  allowed.value = true;
+  context.back();
+  expect(navigation.settingsSection.value).toBe('appearance');
+  expect(context.canReturn.value).toBe(false);
+  context.openSettings('my-apps');
+  navigation.selectSettings('appearance');
+  expect(context.canReturn.value).toBe(false);
+  navigation.selectSettings('model-order');
+  expect(context.canReturn.value).toBe(false);
+  context.primary('nodes');
+  context.openSettings('browser', 'first');
+  scope.value = 'workspace-2';
+  context.back();
+  expect(navigation.view.value).toBe('nodes');
+  expect(revealBrowser).not.toHaveBeenCalled();
+  context.openSettings('browser', 'second');
+  context.back();
+  expect(context.resume.value?.id).toBe('second');
+  scope.value = 'workspace-3';
+  expect(context.resume.value).toBeUndefined();
+  context.openSettings('browser', 'third');
+  context.primary('automations');
+  expect(context.canReturn.value).toBe(false);
+  expect(context.resume.value).toBeUndefined();
 });

@@ -31,6 +31,7 @@ export function createWorkbenchPageStateService<
   readonly onUnauthenticated: () => void;
   readonly navigation: Navigation;
   readonly onWorkspaceRunCompleted?: (nodeId: string, workspaceId: string) => void;
+  readonly navigationRevision?: () => number;
   readonly onNotificationClick?: NotificationClickHandler;
   readonly visibleWorkspaceTargets: () => readonly {
     readonly nodeId: string;
@@ -50,6 +51,7 @@ export function createWorkbenchPageStateService<
       ...(options.onWorkspaceRunCompleted === undefined
         ? {}
         : { onWorkspaceRunCompleted: options.onWorkspaceRunCompleted }),
+      ...(options.navigationRevision && { navigationRevision: options.navigationRevision }),
       ...(options.onNotificationClick === undefined
         ? {}
         : { onNotificationClick: options.onNotificationClick }),

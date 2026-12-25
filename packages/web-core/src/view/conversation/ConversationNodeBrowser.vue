@@ -17,8 +17,9 @@ defineProps<{
   connected: boolean;
   capability: BrowserCapability;
   label: string;
+  restoreId?: string | undefined;
 }>();
-const emit = defineEmits<{ closed: []; settings: [] }>();
+const emit = defineEmits<{ closed: []; settings: [id: string | undefined]; restored: [] }>();
 const data = ref<{ kind: 'cache' | 'history'; id: string }>();
 const requested = ref<BrowserDestination>();
 function showData(kind: 'cache' | 'history', id: string) {
@@ -51,7 +52,9 @@ function open(url: string) {
     @consumed="requested = undefined"
     @data="showData"
     @closed="emit('closed')"
-    @settings="emit('settings')"
+    :restore-id="restoreId"
+    @restored="emit('restored')"
+    @settings="emit('settings', $event)"
   />
   <BrowserHistoryDialog
     v-if="data?.kind === 'history'"
