@@ -452,6 +452,8 @@ export function createWorkbenchPageController<
     canConnect: () => admin.value.authenticated && !admin.value.mustChangePassword,
     onOperator: (frame) => void operator.handle(frame),
     onMiniAppChanged: miniApps.live.changed,
+    // A disable invalidates immediately. An enable alone cannot grant readiness.
+    onPromptCompletionChanged: (enabled) => void refreshServerCapabilities(!enabled),
     onAutomationChanged: ({ nodeId, workspaceId }) => {
       scheduleInvalidation.value = { nodeId, workspaceId };
     },
@@ -519,6 +521,8 @@ export function createWorkbenchPageController<
       directTransport.connectionLost();
     },
     onReady: (connectionId, resumed) => {
+      // Close the gap between the login snapshot and subscription, including reconnects.
+      void refreshServerCapabilities(true);
       workbenchConnectionId.value = connectionId;
       directTransport.connectionReady(connectionId, resumed);
       browser.controlReady();
@@ -865,6 +869,7 @@ export function createWorkbenchPageController<
 
   watch(view, (next, previous) => {
     // Route changes, including links that bypass the rail, own foreground Watch recovery.
+    if (next === 'nodes') void refreshServerCapabilities(previous === 'management');
     navigationWatchService.transition(previous, next);
   });
   watch(
@@ -889,6 +894,7 @@ export function createWorkbenchPageController<
   const completionPreferences = promptCompletionPreferenceService();
   const completionClient = new PromptCompletionClientService({
     request,
+    onConfigurationUnavailable: () => void refreshServerCapabilities(true),
     connectionId: () => workbenchConnectionId.value
   });
 
@@ -1001,7 +1007,12 @@ export function createWorkbenchPageController<
     workspaceRevision: workspaceSelection.currentSelectionRevision,
     completion: {
       client: completionClient,
-      enabled: completionPreferences.enabled,
+      // Keep the browser preference independent of deployment policy for both panes.
+      enabled: computed(
+        () =>
+          workbenchCapabilityService.promptCompletionConfigured.value &&
+          completionPreferences.enabled.value
+      ),
       ready: nodeReady,
       host: workspaceHost,
       attention: () => workspaceFileWorkbench.value?.predictionAttention?.() ?? []
@@ -2432,6 +2443,8 @@ export function createWorkbenchPageController<
   }
 
   function handleSessionWatchVisibility(): void {
+    if (document.visibilityState === 'visible' && view.value === 'nodes' && nodeListConfirmed.value)
+      void refreshServerCapabilities();
     watchRecovery.handleVisibility();
   }
 

@@ -1151,6 +1151,12 @@ export const memoryConfigurationSchema = z
     }
   );
 export type MemoryConfiguration = z.infer<typeof memoryConfigurationSchema>;
+export const promptCompletionChangedMessageSchema = z.strictObject({
+  type: z.literal('promptCompletion.changed'),
+  enabled: z.boolean()
+});
+export type PromptCompletionChangedMessage = z.infer<typeof promptCompletionChangedMessageSchema>;
+
 export const promptCompletionConfigurationSchema = z
   .object({
     enabled: z.boolean(),
@@ -2188,6 +2194,7 @@ export const serverWorkbenchCapabilitiesSchema = z.object({
   workbenchProtocolVersion: z.literal(WORKBENCH_PROTOCOL_VERSION),
   serverVersion: z.string().trim().min(1).max(128).optional(),
   conversationItemVersions: z.array(z.literal(2)).min(1),
+  promptCompletionConfigured: z.boolean().optional(),
   supportsSessionDetailStream: z.boolean(),
   supportsTerminalBrowserRelay: z.boolean(),
   supportsTerminalNodeDataChannel: z.boolean(),

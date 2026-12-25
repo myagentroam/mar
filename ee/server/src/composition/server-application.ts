@@ -36,7 +36,10 @@ import serverPackage from '../../package.json' with { type: 'json' };
 import { resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
-import { serverWorkbenchCapabilities } from '@myagentroam/server-core/runner-capabilities';
+import {
+  createPromptCompletionReadiness,
+  serverWorkbenchCapabilities
+} from '@myagentroam/server-core/runner-capabilities';
 import { createNodeControl } from './node-control-factory.js';
 import type { NodeControl } from '../node-control.js';
 import type { NodeRequestAuthorization } from '@myagentroam/server-core/node-access-contracts';
@@ -102,6 +105,7 @@ import { registerPersonalGitRoutes } from '@myagentroam/server-core/personal-git
 import { MarAgentResourceInputService } from '@myagentroam/server-core/mar-agent-resource-input-service';
 import { loadOrCreateRuntimeCredentialHmacKey } from '@myagentroam/server-core/runtime-credential-service';
 import { registerMarAgentModelRoutes } from '../route/mar-agent-model-routes.js';
+import type { PromptCompletionChangedMessage } from '@myagentroam/protocol';
 import { registerPromptCompletionRoutes } from '@myagentroam/server-core/prompt-completion-routes';
 import { registerCodexCredentialRoutes } from '../route/codex-credential-routes.js';
 import { RecentRunService } from '@myagentroam/server-core/recent-run-service';
@@ -844,6 +848,7 @@ export async function composeServerApplication(
       publicOrigin,
       marctlServerUrlForNode,
       capabilities: SERVER_WORKBENCH_CAPABILITIES,
+      promptCompletionConfigured: createPromptCompletionReadiness(database.raw, marAgentModels),
       secrets: environmentSecrets,
       userCredentials,
       marAgentModels,
@@ -1462,6 +1467,11 @@ export async function composeServerApplication(
     });
     registerMarAgentModelRoutes({
       app,
+      onPromptCompletionChanged: (enabled) =>
+        nodeControl.workbenchPages.broadcast({
+          type: 'promptCompletion.changed',
+          enabled
+        } satisfies PromptCompletionChangedMessage),
       database,
       authorizeNodeRequest,
       models: marAgentModels,

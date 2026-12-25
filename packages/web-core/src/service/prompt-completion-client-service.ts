@@ -1,3 +1,4 @@
+import { ApiError } from '../util/api-error.js';
 import { createUuid } from '../util/uuid.js';
 import { computed, type ComputedRef } from 'vue';
 import {
@@ -38,6 +39,7 @@ export class PromptCompletionClientService {
   constructor(
     private readonly options: {
       readonly request: Request;
+      readonly onConfigurationUnavailable?: () => void;
       readonly connectionId: () => string | undefined;
     }
   ) {}
@@ -176,6 +178,14 @@ export class PromptCompletionClientService {
       )
         throw aborted();
       return result;
+    } catch (error) {
+      // Another administrator can disable prediction after the last capability snapshot.
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === 'PROMPT_COMPLETION_DISABLED' || code === 'PROMPT_COMPLETION_MODEL_REQUIRED') {
+        if (current()) this.options.onConfigurationUnavailable?.();
+        throw aborted();
+      }
+      throw error;
     } finally {
       clearTimeout(deadline);
       signal.removeEventListener('abort', abort);

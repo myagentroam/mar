@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { ref } from 'vue';
 import { PromptCompletionClientService } from '../../src/service/prompt-completion-client-service.js';
 import {
@@ -27,7 +28,9 @@ function fixture() {
       expiresAt: Date.now() + 30_000
     };
   });
+  const onConfigurationUnavailable = vi.fn();
   const client = new PromptCompletionClientService({
+    onConfigurationUnavailable,
     connectionId: () => connection.value,
     request: async <T>(path: string, init?: RequestInit) => (await request(path, init)) as T
   });
@@ -40,7 +43,16 @@ function fixture() {
       target: { kind: 'WORKSPACE', workspaceId: 'workspace' }
     })
   });
-  return { client, binding, request, connection, key, enabled, context };
+  return {
+    client,
+    binding,
+    request,
+    connection,
+    key,
+    enabled,
+    context,
+    onConfigurationUnavailable
+  };
 }
 
 describe('Prompt completion page transport', () => {
@@ -68,6 +80,45 @@ describe('Prompt completion page transport', () => {
     expect(binding.value.readContextRevision?.()).toBe('before-browsing');
     contextRevision.value = 'after-browsing';
     expect(binding.value.readContextRevision?.()).toBe('after-browsing');
+    expect(f.request).not.toHaveBeenCalled();
+  });
+
+  it.each(['PROMPT_COMPLETION_DISABLED', 'PROMPT_COMPLETION_MODEL_REQUIRED'])(
+    'refreshes stale policy without showing a generation error on %s',
+    async (code) => {
+      const f = fixture();
+      f.request.mockRejectedValueOnce(
+        apiErrorFromResponse({ error: { code, message: 'Prediction is unavailable.' } }, 409)
+      );
+      await expect(
+        f.binding.value.request({ text: 'Check', cursor: 5 }, new AbortController().signal)
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      expect(f.onConfigurationUnavailable).toHaveBeenCalledOnce();
+      expect(f.request).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('does not treat an error message as a configuration code', async () => {
+    const f = fixture();
+    const failure = new Error('PROMPT_COMPLETION_DISABLED');
+    f.request.mockRejectedValueOnce(failure);
+    await expect(
+      f.binding.value.request({ text: 'Check', cursor: 5 }, new AbortController().signal)
+    ).rejects.toBe(failure);
+    expect(f.onConfigurationUnavailable).not.toHaveBeenCalled();
+  });
+
+  it('blocks manual and automatic requests from a binding captured before prediction was disabled', async () => {
+    const f = fixture();
+    const active = f.binding.value;
+    expect(active.enabled).toBe(true);
+    f.enabled.value = false;
+    expect(f.binding.value.enabled).toBe(false);
+    for (const trigger of ['AUTO', 'MANUAL'] as const) {
+      await expect(
+        active.request({ text: '', cursor: 0 }, new AbortController().signal, [], trigger)
+      ).rejects.toMatchObject({ name: 'AbortError' });
+    }
     expect(f.request).not.toHaveBeenCalled();
   });
 

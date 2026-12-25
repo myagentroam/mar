@@ -37,11 +37,13 @@ describe('Public Workbench Real-Time Connection', () => {
     });
     const onEvent = vi.fn();
     const onAutomationChanged = vi.fn();
+    const onPromptCompletionChanged = vi.fn();
     const onInvalidMessage = vi.fn();
     const service = createWorkbenchLiveService({
       canConnect: () => true,
       onEvent,
       onAutomationChanged,
+      onPromptCompletionChanged,
       onResyncRequired: vi.fn(),
       onNodeConnection: vi.fn(),
       onNodeReplaced: vi.fn(),
@@ -98,7 +100,15 @@ describe('Public Workbench Real-Time Connection', () => {
         FakeWebSocket.instance.dispatchEvent(new MessageEvent('message', { data }));
       }
       expect(onAutomationChanged).toHaveBeenCalledExactlyOnceWith(message);
-      expect(onInvalidMessage).toHaveBeenCalledTimes(1);
+      for (const enabled of [false, true, 'false']) {
+        FakeWebSocket.instance.dispatchEvent(
+          new MessageEvent('message', {
+            data: JSON.stringify({ type: 'promptCompletion.changed', enabled })
+          })
+        );
+      }
+      expect(onPromptCompletionChanged.mock.calls).toEqual([[false], [true]]);
+      expect(onInvalidMessage).toHaveBeenCalledTimes(2);
       expect(onEvent).toHaveBeenCalledTimes(3);
     } finally {
       service.close();

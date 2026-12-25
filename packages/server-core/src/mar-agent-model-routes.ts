@@ -28,6 +28,7 @@ export function registerMarAgentModelRoutes(input: {
   authorizeNodeRequest: NodeRequestAuthorization;
   models: MarAgentModelService;
   runtimeModels: Pick<MarAgentRuntimeModelService, 'prepareTest'>;
+  onPromptCompletionChanged?: (enabled: boolean) => void;
   nodeControl: Pick<SessionRunNodeControl, 'requestNode'>;
   publicOrigin?: string;
 }) {
@@ -38,6 +39,7 @@ export function registerMarAgentModelRoutes(input: {
     database,
     databaseError,
     models,
+    onChanged: input.onPromptCompletionChanged,
     publicOrigin
   });
   app.get('/api/admin/mar-agent/compact', async (request, reply) => {

@@ -884,6 +884,8 @@ for (const mode of ['workspace'] as const) {
       await page.goto(new URL('/?enabled=0', page.url()).href);
       const editor = page.locator('textarea.composer-input');
       await editor.focus();
+      await expect(page.locator('.completion-actions')).toHaveCount(0);
+      await editor.press('Tab');
       await editor.press('Tab');
       await expect(editor).toBeFocused();
       expect(await requestCount(page)).toBe(0);

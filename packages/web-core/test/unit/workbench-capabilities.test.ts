@@ -32,6 +32,36 @@ function state(
 }
 
 describe('Public workbench capabilities', () => {
+  it('only enables configured prediction from the latest Server snapshot', async () => {
+    const request = vi.fn();
+    const { service } = state(request);
+    expect(service.promptCompletionConfigured.value).toBe(false);
+    request.mockResolvedValueOnce({ promptCompletionConfigured: true });
+    await service.refreshServerCapabilities();
+    expect(service.promptCompletionConfigured.value).toBe(true);
+    let resolve!: (value: unknown) => void;
+    request.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      })
+    );
+    const stale = service.refreshServerCapabilities(true);
+    expect(service.promptCompletionConfigured.value).toBe(false);
+    request.mockResolvedValueOnce({ promptCompletionConfigured: false });
+    await service.refreshServerCapabilities();
+    resolve({ promptCompletionConfigured: true });
+    await stale;
+    expect(service.promptCompletionConfigured.value).toBe(false);
+    for (const response of [{}, { promptCompletionConfigured: 'true' }, new Error('offline')]) {
+      request.mockResolvedValueOnce({ promptCompletionConfigured: true });
+      await service.refreshServerCapabilities();
+      if (response instanceof Error) request.mockRejectedValueOnce(response);
+      else request.mockResolvedValueOnce(response);
+      await service.refreshServerCapabilities();
+      expect(service.promptCompletionConfigured.value).toBe(false);
+    }
+  });
+
   it('does not present an unread manifest as a persistent restriction', () => {
     const host = ref<NodeSummary>({
       id: 'node',

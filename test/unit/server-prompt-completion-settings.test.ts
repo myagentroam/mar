@@ -5,10 +5,53 @@ import { describe, expect, it, vi } from 'vitest';
 import { PromptCompletionSettings } from '../../packages/server-core/src/prompt-completion-settings.js';
 import { registerPromptCompletionSettingsRoutes } from '../../packages/server-core/src/prompt-completion-settings-routes.js';
 
+import {
+  createPromptCompletionReadiness,
+  serverWorkbenchCapabilities
+} from '../../packages/server-core/src/runner-capabilities.js';
+import { registerRunnerRoutes } from '../../packages/server-core/src/runner-routes.js';
+
 const csrfToken = 'prompt-completion-csrf';
 const publicOrigin = 'http://localhost';
 
 describe('Server prompt completion settings', () => {
+  it('projects only live deployment readiness to a signed-in member', async () => {
+    const app = Fastify();
+    const pool = { execute: vi.fn() };
+    const database = routeDatabase(pool, { userId: 7, username: 'member', isAdmin: false });
+    const capabilities = serverWorkbenchCapabilities('1.0.0');
+    registerRunnerRoutes({
+      app,
+      database: database as never,
+      databaseError: databaseError(),
+      capabilities,
+      promptCompletionConfigured: createPromptCompletionReadiness(
+        pool as never,
+        managedModels([]) as never
+      ),
+      nodeControl: {} as never,
+      secrets: {} as never,
+      publicOrigin
+    });
+    const url = '/api/workbench-capabilities';
+    expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+    expect(pool.execute).not.toHaveBeenCalled();
+    const configured = { modelId: 'private-model', reasoningEffort: 'high' };
+    for (const enabled of [true, false, true, null]) {
+      pool.execute.mockResolvedValueOnce([
+        enabled === null ? [] : [{ setting_value: { ...configured, enabled } }]
+      ]);
+      const response = await app.inject({ method: 'GET', url, headers: memberHeaders() });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['cache-control']).toContain('no-store');
+      expect(response.json()).toEqual({
+        ...capabilities,
+        promptCompletionConfigured: enabled === true
+      });
+    }
+    await app.close();
+  });
+
   it('defaults the global setting to enabled but unrunnable until a model is configured', async () => {
     const pool = settingsPool();
     const settings = new PromptCompletionSettings(pool as never, managedModels([]) as never);
@@ -146,8 +189,10 @@ describe('Server prompt completion settings', () => {
       isAdmin: true
     });
     const app = Fastify();
+    const onChanged = vi.fn();
     registerPromptCompletionSettingsRoutes({
       app,
+      onChanged,
       database: database as never,
       databaseError: databaseError(),
       models: managedModels([model({ reasoningEfforts: ['high'] })]) as never,
@@ -183,6 +228,19 @@ describe('Server prompt completion settings', () => {
     expect(valid.json()).toEqual({
       configuration: { enabled: true, modelId: 'managed-model', reasoningEffort: 'high' }
     });
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith(true);
+    const disable = () =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/admin/mar-agent/prompt-completion',
+        headers: adminHeaders(),
+        payload: { enabled: false, modelId: 'managed-model', reasoningEffort: 'high' }
+      });
+    pool.execute.mockRejectedValueOnce(new Error('write failed'));
+    expect((await disable()).statusCode).not.toBe(200);
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect((await disable()).statusCode).toBe(200);
+    expect(onChanged.mock.calls).toEqual([[true], [false]]);
     expect(database.findCurrentUserSession).toHaveBeenCalledWith('admin-session');
     await app.close();
   });

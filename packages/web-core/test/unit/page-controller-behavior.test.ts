@@ -43,6 +43,7 @@ import { renderComponent, flushComponent } from './support/component-renderer.js
 vi.mock('@novnc/novnc', () => ({ default: class extends EventTarget {} }));
 
 const captured = vi.hoisted(() => ({
+  completion: undefined as WorkspaceSessionPaneServices['completion'] | undefined,
   paneConstruction: [] as {
     workspace: Workspace | undefined;
     ready: boolean;
@@ -124,6 +125,7 @@ vi.mock('../../src/service/workspace-session-pane-controller.js', async (origina
           location: Parameters<typeof owner.connect>[1]
         ) => {
           // Constructors may inspect supplied state, without reading later page aggregates.
+          captured.completion = services.completion;
           captured.paneConstruction.push({
             workspace: services.selectedWorkspace.value,
             ready: services.completion.ready.value,
@@ -517,6 +519,51 @@ function controller(pwaApplication?: PwaApplicationService, initialView: Workben
 }
 
 describe('Workbench controller composition behavior', () => {
+  it('gates prediction on deployment readiness without replacing the browser preference', async () => {
+    const { navigation } = controller();
+    const enabled = captured.completion!.enabled;
+    expect(enabled.value).toBe(false);
+    let configured = true;
+    vi.mocked(fetch).mockImplementation(async (path) =>
+      Response.json(
+        path === '/api/workbench-capabilities'
+          ? { promptCompletionConfigured: configured }
+          : { nodes: [], notifications: [], recentRuns: [] }
+      )
+    );
+    await captured.authenticated!();
+    await flushComponent();
+    expect(enabled.value).toBe(true);
+    configured = false;
+    captured.live!.onPromptCompletionChanged!(false);
+    expect(enabled.value).toBe(false);
+    await flushComponent();
+    captured.live!.onPromptCompletionChanged!(true);
+    await flushComponent();
+    expect(enabled.value).toBe(false);
+    configured = true;
+    captured.live!.onPromptCompletionChanged!(true);
+    await flushComponent();
+    expect(enabled.value).toBe(true);
+    navigation.selectView('management');
+    await flushComponent();
+    let finish!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        })
+    );
+    navigation.selectView('nodes');
+    await flushComponent();
+    expect(enabled.value).toBe(false);
+    finish(Response.json({ promptCompletionConfigured: false }));
+    await flushComponent();
+    expect(enabled.value).toBe(false);
+    await captured.capability!.refreshServerCapabilities();
+    expect(enabled.value).toBe(true);
+  });
+
   it('returns to the active mode, not the automation target, and forgets detours on account changes', () => {
     const { page } = controller(undefined, 'conversations');
     const app = page.application;

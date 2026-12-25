@@ -1,6 +1,7 @@
 import { readonly, ref } from 'vue';
 import {
   automationChangedMessageSchema,
+  promptCompletionChangedMessageSchema,
   type AutomationChangedMessage,
   directBrowserMessageSchema,
   directServerMessageSchema,
@@ -41,6 +42,7 @@ interface WorkbenchLiveConnectionOptions {
     id: string,
     change: import('./mini-apps/mini-app-live-client.js').MiniAppStoreChange
   ) => void;
+  readonly onPromptCompletionChanged?: (enabled: boolean) => void;
   readonly onAutomationChanged?: (message: AutomationChangedMessage) => void;
   readonly onNotificationMessage?: (message: unknown) => boolean;
   readonly onResyncRequired: (nodeId: string) => void;
@@ -247,6 +249,12 @@ export function createWorkbenchLiveService(options: WorkbenchLiveConnectionOptio
           (change.operation === 'set' || change.operation === 'delete'))
       )
         options.onMiniAppChanged?.(message.appId, change);
+      else options.onInvalidMessage();
+      return;
+    }
+    if (message.type === 'promptCompletion.changed') {
+      const parsed = promptCompletionChangedMessageSchema.safeParse(message);
+      if (parsed.success) options.onPromptCompletionChanged?.(parsed.data.enabled);
       else options.onInvalidMessage();
       return;
     }

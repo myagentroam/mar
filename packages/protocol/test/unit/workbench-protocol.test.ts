@@ -1185,6 +1185,16 @@ describe('Workbench protocol contracts', () => {
       maxTerminalBrowserConnectionsPerUser: 2
     };
     expect(serverWorkbenchCapabilitiesSchema.safeParse(capability).success).toBe(true);
+    const configured = { ...capability, promptCompletionConfigured: false };
+    expect(serverWorkbenchCapabilitiesSchema.parse({ ...configured, future: true })).toEqual(
+      configured
+    );
+    expect(
+      serverWorkbenchCapabilitiesSchema.safeParse({
+        ...capability,
+        promptCompletionConfigured: 'false'
+      }).success
+    ).toBe(false);
     expect(
       serverWorkbenchCapabilitiesSchema.safeParse({ ...capability, workbenchProtocolVersion: 2 })
         .success

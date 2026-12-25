@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-25
 ---
 
 <a id="messages-and-composer"></a>
@@ -69,7 +69,7 @@ In **Work**, input prediction suggests a next message based on your draft and cu
 
 The Node keeps diagnostics in its data directory for up to seven UTC dates, including today and the previous six days. These can include drafts, partial context, suggestions, status, and timing. They aren't uploaded to the Server or added to conversation history. Protect this directory as sensitive data.
 
-An administrator [configures the prediction model](../runners/mar-agent.md#prompt-tab-model) and reasoning effort under **Admin → MAR Agent Models → Advanced → Prompt Tab**. Global and personal settings default to on. Without a configured model, prediction makes no calls and never falls back to the main model. To opt out, turn off **Settings → Appearance → Composer Prediction**. This preference applies to the current browser only.
+An administrator [configures the prediction model](../runners/mar-agent.md#prompt-tab-model) and reasoning effort under **Admin → MAR Agent Models → Advanced → Prompt Tab**. Global and personal settings default to on. If either setting is off or no prediction model is configured, the prediction bar stays hidden and the composer makes no prediction requests. It never falls back to the session’s main model. Turning off prediction globally preserves your personal preference. To opt out, turn off **Settings → Appearance → Composer Prediction**. This preference applies to the current browser only.
 
 - **Request a suggestion.** Focus the message box on the active page, then press `Tab` twice within about 300 ms or select **Generate**. You can start with an empty draft or preview a complete replacement. Finish any input-method composition and close open menus first. During generation, pressing `Tab` once or `Esc` cancels prediction without stopping the Agent.
 - **Automatic suggestions.** With an empty draft and the page visible and focused, opening a session, receiving a new reply, finishing a task, or returning focus can trigger prediction. Manual failures show a message. Automatic failures are silent and aren't automatically retried.
@@ -121,5 +121,5 @@ Swipe upward from the send button and release within Composer to submit. An idle
 ## Troubleshooting
 
 - **Send is unavailable:** Check that the session is editable, the Node is online, and the selected model configuration is still available.
-- **Input prediction is unavailable:** Check the personal setting, Node support, prediction model configuration and credentials, and access to the required resources. Prediction does not fall back to the session's main model.
+- **Input prediction is unavailable:** Check your personal setting and Node support, then ask an administrator to verify the global setting, prediction model, credentials, and resource access. Prediction does not fall back to the session's main model.
 - **Plan or Compact is unavailable:** Check that the Agent is online and the session is not read-only, then see [session troubleshooting](../troubleshooting/session-run.md).

@@ -30,6 +30,8 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
   const nodeListStatus = ref<'loading' | 'failed' | 'ready'>('loading');
   const nodeListConfirmed = computed(() => nodeListStatus.value === 'ready');
   const serverVersion = ref('');
+  const promptCompletionConfigured = ref(false);
+  let serverRequest = 0;
   const workspaces = ref<WorkspaceType[]>([]) as Ref<WorkspaceType[]>;
   const manifest = ref<NodeWorkbenchManifest>();
   const manifestLoading = ref(false);
@@ -69,6 +71,8 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
 
   function resetResources(): void {
     nodesRequest += 1;
+    serverRequest += 1;
+    promptCompletionConfigured.value = false;
     initialNodesRequest = undefined;
     pendingConnections = undefined;
     nodeListStatus.value = 'loading';
@@ -157,16 +161,24 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     }
   }
 
-  async function refreshServerCapabilities(): Promise<void> {
+  async function refreshServerCapabilities(invalidatePrediction = false): Promise<void> {
+    // A revoked or disconnected snapshot must not trigger requests during the refresh.
+    if (invalidatePrediction) promptCompletionConfigured.value = false;
+    const requestId = ++serverRequest;
     try {
-      const capabilities = await options.request<{ serverVersion?: unknown }>(
-        '/api/workbench-capabilities'
-      );
+      const capabilities = await options.request<{
+        serverVersion?: unknown;
+        promptCompletionConfigured?: unknown;
+      }>('/api/workbench-capabilities');
+      if (requestId !== serverRequest) return;
+      promptCompletionConfigured.value = capabilities.promptCompletionConfigured === true;
       serverVersion.value =
         typeof capabilities.serverVersion === 'string' && capabilities.serverVersion.length > 0
           ? `v${capabilities.serverVersion.replace(/^v/i, '')}`
           : '';
     } catch {
+      if (requestId !== serverRequest) return;
+      promptCompletionConfigured.value = false;
       serverVersion.value = '';
     }
   }
@@ -224,6 +236,7 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
     nodes: computed(() => nodes.value),
     nodeListStatus: computed(() => nodeListStatus.value),
     nodeListConfirmed,
+    promptCompletionConfigured: computed(() => promptCompletionConfigured.value),
     serverVersion: computed(() => serverVersion.value),
     workspaces: computed(() => workspaces.value),
     replaceNode,

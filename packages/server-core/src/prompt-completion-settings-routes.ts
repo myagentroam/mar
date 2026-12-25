@@ -14,6 +14,7 @@ export function registerPromptCompletionSettingsRoutes(input: {
   readonly database: PromptCompletionSettingsStore;
   readonly models: Pick<MarAgentModelService, 'listManagedForUser'>;
   readonly publicOrigin: string | undefined;
+  readonly onChanged?: ((enabled: boolean) => void) | undefined;
 }): void {
   const { app, database, databaseError, models, publicOrigin } = input;
   const settings = new PromptCompletionSettings(database.raw, models);
@@ -34,9 +35,9 @@ export function registerPromptCompletionSettingsRoutes(input: {
     const actor = writableManagementActor(database, request, reply, publicOrigin);
     if (actor === undefined) return;
     try {
-      return reply
-        .header('Cache-Control', 'private, no-store')
-        .send({ configuration: await settings.writeConfiguration(actor.userId, request.body) });
+      const configuration = await settings.writeConfiguration(actor.userId, request.body);
+      input.onChanged?.(configuration.enabled);
+      return reply.header('Cache-Control', 'private, no-store').send({ configuration });
     } catch (error) {
       return databaseError(reply, error);
     }

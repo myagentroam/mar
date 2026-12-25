@@ -42,6 +42,7 @@ export function registerNodeRoutes(input: {
   readonly publicOrigin: string | undefined;
   readonly marctlServerUrlForNode?: MarctlServerUrlForNode;
   readonly capabilities: ServerWorkbenchCapabilities;
+  readonly promptCompletionConfigured?: () => Promise<boolean>;
   readonly secrets: EnvironmentSecretService | MysqlEnvironmentSecretService;
   readonly userCredentials?: MarctlUserCredentials;
   readonly resources: Pick<
@@ -203,6 +204,9 @@ export function registerNodeRoutes(input: {
     ...(marAgentModels === undefined ? {} : { marAgentModels }),
     publicOrigin,
     capabilities: input.capabilities,
+    ...(input.promptCompletionConfigured
+      ? { promptCompletionConfigured: input.promptCompletionConfigured }
+      : {}),
     databaseError
   });
 
