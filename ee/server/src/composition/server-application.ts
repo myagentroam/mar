@@ -1052,21 +1052,13 @@ export async function composeServerApplication(
       inputs,
       authorizeConversation,
       requestNode: (...args) => nodeControl.requestNode(...args),
-      nodes: async (userId) => {
-        const nodes = [];
-        for (const node of await nodeControl.listNodes()) {
-          if (node.disabled) continue;
-          const access = await resources.nodeAccess(userId, node.id);
-          if (access)
-            nodes.push({
-              id: node.id,
-              name: node.displayName ?? node.id,
-              connected: node.connected,
-              canUseNode: access === 'node'
-            });
-        }
-        return nodes;
-      },
+      nodes: async (userId) =>
+        (await resources.listVisibleNodes(userId)).map(({ node, usable }) => ({
+          id: node.id,
+          name: node.displayName ?? node.id,
+          connected: nodeControl.isNodeConnected(node.id),
+          canUseNode: usable
+        })),
       workspaces: async (userId, nodeId) =>
         resources.projectNodeWorkspaces(
           userId,
@@ -1196,11 +1188,9 @@ export async function composeServerApplication(
         }
       },
       directory: async (userId) => {
-        const nodes = await nodeControl.listNodes();
+        const nodes = await resources.listVisibleNodes(userId);
         const visible = await Promise.all(
-          nodes.map(async (node) => {
-            if (node.disabled || !(await resources.canAccessNodeContainer(userId, node.id)))
-              return null;
+          nodes.map(async ({ node }) => {
             const supported = nodeControl.automationConnection(node.id) !== undefined;
             const workspaces = await resources.projectNodeWorkspaces(
               userId,
@@ -1210,7 +1200,7 @@ export async function composeServerApplication(
             const nodeInfo = {
               id: node.id,
               name: node.displayName ?? node.id,
-              connected: node.connected,
+              connected: nodeControl.isNodeConnected(node.id),
               supported,
               newSessionSupported: supported,
               webhookSupported: true,
@@ -1229,8 +1219,8 @@ export async function composeServerApplication(
           })
         );
         return {
-          nodes: visible.flatMap((entry) => (entry === null ? [] : [entry.node])),
-          workspaces: visible.flatMap((entry) => entry?.workspaces ?? [])
+          nodes: visible.map((entry) => entry.node),
+          workspaces: visible.flatMap((entry) => entry.workspaces)
         };
       }
     });

@@ -17,20 +17,30 @@ export function resourceGrantAccessPredicate(
   )`;
 }
 
-function grantTargetPredicate(actor: string, organizations: string) {
+export function grantTargetPredicate(actor: string, organizations: string) {
   return `((grant_record.target_type='USER' AND grant_record.target_user_id=${actor})
         OR (grant_record.target_type='ORGANIZATION'
           AND grant_record.target_organization_id IN (${organizations})))`;
 }
 
-export const actorOrganizations = `WITH RECURSIVE actor_organizations AS (
-       SELECT organization.id,organization.parent_organization_id
-       FROM users account JOIN organizations organization ON organization.id=account.organization_id
-       WHERE account.id=? AND account.enabled=TRUE
+function organizationLineage(seed: string) {
+  return `WITH RECURSIVE actor_organizations AS (
+       ${seed}
        UNION ALL
        SELECT parent.id,parent.parent_organization_id FROM organizations parent
        JOIN actor_organizations child ON child.parent_organization_id=parent.id
      )`;
+}
+
+export const actorOrganizations =
+  organizationLineage(`SELECT organization.id,organization.parent_organization_id
+       FROM users account JOIN organizations organization ON organization.id=account.organization_id
+       WHERE account.id=? AND account.enabled=TRUE`);
+
+// The directory already resolved the actor. Do not mix a new membership with the old subtree.
+export const directoryOrganizations = organizationLineage(
+  'SELECT id,parent_organization_id FROM organizations WHERE id=?'
+);
 
 /** Match all app grants in one query, including grants on ancestor organizations. */
 export async function grantedMiniAppIds(db: Pick<PoolConnection, 'execute'>, user: number) {

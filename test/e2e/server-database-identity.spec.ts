@@ -797,3 +797,170 @@ test('Enterprise v12 migrates legacy member releases once without restoring revo
     }
   });
 });
+
+test('Node directory isolates personal workspaces and batches access projections', async () => {
+  await withDatabase('node-directory', async (pool) => {
+    await prepareMysqlDatabase(pool);
+    let queries = 0;
+    const db = new MysqlServerDatabase(
+      new Proxy(pool, {
+        get(target, key) {
+          if (key !== 'execute' && key !== 'query') return Reflect.get(target, key);
+          return (...args: unknown[]) => {
+            queries++;
+            return Reflect.apply(target[key], target, args);
+          };
+        }
+      })
+    );
+    await db.initialize();
+    const resources = new ResourceAccessService(db, new AuthorizationService(db));
+    const read = async (userId = 2) => {
+      queries = 0;
+      const nodes = (await resources.listVisibleNodes(userId)).map(({ node, ...access }) => ({
+        id: node.id,
+        ...access
+      }));
+      return { nodes, queries };
+    };
+    const users = Array.from({ length: 20 }, (_, i) => i + 2);
+    await pool.query(
+      "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (2,'Team',1,1,1)"
+    );
+    await pool.query(
+      'INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES ?',
+      [users.map((id) => [id, 'member' + id, 'MEMBER', 2, 1, 1])]
+    );
+    await pool.query(
+      'INSERT INTO nodes(id,owner_type,owner_user_id,registered_address,metadata,created_at,updated_at) VALUES ?',
+      [users.map((id) => ['p' + id, 'PERSONAL', id, 'test', '{}', 1, 1])]
+    );
+    let previous = 0;
+    const counts = [];
+    for (const size of [1, 5, 10, 100]) {
+      await pool.query(
+        'INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_user_id,registered_at) VALUES ?',
+        [
+          users.flatMap((id) =>
+            Array.from({ length: size - previous }, (_, i) => [
+              'w' + id + '-' + (previous + i),
+              'Workspace',
+              'p' + id,
+              'PERSONAL',
+              id,
+              1
+            ])
+          )
+        ]
+      );
+      previous = size;
+      const result = await read();
+      expect(result.nodes).toMatchObject([
+        {
+          id: 'p2',
+          manageable: true,
+          usable: true,
+          secretManageable: true,
+          workspaceCreatable: true
+        }
+      ]);
+      counts.push(result.queries);
+    }
+    expect(new Set(counts).size).toBe(1);
+    expect(counts[0]).toBeLessThan(users.length);
+    queries = 0;
+    expect(await resources.canAccessNodeContainer(2, 'p3')).toBe(false);
+    expect(queries).toBe(1);
+    await pool.query(`INSERT INTO nodes(id,owner_type,owner_organization_id,registered_address,metadata,created_at,updated_at) VALUES
+      ('direct','ORGANIZATION',1,'test','{}',2,1),('shared','ORGANIZATION',1,'test','{}',3,1),
+      ('container','ORGANIZATION',1,'test','{}',4,1),('private','ORGANIZATION',2,'test','{}',5,1)`);
+    await pool.execute(
+      "INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_organization_id,registered_at) VALUES ('team','Team','container','ORGANIZATION',2,1)"
+    );
+    await pool.execute(`INSERT INTO resource_grants
+      (id,resource_type,node_id,workspace_id,target_type,target_user_id,target_organization_id,grant_scope_organization_id,created_by_user_id,created_by_role,created_at,resource_key,target_key) VALUES
+      ('a','NODE','direct',NULL,'USER',2,NULL,1,1,'ADMIN',1,'NODE:direct:','USER:2'),
+      ('b','NODE','shared',NULL,'ORGANIZATION',NULL,1,1,1,'ADMIN',1,'NODE:shared:','ORGANIZATION:1'),
+      ('c','WORKSPACE','container','team','USER',2,NULL,1,1,'ADMIN',1,'WORKSPACE:container:team','USER:2')`);
+    const mixed = await read();
+    expect(mixed.queries).toBe(counts[0]);
+    expect(mixed.nodes).toMatchObject([
+      { id: 'p2', ownership: { ownerType: 'PERSONAL', ownerUserId: 2 } },
+      {
+        id: 'direct',
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 },
+        manageable: false,
+        usable: true,
+        workspaceCreatable: true,
+        secretManageable: true
+      },
+      {
+        id: 'shared',
+        manageable: false,
+        usable: true,
+        workspaceCreatable: false,
+        secretManageable: false
+      },
+      {
+        id: 'container',
+        manageable: false,
+        usable: false,
+        workspaceCreatable: false,
+        secretManageable: false
+      }
+    ]);
+    await pool.execute("DELETE FROM resource_grants WHERE id='c'");
+    await pool.execute("UPDATE nodes SET disabled=1 WHERE id='direct'");
+    expect((await read()).nodes).toMatchObject([{ id: 'p2' }, { id: 'shared' }]);
+    // A descendant workspace opens its parent container to the subtree admin.
+    await pool.execute("UPDATE users SET role='ORG_ADMIN' WHERE id=3");
+    expect((await read(3)).nodes).toMatchObject([
+      { id: 'p3' },
+      { id: 'shared', manageable: false },
+      { id: 'container', usable: false },
+      { id: 'private', usable: true, manageable: true }
+    ]);
+    // Move the actor after role resolution. A directory must not combine the old
+    // managed subtree with a grant inherited only in the new organization.
+    await pool.execute(
+      "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (3,'Other',1,1,1)"
+    );
+    await pool.execute(
+      "UPDATE resource_grants SET target_organization_id=3,target_key='ORGANIZATION:3' WHERE id='b'"
+    );
+    class MovingActor extends AuthorizationService {
+      override async nodeDirectoryScope(userId: number) {
+        const scope = await super.nodeDirectoryScope(userId);
+        await pool.execute('UPDATE users SET organization_id=3 WHERE id=?', [userId]);
+        return scope;
+      }
+    }
+    const moving = new ResourceAccessService(db, new MovingActor(db));
+    expect((await moving.listVisibleNodes(3)).map(({ node }) => node.id)).toEqual([
+      'p3',
+      'container',
+      'private'
+    ]);
+    expect((await read(3)).nodes).toMatchObject([{ id: 'p3' }, { id: 'shared' }]);
+    expect(await resources.canManageNode(1, 'p2')).toBe(true);
+    expect(await resources.canUseNode(1, 'p2')).toBe(false);
+    expect((await read(1)).nodes).toMatchObject([
+      { id: 'shared' },
+      { id: 'container' },
+      { id: 'private' }
+    ]);
+    const community = new ResourceAccessService(
+      db,
+      new AuthorizationService(db, undefined, async () => true)
+    );
+    await pool.execute(
+      "INSERT INTO nodes(id,owner_type,owner_user_id,registered_address,metadata,created_at,updated_at) VALUES ('admin','PERSONAL',1,'test','{}',1,1)"
+    );
+    expect(await community.listVisibleNodes(1)).toMatchObject([
+      { node: { id: 'admin' }, usable: true, manageable: true }
+    ]);
+    expect(await community.listVisibleNodes(2)).toEqual([]);
+    await pool.execute('UPDATE users SET enabled=0 WHERE id=2');
+    expect(await resources.listVisibleNodes(2)).toEqual([]);
+  });
+});

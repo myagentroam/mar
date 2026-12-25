@@ -88,6 +88,10 @@ export class AuthorizationService implements AuthorizationProvider {
    */
   async isPersonalAdmin(actorUserId: number): Promise<boolean> {
     if (!(await this.personalEdition(actorUserId))) return false;
+    return this.isFixedAdmin(actorUserId);
+  }
+
+  private async isFixedAdmin(actorUserId: number) {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       'SELECT is_fixed_admin,role,organization_id FROM users WHERE id=? AND enabled=TRUE',
       [actorUserId]
@@ -98,6 +102,24 @@ export class AuthorizationService implements AuthorizationProvider {
       actor?.['role'] === 'ADMIN' &&
       Number(actor?.['organization_id']) === 1
     );
+  }
+
+  // Resolve product and role scopes once for the directory, never for later operations.
+  async nodeDirectoryScope(userId: number) {
+    if (await this.personalEdition(userId)) {
+      return (await this.isFixedAdmin(userId))
+        ? { subtreeRoot: null, manageSubtree: false, grantOrganizationId: null }
+        : undefined;
+    }
+    const actor = await this.actorContext(userId);
+    if (!actor) return undefined;
+    const permissions = this.matrix.grants.get(actor.role);
+    const use = permissions?.get('RESOURCE_USE');
+    return {
+      subtreeRoot: use?.has('ORG_SUBTREE') ? actor.organizationId : null,
+      manageSubtree: permissions?.get('RESOURCE_MANAGE')?.has('ORG_SUBTREE') === true,
+      grantOrganizationId: use?.has('GRANTED_RESOURCE') ? actor.organizationId : null
+    };
   }
 
   async managedOrganizationIds(

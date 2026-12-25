@@ -141,17 +141,20 @@ export function createTestServerApp(
     capabilities: serverWorkbenchCapabilities(serverPackage.version),
     secrets,
     resources: {
-      canAccessNodeContainer: canManageNode,
       canUseNode: canManageNode,
-      canManageNode,
-      canRegisterWorkspace: canManageNode,
-      canManageNodeSecrets: canManageNode,
       assertCanManageNode,
-      nodeOwnership: async (nodeId) => {
-        const node = database.listNodes().find((candidate) => candidate.id === nodeId);
-        if (node === undefined) throw new Error('NODE_NOT_FOUND');
-        return { ownerType: 'PERSONAL', ownerUserId: node.ownerUserId };
-      }
+      listVisibleNodes: async (userId) =>
+        database
+          .listNodesForUser(userId)
+          .filter((node) => !node.disabled)
+          .map((node) => ({
+            node,
+            ownership: { ownerType: 'PERSONAL' as const, ownerUserId: node.ownerUserId },
+            usable: true,
+            manageable: true,
+            workspaceCreatable: true,
+            secretManageable: true
+          }))
     },
     mutations: {
       changeNodeOwnership: async () => {

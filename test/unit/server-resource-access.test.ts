@@ -996,26 +996,24 @@ describe('Server Node/Workspace ownership and grants', () => {
       }))
     } as unknown as MysqlServerDatabase;
     const nodeControl = {
-      listNodes: vi.fn(async () => [
-        {
-          id: 'node-1',
-          metadata: JSON.stringify({ nodeAppVersion: '0.9.63' }),
-          connected: true,
-          disabled: false,
-          lastHeartbeatAt: null
-        }
-      ])
+      isNodeConnected: (id: string) => id === 'node-1'
     } as unknown as NodeControl;
     const resources = {
-      canAccessNodeContainer: vi.fn(async () => true),
-      nodeOwnership: vi.fn(async () => ({
-        ownerType: 'ORGANIZATION' as const,
-        ownerOrganizationId: 2
-      })),
-      canManageNode: vi.fn(async () => false),
-      canUseNode: vi.fn(async () => false),
-      canRegisterWorkspace: vi.fn(async () => true),
-      canManageNodeSecrets: vi.fn(async () => true)
+      listVisibleNodes: vi.fn(async () => [
+        {
+          node: {
+            id: 'node-1',
+            metadata: JSON.stringify({ nodeAppVersion: '0.9.63' }),
+            disabled: false,
+            lastHeartbeatAt: null
+          },
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 2 },
+          manageable: false,
+          usable: false,
+          workspaceCreatable: true,
+          secretManageable: true
+        }
+      ])
     } as unknown as ResourceAccessService;
     registerNodeRoutes({
       app,
@@ -1041,10 +1039,13 @@ describe('Server Node/Workspace ownership and grants', () => {
       headers: { cookie: 'mar_user_session=session-id' }
     });
 
+    expect(resources.listVisibleNodes).toHaveBeenCalledExactlyOnceWith(8);
     expect(response.statusCode).toBe(200);
     expect(response.json().nodes).toEqual([
       expect.objectContaining({
         id: 'node-1',
+        connected: true,
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 2 },
         manageable: false,
         usable: false,
         workspaceCreatable: true,

@@ -1,3 +1,4 @@
+import { readNodeDirectory } from './node-directory.js';
 import { validateWorkspacePlacement } from './workspace-ownership-rules.js';
 import { hasDirectUserNodeGrant } from './node-grant-facts.js';
 
@@ -87,7 +88,20 @@ export class ResourceAccessService {
     ]);
   }
 
+  async listVisibleNodes(userId: number) {
+    const scope = await this.authorization.nodeDirectoryScope(userId);
+    return scope ? readNodeDirectory(this.database, userId, scope) : [];
+  }
+
   async canUseNode(actorUserId: number, nodeId: string): Promise<boolean> {
+    return this.checkNodeAccess(actorUserId, nodeId, false);
+  }
+
+  async canAccessNodeContainer(actorUserId: number, nodeId: string): Promise<boolean> {
+    return this.checkNodeAccess(actorUserId, nodeId, true);
+  }
+
+  private async checkNodeAccess(actorUserId: number, nodeId: string, allowWorkspace: boolean) {
     const resource = await this.ownership.node(nodeId);
     if (resource === undefined) return false;
     if (resource.ownerType === 'PERSONAL')
@@ -96,12 +110,11 @@ export class ResourceAccessService {
         (await this.authorization.actorContext(actorUserId)) !== undefined
       );
     const granted = await this.hasGrant(actorUserId, 'NODE', resourceKey('NODE', nodeId, null));
-    return (
-      await this.authorization.authorize(actorUserId, 'RESOURCE_USE', {
-        ...authorizationOwnership(resource),
-        granted
-      })
-    ).allowed;
+    const node = await this.authorization.authorize(actorUserId, 'RESOURCE_USE', {
+      ...authorizationOwnership(resource),
+      granted
+    });
+    return node.allowed || (allowWorkspace && this.hasVisibleWorkspace(actorUserId, nodeId));
   }
 
   async nodeOwnership(nodeId: string): Promise<ResourceOwnership | undefined> {
@@ -373,14 +386,6 @@ export class ResourceAccessService {
     if (operation === 'workspace.list' || operation === 'workbench.node.receive')
       return this.canAccessNodeContainer(actorUserId, nodeId);
     return this.canUseNode(actorUserId, nodeId);
-  }
-
-  async nodeAccess(userId: number, nodeId: string) {
-    if (await this.canUseNode(userId, nodeId)) return 'node';
-    return (await this.hasVisibleWorkspace(userId, nodeId)) ? 'workspace' : undefined;
-  }
-  async canAccessNodeContainer(actorUserId: number, nodeId: string): Promise<boolean> {
-    return (await this.nodeAccess(actorUserId, nodeId)) !== undefined;
   }
 
   async assertCanUseWorkspace(

@@ -42,11 +42,7 @@ describe('Server MAR Agent model authorization routes', () => {
       secrets: fixture.secrets,
       resources: {
         canUseNode: vi.fn(async () => false),
-        canAccessNodeContainer: vi.fn(async () => false),
-        nodeOwnership: vi.fn(async () => ({ ownerType: 'PERSONAL' as const, ownerUserId: 8 })),
-        canManageNode: vi.fn(async () => false),
-        canRegisterWorkspace: vi.fn(async () => false),
-        canManageNodeSecrets: vi.fn(async () => false),
+        listVisibleNodes: vi.fn(async () => []),
         assertCanManageNode: vi.fn(async () => {
           throw new Error('NODE_ACCESS_DENIED');
         })

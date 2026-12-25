@@ -49,13 +49,7 @@ export function registerNodeRoutes(input: {
   readonly userCredentials?: MarctlUserCredentials;
   readonly resources: Pick<
     ResourceAccessService,
-    | 'canAccessNodeContainer'
-    | 'canUseNode'
-    | 'nodeOwnership'
-    | 'canManageNode'
-    | 'canRegisterWorkspace'
-    | 'canManageNodeSecrets'
-    | 'assertCanManageNode'
+    'listVisibleNodes' | 'canUseNode' | 'assertCanManageNode'
   >;
   readonly mutations: Pick<ResourceMutationService, 'changeNodeOwnership'>;
   readonly marAgentModels?: MarAgentModelService;
@@ -76,29 +70,21 @@ export function registerNodeRoutes(input: {
   app.get('/api/nodes', async (request, reply) => {
     const user = protectedAdmin(database, request, reply);
     if (user === undefined) return;
-    const nodes = (await nodeControl.listNodes()).filter((node) => !node.disabled);
-    const visibleNodes = (
-      await Promise.all(
-        nodes.map(async (node) =>
-          (await resources.canAccessNodeContainer(user.userId, node.id)) ? node : undefined
-        )
-      )
-    ).filter((node): node is NonNullable<typeof node> => node !== undefined);
+    const visibleNodes = await resources.listVisibleNodes(user.userId);
     return reply.send({
       nodes: await Promise.all(
-        visibleNodes.map(async (node) => {
-          const projection = publicNode(node) as {
+        visibleNodes.map(async ({ node, ...access }) => {
+          const projection = publicNode({
+            ...node,
+            connected: nodeControl.isNodeConnected(node.id)
+          }) as {
             readonly nodeAppVersion: string;
             readonly metadata?: { readonly supervisedUpgrade?: boolean };
           };
           return {
             ...projection,
             upgradeProgress: (await nodeUpgradeProgress?.snapshot(node.id)) ?? null,
-            ownership: await resources.nodeOwnership(node.id),
-            manageable: await resources.canManageNode(user.userId, node.id),
-            usable: await resources.canUseNode(user.userId, node.id),
-            workspaceCreatable: await resources.canRegisterWorkspace(user.userId, node.id),
-            secretManageable: await resources.canManageNodeSecrets(user.userId, node.id),
+            ...access,
             upgradeAvailability: await nodeUpgrades.availability(
               projection.nodeAppVersion,
               projection.metadata?.supervisedUpgrade === true

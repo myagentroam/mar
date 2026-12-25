@@ -29,7 +29,14 @@ export interface GrantScope {
   readonly organizationId: number;
 }
 
+export interface NodeDirectoryScope {
+  readonly subtreeRoot: number | null;
+  readonly manageSubtree: boolean;
+  readonly grantOrganizationId: number | null;
+}
+
 export interface AuthorizationProvider {
+  nodeDirectoryScope(actorUserId: number): Promise<NodeDirectoryScope | undefined>;
   authorize(
     actorUserId: number,
     permissionId: string,
