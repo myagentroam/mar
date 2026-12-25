@@ -961,14 +961,23 @@ function runBlankMenuCommand(command: string): void {
   min-width: 0;
 }
 .settings-nav:has(.section-group) {
-  gap: 8px;
+  gap: 12px;
 }
 .section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 0 16px 1px;
   font-size: var(--mar-font-size-meta);
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.5;
-  color: var(--mar-text-muted);
+  color: color-mix(in oklab, var(--mar-text-muted) 75%, var(--mar-text-secondary));
+}
+.section-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right in oklab, var(--mar-border-medium), transparent);
 }
 .settings-nav .section-group button {
   font-size: var(--mar-font-size-navigation);
