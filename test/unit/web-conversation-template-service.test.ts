@@ -3,7 +3,6 @@ import { ApiError } from '@myagentroam/web-core/api-error';
 import {
   conversationTemplateBytesToMiB,
   conversationTemplateModelSelectionIsAvailable,
-  conversationTemplateModelReferences,
   createConversationTemplateService,
   conversationTemplateErrorMessageKey,
   conversationTemplateMiBToBytes,
@@ -137,10 +136,6 @@ describe('Web conversation template service', () => {
           workspaceId: 'workspace-1',
           name: 'Code Review',
           description: 'Review changes.',
-          allowedModels: [
-            { modelId: 'coding-config-primary', name: 'Current Coding' },
-            { modelId: 'coding-config-secondary', name: 'Current Coding' }
-          ],
           defaultModelId: 'coding-config-secondary',
           connectorIds: [],
           networkMode: 'NONE',
@@ -330,35 +325,13 @@ describe('Web conversation template service', () => {
       { modelId: 'review', name: 'Current Review' }
     ]);
     expect(requests).toEqual(['/api/admin/conversation-templates/model-options?nodeId=node-1']);
-    expect(conversationTemplateModelSelectionIsAvailable([], undefined, [])).toBe(true);
-    expect(conversationTemplateModelSelectionIsAvailable(['review'], '', options)).toBe(true);
-    expect(conversationTemplateModelSelectionIsAvailable([], 'missing', options)).toBe(false);
-    expect(
-      conversationTemplateModelReferences(
-        ['coding-config-primary', 'coding-config-secondary'],
-        options
-      )
-    ).toEqual([
-      { modelId: 'coding-config-primary', name: 'Current Coding' },
-      { modelId: 'coding-config-secondary', name: 'Current Coding' }
-    ]);
-    expect(
-      conversationTemplateModelSelectionIsAvailable(
-        ['review', 'coding-config-primary'],
-        'review',
-        options
-      )
-    ).toBe(true);
-    expect(
-      conversationTemplateModelSelectionIsAvailable(
-        ['missing', 'coding-config-primary'],
-        'coding-config-primary',
-        options
-      )
-    ).toBe(false);
-    expect(
-      conversationTemplateModelSelectionIsAvailable(['coding-config-primary'], 'missing', options)
-    ).toBe(false);
+    expect(conversationTemplateModelSelectionIsAvailable(undefined, [])).toBe(true);
+    expect(conversationTemplateModelSelectionIsAvailable('', options)).toBe(true);
+    expect(conversationTemplateModelSelectionIsAvailable('coding-config-secondary', options)).toBe(
+      true
+    );
+    expect(conversationTemplateModelSelectionIsAvailable('Current Coding', options)).toBe(false);
+    expect(conversationTemplateModelSelectionIsAvailable('missing', options)).toBe(false);
 
     const invalid = createConversationTemplateService(
       async () =>

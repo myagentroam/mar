@@ -256,6 +256,25 @@ describe('Server conversation template service', () => {
     ).rejects.toThrow();
   });
 
+  it('accepts a direct default and ignores stale non-default references from legacy clients', async () => {
+    const { allowedModels, ...direct } = draftInput;
+    for (const input of [
+      direct,
+      { ...direct, allowedModels: [...allowedModels, { modelId: 'removed', name: 'Obsolete' }] }
+    ]) {
+      const fixture = serviceFixture();
+      const service = new ConversationTemplateService(
+        fixture.database,
+        fixture.resources,
+        fixture.models
+      );
+      const result = await service.create(1, input, async () => inspection);
+      expect(result.draft.allowedModels).toEqual([
+        { modelId: direct.defaultModelId, name: 'Coding' }
+      ]);
+    }
+  });
+
   it('validates and inspects a new draft before persisting revision 1 without auditing its configuration', async () => {
     const fixture = serviceFixture();
     const inspect = vi.fn(async () => inspection);

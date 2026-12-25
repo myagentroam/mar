@@ -32,7 +32,6 @@ import type { NodeSummary, Workspace } from '../../model/workbench.js';
 import {
   conversationTemplateBytesToMiB,
   conversationTemplateErrorMessageKey,
-  conversationTemplateModelReferences,
   conversationTemplateModelSelectionIsAvailable,
   conversationTemplateMiBToBytes,
   createConversationTemplateService,
@@ -54,7 +53,6 @@ interface DraftForm {
   workspaceId: string;
   name: string;
   description: string;
-  allowedModels: string[];
   defaultModelId: string;
   connectorIds: string[];
   networkMode: 'NONE' | 'UNRESTRICTED';
@@ -146,16 +144,12 @@ const eligibleNodes = computed(() =>
       node.capabilities.conversationHosting?.state === 'AVAILABLE'
   )
 );
-const availableModels = computed(() => models.value);
 const displayedTemplates = templates;
+// The catalog can recover without the selected ID changing. A blur validator would retain stale errors.
 const modelSelectionAvailable = computed(
   () =>
     !modelLoading.value &&
-    conversationTemplateModelSelectionIsAvailable(
-      draft.allowedModels,
-      draft.defaultModelId,
-      models.value
-    )
+    conversationTemplateModelSelectionIsAvailable(draft.defaultModelId, models.value)
 );
 const quotaRules: FormRules['maxStorageMiB'] = [
   {
@@ -173,14 +167,6 @@ const rules = computed<FormRules>(() => ({
   name: [
     { required: true, whitespace: true, message: translate('conversationTemplates.nameRequired') }
   ],
-  allowedModels: [
-    {
-      validator: (_rule, _value, callback) =>
-        modelSelectionAvailable.value
-          ? callback()
-          : callback(new Error(translate('conversationTemplates.modelRequired')))
-    }
-  ],
   maxStorageMiB: quotaRules,
   maxMemoryMiB: quotaRules,
   maxUploadMiB: [
@@ -195,13 +181,6 @@ const rules = computed<FormRules>(() => ({
     }
   ]
 }));
-
-watch(
-  () => [...draft.allowedModels],
-  (modelIds) => {
-    if (!modelIds.includes(draft.defaultModelId)) draft.defaultModelId = '';
-  }
-);
 
 function nextRequestContext(
   current: ConversationTemplateRequestContext,
@@ -356,7 +335,6 @@ function changeNode(nodeId: string): void {
   modelRequestContext = nextRequestContext(modelRequestContext);
   connectorRequestContext = nextRequestContext(connectorRequestContext);
   draft.workspaceId = '';
-  draft.allowedModels = [];
   draft.defaultModelId = '';
   modelLoadFailed.value = false;
   draft.connectorIds = [];
@@ -386,7 +364,6 @@ function emptyDraft(): DraftForm {
     workspaceId: '',
     name: '',
     description: '',
-    allowedModels: [],
     defaultModelId: '',
     connectorIds: [],
     networkMode: 'NONE',
@@ -497,6 +474,7 @@ watch(
     models.value = [];
     connectorOptions.value = [];
     modelLoading.value = false;
+    modelLoadFailed.value = false;
     connectorLoading.value = false;
     draftAction.value = undefined;
     resetDraft(emptyDraft());
@@ -521,7 +499,6 @@ function formFromDraft(value: ConversationTemplateDraft): DraftForm {
     workspaceId: value.workspaceId,
     name: value.name,
     description: value.description,
-    allowedModels: value.allowedModels.map((model) => model.modelId),
     defaultModelId: value.defaultModelId ?? '',
     connectorIds: [...value.connectorIds],
     networkMode: value.networkMode,
@@ -540,7 +517,6 @@ function draftInput(): Record<string, unknown> {
     workspaceId: draft.workspaceId,
     name: draft.name,
     description: draft.description,
-    allowedModels: conversationTemplateModelReferences(draft.allowedModels, models.value),
     ...(draft.defaultModelId ? { defaultModelId: draft.defaultModelId } : {}),
     connectorIds: [...draft.connectorIds],
     networkMode: draft.networkMode,
@@ -616,7 +592,7 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
   publishing.set(row.id, 'preflight');
   try {
     const draftDetail = await service.detail(row.id);
-    const options = draftDetail.draft.allowedModels.length
+    const options = draftDetail.draft.defaultModelId
       ? await service.listModelOptions(row.nodeId)
       : [];
     if (signal.aborted) return;
@@ -624,13 +600,7 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
       showMessage(translate('conversationTemplates.errorRevisionConflict'), 'error');
       return;
     }
-    if (
-      !conversationTemplateModelSelectionIsAvailable(
-        draftDetail.draft.allowedModels.map((model) => model.modelId),
-        draftDetail.draft.defaultModelId,
-        options
-      )
-    ) {
+    if (!conversationTemplateModelSelectionIsAvailable(draftDetail.draft.defaultModelId, options)) {
       showMessage(translate('conversationTemplates.errorModelInvalid'), 'error');
       return;
     }
@@ -1126,6 +1096,36 @@ onMounted(() => {
           <MarFormItem :label="translate('conversationTemplates.name')" prop="name">
             <MarInput v-model="draft.name" maxlength="128" show-word-limit />
           </MarFormItem>
+          <MarFormItem
+            :label="translate('conversationTemplates.defaultModel')"
+            prop="defaultModelId"
+          >
+            <MarSelect
+              v-model="draft.defaultModelId"
+              clearable
+              filterable
+              :loading="modelLoading"
+              :disabled="draft.nodeId === '' ? true : undefined"
+              :clear-icon="marIcon('clear-input')"
+              :suffix-icon="marIcon('chevron-down')"
+            >
+              <MarOption
+                v-for="model in models"
+                :key="model.modelId"
+                :label="model.name"
+                :value="model.modelId"
+              />
+            </MarSelect>
+            <MarButton v-if="modelLoadFailed" link @click="loadModelOptions(draft.nodeId)">{{
+              translate('common.retry')
+            }}</MarButton>
+            <template v-else-if="!modelLoading && !modelSelectionAvailable">
+              <span role="status">{{ translate('conversationTemplates.modelRequired') }}</span>
+              <MarButton link @click="draft.defaultModelId = ''">{{
+                translate('conversationTemplates.clearUnavailable')
+              }}</MarButton>
+            </template>
+          </MarFormItem>
         </div>
         <MarFormItem :label="translate('conversationTemplates.description')">
           <MarInput
@@ -1136,64 +1136,6 @@ onMounted(() => {
             show-word-limit
           />
         </MarFormItem>
-        <div class="form-grid mar-ui-form-grid">
-          <MarFormItem
-            :label="translate('conversationTemplates.allowedModels')"
-            prop="allowedModels"
-          >
-            <MarSelect
-              v-model="draft.allowedModels"
-              multiple
-              filterable
-              :loading="modelLoading"
-              :disabled="draft.nodeId === '' ? true : undefined"
-              :clear-icon="marIcon('clear-input')"
-              :suffix-icon="marIcon('chevron-down')"
-            >
-              <MarOption
-                v-for="model in availableModels"
-                :key="model.modelId"
-                :label="model.name"
-                :value="model.modelId"
-              />
-            </MarSelect>
-            <MarButton v-if="modelLoadFailed" link @click="loadModelOptions(draft.nodeId)">{{
-              translate('common.retry')
-            }}</MarButton>
-            <template v-else-if="!modelLoading && !modelSelectionAvailable">
-              <span>{{ translate('conversationTemplates.modelRequired') }}</span>
-              <MarButton
-                link
-                @click="
-                  draft.allowedModels = draft.allowedModels.filter((id) =>
-                    models.some((m) => m.modelId === id)
-                  )
-                "
-                >{{ translate('conversationTemplates.clearUnavailable') }}</MarButton
-              >
-            </template>
-          </MarFormItem>
-          <MarFormItem
-            :label="translate('conversationTemplates.defaultModel')"
-            prop="defaultModelId"
-          >
-            <MarSelect
-              v-model="draft.defaultModelId"
-              clearable
-              :clear-icon="marIcon('clear-input')"
-              :suffix-icon="marIcon('chevron-down')"
-            >
-              <MarOption
-                v-for="model in availableModels.filter((item) =>
-                  draft.allowedModels.includes(item.modelId)
-                )"
-                :key="model.modelId"
-                :label="model.name"
-                :value="model.modelId"
-              />
-            </MarSelect>
-          </MarFormItem>
-        </div>
         <div class="form-grid mar-ui-form-grid">
           <MarFormItem :label="translate('conversationTemplates.connectorIds')">
             <MarSelect

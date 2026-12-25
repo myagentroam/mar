@@ -3079,6 +3079,7 @@ export const conversationTemplateDraftSchema = z
     name: z.string().trim().min(1).max(128),
     description: z.string().max(2000),
     icon: z.string().trim().min(1).max(128).optional(),
+    // Snapshot wire compatibility: new snapshots carry only the optional default reference.
     allowedModels: z.array(conversationTemplateModelReferenceSchema).max(128),
     // Uses the same configuration primary key as allowedModels[].modelId.
     defaultModelId: protocolIdSchema.optional(),
@@ -3106,6 +3107,14 @@ export const conversationTemplateDraftSchema = z
       });
   });
 export type ConversationTemplateDraft = z.infer<typeof conversationTemplateDraftSchema>;
+
+// The editor supplies an ID, never a model name. The Server resolves the snapshot reference.
+export const conversationTemplateEditSchema = conversationTemplateDraftSchema
+  .innerType()
+  .omit({ allowedModels: true })
+  .superRefine(({ connectorIds }, context) =>
+    uniqueProtocolIds(connectorIds, context, ['connectorIds'])
+  );
 
 export const conversationTemplateSourceInspectInputSchema = z
   .object({

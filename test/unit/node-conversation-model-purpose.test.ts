@@ -103,7 +103,7 @@ describe('Hosted conversation model purpose', () => {
     );
   });
 
-  it('uses the advertised fallback only for implicit creation when the default becomes auxiliary', async () => {
+  it('uses catalog order over legacy preferences only for implicit creation when the default becomes auxiliary', async () => {
     const fixture = await runtimeFixture({
       versionDraft: {
         ...draft,
@@ -124,16 +124,16 @@ describe('Hosted conversation model purpose', () => {
         __requestUserId: request.__requestUserId,
         __marAgentModels: catalog
       })
-    ).resolves.toMatchObject({ defaultModelId: modelTwo.id });
+    ).resolves.toMatchObject({ defaultModelId: modelOneAlternative.id });
     await expect(
       operations['conversation.runtime.create']!({ ...request, modelId: modelOne.id })
     ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
     expect(fixture.runtime.createSession).not.toHaveBeenCalled();
     const conversation = await createConversation(fixture, catalog);
-    expect(conversation.modelId).toBe(modelTwo.id);
+    expect(conversation.modelId).toBe(modelOneAlternative.id);
     expect(fixture.runtime.createSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        defaultModelId: modelTwo.id,
+        defaultModelId: modelOneAlternative.id,
         models: expect.arrayContaining([
           expect.objectContaining({ id: modelOne.id, conversationModel: false })
         ])

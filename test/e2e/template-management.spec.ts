@@ -123,9 +123,89 @@ test('Administrators reorder the full active directory, cancel or save', async (
   expect(writes).toEqual([{ templateIds: ['second', 'review'] }]);
 });
 
-test('An empty model directory permits a template without recommendations or a default', async ({
+test('Default model can be selected directly outside the old recommendations', async ({ page }) => {
+  const writes: unknown[] = [];
+  const replacement = { modelId: 'other', name: 'Other model' };
+  await page.route(`**${path}/model-options**`, (route) =>
+    route.fulfill({ json: { models: [...draft.allowedModels, replacement] } })
+  );
+  await page.route(`**${path}/review`, (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { template, draft, versions: [] } });
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { template, draft: { ...draft, allowedModels: [replacement], defaultModelId: 'other' } }
+    });
+  });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/Recommended models/i)).toHaveCount(0);
+  await dialog.getByRole('combobox', { name: /Default model/i }).click();
+  await page.getByRole('option', { name: 'Other model' }).click();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ defaultModelId: 'other' });
+  expect(writes[0]).not.toHaveProperty('allowedModels');
+});
+
+test('A model directory failure is not a stale default and retry restores the saved selection', async ({
   page
 }) => {
+  let reads = 0;
+  await page.route(`**${path}/model-options**`, (route) =>
+    ++reads === 1
+      ? route.fulfill({
+          status: 503,
+          json: { error: 'SERVICE_UNAVAILABLE', message: 'Unavailable' }
+        })
+      : route.fulfill({ json: { models: draft.allowedModels } })
+  );
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  const model = dialog.getByRole('combobox', { name: /Default model/i });
+  await expect(save).toBeDisabled();
+  await model.focus();
+  await model.press('Tab');
+  const retry = dialog.getByRole('button', { name: /retry/i });
+  await expect(retry).toBeVisible();
+  await expect(dialog.getByText(/This default model is unavailable/)).toHaveCount(0);
+  await retry.click();
+  await expect(save).toBeEnabled();
+  await expect(dialog.getByText(/This default model is unavailable/)).toHaveCount(0);
+  await expect(model).toHaveAttribute('placeholder', 'Coding');
+  await model.click();
+  await expect(page.getByRole('option', { name: 'Coding', selected: true })).toBeVisible();
+});
+
+test('A stale default blocks saving until cleared, even when the catalog has another model', async ({
+  page
+}) => {
+  const writes: unknown[] = [];
+  await page.route(`**${path}/model-options**`, (route) =>
+    route.fulfill({ json: { models: [{ modelId: 'another', name: 'Another' }] } })
+  );
+  await page.route(`**${path}/review`, (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { template, draft, versions: [] } });
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({
+      json: { template, draft: { ...draft, allowedModels: [], defaultModelId: undefined } }
+    });
+  });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await expect(dialog.getByText(/This default model is unavailable/)).toBeVisible();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Remove unavailable' }).click();
+  await save.click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).not.toHaveProperty('defaultModelId');
+  expect(writes[0]).not.toHaveProperty('allowedModels');
+});
+
+test('An empty model directory permits a template without a default', async ({ page }) => {
   const empty = { ...draft, allowedModels: [], defaultModelId: undefined };
   const writes: unknown[] = [];
   await page.route(`**${path}/model-options**`, (route) => route.fulfill({ json: { models: [] } }));
@@ -137,7 +217,8 @@ test('An empty model directory permits a template without recommendations or a d
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
-  expect(writes[0]).toMatchObject({ allowedModels: [], draftRevision: 3 });
+  expect(writes[0]).toMatchObject({ draftRevision: 3 });
+  expect(writes[0]).not.toHaveProperty('allowedModels');
   expect(writes[0]).not.toHaveProperty('defaultModelId');
 });
 

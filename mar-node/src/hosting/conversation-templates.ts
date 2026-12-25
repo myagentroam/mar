@@ -52,19 +52,13 @@ export interface TemplateVersionSnapshot {
   readonly templateDirectory: string;
   readonly sourceWorkspacePath: string;
   readonly draft: TemplateDraftSnapshot;
-  readonly modelPolicy: TemplateModelPolicy;
+  readonly defaultModelId: string | undefined;
 }
 
 export type TemplateDraftSnapshot = Omit<
   ConversationTemplateDraft,
   'allowedModels' | 'defaultModelId'
 >;
-
-interface TemplateModelPolicy {
-  /** Configuration primary keys only, never upstream provider model IDs. */
-  readonly preferredIds: readonly string[];
-  readonly defaultId: string | undefined;
-}
 
 /** Data visible to both sandbox tools and message links. Template content is execution-only. */
 export function conversationDataMounts(
@@ -230,7 +224,7 @@ export class ConversationTemplates {
     }
     if (!record(persisted)) throw new Error('CONVERSATION_TEMPLATE_VERSION_CORRUPTED');
     const snapshot = parseTemplateVersionManifest(persisted);
-    const { allowedModels, defaultModelId, ...draft } = snapshot.draft;
+    const { allowedModels: _legacyReferences, defaultModelId, ...draft } = snapshot.draft;
     const mcpServers = snapshot.mcpServers;
     const contentHash = templateContentHash(snapshot.directories, snapshot.entries);
     const totalBytes = snapshot.entries.reduce((total, entry) => total + entry.size, 0);
@@ -258,10 +252,7 @@ export class ConversationTemplates {
       templateDirectory: contentDirectory,
       sourceWorkspacePath: snapshot.sourceWorkspacePath,
       draft,
-      modelPolicy: {
-        preferredIds: allowedModels.map((model) => model.modelId),
-        defaultId: defaultModelId
-      }
+      defaultModelId
     };
   }
 }
@@ -299,14 +290,9 @@ export function selectModel(
   }
   const previous = available.find((candidate) => candidate.id === previousModelId);
   if (previous) return previous;
-  const defaultModel = available.find(
-    (candidate) => candidate.id === version.modelPolicy.defaultId
-  );
-  if (defaultModel !== undefined) return defaultModel;
+  // Directory order is authoritative when neither the current nor the default model is usable.
   const model =
-    version.modelPolicy.preferredIds
-      .map((preferredId) => available.find((candidate) => candidate.id === preferredId))
-      .find((candidate) => candidate !== undefined) ?? available[0];
+    available.find((candidate) => candidate.id === version.defaultModelId) ?? available[0];
   if (model === undefined) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
   return model;
 }

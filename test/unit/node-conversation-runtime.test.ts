@@ -243,7 +243,7 @@ describe('Node hosted conversation runtime', () => {
       }
     });
     const conversation = await createConversation(fixture, [modelOne, modelTwo]);
-    expect(conversation.modelId).toBe('model-2');
+    expect(conversation.modelId).toBe(modelOne.id);
 
     const snapshot = (await fixture.service.operations()['conversation.runtime.get']!({
       conversationId: conversation.id,
@@ -259,7 +259,7 @@ describe('Node hosted conversation runtime', () => {
         __marAgentModels: [modelOne, modelTwo]
       })
     ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
-    expect(fixture.store.requireConversation(7, conversation.id).modelId).toBe('model-2');
+    expect(fixture.store.requireConversation(7, conversation.id).modelId).toBe(modelOne.id);
   });
 
   it('projects runtime credential models without exposing private runtime fields', async () => {

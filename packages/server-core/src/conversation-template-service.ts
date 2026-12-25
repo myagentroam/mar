@@ -23,6 +23,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import {
   conversationTemplateDraftSchema,
+  conversationTemplateEditSchema,
   persistedConversationTemplateDraftSchema,
   conversationTemplateSourceInspectionSchema,
   conversationTemplateSummarySchema,
@@ -639,7 +640,7 @@ export class ConversationTemplateService {
 
   private async normalizeDraft(
     actorUserId: number,
-    draft: ConversationTemplateDraft
+    draft: TemplateEdit
   ): Promise<ConversationTemplateDraft> {
     if (draft.connectorIds.length) {
       const options = await this.connectorOptions(actorUserId, draft.nodeId, draft.workspaceId);
@@ -647,24 +648,17 @@ export class ConversationTemplateService {
       if (draft.connectorIds.some((id) => !visible.has(id)))
         throw new Error('CONVERSATION_TEMPLATE_CONNECTOR_INVALID');
     }
-    if (draft.defaultModelId === undefined && !this.supportsOptionalModels(draft.nodeId))
-      throw Error('CONVERSATION_TEMPLATE_OPTIONAL_MODELS_UNSUPPORTED');
-    if (!draft.allowedModels.length) return draft;
-    const available = new Map(
-      (await this.models.listTemplateOptionsForNode(draft.nodeId)).map((model) => [
-        model.modelId,
-        model
-      ])
+    if (draft.defaultModelId === undefined) {
+      if (!this.supportsOptionalModels(draft.nodeId))
+        throw Error('CONVERSATION_TEMPLATE_OPTIONAL_MODELS_UNSUPPORTED');
+      return { ...draft, allowedModels: [] };
+    }
+    // Legacy drafts may contain unrelated, revoked references. Only the default is active.
+    const selected = (await this.models.listTemplateOptionsForNode(draft.nodeId)).find(
+      (model) => model.modelId === draft.defaultModelId
     );
-    const allowedModels = draft.allowedModels.map((model) => {
-      const authoritative = available.get(model.modelId);
-      if (authoritative === undefined) throw new Error('CONVERSATION_TEMPLATE_MODEL_INVALID');
-      return authoritative;
-    });
-    return {
-      ...draft,
-      allowedModels
-    };
+    if (!selected) throw new Error('CONVERSATION_TEMPLATE_MODEL_INVALID');
+    return { ...draft, allowedModels: [selected] };
   }
 }
 
@@ -693,20 +687,24 @@ function templateDirectorySql(): string {
           LEFT JOIN conversation_template_versions version ON version.id=template.current_version_id`;
 }
 
+type TemplateEdit = Omit<ConversationTemplateDraft, 'allowedModels'>;
+
 function parseDraft(
   raw: unknown,
   templateId: string,
   revision: number,
   updatedAt: number,
   updating: boolean
-): ConversationTemplateDraft {
+): TemplateEdit {
   if (!record(raw)) throw new Error('CONVERSATION_TEMPLATE_INPUT_INVALID');
   const keys = updating ? UPDATE_DRAFT_KEYS : CREATE_DRAFT_KEYS;
   if (Object.keys(raw).some((key) => !keys.has(key)))
     throw new Error('CONVERSATION_TEMPLATE_INPUT_INVALID');
   const candidate = { ...raw };
   delete candidate['draftRevision'];
-  const parsed = conversationTemplateDraftSchema.safeParse({
+  const schema =
+    'allowedModels' in candidate ? conversationTemplateDraftSchema : conversationTemplateEditSchema;
+  const parsed = schema.safeParse({
     ...candidate,
     templateId,
     revision,
@@ -772,7 +770,7 @@ function draftFromRow(row: RowDataPacket): ConversationTemplateDraft {
   return persistedConversationTemplateDraftSchema.parse(value);
 }
 
-function assertImmutableSource(row: RowDataPacket, draft: ConversationTemplateDraft): void {
+function assertImmutableSource(row: RowDataPacket, draft: TemplateEdit): void {
   if (
     draft.nodeId !== String(row['source_node_id']) ||
     draft.workspaceId !== String(row['source_workspace_id'])

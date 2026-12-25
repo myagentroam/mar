@@ -36,13 +36,10 @@ export const templateManagementEnUS = {
   nodeRequired: 'Select a Node that supports conversation hosting.',
   workspace: 'Workspace',
   workspaceRequired: 'Select a source workspace.',
-  allowedModels: 'Recommended models (optional)',
   defaultModel: 'Default model (optional)',
-  modelRequired: 'Remove or replace unavailable recommendations.',
-  optionalUnsupported:
-    'Update and connect the hosting Node, or select a recommended model and set it as the default.',
+  modelRequired: 'This default model is unavailable. Clear it or choose another.',
+  optionalUnsupported: 'Update and reconnect the hosting Node, or select a default model.',
   clearUnavailable: 'Remove unavailable',
-  defaultModelRequired: 'Select a default model.',
   connectorIds: 'Associated connectors',
   networkMode: 'Network mode',
   networkNone: 'No network',
@@ -115,7 +112,7 @@ export const templateManagementEnUS = {
   errorReservedPath:
     'The source Workspace root cannot contain the reserved inbox/ or output/ directories.',
   errorModelInvalid:
-    'A selected model is no longer available to the source Node. Select models again.',
+    'The default model is no longer available to the source Node. Clear it or choose another.',
   errorConnectorInvalid: 'A selected connector is no longer available. Choose another connector.',
   errorHostNodeInvalid: 'The source Node cannot host this template. Select another source Node.',
   errorGrantScopeInvalid:

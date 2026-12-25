@@ -180,6 +180,56 @@ function templateInputs(database: MysqlServerDatabase) {
   return { resources, models, input, inspect };
 }
 
+test('Legacy recommendations are ignored on publish and do not return after clearing the default', async () => {
+  await withDatabase(async (database) => {
+    const { resources, models, input, inspect } = templateInputs(database);
+    const service = new ConversationTemplateService(
+      database,
+      resources,
+      models,
+      () => 2000,
+      undefined,
+      undefined,
+      () => true
+    );
+    const { allowedModels, defaultModelId, ...fields } = input;
+    const templateId = queued.templateId;
+    const legacy = {
+      ...input,
+      templateId,
+      revision: 2,
+      updatedAt: 1900,
+      allowedModels: [{ modelId: 'revoked', name: 'Old' }, ...allowedModels]
+    };
+    await database.raw.execute('UPDATE conversation_templates SET draft_config=? WHERE id=?', [
+      JSON.stringify(legacy),
+      templateId
+    ]);
+    const job = { ...queued, id: 'request-2', draftRevision: 2 };
+    const result = await service.publish(
+      1,
+      templateId,
+      { templateId, draftRevision: 2, requestId: job.id },
+      async (snapshot) => {
+        expect(snapshot.defaultModelId).toBe(defaultModelId);
+        expect(snapshot.allowedModels).toEqual(allowedModels);
+        return { job };
+      }
+    );
+    expect(result).toEqual(job);
+    const cleared = { ...fields, draftRevision: 2 };
+    await service.testDraft(1, templateId, cleared, async (snapshot) => {
+      expect(snapshot.defaultModelId).toBeUndefined();
+      expect(snapshot.allowedModels).toEqual([]);
+      return inspect();
+    });
+    await service.update(1, templateId, cleared, inspect);
+    const { draft } = await service.detail(templateId);
+    expect(draft).toMatchObject({ revision: 3, allowedModels: [] });
+    expect(draft).not.toHaveProperty('defaultModelId');
+  });
+});
+
 test('Template name migration preserves existing records and can resume after dropping the index', async () => {
   await withDatabase(async (database) => {
     const connection = await database.raw.getConnection();

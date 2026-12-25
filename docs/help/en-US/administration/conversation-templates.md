@@ -5,7 +5,7 @@ lastUpdated: 2026-12-25
 
 # Manage Conversation Templates
 
-Create a template to give users a read-only set of files and instructions in **Chat**. You recommend models and choose connectors, network access, storage limits, and memory limits. Editing the source or draft does not change a published version.
+Create a template to give users a read-only set of files and instructions in **Chat**. You can set a default model and choose connectors, network access, storage limits, and memory limits. Editing the source or draft does not change a published version.
 
 ## Edition scope
 
@@ -24,7 +24,10 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 
 1. Open **Admin → Chat Templates** and select **New template**. Template names can repeat. Check the source Node and Workspace before editing a template with the same name.
 2. Choose the source Node and Workspace, then enter the name and description. The complete Workspace is published; there is no included-path field. The source is fixed after creation; create another template to use a different Node or Workspace. Follow [Maintain a Conversation Template Workspace](template-workspace-maintenance.md) to separate maintainer documents from runtime template instructions.
-3. **Recommended models** and **Default model** are optional. You can save, test and publish with no recommendations. If you set a default, choose it from the recommendations. For an older hosting Node, update and reconnect it or supply a recommendation and a default. In Community, choose from your chat models. In Enterprise, choose from organization models granted to the source Node’s organization. Recommendations neither grant nor restrict access. Users need an available chat model of their own or a grant. Check that the files and instructions may be sent to those providers. Configurations with the same name remain distinct. If the list fails to load, retry. Explicitly clear or replace unavailable recommendations before saving; changes take effect after publication. Users choose reasoning effort in Chat. Templates do not configure tools, Skills, or model output limits.
+3. **Default model** is optional. Choose a chat model from the list or leave it blank. Community shows your own models. Enterprise shows organization models granted to the source Node’s organization. If the list fails to load, retry. Clear or replace an unavailable default before saving. If an older hosting Node requires a default, select one or update and reconnect the Node.
+
+   The default takes effect after publication. It neither grants nor restricts access. If there is no usable saved choice or default, Chat selects the first available chat model in the user’s catalog. Check that the instructions and files can be sent to the selected provider. Configurations with the same name remain distinct. Users choose reasoning effort in Chat. Templates do not configure tools, Skills, or output limits.
+
 4. Under **Associated connectors**, select connectors available to you in the source Workspace. Media Tools handles local editing only. For transcription or synthesis, associate the separate Speech Tools connector. In a shared template, select an organization instance and grant access to the conversation users. Before granting access, note that other commands in the same run may read the script’s raw API keys or proxy credentials. Use dedicated credentials with usage limits that you can rotate. Publication records instance IDs only. Each run checks the conversation user’s access and current availability. Association never grants access. Skills under `.agents/skills/` in the template are discovered automatically.
 5. Select a network mode:
    - **No network:** sandboxed processes cannot access the network. Web tools and model Hosted Web are disabled. Connector scripts cannot retrieve settings or credentials. Transcription, synthesis and listing models or voices require network access. If FFmpeg is available in the sandbox, Media Tools can still edit audio and video locally without API keys.

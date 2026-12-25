@@ -40,7 +40,6 @@ export interface ConversationTemplateDraftInput {
   readonly name?: unknown;
   readonly description?: unknown;
   readonly icon?: unknown;
-  readonly allowedModels?: unknown;
   readonly defaultModelId?: unknown;
   readonly connectorIds?: unknown;
   readonly networkMode?: unknown;
@@ -133,7 +132,6 @@ const DRAFT_INPUT_KEYS = [
   'name',
   'description',
   'icon',
-  'allowedModels',
   'defaultModelId',
   'connectorIds',
   'networkMode',
@@ -160,26 +158,11 @@ export function sameConversationTemplateRequestContext(
   return current.sequence === expected.sequence && current.resourceId === expected.resourceId;
 }
 
-export function conversationTemplateModelReferences(
-  allowedModels: readonly string[],
-  options: readonly ConversationTemplateModelOption[]
-): ConversationTemplateModelReference[] {
-  const byId = new Map(options.map((option) => [option.modelId, option]));
-  return allowedModels.flatMap((modelId) => {
-    const option = byId.get(modelId);
-    return option === undefined ? [] : [option];
-  });
-}
-
 export function conversationTemplateModelSelectionIsAvailable(
-  allowedModels: readonly string[],
   defaultModelId: string | undefined,
   options: readonly ConversationTemplateModelOption[]
 ): boolean {
-  return (
-    (!defaultModelId || allowedModels.includes(defaultModelId)) &&
-    conversationTemplateModelReferences(allowedModels, options).length === allowedModels.length
-  );
+  return !defaultModelId || options.some((model) => model.modelId === defaultModelId);
 }
 
 export function createConversationTemplateService(request: Request): ConversationTemplateService {
