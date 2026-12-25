@@ -15,19 +15,20 @@ const csrfToken = 'prompt-completion-csrf';
 const publicOrigin = 'http://localhost';
 
 describe('Server prompt completion settings', () => {
-  it('projects only live deployment readiness to a signed-in member', async () => {
+  it('projects deployment readiness separately from member eligibility to a signed-in member', async () => {
     const app = Fastify();
     const pool = { execute: vi.fn() };
     const database = routeDatabase(pool, { userId: 7, username: 'member', isAdmin: false });
     const capabilities = serverWorkbenchCapabilities('1.0.0');
+    const canUseEnabledModel = vi.fn(async () => false);
     registerRunnerRoutes({
       app,
       database: database as never,
       databaseError: databaseError(),
       capabilities,
-      promptCompletionConfigured: createPromptCompletionReadiness(
+      promptCompletionReadiness: createPromptCompletionReadiness(
         pool as never,
-        managedModels([]) as never
+        { ...managedModels([]), canUseEnabledModel } as never
       ),
       nodeControl: {} as never,
       secrets: {} as never,
@@ -37,7 +38,13 @@ describe('Server prompt completion settings', () => {
     expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
     expect(pool.execute).not.toHaveBeenCalled();
     const configured = { modelId: 'private-model', reasoningEffort: 'high' };
-    for (const enabled of [true, false, true, null]) {
+    for (const [enabled, eligible] of [
+      [true, false],
+      [false, false],
+      [true, true],
+      [null, false]
+    ] as const) {
+      canUseEnabledModel.mockResolvedValue(eligible);
       pool.execute.mockResolvedValueOnce([
         enabled === null ? [] : [{ setting_value: { ...configured, enabled } }]
       ]);
@@ -46,9 +53,11 @@ describe('Server prompt completion settings', () => {
       expect(response.headers['cache-control']).toContain('no-store');
       expect(response.json()).toEqual({
         ...capabilities,
-        promptCompletionConfigured: enabled === true
+        promptCompletionConfigured: enabled === true,
+        promptCompletionEligible: eligible
       });
     }
+    expect(canUseEnabledModel).toHaveBeenCalledWith(7, 'private-model');
     await app.close();
   });
 

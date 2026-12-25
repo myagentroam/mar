@@ -13,21 +13,16 @@ describe('Server organization domain', () => {
     expect(fixture.sql.some((sql) => sql.startsWith('DELETE FROM organizations'))).toBe(false);
     expect(fixture.rollback).toHaveBeenCalledOnce();
   });
-  it('locks owned resources before cleanup and protects Skill sources used outside the organization', async () => {
+  it('rejects stale confirmation and leaves the original resources intact', async () => {
     const fixture = organizationFixture();
-    fixture.externalFavorite = true;
-    await expect(
-      new OrganizationService(fixture.database, fixture.authorization).remove(1, 3)
-    ).rejects.toThrow('SKILL_SOURCE_IN_USE');
-    expect(
-      fixture.sql.some(
-        (sql) => sql.startsWith('SELECT id FROM skill_sources') && sql.endsWith('FOR UPDATE')
-      )
-    ).toBe(true);
+    const service = new OrganizationService(fixture.database, fixture.authorization);
+    const summary = await service.deletionSummary(1, 3);
+    await expect(service.remove(1, 3, { ...summary, parentId: 4 })).rejects.toThrow(
+      'ORGANIZATION_TRANSFER_CHANGED'
+    );
     expect(fixture.sql.some((sql) => sql.startsWith('DELETE FROM'))).toBe(false);
-    expect(fixture.rollback).toHaveBeenCalledOnce();
+    expect(fixture.commit).not.toHaveBeenCalled();
   });
-
   it('protects root organization and rejects a move that creates a cycle', async () => {
     const fixture = organizationFixture();
     const service = new OrganizationService(fixture.database, fixture.authorization, () => 2_000);
@@ -52,14 +47,13 @@ describe('Server organization domain', () => {
     expect(blocked.rollback).toHaveBeenCalledOnce();
 
     const allowed = organizationFixture();
-    await new OrganizationService(allowed.database, allowed.authorization, () => 2_000).remove(
-      1,
-      3
-    );
+    const service = new OrganizationService(allowed.database, allowed.authorization, () => 2000);
+    const summary = await service.deletionSummary(1, 3);
+    await service.remove(1, 3, summary);
     expect(allowed.sql.some((sql) => sql.startsWith('UPDATE nodes'))).toBe(true);
     expect(allowed.sql.some((sql) => sql.startsWith('UPDATE workspaces'))).toBe(true);
     for (const table of [
-      'resource_grants',
+      'connector_uploads',
       'user_mar_agent_model_orders',
       'user_mar_agent_image_model_orders',
       'mar_agent_models',
@@ -71,12 +65,7 @@ describe('Server organization domain', () => {
       'mcp_catalog_entries',
       'mcp_sources'
     ]) {
-      expect(
-        allowed.sql.findIndex((sql) => sql.startsWith(`DELETE FROM ${table}`))
-      ).toBeGreaterThan(-1);
-      expect(allowed.sql.findIndex((sql) => sql.startsWith(`DELETE FROM ${table}`))).toBeLessThan(
-        allowed.sql.findIndex((sql) => sql.startsWith('DELETE FROM organizations'))
-      );
+      expect(allowed.sql.some((sql) => sql.startsWith(`DELETE FROM ${table}`))).toBe(false);
     }
     expect(allowed.sql.some((sql) => sql.startsWith('DELETE FROM organizations'))).toBe(true);
     expect(allowed.commit).toHaveBeenCalledOnce();
@@ -87,12 +76,12 @@ function organizationFixture() {
   const fixture: {
     cycle: boolean;
     tokenReferenced: boolean;
-    externalFavorite: boolean;
+
     organization: Record<string, number>;
   } = {
     cycle: false,
     tokenReferenced: false,
-    externalFavorite: false,
+
     organization: {
       parent_organization_id: 2,
       child_count: 0,
@@ -114,11 +103,13 @@ function organizationFixture() {
         return [values?.[0] === 1 || values?.[0] === 3 ? [{ id: values[0] }] : [], []];
       if (statement.includes('SELECT token_hash FROM node_registration_tokens'))
         return [fixture.tokenReferenced ? [{ token_hash: 'fixture-token-hash' }] : [], []];
-      if (statement.includes('SELECT favorite.id FROM skill_favorites'))
-        return [fixture.externalFavorite ? [{ id: 'external-favorite' }] : [], []];
+      if (statement.startsWith('SELECT name FROM organizations')) return [[{ name: 'Parent' }], []];
+      if (statement.startsWith('SELECT setting_value'))
+        return [[{ setting_value: { version: 3, credentials: [] } }], []];
       if (statement.includes('WITH RECURSIVE subtree'))
         return [fixture.cycle ? [{ id: 3 }] : [], []];
       if (statement.includes('child_count')) return [[fixture.organization], []];
+      if (statement.trim().startsWith('SELECT')) return [[], []];
       return [{ affectedRows: 1 }, []];
     })
   };

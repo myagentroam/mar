@@ -94,7 +94,7 @@ Existing models retain conversation use, and new or catalog-imported models enab
 
 ## Prompt Tab model
 
-Configure the prediction switch, model, and reasoning effort separately from Compact under **Admin → MAR Agent Models → Advanced → Prompt Tab**. Prediction is enabled by default but has no model selected; users still need model and credential access. Users can turn it off under **Settings → Appearance**. A browser with no saved preference defaults to on. Prediction is available only in Work mode. See [Prompt Tab](../workbench/composer.md#prompt-tab) for steps and data scope.
+Configure the prediction switch, model, and reasoning effort separately from Compact under **Admin → MAR Agent Models → Advanced → Prompt Tab**. Prediction is enabled by default but has no model selected; users still need model and credential access. Users can turn it off under **Settings → Appearance**. A browser with no saved preference defaults to on. Prediction is available only in Work mode. See [Prompt Tab](../workbench/composer.md#prompt-tab) for steps and data scope. Without access to the configured model or its credential, the prediction bar stays hidden. Restoring access does not change your personal preference.
 
 ## Dedicated Compact model
 
@@ -137,6 +137,8 @@ Choose **Query usage** in credential details to manually load the current used/r
 Server stores and refreshes tokens; the execution Node receives only short-lived access credentials. Sign in again when authorization expires. Deleting an unreferenced credential attempts to revoke its upstream refresh token and reports revocation failure. This integration depends on a changeable subscription proxy protocol and is not recommended for production tasks requiring a stable SLA.
 
 ## Configure Codex credentials and the model catalog
+
+All OAuth credentials share a limit of 256 entries and 4 MiB in total. If either limit is reached, remove unused credentials before authorizing again. An enterprise administrator can select **Remove orphaned credentials** under **OAuth credentials** when an owner no longer exists. Resolve references from models and connectors first, including disabled ones. Suspended accounts still own their credentials. Removal only clears local records; revoke access separately at the provider.
 
 Under **Admin → MAR Agent Models**, all users can manage their own personal models on the **Models** tab. The **OAuth credentials** tab shows the credentials they may manage. A regular member can create only a personal credential. An organization administrator can also select an organization in their managed subtree, and a system administrator can select an organization or the entire enterprise. A personal credential is visible only to its owner, an organization credential is visible only to system administrators and organization administrators whose managed subtree covers it, and an enterprise credential is visible only to system administrators. Select **Add OAuth credential** and choose **Codex (legacy)**, enter a name, scope, and optional SOCKS5 proxy, then start device sign-in. This proxy applies only to Codex OAuth requests, model-catalog requests, and Codex model requests that reference this credential. The system polls automatically at the Server-provided interval, and you can select **Refresh sign-in status** while waiting to query immediately. A credential is stored only after sign-in, token exchange, and account validation all succeed. Cancelled, failed, or expired attempts create no credential.
 

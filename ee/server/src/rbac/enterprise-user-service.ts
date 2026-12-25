@@ -1,5 +1,5 @@
+import { pauseUserAutomations } from '@myagentroam/server-core/automation-store';
 import type { MiniAppAccessChanges } from '@myagentroam/server-core/mini-apps';
-import type { PoolConnection } from 'mysql2/promise';
 import {
   emitAuditAfterCommit,
   emitAudit,
@@ -33,6 +33,53 @@ export class EnterpriseUserService {
     private readonly now: () => number = Date.now,
     private readonly miniApps?: MiniAppAccessChanges
   ) {}
+
+  /** The account row serializes admission, suspension and permanent deletion. */
+  async setEnabled(actor: number, userId: number, enabled: boolean) {
+    if (actor === userId) throw new Error('ADMIN_USER_PROTECTED');
+    const change = await withOrganizationReference(this.database.raw, 1, async (db) => {
+      await requireAllowed(this.authorization.authorizeManagedUser(actor, userId, db));
+      const [rows] = await db.execute<RowDataPacket[]>(
+        'SELECT enabled,is_fixed_admin,organization_id FROM users WHERE id=? FOR UPDATE',
+        [userId]
+      );
+      const user = rows[0];
+      if (!user || user['is_fixed_admin']) throw new Error('ADMIN_USER_PROTECTED');
+      if (Boolean(user['enabled']) === enabled) return undefined;
+      const now = this.now();
+      await db.execute(
+        'UPDATE users SET enabled=?,access_invalid_before=GREATEST(access_invalid_before+1,?),updated_at=? WHERE id=?',
+        [enabled, now, now, userId]
+      );
+      const sessions = enabled ? [] : await this.database.suspendLoginSessions(db, userId);
+      const nodes = enabled ? [] : await pauseUserAutomations(db, userId, now);
+      if (!enabled) {
+        await db.execute(
+          'UPDATE user_api_keys SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL',
+          [now, userId]
+        );
+        await db.execute(
+          'DELETE FROM node_registration_tokens WHERE used_at IS NULL AND (created_by_user_id=? OR owner_user_id=?)',
+          [userId, userId]
+        );
+        await db.execute(
+          'DELETE FROM work_subscriptions WHERE user_id=? AND (lease_until=0 OR signaled=2)',
+          [userId]
+        );
+      }
+      emitAuditAfterCommit(this.database, db, {
+        eventType: 'user.updated',
+        actorUserId: actor,
+        targetType: 'USER',
+        targetId: String(userId),
+        organizationId: Number(user['organization_id']),
+        metadata: JSON.stringify({ before: { enabled: !enabled }, after: { enabled } })
+      });
+      return { sessions, nodes };
+    });
+    if (change) this.database.invalidateLoginSessions(change.sessions);
+    return change;
+  }
 
   async list(
     actorUserId: number,

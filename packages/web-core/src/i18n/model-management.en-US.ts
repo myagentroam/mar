@@ -277,6 +277,11 @@ export const modelManagementEnUS = {
     yes: 'Yes',
     no: 'No',
     resultCode: 'Result code',
+    credentialCapacity:
+      'Credential count or storage limit reached. Remove unused credentials, then authorize again.',
+    orphanCleanup: 'Remove orphaned credentials',
+    orphanConfirm:
+      'Remove {count} credentials whose owners no longer exist? This removes local copies only. Unbind any models or connectors that still reference them first.',
     codexAddCredential: 'Add OAuth credential',
     codexEditCredentialTitle: 'Edit OAuth credential',
     codexRelogin: 'Sign in again',

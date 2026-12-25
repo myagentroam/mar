@@ -309,3 +309,50 @@ test('Workspace registration uses the searchable organization selector for the N
   await page.keyboard.press('Enter');
   await expect(selector).toHaveValue('Root / Platform / Research');
 });
+
+test('Grant user search retries locally and excludes suspended users from 49 candidates', async ({
+  page
+}) => {
+  await setup(page, true);
+  const users = Array.from({ length: 49 }, (_, i) => ({
+    id: i + 2,
+    username: 'member' + i,
+    nickname: i >= 46 ? 'Taylor' : 'Ada',
+    email: 'mail' + i + '@example.test',
+    organizationId: i === 47 ? 8 : 7,
+    enabled: i !== 48
+  }));
+  await page.route('**/api/resource-grants**', (r) =>
+    json(r, { grants: [{ id: 'kept', targetType: 'USER', targetUserId: 50 }] })
+  );
+  await page.goto('/console?view=management&management=resource-nodes');
+  const row = page.locator('.mar-ui-table__row').filter({ hasText: 'Organization Node' });
+  await expect(row).toBeVisible();
+  let reads = 0;
+  await page.route('**/api/enterprise/users', (r) =>
+    ++reads === 1
+      ? r.fulfill({ status: 503, json: { error: { code: 'UNAVAILABLE' } } })
+      : json(r, { users })
+  );
+  await row.getByRole('button', { name: 'Grant', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Could not load users');
+  await dialog.getByRole('button', { name: 'Refresh' }).click();
+  await expect(dialog).toContainText('member48');
+  await dialog.locator('.mar-ui-select').first().click();
+  await page.getByRole('option', { name: 'User', exact: true }).click();
+  const input = dialog.getByPlaceholder('Select a target user');
+  await input.click();
+  for (const [query, count] of [
+    ['Taylor', 2],
+    ['member47', 1],
+    ['mail47@', 1],
+    ['', 48]
+  ] as const) {
+    await input.fill(query);
+    await expect(page.getByRole('option')).toHaveCount(count);
+    if (count === 1)
+      await expect(page.getByRole('option')).toContainText('Root / Platform / Research');
+  }
+  expect(reads).toBe(2);
+});

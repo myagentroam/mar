@@ -64,10 +64,14 @@ export class MysqlNodeIdentityStorage {
     try {
       if (transaction === undefined) await connection.beginTransaction();
       await this.options.lockOwnership(connection, ownership);
-      await lockMysqlUsers(connection, [
-        userId,
-        ownership.ownerType === 'PERSONAL' ? ownership.ownerUserId : null
-      ]);
+      const owners = [
+        ...new Set([userId, ...(ownership.ownerType === 'PERSONAL' ? [ownership.ownerUserId] : [])])
+      ];
+      const [active] = await connection.execute<RowDataPacket[]>(
+        `SELECT id FROM users WHERE id IN (${owners.map(() => '?').join(',')}) AND enabled=1 AND access_invalid_before<? ORDER BY id FOR SHARE`,
+        [...owners, timestamp]
+      );
+      if (active.length !== owners.length) throw new Error('USER_NOT_FOUND');
       await connection.execute(
         `INSERT INTO node_registration_tokens
          (token_hash,created_by_user_id,owner_type,owner_user_id,owner_organization_id,display_name,created_at,expires_at)
@@ -118,8 +122,8 @@ export class MysqlNodeIdentityStorage {
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT expires_at,display_name FROM node_registration_tokens
-         WHERE token_hash=? AND used_at IS NULL AND created_by_user_id=?
+        `SELECT t.expires_at,t.display_name FROM users u STRAIGHT_JOIN node_registration_tokens t ON u.id=t.owner_user_id
+         WHERE u.enabled=1 AND token_hash=? AND used_at IS NULL AND created_by_user_id=?
          AND owner_type='PERSONAL' AND owner_user_id=? AND owner_organization_id IS NULL FOR UPDATE`,
         [sha256(token), userId, userId]
       );
@@ -164,7 +168,7 @@ export class MysqlNodeIdentityStorage {
       const [tokenRows] = await connection.execute<RowDataPacket[]>(
         `SELECT created_by_user_id,owner_type,owner_user_id,owner_organization_id,display_name
          FROM node_registration_tokens
-         WHERE token_hash=? AND used_at IS NULL AND expires_at>? FOR UPDATE`,
+         WHERE token_hash=? AND used_at IS NULL AND expires_at>?`,
         [sha256(token), timestamp]
       );
       const tokenRow = tokenRows[0];
@@ -187,6 +191,15 @@ export class MysqlNodeIdentityStorage {
         Number(tokenRow['created_by_user_id']),
         tokenRow['owner_type'] === 'PERSONAL' ? Number(tokenRow['owner_user_id']) : null
       ]);
+      // Recheck the single-use row only after taking ownership and user locks, matching suspension.
+      const [unused] = await connection.execute<RowDataPacket[]>(
+        'SELECT token_hash FROM node_registration_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>? FOR UPDATE',
+        [sha256(token), this.now()]
+      );
+      if (!unused.length) {
+        await connection.rollback();
+        return undefined;
+      }
       const credential = randomToken();
       await connection.execute(
         `INSERT INTO nodes

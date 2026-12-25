@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { FormInstance, FormRules } from '@myagentroam/mar-ui/form';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -34,11 +35,7 @@ interface Grant {
   targetUserId?: number;
   targetOrganizationId?: number;
 }
-interface User {
-  id: number;
-  username: string;
-  organizationId: number;
-}
+type User = import('@/service/resource-ownership-service').ResourceOwnerUser;
 type SharedResource = ConnectorInstance | NetworkProxySummary | { miniAppId: string; name: string };
 interface Opening {
   refreshSequence: number;
@@ -48,6 +45,7 @@ interface Opening {
   grants: readonly Grant[];
   organizations: readonly OrganizationSummary[];
   users: readonly User[];
+  userLoadFailed: boolean;
   loading: boolean;
   saving: boolean;
   draft: {
@@ -111,6 +109,7 @@ async function open(instance: SharedResource, scriptCapability = false): Promise
     grants: [],
     organizations: [],
     users: [],
+    userLoadFailed: false,
     loading: true,
     saving: false,
     draft: { targetType: 'ORGANIZATION' },
@@ -125,14 +124,13 @@ async function open(instance: SharedResource, scriptCapability = false): Promise
       props
         .request<{ organizations: readonly OrganizationSummary[] }>('/api/organizations')
         .catch(() => ({ organizations: [] as readonly OrganizationSummary[] })),
-      props
-        .request<{ users: readonly User[] }>('/api/enterprise/users')
-        .catch(() => ({ users: [] as readonly User[] }))
+      readGrantUsers(props.request)
     ]);
     if (opening.value !== state) return;
     state.grants = grantResult.grants;
     state.organizations = organizations.organizations;
-    state.users = users.users;
+    state.users = users ?? [];
+    state.userLoadFailed = users === null;
   } catch (error) {
     if (opening.value === state) {
       state.close();
@@ -242,6 +240,15 @@ function organizationLabel(id: number | undefined): string {
 function userLabel(id: number | undefined): string {
   return opening.value?.users.find((user) => user.id === id)?.username ?? '—';
 }
+async function retryUsers(current: Opening) {
+  current.loading = true;
+  const users = await readGrantUsers(props.request);
+  if (users) {
+    current.users = users;
+    current.userLoadFailed = false;
+  }
+  current.loading = false;
+}
 defineExpose({ open });
 </script>
 
@@ -271,6 +278,10 @@ defineExpose({ open });
     </p>
     <p v-if="opening.scriptCapability" class="mar-form-hint">
       {{ translate('marAgentModels.connectorScriptCredentialRisk') }}
+    </p>
+    <p v-if="opening.userLoadFailed" role="alert">
+      {{ translate('marAgentModels.userDirectoryFailed') }}
+      <MarButton @click="retryUsers(opening)">{{ translate('marAgentModels.refresh') }}</MarButton>
     </p>
     <div v-mar-loading:region="opening.loading">
       <MarForm
@@ -305,16 +316,17 @@ defineExpose({ open });
         <MarFormItem v-else prop="targetUserId" :label="translate('marAgentModels.targetUser')">
           <MarSelect
             v-model="opening.draft.targetUserId"
+            :disabled="opening.userLoadFailed"
             filterable
             :placeholder="translate('marAgentModels.selectUser')"
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
           >
             <MarOption
-              v-for="user in opening.users"
+              v-for="user in grantUserOptions(opening.users, opening.organizations)"
               :key="user.id"
               :value="user.id"
-              :label="`${user.username} · ${organizationLabel(user.organizationId)}`"
+              :label="user.label"
             />
           </MarSelect>
         </MarFormItem>

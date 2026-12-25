@@ -1,7 +1,7 @@
 import { lockMysqlUsers } from './mysql-reference-store.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import type { Pool, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import {
   connectorManifestSchema,
   connectorPackageSchema,
@@ -13,6 +13,41 @@ import {
   type ConnectorAccessPolicy
 } from './connector-configuration-service.js';
 import { prepareUpload } from './connector-upload.js';
+
+function uploadOwnerKey(owner: ResourceOwnership) {
+  return owner.ownerType === 'PERSONAL'
+    ? `PERSONAL:${owner.ownerUserId}`
+    : `ORGANIZATION:${owner.ownerOrganizationId}`;
+}
+
+/** Upload uniqueness follows the original source, independent of the generated package UUID. */
+export async function hasUploadConflict(db: PoolConnection, source: number, parent: number) {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `SELECT 1 FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id JOIN connector_uploads other ON other.source_id=u.source_id AND other.owner_key=? WHERE m.owner_organization_id=? LIMIT 1`,
+    [uploadOwnerKey({ ownerType: 'ORGANIZATION', ownerOrganizationId: parent }), source]
+  );
+  return rows.length > 0;
+}
+
+export async function transferConnectorInstances(
+  db: PoolConnection,
+  source: number,
+  parent: number,
+  now: number
+) {
+  // The initial revision of an uploaded instance denotes pending configuration, not a completed edit.
+  await db.execute(
+    `UPDATE mar_agent_image_models m LEFT JOIN connector_uploads u ON m.id=u.instance_id
+ SET u.owner_key=?,m.owner_organization_id=?,m.updated_at=?,m.revision=IF(u.instance_id IS NOT NULL AND m.revision=1,1,m.revision+1)
+ WHERE m.owner_organization_id=?`,
+    [
+      uploadOwnerKey({ ownerType: 'ORGANIZATION', ownerOrganizationId: parent }),
+      parent,
+      now,
+      source
+    ]
+  );
+}
 
 const columns = `SELECT m.id,m.package_id,m.owner_type,m.owner_user_id,m.owner_organization_id,m.enabled,m.revision,
  u.source_id,u.manifest FROM connector_uploads u JOIN mar_agent_image_models m ON m.id=u.instance_id`;
@@ -135,7 +170,7 @@ export class ConnectorUploadService {
         await connection.execute(
           `INSERT INTO connector_uploads(instance_id,source_id,owner_key,manifest,descriptor,archive,trusted)
           VALUES (?,?,?,?,?,?,1)`,
-          [instanceId, sourceId, `${target.ownerType}:${user ?? org}`, ...artifact]
+          [instanceId, sourceId, uploadOwnerKey(target), ...artifact]
         );
       } else {
         const old = connectorManifestSchema.parse(previous!['manifest']);

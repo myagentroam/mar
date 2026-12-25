@@ -2,6 +2,7 @@ import { codexConnectorReferences } from './connector-credential-references.js';
 import { emitAudit, resourceAuditEvent, type AuditObserver, type AuditEvent } from './audit.js';
 import { CodexDeviceLoginService, type CodexDeviceCommit } from './codex-device-login-service.js';
 import {
+  MaintenanceOwnerUnavailable,
   CredentialRefreshCoordinator,
   REFRESH_WINDOW_MS,
   REFRESH_FALLBACK_MS,
@@ -15,10 +16,7 @@ import { CredentialCatalogService } from './credential-catalog-service.js';
 import { sameNetworkBinding, type CredentialNetworkContext } from './credential-network-context.js';
 import { XaiLoginService } from './xai-login-service.js';
 import { ChatgptLoginService, type ChatgptNodeRequest } from './chatgpt-login-service.js';
-import type {
-  CredentialLoginActor as LoginActor,
-  CredentialLoginDraft as LoginDraft
-} from './credential-login-contracts.js';
+import type { CredentialLoginActor as LoginActor } from './credential-login-contracts.js';
 import {
   XaiOAuthProvider,
   XaiOAuthError,
@@ -30,6 +28,7 @@ import {
 import {
   CODEX_MAX_CREDENTIALS as MAX_CREDENTIALS,
   credentialRecordSchema,
+  credentialOwnershipKey,
   normalizeCredentialName as normalizeName,
   isValidSocks5Url,
   type CredentialRecord,
@@ -47,7 +46,7 @@ import {
   safeJson,
   sameOwnership
 } from './credential-provider-values.js';
-import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import type { Pool, RowDataPacket } from 'mysql2/promise';
 import { Socks5ProxyAgent, type Dispatcher } from 'undici';
 import { z } from 'zod';
 import type { ResourceOwnership } from '@myagentroam/protocol';
@@ -244,7 +243,19 @@ export class CodexCredentialService {
     const projectVersion = boundedText(options.projectVersion ?? 'unknown', 128);
     this.#userAgent = `MyAgentRoam/${projectVersion} (${process.platform}; ${process.arch})`;
     this.#refresh = new CredentialRefreshCoordinator(
-      () => this.#readDocument(),
+      async () => {
+        const document = await this.#readDocument();
+        if (!this.#scopes.maintenanceOwners || !document.credentials.length) return document;
+        const owners = await this.#scopes.maintenanceOwners(
+          document.credentials.map((c) => c.ownership)
+        );
+        return {
+          ...document,
+          credentials: document.credentials.filter(
+            (c) => owners.get(credentialOwnershipKey(c.ownership)) === 'active'
+          )
+        };
+      },
       (id, reason, force, context) => this.#refreshAndCheck(id, reason, force, context),
       this.#now
     );
@@ -285,7 +296,7 @@ export class CodexCredentialService {
       (userId, id) => this.#requireManagedCredential(userId, id),
       this.#scopes,
       (url, method, proxy, headers) => this.#requestWithProxy(url, method, proxy, headers),
-      (mutate) => this.#mutateDocument(mutate),
+      (mutate, owner) => this.#mutateDocument(mutate, undefined, owner),
       (userId, id, ownership, connection) =>
         this.#assertNetworkProxyBinding(userId, id, ownership, connection),
       (userId, credential, event) => this.#recordAudit(userId, credential, event),
@@ -296,9 +307,15 @@ export class CodexCredentialService {
 
   async list(actorUserId: number): Promise<readonly CodexCredentialSummary[]> {
     const document = await this.#readDocument();
+    const checks = new Map<string, Promise<boolean>>();
+    for (const { ownership } of document.credentials) {
+      const key = credentialOwnershipKey(ownership);
+      if (!checks.has(key))
+        checks.set(key, this.#scopes.canActorManageOwnership(actorUserId, ownership));
+    }
     const visible = await Promise.all(
       document.credentials.map(async (credential) =>
-        (await this.#scopes.canActorManageOwnership(actorUserId, credential.ownership))
+        (await checks.get(credentialOwnershipKey(credential.ownership)))
           ? codexCredentialSummarySchema.parse(summary(credential))
           : null
       )
@@ -524,75 +541,79 @@ export class CodexCredentialService {
         actor,
         attemptId,
         async (draft, tokens, identity, targetRevision, assertCurrent, id) => {
-          const saved = await this.#mutateDocument(async (document, connection) => {
-            const credentialId = draft.targetCredentialId ?? id;
-            const index = document.credentials.findIndex((value) => value.id === credentialId);
-            const current = document.credentials[index];
-            if (
-              draft.targetCredentialId !== undefined &&
-              (!current || current.type !== 'XAI_OAUTH' || current.revision !== targetRevision)
-            )
-              throw new XaiOAuthError('XAI_LOGIN_CONFLICT');
-            if (
-              current &&
-              !(await this.#scopes.canActorManageOwnership(actor.userId, current.ownership))
-            )
-              throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-            if (
-              current &&
-              (current.xai?.subject !== identity.subject ||
-                current.accountId !== identity.accountId)
-            )
-              throw new XaiOAuthError('XAI_LOGIN_CONFLICT');
-            await this.#scopes.assertActorCanSelectOwnership(actor.userId, draft.ownership);
-            if (current && !sameOwnership(current.ownership, draft.ownership))
-              await this.#scopes.assertCredentialScopeChangeAllowed(
-                current.id,
-                draft.ownership,
-                connection
-              );
-            if (
-              document.credentials.some(
-                (value) =>
-                  value.id !== credentialId &&
-                  sameOwnership(value.ownership, draft.ownership) &&
-                  normalizeName(value.name) === normalizeName(draft.name)
+          const saved = await this.#mutateDocument(
+            async (document, connection) => {
+              const credentialId = draft.targetCredentialId ?? id;
+              const index = document.credentials.findIndex((value) => value.id === credentialId);
+              const current = document.credentials[index];
+              if (
+                draft.targetCredentialId !== undefined &&
+                (!current || current.type !== 'XAI_OAUTH' || current.revision !== targetRevision)
               )
-            )
-              throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
-            if (!current && document.credentials.length >= MAX_CREDENTIALS)
-              throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
-            if (draft.networkProxyId !== undefined)
-              await this.#assertNetworkProxyBinding(
-                actor.userId,
-                draft.networkProxyId,
-                draft.ownership,
-                connection
-              );
-            assertCurrent();
-            const now = this.#now();
-            const next: CredentialRecord = {
-              id: credentialId,
-              type: 'XAI_OAUTH',
-              name: draft.name,
-              ownership: draft.ownership,
-              status: 'ACTIVE',
-              accountId: identity.accountId,
-              xai: { subject: identity.subject, scopes: identity.scopes },
-              ...xaiTokenFields(tokens, now),
-              proxy: draft.networkProxyId === undefined ? (draft.socks5Url ?? null) : null,
-              ...(draft.networkProxyId === undefined
-                ? {}
-                : { networkProxyId: draft.networkProxyId }),
-              revision: (current?.revision ?? 0) + 1,
-              lastCheckedAt: null,
-              createdAt: current?.createdAt ?? now,
-              updatedAt: now
-            };
-            if (current) document.credentials[index] = next;
-            else document.credentials.push(next);
-            return next;
-          });
+                throw new XaiOAuthError('XAI_LOGIN_CONFLICT');
+              if (
+                current &&
+                !(await this.#scopes.canActorManageOwnership(actor.userId, current.ownership))
+              )
+                throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+              if (
+                current &&
+                (current.xai?.subject !== identity.subject ||
+                  current.accountId !== identity.accountId)
+              )
+                throw new XaiOAuthError('XAI_LOGIN_CONFLICT');
+              await this.#scopes.assertActorCanSelectOwnership(actor.userId, draft.ownership);
+              if (current && !sameOwnership(current.ownership, draft.ownership))
+                await this.#scopes.assertCredentialScopeChangeAllowed(
+                  current.id,
+                  draft.ownership,
+                  connection
+                );
+              if (
+                document.credentials.some(
+                  (value) =>
+                    value.id !== credentialId &&
+                    sameOwnership(value.ownership, draft.ownership) &&
+                    normalizeName(value.name) === normalizeName(draft.name)
+                )
+              )
+                throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
+              if (!current && document.credentials.length >= MAX_CREDENTIALS)
+                throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
+              if (draft.networkProxyId !== undefined)
+                await this.#assertNetworkProxyBinding(
+                  actor.userId,
+                  draft.networkProxyId,
+                  draft.ownership,
+                  connection
+                );
+              assertCurrent();
+              const now = this.#now();
+              const next: CredentialRecord = {
+                id: credentialId,
+                type: 'XAI_OAUTH',
+                name: draft.name,
+                ownership: draft.ownership,
+                status: 'ACTIVE',
+                accountId: identity.accountId,
+                xai: { subject: identity.subject, scopes: identity.scopes },
+                ...xaiTokenFields(tokens, now),
+                proxy: draft.networkProxyId === undefined ? (draft.socks5Url ?? null) : null,
+                ...(draft.networkProxyId === undefined
+                  ? {}
+                  : { networkProxyId: draft.networkProxyId }),
+                revision: (current?.revision ?? 0) + 1,
+                lastCheckedAt: null,
+                createdAt: current?.createdAt ?? now,
+                updatedAt: now
+              };
+              if (current) document.credentials[index] = next;
+              else document.credentials.push(next);
+              return next;
+            },
+            assertCurrent,
+            draft.ownership
+          );
           this.#recordAudit(actor.userId, saved, 'credential.saved');
           return saved.id;
         },
@@ -633,65 +654,71 @@ export class CodexCredentialService {
     };
     await this.#requestCatalog(candidate, loginContext);
     assertCurrent();
-    const saved = await this.#mutateDocument(async (document, connection) => {
-      const index = document.credentials.findIndex((credential) => credential.id === credentialId);
-      if (attempt.draft.targetCredentialId !== undefined && index < 0)
-        throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-      const existing = index < 0 ? undefined : document.credentials[index];
-      if (
-        attempt.draft.targetCredentialId !== undefined &&
-        (existing?.type !== 'CODEX_OAUTH' || existing.revision !== attempt.targetRevision)
-      )
-        throw new Error('CODEX_LOGIN_CONFLICT');
-      if (
-        existing !== undefined &&
-        !(await this.#scopes.canActorManageOwnership(attempt.actor.userId, existing.ownership))
-      )
-        throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-      if (existing === undefined || !sameOwnership(existing.ownership, attempt.draft.ownership)) {
-        await this.#scopes.assertActorCanSelectOwnership(
-          attempt.actor.userId,
-          attempt.draft.ownership
+    const saved = await this.#mutateDocument(
+      async (document, connection) => {
+        const index = document.credentials.findIndex(
+          (credential) => credential.id === credentialId
         );
-        if (existing !== undefined)
-          await this.#scopes.assertCredentialScopeChangeAllowed(
-            existing.id,
+        if (attempt.draft.targetCredentialId !== undefined && index < 0)
+          throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+        const existing = index < 0 ? undefined : document.credentials[index];
+        if (
+          attempt.draft.targetCredentialId !== undefined &&
+          (existing?.type !== 'CODEX_OAUTH' || existing.revision !== attempt.targetRevision)
+        )
+          throw new Error('CODEX_LOGIN_CONFLICT');
+        if (
+          existing !== undefined &&
+          !(await this.#scopes.canActorManageOwnership(attempt.actor.userId, existing.ownership))
+        )
+          throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+        if (existing === undefined || !sameOwnership(existing.ownership, attempt.draft.ownership)) {
+          await this.#scopes.assertActorCanSelectOwnership(
+            attempt.actor.userId,
+            attempt.draft.ownership
+          );
+          if (existing !== undefined)
+            await this.#scopes.assertCredentialScopeChangeAllowed(
+              existing.id,
+              attempt.draft.ownership,
+              connection
+            );
+        }
+        if (attempt.draft.networkProxyId !== undefined)
+          await this.#assertNetworkProxyBinding(
+            attempt.actor.userId,
+            attempt.draft.networkProxyId,
             attempt.draft.ownership,
             connection
           );
-      }
-      if (attempt.draft.networkProxyId !== undefined)
-        await this.#assertNetworkProxyBinding(
-          attempt.actor.userId,
-          attempt.draft.networkProxyId,
-          attempt.draft.ownership,
-          connection
-        );
-      if (
-        document.credentials.some(
-          (credential) =>
-            credential.id !== credentialId &&
-            sameOwnership(credential.ownership, attempt.draft.ownership) &&
-            normalizeName(credential.name) === normalizeName(attempt.draft.name)
+        if (
+          document.credentials.some(
+            (credential) =>
+              credential.id !== credentialId &&
+              sameOwnership(credential.ownership, attempt.draft.ownership) &&
+              normalizeName(credential.name) === normalizeName(attempt.draft.name)
+          )
         )
-      )
-        throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
-      const next = {
-        ...candidate,
-        revision: (existing?.revision ?? 0) + 1,
-        createdAt: existing?.createdAt ?? candidate.createdAt,
-        lastCheckedAt: this.#now(),
-        updatedAt: this.#now()
-      };
-      if (index < 0) {
-        if (document.credentials.length >= MAX_CREDENTIALS)
-          throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
-        document.credentials.push(next);
-      } else {
-        document.credentials[index] = next;
-      }
-      return next;
-    }, assertCurrent);
+          throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
+        const next = {
+          ...candidate,
+          revision: (existing?.revision ?? 0) + 1,
+          createdAt: existing?.createdAt ?? candidate.createdAt,
+          lastCheckedAt: this.#now(),
+          updatedAt: this.#now()
+        };
+        if (index < 0) {
+          if (document.credentials.length >= MAX_CREDENTIALS)
+            throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
+          document.credentials.push(next);
+        } else {
+          document.credentials[index] = next;
+        }
+        return next;
+      },
+      assertCurrent,
+      attempt.draft.ownership
+    );
     this.#recordAudit(attempt.actor.userId, saved, 'credential.saved');
     return saved.id;
   }
@@ -711,52 +738,65 @@ export class CodexCredentialService {
     if (!parsed.success || Object.keys(parsed.data).length === 0)
       throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
     const before = await this.#requireManagedCredential(actorUserId, credentialId);
-    const updated = await this.#mutateDocument(async (document, connection) => {
-      const index = document.credentials.findIndex((credential) => credential.id === credentialId);
-      if (index < 0) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-      const current = document.credentials[index]!;
-      if (!(await this.#scopes.canActorManageOwnership(actorUserId, current.ownership)))
-        throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-      const ownership =
-        parsed.data.ownership === undefined
-          ? current.ownership
-          : credentialOwnership(actorUserId, parsed.data.ownership);
-      if (!sameOwnership(current.ownership, ownership)) {
-        await this.#scopes.assertActorCanSelectOwnership(actorUserId, ownership);
-        await this.#scopes.assertCredentialScopeChangeAllowed(credentialId, ownership, connection);
-      }
-      const { networkProxyId, proxy } = credentialProxySelection(parsed.data, current);
-      if (networkProxyId !== undefined && proxy !== null)
-        throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
-      if (
-        networkProxyId !== undefined &&
-        (networkProxyId !== current.networkProxyId || !sameOwnership(current.ownership, ownership))
-      )
-        await this.#assertNetworkProxyBinding(actorUserId, networkProxyId, ownership, connection);
-      const name = parsed.data.name ?? current.name;
-      if (
-        document.credentials.some(
-          (credential) =>
-            credential.id !== credentialId &&
-            sameOwnership(credential.ownership, ownership) &&
-            normalizeName(credential.name) === normalizeName(name)
+    const updated = await this.#mutateDocument(
+      async (document, connection) => {
+        const index = document.credentials.findIndex(
+          (credential) => credential.id === credentialId
+        );
+        if (index < 0) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+        const current = document.credentials[index]!;
+        if (!(await this.#scopes.canActorManageOwnership(actorUserId, current.ownership)))
+          throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+        const ownership =
+          parsed.data.ownership === undefined
+            ? current.ownership
+            : credentialOwnership(actorUserId, parsed.data.ownership);
+        if (!sameOwnership(current.ownership, ownership)) {
+          await this.#scopes.assertActorCanSelectOwnership(actorUserId, ownership);
+          await this.#scopes.assertCredentialScopeChangeAllowed(
+            credentialId,
+            ownership,
+            connection
+          );
+        }
+        const { networkProxyId, proxy } = credentialProxySelection(parsed.data, current);
+        if (networkProxyId !== undefined && proxy !== null)
+          throw new Error('CODEX_CREDENTIAL_INPUT_INVALID');
+        if (
+          networkProxyId !== undefined &&
+          (networkProxyId !== current.networkProxyId ||
+            !sameOwnership(current.ownership, ownership))
         )
-      )
-        throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
-      const nextValue: CredentialRecord = {
-        ...current,
-        name,
-        ownership,
-        proxy,
-        revision: current.revision + 1,
-        updatedAt: this.#now()
-      };
-      if (networkProxyId === undefined) delete nextValue.networkProxyId;
-      else nextValue.networkProxyId = networkProxyId;
-      const next = credentialRecordSchema.parse(nextValue);
-      document.credentials[index] = next;
-      return next;
-    });
+          await this.#assertNetworkProxyBinding(actorUserId, networkProxyId, ownership, connection);
+        const name = parsed.data.name ?? current.name;
+        if (
+          document.credentials.some(
+            (credential) =>
+              credential.id !== credentialId &&
+              sameOwnership(credential.ownership, ownership) &&
+              normalizeName(credential.name) === normalizeName(name)
+          )
+        )
+          throw new Error('CODEX_CREDENTIAL_NAME_CONFLICT');
+        const nextValue: CredentialRecord = {
+          ...current,
+          name,
+          ownership,
+          proxy,
+          revision: current.revision + 1,
+          updatedAt: this.#now()
+        };
+        if (networkProxyId === undefined) delete nextValue.networkProxyId;
+        else nextValue.networkProxyId = networkProxyId;
+        const next = credentialRecordSchema.parse(nextValue);
+        document.credentials[index] = next;
+        return next;
+      },
+      undefined,
+      parsed.data.ownership === undefined
+        ? undefined
+        : credentialOwnership(actorUserId, parsed.data.ownership)
+    );
     this.#recordAudit(actorUserId, updated, 'credential.updated', {
       before: {
         name: before.name,
@@ -776,6 +816,47 @@ export class CodexCredentialService {
       }
     });
     return codexCredentialSummarySchema.parse(summary(updated));
+  }
+
+  async orphanSummary(actor: number) {
+    if (!(await this.#scopes.canCleanOrphans?.(actor))) return undefined;
+    const { credentials } = await this.#readDocument();
+    const states = await this.#scopes.maintenanceOwners!(credentials.map((c) => c.ownership));
+    const ids = credentials
+      .filter((c) => !states.has(credentialOwnershipKey(c.ownership)))
+      .map((c) => c.id);
+    return ids.length ? ids : undefined;
+  }
+
+  /** Local retirement deliberately never uses a missing owner's proxy or provider account. */
+  async cleanupOrphans(actor: number, ids: unknown) {
+    if (!(await this.#scopes.canCleanOrphans?.(actor)))
+      throw Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    if (!Array.isArray(ids) || !ids.length) throw Error('CODEX_CREDENTIAL_NOT_FOUND');
+    const removed = await this.#mutateDocument(async (document, connection) => {
+      const states = await this.#scopes.maintenanceOwners!(
+        document.credentials.map((c) => c.ownership),
+        connection
+      );
+      const orphans = document.credentials.filter(
+        (c) => !states.has(credentialOwnershipKey(c.ownership))
+      );
+      if (orphans.length !== ids.length || orphans.some((c, i) => c.id !== ids[i]))
+        throw Error('CODEX_CREDENTIAL_NOT_FOUND');
+      const counts = await this.#modelCounts(connection);
+      for (const c of orphans)
+        if (counts.has(c.id) || (await codexConnectorReferences(connection, c.id)).length)
+          throw Error('CODEX_CREDENTIAL_IN_USE');
+      document.credentials = document.credentials.filter((c) =>
+        states.has(credentialOwnershipKey(c.ownership))
+      );
+      return orphans;
+    });
+    for (const c of removed)
+      this.#recordAudit(actor, c, 'credential.deleted', {
+        reason: 'MISSING_OWNER',
+        count: removed.length
+      });
   }
 
   async remove(
@@ -947,6 +1028,12 @@ export class CodexCredentialService {
     admitted?: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     let credential = await this.#requireCredential(credentialId);
+    // The maintenance queue can outlive its owner's access. Recheck only when a worker starts.
+    if ((reason === 'STARTUP' || reason === 'EXPIRING') && this.#scopes.maintenanceOwners) {
+      const owners = await this.#scopes.maintenanceOwners([credential.ownership]);
+      if (owners.get(credentialOwnershipKey(credential.ownership)) !== 'active')
+        throw new MaintenanceOwnerUnavailable('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    }
     const context = admitted ?? (await this.#requestContext(credential));
     this.#assertRequestContextMatches(credential, context);
     if (credential.status === 'REAUTH_REQUIRED')
@@ -1482,9 +1569,14 @@ export class CodexCredentialService {
 
   async #mutateDocument<T>(
     mutate: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
-    validateCommit?: () => void
+    validateCommit?: () => void,
+    owner?: CodexCredentialOwnership
   ): Promise<T> {
-    return this.#documentStore.mutate(mutate, validateCommit);
+    return this.#documentStore.mutate(
+      mutate,
+      validateCommit,
+      owner ? async (db) => this.#scopes.lockOwner?.(db, owner) : undefined
+    );
   }
 }
 

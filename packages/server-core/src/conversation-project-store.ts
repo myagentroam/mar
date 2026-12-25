@@ -65,10 +65,11 @@ export class ConversationProjectStore {
     project: { readonly id: string; readonly name: string; readonly createdAt: number }
   ): Promise<ConversationProject> {
     try {
-      await this.pool.execute(
-        'INSERT INTO conversation_projects (id,owner_user_id,name,pinned_at,created_at) VALUES (?,?,?,NULL,?)',
-        [project.id, userId, project.name, project.createdAt]
+      const [result] = await this.pool.execute<import('mysql2/promise').ResultSetHeader>(
+        'INSERT INTO conversation_projects (id,owner_user_id,name,pinned_at,created_at) SELECT ?,id,?,NULL,? FROM users WHERE id=? AND enabled=1 FOR SHARE',
+        [project.id, project.name, project.createdAt, userId]
       );
+      if (!result.affectedRows) throw Error('USER_NOT_FOUND');
     } catch (error) {
       if (isDuplicateKey(error)) throw new Error('CONVERSATION_PROJECT_NAME_CONFLICT');
       throw error;

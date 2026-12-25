@@ -6,8 +6,7 @@ import {
   conversationTemplateModelReferences,
   createConversationTemplateService,
   conversationTemplateErrorMessageKey,
-  conversationTemplateMiBToBytes,
-  reconcileConversationTemplateModelSelection
+  conversationTemplateMiBToBytes
 } from '../../src/service/conversation-template-service.js';
 
 const summary = {
@@ -319,20 +318,9 @@ describe('Web Conversation Template Service', () => {
       { modelId: 'review', name: 'Current Review' }
     ]);
     expect(requests).toEqual(['/api/admin/conversation-templates/model-options?nodeId=node-1']);
-    expect(
-      reconcileConversationTemplateModelSelection(
-        ['missing', 'coding-config-secondary', 'coding-config-primary', 'review'],
-        'missing',
-        options
-      )
-    ).toEqual({
-      allowedModels: ['coding-config-secondary', 'coding-config-primary', 'review'],
-      defaultModelId: 'coding-config-secondary'
-    });
-    expect(reconcileConversationTemplateModelSelection(['missing'], 'missing', options)).toEqual({
-      allowedModels: [],
-      defaultModelId: ''
-    });
+    expect(conversationTemplateModelSelectionIsAvailable([], undefined, [])).toBe(true);
+    expect(conversationTemplateModelSelectionIsAvailable(['review'], '', options)).toBe(true);
+    expect(conversationTemplateModelSelectionIsAvailable([], 'missing', options)).toBe(false);
     expect(
       conversationTemplateModelReferences(
         ['coding-config-primary', 'coding-config-secondary'],

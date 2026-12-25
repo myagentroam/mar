@@ -69,6 +69,14 @@ export const zhCN = {
     focusWorkspaceTerminal: personalSettingsZhCN.keyboardShortcuts.focusWorkspaceTerminal
   },
   errors: {
+    ORGANIZATION_TRANSFER_CHANGED: '组织或资源已变化，请重新查看删除影响。',
+    ORGANIZATION_TRANSFER_CONFLICT:
+      '资源名称、连接器来源或授权范围冲突。请检查上级组织的资源后重试。',
+    ORGANIZATION_NOT_EMPTY:
+      '请先迁出成员和子组织、处理默认登录组织和小程序，并等待未使用的注册令牌过期。',
+    USER_DELETION_CHANGED: '账号或清理范围已变化，请重新查看删除影响。',
+    USER_SUSPENSION_REQUIRED: '请先停用账号再永久删除。',
+    USER_IN_USE: '仍有资源、历史或未结算任务引用此账号。请保留停用状态，处理引用后再试。',
     ...errorPresentationZhCN.errors,
     LICENSE_MANAGEMENT_FROZEN: '企业许可证已失效，当前管理操作已冻结。',
     ENTERPRISE_LICENSE_REQUIRED: '此功能需要有效的企业许可证。',
@@ -576,6 +584,8 @@ export const zhCN = {
     nodeRequired: templateManagementZhCN.nodeRequired,
     workspace: templateManagementZhCN.workspace,
     workspaceRequired: templateManagementZhCN.workspaceRequired,
+    optionalUnsupported: templateManagementZhCN.optionalUnsupported,
+    clearUnavailable: templateManagementZhCN.clearUnavailable,
     allowedModels: templateManagementZhCN.allowedModels,
     defaultModel: templateManagementZhCN.defaultModel,
     modelRequired: templateManagementZhCN.modelRequired,
@@ -787,6 +797,7 @@ export const zhCN = {
     grantCreated: '模型授权已添加。',
     grantRemoved: '模型授权已撤销。',
     grantResultForModel: '“{name}”：{message}',
+    userDirectoryFailed: '用户列表加载失败，已有授权仍可撤销。',
     grantsLoadFailed: '无法加载模型授权',
     grantCreateFailed: '无法添加模型授权。',
     grantRemoveFailed: '无法撤销模型授权。',
@@ -823,6 +834,9 @@ export const zhCN = {
     yes: modelManagementZhCN.marAgentModels.yes,
     no: modelManagementZhCN.marAgentModels.no,
     resultCode: modelManagementZhCN.marAgentModels.resultCode,
+    credentialCapacity: modelManagementZhCN.marAgentModels.credentialCapacity,
+    orphanCleanup: modelManagementZhCN.marAgentModels.orphanCleanup,
+    orphanConfirm: modelManagementZhCN.marAgentModels.orphanConfirm,
     codexAddCredential: modelManagementZhCN.marAgentModels.codexAddCredential,
     codexEditCredentialTitle: modelManagementZhCN.marAgentModels.codexEditCredentialTitle,
     codexRelogin: modelManagementZhCN.marAgentModels.codexRelogin,

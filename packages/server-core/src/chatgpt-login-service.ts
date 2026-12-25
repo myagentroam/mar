@@ -66,7 +66,8 @@ export class ChatgptLoginService {
       headers: Record<string, string>
     ) => Promise<Response>,
     private readonly mutate: <T>(
-      fn: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>
+      fn: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
+      owner: CredentialRecord['ownership']
     ) => Promise<T>,
     private readonly assertProxyBinding: (
       userId: number,
@@ -335,7 +336,7 @@ export class ChatgptLoginService {
           document.credentials.push(next);
         } else document.credentials[index] = next;
         return next;
-      });
+      }, candidate.ownership);
       this.recordAudit(attempt.actor.userId, saved, 'credential.saved');
       attempt.terminal = codexLoginAttemptSchema.parse({
         id: attempt.id,

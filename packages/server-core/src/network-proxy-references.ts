@@ -66,3 +66,12 @@ export async function referenceImpact(
   }
   return { referenceCount: items.length, items };
 }
+
+/** Only return identifiers: organization moves must not project URLs or credentials. */
+export async function organizationProxyIds(reader: Reader, organizationId: number) {
+  const [rows] = await reader.execute<RowDataPacket[]>(
+    `SELECT DISTINCT proxy_id FROM (${references}) refs WHERE owner_organization_id=?`,
+    [...bindings, organizationId]
+  );
+  return rows.map((row) => String(row['proxy_id']));
+}

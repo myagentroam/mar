@@ -169,9 +169,12 @@ export function createWorkbenchCapabilityService<WorkspaceType extends Workspace
       const capabilities = await options.request<{
         serverVersion?: unknown;
         promptCompletionConfigured?: unknown;
+        promptCompletionEligible?: unknown;
       }>('/api/workbench-capabilities');
       if (requestId !== serverRequest) return;
-      promptCompletionConfigured.value = capabilities.promptCompletionConfigured === true;
+      promptCompletionConfigured.value =
+        capabilities.promptCompletionConfigured === true &&
+        capabilities.promptCompletionEligible === true;
       serverVersion.value =
         typeof capabilities.serverVersion === 'string' && capabilities.serverVersion.length > 0
           ? `v${capabilities.serverVersion.replace(/^v/i, '')}`

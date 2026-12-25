@@ -227,6 +227,35 @@ describe('Server conversation template service', () => {
     expect(fixture.connection.rollback).toHaveBeenCalledOnce();
   });
 
+  it('allows an unopinionated template without looking up model candidates', async () => {
+    const fixture = serviceFixture();
+    const inspect = vi.fn(async () => inspection);
+    const service = new ConversationTemplateService(
+      fixture.database,
+      fixture.resources,
+      fixture.models,
+      () => 2000,
+      () => 'template-1',
+      undefined,
+      () => true
+    );
+    const { defaultModelId, ...input } = draftInput;
+    const legacy = new ConversationTemplateService(
+      fixture.database,
+      fixture.resources,
+      fixture.models
+    );
+    await expect(legacy.create(1, { ...input, allowedModels: [] }, inspect)).rejects.toThrow(
+      'CONVERSATION_TEMPLATE_OPTIONAL_MODELS_UNSUPPORTED'
+    );
+    await service.create(1, { ...input, allowedModels: [] }, inspect);
+    expect(fixture.models.listTemplateOptionsForNode).not.toHaveBeenCalled();
+    expect(inspect).toHaveBeenCalledOnce();
+    await expect(
+      service.create(1, { ...input, allowedModels: [], defaultModelId }, inspect)
+    ).rejects.toThrow();
+  });
+
   it('validates and inspects a new draft before persisting revision 1 without auditing its configuration', async () => {
     const fixture = serviceFixture();
     const inspect = vi.fn(async () => inspection);

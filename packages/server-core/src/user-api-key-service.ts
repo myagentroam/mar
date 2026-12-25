@@ -44,7 +44,7 @@ export class UserApiKeyService {
     const key = { ...input, id: randomUUID(), createdAt, revokedAt: null };
     const [result] = await this.pool.execute<ResultSetHeader>(
       `INSERT INTO user_api_keys(id,user_id,name,digest,metadata,created_at,expires_at)
-       SELECT ?,id,?,?,?,?,? FROM users WHERE id=? AND enabled=1 AND must_change_password=0 FOR SHARE`,
+       SELECT ?,id,?,?,?,?,? FROM users WHERE id=? AND enabled=1 AND must_change_password=0 AND access_invalid_before<? FOR SHARE`,
       [
         key.id,
         key.name,
@@ -52,7 +52,8 @@ export class UserApiKeyService {
         JSON.stringify(key.metadata),
         createdAt,
         key.expiresAt,
-        userId
+        userId,
+        createdAt
       ]
     );
     if (!result.affectedRows) throw new Error('USER_API_KEY_INVALID');

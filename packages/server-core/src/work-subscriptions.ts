@@ -40,7 +40,11 @@ export class WorkSubscriptions {
     const connection = await this.pool.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute('SELECT id FROM users WHERE id=? FOR UPDATE', [input.userId]);
+      const [owners] = await connection.execute<RowDataPacket[]>(
+        'SELECT id FROM users WHERE id=? AND enabled=1 FOR UPDATE',
+        [input.userId]
+      );
+      if (!owners.length) throw new Error('USER_NOT_FOUND');
       const now = Date.now();
       const [active] = await connection.execute<Subscription[]>(
         'SELECT * FROM work_subscriptions WHERE user_id=? AND expires_at>? FOR UPDATE',

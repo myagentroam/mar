@@ -321,7 +321,7 @@ export class OAuthService {
     readonly code: string;
     readonly browserFlowId: string;
     readonly redirectUri: string;
-  }): Promise<{ readonly userId: number; readonly flowType: 'LOGIN' | 'BIND' }> {
+  }): Promise<{ readonly userId: number; readonly flowType: 'LOGIN' | 'BIND'; startedAt: number }> {
     const transaction = await this.consumeTransaction(
       input.providerKey,
       input.state,
@@ -337,17 +337,29 @@ export class OAuthService {
     const userinfo = await this.loadUserinfo(provider, tokenResponse);
     const identity = mappedIdentity(provider, userinfo);
     if (transaction.bindingUserId !== undefined) {
-      await this.bindIdentity(provider, identity, transaction.bindingUserId);
-      return { userId: transaction.bindingUserId, flowType: 'BIND' };
+      await this.bindIdentity(provider, identity, transaction.bindingUserId, transaction.startedAt);
+      return {
+        userId: transaction.bindingUserId,
+        flowType: 'BIND',
+        startedAt: transaction.startedAt
+      };
     }
-    return { userId: await this.bindOrCreate(provider, identity), flowType: 'LOGIN' };
+    return {
+      userId: await this.bindOrCreate(provider, identity, transaction.startedAt),
+      flowType: 'LOGIN',
+      startedAt: transaction.startedAt
+    };
   }
 
   private async consumeTransaction(
     providerKey: string,
     state: string,
     browserFlowId: string
-  ): Promise<{ readonly pkceVerifier: string | null; readonly bindingUserId?: number }> {
+  ): Promise<{
+    readonly startedAt: number;
+    readonly pkceVerifier: string | null;
+    readonly bindingUserId?: number;
+  }> {
     return withMysqlTransaction(this.database.raw, async (connection) => {
       const stateHash = sha256(state);
       const [parentRows] = await connection.execute<RowDataPacket[]>(
@@ -358,7 +370,7 @@ export class OAuthService {
       if (providerId === undefined) throw new Error('OAUTH_STATE_INVALID');
       await lockProvider(connection, String(providerId), 'FOR SHARE');
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT provider_id,browser_flow_id,pkce_verifier,expires_at FROM oauth_transactions
+        `SELECT provider_id,browser_flow_id,pkce_verifier,created_at,expires_at FROM oauth_transactions
          WHERE state_hash=? FOR UPDATE`,
         [stateHash]
       );
@@ -373,6 +385,7 @@ export class OAuthService {
         throw new Error('OAUTH_STATE_INVALID');
       const userId = bindingUserId(browserFlowId);
       return {
+        startedAt: Number(row['created_at']),
         pkceVerifier: row['pkce_verifier'] === null ? null : String(row['pkce_verifier']),
         ...(userId === undefined ? {} : { bindingUserId: userId })
       };
@@ -436,7 +449,11 @@ export class OAuthService {
     return payload;
   }
 
-  private async bindOrCreate(provider: StoredProvider, identity: MappedIdentity): Promise<number> {
+  private async bindOrCreate(
+    provider: StoredProvider,
+    identity: MappedIdentity,
+    startedAt: number
+  ): Promise<number> {
     return withMysqlTransaction(this.database.raw, async (connection) => {
       const lockedProvider = await providerOnConnection(
         connection,
@@ -447,12 +464,12 @@ export class OAuthService {
       const canonicalId = `${lockedProvider.providerKey}_${identity.externalUserId}`;
       const [boundRows] = await connection.execute<RowDataPacket[]>(
         `SELECT identity.user_id FROM external_identities identity JOIN users user ON user.id=identity.user_id
-         WHERE identity.provider_id=? AND identity.external_user_id=? AND user.enabled=TRUE`,
+         WHERE identity.provider_id=? AND identity.external_user_id=?`,
         [lockedProvider.providerKey, canonicalId]
       );
       if (boundRows[0] !== undefined) {
         const userId = Number(boundRows[0]['user_id']);
-        await lockMysqlUsers(connection, [userId]);
+        await requireActiveAttempt(connection, userId, startedAt);
         return userId;
       }
       const status = await this.licenses.status();
@@ -461,13 +478,13 @@ export class OAuthService {
       let userId: number | undefined;
       if (trustedEmail !== null) {
         const [emailRows] = await connection.execute<RowDataPacket[]>(
-          'SELECT id FROM users WHERE email=? AND enabled=TRUE',
+          'SELECT id FROM users WHERE email=?',
           [trustedEmail]
         );
         if (emailRows.length > 1) throw new Error('OAUTH_EMAIL_AMBIGUOUS');
         if (emailRows[0] !== undefined) {
           userId = Number(emailRows[0]['id']);
-          await lockMysqlUsers(connection, [userId]);
+          await requireActiveAttempt(connection, userId, startedAt);
         }
       }
       if (userId === undefined) {
@@ -495,7 +512,8 @@ export class OAuthService {
   private async bindIdentity(
     provider: StoredProvider,
     identity: MappedIdentity,
-    userId: number
+    userId: number,
+    startedAt: number
   ): Promise<void> {
     const status = await this.licenses.status();
     if (status.state !== 'ENTERPRISE_VALID') throw new Error('OAUTH_ACCOUNT_BINDING_FROZEN');
@@ -506,7 +524,7 @@ export class OAuthService {
         true,
         'FOR SHARE'
       );
-      await lockMysqlUsers(connection, [userId]);
+      await requireActiveAttempt(connection, userId, startedAt);
       const canonicalId = `${lockedProvider.providerKey}_${identity.externalUserId}`;
       const [identityRows] = await connection.execute<RowDataPacket[]>(
         'SELECT user_id FROM external_identities WHERE provider_id=? AND external_user_id=?',
@@ -759,4 +777,17 @@ function bindingUserId(browserFlowId: string): number | undefined {
   if (match === null) return undefined;
   const value = Number(match[1]);
   return Number.isSafeInteger(value) ? value : undefined;
+}
+
+// The external exchange is outside MySQL. The original attempt must predate neither suspension nor recovery.
+async function requireActiveAttempt(
+  connection: Pick<import('mysql2/promise').PoolConnection, 'execute'>,
+  userId: number,
+  startedAt: number
+) {
+  const [users] = await connection.execute<RowDataPacket[]>(
+    'SELECT id FROM users WHERE id=? AND enabled=TRUE AND access_invalid_before<? FOR SHARE',
+    [userId, startedAt]
+  );
+  if (!users.length) throw new Error('OAUTH_STATE_INVALID');
 }

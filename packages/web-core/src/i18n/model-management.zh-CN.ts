@@ -256,6 +256,10 @@ export const modelManagementZhCN = {
     yes: '是',
     no: '否',
     resultCode: '结果码',
+    credentialCapacity: '凭据数量或存储空间已达上限。请先移除不再使用的凭据，再重新授权。',
+    orphanCleanup: '清理无主凭据',
+    orphanConfirm:
+      '将从服务器移除 {count} 条所有者已不存在的凭据，不会撤销服务商授权。仍被模型或连接器引用时，须先解除绑定。确认清理？',
     codexAddCredential: '添加 OAuth 凭据',
     codexEditCredentialTitle: '编辑 OAuth 凭据',
     codexRelogin: '重新登录',

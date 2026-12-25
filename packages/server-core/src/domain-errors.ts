@@ -2,6 +2,9 @@ import type { FastifyReply } from 'fastify';
 import { safePublicError, sendError, errorResponseOptions } from './http-errors.js';
 
 export function domainErrorStatus(code: string): number {
+  if (code === 'USER_SUSPENSION_REQUIRED' || code === 'USER_DELETION_CHANGED') return 409;
+  if (code === 'ORGANIZATION_TRANSFER_CHANGED' || code === 'ORGANIZATION_TRANSFER_CONFLICT')
+    return 409;
   if (code === 'NETWORK_PROXY_NOT_FOUND') return 404;
   if (code === 'NETWORK_PROXY_ACCESS_DENIED') return 403;
   if (code === 'NETWORK_PROXY_DELETED') return 410;

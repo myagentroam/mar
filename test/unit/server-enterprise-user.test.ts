@@ -125,6 +125,7 @@ describe('Server enterprise user membership', () => {
       });
       const app = Fastify();
       registerEnterpriseUserRoutes({
+        suspended: vi.fn(),
         app,
         database: sessions,
         users: new EnterpriseUserService(fixture.database, fixture.authorization),

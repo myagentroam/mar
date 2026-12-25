@@ -41,7 +41,14 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       try {
         if (database !== undefined) {
           try {
-            for (const userId of createdUsers) await database.deleteUser(userId);
+            for (const userId of createdUsers) {
+              await database.raw.execute('UPDATE users SET enabled=0 WHERE id=?', [userId]);
+              await database.deleteUser(
+                userId,
+                undefined,
+                await database.userDeletionSummary(userId)
+              );
+            }
           } finally {
             await database.close();
           }
@@ -58,6 +65,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
       expect(admin.mustChangePassword).toBe(true);
       expect(await database.verifyUserPassword(admin.id, initialPassword)).toBe(true);
       const session = await database.createUserSession(admin.id, {
+        startedAt: Date.now(),
         ipAddress: '127.0.0.1',
         userAgent: 'mysql-integration-test'
       });
@@ -69,7 +77,11 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
     it('returns exactly the login scopes revoked by a password change', async () => {
       const { id } = await database.getAdmin();
       const create = () =>
-        database.createUserSession(id, { ipAddress: '127.0.0.1', userAgent: 'mysql-change-test' });
+        database.createUserSession(id, {
+          startedAt: Date.now(),
+          ipAddress: '127.0.0.1',
+          userAgent: 'mysql-change-test'
+        });
       const first = await create();
       const second = await create();
       const alreadyRevoked = await create();
@@ -91,6 +103,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
     it('resets the fixed admin password and revokes its sessions', async () => {
       const admin = await database.getAdmin();
       const session = await database.createUserSession(admin.id, {
+        startedAt: Date.now(),
         ipAddress: '127.0.0.1',
         userAgent: 'mysql-reset-test'
       });
@@ -114,7 +127,11 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
         password: 'temporary-password-1'
       });
       createdUsers.push(userId);
-      const metadata = { ipAddress: '127.0.0.1', userAgent: 'mysql-reset-test' };
+      const metadata = {
+        startedAt: Date.now(),
+        ipAddress: '127.0.0.1',
+        userAgent: 'mysql-reset-test'
+      };
       const first = await database.createUserSession(userId, metadata);
       const second = await database.createUserSession(userId, metadata);
       const retired = await database.createUserSession(userId, metadata);
@@ -183,7 +200,10 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
         password: 'temporary-password-1'
       });
       const admin = await database.getAdmin();
-      await expect(database.deleteUser(userId, admin.id)).resolves.toEqual([]);
+      await database.raw.execute('UPDATE users SET enabled=0 WHERE id=?', [userId]);
+      await expect(
+        database.deleteUser(userId, admin.id, await database.userDeletionSummary(userId))
+      ).resolves.toEqual([]);
       await vi.waitFor(async () => {
         const [rawRows] = await database.raw.execute(
           `SELECT actor_username,target_id,metadata FROM audit_events
@@ -432,6 +452,16 @@ describe('Server MySQL user deletion cleanup', () => {
     'retains a user referenced by a %s even when its resources are personal',
     async (creatorReference) => {
       const fixture = mysqlDeletionFixture({ creatorReference });
+      await expect(fixture.database.userDeletionSummary(7)).rejects.toMatchObject({
+        message: 'USER_IN_USE',
+        publicDetails: expect.any(String)
+      });
+      expect(
+        fixture.sql.every(
+          (sql) =>
+            sql.startsWith('SELECT') && !sql.includes('FOR UPDATE') && !sql.includes('FOR SHARE')
+        )
+      ).toBe(true);
 
       await expect(fixture.database.deleteUser(7, 1)).rejects.toMatchObject({
         message: 'USER_IN_USE',
@@ -448,16 +478,22 @@ describe('Server MySQL user deletion cleanup', () => {
     });
     vi.spyOn(fixture.database, 'auditWithConnection').mockResolvedValue();
 
-    await expect(fixture.database.deleteUser(7, 1)).resolves.toEqual([]);
+    await expect(
+      fixture.database.deleteUser(7, 1, await fixture.database.userDeletionSummary(7))
+    ).resolves.toEqual([]);
     expect(fixture.sql).toContain('DELETE FROM mar_agent_models WHERE id IN (?)');
     expect(fixture.sql).toContain('DELETE FROM skill_versions WHERE favorite_id IN (?)');
-    expect(fixture.connection.commit).toHaveBeenCalledOnce();
+    expect(fixture.connection.commit).toHaveBeenCalledTimes(2);
   });
 
   it('blocks a personal Skill source referenced by another user favorite', async () => {
     const fixture = mysqlDeletionFixture({
       personalSkillSource: true,
       crossUserSkillFavorite: true
+    });
+    await expect(fixture.database.userDeletionSummary(7)).rejects.toMatchObject({
+      message: 'USER_IN_USE',
+      publicDetails: expect.stringContaining('another user')
     });
 
     await expect(fixture.database.deleteUser(7, 1)).rejects.toMatchObject({
@@ -470,20 +506,24 @@ describe('Server MySQL user deletion cleanup', () => {
   it('retires templates when account cleanup removes a remaining personal Workspace', async () => {
     const fixture = mysqlDeletionFixture({ personalWorkspace: true });
     vi.spyOn(fixture.database, 'auditWithConnection').mockResolvedValue();
-    await expect(fixture.database.deleteUser(7, 1)).resolves.toEqual([]);
+    await expect(
+      fixture.database.deleteUser(7, 1, await fixture.database.userDeletionSummary(7))
+    ).resolves.toEqual([]);
     expect(fixture.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('WHERE source_workspace_id=?'),
       [2000, 2000, 'workspace-7']
     );
-    expect(fixture.connection.commit).toHaveBeenCalledOnce();
+    expect(fixture.connection.commit).toHaveBeenCalledTimes(2);
   });
 
   it('reuses the deletion transaction for personal Node cleanup and user references', async () => {
     const fixture = mysqlDeletionFixture({ personalNode: true });
     vi.spyOn(fixture.database, 'auditWithConnection').mockResolvedValue();
 
-    await expect(fixture.database.deleteUser(7, 1)).resolves.toEqual(['node-7']);
-    expect(fixture.connection.commit).toHaveBeenCalledOnce();
+    await expect(
+      fixture.database.deleteUser(7, 1, await fixture.database.userDeletionSummary(7))
+    ).resolves.toEqual(['node-7']);
+    expect(fixture.connection.commit).toHaveBeenCalledTimes(2);
     expect(fixture.sql).toContain(
       'UPDATE nodes SET registered_by_user_id=NULL WHERE registered_by_user_id=?'
     );
@@ -520,6 +560,13 @@ function mysqlDeletionFixture(options: {
     release: vi.fn(),
     execute: vi.fn(async (statement: string) => {
       sql.push(statement.trim());
+      if (statement.startsWith('SELECT setting_value'))
+        return [[{ setting_value: { version: 3, credentials: [] } }], []];
+      if (statement.startsWith('SELECT u.id,u.username,u.enabled'))
+        return [
+          [{ id: 7, username: 'user-7', organization_id: 2, enabled: 0, access_invalid_before: 1 }],
+          []
+        ];
       if (statement.startsWith('SELECT username,organization_id,is_fixed_admin'))
         return [[{ username: 'user-7', organization_id: 2, is_fixed_admin: false }], []];
       if (statement.startsWith('SELECT id FROM users WHERE id IN')) return [[{ id: 1 }], []];

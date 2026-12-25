@@ -92,19 +92,35 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     ]);
     const create = (orgId: number) =>
       root + '?organizationId=' + orgId + '&creationId=' + randomUUID();
+    const temporary = await user('lifecycle', 'MEMBER', child);
+    const memberId = temporary.id;
+    const memberUrl = '/api/enterprise/users/' + memberId + '/status';
+    const deleteUrl = '/api/management/users/' + memberId;
+    await admin(memberUrl, 'PATCH', { enabled: false }, 204);
+    await temporary.call('/api/auth/me', 'GET', undefined, 401);
+    const initialImpact = (await admin(deleteUrl + '/deletion-summary')).summary;
+    await admin(memberUrl, 'PATCH', { enabled: true }, 204);
+    await admin(memberUrl, 'PATCH', { enabled: false }, 204);
+    await admin(deleteUrl, 'DELETE', initialImpact, 409);
+    const latest = (await admin(deleteUrl + '/deletion-summary')).summary;
+    expect(latest.suspension).toBeGreaterThan(initialImpact.suspension);
+    await admin(deleteUrl, 'DELETE', latest, 204);
     const empty = await org('App owner', parent);
     const owned = await manager.call(create(empty), 'POST', pack);
     expect(await admin('/api/organizations/' + empty, 'DELETE', undefined, 400)).toMatchObject({
       error: { code: 'ORGANIZATION_NOT_EMPTY' }
     });
     await manager.call(root + '/' + owned.appId, 'DELETE', undefined, 204);
-    await admin('/api/organizations/' + empty, 'DELETE', undefined, 204);
+    const preview = async (id: number) =>
+      (await admin('/api/organizations/' + id + '/deletion-summary')).summary;
+    await admin('/api/organizations/' + empty, 'DELETE', await preview(empty), 204);
     await manager.call(create(empty), 'POST', pack, 404);
     await test.step('organization deletion and first reference cannot both commit', async () => {
       const race = await org('Concurrent owner', parent);
+      const confirmation = await preview(race);
       const [created, removed] = await Promise.all([
         manager.call(create(race), 'POST', pack, [200, 404]),
-        admin('/api/organizations/' + race, 'DELETE', undefined, [204, 400])
+        admin('/api/organizations/' + race, 'DELETE', confirmation, [204, 400])
       ]);
       if (removed === undefined) {
         expect(created).toMatchObject({ error: { code: 'APP_NOT_FOUND' } });
@@ -112,7 +128,7 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
         expect(removed).toMatchObject({ error: { code: 'ORGANIZATION_NOT_EMPTY' } });
         expect(created.appId).toBeTruthy();
         await manager.call(root + '/' + created.appId, 'DELETE', undefined, 204);
-        await admin('/api/organizations/' + race, 'DELETE', undefined, 204);
+        await admin('/api/organizations/' + race, 'DELETE', confirmation, 204);
       }
     });
     await test.step('managing an organization does not grant access to member drafts', async () => {

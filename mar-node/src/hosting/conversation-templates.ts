@@ -63,7 +63,7 @@ export type TemplateDraftSnapshot = Omit<
 interface TemplateModelPolicy {
   /** Configuration primary keys only, never upstream provider model IDs. */
   readonly preferredIds: readonly string[];
-  readonly defaultId: string;
+  readonly defaultId: string | undefined;
 }
 
 /** Data visible to both sandbox tools and message links. Template content is execution-only. */

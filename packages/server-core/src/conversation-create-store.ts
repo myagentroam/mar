@@ -1,5 +1,5 @@
 import type { Pool } from 'mysql2/promise';
-import { withMysqlTransaction } from './mysql-reference-store.js';
+import { lockMysqlUsers, withMysqlTransaction } from './mysql-reference-store.js';
 import { lockProject, type IntentRow } from './conversation-directory-store-common.js';
 
 /** Owns request-id keyed create intent persistence independently of Node execution. */
@@ -17,6 +17,7 @@ export class ConversationCreateStore {
     now: number
   ): Promise<void> {
     await withMysqlTransaction(this.pool, async (connection) => {
+      await lockMysqlUsers(connection, [userId]);
       const [existingRows] = await connection.execute<IntentRow[]>(
         `SELECT template_id,project_id,conversation_id FROM conversation_create_intents
          WHERE user_id=? AND node_id=? AND client_request_id=? FOR UPDATE`,

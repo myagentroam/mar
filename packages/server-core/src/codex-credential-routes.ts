@@ -7,6 +7,7 @@ import { currentSession, protectedAdmin, validCsrf } from './session.js';
 import { errorResponseOptions, safePublicError, sendError } from './http-errors.js';
 
 export function registerCodexCredentialRoutes(input: {
+  readonly onModelAccessChanged?: () => void;
   readonly app: FastifyInstance;
   readonly database: SessionLookup;
   readonly credentials: CodexCredentialService;
@@ -60,6 +61,19 @@ export function registerCodexCredentialRoutes(input: {
       }
     }
   );
+  app.post<{ Body: { ids?: unknown } }>(
+    '/api/admin/mar-agent/codex-credentials/cleanup',
+    async (request, reply) => {
+      const actor = writable(database, request, reply, publicOrigin);
+      if (!actor) return;
+      try {
+        await credentials.cleanupOrphans(actor.userId, request.body?.ids);
+        return reply.code(204).send();
+      } catch (error) {
+        return codexError(reply, error);
+      }
+    }
+  );
   app.delete<{ Params: { attemptId: string } }>(
     '/api/admin/mar-agent/codex-login-attempts/:attemptId',
     async (request, reply) => {
@@ -77,7 +91,9 @@ export function registerCodexCredentialRoutes(input: {
     const actor = readable(database, request, reply);
     if (actor === undefined) return;
     try {
-      return reply.send({ credentials: await credentials.list(actor.userId) });
+      const visible = await credentials.list(actor.userId);
+      const orphanIds = await credentials.orphanSummary(actor.userId);
+      return reply.send({ credentials: visible, ...(orphanIds ? { orphanIds } : {}) });
     } catch (error) {
       return codexError(reply, error);
     }
@@ -116,13 +132,13 @@ export function registerCodexCredentialRoutes(input: {
       const actor = writable(database, request, reply, publicOrigin);
       if (actor === undefined) return;
       try {
-        return reply.send({
-          credential: await credentials.update(
-            actor.userId,
-            request.params.credentialId,
-            request.body
-          )
-        });
+        const credential = await credentials.update(
+          actor.userId,
+          request.params.credentialId,
+          request.body
+        );
+        input.onModelAccessChanged?.();
+        return reply.send({ credential });
       } catch (error) {
         return codexError(reply, error);
       }

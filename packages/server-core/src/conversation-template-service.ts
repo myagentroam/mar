@@ -82,7 +82,8 @@ export class ConversationTemplateService {
     private readonly connectors?: Pick<
       import('./connector-configuration-service.js').ConnectorConfigurationService,
       'selectForExecution'
-    >
+    >,
+    private readonly supportsOptionalModels: (nodeId: string) => boolean = () => false
   ) {
     this.publisher = new ConversationTemplatePublisher(
       database,
@@ -646,6 +647,9 @@ export class ConversationTemplateService {
       if (draft.connectorIds.some((id) => !visible.has(id)))
         throw new Error('CONVERSATION_TEMPLATE_CONNECTOR_INVALID');
     }
+    if (draft.defaultModelId === undefined && !this.supportsOptionalModels(draft.nodeId))
+      throw Error('CONVERSATION_TEMPLATE_OPTIONAL_MODELS_UNSUPPORTED');
+    if (!draft.allowedModels.length) return draft;
     const available = new Map(
       (await this.models.listTemplateOptionsForNode(draft.nodeId)).map((model) => [
         model.modelId,

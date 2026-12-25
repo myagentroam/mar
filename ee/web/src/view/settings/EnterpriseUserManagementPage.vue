@@ -50,6 +50,17 @@ interface EnterpriseUser {
   enabled: boolean;
 }
 interface UserDeletionSummary {
+  username: string;
+  tasks: number;
+  models: number;
+  connectors: number;
+  credentials: number;
+  secrets: number;
+  apps: number;
+  projects: number;
+  conversations: number;
+  subscriptions: number;
+  proxies: number;
   organizationId: number | null;
   role: string | null;
   sessions: number;
@@ -62,6 +73,7 @@ const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
   readonly admin: boolean;
+  readonly actorId?: number;
 }>();
 const organizations = ref<readonly OrganizationSummary[]>([]);
 const organizationsLoading = ref(false);
@@ -393,6 +405,39 @@ async function copyCredentials(): Promise<void> {
     );
   }
 }
+async function changeStatus(user: EnterpriseUser) {
+  const enabled = !user.enabled;
+  const label = translate(
+    enabled
+      ? 'generated.organizationUserManagementPage.restore'
+      : 'generated.organizationUserManagementPage.suspend'
+  );
+  try {
+    await MarMessageBox.confirm(
+      translate(
+        enabled
+          ? 'generated.organizationUserManagementPage.restoreConfirm'
+          : 'generated.organizationUserManagementPage.suspendConfirm',
+        { value0: user.username }
+      ),
+      label,
+      {
+        confirmButtonText: label,
+        signal: lifetime.signal,
+        ...(!enabled ? { type: 'danger' as const } : {})
+      }
+    );
+    if (disposed || !props.writable) return;
+    await props.request('/api/enterprise/users/' + user.id + '/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled })
+    });
+  } catch (error) {
+    if (error === 'cancel' || error === 'close' || disposed) return;
+    showMessage(errorMessage(error), 'error', error);
+  }
+  if (!disposed) await load();
+}
 async function removeUser(user: EnterpriseUser): Promise<void> {
   try {
     const { summary } = await props.request<{ summary: UserDeletionSummary }>(
@@ -402,12 +447,22 @@ async function removeUser(user: EnterpriseUser): Promise<void> {
       translate(
         'generated.organizationUserManagementPage.deletingRemovesPersonalNodesPersonalWorkspacesSessions',
         {
-          value0: user.username,
+          value0: summary.username,
           value1: summary.personalNodes,
           value2: summary.personalWorkspaces,
           value3: summary.sessions,
           value4: summary.externalIdentities,
-          value5: summary.grants
+          value5: summary.grants,
+          value6: summary.tasks,
+          value7: summary.models,
+          value8: summary.connectors,
+          value9: summary.credentials,
+          value10: summary.secrets,
+          value11: summary.apps,
+          value12: summary.conversations,
+          value13: summary.projects,
+          value14: summary.proxies,
+          value15: summary.subscriptions
         }
       ),
       translate('generated.organizationUserManagementPage.deleteUser'),
@@ -416,7 +471,10 @@ async function removeUser(user: EnterpriseUser): Promise<void> {
         signal: lifetime.signal,
         submit: async () => {
           if (!props.writable) throw 'cancel';
-          await props.request(`/api/management/users/${user.id}`, { method: 'DELETE' });
+          await props.request(`/api/management/users/${user.id}`, {
+            method: 'DELETE',
+            body: JSON.stringify(summary)
+          });
         },
         confirmButtonText: translate('generated.organizationUserManagementPage.deleteUser2'),
         cancelButtonText: translate('generated.organizationUserManagementPage.cancel2')
@@ -577,12 +635,28 @@ onUnmounted(() => {
               @click="openEditUser(row)"
               >{{ translate('generated.organizationUserManagementPage.edit2') }}</MarButton
             ><MarButton
+              v-if="admin && row.enabled"
               link
               :icon="marIcon('key')"
               :disabled="!writable || row.fixedAdmin"
               @click="resetPassword(row)"
               >{{ translate('generated.organizationUserManagementPage.resetPassword3') }}</MarButton
             ><MarButton
+              v-if="!row.fixedAdmin && row.id !== actorId && (admin || row.role === 'MEMBER')"
+              link
+              :disabled="!writable"
+              @click="changeStatus(row)"
+            >
+              {{
+                translate(
+                  row.enabled
+                    ? 'generated.organizationUserManagementPage.suspend'
+                    : 'generated.organizationUserManagementPage.restore'
+                )
+              }}
+            </MarButton>
+            <MarButton
+              v-if="admin && !row.enabled && !row.fixedAdmin"
               link
               type="danger"
               :icon="marIcon('delete')"

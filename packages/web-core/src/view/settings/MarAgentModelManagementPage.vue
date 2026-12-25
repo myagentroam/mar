@@ -624,11 +624,33 @@ async function load(showLoading = true) {
   }
 }
 
+const orphanIds = ref<string[]>([]);
+async function cleanupOrphans() {
+  const ids = orphanIds.value;
+  try {
+    await MarMessageBox.confirm(
+      translate('marAgentModels.orphanConfirm', { count: ids.length }),
+      translate('marAgentModels.orphanCleanup'),
+      {
+        type: 'danger',
+        signal: lifetime.signal,
+        confirmButtonText: translate('marAgentModels.remove'),
+        submit: () => credentialService.cleanupOrphans(ids)
+      }
+    );
+    await loadCredentials(false);
+  } catch (error) {
+    if (error !== 'cancel' && error !== 'close')
+      showCodexRequestError(error, 'marAgentModels.codexRemoveFailed');
+  }
+}
 async function loadCredentials(showLoading = true): Promise<void> {
   const current = ++credentialLoadSequence;
   if (showLoading) credentialLoading.value = true;
   try {
-    const next = await credentialService.listCredentials();
+    const next = await credentialService.listCredentials((ids) => {
+      if (current === credentialLoadSequence) orphanIds.value = ids;
+    });
     if (current !== credentialLoadSequence) return;
     credentials.value = next;
     credentialsLoaded.value = true;
@@ -1700,6 +1722,13 @@ onBeforeUnmount(() => {
             :disabled="credentialLoading"
             @click="loadCredentials()"
             >{{ translate('marAgentModels.refresh') }}</MarButton
+          >
+          <MarButton
+            v-if="writable && orphanIds.length"
+            :disabled="credentialLoading"
+            type="danger"
+            @click="cleanupOrphans"
+            >{{ translate('marAgentModels.orphanCleanup') }} ({{ orphanIds.length }})</MarButton
           >
           <MarButton
             v-if="writable"

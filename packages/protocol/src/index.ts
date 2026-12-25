@@ -124,6 +124,7 @@ export const conversationHostingCapabilitySchema = z
     sandboxPolicyVersion: z.number().int().positive().optional(),
     acceptsNewConversations: z.boolean(),
     supportsExistingConversations: z.boolean(),
+    supportsOptionalTemplateModels: z.boolean().optional(),
     capacity: z.enum(['AVAILABLE', 'HIGH', 'FULL']),
     reasonCode: z
       .string()
@@ -2195,6 +2196,7 @@ export const serverWorkbenchCapabilitiesSchema = z.object({
   serverVersion: z.string().trim().min(1).max(128).optional(),
   conversationItemVersions: z.array(z.literal(2)).min(1),
   promptCompletionConfigured: z.boolean().optional(),
+  promptCompletionEligible: z.boolean().optional(),
   supportsSessionDetailStream: z.boolean(),
   supportsTerminalBrowserRelay: z.boolean(),
   supportsTerminalNodeDataChannel: z.boolean(),
@@ -3077,9 +3079,9 @@ export const conversationTemplateDraftSchema = z
     name: z.string().trim().min(1).max(128),
     description: z.string().max(2000),
     icon: z.string().trim().min(1).max(128).optional(),
-    allowedModels: z.array(conversationTemplateModelReferenceSchema).min(1).max(128),
+    allowedModels: z.array(conversationTemplateModelReferenceSchema).max(128),
     // Uses the same configuration primary key as allowedModels[].modelId.
-    defaultModelId: protocolIdSchema,
+    defaultModelId: protocolIdSchema.optional(),
     connectorIds: z.array(protocolIdSchema).max(128),
     networkMode: conversationTemplateNetworkModeSchema,
     quotas: conversationTemplateQuotaSchema,
@@ -3093,7 +3095,10 @@ export const conversationTemplateDraftSchema = z
       ['allowedModels']
     );
     uniqueProtocolIds(draft.connectorIds, context, ['connectorIds']);
-    if (!draft.allowedModels.some((model) => model.modelId === draft.defaultModelId))
+    if (
+      draft.defaultModelId !== undefined &&
+      !draft.allowedModels.some((model) => model.modelId === draft.defaultModelId)
+    )
       context.addIssue({
         code: 'custom',
         path: ['defaultModelId'],

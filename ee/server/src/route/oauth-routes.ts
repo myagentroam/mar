@@ -264,6 +264,7 @@ export function registerOAuthRoutes(input: {
         oauthLocale(parseCookies(request)['mar_oauth_locale'])
       );
       const session = await database.createUserSession(userId, {
+        startedAt: result.startedAt,
         ipAddress: requestIp(request),
         userAgent: boundedUserAgent(request.headers['user-agent'])
       });

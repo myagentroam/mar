@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CHATGPT_ISSUER } from '@myagentroam/protocol';
 import { parseCredentialDocument } from '../../src/credential-document.js';
 import { CredentialDocumentStore } from '../../src/credential-document-store.js';
 
@@ -79,5 +80,55 @@ describe('credential document ownership', () => {
       { version: 3, credentials: [first, { ...first, id: 'second', name: 'account' }] }
     ])
       expect(() => parseCredentialDocument(raw)).toThrow(/^CODEX_CREDENTIAL_STORE_INVALID$/);
+  });
+});
+
+describe('deployment credential capacity', () => {
+  function entries(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
+      ...record('account-' + index),
+      ownership: { ownerType: 'PERSONAL', ownerUserId: index + 1 },
+      ...(index % 3 === 1
+        ? {
+            type: 'CHATGPT_OAUTH',
+            chatgpt: {
+              clientId: 'client',
+              issuer: CHATGPT_ISSUER,
+              subject: 'user',
+              idToken: 'fixture',
+              scopes: [],
+              earliestRefreshAt: null,
+              hostId: 'host'
+            }
+          }
+        : index % 3 === 2
+          ? { type: 'XAI_OAUTH', xai: { subject: 'user', scopes: [] } }
+          : {})
+    }));
+  }
+  it('round-trips 256 mixed accounts and rejects oversized persisted documents', () => {
+    const doc = { version: 3, credentials: entries(256) };
+    expect(parseCredentialDocument(JSON.stringify(doc))).toEqual(doc);
+    expect(() => parseCredentialDocument({ ...doc, credentials: entries(257) })).toThrow(
+      'CODEX_CREDENTIAL_STORE_INVALID'
+    );
+  });
+  it('distinguishes write limits from corruption before issuing an update', async () => {
+    const store = new CredentialDocumentStore({} as never, () => 1);
+    const connection = {
+      execute: async () => {
+        throw Error('unexpected write');
+      }
+    };
+    const doc = parseCredentialDocument({ version: 3, credentials: entries(1) });
+    doc.credentials = Array.from({ length: 257 }, () => doc.credentials[0]!);
+    await expect(store.writeLocked(connection as never, doc)).rejects.toThrow(
+      'CODEX_CREDENTIAL_LIMIT_REACHED'
+    );
+    doc.credentials.length = 33;
+    doc.credentials[0]!.accessToken = 'a'.repeat(131072);
+    await expect(store.writeLocked(connection as never, doc)).rejects.toThrow(
+      'CODEX_CREDENTIAL_STORE_LIMIT_REACHED'
+    );
   });
 });

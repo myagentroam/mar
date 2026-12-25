@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -36,11 +37,7 @@ interface Grant {
   targetOrganizationId?: number;
 }
 
-interface User {
-  id: number;
-  username: string;
-  organizationId: number;
-}
+type User = import('@/service/resource-ownership-service').ResourceOwnerUser;
 
 interface GrantDraft {
   targetType: Grant['targetType'];
@@ -55,6 +52,7 @@ interface GrantOpening {
   grants: readonly Grant[];
   organizations: readonly OrganizationSummary[];
   users: readonly User[];
+  userLoadFailed: boolean;
   draft: GrantDraft;
   loading: boolean;
   saving: boolean;
@@ -107,6 +105,7 @@ async function openGrants(row: ModelSummary): Promise<void> {
     grants: [],
     organizations: [],
     users: [],
+    userLoadFailed: false,
     draft: { targetType: 'ORGANIZATION' },
     loading: true,
     saving: false,
@@ -124,14 +123,13 @@ async function openGrants(row: ModelSummary): Promise<void> {
       props
         .request<{ organizations: readonly OrganizationSummary[] }>('/api/organizations')
         .catch(() => ({ organizations: [] as readonly OrganizationSummary[] })),
-      props
-        .request<{ users: readonly User[] }>('/api/enterprise/users')
-        .catch(() => ({ users: [] as readonly User[] }))
+      readGrantUsers(props.request)
     ]);
     if (opening.value !== dialog) return;
     dialog.grants = grantResult.grants;
     dialog.organizations = organizationResult.organizations;
-    dialog.users = userResult.users;
+    dialog.users = userResult ?? [];
+    dialog.userLoadFailed = userResult === null;
   } catch (error) {
     if (opening.value !== dialog) return;
     dialog.close();
@@ -274,6 +272,15 @@ function grantTargetLabel(dialog: GrantOpening, grant: Grant): string {
 }
 
 onBeforeUnmount(() => opening.value?.close());
+async function retryUsers(current: GrantOpening) {
+  current.loading = true;
+  const users = await readGrantUsers(props.request);
+  if (users) {
+    current.users = users;
+    current.userLoadFailed = false;
+  }
+  current.loading = false;
+}
 defineExpose({ open: openGrants });
 </script>
 <template>
@@ -299,6 +306,10 @@ defineExpose({ open: openGrants });
       show-icon
       ><template #icon><MarIcon name="info" /></template
     ></MarAlert>
+    <p v-if="opening.userLoadFailed" role="alert">
+      {{ translate('marAgentModels.userDirectoryFailed') }}
+      <MarButton @click="retryUsers(opening)">{{ translate('marAgentModels.refresh') }}</MarButton>
+    </p>
     <div v-mar-loading:region="opening.loading">
       <MarForm
         ref="grantFormRef"
@@ -341,15 +352,16 @@ defineExpose({ open: openGrants });
         >
           <MarSelect
             v-model="opening.draft.targetUserId"
+            :disabled="opening.userLoadFailed"
             :placeholder="translate('marAgentModels.selectUser')"
             filterable
             :clear-icon="marIcon('clear-input')"
             :suffix-icon="marIcon('chevron-down')"
           >
             <MarOption
-              v-for="user in opening.users"
+              v-for="user in grantUserOptions(opening.users, opening.organizations)"
               :key="user.id"
-              :label="`${user.username} · ${organizationLabel(opening, user.organizationId)}`"
+              :label="user.label"
               :value="user.id"
             />
           </MarSelect>

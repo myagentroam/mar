@@ -31,6 +31,16 @@ const timedTriggerKey = (dueAt: number) => `t:${dueAt}`;
 const availableNodes = (busyNodes: readonly string[]) =>
   busyNodes.length ? ` AND task.node_id NOT IN (${busyNodes.map(() => '?').join(',')})` : '';
 
+/** Preview only. Removing a task still checks its admission fence under lock. */
+export async function assertUserAutomationsSettled(connection: PoolConnection, userId: number) {
+  const [pending] = await connection.execute<RowDataPacket[]>(
+    `SELECT r.id FROM workspace_automations t JOIN workspace_automation_runs r ON r.task_id=t.id
+     WHERE t.owner_user_id=? AND r.admission_pending=1 LIMIT 1`,
+    [userId]
+  );
+  if (pending.length) throw new Error('SCHEDULE_ADMISSION_IN_PROGRESS');
+}
+
 async function assertNoPendingAdmission(connection: PoolConnection, id: string): Promise<void> {
   const [admitting] = await connection.execute<RowDataPacket[]>(
     'SELECT id FROM workspace_automation_runs WHERE task_id=? AND admission_pending=1 LIMIT 1 FOR UPDATE',
@@ -45,6 +55,34 @@ async function deleteAutomation(connection: PoolConnection, id: string): Promise
   await connection.execute('DELETE FROM workspace_automation_runs WHERE task_id=?', [id]);
   await connection.execute('DELETE FROM workspace_automation_proposals WHERE task_id=?', [id]);
   await connection.execute('DELETE FROM workspace_automations WHERE id=?', [id]);
+}
+
+/** Suspend future work, retaining the admission fence for already submitted runs. */
+export async function pauseUserAutomations(
+  connection: PoolConnection,
+  userId: number,
+  now: number
+) {
+  const [tasks] = await connection.execute<RowDataPacket[]>(
+    'SELECT id,node_id FROM workspace_automations WHERE owner_user_id=? AND enabled=1 ORDER BY id FOR UPDATE',
+    [userId]
+  );
+  if (!tasks.length) return [];
+  const ids = tasks.map((t) => String(t['id']));
+  await connection.query(
+    'UPDATE workspace_automations SET enabled=0,next_run_at=NULL,revision=revision+1,updated_at=? WHERE id IN (?)',
+    [now, ids]
+  );
+  await connection.query(
+    "DELETE FROM workspace_automation_runs WHERE task_id IN (?) AND webhook_channel IS NOT NULL AND status='CLAIMED' AND admission_pending=0",
+    [ids]
+  );
+  await connection.query(
+    "UPDATE workspace_automation_runs SET status='SKIPPED',code='SCHEDULE_TASK_CHANGED' WHERE task_id IN (?) AND status IN ('CLAIMED','WAITING') AND admission_pending=0",
+    [ids]
+  );
+  await connection.query('DELETE FROM workspace_automation_proposals WHERE task_id IN (?)', [ids]);
+  return [...new Set(tasks.map((t) => String(t['node_id'])))];
 }
 
 /** Resource deletion holds the corresponding user or Workspace lock before entering here. */

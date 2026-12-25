@@ -111,6 +111,7 @@ const ERROR_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   CONVERSATION_TEMPLATE_SOURCE_CHANGED: 'conversationTemplates.errorSourceChanged',
   CONVERSATION_TEMPLATE_SOURCE_IMMUTABLE: 'conversationTemplates.errorSourceImmutable',
   CONVERSATION_TEMPLATE_RESERVED_PATH: 'conversationTemplates.errorReservedPath',
+  CONVERSATION_TEMPLATE_OPTIONAL_MODELS_UNSUPPORTED: 'conversationTemplates.optionalUnsupported',
   CONVERSATION_TEMPLATE_MODEL_INVALID: 'conversationTemplates.errorModelInvalid',
   CONVERSATION_TEMPLATE_CONNECTOR_INVALID: 'conversationTemplates.errorConnectorInvalid',
   CONVERSATION_TEMPLATE_HOST_NODE_INVALID: 'conversationTemplates.errorHostNodeInvalid',
@@ -159,21 +160,6 @@ export function sameConversationTemplateRequestContext(
   return current.sequence === expected.sequence && current.resourceId === expected.resourceId;
 }
 
-export function reconcileConversationTemplateModelSelection(
-  allowedModels: readonly string[],
-  defaultModelId: string,
-  options: readonly ConversationTemplateModelOption[]
-): { readonly allowedModels: string[]; readonly defaultModelId: string } {
-  const available = new Set(options.map((option) => option.modelId));
-  const nextAllowedModels = allowedModels.filter((modelId) => available.has(modelId));
-  return {
-    allowedModels: nextAllowedModels,
-    defaultModelId: nextAllowedModels.includes(defaultModelId)
-      ? defaultModelId
-      : (nextAllowedModels[0] ?? '')
-  };
-}
-
 export function conversationTemplateModelReferences(
   allowedModels: readonly string[],
   options: readonly ConversationTemplateModelOption[]
@@ -187,12 +173,11 @@ export function conversationTemplateModelReferences(
 
 export function conversationTemplateModelSelectionIsAvailable(
   allowedModels: readonly string[],
-  defaultModelId: string,
+  defaultModelId: string | undefined,
   options: readonly ConversationTemplateModelOption[]
 ): boolean {
   return (
-    allowedModels.length > 0 &&
-    allowedModels.includes(defaultModelId) &&
+    (!defaultModelId || allowedModels.includes(defaultModelId)) &&
     conversationTemplateModelReferences(allowedModels, options).length === allowedModels.length
   );
 }

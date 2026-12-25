@@ -1,3 +1,5 @@
+import { CredentialDocumentStore } from '../../packages/server-core/src/credential-document-store.js';
+import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-service.js';
 import { randomUUID } from 'node:crypto';
 import {
   expect,
@@ -190,6 +192,16 @@ test('Codex credential scope governs management, model grants, visibility, and r
       'Enterprise Scoped',
       { ownerType: 'ORGANIZATION', ownerOrganizationId: organizationB }
     );
+    await test.step('an ungranted model still constrains credential ownership', async () => {
+      await expectError(
+        admin,
+        'PATCH',
+        '/api/admin/mar-agent/codex-credentials/credential-enterprise',
+        { ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: organizationA } },
+        409,
+        'CODEX_CREDENTIAL_SCOPE_CONFLICT'
+      );
+    });
     await writeJson(
       admin,
       'POST',
@@ -227,6 +239,28 @@ test('Codex credential scope governs management, model grants, visibility, and r
       resources,
       credentials
     );
+    await test.step('a grant uses the locked credential rather than its earlier transaction snapshot', async () => {
+      const connection = await database.raw.getConnection();
+      try {
+        await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        await connection.beginTransaction();
+        await connection.execute('SELECT id FROM users WHERE id=?', [adminUserId]);
+        await credentials.update(adminUserId, 'credential-enterprise', {
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: organizationB }
+        });
+        await credentials.lockCredentialDocument(connection);
+        await expect(
+          credentials.assertModelGrantWithinScope(
+            enterpriseModelId,
+            { targetType: 'ORGANIZATION', targetOrganizationId: organizationA },
+            connection
+          )
+        ).rejects.toThrow('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+      } finally {
+        await connection.rollback();
+        connection.release();
+      }
+    });
     const visibleToMemberA = await models.listForUser(memberARecord.id);
     expect(visibleToMemberA.map((model) => model.id)).toContain(organizationModelId);
     expect(visibleToMemberA[0]).not.toHaveProperty('credentialId');
@@ -311,9 +345,291 @@ test('Codex credential scope governs management, model grants, visibility, and r
     ).toMatchObject({
       error: { code: 'CODEX_CREDENTIAL_REAUTH_REQUIRED' }
     });
+    // Suspended identities must not be mistaken for missing owners.
+    await database.raw.execute('UPDATE users SET enabled=0 WHERE id=?', [memberARecord.id]);
+    expect(await resources.visibleModelIds(memberARecord.id, 'runtime')).toEqual([]);
+    await saveCredentialDocument(database, {
+      version: 3,
+      credentials: [
+        credential(
+          'orphan',
+          'Missing owner',
+          { ownerType: 'PERSONAL', ownerUserId: 99999999 },
+          now
+        ),
+        credential(
+          'retained',
+          'Paused account',
+          { ownerType: 'PERSONAL', ownerUserId: memberARecord.id },
+          now
+        ),
+        credential(
+          'credential-org-a',
+          'Missing organization',
+          { ownerType: 'ORGANIZATION', ownerOrganizationId: 99999999 },
+          now
+        )
+      ]
+    });
+    expect(await credentials.orphanSummary(orgAdminRecord.id)).toBeUndefined();
+    const orphans = await credentials.orphanSummary(adminUserId);
+    expect(orphans).toEqual(['orphan', 'credential-org-a']);
+    await expect(credentials.cleanupOrphans(adminUserId, orphans)).rejects.toThrow(
+      'CODEX_CREDENTIAL_IN_USE'
+    );
+    await database.raw.execute(
+      "UPDATE mar_agent_models SET credential=JSON_OBJECT('type','INLINE_API_KEY','value','fixture') WHERE id=?",
+      [organizationModelId]
+    );
+    await credentials.cleanupOrphans(adminUserId, orphans);
+    expect(await credentials.orphanSummary(adminUserId)).toBeUndefined();
+    await database.raw.execute('UPDATE users SET enabled=1 WHERE id=?', [memberARecord.id]);
+    expect((await credentials.list(memberARecord.id)).map((c) => c.id)).toEqual(['retained']);
+    await test.step('credential document capacity failures preserve the last committed rows', async () => {
+      const store = new CredentialDocumentStore(database.raw, Date.now);
+      const entries = Array.from({ length: 257 }, (_, i) =>
+        credential(
+          'capacity-' + i,
+          'Capacity ' + i,
+          { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 },
+          now
+        )
+      );
+      await store.mutate((doc) => {
+        doc.credentials = entries.slice(0, 256);
+      });
+      await expect(
+        store.mutate((doc) => {
+          doc.credentials.push(entries[256]!);
+        })
+      ).rejects.toThrow('CODEX_CREDENTIAL_LIMIT_REACHED');
+      await expect(
+        store.mutate((doc) => {
+          for (const item of doc.credentials) item.accessToken = 'x'.repeat(16384);
+        })
+      ).rejects.toThrow('CODEX_CREDENTIAL_STORE_LIMIT_REACHED');
+      expect((await store.read()).credentials).toEqual(entries.slice(0, 256));
+    });
+    await test.step('connector grants lock their target before credentials, including a concurrent account deletion', async () => {
+      const pool = database.raw;
+      await pool.execute(
+        "INSERT INTO users(id,username,role,organization_id,enabled,created_at,updated_at) VALUES(98765,'retired','MEMBER',1,0,1,1)"
+      );
+      await pool.execute(
+        `INSERT INTO mar_agent_image_models(id,owner_type,owner_organization_id,name,package_id,config_version,config,enabled,default_enabled,revision,binding_revision,created_by,created_at,updated_at) VALUES ('lock-instance','ORGANIZATION',1,'Lock','custom-lock',1,JSON_OBJECT(),1,1,1,1,?,1,1)`,
+        [adminUserId]
+      );
+      await saveCredentialDocument(database, {
+        version: 3,
+        credentials: [
+          credential('doomed', 'Doomed', { ownerType: 'PERSONAL', ownerUserId: 98765 }, now),
+          credential('keep', 'Keep', { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }, now)
+        ]
+      });
+      const summary = await database.userDeletionSummary(98765);
+      expect(summary?.credentials).toBe(1);
+      const locked = Promise.withResolvers<void>(),
+        targetRead = Promise.withResolvers<void>();
+      const order: string[] = [];
+      const observed = new Proxy(pool, {
+        get(source, key) {
+          if (key !== 'getConnection') return Reflect.get(source, key);
+          return async () => {
+            const connection = await source.getConnection();
+            const execute = connection.execute.bind(connection);
+            connection.execute = (async (sql: string, params: Parameters<typeof execute>[1]) => {
+              const pending = execute(sql, params);
+              if (
+                sql.startsWith('SELECT username,organization_id,is_fixed_admin,enabled FROM users')
+              ) {
+                const result = await pending;
+                locked.resolve();
+                await targetRead.promise;
+                return result;
+              }
+              if (sql.startsWith('SELECT organization_id FROM users WHERE id=? AND enabled=TRUE')) {
+                order.push('target');
+                targetRead.resolve();
+              }
+              if (
+                sql.includes('INSERT INTO system_settings') &&
+                sql.includes('mar_agent_credentials')
+              )
+                order.push('document');
+              if (sql.includes('FROM mar_agent_image_models') && sql.includes('FOR UPDATE'))
+                order.push('instance');
+              if (sql.includes('INSERT INTO resource_grants')) order.push('grant');
+              return pending;
+            }) as typeof connection.execute;
+            return connection;
+          };
+        }
+      });
+      const db = new MysqlServerDatabase(observed);
+      const grants = new ResourceGrantService(db, authorization, credentials);
+      const grant = (id: number) =>
+        grants.createGrant(adminUserId, 'CONNECTOR', 'lock-instance', null, {
+          targetType: 'USER',
+          targetUserId: id
+        });
+      await grant(memberARecord.id);
+      expect(order.slice(0, 4)).toEqual(['target', 'document', 'instance', 'grant']);
+      order.length = 0;
+      const deletion = db.deleteUser(98765, adminUserId, summary);
+      await Promise.race([locked.promise, deletion]);
+      const attempted = grant(98765).finally(() => targetRead.resolve());
+      await Promise.all([
+        expect(deletion).resolves.toEqual([]),
+        expect(attempted).rejects.toThrow('USER_NOT_FOUND')
+      ]);
+      expect(order.filter((k) => k === 'document')).toHaveLength(1);
+      expect((await credentials.list(adminUserId)).map((c) => c.id)).toEqual(['keep']);
+      expect(await credentials.orphanSummary(adminUserId)).toBeUndefined();
+      const [left] = await pool.execute(
+        'SELECT id FROM resource_grants WHERE target_user_id=98765'
+      );
+      expect(left).toEqual([]);
+      const [instances] = await pool.execute(
+        "SELECT id FROM mar_agent_image_models WHERE id='lock-instance'"
+      );
+      expect(instances).toHaveLength(1);
+    });
     expect(Number.isSafeInteger(adminUserId)).toBe(true);
   } finally {
     await Promise.all(contexts.map((value) => value.context.dispose()));
+    await database.close();
+    await server.close();
+  }
+});
+
+test('Twenty-person team shares a template, suspends and moves a member, then absorbs their department', async () => {
+  const server = await createEnterpriseTestServer('team-journey');
+  const pool = mysql.createPool(server.databaseUrl);
+  const database = new MysqlServerDatabase(pool);
+  const admin = await login(
+    server.baseURL,
+    'admin',
+    server.initialPassword,
+    'TeamJourneyAdmin123!'
+  );
+  try {
+    await writeJson(admin, 'POST', '/api/license/import', {
+      document: createPlaywrightTestLicenseDocument()
+    });
+    const a = await createOrganization(admin, 'Design', 1),
+      b = await createOrganization(admin, 'Engineering', 1);
+    for (let i = 2; i <= 20; i++)
+      await pool.execute(
+        "INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES (?,?,'MEMBER',?,1,1)",
+        [i, 'team-' + i, i === 2 ? a : b]
+      );
+    const owner = (id: number) => ({ ownerType: 'ORGANIZATION' as const, ownerOrganizationId: id });
+    await saveCredentialDocument(database, {
+      version: 3,
+      credentials: [
+        credential('design', 'Design', owner(a), Date.now()),
+        credential('engineering', 'Engineering', owner(b), Date.now())
+      ]
+    });
+    const first = await createModel(admin, 'design', 'Design', owner(a)),
+      other = await createModel(admin, 'engineering', 'Engineering', owner(b));
+    await pool.execute(
+      "INSERT INTO nodes(id,owner_type,owner_organization_id,registered_address,metadata,created_at,updated_at) VALUES ('shared','ORGANIZATION',1,'test','{}',1,1)"
+    );
+    await pool.execute(
+      "INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_organization_id,registered_at) VALUES ('source','Source','shared','ORGANIZATION',1,1)"
+    );
+    await pool.execute(
+      `INSERT INTO conversation_templates(id,source_node_id,source_workspace_id,name,normalized_name,description,status,draft_revision,draft_config,created_by_user_id,updated_by_user_id,created_at,updated_at) VALUES ('shared-tpl','shared','source','Shared','shared','','ACTIVE',1,'{"allowedModels":[]}',1,1,1,1),('design-tpl','shared','source','Design','design','','ACTIVE',1,'{"allowedModels":[]}',1,1,1,1)`
+    );
+    await pool.execute(
+      "INSERT INTO environment_secrets(id,name,secret_value,scope,organization_id,visibility,owner_key,created_at,updated_at) VALUES ('design-secret','STYLE','fixture','ORGANIZATION',?,'PUBLIC',?,1,1)",
+      [a, 'ORGANIZATION::' + a + ':']
+    );
+    await pool.execute(
+      `INSERT INTO workspace_automations(id,node_id,workspace_id,owner_user_id,configuration,enabled,webhook_enabled,webhook_generation,revision,next_run_at,created_at,updated_at) VALUES ('paused','shared','source',2,'{}',1,0,0,1,?,1,1),('running','shared','source',3,'{}',1,0,0,1,?,1,1)`,
+      [Date.now() + 86400000, Date.now() + 86400000]
+    );
+    await pool.execute(
+      `INSERT INTO workspace_automation_runs(id,task_id,revision,due_at,trigger_key,admission_pending,snapshot,status) VALUES ('waiting','paused',1,1,'one',0,'{}','WAITING'),('admitted','paused',1,2,'two',1,'{}','SUBMITTING')`
+    );
+    const authorization = new AuthorizationService(database),
+      credentials = new CodexCredentialService(database, {
+        authorization,
+        request: async () => {
+          throw Error('No network');
+        }
+      });
+    const resources = new ResourceAccessService(database, authorization, Date.now, credentials);
+    const grants = new ResourceGrantService(database, authorization, credentials);
+    const grant = (type: 'MODEL' | 'TEMPLATE', id: string, org: number) =>
+      grants.createGrant(1, type, id, null, {
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: org
+      });
+    await grant('MODEL', first, a);
+    await grant('MODEL', other, b);
+    await grant('TEMPLATE', 'shared-tpl', a);
+    await grant('TEMPLATE', 'shared-tpl', b);
+    await grant('TEMPLATE', 'design-tpl', a);
+    expect(await resources.visibleModelIds(2, 'conversation')).toEqual([first]);
+    expect(await resources.visibleModelIds(3, 'conversation')).toEqual([other]);
+    const change = async (method: 'PATCH' | 'DELETE', path: string, data: object) => {
+      const response = await admin.context.fetch(path, {
+        method,
+        headers: { 'x-csrf-token': admin.csrfToken },
+        data
+      });
+      expect(response.status()).toBe(204);
+    };
+    const status = (enabled: boolean) =>
+      change('PATCH', '/api/enterprise/users/2/status', { enabled });
+    await status(false);
+    const blocked = await admin.context.get('/api/management/users/2/deletion-summary');
+    expect(blocked.status()).toBe(409);
+    expect(await blocked.text()).toContain('SCHEDULE_ADMISSION_IN_PROGRESS');
+    expect(await resources.visibleModelIds(2, 'conversation')).toEqual([]);
+    await writeJson(admin, 'PATCH', '/api/enterprise/users/2/membership', {
+      role: 'MEMBER',
+      organizationId: b
+    });
+    const url = '/api/organizations/' + a;
+    const preview = await admin.context.get(url + '/deletion-summary');
+    expect(preview.status()).toBe(200);
+    const { summary } = await preview.json();
+    expect(summary).toMatchObject({
+      parentId: 1,
+      counts: { templates: 1, credentials: 1, publicSecrets: 1 },
+      templates: [{ id: 'design-tpl', name: 'Design' }]
+    });
+    await change('DELETE', url, summary);
+    await expect(credentials.update(1, 'design', { ownership: owner(a) })).rejects.toThrow(
+      'CODEX_CREDENTIAL_SCOPE_FORBIDDEN'
+    );
+    expect((await credentials.list(1)).find((item) => item.id === 'design')?.ownership).toEqual(
+      owner(1)
+    );
+    expect(
+      (await pool.execute("SELECT owner_key FROM environment_secrets WHERE id='design-secret'"))[0]
+    ).toEqual([{ owner_key: 'ORGANIZATION::1:' }]);
+    await grant('TEMPLATE', 'design-tpl', b);
+    await status(true);
+    expect(await resources.visibleModelIds(2, 'conversation')).toEqual([other]);
+    expect(await resources.visibleModelIds(3, 'conversation')).toEqual([other]);
+    expect(
+      (await pool.execute('SELECT id,enabled,revision FROM workspace_automations ORDER BY id'))[0]
+    ).toEqual([
+      { id: 'paused', enabled: 0, revision: 2 },
+      { id: 'running', enabled: 1, revision: 1 }
+    ]);
+    expect(
+      (await pool.execute('SELECT id,status FROM workspace_automation_runs ORDER BY id'))[0]
+    ).toEqual([
+      { id: 'admitted', status: 'SUBMITTING' },
+      { id: 'waiting', status: 'SKIPPED' }
+    ]);
+  } finally {
+    await admin.context.dispose();
     await database.close();
     await server.close();
   }
@@ -327,9 +643,9 @@ function credential(id: string, name: string, ownership: CredentialOwnership, no
   return {
     id,
     name,
-    type: 'CODEX_OAUTH',
+    type: 'CODEX_OAUTH' as const,
     ownership,
-    status: 'ACTIVE',
+    status: 'ACTIVE' as const,
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
     accountId: `account-${id}`,

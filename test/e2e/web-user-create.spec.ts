@@ -821,3 +821,89 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     expect(ui.writes).toHaveLength(1);
   });
 }
+
+test('A suspended member can be restored without exposing deletion on active rows', async ({
+  page
+}) => {
+  const user = {
+    id: 2,
+    username: 'sam',
+    role: 'MEMBER',
+    organizationId: 1,
+    fixedAdmin: false,
+    enabled: true,
+    createdAt: 1000
+  };
+  const writes: boolean[] = [];
+  await page.route('**/api/organizations', (route) =>
+    route.fulfill({
+      json: { organizations: [{ id: 1, name: 'Root', parentOrganizationId: null }] }
+    })
+  );
+  await page.route('**/api/enterprise/users**', (route) => {
+    if (route.request().method() === 'PATCH') {
+      expect(new URL(route.request().url()).pathname).toBe('/api/enterprise/users/2/status');
+      user.enabled = route.request().postDataJSON().enabled;
+      writes.push(user.enabled);
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({
+      json: { users: [user], page: 1, pageSize: 20, total: 1, hasMore: false }
+    });
+  });
+  await page.goto(fixture.url + '?locale=en-US&page=users');
+  const row = page.getByRole('row').filter({ hasText: 'sam' });
+  const action = (name: string) => row.getByRole('button', { name, exact: true });
+  await expect(action('Delete')).toHaveCount(0);
+  for (const name of ['Suspend', 'Restore']) {
+    await action(name).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('sam');
+    await dialog.getByRole('button', { name, exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(action('Delete')).toHaveCount(name === 'Suspend' ? 1 : 0);
+  }
+  expect(writes).toEqual([false, true]);
+});
+
+test('Organization removal submits exactly the reviewed parent and asset impact', async ({
+  page
+}) => {
+  const summary = {
+    organizationId: 2,
+    name: 'Studio',
+    parentName: 'Root',
+    parentId: 1,
+    counts: { credentials: 3, templates: 1 },
+    templates: [{ id: 't', name: 'Design review' }],
+    sensitive: ['credential:c']
+  };
+  let submission: unknown;
+  await page.route('**/api/organizations**', (r) => {
+    if (r.request().url().endsWith('/deletion-summary')) return r.fulfill({ json: { summary } });
+    if (r.request().method() === 'DELETE') {
+      submission = r.request().postDataJSON();
+      return r.fulfill({ status: 204 });
+    }
+    return r.fulfill({
+      json: {
+        organizations: [
+          { id: 1, name: 'Root', parentOrganizationId: null },
+          { id: 2, name: 'Studio', parentOrganizationId: 1 }
+        ]
+      }
+    });
+  });
+  await page.goto(fixture.url + '?locale=en-US&page=organizations');
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'Studio' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Design review');
+  await expect(dialog).toContainText('Root');
+  expect(submission).toBeUndefined();
+  await dialog.getByRole('button', { name: 'Delete organization', exact: true }).click();
+  await expect.poll(() => submission).toEqual(summary);
+});

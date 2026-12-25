@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -37,6 +38,11 @@ interface Grant {
   targetType: 'USER' | 'ORGANIZATION';
   targetUserId?: number;
   targetOrganizationId?: number;
+}
+const directory = ref<readonly ResourceOwnerUser[] | null>(null);
+async function loadUsers(signal: AbortSignal) {
+  const users = await readGrantUsers(props.request);
+  if (!signal.aborted) directory.value = users;
 }
 const selected = ref<EnterpriseResourceRow>();
 // Reopening even the same row starts a new draft. Only its own requests may update it.
@@ -98,7 +104,8 @@ async function openShare(row: EnterpriseResourceRow): Promise<void> {
   closeShare();
   opening = new AbortController();
   selected.value = row;
-  await refreshGrants(row, opening.signal);
+  directory.value = null;
+  await Promise.all([refreshGrants(row, opening.signal), loadUsers(opening.signal)]);
 }
 async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
   // A completed write can supersede the initial read of a reopened dialog.
@@ -131,8 +138,8 @@ async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
 async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>, grantId?: string) {
   const label =
     target.targetType === 'USER'
-      ? (props.users.find((user) => user.id === target.targetUserId)?.username ??
-        String(target.targetUserId))
+      ? ((directory.value ?? props.users).find((user) => user.id === target.targetUserId)
+          ?.username ?? String(target.targetUserId))
       : path(target.targetOrganizationId!);
   const context = { resource: row.label, target: label };
   try {
@@ -246,6 +253,12 @@ defineExpose({ open: openShare });
         >{{ selected.nodeId }}{{ selected.workspaceId ? ` / ${selected.workspaceId}` : '' }}</code
       >
     </div>
+    <p v-if="!loading && directory === null" role="alert">
+      {{ translate('marAgentModels.userDirectoryFailed') }}
+      <MarButton @click="opening && loadUsers(opening.signal)">{{
+        translate('marAgentModels.refresh')
+      }}</MarButton>
+    </p>
     <MarForm
       ref="grantFormRef"
       :disabled="busy || !writable"
@@ -289,14 +302,16 @@ defineExpose({ open: openShare });
       >
         <MarSelect
           v-model="targetUserId"
+          :disabled="directory === null"
+          filterable
           :placeholder="translate('generated.resourceSharingPage.selectATargetUser2')"
           :clear-icon="marIcon('clear-input')"
           :suffix-icon="marIcon('chevron-down')"
           ><MarOption
-            v-for="user in users"
+            v-for="user in grantUserOptions(directory ?? [], organizations)"
             :key="user.id"
             :value="user.id"
-            :label="`${user.username} · ${path(user.organizationId)}`"
+            :label="user.label"
         /></MarSelect>
       </MarFormItem>
     </MarForm>
@@ -317,7 +332,7 @@ defineExpose({ open: openShare });
       ><MarTableColumn :label="translate('generated.resourceSharingPage.target')" min-width="100"
         ><template #default="{ row }">{{
           row.targetType === 'USER'
-            ? users.find((user) => user.id === row.targetUserId)?.username
+            ? (directory ?? users).find((user) => user.id === row.targetUserId)?.username
             : path(row.targetOrganizationId)
         }}</template></MarTableColumn
       ><MarTableColumn :label="translate('generated.resourceSharingPage.actions2')" min-width="106"

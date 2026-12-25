@@ -283,3 +283,4 @@ export class NetworkProxyService implements NetworkProxyResolver {
     this.#audit(userId, 'DELETED', item, input.referenceCount);
   }
 }
+export { organizationProxyIds } from './network-proxy-references.js';

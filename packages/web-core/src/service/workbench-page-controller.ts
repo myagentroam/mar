@@ -453,7 +453,7 @@ export function createWorkbenchPageController<
     onOperator: (frame) => void operator.handle(frame),
     onMiniAppChanged: miniApps.live.changed,
     // A disable invalidates immediately. An enable alone cannot grant readiness.
-    onPromptCompletionChanged: (enabled) => void refreshServerCapabilities(!enabled),
+    onPromptCompletionChanged: () => void refreshServerCapabilities(true),
     onAutomationChanged: ({ nodeId, workspaceId }) => {
       scheduleInvalidation.value = { nodeId, workspaceId };
     },

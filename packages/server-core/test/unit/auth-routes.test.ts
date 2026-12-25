@@ -148,6 +148,7 @@ describe('portable authentication HTTP flow', () => {
       { eventType: 'login_succeeded', actorUserId: 1, ipAddress: '127.0.0.1' }
     ]);
     expect(store.createUserSession).toHaveBeenCalledWith(1, {
+      startedAt: 1000,
       ipAddress: '127.0.0.1',
       userAgent: expect.any(String)
     });
@@ -321,7 +322,8 @@ describe('portable authentication HTTP flow', () => {
       1,
       'updated-test-password',
       'password_changed',
-      '127.0.0.1'
+      '127.0.0.1',
+      1000
     );
     expect(store.changePassword.mock.invocationCallOrder[0]).toBeLessThan(
       lifecycle.invalidateSessionAccess.mock.invocationCallOrder[0]!

@@ -50,8 +50,18 @@ export interface CodexImportDraft {
 
 export function createCodexCredentialManagementService(request: Request) {
   return {
-    async listCredentials(): Promise<readonly CodexCredentialSummary[]> {
+    async cleanupOrphans(ids: readonly string[]) {
+      await request('/api/admin/mar-agent/codex-credentials/cleanup', {
+        method: 'POST',
+        body: JSON.stringify({ ids })
+      });
+    },
+    async listCredentials(
+      onOrphans?: (ids: string[]) => void
+    ): Promise<readonly CodexCredentialSummary[]> {
       const raw = await request<unknown>('/api/admin/mar-agent/codex-credentials');
+      const ids = (raw as { orphanIds?: unknown })?.orphanIds;
+      onOrphans?.(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : []);
       return parseEnvelope(raw, 'credentials', (value) =>
         codexCredentialSummarySchema.array().parse(value)
       );
@@ -255,6 +265,8 @@ export function modelSupportsNodeTransport(
 export function codexCredentialErrorMessageKey(code: string): string | undefined {
   const keys: Readonly<Record<string, string>> = {
     CHATGPT_PLAN_UNAUTHORIZED: 'marAgentModels.chatgptUnauthorizedHint',
+    CODEX_CREDENTIAL_LIMIT_REACHED: 'marAgentModels.credentialCapacity',
+    CODEX_CREDENTIAL_STORE_LIMIT_REACHED: 'marAgentModels.credentialCapacity',
     CODEX_CREDENTIAL_IN_USE: 'marAgentModels.codexErrorInUse',
     CODEX_CREDENTIAL_NAME_CONFLICT: 'marAgentModels.codexErrorNameConflict',
     CODEX_CREDENTIAL_SCOPE_FORBIDDEN: 'marAgentModels.codexErrorScopeForbidden',

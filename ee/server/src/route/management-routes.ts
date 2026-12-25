@@ -191,7 +191,7 @@ export function registerManagementRoutes(input: {
       const userId = positiveId(request.params.userId);
       if (userId === undefined) return sendError(reply, 400, 'USER_ID_INVALID');
       try {
-        const nodeIds = await database.deleteUser(userId, admin.userId);
+        const nodeIds = await database.deleteUser(userId, admin.userId, request.body);
         if (nodeIds === undefined) return sendError(reply, 404, 'USER_NOT_FOUND');
         nodeControl.closeUserSessions(userId);
         for (const nodeId of nodeIds) nodeControl.closeManagedNode(nodeId);
@@ -207,10 +207,14 @@ export function registerManagementRoutes(input: {
       if (protectedManagementAdmin(database, request, reply) === undefined) return;
       const userId = positiveId(request.params.userId);
       if (userId === undefined) return sendError(reply, 400, 'USER_ID_INVALID');
-      const summary = await users.deletionSummary(userId);
-      return summary === undefined
-        ? sendError(reply, 404, 'USER_NOT_FOUND')
-        : reply.send({ summary });
+      try {
+        const summary = await users.deletionSummary(userId);
+        return summary === undefined
+          ? sendError(reply, 404, 'USER_NOT_FOUND')
+          : reply.send({ summary });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
     }
   );
   app.get<{ Querystring: Record<string, unknown> & { ownerUserId?: string; status?: string } }>(

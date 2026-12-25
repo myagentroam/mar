@@ -19,17 +19,23 @@ export function registerRunnerRoutes(input: {
   marAgentModels?: Pick<MarAgentModelService, 'listForUser'>;
   publicOrigin: string | undefined;
   capabilities: ServerWorkbenchCapabilities;
-  readonly promptCompletionConfigured?: () => Promise<boolean>;
+  readonly promptCompletionReadiness?: (
+    userId: number
+  ) => Promise<{ promptCompletionConfigured: boolean; promptCompletionEligible: boolean }>;
   databaseError: (reply: FastifyReply, error: unknown) => FastifyReply;
 }): void {
   const { app, database, nodeControl, secrets, marAgentModels, publicOrigin, databaseError } =
     input;
   app.get('/api/workbench-capabilities', async (request, reply) => {
-    if (protectedAdmin(database, request, reply) === undefined) return;
+    const actor = protectedAdmin(database, request, reply);
+    if (!actor) return;
     try {
       const capabilities: ServerWorkbenchCapabilities = {
         ...input.capabilities,
-        promptCompletionConfigured: (await input.promptCompletionConfigured?.()) ?? false
+        ...((await input.promptCompletionReadiness?.(actor.userId)) ?? {
+          promptCompletionConfigured: false,
+          promptCompletionEligible: false
+        })
       };
       return reply.header('Cache-Control', 'private, no-store').send(capabilities);
     } catch (error) {

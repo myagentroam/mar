@@ -6,15 +6,25 @@ import type { Pool } from 'mysql2/promise';
 import type { MarAgentModelService } from './mar-agent-model-service.js';
 import { PromptCompletionSettings } from './prompt-completion-settings.js';
 
-/** Expose deployment readiness only; execution still checks model and credential access. */
+export { PromptCompletionSettings };
+
+/** Separate configured state from user eligibility; execution still checks model and credential access. */
 export function createPromptCompletionReadiness(
   pool: Pool,
-  models: Pick<MarAgentModelService, 'listManagedForUser'>
+  models: Pick<MarAgentModelService, 'listManagedForUser' | 'canUseEnabledModel'>
 ) {
   const settings = new PromptCompletionSettings(pool, models);
-  return async () => {
+  return async (userId: number) => {
     const configuration = await settings.readConfiguration();
-    return configuration.enabled && configuration.modelId !== null;
+    const configured =
+      configuration.enabled &&
+      configuration.modelId !== null &&
+      configuration.reasoningEffort !== null;
+    return {
+      promptCompletionConfigured: configured,
+      promptCompletionEligible:
+        configured && (await models.canUseEnabledModel(userId, configuration.modelId!))
+    };
   };
 }
 

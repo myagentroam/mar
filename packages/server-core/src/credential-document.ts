@@ -8,8 +8,8 @@ import {
 
 export const CODEX_CREDENTIAL_SETTING_KEY = 'mar_agent_credentials';
 export const CODEX_CREDENTIAL_DOCUMENT_VERSION = 3;
-export const CODEX_MAX_CREDENTIALS = 64;
-export const CODEX_MAX_DOCUMENT_BYTES = 1024 * 1024;
+export const CODEX_MAX_CREDENTIALS = 256;
+export const CODEX_MAX_DOCUMENT_BYTES = 4 * 1024 * 1024;
 
 const credentialRecordObjectSchema = z
   .object({
@@ -108,7 +108,8 @@ export interface CredentialDocumentAccess {
   read(): Promise<CredentialDocument>;
   mutate<T>(
     mutate: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
-    validateCommit?: () => void
+    validateCommit?: () => void,
+    lockOwner?: (connection: CredentialTransaction) => Promise<void>
   ): Promise<T>;
 }
 

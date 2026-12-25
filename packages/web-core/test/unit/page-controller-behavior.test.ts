@@ -527,7 +527,7 @@ describe('Workbench controller composition behavior', () => {
     vi.mocked(fetch).mockImplementation(async (path) =>
       Response.json(
         path === '/api/workbench-capabilities'
-          ? { promptCompletionConfigured: configured }
+          ? { promptCompletionConfigured: configured, promptCompletionEligible: true }
           : { nodes: [], notifications: [], recentRuns: [] }
       )
     );

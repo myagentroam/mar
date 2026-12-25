@@ -36,7 +36,10 @@ describe('Public workbench capabilities', () => {
     const request = vi.fn();
     const { service } = state(request);
     expect(service.promptCompletionConfigured.value).toBe(false);
-    request.mockResolvedValueOnce({ promptCompletionConfigured: true });
+    request.mockResolvedValueOnce({
+      promptCompletionConfigured: true,
+      promptCompletionEligible: true
+    });
     await service.refreshServerCapabilities();
     expect(service.promptCompletionConfigured.value).toBe(true);
     let resolve!: (value: unknown) => void;
@@ -49,11 +52,20 @@ describe('Public workbench capabilities', () => {
     expect(service.promptCompletionConfigured.value).toBe(false);
     request.mockResolvedValueOnce({ promptCompletionConfigured: false });
     await service.refreshServerCapabilities();
-    resolve({ promptCompletionConfigured: true });
+    resolve({ promptCompletionConfigured: true, promptCompletionEligible: true });
     await stale;
     expect(service.promptCompletionConfigured.value).toBe(false);
-    for (const response of [{}, { promptCompletionConfigured: 'true' }, new Error('offline')]) {
-      request.mockResolvedValueOnce({ promptCompletionConfigured: true });
+    for (const response of [
+      {},
+      { promptCompletionConfigured: true },
+      { promptCompletionConfigured: true, promptCompletionEligible: false },
+      { promptCompletionConfigured: 'true' },
+      new Error('offline')
+    ]) {
+      request.mockResolvedValueOnce({
+        promptCompletionConfigured: true,
+        promptCompletionEligible: true
+      });
       await service.refreshServerCapabilities();
       if (response instanceof Error) request.mockRejectedValueOnce(response);
       else request.mockResolvedValueOnce(response);

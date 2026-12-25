@@ -94,6 +94,7 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
       await audit.record({ eventType: 'login_rate_limited', ipAddress: requestIp(request) });
       return sendError(reply, 429, 'LOGIN_RATE_LIMITED');
     }
+    const startedAt = now();
     const user = await store.findUserForLogin(username);
     if (user === undefined || !verifyPassword(password, user.passwordHash)) {
       registerFailedLogin(loginRate, key, now());
@@ -102,6 +103,7 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
     }
     if (localePreferences !== undefined) await localePreferences.setLocale(user.id, locale);
     const session = await store.createUserSession(user.id, {
+      startedAt,
       ipAddress: requestIp(request),
       userAgent: boundedUserAgent(request.headers['user-agent'])
     });
@@ -285,6 +287,7 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
     if (!validCsrf(request, current)) {
       return sendError(reply, 403, 'CSRF_INVALID');
     }
+    const startedAt = now();
     const currentPassword =
       typeof request.body?.currentPassword === 'string' ? request.body.currentPassword : '';
     const password = typeof request.body?.password === 'string' ? request.body.password : '';
@@ -299,11 +302,13 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
       current.userId,
       password,
       'password_changed',
-      requestIp(request)
+      requestIp(request),
+      startedAt
     );
     for (const sessionHash of revokedSessionHashes)
       await lifecycle.invalidateSessionAccess(sessionHash);
     const session = await store.createUserSession(current.userId, {
+      startedAt,
       ipAddress: requestIp(request),
       userAgent: boundedUserAgent(request.headers['user-agent'])
     });

@@ -7,12 +7,16 @@ import {
   assertOwnershipSelection as assertResourceOwnershipSelection,
   lockOwnership as lockResourceOwnership
 } from './resource-ownership-policy.js';
-import { hasResourceGrant } from './resource-grant-query.js';
+import {
+  actorOrganizations,
+  resourceGrantAccessPredicate,
+  hasResourceGrant
+} from './resource-grant-query.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { conversationAutomationScope, type ResourceOwnership } from '@myagentroam/protocol';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { AuthorizationProvider } from '../product/product-policy.js';
-import { ResourceOwnershipStore } from './resource-ownership-store.js';
+import { storedOwnership, ResourceOwnershipStore } from './resource-ownership-store.js';
 import type { ResourceOwnershipSnapshot } from './resource-ownership-contracts.js';
 
 const NODE_MANAGEMENT_OPERATIONS = new Set([
@@ -48,6 +52,10 @@ export class ResourceAccessService {
     private readonly authorization: AuthorizationProvider,
     private readonly now: () => number = Date.now,
     private readonly credentialScopes?: {
+      visibleCredentialIds?(
+        user: number,
+        ancestors: ReadonlySet<number>
+      ): Promise<ReadonlySet<string>>;
       canUserUseModelCredential(userId: number, modelId: string): Promise<boolean>;
     },
     private readonly personalHostingAdmission?: (userId: number) => Promise<boolean>
@@ -82,7 +90,11 @@ export class ResourceAccessService {
   async canUseNode(actorUserId: number, nodeId: string): Promise<boolean> {
     const resource = await this.ownership.node(nodeId);
     if (resource === undefined) return false;
-    if (resource.ownerType === 'PERSONAL') return resource.ownerUserId === actorUserId;
+    if (resource.ownerType === 'PERSONAL')
+      return (
+        resource.ownerUserId === actorUserId &&
+        (await this.authorization.actorContext(actorUserId)) !== undefined
+      );
     const granted = await this.hasGrant(actorUserId, 'NODE', resourceKey('NODE', nodeId, null));
     return (
       await this.authorization.authorize(actorUserId, 'RESOURCE_USE', {
@@ -98,6 +110,55 @@ export class ResourceAccessService {
     return node.ownerType === 'PERSONAL'
       ? { ownerType: 'PERSONAL', ownerUserId: node.ownerUserId }
       : { ownerType: 'ORGANIZATION', ownerOrganizationId: node.ownerOrganizationId };
+  }
+
+  /** Model management is subtree based; use always requires ownership or a grant. */
+  async visibleModelIds(
+    user: number,
+    mode: 'manage' | 'conversation' | 'runtime',
+    id?: string
+  ): Promise<string[]> {
+    const actor = await this.authorization.actorContext(user);
+    const personal = await this.authorization.isPersonalAdmin(user);
+    if (!actor && !personal) return [];
+    const managed = mode === 'manage';
+    const parameters: (string | number)[] = [user, user];
+    let organization = '';
+    if (!personal) {
+      if (managed) {
+        const ids = await this.authorization.managedOrganizationIds(user);
+        if (ids.length) {
+          organization = ` OR (m.owner_type='ORGANIZATION' AND m.owner_organization_id IN (${ids.map(() => '?').join(',')}))`;
+          parameters.push(...ids);
+        }
+      } else {
+        organization = ` OR (m.owner_type='ORGANIZATION' AND ${resourceGrantAccessPredicate('MODEL', 'grant_record.model_id=m.id')})`;
+        parameters.push(user);
+      }
+    }
+    if (id !== undefined) parameters.push(id);
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      `${actorOrganizations}
+      SELECT m.id,m.credential->>'$.type' AS kind,m.credential->>'$.credentialId' AS credential_id
+      FROM mar_agent_models m WHERE ((m.owner_type='PERSONAL' AND m.owner_user_id=?)${organization})
+      ${managed ? '' : 'AND m.enabled=1'} ${mode === 'conversation' ? 'AND m.conversation_model=1' : ''} ${id === undefined ? '' : 'AND m.id=?'}`,
+      parameters
+    );
+    if (managed || !this.credentialScopes || !rows.some((row) => row['kind'] === 'CREDENTIAL_REF'))
+      return rows.map((r) => String(r.id));
+    const [lineage] = await this.database.raw.execute<RowDataPacket[]>(
+      `${actorOrganizations} SELECT id FROM actor_organizations`,
+      [user]
+    );
+    const allowed = await this.credentialScopes.visibleCredentialIds?.(
+      user,
+      new Set(lineage.map((row) => Number(row.id)))
+    );
+    return rows
+      .filter(
+        (row) => row['kind'] !== 'CREDENTIAL_REF' || allowed?.has(String(row['credential_id']))
+      )
+      .map((row) => String(row.id));
   }
 
   async canUseModel(actorUserId: number, modelId: string): Promise<boolean> {
@@ -236,7 +297,11 @@ export class ResourceAccessService {
   ): Promise<boolean> {
     const workspace = await this.ownership.workspace(nodeId, workspaceId);
     if (workspace === undefined) return false;
-    if (workspace.ownerType === 'PERSONAL') return workspace.ownerUserId === actorUserId;
+    if (workspace.ownerType === 'PERSONAL')
+      return (
+        workspace.ownerUserId === actorUserId &&
+        (await this.authorization.actorContext(actorUserId)) !== undefined
+      );
     const directGrant = await this.hasGrant(
       actorUserId,
       'WORKSPACE',
@@ -408,24 +473,47 @@ export class ResourceAccessService {
     nodeId: string,
     workspaces: readonly T[]
   ): Promise<readonly T[]> {
-    const visible: Array<T & { readonly ownership: ResourceOwnership }> = [];
+    if (!workspaces.length) return [];
+    const actor = await this.authorization.actorContext(actorUserId);
+    const personal = await this.authorization.isPersonalAdmin(actorUserId);
+    if (!actor && !personal) return [];
+    const managed = new Set(await this.authorization.managedOrganizationIds(actorUserId));
+    const nodeAccess = !personal && (await this.canUseNode(actorUserId, nodeId));
+    const grant = resourceGrantAccessPredicate(
+      'WORKSPACE',
+      'grant_record.node_id=w.node_id AND grant_record.workspace_id=w.workspace_id'
+    );
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      `${actorOrganizations}
+      SELECT w.workspace_id,w.owner_type,w.owner_user_id,w.owner_organization_id,w.display_name,w.group_name,${grant} AS granted
+      FROM workspaces w WHERE w.node_id=? AND w.workspace_id IN (${workspaces.map(() => '?').join(',')})`,
+      [actorUserId, actorUserId, nodeId, ...workspaces.map((w) => w.id)]
+    );
+    const byId = new Map(rows.map((r) => [String(r['workspace_id']), r]));
+    const visible: Array<T & { ownership: ResourceOwnership }> = [];
     for (const workspace of workspaces) {
-      if (!(await this.canUseWorkspace(actorUserId, nodeId, workspace.id))) continue;
-      const ownership = await this.ownership.workspace(nodeId, workspace.id);
-      if (ownership === undefined) continue;
-      const presentation = await this.workspacePresentation(nodeId, workspace.id);
+      const row = byId.get(workspace.id);
+      const resource = storedOwnership(row);
+      if (!row || !resource) continue;
+      const manageable =
+        resource.ownerType === 'PERSONAL'
+          ? resource.ownerUserId === actorUserId
+          : managed.has(resource.ownerOrganizationId);
+      if (
+        !manageable &&
+        (resource.ownerType === 'PERSONAL' || personal || (!nodeAccess && !row['granted']))
+      )
+        continue;
+      const ownership: ResourceOwnership =
+        resource.ownerType === 'PERSONAL'
+          ? { ownerType: 'PERSONAL', ownerUserId: resource.ownerUserId }
+          : { ownerType: 'ORGANIZATION', ownerOrganizationId: resource.ownerOrganizationId };
       visible.push({
         ...workspace,
-        displayName: presentation.displayName,
-        groupName: presentation.groupName,
-        manageable: await this.canManageWorkspace(actorUserId, nodeId, workspace.id),
-        ownership:
-          ownership.ownerType === 'PERSONAL'
-            ? { ownerType: 'PERSONAL', ownerUserId: ownership.ownerUserId }
-            : {
-                ownerType: 'ORGANIZATION',
-                ownerOrganizationId: ownership.ownerOrganizationId
-              }
+        displayName: row['display_name'] ?? workspace.id,
+        groupName: row['group_name'] ?? null,
+        manageable,
+        ownership
       });
     }
     return visible;
@@ -528,23 +616,6 @@ export class ResourceAccessService {
       'RESOURCE_MANAGE',
       connection
     );
-  }
-
-  private async workspacePresentation(
-    nodeId: string,
-    workspaceId: string
-  ): Promise<{ readonly displayName: string; readonly groupName: string | null }> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      'SELECT display_name,group_name FROM workspaces WHERE workspace_id=? AND node_id=?',
-      [workspaceId, nodeId]
-    );
-    return {
-      displayName: String(rows[0]?.['display_name'] ?? workspaceId),
-      groupName:
-        rows[0]?.['group_name'] === null || rows[0]?.['group_name'] === undefined
-          ? null
-          : String(rows[0]?.['group_name'])
-    };
   }
 
   private async organizationExists(organizationId: number): Promise<boolean> {

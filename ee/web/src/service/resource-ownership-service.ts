@@ -16,9 +16,40 @@ export type ResourceOwnership =
   | { ownerType: 'ORGANIZATION'; ownerOrganizationId: number };
 export type EnterpriseResourceRow = ResourceRow<ResourceOwnership>;
 export interface ResourceOwnerUser {
+  enabled: boolean;
+  nickname?: string | null;
+  email?: string | null;
   id: number;
   username: string;
   organizationId: number;
+}
+/** A failed directory must not hide existing grants or look like an empty search. */
+export async function readGrantUsers(request: <T>(path: string, init?: RequestInit) => Promise<T>) {
+  try {
+    return (await request<{ users: readonly ResourceOwnerUser[] }>('/api/enterprise/users')).users;
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the full directory for existing grants. Only new choices exclude suspended users. */
+export function grantUserOptions(
+  users: readonly ResourceOwnerUser[],
+  organizations: readonly OrganizationSummary[]
+) {
+  return users
+    .filter((user) => user.enabled !== false)
+    .map((user) => ({
+      id: user.id,
+      label: [
+        user.username,
+        user.nickname,
+        user.email,
+        organizationDisplayLabel(organizations, user.organizationId)
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    }));
 }
 export function createResourceOwnershipService(
   request: <T>(path: string, init?: RequestInit) => Promise<T>,

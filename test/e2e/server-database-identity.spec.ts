@@ -1,3 +1,10 @@
+import { ConnectorUploadService } from '../../packages/server-core/src/connector-upload-service.js';
+import { ConnectorConfigurationService } from '../../packages/server-core/src/connector-configuration-service.js';
+import { zip } from '../../packages/server-core/test/support/connector-zip.js';
+import { connectorAccess } from '../../ee/server/src/rbac/connector-access.js';
+import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
+import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
+import { CodexCredentialService } from '../../ee/server/src/service/codex-credential-service.js';
 import { MailTemplateService } from '../../packages/server-core/src/mail-template-service.js';
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
@@ -196,7 +203,11 @@ test('Core v70 drops only legacy notes, including after an interrupted DDL', asy
     await pool.execute(
       "INSERT INTO users(id,username,enabled,must_change_password,notification_preferences,workbench_notes,created_at,updated_at) VALUES(61,'previous',TRUE,FALSE,JSON_OBJECT('push',TRUE),JSON_OBJECT('scratchpad','obsolete'),1,1)"
     );
-    await runServerMysqlMigrations(pool, personalPlan);
+    await runServerMysqlMigrations(pool, {
+      ...personalPlan,
+      core: CORE_MYSQL_MIGRATIONS.filter((step) => step.version <= 70),
+      validate: async () => {}
+    });
     const connection = await pool.getConnection();
     try {
       await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 70)!.up(connection);
@@ -204,10 +215,17 @@ test('Core v70 drops only legacy notes, including after an interrupted DDL', asy
       connection.release();
     }
     await runServerMysqlMigrations(pool, personalPlan);
+    const current = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 75)!.up(current);
+    } finally {
+      current.release();
+    }
     const [rows] = await pool.query<mysql.RowDataPacket[]>('SELECT * FROM users WHERE id=61');
     expect(rows[0]).not.toHaveProperty('workbench_notes');
     expect(rows[0]).toMatchObject({
       username: 'previous',
+      access_invalid_before: 0,
       notification_preferences: { push: true }
     });
   });
@@ -261,7 +279,7 @@ for (const reference of ['valid', 'owner', 'Node', 'Workspace', 'Workspace on an
   });
 }
 
-test('Organization deletion waits for referencing transactions, rejects new-member deletion, and lets the enterprise transaction clean up cascades', async () => {
+test('Organization deletion waits for referencing transactions, rejects new-member deletion, and preserves resources under their new owner', async () => {
   await withDatabase('organization-integrity', async (pool) => {
     await prepareMysqlDatabase(pool);
     const database = new MysqlServerDatabase(pool);
@@ -312,18 +330,82 @@ test('Organization deletion waits for referencing transactions, rejects new-memb
       ('mar_agent_model_config:org-model',JSON_OBJECT('version',1,'hostedWebSearch',FALSE,'responsesPreviousResponseId',FALSE),1),
       ('mar_agent_resource_input:model:org-model',JSON_OBJECT('useResourceUrl',TRUE),1),
       ('mar_agent_model_config:unrelated-model',JSON_OBJECT('version',1,'hostedWebSearch',FALSE,'responsesPreviousResponseId',FALSE),1)`);
-    await service.remove(1, 2);
+    const summary = await service.deletionSummary(1, 2);
+    await expect(service.remove(1, 2)).rejects.toThrow('ORGANIZATION_TRANSFER_CHANGED');
+    const authorization = new AuthorizationService(database);
+    const credentials = new CodexCredentialService(database, { authorization });
+    const access = connectorAccess(
+      database,
+      new ResourceAccessService(database, authorization, Date.now, credentials),
+      credentials
+    );
+    const upload = new ConnectorUploadService(pool, access);
+    const instances = new ConnectorConfigurationService(database, { catalog: [], access });
+    const bundle = (version: string) =>
+      zip([
+        [
+          'connector.json',
+          JSON.stringify({
+            id: 'demo',
+            name: 'Demo',
+            version,
+            manifestVersion: 1,
+            configVersion: 1,
+            runtimeApiVersion: 1,
+            scenes: ['RUN'],
+            scripts: [{ name: 'custom-hello', file: 'scripts/hello.sh' }]
+          })
+        ],
+        ['scripts/hello.sh', '#!/bin/sh\necho hello'],
+        ['SKILL.md', 'Setup']
+      ]);
+    const parent = { ownerType: 'ORGANIZATION' as const, ownerOrganizationId: 1 };
+    const child = await upload.publish(1, bundle('1.0.0'), { ...parent, ownerOrganizationId: 2 });
+    const reviewed = await service.deletionSummary(1, 2);
+    const duplicate = await upload.publish(1, bundle('1.0.0'), parent);
+    expect(duplicate.packageId).not.toBe(child.packageId);
+    await expect(service.deletionSummary(1, 2)).rejects.toThrow('ORGANIZATION_TRANSFER_CONFLICT');
+    await expect(service.remove(1, 2, reviewed)).rejects.toThrow('ORGANIZATION_TRANSFER_CONFLICT');
+    await instances.delete(1, duplicate.instanceId, 1);
+    await expect(service.remove(1, 2, summary)).rejects.toThrow('ORGANIZATION_TRANSFER_CHANGED');
+    await service.remove(1, 2, reviewed);
+    const [uploads] = await pool.query(
+      'SELECT owner_key,package_id FROM connector_uploads JOIN mar_agent_image_models ON instance_id=id WHERE instance_id=?',
+      [child.instanceId]
+    );
+    expect(uploads).toEqual([{ owner_key: 'ORGANIZATION:1', package_id: child.packageId }]);
+    expect(await upload.publish(1, bundle('1.1.0'), child.instanceId)).toMatchObject({
+      packageId: child.packageId,
+      version: '1.1.0',
+      ownership: parent,
+      pendingConfiguration: true
+    });
+    await expect(upload.publish(1, bundle('1.0.0'), parent)).rejects.toThrow(
+      'CONNECTOR_ALREADY_CONFIGURED'
+    );
+    await instances.delete(1, child.instanceId, 1);
+    expect((await upload.publish(1, bundle('1.0.0'), parent)).instanceId).not.toBe(
+      child.instanceId
+    );
     const [settingsAfterOrganizationDeletion] = await pool.query<mysql.RowDataPacket[]>(
       "SELECT setting_key FROM system_settings WHERE setting_key IN ('mar_agent_model_config:org-model','mar_agent_resource_input:model:org-model','mar_agent_model_config:unrelated-model') ORDER BY setting_key"
     );
     expect(settingsAfterOrganizationDeletion).toEqual([
-      { setting_key: 'mar_agent_model_config:unrelated-model' }
+      { setting_key: 'mar_agent_model_config:org-model' },
+      { setting_key: 'mar_agent_model_config:unrelated-model' },
+      { setting_key: 'mar_agent_resource_input:model:org-model' }
     ]);
     await validateEnterpriseMysqlDatabase(pool);
     for (const table of ['environment_secrets', 'skill_favorites', 'skill_sources']) {
       const column = table === 'environment_secrets' ? 'organization_id' : 'owner_organization_id';
       const [rows] = await pool.query(`SELECT id FROM ${table} WHERE ${column}=2`);
       expect(rows).toEqual([]);
+      const [moved] = await pool.query(
+        `SELECT owner_key FROM ${table} WHERE ${column}=1 AND id LIKE 'org-%'`
+      );
+      expect(moved).toEqual([
+        { owner_key: table === 'environment_secrets' ? 'ORGANIZATION::1:' : 'ORGANIZATION:1:' }
+      ]);
     }
     const connection = await pool.getConnection();
     try {

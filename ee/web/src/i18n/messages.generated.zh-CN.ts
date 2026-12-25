@@ -1991,13 +1991,19 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.usernameAndPasswordCopied': '已复制用户名和密码。',
   'organizationUserManagementPage.unableToAccessTheClipboardCopyThe':
     '无法访问剪贴板，请手动复制用户名和密码。',
+  'organizationUserManagementPage.suspend': '停用',
+  'organizationUserManagementPage.restore': '恢复',
+  'organizationUserManagementPage.suspendConfirm':
+    '停用“{value0}”？登录会话、API Key 和未用注册令牌会失效，自动化将暂停，个人数据保留。',
+  'organizationUserManagementPage.restoreConfirm':
+    '恢复“{value0}”？用户需重新登录。旧密钥不会恢复，自动化需手动启用。',
   'organizationUserManagementPage.deletingRemovesPersonalNodesPersonalWorkspacesSessions':
-    '删除“{value0}”将清理 Server 中的 {value1} 个个人节点、{value2} 个个人工作区、{value3} 个会话、{value4} 个外部身份和 {value5} 个直接授权；不会删除节点主机上的目录或文件。',
+    '删除“{value0}”将清理 Server 中的 {value1} 个个人节点、{value2} 个个人工作区、{value3} 个会话、{value4} 个外部身份和 {value5} 个直接授权；不会删除节点主机上的目录或文件。 同时清理自动化 {value6}、模型 {value7}、连接器 {value8}、凭据 {value9}、环境密钥 {value10}、小程序及其数据 {value11}、对话目录 {value12}、项目 {value13}、代理 {value14}、工作关注 {value15}，以及个人记忆和用量记录。无法撤销。若 SSO 允许自动开户，仍可创建新账号。',
   'organizationUserManagementPage.deleteUser': '删除用户',
   'organizationUserManagementPage.deleteUser2': '删除用户',
   'organizationUserManagementPage.cancel2': '取消',
   'organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred':
-    '删除“{value0}”后，其组织资源归属转移到上级组织。',
+    '删除“{value0}”并将资源转移至“{value1}”？节点 {value2}，工作区 {value3}，模型 {value4}，连接器 {value5}，代理 {value6}，凭据 {value7}，环境密钥 {value8}（含向下共享 {value9}），技能源 {value10}，技能收藏 {value11}，MCP 源 {value12}，MCP 条目 {value13}。撤销 {value14} 条授权，{value15} 个模板将失去全部授权。{value16} 如需恢复共享，请联系系统管理员。密钥可能影响上级节点，继承范围可能扩大到其他部门，转入根组织时可能覆盖全企业。此操作不可撤销。',
   'organizationUserManagementPage.deleteOrganization': '删除组织',
   'organizationUserManagementPage.deleteOrganization2': '删除组织',
   'organizationUserManagementPage.cancel3': '取消',

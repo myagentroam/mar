@@ -66,6 +66,11 @@ export class MarAgentModelService {
     protected readonly access?: {
       lockOwnership?(connection: PoolConnection, ownership: ResourceOwnership): Promise<void>;
       cleanupModelResources?(connection: PoolConnection, modelId: string): Promise<void>;
+      visibleModelIds?(
+        user: number,
+        mode: 'manage' | 'conversation' | 'runtime',
+        id?: string
+      ): Promise<string[]>;
       canUseModel(userId: number, modelId: string): Promise<boolean>;
       canManageModel?(userId: number, modelId: string): Promise<boolean>;
       assertOwnershipSelection?(userId: number, ownership: ResourceOwnership): Promise<void>;
@@ -81,7 +86,8 @@ export class MarAgentModelService {
         actorUserId: number,
         credentialId: string,
         modelId?: string,
-        ownership?: ResourceOwnership
+        ownership?: ResourceOwnership,
+        connection?: PoolConnection
       ): Promise<void>;
     },
     private readonly networkProxies?: NetworkProxyResolver
@@ -102,6 +108,7 @@ export class MarAgentModelService {
   }
 
   async #assertCredentialBinding(
+    connection: PoolConnection,
     actorUserId: number,
     credential: MarAgentModelCredential,
     modelId?: string,
@@ -113,7 +120,8 @@ export class MarAgentModelService {
       actorUserId,
       credential.credentialId,
       modelId,
-      ownership
+      ownership,
+      connection
     );
   }
   async #assertTarget(userId: number, model: ParsedModel) {
@@ -159,22 +167,32 @@ export class MarAgentModelService {
   }
 
   async listManagedForUser(userId: number): Promise<readonly MarAgentModelSummary[]> {
-    const rows = await this.#candidateRows(false, false);
-    const visible =
-      this.access?.canManageModel !== undefined
-        ? (
-            await Promise.all(
-              rows.map(async (row) =>
-                (await this.access!.canManageModel!(userId, String(row.id))) ? row : null
-              )
-            )
-          ).filter((row): row is RowDataPacket => row !== null)
-        : rows.filter(
-            (row) =>
-              row.owner_type === 'ORGANIZATION' ||
-              Number(row.owner_user_id ?? row.created_by) === userId
-          );
-    return this.#summaries(await this.summaryRows(visible.map((row) => String(row.id))));
+    return this.#summaries(await this.summaryRows(await this.#visibleIds(userId, 'manage')));
+  }
+
+  async #visibleIds(user: number, mode: 'manage' | 'conversation' | 'runtime', id?: string) {
+    if (this.access?.visibleModelIds) return this.access.visibleModelIds(user, mode, id);
+    const managed = mode === 'manage';
+    const rows = await this.#candidateRows(!managed, mode === 'conversation');
+    const ids: string[] = [];
+    for (const row of rows) {
+      const key = String(row.id);
+      if (id !== undefined && key !== id) continue;
+      if (
+        managed
+          ? this.access?.canManageModel
+            ? await this.access.canManageModel(user, key)
+            : row.owner_type === 'ORGANIZATION' ||
+              Number(row.owner_user_id ?? row.created_by) === user
+          : !this.access || (await this.access.canUseModel(user, key))
+      )
+        ids.push(key);
+    }
+    return ids;
+  }
+
+  async canUseEnabledModel(user: number, id: string) {
+    return (await this.#visibleIds(user, 'runtime', id)).includes(id);
   }
 
   async #candidateRows(enabled: boolean, conversation: boolean): Promise<RowDataPacket[]> {
@@ -224,22 +242,8 @@ export class MarAgentModelService {
   protected async listAuthorizedConversationModels(
     userId: number
   ): Promise<readonly MarAgentModelSummary[]> {
-    const rows = await this.#candidateRows(true, true);
-    const visibleRows =
-      this.access === undefined
-        ? rows
-        : (
-            await Promise.all(
-              rows.map(async (row) =>
-                (await this.access!.canUseModel(userId, String(row.id))) ? row : null
-              )
-            )
-          ).filter((row): row is RowDataPacket => row !== null);
     const visible = await this.#summaries(
-      await this.summaryRows(
-        visibleRows.map((row) => String(row.id)),
-        true
-      )
+      await this.summaryRows(await this.#visibleIds(userId, 'conversation'), true)
     );
     const ordered = await this.#applyUserOrder(userId, visible);
     return ordered.map(({ ownership: _ownership, ...model }) => model);
@@ -280,12 +284,18 @@ export class MarAgentModelService {
   async create(userId: number, raw: unknown): Promise<MarAgentModelSummary> {
     const parsed = parseInput(raw, true);
     const ownership = await this.#ownership(userId, raw);
-    await this.#assertCredentialBinding(userId, parsed.credential, undefined, ownership);
     await this.#assertTarget(userId, parsed);
     const id = this.id();
     const now = this.now();
     await withMysqlTransaction(this.database.raw, async (connection) => {
       await this.#lockOwnership(connection, ownership, userId);
+      await this.#assertCredentialBinding(
+        connection,
+        userId,
+        parsed.credential,
+        undefined,
+        ownership
+      );
       await this.#assertNetworkProxyBinding(userId, parsed.networkProxyId, ownership, connection);
       await connection.execute(
         "INSERT INTO mar_agent_models (id,name,normalized_name,protocol,base_url,credential,model_id,context_window_tokens,max_output_tokens,input_capabilities,output_capabilities,reasoning_efforts,default_reasoning_effort,conversation_model,subagent_model,title_generation,code_mode,enabled,sort_order,last_test_status,owner_type,owner_user_id,owner_organization_id,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'UNVERIFIED',?,?,?,?,?,?)",
@@ -399,14 +409,17 @@ export class MarAgentModelService {
       },
       true
     );
-    await this.#assertCredentialBinding(
-      actorUserId,
-      parsed.credential,
-      modelId,
-      existingSummary.ownership
-    );
     await this.#assertTarget(actorUserId, parsed);
     await withMysqlTransaction(this.database.raw, async (connection) => {
+      if (parsed.credential.type === 'CREDENTIAL_REF' && existingSummary.ownership)
+        await this.#lockOwnership(connection, existingSummary.ownership, actorUserId);
+      await this.#assertCredentialBinding(
+        connection,
+        actorUserId,
+        parsed.credential,
+        modelId,
+        existingSummary.ownership
+      );
       // Lock the parent exclusively before updating it and its associated settings.
       const [lockedModels] = await connection.execute<RowDataPacket[]>(
         'SELECT id FROM mar_agent_models WHERE id=? FOR UPDATE',
@@ -672,7 +685,6 @@ export class MarAgentModelService {
     if (request.data.catalogHash !== catalog.catalogHash) throw new Error('CODEX_CATALOG_CHANGED');
     const ownership = await this.#ownership(userId, request.data);
     const credential = { type: 'CREDENTIAL_REF', credentialId } as const;
-    await this.#assertCredentialBinding(userId, credential, undefined, ownership);
     const candidates = new Map(
       catalog.models.map((candidate) => [candidate.upstreamModelId, candidate])
     );
@@ -726,13 +738,12 @@ export class MarAgentModelService {
         enabled: item.enabled
       };
     });
-    for (const model of prepared)
-      if (model.status !== 'BLOCKED')
-        await this.#assertCredentialBinding(userId, credential, model.modelId, ownership);
     const connection = await this.database.raw.getConnection();
     try {
       await connection.beginTransaction();
       await this.#lockOwnership(connection, ownership, userId);
+      // All new rows share one credential and owner; no grants exist for generated IDs.
+      await this.#assertCredentialBinding(connection, userId, credential, undefined, ownership);
       const [existingRows] = await connection.execute<RowDataPacket[]>(
         'SELECT sort_order FROM mar_agent_models FOR UPDATE'
       );
@@ -860,23 +871,14 @@ export class MarAgentModelService {
 
   async storedConfigurationsForUser(
     userId: number,
-    includeHostedPersonal = false
+    includeHostedPersonal = false,
+    selectedId?: string
   ): Promise<readonly (StoredModel & { hostedPersonal?: true })[]> {
-    const candidates = await this.#candidateRows(true, false);
-    const visible =
-      this.access === undefined
-        ? candidates
-        : (
-            await Promise.all(
-              candidates.map(async (row) =>
-                (await this.access!.canUseModel(userId, String(row.id))) ? row : null
-              )
-            )
-          ).filter((row): row is RowDataPacket => row !== null);
+    const visible = await this.#visibleIds(userId, 'runtime', selectedId);
     if (visible.length === 0) return [];
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       `SELECT model.*,model_settings.setting_value AS model_settings FROM mar_agent_models model LEFT JOIN system_settings model_settings ON model_settings.setting_key=CONCAT('mar_agent_model_config:',model.id) WHERE model.enabled=1 AND model.id IN (${visible.map(() => '?').join(',')}) ORDER BY model.sort_order,model.normalized_name,model.id`,
-      visible.map((row) => String(row.id))
+      visible
     );
     const configurations = await this.#storedConfigurations(rows);
     if (!includeHostedPersonal) return configurations;

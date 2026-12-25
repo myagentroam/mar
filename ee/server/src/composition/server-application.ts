@@ -37,6 +37,7 @@ import { resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import {
+  PromptCompletionSettings,
   createPromptCompletionReadiness,
   serverWorkbenchCapabilities
 } from '@myagentroam/server-core/runner-capabilities';
@@ -651,7 +652,10 @@ export async function composeServerApplication(
       marAgentModels,
       now,
       undefined,
-      connectors
+      connectors,
+      (nodeId) =>
+        nodeControl.nodeCapabilities(nodeId)?.conversationHosting
+          ?.supportsOptionalTemplateModels === true
     );
     const authorizeConversation = async (
       userId: number,
@@ -848,7 +852,7 @@ export async function composeServerApplication(
       publicOrigin,
       marctlServerUrlForNode,
       capabilities: SERVER_WORKBENCH_CAPABILITIES,
-      promptCompletionConfigured: createPromptCompletionReadiness(database.raw, marAgentModels),
+      promptCompletionReadiness: createPromptCompletionReadiness(database.raw, marAgentModels),
       secrets: environmentSecrets,
       userCredentials,
       marAgentModels,
@@ -1277,8 +1281,24 @@ export async function composeServerApplication(
       },
       publicOrigin
     });
+    const predictionSettings = new PromptCompletionSettings(database.raw, marAgentModels);
+    const broadcastPrediction = (enabled: boolean) =>
+      nodeControl.workbenchPages.broadcast({
+        type: 'promptCompletion.changed',
+        enabled
+      } satisfies PromptCompletionChangedMessage);
+    // Eligibility is personal. Broadcast only the deployment flag and let each page re-read its capability.
+    const onModelAccessChanged = () => {
+      void predictionSettings
+        .readConfiguration()
+        .then((config) => {
+          if (config.enabled) broadcastPrediction(true);
+        })
+        .catch(() => app.log.warn('Prediction access refresh unavailable'));
+    };
     {
       registerOrganizationRoutes({
+        onModelAccessChanged,
         app,
         database,
         organizations: new OrganizationService(database, authorization, now, miniApps.membership),
@@ -1286,8 +1306,15 @@ export async function composeServerApplication(
         nodeControl
       });
       registerEnterpriseUserRoutes({
+        onModelAccessChanged,
         app,
         database,
+        suspended(userId, sessions, nodes) {
+          for (const hash of sessions) nodeControl.invalidateLoginSession(hash);
+          nodeControl.closeUserSessions(userId);
+          workWake.invalidate(userId);
+          for (const node of nodes) automationScheduler.changed(node);
+        },
         users: new EnterpriseUserService(database, authorization, now, miniApps.membership),
         publicOrigin,
         nodeControl
@@ -1295,6 +1322,7 @@ export async function composeServerApplication(
     }
     {
       registerResourceGrantRoutes({
+        onModelAccessChanged,
         app,
         database,
         directory,
@@ -1466,12 +1494,9 @@ export async function composeServerApplication(
       ...(publicOrigin === undefined ? {} : { publicOrigin })
     });
     registerMarAgentModelRoutes({
+      onModelAccessChanged,
       app,
-      onPromptCompletionChanged: (enabled) =>
-        nodeControl.workbenchPages.broadcast({
-          type: 'promptCompletion.changed',
-          enabled
-        } satisfies PromptCompletionChangedMessage),
+      onPromptCompletionChanged: broadcastPrediction,
       database,
       authorizeNodeRequest,
       models: marAgentModels,
@@ -1491,6 +1516,7 @@ export async function composeServerApplication(
       ...(publicOrigin === undefined ? {} : { publicOrigin })
     });
     registerCodexCredentialRoutes({
+      onModelAccessChanged,
       app,
       database,
       credentials: codexCredentials,

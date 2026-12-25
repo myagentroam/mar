@@ -36,7 +36,6 @@ import {
   conversationTemplateModelSelectionIsAvailable,
   conversationTemplateMiBToBytes,
   createConversationTemplateService,
-  reconcileConversationTemplateModelSelection,
   sameConversationTemplateRequestContext,
   type AdminConversationTemplateSummary,
   type ConversationTemplateDetail,
@@ -91,6 +90,7 @@ const detailWorkspaces = ref<readonly Workspace[]>([]);
 const operationLoading = ref(false);
 const loading = computed(() => operationLoading.value || pagination.loading.value);
 const modelLoading = ref(false);
+const modelLoadFailed = ref(false);
 const connectorLoading = ref(false);
 const draftAction = ref<'save' | 'test'>();
 const draftBusy = computed(() => draftAction.value !== undefined);
@@ -181,9 +181,6 @@ const rules = computed<FormRules>(() => ({
           : callback(new Error(translate('conversationTemplates.modelRequired')))
     }
   ],
-  defaultModelId: [
-    { required: true, message: translate('conversationTemplates.defaultModelRequired') }
-  ],
   maxStorageMiB: quotaRules,
   maxMemoryMiB: quotaRules,
   maxUploadMiB: [
@@ -202,7 +199,7 @@ const rules = computed<FormRules>(() => ({
 watch(
   () => [...draft.allowedModels],
   (modelIds) => {
-    if (!modelIds.includes(draft.defaultModelId)) draft.defaultModelId = modelIds[0] ?? '';
+    if (!modelIds.includes(draft.defaultModelId)) draft.defaultModelId = '';
   }
 );
 
@@ -269,20 +266,10 @@ function sortTemplates(input: { prop?: string; order?: string | null }): void {
   void pagination.load(true);
 }
 
-function applyModelOptions(nextOptions: readonly ConversationTemplateModelOption[]): void {
-  models.value = nextOptions;
-  const selection = reconcileConversationTemplateModelSelection(
-    draft.allowedModels,
-    draft.defaultModelId,
-    nextOptions
-  );
-  draft.allowedModels = selection.allowedModels;
-  draft.defaultModelId = selection.defaultModelId;
-}
-
 async function loadModelOptions(nodeId: string): Promise<void> {
   const context = (modelRequestContext = nextRequestContext(modelRequestContext, nodeId));
   modelLoading.value = true;
+  modelLoadFailed.value = false;
   try {
     const nextOptions = await service.listModelOptions(nodeId);
     if (
@@ -291,7 +278,7 @@ async function loadModelOptions(nodeId: string): Promise<void> {
       !sameConversationTemplateRequestContext(modelRequestContext, context)
     )
       return;
-    applyModelOptions(nextOptions);
+    models.value = nextOptions;
   } catch (error) {
     if (
       disposed ||
@@ -299,7 +286,7 @@ async function loadModelOptions(nodeId: string): Promise<void> {
       !sameConversationTemplateRequestContext(modelRequestContext, context)
     )
       return;
-    applyModelOptions([]);
+    modelLoadFailed.value = true;
     showMessage(templateError(error, 'conversationTemplates.modelsLoadFailed'), 'error', error);
   } finally {
     if (sameConversationTemplateRequestContext(modelRequestContext, context))
@@ -369,6 +356,9 @@ function changeNode(nodeId: string): void {
   modelRequestContext = nextRequestContext(modelRequestContext);
   connectorRequestContext = nextRequestContext(connectorRequestContext);
   draft.workspaceId = '';
+  draft.allowedModels = [];
+  draft.defaultModelId = '';
+  modelLoadFailed.value = false;
   draft.connectorIds = [];
   workspaces.value = [];
   models.value = [];
@@ -378,8 +368,6 @@ function changeNode(nodeId: string): void {
   if (nodeId !== '') {
     void loadWorkspaces(nodeId);
     void loadModelOptions(nodeId);
-  } else {
-    applyModelOptions([]);
   }
 }
 
@@ -534,7 +522,7 @@ function formFromDraft(value: ConversationTemplateDraft): DraftForm {
     name: value.name,
     description: value.description,
     allowedModels: value.allowedModels.map((model) => model.modelId),
-    defaultModelId: value.defaultModelId,
+    defaultModelId: value.defaultModelId ?? '',
     connectorIds: [...value.connectorIds],
     networkMode: value.networkMode,
     maxMemoryMiB: conversationTemplateBytesToMiB(
@@ -553,7 +541,7 @@ function draftInput(): Record<string, unknown> {
     name: draft.name,
     description: draft.description,
     allowedModels: conversationTemplateModelReferences(draft.allowedModels, models.value),
-    defaultModelId: draft.defaultModelId,
+    ...(draft.defaultModelId ? { defaultModelId: draft.defaultModelId } : {}),
     connectorIds: [...draft.connectorIds],
     networkMode: draft.networkMode,
     quotas: {
@@ -627,10 +615,10 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
   // The job pins a revision. Guard repeated publication from preflight onward, not draft editing.
   publishing.set(row.id, 'preflight');
   try {
-    const [draftDetail, options] = await Promise.all([
-      service.detail(row.id),
-      service.listModelOptions(row.nodeId)
-    ]);
+    const draftDetail = await service.detail(row.id);
+    const options = draftDetail.draft.allowedModels.length
+      ? await service.listModelOptions(row.nodeId)
+      : [];
     if (signal.aborted) return;
     if (draftDetail.draft.revision !== row.draftRevision) {
       showMessage(translate('conversationTemplates.errorRevisionConflict'), 'error');
@@ -1169,6 +1157,21 @@ onMounted(() => {
                 :value="model.modelId"
               />
             </MarSelect>
+            <MarButton v-if="modelLoadFailed" link @click="loadModelOptions(draft.nodeId)">{{
+              translate('common.retry')
+            }}</MarButton>
+            <template v-else-if="!modelLoading && !modelSelectionAvailable">
+              <span>{{ translate('conversationTemplates.modelRequired') }}</span>
+              <MarButton
+                link
+                @click="
+                  draft.allowedModels = draft.allowedModels.filter((id) =>
+                    models.some((m) => m.modelId === id)
+                  )
+                "
+                >{{ translate('conversationTemplates.clearUnavailable') }}</MarButton
+              >
+            </template>
           </MarFormItem>
           <MarFormItem
             :label="translate('conversationTemplates.defaultModel')"
@@ -1176,6 +1179,7 @@ onMounted(() => {
           >
             <MarSelect
               v-model="draft.defaultModelId"
+              clearable
               :clear-icon="marIcon('clear-input')"
               :suffix-icon="marIcon('chevron-down')"
             >

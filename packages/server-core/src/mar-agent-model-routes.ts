@@ -22,6 +22,7 @@ type ModelRouteStore = SessionLookup & {
 };
 
 export function registerMarAgentModelRoutes(input: {
+  readonly onModelAccessChanged?: () => void;
   app: FastifyInstance;
   databaseError: (reply: FastifyReply, error: unknown) => FastifyReply;
   database: ModelRouteStore;
@@ -152,9 +153,9 @@ export function registerMarAgentModelRoutes(input: {
       const actor = writable(database, request, reply, publicOrigin);
       if (!actor) return;
       try {
-        return reply.send({
-          model: await models.update(actor.userId, request.params.modelId, request.body)
-        });
+        const model = await models.update(actor.userId, request.params.modelId, request.body);
+        input.onModelAccessChanged?.();
+        return reply.send({ model });
       } catch (error) {
         return databaseError(reply, error);
       }
@@ -167,6 +168,7 @@ export function registerMarAgentModelRoutes(input: {
       if (!actor) return;
       try {
         await models.remove(request.params.modelId, actor.userId);
+        input.onModelAccessChanged?.();
         return reply.code(204).send();
       } catch (error) {
         return databaseError(reply, error);

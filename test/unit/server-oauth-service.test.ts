@@ -71,6 +71,26 @@ describe('Server OAuth 2.0 multi-provider SSO', () => {
     ).rejects.toThrow('OAUTH_STATE_INVALID');
   });
 
+  it('rejects an older callback after suspension and restoration, without provisioning a new user', async () => {
+    const fixture = oauthFixture(true);
+    fixture.boundUserId = 9;
+    const service = fixture.service();
+    const redirectUri = 'https://mar.example/oauth/feishu/callback';
+    const flow = await service.begin('feishu', redirectUri);
+    fixture.boundary = 1001;
+    await expect(
+      service.callback({
+        providerKey: 'feishu',
+        state: new URL(flow.authorizationUrl).searchParams.get('state')!,
+        code: 'code',
+        browserFlowId: flow.browserFlowId,
+        redirectUri
+      })
+    ).rejects.toThrow('OAUTH_STATE_INVALID');
+    expect(fixture.createdUser).toBeUndefined();
+    expect(fixture.insertedIdentity).toBeUndefined();
+  });
+
   it('uses provider-prefixed external identity and permits frozen login only when bound', async () => {
     const fixture = oauthFixture();
     const service = fixture.service();
@@ -86,7 +106,7 @@ describe('Server OAuth 2.0 multi-provider SSO', () => {
         browserFlowId: flow.browserFlowId,
         redirectUri: 'https://mar.example/oauth/feishu/callback'
       })
-    ).resolves.toEqual({ userId: 9, flowType: 'LOGIN' });
+    ).resolves.toEqual({ userId: 9, flowType: 'LOGIN', startedAt: 1000 });
     expect(fixture.identityLookup).toEqual(['feishu', 'feishu_xxxx']);
 
     const unbound = oauthFixture();
@@ -138,7 +158,7 @@ describe('Server OAuth 2.0 multi-provider SSO', () => {
         browserFlowId: enabledFlow.browserFlowId,
         redirectUri: 'https://mar.example/oauth/feishu/callback'
       })
-    ).resolves.toEqual({ userId: 10, flowType: 'LOGIN' });
+    ).resolves.toEqual({ userId: 10, flowType: 'LOGIN', startedAt: 1000 });
     expect(enabled.createdUser).toMatchObject({
       role: 'MEMBER',
       organizationId: 1,
@@ -175,7 +195,7 @@ describe('Server OAuth 2.0 multi-provider SSO', () => {
         browserFlowId: flow.browserFlowId,
         redirectUri: 'https://mar.example/oauth/feishu/callback'
       })
-    ).resolves.toEqual({ userId: 7, flowType: 'BIND' });
+    ).resolves.toEqual({ userId: 7, flowType: 'BIND', startedAt: 1000 });
     expect(fixture.createdUser).toBeUndefined();
     expect(fixture.fetchMock.mock.calls[0]?.[1]?.headers).toMatchObject({
       'content-type': 'application/json'
@@ -277,7 +297,7 @@ describe('Server OAuth 2.0 multi-provider SSO', () => {
       )
     ).toHaveLength(2);
     expect(fixture.connectionSql).toContain(
-      'SELECT id FROM users WHERE id IN (?) ORDER BY id FOR SHARE'
+      'SELECT id FROM users WHERE id=? AND enabled=TRUE AND access_invalid_before<? FOR SHARE'
     );
     expect(fixture.insertedIdentity).toEqual(['feishu', 'feishu_xxxx', 7]);
   });
@@ -295,9 +315,11 @@ function oauthFixture(
           providerId: string;
           browserFlowId: string;
           verifier: string | null;
+          createdAt: number;
           expiresAt: number;
         }
       | undefined;
+    boundary?: number;
     boundUserId?: number;
     identityLookup: readonly unknown[] | undefined;
     insertedIdentity: readonly unknown[] | undefined;
@@ -362,6 +384,7 @@ function oauthFixture(
                   provider_id: fixture.transaction.providerId,
                   browser_flow_id: fixture.transaction.browserFlowId,
                   pkce_verifier: fixture.transaction.verifier,
+                  created_at: fixture.transaction.createdAt,
                   expires_at: fixture.transaction.expiresAt
                 }
               ],
@@ -379,6 +402,8 @@ function oauthFixture(
         return [{ affectedRows: 1 }, []];
       }
       if (sql.startsWith('SELECT id FROM organizations')) return [[{ id: 1 }], []];
+      if (sql.includes('access_invalid_before<?'))
+        return [Number(params?.[1]) > (fixture.boundary ?? 0) ? [{ id: params?.[0] }] : [], []];
       if (sql.startsWith('SELECT id FROM users WHERE id IN'))
         return [[{ id: Number(params?.[0]) }], []];
       if (sql.startsWith('SELECT id FROM users WHERE username=')) return [[], []];
@@ -389,6 +414,7 @@ function oauthFixture(
           providerId: String(params?.[1]),
           browserFlowId: String(params?.[2]),
           verifier: params?.[3] === null ? null : String(params?.[3]),
+          createdAt: Number(params?.[4]),
           expiresAt: Number(params?.[5])
         };
         return [{ affectedRows: 1 }, []];

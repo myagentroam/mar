@@ -11,6 +11,7 @@ import type { GrantTarget, GrantResourceType } from '../rbac/resource-grant-cont
 import { databaseError, protectedAdmin, sendError, validCsrf } from '../util/http-request.js';
 
 export function registerResourceGrantRoutes(input: {
+  readonly onModelAccessChanged?: () => void;
   readonly app: FastifyInstance;
   readonly database: MysqlServerDatabase;
   readonly directory: Pick<
@@ -132,6 +133,7 @@ export function registerResourceGrantRoutes(input: {
         resource.workspaceId,
         target
       );
+      if (resource.resourceType === 'MODEL') input.onModelAccessChanged?.();
       return reply.code(201).send({ id });
     } catch (error) {
       return databaseError(reply, error);
@@ -147,7 +149,8 @@ export function registerResourceGrantRoutes(input: {
           actor.userId,
           request.params.grantId
         );
-        if (resourceType === 'TEMPLATE')
+        if (resourceType === 'MODEL') input.onModelAccessChanged?.();
+        else if (resourceType === 'TEMPLATE')
           await nodeControl.revalidateConversationFileAuthorizations(resourceId);
         else if (resourceType === 'NODE' || resourceType === 'WORKSPACE')
           await nodeControl.revalidateDataAuthorizations({

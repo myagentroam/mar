@@ -225,6 +225,9 @@ describe('Codex credential service', () => {
       [activeCredential()],
       {},
       {
+        boundModels: [
+          { id: 'model-enterprise', owner_type: 'ORGANIZATION', owner_organization_id: 4 }
+        ],
         modelGrants: [
           {
             model_id: 'model-enterprise',

@@ -23,7 +23,7 @@ function grantTargetPredicate(actor: string, organizations: string) {
           AND grant_record.target_organization_id IN (${organizations})))`;
 }
 
-const actorOrganizations = `WITH RECURSIVE actor_organizations AS (
+export const actorOrganizations = `WITH RECURSIVE actor_organizations AS (
        SELECT organization.id,organization.parent_organization_id
        FROM users account JOIN organizations organization ON organization.id=account.organization_id
        WHERE account.id=? AND account.enabled=TRUE

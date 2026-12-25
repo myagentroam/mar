@@ -181,7 +181,11 @@ export class PromptCompletionClientService {
     } catch (error) {
       // Another administrator can disable prediction after the last capability snapshot.
       const code = error instanceof ApiError ? error.code : undefined;
-      if (code === 'PROMPT_COMPLETION_DISABLED' || code === 'PROMPT_COMPLETION_MODEL_REQUIRED') {
+      if (
+        code === 'MAR_AGENT_MODEL_FORBIDDEN' ||
+        code === 'PROMPT_COMPLETION_DISABLED' ||
+        code === 'PROMPT_COMPLETION_MODEL_REQUIRED'
+      ) {
         if (current()) this.options.onConfigurationUnavailable?.();
         throw aborted();
       }

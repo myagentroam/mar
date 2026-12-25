@@ -69,6 +69,16 @@ export const enUS = {
     focusWorkspaceTerminal: personalSettingsEnUS.keyboardShortcuts.focusWorkspaceTerminal
   },
   errors: {
+    ORGANIZATION_TRANSFER_CHANGED:
+      'The organization or its resources changed. Review the impact again.',
+    ORGANIZATION_TRANSFER_CONFLICT:
+      'Check the parent organization for conflicting names, connector sources or access scopes.',
+    ORGANIZATION_NOT_EMPTY:
+      'Move members and child organizations, resolve sign-in defaults and Mini Apps, and let unused registration tokens expire.',
+    USER_DELETION_CHANGED: 'The account or cleanup scope changed. Review the impact again.',
+    USER_SUSPENSION_REQUIRED: 'Suspend this account before deleting it.',
+    USER_IN_USE:
+      'Resources, history or pending work still reference this account. Keep it suspended until these are resolved.',
     ...errorPresentationEnUS.errors,
     LICENSE_MANAGEMENT_FROZEN:
       'The enterprise license has expired, so management operations are frozen.',
@@ -579,6 +589,8 @@ export const enUS = {
     nodeRequired: templateManagementEnUS.nodeRequired,
     workspace: templateManagementEnUS.workspace,
     workspaceRequired: templateManagementEnUS.workspaceRequired,
+    optionalUnsupported: templateManagementEnUS.optionalUnsupported,
+    clearUnavailable: templateManagementEnUS.clearUnavailable,
     allowedModels: templateManagementEnUS.allowedModels,
     defaultModel: templateManagementEnUS.defaultModel,
     modelRequired: templateManagementEnUS.modelRequired,
@@ -794,6 +806,7 @@ export const enUS = {
     grantCreated: 'Model access granted.',
     grantRemoved: 'Model access revoked.',
     grantResultForModel: '“{name}”: {message}',
+    userDirectoryFailed: 'Could not load users. You can still revoke existing grants.',
     grantsLoadFailed: 'Unable to load model access grants',
     grantCreateFailed: 'Unable to grant model access.',
     grantRemoveFailed: 'Unable to revoke model access.',
@@ -830,6 +843,9 @@ export const enUS = {
     yes: modelManagementEnUS.marAgentModels.yes,
     no: modelManagementEnUS.marAgentModels.no,
     resultCode: modelManagementEnUS.marAgentModels.resultCode,
+    credentialCapacity: modelManagementEnUS.marAgentModels.credentialCapacity,
+    orphanCleanup: modelManagementEnUS.marAgentModels.orphanCleanup,
+    orphanConfirm: modelManagementEnUS.marAgentModels.orphanConfirm,
     codexAddCredential: modelManagementEnUS.marAgentModels.codexAddCredential,
     codexEditCredentialTitle: modelManagementEnUS.marAgentModels.codexEditCredentialTitle,
     codexRelogin: modelManagementEnUS.marAgentModels.codexRelogin,

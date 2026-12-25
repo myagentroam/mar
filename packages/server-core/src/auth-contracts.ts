@@ -35,7 +35,7 @@ export interface AuthenticationStore extends SessionLookup {
   verifyUserPassword(userId: number, password: string): Awaitable<boolean>;
   createUserSession(
     userId: number,
-    metadata: { readonly ipAddress: string; readonly userAgent: string }
+    metadata: { readonly startedAt: number; readonly ipAddress: string; readonly userAgent: string }
   ): Awaitable<UserSession>;
   listActiveUserSessions(
     userId: number,
@@ -51,7 +51,8 @@ export interface AuthenticationStore extends SessionLookup {
     userId: number,
     password: string,
     eventType: 'password_changed',
-    ipAddress: string
+    ipAddress: string,
+    startedAt: number
   ): Awaitable<readonly string[]>;
 }
 

@@ -56,6 +56,7 @@ export function createEnterpriseManagementPages(): readonly ManagementPageDefini
       props: ({ request, admin }) => ({
         request,
         writable: admin.managementWritable === true,
+        actorId: admin.userId,
         admin: admin.role === 'ADMIN'
       })
     },

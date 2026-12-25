@@ -187,11 +187,43 @@ async function saveOrganization(): Promise<void> {
 }
 async function removeOrganization(organization: Organization): Promise<void> {
   try {
+    const url = '/api/organizations/' + organization.id;
+    const { summary } = await props.request<{
+      summary: {
+        name: string;
+        parentName: string;
+        counts: Record<string, number>;
+        templates: { name: string }[];
+      };
+    }>(url + '/deletion-summary');
+    if (!isActive() || !props.writable) return;
+    const counts = summary.counts;
+    const values = [
+      'nodes',
+      'workspaces',
+      'mar_agent_models',
+      'mar_agent_image_models',
+      'network_proxies',
+      'credentials',
+      'environment_secrets',
+      'publicSecrets',
+      'skill_sources',
+      'skill_favorites',
+      'mcp_sources',
+      'mcp_catalog_entries',
+      'grants',
+      'templates'
+    ].map((key) => counts[key] ?? 0);
     if (
       !(await confirm(
         translate(
           'generated.organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred',
-          { value0: path(organization.id) }
+          {
+            value0: summary.name,
+            value1: summary.parentName,
+            ...Object.fromEntries(values.map((count, index) => ['value' + (index + 2), count])),
+            value16: summary.templates.map((t) => t.name).join(', ')
+          }
         ),
         translate('generated.organizationUserManagementPage.deleteOrganization'),
         {
@@ -199,7 +231,7 @@ async function removeOrganization(organization: Organization): Promise<void> {
           submit: async () => {
             removing.value = organization.id;
             try {
-              await props.request(`/api/organizations/${organization.id}`, { method: 'DELETE' });
+              await props.request(url, { method: 'DELETE', body: JSON.stringify(summary) });
             } finally {
               removing.value = undefined;
             }

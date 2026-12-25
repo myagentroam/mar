@@ -29,8 +29,12 @@ export class ResourceGrantService {
     private readonly database: MysqlServerDatabase,
     private readonly authorization: AuthorizationProvider,
     private readonly credentialScopes: {
-      assertModelGrantWithinScope(modelId: string, target: GrantTarget): Promise<void>;
-      lockConnectorCredentialDocument(connection: Pick<PoolConnection, 'execute'>): Promise<void>;
+      assertModelGrantWithinScope(
+        modelId: string,
+        target: GrantTarget,
+        connection?: Pick<PoolConnection, 'execute'>
+      ): Promise<void>;
+      lockCredentialDocument(connection: Pick<PoolConnection, 'execute'>): Promise<void>;
       assertConnectorGrantWithinScope(
         connectorId: string,
         target: GrantTarget,
@@ -62,8 +66,13 @@ export class ResourceGrantService {
       await lockOrganizationReference(connection, 1);
       const scope = await this.authorization.grantScope(actorUserId, connection);
       if (scope === undefined) throw new Error('RBAC_DENIED');
-      if (resourceType === 'CONNECTOR')
-        await this.credentialScopes.lockConnectorCredentialDocument(connection);
+      const targetOrganizationId =
+        target.targetType === 'USER'
+          ? await this.userOrganizationId(target.targetUserId, connection)
+          : target.targetOrganizationId;
+      await lockOrganizationReference(connection, targetOrganizationId);
+      if (resourceType === 'CONNECTOR' || resourceType === 'MODEL')
+        await this.credentialScopes.lockCredentialDocument(connection);
       const resource = await this.grantResource(resourceType, resourceId, workspaceId, connection);
       if (resource === undefined) throw new Error('RESOURCE_NOT_FOUND');
       if (resource.ownerType !== 'ORGANIZATION')
@@ -72,11 +81,6 @@ export class ResourceGrantService {
             ? 'CONVERSATION_TEMPLATE_HOST_NODE_INVALID'
             : 'PERSONAL_RESOURCE_NOT_SHAREABLE'
         );
-      const targetOrganizationId =
-        target.targetType === 'USER'
-          ? await this.userOrganizationId(target.targetUserId, connection)
-          : target.targetOrganizationId;
-      await lockOrganizationReference(connection, targetOrganizationId);
       if (resourceType === 'TEMPLATE') {
         if (scope.role !== 'ADMIN') throw new Error('TEMPLATE_RESOURCE_ADMIN_REQUIRED');
         if (
@@ -106,12 +110,18 @@ export class ResourceGrantService {
           connection
         );
         if (!allowed.allowed) throw new Error(allowed.reason ?? 'RBAC_DENIED');
+        // Reuse the organization from the locked user, not a later snapshot read.
+        const resolvedTarget = { ...target, targetOrganizationId };
         if (resourceType === 'MODEL')
-          await this.credentialScopes.assertModelGrantWithinScope(resourceId, target);
+          await this.credentialScopes.assertModelGrantWithinScope(
+            resourceId,
+            resolvedTarget,
+            connection
+          );
         if (resourceType === 'CONNECTOR')
           await this.credentialScopes.assertConnectorGrantWithinScope(
             resourceId,
-            target,
+            resolvedTarget,
             connection
           );
       }

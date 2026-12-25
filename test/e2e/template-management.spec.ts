@@ -123,6 +123,24 @@ test('Administrators reorder the full active directory, cancel or save', async (
   expect(writes).toEqual([{ templateIds: ['second', 'review'] }]);
 });
 
+test('An empty model directory permits a template without recommendations or a default', async ({
+  page
+}) => {
+  const empty = { ...draft, allowedModels: [], defaultModelId: undefined };
+  const writes: unknown[] = [];
+  await page.route(`**${path}/model-options**`, (route) => route.fulfill({ json: { models: [] } }));
+  await page.route(`**${path}/review`, (route) => {
+    if (route.request().method() !== 'GET') writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { template, draft: empty, versions: [] } });
+  });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({ allowedModels: [], draftRevision: 3 });
+  expect(writes[0]).not.toHaveProperty('defaultModelId');
+});
+
 test('Draft testing and saving lock the current inputs and preserve edits on retry', async ({
   page
 }) => {

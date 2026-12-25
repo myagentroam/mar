@@ -70,6 +70,10 @@ describe('authentication persistence composition', () => {
       connection.execute.mockImplementation(async (sql: string) => {
         if (sql.startsWith('SELECT id FROM users')) return [[{ id: 7 }], []] as never;
         if (sql.startsWith('SELECT session_hash')) return [[session], []] as never;
+        if (sql.startsWith('SELECT setting_value'))
+          return [[{ setting_value: { version: 3, credentials: [] } }], []] as never;
+        if (sql.startsWith('SELECT u.id,u.username'))
+          return [[{ ...session, enabled: 0, access_invalid_before: 1000 }], []] as never;
         if (sql.startsWith('SELECT username')) return [[session], []] as never;
         if (sql.startsWith('SELECT id FROM workspace_automations')) return [[], []] as never;
         if (sql.startsWith('SELECT id FROM nodes')) return [[], []] as never;
@@ -78,7 +82,11 @@ describe('authentication persistence composition', () => {
       vi.spyOn(database, 'auditWithConnection').mockResolvedValue();
       if (operation === 'reset-user') await database.resetUserPassword(7, 'fixture-password');
       else if (operation === 'reset-admin') await database.resetPassword('fixture-password');
-      else await database.deleteUser(7);
+      else {
+        const confirmation = await database.userDeletionSummary(7);
+        connection.commit.mockClear();
+        await database.deleteUser(7, undefined, confirmation);
+      }
       expect(connection.commit).toHaveBeenCalledOnce();
       expect(database.findCurrentUserSession('fixture-cookie')).toBeUndefined();
     }

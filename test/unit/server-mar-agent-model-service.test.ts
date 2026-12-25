@@ -738,7 +738,13 @@ describe('MAR Agent model service', () => {
         throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
       })
     };
-    const service = new MarAgentModelService(db, undefined, undefined, managementAccess(), scopes);
+    const service = new MarAgentModelService(
+      db,
+      undefined,
+      undefined,
+      { ...managementAccess(), lockOwnership: vi.fn() },
+      scopes
+    );
     const credential = { type: 'CREDENTIAL_REF' as const, credentialId: 'team-credential' };
     const { apiKey: _sourceKey, sortOrder: _sourceOrder, ...sourceConfiguration } = input;
     vi.spyOn(service, 'stored').mockResolvedValue(
@@ -764,9 +770,15 @@ describe('MAR Agent model service', () => {
       7,
       'team-credential',
       undefined,
-      ownership
+      ownership,
+      db.connection
     );
-    expect(db.connection.beginTransaction).not.toHaveBeenCalled();
+    expect(db.connection.rollback).toHaveBeenCalledOnce();
+    expect(db.connection.commit).not.toHaveBeenCalled();
+    expect(db.connection.execute).not.toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO mar_agent_models'),
+      expect.anything()
+    );
   });
 
   it('copies an OAuth reference through the existing creation checks, not its token', async () => {
@@ -836,7 +848,8 @@ describe('MAR Agent model service', () => {
       {
         ownerType: 'PERSONAL',
         ownerUserId: 7
-      }
+      },
+      db.connection
     );
     expect(scopes.assertCredentialTarget).toHaveBeenCalledWith(
       7,
@@ -1366,7 +1379,8 @@ describe('MAR Agent model service', () => {
       7,
       'credential-missing',
       undefined,
-      { ownerType: 'PERSONAL', ownerUserId: 7 }
+      { ownerType: 'PERSONAL', ownerUserId: 7 },
+      db.connection
     );
     expect(db.raw.execute).not.toHaveBeenCalled();
 
@@ -1408,7 +1422,8 @@ describe('MAR Agent model service', () => {
       7,
       'credential-private',
       'codex-id',
-      { ownerType: 'PERSONAL', ownerUserId: 7 }
+      { ownerType: 'PERSONAL', ownerUserId: 7 },
+      db.connection
     );
   });
 
@@ -1420,13 +1435,15 @@ describe('MAR Agent model service', () => {
           .fn()
           .mockRejectedValue(new Error('CODEX_CREDENTIAL_NOT_FOUND'))
       };
+      const db = database();
       const service = new MarAgentModelService(
-        { raw: { getConnection: vi.fn() } } as never,
+        db,
         Date.now,
         undefined,
         {
           canUseModel: vi.fn().mockResolvedValue(true),
           canManageModel: vi.fn().mockResolvedValue(true),
+          lockOwnership: vi.fn(),
           assertOwnershipSelection: vi.fn()
         },
         credentials
@@ -1461,7 +1478,8 @@ describe('MAR Agent model service', () => {
         7,
         'credential-private',
         undefined,
-        ownership ?? { ownerType: 'PERSONAL', ownerUserId: 7 }
+        ownership ?? { ownerType: 'PERSONAL', ownerUserId: 7 },
+        db.connection
       );
     }
   );

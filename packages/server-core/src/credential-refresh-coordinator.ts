@@ -27,6 +27,9 @@ interface BackgroundFailure {
   readonly nextAttemptAt: number;
 }
 
+/** A queued owner disappeared or was suspended, not a provider failure. */
+export class MaintenanceOwnerUnavailable extends Error {}
+
 export class CredentialRefreshCoordinator {
   readonly #refreshFlights = new Map<string, RefreshFlight>();
   readonly #backgroundFailures = new Map<string, BackgroundFailure>();
@@ -74,6 +77,7 @@ export class CredentialRefreshCoordinator {
     });
     let cursor = 0;
     let failed = 0;
+    let skipped = 0;
     const worker = async () => {
       while (cursor < candidates.length) {
         const credential = candidates[cursor++]!;
@@ -85,7 +89,11 @@ export class CredentialRefreshCoordinator {
           } else {
             this.#backgroundFailures.delete(credential.id);
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof MaintenanceOwnerUnavailable) {
+            skipped++;
+            continue;
+          }
           this.#recordBackgroundFailure(credential.id);
           failed++;
         }
@@ -95,8 +103,8 @@ export class CredentialRefreshCoordinator {
       Array.from({ length: Math.min(BACKGROUND_CONCURRENCY, candidates.length) }, worker)
     );
     return {
-      attempted: candidates.length,
-      deferred,
+      attempted: candidates.length - skipped,
+      deferred: deferred + skipped,
       failed
     };
   }

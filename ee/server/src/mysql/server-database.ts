@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import { CredentialDocumentStore } from '@myagentroam/server-core/credential-document-store';
+import type { CredentialDocument } from '@myagentroam/server-core/credential-document';
+import { codexConnectorReferences } from '@myagentroam/server-core/connector-credential-references';
 import { deleteWorkspaceRegistration } from './workspace-deletion.js';
 import {
   commitMysqlAudits,
@@ -9,7 +13,10 @@ import {
 
 import { scopedAuditEvent } from '../audit/audit-policy.js';
 import { MysqlNodeIdentityStorage } from '@myagentroam/server-core/mysql-node-identity';
-import { removeResourceAutomations } from '@myagentroam/server-core/automation-store';
+import {
+  assertUserAutomationsSettled,
+  removeResourceAutomations
+} from '@myagentroam/server-core/automation-store';
 import type {
   NodeUpgradeAttemptRecord,
   NodeUpgradeHistoryPage,
@@ -297,6 +304,13 @@ export class MysqlServerDatabase {
     return result.insertId;
   }
 
+  suspendLoginSessions(connection: PoolConnection, userId: number) {
+    return this.authentication.revokeUserLoginSessions(connection, userId);
+  }
+  invalidateLoginSessions(hashes: readonly string[]) {
+    this.authentication.invalidateLoginSessions(hashes);
+  }
+
   async resetUserPassword(
     userId: number,
     password: string,
@@ -368,10 +382,14 @@ export class MysqlServerDatabase {
     }
   }
 
-  async deleteUser(userId: number, actorUserId?: number): Promise<readonly string[] | undefined> {
+  async deleteUser(
+    userId: number,
+    actorUserId?: number,
+    confirmation?: unknown
+  ): Promise<readonly string[] | undefined> {
     const nodeIds = await withMysqlTransaction(this.raw, async (connection) => {
       const [userRows] = await connection.execute<RowDataPacket[]>(
-        'SELECT username,organization_id,is_fixed_admin FROM users WHERE id=? FOR UPDATE',
+        'SELECT username,organization_id,is_fixed_admin,enabled FROM users WHERE id=? FOR UPDATE',
         [userId]
       );
       const user = Array.isArray(userRows) ? userRows[0] : undefined;
@@ -380,6 +398,9 @@ export class MysqlServerDatabase {
       if (actorUserId !== undefined && actorUserId !== userId)
         await lockMysqlUsers(connection, [actorUserId]);
 
+      if (user['enabled']) throw new Error('USER_SUSPENSION_REQUIRED');
+      const store = new CredentialDocumentStore(this.raw, this.now);
+      const document = await store.lockForUpdate(connection);
       await assertUserNotReferencedAsNonPersonalCreator(connection, userId);
       const [nodeRows] = await connection.execute<RowDataPacket[]>(
         "SELECT id FROM nodes WHERE owner_type='PERSONAL' AND owner_user_id=? FOR UPDATE",
@@ -396,8 +417,29 @@ export class MysqlServerDatabase {
         personalResources.skillSourceIds
       );
 
+      const impact = await this.deletionImpact(connection, userId, document);
+      if (!impact || !isDeepStrictEqual(confirmation, impact))
+        throw new Error('USER_DELETION_CHANGED');
       await deletePersonalModels(connection, personalResources.modelIds);
       await deletePersonalImageModels(connection, personalResources.imageModelIds);
+      const retained = [];
+      for (const credential of document.credentials) {
+        if (
+          credential.ownership.ownerType !== 'PERSONAL' ||
+          credential.ownership.ownerUserId !== userId
+        ) {
+          retained.push(credential);
+          continue;
+        }
+        const [models] = await connection.execute<RowDataPacket[]>(
+          "SELECT id FROM mar_agent_models WHERE credential->>'$.type'='CREDENTIAL_REF' AND credential->>'$.credentialId'=? LIMIT 1 FOR SHARE",
+          [credential.id]
+        );
+        if (models.length || (await codexConnectorReferences(connection, credential.id)).length)
+          throw userInUseError('a shared credential binding');
+      }
+      if (retained.length !== document.credentials.length)
+        await store.writeLocked(connection, { ...document, credentials: retained });
       await deletePersonalSkillResources(
         connection,
         personalResources.skillFavoriteIds,
@@ -456,6 +498,9 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM temporary_secrets WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM user_sessions WHERE user_id=?', [userId]);
       for (const table of [
+        'work_subscriptions',
+        'conversation_create_intents',
+        'conversation_directory',
         'personal_agents',
         'conversation_memory_terms',
         'conversation_memory_cues',
@@ -463,6 +508,7 @@ export class MysqlServerDatabase {
         'conversation_memory'
       ])
         await connection.execute(`DELETE FROM ${table} WHERE user_id=?`, [userId]);
+      await connection.execute('DELETE FROM conversation_projects WHERE owner_user_id=?', [userId]);
       await connection.execute('DELETE FROM model_usage_records WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM workbench_notifications WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mail_deliveries WHERE user_id=?', [userId]);
@@ -489,45 +535,72 @@ export class MysqlServerDatabase {
     return nodeIds;
   }
 
-  async userDeletionSummary(userId: number): Promise<
-    | {
-        readonly organizationId: number | null;
-        readonly role: string | null;
-        readonly sessions: number;
-        readonly externalIdentities: number;
-        readonly grants: number;
-        readonly personalNodes: number;
-        readonly personalWorkspaces: number;
-      }
-    | undefined
-  > {
-    const [rows] = await this.raw.execute<RowDataPacket[]>(
-      `SELECT u.organization_id,u.role,
-        (SELECT COUNT(*) FROM user_sessions s WHERE s.user_id=u.id AND s.revoked_at IS NULL) sessions,
-        (SELECT COUNT(*) FROM external_identities e WHERE e.user_id=u.id) external_identities,
-        (SELECT COUNT(*) FROM resource_grants g WHERE g.target_type='USER' AND g.target_user_id=u.id) grants,
-        (SELECT COUNT(*) FROM nodes n WHERE n.owner_type='PERSONAL' AND n.owner_user_id=u.id) personal_nodes,
-        (SELECT COUNT(*) FROM workspaces w WHERE w.owner_type='PERSONAL' AND w.owner_user_id=u.id) personal_workspaces
-       FROM users u WHERE u.id=? AND u.is_fixed_admin=FALSE`,
+  async userDeletionSummary(userId: number) {
+    return withMysqlTransaction(this.raw, async (db) => {
+      const document = await new CredentialDocumentStore(this.raw, this.now).readWithConnection(db);
+      const impact = await this.deletionImpact(db, userId, document);
+      if (!impact) return undefined;
+      // The preview uses a snapshot. Only the deletion transaction takes reference locks.
+      await assertUserNotReferencedAsNonPersonalCreator(db, userId, false);
+      await assertPersonalSourcesAreNotUsedBySharedFavorites(db, userId);
+      if (impact.tasks > 0) await assertUserAutomationsSettled(db, userId);
+      return impact;
+    });
+  }
+
+  /** A confirmation compares observable destructive effects, not usage or token revisions. */
+  private async deletionImpact(db: PoolConnection, userId: number, document: CredentialDocument) {
+    const [rows] = await db.execute<RowDataPacket[]>(
+      `SELECT u.id,u.username,u.enabled,u.access_invalid_before,u.organization_id,u.role,
+      (SELECT COUNT(*) FROM user_sessions s WHERE s.user_id=u.id AND s.revoked_at IS NULL) sessions,
+      (SELECT COUNT(*) FROM external_identities e WHERE e.user_id=u.id) identities,
+      (SELECT COUNT(*) FROM resource_grants g WHERE g.target_user_id=u.id) grants,
+      (SELECT COUNT(*) FROM nodes n WHERE n.owner_user_id=u.id) nodes,
+      (SELECT COUNT(*) FROM workspaces w WHERE w.owner_user_id=u.id) workspaces,
+      (SELECT COUNT(*) FROM workspace_automations a WHERE a.owner_user_id=u.id) tasks,
+      (SELECT COUNT(*) FROM mar_agent_models m WHERE m.owner_user_id=u.id) models,
+      (SELECT COUNT(*) FROM mar_agent_image_models i WHERE i.owner_user_id=u.id) connectors,
+      (SELECT COUNT(*) FROM environment_secrets s WHERE s.owner_user_id=u.id) secrets,
+      (SELECT COUNT(*) FROM mini_apps a WHERE a.owner_user_id=u.id AND a.deleted_at IS NULL) apps,
+      (SELECT COUNT(*) FROM conversation_directory d WHERE d.user_id=u.id) conversations,
+      (SELECT COUNT(*) FROM conversation_projects p WHERE p.owner_user_id=u.id) projects,
+      (SELECT COUNT(*) FROM network_proxies n WHERE n.owner_user_id=u.id) proxies,
+      (SELECT COUNT(*) FROM work_subscriptions w WHERE w.user_id=u.id) subscriptions
+      FROM users u WHERE u.id=? AND u.is_fixed_admin=FALSE`,
       [userId]
     );
-    const row = rows[0];
-    return row === undefined
-      ? undefined
-      : {
-          organizationId: row['organization_id'] === null ? null : Number(row['organization_id']),
-          role: row['role'] === null ? null : String(row['role']),
-          sessions: Number(row['sessions']),
-          externalIdentities: Number(row['external_identities']),
-          grants: Number(row['grants']),
-          personalNodes: Number(row['personal_nodes']),
-          personalWorkspaces: Number(row['personal_workspaces'])
-        };
+    const r = rows[0];
+    if (!r) return undefined;
+    if (r['enabled']) throw new Error('USER_SUSPENSION_REQUIRED');
+    return {
+      userId,
+      username: String(r['username']),
+      suspension: Number(r['access_invalid_before']),
+      organizationId: Number(r['organization_id']),
+      role: String(r['role']),
+      sessions: Number(r['sessions']),
+      externalIdentities: Number(r['identities']),
+      grants: Number(r['grants']),
+      personalNodes: Number(r['nodes']),
+      personalWorkspaces: Number(r['workspaces']),
+      tasks: Number(r['tasks']),
+      models: Number(r['models']),
+      connectors: Number(r['connectors']),
+      secrets: Number(r['secrets']),
+      apps: Number(r['apps']),
+      conversations: Number(r['conversations']),
+      projects: Number(r['projects']),
+      proxies: Number(r['proxies']),
+      subscriptions: Number(r['subscriptions']),
+      credentials: document.credentials.filter(
+        (c) => c.ownership.ownerType === 'PERSONAL' && c.ownership.ownerUserId === userId
+      ).length
+    };
   }
 
   createUserSession(
     userId: number,
-    metadata: { readonly ipAddress: string; readonly userAgent: string }
+    metadata: { readonly startedAt: number; readonly ipAddress: string; readonly userAgent: string }
   ): Promise<UserSession> {
     return this.authentication.createUserSession(userId, metadata);
   }
@@ -580,9 +653,10 @@ export class MysqlServerDatabase {
     userId: number,
     password: string,
     eventType: 'password_changed' = 'password_changed',
-    ipAddress?: string
+    ipAddress?: string,
+    startedAt?: number
   ): Promise<readonly string[]> {
-    return this.authentication.changePassword(userId, password, eventType, ipAddress);
+    return this.authentication.changePassword(userId, password, eventType, ipAddress, startedAt);
   }
 
   createNodeRegistrationToken(
@@ -812,7 +886,8 @@ export class MysqlServerDatabase {
 
 async function assertUserNotReferencedAsNonPersonalCreator(
   connection: PoolConnection,
-  userId: number
+  userId: number,
+  lock = true
 ): Promise<void> {
   const checks: readonly (readonly [string, string, readonly number[]])[] = [
     [
@@ -820,7 +895,7 @@ async function assertUserNotReferencedAsNonPersonalCreator(
       `SELECT id FROM mar_agent_models
        WHERE created_by=?
          AND (owner_type='ORGANIZATION' OR owner_user_id IS NULL OR owner_user_id<>?)
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId, userId]
     ],
     [
@@ -828,7 +903,7 @@ async function assertUserNotReferencedAsNonPersonalCreator(
       `SELECT id FROM mar_agent_image_models
        WHERE created_by=?
          AND (owner_type='ORGANIZATION' OR owner_user_id IS NULL OR owner_user_id<>?)
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId, userId]
     ],
     [
@@ -836,7 +911,7 @@ async function assertUserNotReferencedAsNonPersonalCreator(
       `SELECT id FROM skill_sources
        WHERE created_by_user_id=?
          AND (scope<>'PERSONAL' OR owner_user_id IS NULL OR owner_user_id<>?)
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId, userId]
     ],
     [
@@ -844,33 +919,35 @@ async function assertUserNotReferencedAsNonPersonalCreator(
       `SELECT id FROM skill_favorites
        WHERE created_by_user_id=?
          AND (scope<>'PERSONAL' OR owner_user_id IS NULL OR owner_user_id<>?)
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId, userId]
     ],
     [
       'a conversation template as creator or updater',
       `SELECT id FROM conversation_templates
        WHERE created_by_user_id=? OR updated_by_user_id=?
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId, userId]
     ],
     [
       'a published conversation template version',
       `SELECT id FROM conversation_template_versions
        WHERE published_by_user_id=?
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId]
     ],
     [
       'a conversation template publish job as requester',
       `SELECT id FROM conversation_template_publish_jobs
        WHERE requested_by_user_id=?
-       LIMIT 1 FOR SHARE`,
+       LIMIT 1`,
       [userId]
     ]
   ];
   for (const [reference, sql, params] of checks) {
-    const [rows] = await connection.execute<RowDataPacket[]>(sql, [...params]);
+    const [rows] = await connection.execute<RowDataPacket[]>(lock ? sql + ' FOR SHARE' : sql, [
+      ...params
+    ]);
     if (Array.isArray(rows) && rows.length > 0) throw userInUseError(reference);
   }
 }
@@ -925,15 +1002,18 @@ async function lockedIds(
 async function assertPersonalSourcesAreNotUsedBySharedFavorites(
   connection: PoolConnection,
   userId: number,
-  sourceIds: readonly string[]
+  lockedSources?: readonly string[]
 ): Promise<void> {
-  if (sourceIds.length === 0) return;
+  if (lockedSources?.length === 0) return;
+  const sources = lockedSources
+    ? sqlPlaceholders(lockedSources)
+    : "SELECT id FROM skill_sources WHERE scope='PERSONAL' AND owner_user_id=?";
   const [rows] = await connection.execute<RowDataPacket[]>(
     `SELECT id FROM skill_favorites
-     WHERE source_id IN (${sqlPlaceholders(sourceIds)})
+     WHERE source_id IN (${sources})
        AND (owner_user_id IS NULL OR owner_user_id<>?)
-     LIMIT 1 FOR UPDATE`,
-    [...sourceIds, userId]
+     LIMIT 1${lockedSources ? ' FOR UPDATE' : ''}`,
+    [...(lockedSources ?? [userId]), userId]
   );
   if (Array.isArray(rows) && rows.length > 0)
     throw userInUseError('a personal Skill source favorited by another user');

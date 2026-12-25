@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+import { CredentialDocumentStore } from '@myagentroam/server-core/credential-document-store';
+import { NetworkProxyAccess } from './network-proxy-access.js';
+import { planOrganizationTransfer, moveOrganizationAssets } from './organization-transfer.js';
 import type { MiniAppAccessChanges } from '@myagentroam/server-core/mini-apps';
 import {
   emitAuditAfterCommit,
@@ -180,10 +184,22 @@ export class OrganizationService {
     return this.get(organizationId);
   }
 
-  async remove(actorUserId: number, organizationId: number): Promise<void> {
+  async deletionSummary(actorUserId: number, organizationId: number) {
+    return this.transfer(actorUserId, organizationId, { preview: true });
+  }
+
+  async remove(actorUserId: number, organizationId: number, confirmation?: unknown): Promise<void> {
+    await this.transfer(actorUserId, organizationId, { preview: false, confirmation });
+  }
+
+  private async transfer(
+    actorUserId: number,
+    organizationId: number,
+    operation: { preview: true } | { preview: false; confirmation: unknown }
+  ) {
     if (organizationId === 1) throw new Error('ROOT_ORGANIZATION_PROTECTED');
-    await requirePermission(this.authorization, actorUserId, 'ORG_MANAGE', organizationId, true);
     const connection = await this.database.raw.getConnection();
+    let notify: (() => void) | undefined;
     try {
       await connection.beginTransaction();
       await lockOrganizationReference(connection, 1, true);
@@ -222,143 +238,59 @@ export class OrganizationService {
         [organizationId]
       );
       if (apps.length) throw new Error('ORGANIZATION_NOT_EMPTY');
+      const now = this.now();
       const [tokenRows] = await connection.execute<RowDataPacket[]>(
-        'SELECT token_hash FROM node_registration_tokens WHERE owner_organization_id=? LIMIT 1 FOR UPDATE',
-        [organizationId]
+        'SELECT token_hash FROM node_registration_tokens WHERE owner_organization_id=? AND used_at IS NULL AND expires_at>? LIMIT 1 FOR UPDATE',
+        [organizationId, now]
       );
       if (tokenRows.length > 0) throw new Error('ORGANIZATION_NOT_EMPTY');
-      // Resource writers lock the same parent rows before adding dependent records.
-      for (const sql of [
-        'SELECT id FROM mar_agent_models WHERE owner_organization_id=? ORDER BY id FOR UPDATE',
-        'SELECT id FROM mar_agent_image_models WHERE owner_organization_id=? ORDER BY id FOR UPDATE',
-        'SELECT id FROM skill_sources WHERE owner_organization_id=? ORDER BY id FOR UPDATE',
-        'SELECT id FROM skill_favorites WHERE owner_organization_id=? ORDER BY id FOR UPDATE'
-      ])
-        await connection.execute(sql, [organizationId]);
-      const [externalFavorites] = await connection.execute<RowDataPacket[]>(
-        `SELECT favorite.id FROM skill_favorites favorite
-         JOIN skill_sources source ON source.id=favorite.source_id
-         WHERE source.owner_organization_id=?
-           AND (favorite.owner_organization_id IS NULL OR favorite.owner_organization_id<>?)
-         LIMIT 1 FOR SHARE`,
-        [organizationId, organizationId]
+      const [parents] = await connection.execute<RowDataPacket[]>(
+        'SELECT name FROM organizations WHERE id=? FOR UPDATE',
+        [parentId]
       );
-      if (externalFavorites.length > 0)
-        throw Object.assign(new Error('SKILL_SOURCE_IN_USE'), {
-          publicDetails:
-            'A Skill source owned by this organization is still referenced outside the organization.'
-        });
-      await connection.execute(
-        `UPDATE nodes SET owner_organization_id=?,updated_at=?
-         WHERE owner_type='ORGANIZATION' AND owner_organization_id=?`,
-        [parentId, this.now(), organizationId]
+      if (!parents[0]) throw new Error('ORGANIZATION_PARENT_NOT_FOUND');
+      // Membership reconciliation locks users before transfer locks the credential document.
+      const reconcile = operation.preview ? undefined : await this.miniApps?.(connection, {});
+      const store = new CredentialDocumentStore(this.database.raw, this.now);
+      const document = operation.preview
+        ? await store.readWithConnection(connection)
+        : await store.lockForUpdate(connection);
+      const { counts, sensitive, templates, credentials } = await planOrganizationTransfer(
+        connection,
+        organizationId,
+        parentId,
+        document,
+        new NetworkProxyAccess(this.database, this.authorization),
+        !operation.preview
       );
-      await connection.execute(
-        `UPDATE workspaces SET owner_organization_id=?
-         WHERE owner_type='ORGANIZATION' AND owner_organization_id=?`,
-        [parentId, organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM resource_grants
-         WHERE (resource_type='MODEL' AND model_id IN (
-           SELECT id FROM mar_agent_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         ))
-            OR (resource_type='CONNECTOR' AND connector_id IN (
-           SELECT id FROM mar_agent_image_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         ))`,
-        [organizationId, organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM user_mar_agent_model_orders
-         WHERE model_id IN (
-           SELECT id FROM mar_agent_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         )`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM connector_uploads WHERE instance_id IN (
-          SELECT id FROM mar_agent_image_models WHERE owner_organization_id=?
-        )`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM connector_workspace_overrides
-         WHERE instance_id IN (
-           SELECT id FROM mar_agent_image_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         )`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM connector_node_overrides
-         WHERE instance_id IN (
-           SELECT id FROM mar_agent_image_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         )`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM user_mar_agent_image_model_orders
-         WHERE image_model_id IN (
-           SELECT id FROM mar_agent_image_models
-           WHERE owner_type='ORGANIZATION' AND owner_organization_id=?
-         )`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE settings FROM system_settings settings
-         JOIN mar_agent_models model ON settings.setting_key IN (
-           CONCAT('mar_agent_model_config:',model.id),
-           CONCAT('mar_agent_resource_input:model:',model.id)
-         )
-         WHERE model.owner_type='ORGANIZATION' AND model.owner_organization_id=?`,
-        [organizationId]
-      );
-      await connection.execute(
-        'DELETE FROM resource_grants WHERE network_proxy_id IN (SELECT id FROM network_proxies WHERE owner_organization_id=?)',
-        [organizationId]
-      );
-      await connection.execute('DELETE FROM network_proxies WHERE owner_organization_id=?', [
-        organizationId
-      ]);
-      await connection.execute(
-        `DELETE FROM mar_agent_models
-         WHERE owner_type='ORGANIZATION' AND owner_organization_id=?`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM mar_agent_image_models
-         WHERE owner_type='ORGANIZATION' AND owner_organization_id=?`,
-        [organizationId]
-      );
-      await connection.execute(
-        `DELETE FROM resource_grants
-         WHERE grant_scope_organization_id=? OR target_organization_id=?`,
-        [organizationId, organizationId]
-      );
-      await connection.execute('DELETE FROM environment_secrets WHERE organization_id=?', [
-        organizationId
-      ]);
-      await connection.execute(
-        'DELETE FROM skill_versions WHERE favorite_id IN (SELECT id FROM skill_favorites WHERE owner_organization_id=?)',
-        [organizationId]
-      );
-      await connection.execute('DELETE FROM skill_favorites WHERE owner_organization_id=?', [
-        organizationId
-      ]);
-      await connection.execute('DELETE FROM skill_sources WHERE owner_organization_id=?', [
-        organizationId
-      ]);
-      await connection.execute('DELETE FROM mcp_catalog_entries WHERE owner_organization_id=?', [
-        organizationId
-      ]);
-      await connection.execute('DELETE FROM mcp_sources WHERE owner_organization_id=?', [
-        organizationId
-      ]);
+      const canInspect =
+        templates.length > 0 &&
+        (await this.authorization.actorContext(actorUserId, connection))?.role === 'ADMIN';
+      const summary = {
+        organizationId,
+        name: String(organization['name']),
+        parentId,
+        parentName: String(parents[0]['name']),
+        counts,
+        sensitive,
+        templates: canInspect ? templates : []
+      };
+      if (operation.preview) {
+        await connection.rollback();
+        return summary;
+      }
+      if (!isDeepStrictEqual(operation.confirmation, summary))
+        throw new Error('ORGANIZATION_TRANSFER_CHANGED');
+
+      await moveOrganizationAssets(connection, organizationId, parentId, now);
+      for (const credential of credentials) {
+        credential.ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: parentId };
+        credential.revision++;
+        credential.updatedAt = now;
+      }
+      if (credentials.length) await store.writeLocked(connection, document);
       await revokeOutOfScopeResourceGrants(connection);
+      const publish = await reconcile?.();
       emitAuditAfterCommit(this.database, connection, {
         eventType: 'organization.deleted',
         actorUserId,
@@ -366,17 +298,27 @@ export class OrganizationService {
         targetId: String(organizationId),
         targetName: String(rows[0]?.['name'] ?? organizationId),
         organizationId,
-        metadata: JSON.stringify({ parentOrganizationId: rows[0]?.['parent_organization_id'] })
+        metadata: JSON.stringify({ parentOrganizationId: parentId, counts })
       });
       await connection.execute('DELETE FROM organizations WHERE id=?', [organizationId]);
       await connection.commit();
       commitMysqlAudits(connection);
+      notify = publish;
+      return summary;
     } catch (error) {
       discardMysqlAudits(connection);
       await connection.rollback();
+      if ((error as { code?: string }).code === 'ER_DUP_ENTRY')
+        throw new Error('ORGANIZATION_TRANSFER_CONFLICT');
       throw error;
     } finally {
       connection.release();
+      // Notifications are projections. Never roll back or retry an already committed transfer.
+      try {
+        notify?.();
+      } catch {
+        console.warn('Organization transfer committed; Mini App notification failed');
+      }
     }
   }
 

@@ -95,6 +95,8 @@ const usageWithWindows = usageWithColumns.replace(
 const addUsageColumns = `ALTER TABLE model_usage_records ADD COLUMN ${usageCacheColumns.join(', ADD COLUMN ')}, ALGORITHM=INPLACE`;
 const addUsageIndex = `ALTER TABLE model_usage_records ADD ${usageWindowIndex}, ALGORITHM=INPLACE`;
 
+const accessBoundary = "`access_invalid_before` bigint unsigned NOT NULL DEFAULT '0'";
+const addAccessBoundary = 'ALTER TABLE users ADD COLUMN ' + accessBoundary;
 const dropTemplateNameIndex =
   'ALTER TABLE conversation_templates DROP INDEX conversation_templates_name';
 const templatesWithoutNameIndex = baseline.conversation_templates.replace(
@@ -128,10 +130,15 @@ function coreSchemaAt(version: number): MysqlSchema {
         '  \x60extension_generation\x60 int unsigned DEFAULT NULL,\n  PRIMARY KEY'
       )
     }),
-    ...(version >= 74 && { conversation_templates: templatesWithoutNameIndex })
+    ...(version >= 74 && { conversation_templates: templatesWithoutNameIndex }),
+    ...(version >= 75 && {
+      users: baseline.users
+        .replace('  `workbench_notes` json DEFAULT NULL,\n', '')
+        .replace('  PRIMARY KEY', '  ' + accessBoundary + ',\n  PRIMARY KEY')
+    })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(74);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(75);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -263,7 +270,7 @@ export const CORE_MYSQL_MIGRATIONS = [
       );
       if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       if (columns.length) await connection.query(retireNotes);
-      await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
+      await validateMysqlSchema(connection, { users: coreSchemaAt(70).users! });
     }
   },
   {
@@ -326,6 +333,19 @@ export const CORE_MYSQL_MIGRATIONS = [
       if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       if (rows.length) await connection.query(dropTemplateNameIndex);
       await validateMysqlSchema(connection, { conversation_templates: templatesWithoutNameIndex });
+    }
+  },
+  {
+    version: 75,
+    name: 'core_user_access_boundary',
+    checksum: createHash('sha256').update(addAccessBoundary).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [columns] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='access_invalid_before'"
+      );
+      if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!columns.length) await connection.query(addAccessBoundary);
+      await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
     }
   }
 ] as const;

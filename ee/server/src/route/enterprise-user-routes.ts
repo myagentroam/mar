@@ -15,10 +15,16 @@ import {
 type EnterpriseRole = 'ADMIN' | 'ORG_ADMIN' | 'MEMBER';
 
 export function registerEnterpriseUserRoutes(input: {
+  readonly onModelAccessChanged?: () => void;
   readonly app: FastifyInstance;
   readonly database: SessionLookup;
   readonly users: EnterpriseUserService;
   readonly publicOrigin: string | undefined;
+  readonly suspended: (
+    userId: number,
+    sessions: readonly string[],
+    nodes: readonly string[]
+  ) => void;
   readonly nodeControl: { revalidateUserAuthorizations(userId: number): Promise<void> };
 }): void {
   const { app, database, users, publicOrigin, nodeControl } = input;
@@ -54,6 +60,27 @@ export function registerEnterpriseUserRoutes(input: {
       return databaseError(reply, error);
     }
   });
+  app.patch<{ Params: { userId: string }; Body: { enabled?: unknown } }>(
+    '/api/enterprise/users/:userId/status',
+    async (request, reply) => {
+      const actor = writableActor(database, request, reply, publicOrigin);
+      if (!actor) return;
+      const userId = positiveId(request.params.userId);
+      const enabled = request.body?.enabled;
+      if (userId === undefined || typeof enabled !== 'boolean')
+        return sendError(reply, 400, 'USER_INPUT_INVALID');
+      try {
+        const change = await users.setEnabled(actor.userId, userId, enabled);
+        if (change) {
+          if (!enabled) input.suspended(userId, change.sessions, change.nodes);
+          await nodeControl.revalidateUserAuthorizations(userId);
+        }
+        return reply.code(204).send();
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
   app.patch<{
     Params: { userId: string };
     Body: { role?: unknown; organizationId?: unknown };
@@ -72,7 +99,10 @@ export function registerEnterpriseUserRoutes(input: {
         role,
         organizationId
       );
-      if (membershipChanged) await nodeControl.revalidateUserAuthorizations(userId);
+      if (membershipChanged) {
+        input.onModelAccessChanged?.();
+        await nodeControl.revalidateUserAuthorizations(userId);
+      }
       return reply.send({ user });
     } catch (error) {
       return databaseError(reply, error);
@@ -90,7 +120,10 @@ export function registerEnterpriseUserRoutes(input: {
       return sendError(reply, 400, 'USER_INPUT_INVALID');
     try {
       const { user, membershipChanged } = await users.update(actor.userId, userId, values);
-      if (membershipChanged) await nodeControl.revalidateUserAuthorizations(userId);
+      if (membershipChanged) {
+        input.onModelAccessChanged?.();
+        await nodeControl.revalidateUserAuthorizations(userId);
+      }
       return reply.send({ user });
     } catch (error) {
       return databaseError(reply, error);

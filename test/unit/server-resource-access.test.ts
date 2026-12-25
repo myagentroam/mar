@@ -20,7 +20,7 @@ import type { NodeUpgradeService } from '../../packages/server-core/src/node-upg
 
 const unrestrictedCredentialScope = {
   assertConnectorGrantWithinScope: async () => undefined,
-  lockConnectorCredentialDocument: async () => undefined,
+  lockCredentialDocument: async () => undefined,
   assertModelGrantWithinScope: async () => undefined
 };
 
@@ -644,10 +644,14 @@ describe('Server Node/Workspace ownership and grants', () => {
         targetOrganizationId: 1
       })
     ).rejects.toThrow('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
-    expect(credentialScopes.assertModelGrantWithinScope).toHaveBeenCalledWith('model-1', {
-      targetType: 'ORGANIZATION',
-      targetOrganizationId: 1
-    });
+    expect(credentialScopes.assertModelGrantWithinScope).toHaveBeenCalledWith(
+      'model-1',
+      {
+        targetType: 'ORGANIZATION',
+        targetOrganizationId: 1
+      },
+      fixture.connection
+    );
     expect(fixture.database.raw.execute).not.toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO resource_grants'),
       expect.any(Array)

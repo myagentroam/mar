@@ -2011,13 +2011,19 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'organizationUserManagementPage.usernameAndPasswordCopied': 'Username and password copied.',
   'organizationUserManagementPage.unableToAccessTheClipboardCopyThe':
     'Unable to access the clipboard. Copy the username and password manually.',
+  'organizationUserManagementPage.suspend': 'Suspend',
+  'organizationUserManagementPage.restore': 'Restore',
+  'organizationUserManagementPage.suspendConfirm':
+    'Suspend “{value0}”? Sign-in sessions, API keys and unused registration tokens will be revoked. Automations will pause. Personal data will be retained.',
+  'organizationUserManagementPage.restoreConfirm':
+    'Restore “{value0}”? A new sign-in is required. Old API keys stay revoked and automations must be restarted manually.',
   'organizationUserManagementPage.deletingRemovesPersonalNodesPersonalWorkspacesSessions':
-    'Deleting “{value0}” removes {value1} personal nodes, {value2} personal workspaces, {value3} sessions, {value4} external identities, and {value5} direct grants from the server. Directories and files on node hosts are not deleted.',
+    'Deleting “{value0}” removes {value1} personal nodes, {value2} personal workspaces, {value3} sessions, {value4} external identities, and {value5} direct grants from the server. Directories and files on node hosts are not deleted. Also removes automations ({value6}), models ({value7}), connectors ({value8}), credentials ({value9}), environment secrets ({value10}), apps and their data ({value11}), conversation entries ({value12}), projects ({value13}), proxies ({value14}), subscriptions ({value15}), memory and usage. This cannot be undone. SSO may still create a new account.',
   'organizationUserManagementPage.deleteUser': 'Delete User',
   'organizationUserManagementPage.deleteUser2': 'Delete user',
   'organizationUserManagementPage.cancel2': 'Cancel',
   'organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred':
-    'Delete “{value0}”? Its organization resources will be transferred to the parent organization.',
+    'Delete “{value0}” and move resources to “{value1}”? Nodes: {value2}, workspaces: {value3}, models: {value4}, connectors: {value5}, proxies: {value6}, credentials: {value7}, environment secrets: {value8} (inherited: {value9}), Skill sources: {value10}, favorites: {value11}, MCP sources: {value12}, entries: {value13}. Grants revoked: {value14}. Templates losing all grants: {value15}. {value16} Contact a system administrator to share again. Secrets may affect parent nodes and inheritance may extend to other teams or everyone at the root. This cannot be undone.',
   'organizationUserManagementPage.deleteOrganization': 'Delete Organization',
   'organizationUserManagementPage.deleteOrganization2': 'Delete organization',
   'organizationUserManagementPage.cancel3': 'Cancel',

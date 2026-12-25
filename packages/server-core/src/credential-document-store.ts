@@ -3,6 +3,7 @@ import {
   CODEX_CREDENTIAL_SETTING_KEY,
   CODEX_CREDENTIAL_DOCUMENT_VERSION,
   CODEX_MAX_DOCUMENT_BYTES,
+  CODEX_MAX_CREDENTIALS,
   parseCredentialDocument,
   type CredentialTransaction,
   type CredentialDocument,
@@ -23,14 +24,18 @@ export class CredentialDocumentStore implements CredentialDocumentAccess {
   }
 
   async readWithConnection(
-    connection: Pick<PoolConnection, 'execute'>
+    connection: Pick<PoolConnection, 'execute'>,
+    mode: 'snapshot' | 'current' = 'snapshot'
   ): Promise<CredentialDocument> {
-    return this.readUsing(connection);
+    return this.readUsing(connection, mode === 'current');
   }
 
-  private async readUsing(query: Pick<PoolConnection, 'execute'>): Promise<CredentialDocument> {
+  private async readUsing(
+    query: Pick<PoolConnection, 'execute'>,
+    current = false
+  ): Promise<CredentialDocument> {
     const [rows] = await query.execute<RowDataPacket[]>(
-      `SELECT setting_value FROM system_settings WHERE setting_key='${CODEX_CREDENTIAL_SETTING_KEY}'`
+      `SELECT setting_value FROM system_settings WHERE setting_key='${CODEX_CREDENTIAL_SETTING_KEY}'${current ? ' FOR SHARE' : ''}`
     );
     const raw = rows[0]?.['setting_value'];
     if (raw === undefined || raw === null)
@@ -74,9 +79,29 @@ export class CredentialDocumentStore implements CredentialDocumentAccess {
     }
   }
 
+  /** Persist a document returned by lockForUpdate; the calling transaction owns commit. */
+  async writeLocked(
+    connection: Pick<PoolConnection, 'execute'>,
+    document: CredentialDocument,
+    validateCommit?: () => void
+  ): Promise<void> {
+    if (document.credentials.length > CODEX_MAX_CREDENTIALS)
+      throw new Error('CODEX_CREDENTIAL_LIMIT_REACHED');
+    if (Buffer.byteLength(JSON.stringify(document)) > CODEX_MAX_DOCUMENT_BYTES)
+      throw new Error('CODEX_CREDENTIAL_STORE_LIMIT_REACHED');
+    const serialized = JSON.stringify(parseCredentialDocument(document));
+    validateCommit?.();
+    await connection.execute(
+      `UPDATE system_settings SET setting_value=CAST(? AS JSON),updated_at=?
+       WHERE setting_key='${CODEX_CREDENTIAL_SETTING_KEY}'`,
+      [serialized, this.now()]
+    );
+  }
+
   async mutate<T>(
     mutate: (document: CredentialDocument, connection: CredentialTransaction) => T | Promise<T>,
-    validateCommit?: () => void
+    validateCommit?: () => void,
+    lockOwner?: (connection: CredentialTransaction) => Promise<void>
   ): Promise<T> {
     const prior = this.#mutationTail;
     let release!: () => void;
@@ -88,17 +113,10 @@ export class CredentialDocumentStore implements CredentialDocumentAccess {
       const connection = await this.database.getConnection();
       try {
         await connection.beginTransaction();
+        await lockOwner?.(connection);
         const document = await this.lockForUpdate(connection);
         const result = await mutate(document, connection);
-        const serialized = JSON.stringify(parseCredentialDocument(document));
-        if (Buffer.byteLength(serialized) > CODEX_MAX_DOCUMENT_BYTES)
-          throw new Error('CODEX_CREDENTIAL_STORE_LIMIT_REACHED');
-        validateCommit?.();
-        await connection.execute(
-          `UPDATE system_settings SET setting_value=CAST(? AS JSON),updated_at=?
-           WHERE setting_key='${CODEX_CREDENTIAL_SETTING_KEY}'`,
-          [serialized, this.now()]
-        );
+        await this.writeLocked(connection, document, validateCommit);
         await connection.commit();
         return result;
       } catch (error) {

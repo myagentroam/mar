@@ -162,6 +162,7 @@ describe('Node conversation hosting connector integration', () => {
       sandboxPolicyVersion: 1,
       acceptsNewConversations: true,
       supportsExistingConversations: true,
+      supportsOptionalTemplateModels: true,
       capacity: 'AVAILABLE'
     });
     await expect(

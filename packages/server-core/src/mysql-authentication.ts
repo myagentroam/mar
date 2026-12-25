@@ -212,15 +212,15 @@ export class MysqlAuthenticationStorage {
 
   async createUserSession(
     userId: number,
-    metadata: { readonly ipAddress: string; readonly userAgent: string }
+    metadata: { readonly startedAt: number; readonly ipAddress: string; readonly userAgent: string }
   ): Promise<UserSession> {
     const connection = await this.raw.getConnection();
     try {
       await connection.beginTransaction();
       const timestamp = this.now();
       const [identityRows] = await connection.execute<RowDataPacket[]>(
-        'SELECT id,is_fixed_admin FROM users WHERE id=? AND enabled=TRUE FOR UPDATE',
-        [userId]
+        'SELECT id,is_fixed_admin FROM users WHERE id=? AND enabled=TRUE AND access_invalid_before<? FOR UPDATE',
+        [userId, metadata.startedAt]
       );
       const identity = identityRows[0];
       if (
@@ -444,15 +444,17 @@ export class MysqlAuthenticationStorage {
     userId: number,
     password: string,
     eventType: 'password_changed' = 'password_changed',
-    ipAddress?: string
+    ipAddress?: string,
+    startedAt?: number
   ): Promise<readonly string[]> {
     const connection = await this.raw.getConnection();
     try {
       await connection.beginTransaction();
-      await connection.execute(
-        'UPDATE users SET password_hash=?, must_change_password=FALSE, updated_at=? WHERE id=?',
-        [hashPassword(password), this.now(), userId]
+      const [changed] = await connection.execute<ResultSetHeader>(
+        'UPDATE users SET password_hash=?, must_change_password=FALSE, updated_at=? WHERE id=? AND enabled=TRUE AND access_invalid_before<?',
+        [hashPassword(password), this.now(), userId, startedAt ?? this.now()]
       );
+      if (!changed.affectedRows) throw new Error('USER_NOT_FOUND');
       const hashes = await this.revokeUserLoginSessions(connection, userId);
       const event = {
         eventType,

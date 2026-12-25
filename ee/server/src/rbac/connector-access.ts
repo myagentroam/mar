@@ -153,8 +153,7 @@ export function connectorAccess(
         await resources.assertCanUseWorkspace(scope.userId, scope.nodeId, scope.workspaceId);
       }
     },
-    lockConnectorCredentialDocument: (connection) =>
-      credentials.lockConnectorCredentialDocument(connection),
+    lockConnectorCredentialDocument: (connection) => credentials.lockCredentialDocument(connection),
     assertCodexBinding: (...args) => credentials.assertConnectorCredentialBinding(...args)
   };
 }

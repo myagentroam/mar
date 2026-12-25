@@ -122,6 +122,7 @@ describe('Server Codex credential routes', () => {
     expect(listed.statusCode).toBe(200);
     expect(fixture.credentials.list).toHaveBeenCalledWith(1);
     expect(listed.json()).toMatchObject({
+      orphanIds: ['missing-owner'],
       credentials: [{ id: 'credential-1', accountId: 'account-secret' }]
     });
 
@@ -297,6 +298,7 @@ describe('Server Codex credential routes', () => {
     });
     expect(listed.statusCode).toBe(200);
     expect(fixture.credentials.list).toHaveBeenCalledWith(7);
+    expect(listed.json()).not.toHaveProperty('orphanIds');
 
     const imported = await app.inject({
       method: 'POST',
@@ -358,6 +360,7 @@ function routeFixture(
     })),
     loginAttempt: vi.fn(async () => ({ id: 'attempt-1', status: 'PENDING' })),
     cancelLogin: vi.fn(async () => undefined),
+    orphanSummary: vi.fn(async (userId: number) => (userId === 1 ? ['missing-owner'] : undefined)),
     list: vi.fn(async () => [summary]),
     details: vi.fn(async () => ({
       credential: summary,

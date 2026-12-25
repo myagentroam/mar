@@ -174,7 +174,11 @@ export class ServerDatabase {
     return id;
   }
 
-  deleteUser(userId: number, actorUserId: number): readonly string[] | undefined {
+  deleteUser(
+    userId: number,
+    actorUserId: number,
+    _confirmation?: unknown
+  ): readonly string[] | undefined {
     const user = this.raw.prepare('SELECT is_admin FROM users WHERE id = ?').get(userId) as
       SqlRow | undefined;
     if (user === undefined) return undefined;

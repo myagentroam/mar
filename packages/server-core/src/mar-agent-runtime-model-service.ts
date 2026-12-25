@@ -276,7 +276,11 @@ export class MarAgentRuntimeModelService {
     readonly runtimeScopeId: string;
     readonly model: MarAgentRuntimeModelConfiguration;
   }> {
-    const available = await this.#models.storedConfigurationsForUser(context.userId);
+    const available = await this.#models.storedConfigurationsForUser(
+      context.userId,
+      false,
+      context.selectedModelId
+    );
     const selected = available.find(
       (value) => value.id === context.selectedModelId && value.enabled
     );

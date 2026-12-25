@@ -29,7 +29,17 @@ describe('Workspace execution boundary across Server and Node', () => {
         return [[{ owner_type: 'PERSONAL', owner_user_id: 7 }], []];
       throw new Error('UNEXPECTED_QUERY');
     });
-    const access = new ResourceAccessService({ raw: { execute } } as never, {} as never);
+    let enabled = true;
+    const access = new ResourceAccessService(
+      { raw: { execute } } as never,
+      {
+        actorContext: async () => (enabled ? { role: 'MEMBER', organizationId: 1 } : undefined)
+      } as never
+    );
+    enabled = false;
+    expect(await access.canUseWorkspace(7, 'node-a', 'workspace-a')).toBe(false);
+    expect(await access.canUseNode(8, 'node-a')).toBe(false);
+    enabled = true;
     expect(await access.canRelay(7, 'node-a', 'automation.changed', {}, 'workspace-a')).toBe(true);
     expect(await access.canRelay(8, 'node-a', 'automation.changed', {}, 'workspace-a')).toBe(false);
     expect(await access.canRelay(7, 'node-a', 'automation.changed', {})).toBe(false);
@@ -55,7 +65,10 @@ describe('Workspace execution boundary across Server and Node', () => {
             }
           }
         } as never,
-        { authorize: async () => ({ allowed: false }) } as never
+        {
+          actorContext: async () => ({ role: 'MEMBER', organizationId: 1 }),
+          authorize: async () => ({ allowed: false })
+        } as never
       );
       expect(await access.canUseWorkspace(7, 'node-a', 'workspace-a')).toBe(true);
       expect(await access.canRelay(7, 'node-a', operation, {}, 'workspace-a')).toBe(false);
@@ -74,7 +87,8 @@ describe('Workspace execution boundary across Server and Node', () => {
             if (sql.includes('FROM nodes'))
               return [[{ owner_type: 'ORGANIZATION', owner_organization_id: 2 }], []];
             if (sql.includes('FROM resource_grants')) {
-              expect(values).toEqual([7, 'NODE', 'NODE:node-a:', 7]);
+              expect(sql).toContain("grant_record.resource_type='NODE'");
+              expect(values).toEqual([7, 'NODE:node-a:', 7]);
               return [granted ? [{}] : [], []];
             }
             throw new Error('UNEXPECTED_QUERY');
@@ -134,6 +148,7 @@ describe('Workspace execution boundary across Server and Node', () => {
         }
       } as never,
       {
+        actorContext: async () => ({ role: 'MEMBER', organizationId: 1 }),
         authorize: async () => {
           throw new Error('UNEXPECTED_ORGANIZATION_POLICY');
         }

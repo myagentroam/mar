@@ -42,6 +42,7 @@ export function database(
     readonly userOrganizations?: Readonly<Record<number, number>>;
     readonly scopedOrganizationIds?: readonly number[];
     readonly modelGrants?: readonly Record<string, unknown>[];
+    readonly boundModels?: readonly Record<string, unknown>[];
   } = {}
 ) {
   let document: unknown = { version: options.version ?? 3, credentials };
@@ -60,6 +61,12 @@ export function database(
         })),
         []
       ];
+    if (
+      sql.includes('SELECT id FROM organizations WHERE id=? FOR SHARE') ||
+      sql.includes('SELECT id FROM users WHERE id=? AND enabled=1 FOR SHARE')
+    )
+      return [[{ id: parameters[0] }], []];
+    if (sql.includes('SELECT id FROM organizations WHERE id IN')) return [[{ id: 1 }], []];
     if (sql.includes('SELECT organization_id FROM users WHERE id=?')) {
       const organizationId = options.userOrganizations?.[Number(parameters[0])];
       return [organizationId === undefined ? [] : [{ organization_id: organizationId }], []];
@@ -72,6 +79,8 @@ export function database(
         options.scopedOrganizationIds?.includes(organizationId) === true;
       return [allowed ? [{ present: 1 }] : [], []];
     }
+    if (sql.includes('FROM mar_agent_models') && sql.includes('owner_organization_id'))
+      return [options.boundModels ?? [], []];
     if (sql.includes('FROM resource_grants') && sql.includes('model_id'))
       return [options.modelGrants ?? [], []];
     return [[], []];

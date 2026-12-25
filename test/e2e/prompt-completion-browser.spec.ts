@@ -795,7 +795,7 @@ for (const mode of ['workspace'] as const) {
       await expect(editor).toHaveAttribute('placeholder', 'Fixture message placeholder');
       await expect.poll(placeholderSize).toBe('14px');
       await page.evaluate(() => {
-        document.documentElement.style.setProperty('--mar-font-size-body', '1.125rem');
+        document.documentElement.style.setProperty('--mar-font-size-input', '1.125rem');
       });
       await expect(editor).toHaveCSS('font-size', '18px');
       await expect.poll(placeholderSize).toBe('18px');

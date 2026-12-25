@@ -12,6 +12,7 @@ import {
 } from '../util/http-request.js';
 
 export function registerOrganizationRoutes(input: {
+  readonly onModelAccessChanged?: () => void;
   readonly app: FastifyInstance;
   readonly database: SessionLookup;
   readonly organizations: OrganizationService;
@@ -65,6 +66,7 @@ export function registerOrganizationRoutes(input: {
           organizationId,
           request.body.parentOrganizationId
         );
+        input.onModelAccessChanged?.();
         await nodeControl.revalidateOrganizationAuthorizations();
         return reply.send({ organization });
       }
@@ -77,6 +79,20 @@ export function registerOrganizationRoutes(input: {
       return databaseError(reply, error);
     }
   });
+  app.get<{ Params: { organizationId: string } }>(
+    '/api/organizations/:organizationId/deletion-summary',
+    async (request, reply) => {
+      const actor = protectedAdmin(database, request, reply);
+      if (!actor) return;
+      const id = positiveId(request.params.organizationId);
+      if (id === undefined) return sendError(reply, 400, 'ORGANIZATION_ID_INVALID');
+      try {
+        return reply.send({ summary: await organizations.deletionSummary(actor.userId, id) });
+      } catch (error) {
+        return databaseError(reply, error);
+      }
+    }
+  );
   app.delete<{ Params: { organizationId: string } }>(
     '/api/organizations/:organizationId',
     async (request, reply) => {
@@ -85,8 +101,13 @@ export function registerOrganizationRoutes(input: {
       const organizationId = positiveId(request.params.organizationId);
       if (organizationId === undefined) return sendError(reply, 400, 'ORGANIZATION_ID_INVALID');
       try {
-        await organizations.remove(actor.userId, organizationId);
-        await nodeControl.revalidateOrganizationAuthorizations();
+        await organizations.remove(actor.userId, organizationId, request.body);
+        input.onModelAccessChanged?.();
+        await nodeControl
+          .revalidateOrganizationAuthorizations()
+          .catch(() =>
+            request.log.warn('Organization transfer committed; authorization refresh failed')
+          );
         return reply.code(204).send();
       } catch (error) {
         return databaseError(reply, error);

@@ -93,6 +93,7 @@ export async function conversationHostingCapability(
     sandboxPolicyVersion: LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION,
     acceptsNewConversations: capacity !== 'FULL',
     supportsExistingConversations: true,
+    supportsOptionalTemplateModels: true,
     capacity
   };
 }

@@ -85,10 +85,7 @@ export function registerPromptCompletionRoutes(input: {
         revalidate
       };
     },
-    canUseModel: async (userId, modelId) =>
-      (await models.storedConfigurationsForUser(userId)).some(
-        (model) => model.id === modelId && model.enabled
-      ),
+    canUseModel: (userId, modelId) => models.canUseEnabledModel(userId, modelId),
     forward: (actor, nodeId, _target, operation, data, workspaceId) =>
       nodeControl.requestNode(
         nodeId,

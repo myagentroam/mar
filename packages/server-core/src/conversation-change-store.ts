@@ -1,6 +1,6 @@
 import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
-import { lockMysqlUsers, withMysqlTransaction } from './mysql-reference-store.js';
+import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
   asSafeNumber,
   deleteDirectoryRow,
@@ -54,6 +54,20 @@ export class ConversationChangeStore {
       // Serialize the response and outbox on the existing intent before either locks
       // the missing directory key: two gap locks would block the winning INSERT.
       let intent: IntentRow | undefined;
+      // A retired owner cannot accept a replay from an offline Node. Do not recreate directory rows.
+      const [owner] = await connection.execute<RowDataPacket[]>(
+        `SELECT id FROM users WHERE id=? FOR ${change.kind === 'created' && change.forkSourceId ? 'UPDATE' : 'SHARE'}`,
+        [userId]
+      );
+      if (!owner.length)
+        return {
+          changed: false,
+          item: null,
+          userId,
+          nodeId,
+          conversationId: change.conversationId,
+          directoryVersion: change.version
+        };
       let projectId: string | null = null;
       if (change.kind === 'created' && change.version === 1) {
         const [intents] = await connection.execute<IntentRow[]>(
@@ -76,9 +90,6 @@ export class ConversationChangeStore {
           };
         }
         if (intent?.conversation_id === null && intent.template_id === change.templateId) {
-          // Even distinct sources can share a Copy number sequence. Serialize new forks
-          // before locking any directory gaps, not replays or ordinary creates.
-          if (change.forkSourceId) await lockMysqlUsers(connection, [userId], true);
           // Project moves and deletion also acquire the project before directory rows.
           if (
             intent.project_id !== null &&

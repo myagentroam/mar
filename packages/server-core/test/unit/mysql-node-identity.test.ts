@@ -6,6 +6,8 @@ function fixture() {
   const connection = {
     beginTransaction: vi.fn(async () => undefined),
     execute: vi.fn(async (sql: string, values: readonly unknown[] = []) => {
+      if (sql.includes('SELECT token_hash FROM node_registration_tokens'))
+        return [[{ token_hash: values[0] }], []];
       if (sql.includes('SELECT id FROM users')) return [[{ id: values[0] }], []];
       return [{ affectedRows: 1 }, []];
     }),
@@ -51,6 +53,7 @@ describe('shared Node identity persistence', () => {
         ).toBe(false);
       }
       const [query, values] = connection.execute.mock.calls[0]!;
+      expect(query).toContain('u.enabled=1');
       expect(query).toContain('used_at IS NULL');
       expect(query).toContain("owner_type='PERSONAL'");
       expect(query).toContain('FOR UPDATE');
