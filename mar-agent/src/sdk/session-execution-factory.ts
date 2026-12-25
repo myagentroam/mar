@@ -426,11 +426,10 @@ export function createSessionExecutionFactory(ports: {
         await host.prepareExecution?.(sessionId, controller.signal);
         await refreshSessionAdapters(executionModelGeneration);
         const {
-          todo,
           contextRecords: storedContextRecords,
           generation: contextualWorldStateGeneration,
           world: initialContextualWorldState
-        } = await sessionRuntime.restoreExecutionState(store, sessionWriterOwner);
+        } = await sessionRuntime.restoreExecutionState(store);
         // A just-received input is not part of the prior model context or usage boundary.
         const contextRecords =
           received === undefined
@@ -841,7 +840,6 @@ export function createSessionExecutionFactory(ports: {
           sessionWriterOwner,
           selectedModel,
           permissionPolicy,
-          todo,
           waitInterrupt,
           skills: instructionContext?.skills ?? new Map(),
           publishSkillContext: (name, content, signal) =>

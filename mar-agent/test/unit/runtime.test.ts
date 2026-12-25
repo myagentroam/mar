@@ -175,36 +175,6 @@ class WorkflowAdapter implements ModelAdapter {
   }
 }
 
-class SessionContinuationAdapter implements ModelAdapter {
-  readonly configuration = model;
-  calls = 0;
-  readonly requests: ModelRequest[] = [];
-  constructor(private readonly terminal: 'complete' | 'cancel' | 'fail' = 'complete') {}
-  async *start(request: ModelRequest, signal: AbortSignal): AsyncIterable<ModelEvent> {
-    this.requests.push(request);
-    this.calls++;
-    if (this.calls === 1) {
-      yield {
-        type: 'client_tool.call',
-        callId: 'sleep',
-        name: 'sleep',
-        arguments: { durationMs: 1 }
-      };
-      yield { type: 'completed', reason: 'tool_use' };
-      return;
-    }
-    if (this.terminal === 'cancel')
-      await new Promise<never>((_resolve, reject) => {
-        const cancel = () => reject(signal.reason);
-        if (signal.aborted) cancel();
-        else signal.addEventListener('abort', cancel, { once: true });
-      });
-    if (this.terminal === 'fail') throw new Error('Simulated provider failure.');
-    yield { type: 'text.completed', itemId: 'final', text: 'continued' };
-    yield { type: 'completed', reason: 'completed' };
-  }
-}
-
 class HistoryAdapter implements ModelAdapter {
   readonly configuration = model;
   readonly requests: ModelRequest[] = [];
@@ -2412,7 +2382,7 @@ describe('agent runtime', () => {
     await host.dispose();
   });
 
-  it('executes question only through Plan while exposing one unified Todo tool', async () => {
+  it('executes question only through Plan without exposing retired Todo tools', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-runtime-workflow-'));
     homes.push(home);
     const workspace = join(home, 'workspace');
@@ -2459,7 +2429,7 @@ describe('agent runtime', () => {
     );
     expect((await runHandle.result()).finalAnswer).toBe('selected');
     for (const request of adapter.requests) {
-      expect(request.tools.map((tool) => tool.name)).toContain('todo');
+      expect(request.tools.map((tool) => tool.name)).not.toContain('todo');
       expect(request.tools.map((tool) => tool.name)).not.toContain('todo_read');
       expect(request.tools.map((tool) => tool.name)).not.toContain('todo_write');
       expect(effectiveInstructions(request)).not.toContain('todo_read');
@@ -2468,50 +2438,45 @@ describe('agent runtime', () => {
     await agent.dispose();
   });
 
-  it('preserves legacy Todo history across cancellation, failure and reopen without registering legacy tools', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'mar-runtime-session-todo-'));
+  it('keeps historical tool messages across cancellation, failure and reopen without registering the tool', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-runtime-reopen-'));
     homes.push(home);
     const workspace = join(home, 'workspace');
     await mkdir(workspace);
-    const items = [
-      { id: 'inspect', step: 'Inspect implementation', status: 'completed' },
-      { id: 'fix', step: 'Implement requested change', status: 'completed' },
-      { id: 'verify', step: 'Verify requested change', status: 'in_progress' }
-    ];
     const store = await JsonlSessionStore.open(home);
-    const stored = await store.createSession({ workspace, title: 'Legacy Session Todo' });
+    const stored = await store.createSession({ workspace, title: 'Reopen' });
+    const tool = { name: 'previous_extension', callId: 'previous-call' };
+    const history = [
+      { ...tool, role: 'tool_call', arguments: { key: 'a' }, content: '' },
+      { ...tool, role: 'tool', content: 'Previous result' }
+    ];
     try {
-      for (const revision of [1, 2, 3]) {
-        await store.append(stored.id, {
-          type: 'todo.updated',
-          payload: { revision, items: items.slice(0, revision) }
-        });
-      }
-      await store.append(stored.id, {
-        type: 'model.context',
-        payload: {
-          role: 'tool_call',
-          name: 'todo_write',
-          callId: 'legacy-todo',
-          arguments: { items },
-          content: ''
-        }
-      });
-      await store.append(stored.id, {
-        type: 'model.context',
-        payload: {
-          role: 'tool',
-          name: 'todo_write',
-          callId: 'legacy-todo',
-          content: '{"revision":3,"count":3}'
-        }
-      });
+      for (const payload of history)
+        await store.append(stored.id, { type: 'model.context', payload });
     } finally {
       await store.close();
     }
-
-    for (const terminal of ['cancel', 'fail', 'complete'] as const) {
-      const adapter = new SessionContinuationAdapter(terminal);
+    for (const status of ['cancelled', 'failed', 'completed'] as const) {
+      const requests: ModelRequest[] = [];
+      const adapter: ModelAdapter = {
+        configuration: model,
+        async *start(request): AsyncIterable<ModelEvent> {
+          requests.push(request);
+          if (status === 'cancelled') {
+            yield {
+              type: 'client_tool.call',
+              callId: 'pause',
+              name: 'sleep',
+              arguments: { durationMs: 30000 }
+            };
+            yield { type: 'completed', reason: 'tool_use' };
+            return;
+          }
+          if (status === 'failed') throw new Error('Simulated provider failure.');
+          yield { type: 'text.completed', itemId: 'answer', text: 'continued' };
+          yield { type: 'completed', reason: 'completed' };
+        }
+      };
       const agent = await createMarAgent(
         {
           mode: 'normal',
@@ -2522,54 +2487,20 @@ describe('agent runtime', () => {
       );
       try {
         const session = await agent.openSession(stored.id);
-        const handle = session.run({ prompt: 'Continue the historical task.' });
-        const events = [];
-        for await (const event of handle) {
-          events.push(event);
-          if (terminal === 'cancel' && event.type === 'sleep.started') handle.cancel();
-        }
+        const handle = session.run({ prompt: 'Continue.' });
+        for await (const event of handle) if (event.type === 'sleep.started') handle.cancel();
         expect(await handle.result()).toMatchObject({
-          status:
-            terminal === 'cancel' ? 'cancelled' : terminal === 'fail' ? 'failed' : 'completed',
-          ...(terminal === 'fail' ? { errorCode: 'MAR_AGENT_EXECUTION_FAILED' } : {})
+          status,
+          ...(status === 'failed' ? { errorCode: 'MAR_AGENT_EXECUTION_FAILED' } : {})
         });
-        expect(events.some((event) => event.type === 'todo.updated')).toBe(false);
-        for (const request of adapter.requests) {
-          const names = request.tools.map((tool) => tool.name);
-          expect(names).toContain('todo');
-          expect(names).not.toContain('todo_read');
-          expect(names).not.toContain('todo_write');
-        }
-        expect(adapter.requests[0]!.messages).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              role: 'tool_call',
-              name: 'todo_write',
-              callId: 'legacy-todo',
-              arguments: { items }
-            }),
-            expect.objectContaining({
-              role: 'tool',
-              name: 'todo_write',
-              callId: 'legacy-todo',
-              content: '{"revision":3,"count":3}'
-            })
-          ])
-        );
+        expect(
+          requests[0]!.messages.filter(
+            (message) => 'callId' in message && message.callId === tool.callId
+          )
+        ).toMatchObject(history);
+        expect(requests[0]!.tools.map((entry) => entry.name)).not.toContain(tool.name);
       } finally {
         await agent.dispose();
-      }
-      const reopened = await JsonlSessionStore.open(home);
-      try {
-        expect((await reopened.readExecutionState(stored.id)).todo).toEqual({ revision: 3, items });
-        const snapshots = (await reopened.read(stored.id)).filter(
-          (record) => record.type === 'todo.updated'
-        );
-        expect(
-          snapshots.map((record) => (record.payload as { revision: number }).revision)
-        ).toEqual([1, 2, 3]);
-      } finally {
-        await reopened.close();
       }
     }
   });

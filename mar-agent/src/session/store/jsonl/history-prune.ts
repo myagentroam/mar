@@ -54,7 +54,7 @@ export function indexedPruneSkip(meta: SessionMeta, maxBytes: number) {
 }
 
 /** Walk backward only until an earlier checkpoint cannot improve the distance to the target.
- * A missing non-model baseline cannot restore Code Mode, extensions or Todo by itself. */
+ * A missing non-model baseline cannot restore Code Mode or extensions by itself. */
 export async function selectPruneTail(
   meta: SessionMeta,
   paths: readonly string[],

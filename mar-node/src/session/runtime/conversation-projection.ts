@@ -363,7 +363,6 @@ function projectableConversationKind(value: string): boolean {
     value === 'approval_request' ||
     value === 'user_input_request' ||
     value === 'plan' ||
-    value === 'todo_list' ||
     value === 'file_change' ||
     value === 'context_compaction' ||
     value === 'unknown' ||

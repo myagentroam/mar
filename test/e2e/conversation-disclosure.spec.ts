@@ -12,7 +12,7 @@ test('Static timeline records align without a toggle or a second title line', as
   const titleHeight = await command
     .locator('strong')
     .evaluate((el) => el.getBoundingClientRect().height);
-  for (const id of ['image', 'files', 'tasks', 'plan']) {
+  for (const id of ['image', 'files', 'plan']) {
     const row = page.locator(`[data-entry-key$=":static-${id}"]`);
     await expect(row.locator('summary')).toHaveCount(0);
     await expect(row.locator('.conversation-record-icon')).toBeVisible();
@@ -247,33 +247,6 @@ for (const [width, theme] of [
     await page.setViewportSize({ width, height: 1000 });
     await page.goto(`${fixture.url}conversation-style.html?detail-surfaces=1&theme=${theme}`);
 
-    const tasks = page.locator('.task-list');
-    await expect(tasks).toHaveAttribute('open', '');
-    const taskIcon = tasks.locator(':scope > summary > [data-mar-icon="task-list"]');
-    await expect(taskIcon).toHaveCount(1);
-    await expect(tasks.locator(':scope > summary > .conversation-record-icon')).toHaveCount(1);
-    await expect(taskIcon).toBeVisible();
-    await expect(taskIcon).toHaveAttribute('aria-hidden', 'true');
-    const fileIcon = page.locator(
-      '.conversation-file-change-details > summary > .conversation-record-icon'
-    );
-    const iconStyle = await fileIcon.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { width: style.width, height: style.height, color: style.color };
-    });
-    for (const [property, value] of Object.entries(iconStyle))
-      await expect(taskIcon).toHaveCSS(property, value);
-    await tasks.locator(':scope > summary').screenshot({
-      path: testInfo.outputPath('task-list-heading.png')
-    });
-    await expect(tasks.locator('.task-list-items > li')).toHaveCount(3);
-    await tasks.locator(':scope > summary').click();
-    await expect(tasks.locator('.mar-conversation-detail-body')).toHaveCount(0);
-    await expect(taskIcon).toHaveCount(1);
-    await expect(taskIcon).toBeVisible();
-    await tasks.locator(':scope > summary').click();
-    await expect(tasks.locator('.task-list-items > li')).toHaveCount(3);
-
     const files = page.locator('.conversation-file-change-details');
     await files.locator(':scope > summary').click();
     await expect(files.locator('.conversation-file-change-list > li')).toHaveCount(2);
@@ -326,11 +299,7 @@ for (const [width, theme] of [
         };
       });
     expect(toolSurface.background).not.toBe('rgba(0, 0, 0, 0)');
-    // The task list reserves a compact heading for its copy action.
-    const taskPadding = await page.evaluate(
-      () => `${parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.5}px`
-    );
-    for (const owner of [tasks, files, plan, image, fallback]) {
+    for (const owner of [files, plan, image, fallback]) {
       const surface = owner.locator('.conversation-content-detail');
       await expect(surface).toBeVisible();
       await surface.scrollIntoViewIfNeeded();
@@ -347,7 +316,7 @@ for (const [width, theme] of [
             paddingLeft: style.paddingLeft
           };
         })
-      ).toEqual(owner === tasks ? { ...toolSurface, paddingTop: taskPadding } : toolSurface);
+      ).toEqual(toolSurface);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true

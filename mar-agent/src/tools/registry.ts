@@ -8,7 +8,6 @@ import { executeQuestion, questionToolDefinition } from './agent/question.js';
 import { readToolDefinition } from './local/read.js';
 import type { ToolRuntimeContext } from './runtime-context.js';
 import { executeSkill, skillToolDefinition } from './agent/skill.js';
-import { executeTodo, todoToolDefinition } from './agent/todo-tool.js';
 import { executeToolSearch, toolSearchToolDefinition } from './mcp/tool-search.js';
 import { viewImageToolDefinition } from './local/view-image.js';
 import { executeSleep, sleepToolDefinition } from './agent/sleep.js';
@@ -29,7 +28,6 @@ export const BUILTIN_TOOL_DEFINITIONS: readonly ClientToolDefinition[] = [
   codeExecWaitToolDefinition,
   applyPatchToolDefinition,
   questionToolDefinition,
-  todoToolDefinition,
   thoughtToolDefinition,
   sleepToolDefinition
 ];
@@ -50,7 +48,6 @@ export const AGENT_TOOL_HANDLERS: ReadonlyMap<string, RuntimeHandler> = new Map<
   [videoRead.name, (args, ctx) => runMedia('video_read', args, ctx)],
   [viewVideoWithAudio.name, (args, ctx) => runMedia('view_video', args, ctx)],
   ['tool_search', executeToolSearch],
-  ['todo', executeTodo],
   [thoughtToolDefinition.name, executeThought],
   ['question', executeQuestion]
 ]);

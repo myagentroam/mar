@@ -35,7 +35,7 @@ export function mergeSessionDerivedCache(current: SessionMeta, cached: SessionMe
   return {
     ...current,
     resume: {
-      ...(current.resume ?? { version: 1, todoRevision: 0 }),
+      ...(current.resume ?? { version: 1 }),
       ...(count ? { userTurns: cached.resume!.userTurns } : {}),
       ...(preview ? { firstUserMessageIndexed: true } : {}),
       ...(!preview || cached.resume?.firstUserMessagePreview === undefined

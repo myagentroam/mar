@@ -1928,59 +1928,6 @@ describe('MAR Agent managed run projection', () => {
     ]);
   });
 
-  it('projects structured Todo state into the shared task-list protocol item', () => {
-    const [taskList] = new MarAgentConversationNormalizer().normalize({
-      ...base,
-      type: 'todo.updated',
-      revision: 1,
-      items: [
-        { id: 'one', step: 'Inspect', status: 'pending' },
-        { id: 'two', step: 'Implement', status: 'in_progress' },
-        { id: 'three', step: 'Verify', status: 'completed' }
-      ]
-    });
-
-    expect(taskList).toMatchObject({
-      itemId: 'mar-agent-todo-list:event',
-      kind: 'todo_list',
-      status: 'COMPLETED',
-      payload: {
-        items: [
-          { id: 'one', text: 'Inspect', status: 'PENDING' },
-          { id: 'two', text: 'Implement', status: 'IN_PROGRESS' },
-          { id: 'three', text: 'Verify', status: 'COMPLETED' }
-        ]
-      }
-    });
-    expectNormalizedItemsValid(taskList === undefined ? [] : [taskList]);
-  });
-
-  it('projects each Todo write into an independent task-list card by event identity', () => {
-    const normalizer = new MarAgentConversationNormalizer();
-    const first = normalizer.normalize({
-      ...base,
-      eventId: 'todo-event-1',
-      type: 'todo.updated',
-      revision: 1,
-      items: [{ id: 'one', step: 'Inspect', status: 'in_progress' }]
-    });
-    const second = normalizer.normalize({
-      ...base,
-      eventId: 'todo-event-2',
-      executionId: 'later-execution',
-      type: 'todo.updated',
-      revision: 2,
-      items: [{ id: 'one', step: 'Inspect', status: 'completed' }]
-    });
-
-    expect(first[0]?.itemId).toBe('mar-agent-todo-list:todo-event-1');
-    expect(second[0]?.itemId).toBe('mar-agent-todo-list:todo-event-2');
-    expect(first[0]?.itemId).not.toBe(second[0]?.itemId);
-    expect(first[0]?.merge).toBeUndefined();
-    expect(second[0]?.merge).toBeUndefined();
-    expectNormalizedItemsValid([...first, ...second]);
-  });
-
   it('keeps apply_patch as a regular tool projection when structured results are absent from old history', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const started = normalizer.normalize({

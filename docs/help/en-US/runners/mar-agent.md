@@ -180,7 +180,7 @@ An accepted [Steer message](../workbench/composer.md) withdraws foreground calls
 
 **Check for sensitive information before sending messages in a regular Workspace on an organization-shared Node.** In Enterprise Edition, the Server can retain accepted user messages, including the first message and follow-ups, in the [audit log](../administration/audit.md). Authorized administrators can read the text in individual event details. This does not apply to personal Nodes or conversations. The audit log does not store Agent replies.
 
-In regular Workspaces, native Session history is stored under `~/.mar/agent/sessions/` for the Node service account. MAR Agent supports planning, Compact, questions, MCP, images, and subagents. Use `todo` with `action: read | write` to view or replace the current session's task list; an empty list clears it. Each child Agent has its own conversation and history. The default list shows only your root conversations. Collaboration supports a root, child, and grandchild, but not a fourth level.
+In regular Workspaces, native Session history is stored under `~/.mar/agent/sessions/` for the Node service account. MAR Agent supports planning, Compact, questions, MCP, images, and subagents. Each child Agent has its own conversation and history. The default list shows only your root conversations. Collaboration supports a root, child, and grandchild, but not a fourth level.
 
 The Agent can load Skills configured for a Workspace or user when needed; you usually do not need to name a Skill in a prompt. For duplicate names, Workspace Skills take precedence over user Skills, followed by built-ins. Skills provide guidance but cannot change tool permissions or Node access limits.
 
@@ -406,7 +406,7 @@ Use `state` to share data and functions between cells in a session. For example,
 
 Assigning to the same name replaces its value, even when switching between data and functions. Data and functions share a limit of 256 entries. If a write exceeds the entry count or total size limit, the least recently used entries are removed, regardless of type. Use `Object.keys(state)` to check what remains. To remove the example entries, use `delete state.n` and `delete state.add`.
 
-Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and the Todo list and does not undo completed tool actions.
+Write the heredoc inside the function to save the text with it. Variables outside the function are not saved with it. If the value is too large to save, shorten the text or pass it as an argument when calling the function. Context compaction preserves saved state and does not undo completed tool actions.
 
 Cells support top-level `await` and `Promise.all`, but have no Node.js globals, module imports, or direct file/network APIs. Call permitted tools with `tools.NAME(input)`; each tool still applies its own authorization checks. Use `observe.result(result)` or `observe.text(value)` to select evidence for the model. For file contents, use `result.data.results[0].text`, not the line-numbered `content` display.
 

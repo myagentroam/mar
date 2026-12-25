@@ -24,7 +24,6 @@ import {
   type ExtensionJsonValue
 } from '../../extension-checkpoint.js';
 import { acquireFileLock } from '../../../storage/file-lock.js';
-import { todoItemsFromSnapshot, type TodoSnapshot } from '../../todo.js';
 import {
   applyCodeModeStateMutations,
   codeModeSnapshot,
@@ -536,7 +535,6 @@ export class JsonlSessionStore implements SessionStore {
       resume: {
         version: 1,
         userTurns: 0,
-        todoRevision: 0,
         state: emptyStateLocators(),
         executionModelIndexed: true,
         firstUserMessageIndexed: true
@@ -1400,7 +1398,6 @@ export class JsonlSessionStore implements SessionStore {
                 current.resume = {
                   version: 1,
                   userTurns: 0,
-                  todoRevision: 0,
                   state: emptyStateLocators(),
                   firstUserMessageIndexed: true
                 };
@@ -1944,7 +1941,7 @@ export class JsonlSessionStore implements SessionStore {
       throw invalidStateLocator();
     const baseline = stateBaselineFromCheckpoint(checkpoint);
     if (!baseline) throw invalidStateLocator();
-    return { baseline, records, checkpoint };
+    return { baseline, records };
   }
 
   /** Load only the indexed records' bounded segments, grouping records in the same segment. */
@@ -2151,9 +2148,9 @@ export class JsonlSessionStore implements SessionStore {
             )
           )
             throw invalidStateLocator();
-          const todo = await this.#readIndexedTodo(meta, contextRecords);
-          if (!todo) throw invalidStateLocator();
-          return { automaticTitlePending, todo, contextRecords };
+          if (sequence !== undefined && !stateBaselineFromCheckpoint(checkpoint) && currentFormat)
+            throw invalidStateLocator();
+          return { automaticTitlePending, contextRecords };
         };
         if (currentFormat) return restore();
         try {
@@ -2344,19 +2341,12 @@ export class JsonlSessionStore implements SessionStore {
         const lease = this.#shared.writerLeases.get(sessionId);
         // A lone reader can fetch its checkpoint and deltas together. Only prefetch for
         // multiple readers within this serialized Compact, never across writes.
-        const checkpointReaders = [
-          meta.resume?.todoSequence,
-          lease?.extensionCheckpoints,
-          lease?.codeState
-        ].filter((current) => current === undefined).length;
+        const bothCold =
+          lease?.extensionCheckpoints === undefined && lease?.codeState === undefined;
         const prior =
-          !legacyRecords && meta.resume?.compactSequence !== undefined && checkpointReaders > 1
+          !legacyRecords && meta.resume?.compactSequence !== undefined && bothCold
             ? await this.#readStateWindow(meta, [], 'compact.completed')
             : undefined;
-        const todo =
-          legacyState?.todo ??
-          (await this.#readIndexedTodo(meta, prior?.checkpoint ? [prior.checkpoint] : []));
-        if (!todo) throw invalidStateLocator();
         const extensionIndex =
           lease?.extensionCheckpoints ??
           (legacyRecords
@@ -2369,7 +2359,6 @@ export class JsonlSessionStore implements SessionStore {
           version: 1,
           code: codeModeSnapshot(code.entries),
           ...(code.recency ? { codeRecency: codeModeRecency(code.entries, code.recency) } : {}),
-          todo,
           extensions: Array.from(extensionIndex.values()).flatMap((namespace) => [
             ...namespace.values()
           ])
@@ -2897,7 +2886,7 @@ export class JsonlSessionStore implements SessionStore {
       meta.automaticTitlePending = false;
     }
     const resume = meta.resume;
-    if (resume?.version !== 1 || !Number.isSafeInteger(resume.todoRevision)) return;
+    if (resume?.version !== 1) return;
     if (resume.userTurns !== undefined && isNativeUserTurn(record)) resume.userTurns++;
     if (resume.firstUserMessageIndexed === true && resume.firstUserMessagePreview === undefined) {
       const preview = userMessagePreviewFromRecord(record);
@@ -2915,67 +2904,10 @@ export class JsonlSessionStore implements SessionStore {
       else resume.reasoningEffort = executionModel.reasoningEffort;
     }
     const compact = isCompactCheckpoint(record);
-    if (resume.state)
-      advanceStateLocators(resume.state, record, compact, resume.todoSequence, position);
+    if (resume.state) advanceStateLocators(resume.state, record, compact, position);
     if (compact) {
       resume.compactSequence = record.sequence;
-      if (isObject(record.payload) && record.payload.stateBaseline !== undefined)
-        delete resume.todoSequence;
     }
-    if (record.type !== 'todo.updated' || !todoItemsFromSnapshot(record.payload)) return;
-    resume.todoSequence = record.sequence;
-    resume.todoRevision++;
-  }
-  async #readIndexedTodo(
-    meta: SessionMeta,
-    contextRecords: readonly SessionRecord[]
-  ): Promise<TodoSnapshot | undefined> {
-    const resume = meta.resume;
-    if (
-      resume?.version !== 1 ||
-      !Number.isSafeInteger(resume.todoRevision) ||
-      resume.todoRevision < 0
-    )
-      return undefined;
-    const latestContextTodo = contextRecords.findLast(
-      (record) =>
-        record.type === 'todo.updated' && todoItemsFromSnapshot(record.payload) !== undefined
-    );
-    if (
-      latestContextTodo &&
-      (resume.todoSequence === undefined || latestContextTodo.sequence !== resume.todoSequence)
-    )
-      return undefined;
-    const checkpoint =
-      contextRecords[0] ??
-      (resume.todoSequence !== undefined || resume.compactSequence === undefined
-        ? undefined
-        : (
-            await this.#readLocatedStateRecords(meta, [resume.compactSequence], 'compact.completed')
-          )[0]);
-    const baseline = stateBaselineFromCheckpoint(checkpoint);
-    if (baseline) {
-      if (resume.todoSequence === undefined)
-        return resume.todoRevision === baseline.todo.revision ? baseline.todo : undefined;
-      if (resume.todoSequence <= checkpoint!.sequence) return undefined;
-    } else if (
-      meta.stateFormat === 1 &&
-      checkpoint?.sequence === resume.compactSequence &&
-      checkpoint
-    ) {
-      return undefined;
-    }
-    if (resume.todoSequence === undefined)
-      return resume.todoRevision === 0 ? { revision: 0, items: [] } : undefined;
-    if (meta.stateFormat === 1 && resume.todoSequence <= (resume.compactSequence ?? 0))
-      return undefined;
-    if (resume.todoRevision === 0) return undefined;
-    const record =
-      contextRecords.find((item) => item.sequence === resume.todoSequence) ??
-      (await this.#readLocatedStateRecords(meta, [resume.todoSequence], 'todo.updated'))[0];
-    if (record?.type !== 'todo.updated') return undefined;
-    const items = todoItemsFromSnapshot(record.payload);
-    return items ? { revision: resume.todoRevision, items } : undefined;
   }
   async #readRecordAtSequence(
     meta: SessionMeta,
@@ -3050,7 +2982,6 @@ export class JsonlSessionStore implements SessionStore {
     }
     return {
       automaticTitlePending: state.automaticTitlePending,
-      todo: state.todo,
       contextRecords: state.contextRecords
     };
   }
@@ -3112,7 +3043,7 @@ export class JsonlSessionStore implements SessionStore {
           lastSequence === nextSequence - 1 &&
           current.resume?.userTurns === undefined
         ) {
-          (current.resume ??= { version: 1, todoRevision: 0 }).userTurns = count;
+          (current.resume ??= { version: 1 }).userTurns = count;
           this.#markIndexDirty(sessionId, true);
         }
         return count;
@@ -3160,7 +3091,7 @@ export class JsonlSessionStore implements SessionStore {
       if (current.resume?.firstUserMessageIndexed === true) return;
       if (current.nextSequence !== nextSequence || current.storageTransactionId !== transactionId)
         continue;
-      const resume = (current.resume ??= { version: 1, todoRevision: 0 });
+      const resume = (current.resume ??= { version: 1 });
       resume.firstUserMessageIndexed = true;
       if (preview !== undefined) resume.firstUserMessagePreview = preview;
       // Derived preview caches do not change list membership, ordering or filters.
@@ -3198,7 +3129,7 @@ export class JsonlSessionStore implements SessionStore {
         continue;
       // A missing resume index stays incomplete (no compact boundary); execution
       // recovery will rebuild it separately instead of doing so during discovery.
-      const resume = (current.resume ??= { version: 1, todoRevision: 0 });
+      const resume = (current.resume ??= { version: 1 });
       resume.executionModelIndexed = true;
       delete resume.modelId;
       delete resume.upstreamModelId;
@@ -3675,7 +3606,6 @@ export class JsonlSessionStore implements SessionStore {
         // Recover the same index transition as a successful append, without another Compact.
         const sequences = [
           checkpoint.sequence,
-          recoveredCompact.resume.todoSequence,
           ...locator.code,
           ...locator.extensions.map(({ sequence }) => sequence)
         ];

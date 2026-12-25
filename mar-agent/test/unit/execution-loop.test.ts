@@ -13,7 +13,6 @@ import type { EventPayload } from '../../src/runtime/events.js';
 import type { ToolRuntimeContext } from '../../src/tools/runtime-context.js';
 import { ExecutionLoop, type ExecutionLoopInput } from '../../src/runtime/execution.js';
 import { observeModelProgress } from '../../src/runtime/model-progress.js';
-import { TodoStore } from '../../src/tools/agent/todo.js';
 import { sleepToolDefinition } from '../../src/tools/agent/sleep.js';
 import {
   createStreamingToolRound,
@@ -48,7 +47,6 @@ async function fixture(
   const closeMailbox = vi.fn();
   const context: ToolRuntimeContext = {
     host,
-    todo: new TodoStore(),
     mode: 'run',
     sessionId: 'fixture-session',
     executionId: 'fixture-execution',

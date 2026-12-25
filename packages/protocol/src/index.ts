@@ -2428,18 +2428,6 @@ const planItemSchema = conversationItemBaseSchema.extend({
     )
   })
 });
-const todoListItemSchema = conversationItemBaseSchema.extend({
-  kind: z.literal('todo_list'),
-  payload: z.object({
-    items: z.array(
-      z.object({
-        id: z.string().min(1).max(128),
-        text: z.string(),
-        status: z.enum(['PENDING', 'IN_PROGRESS', 'COMPLETED'])
-      })
-    )
-  })
-});
 const protocolIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,159}$/);
 export const conversationApprovalDecisionSchema = z.strictObject({
   conversationId: protocolIdSchema,
@@ -2958,7 +2946,6 @@ export const conversationItemSchema = z.discriminatedUnion('kind', [
   userMessageItemSchema,
   reasoningItemSchema,
   planItemSchema,
-  todoListItemSchema,
   toolCallItemSchema,
   commandExecutionItemSchema,
   fileChangeItemSchema,

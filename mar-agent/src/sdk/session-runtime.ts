@@ -25,7 +25,6 @@ import {
   recoverLoadedSkillEntries,
   type ContextualWorldState
 } from '../runtime/context/world-state.js';
-import { TodoStore } from '../tools/agent/todo.js';
 import { createSessionToolScheduler } from '../tools/scheduler.js';
 import type { ExecutionResult } from './types.js';
 import type { AgentEvent } from '../runtime/events.js';
@@ -39,7 +38,6 @@ export class SessionRuntime {
   #executionContext: SessionExecutionContext | undefined;
   #mcpDiscoveryRevision = 0;
   #pendingMcpDiscovery = new Map<string, string>();
-  #todo: TodoStore | undefined;
   readonly scheduleTool = createSessionToolScheduler();
   readonly #modelAdapters: SessionModelAdapters;
   #contextualWorldState: ContextualWorldState | undefined;
@@ -114,7 +112,6 @@ export class SessionRuntime {
   resetAfterClear(generation: number): void {
     this.#pendingMcpDiscovery.clear();
     this.#modelAdapters.setGeneration(generation);
-    this.#todo = undefined;
     this.#contextualWorldState = undefined;
     this.#compactSidecarDirty = false;
     this.#pendingSkillContext.clear();
@@ -274,17 +271,8 @@ export class SessionRuntime {
     return this.storedSession.source.type;
   }
 
-  restoreTodo(snapshot: Parameters<typeof TodoStore.restore>[0], retained: boolean): TodoStore {
-    if (!retained) this.#todo = TodoStore.restore(snapshot);
-    return (this.#todo ??= TodoStore.restore(snapshot));
-  }
-
   async restoreExecutionState(
-    store: Pick<
-      SessionStore,
-      'readExecutionState' | 'readContextualWorldState' | 'hasRetainedSessionLease'
-    >,
-    writerOwner: object
+    store: Pick<SessionStore, 'readExecutionState' | 'readContextualWorldState'>
   ) {
     const sessionId = this.storedSession.id;
     const state = await this.withRecordProjection(async () => {
@@ -292,10 +280,7 @@ export class SessionRuntime {
       this.#pendingMcpDiscovery = restorePendingMcpDiscovery(state.contextRecords);
       return state;
     });
-    const todo = this.restoreTodo(
-      state.todo,
-      store.hasRetainedSessionLease(sessionId, writerOwner)
-    );
+
     const generation = latestContextualWorldStateGeneration(state.contextRecords);
     const payload = await store.readContextualWorldState(sessionId);
     const persisted = parsePersistedContextualWorldState(payload);
@@ -319,7 +304,7 @@ export class SessionRuntime {
                   : recoverLoadedSkillEntries(persisted, state.contextRecords)
             };
     this.#contextualWorldState = world;
-    return { todo, contextRecords: state.contextRecords, generation, world };
+    return { contextRecords: state.contextRecords, generation, world };
   }
 
   get sessionBackend(): (ExtensionSessionBackend & { kick(): void }) | undefined {

@@ -55,7 +55,6 @@ export async function forkSessionOperation(
     resume: {
       version: 1,
       userTurns: 0,
-      todoRevision: 0,
       state: emptyStateLocators(),
       executionModelIndexed: true,
       firstUserMessageIndexed: true

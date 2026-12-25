@@ -10,7 +10,6 @@ const props = defineProps<{
     | 'command_execution'
     | 'tool_call'
     | 'file_change'
-    | 'todo_list'
     | 'image_generation'
     | 'context_compaction'
     | 'plan'
@@ -21,7 +20,6 @@ const names: Readonly<Record<string, MarIconName>> = {
   command_execution: 'terminal',
   READ: 'document',
   file_change: 'file-change',
-  todo_list: 'task-list',
   image_generation: 'image',
   context_compaction: 'collection',
   plan: 'sticky-note',

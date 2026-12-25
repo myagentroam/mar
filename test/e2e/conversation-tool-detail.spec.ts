@@ -156,61 +156,13 @@ async function expectUnclippedDetail(content: Locator) {
     .toBe(true);
 }
 
-test('replaces only the current process task snapshot and keeps other processes after reopening', async ({
-  page
-}) => {
-  await grantClipboardPermissions(page.context());
-  await page.goto(`${fixture.url}conversation-tool-detail.html?timeline&task-snapshots`);
-  const first = page.locator('[data-process-id="process"]');
-  const second = page.locator('[data-process-id="other-process"]');
-  for (const process of [first, second]) {
-    const heading = process.locator('.process-heading');
-    if ((await heading.getAttribute('aria-expanded')) === 'false') await heading.click();
-  }
-  await expect(first.locator('.task-list')).toHaveCount(1);
-  await expect(first.locator('.task-list')).toContainText('Initial task snapshot');
-  await expect(second.locator('.task-list')).toContainText('Separate process task');
-  const copy = first.locator('.task-list .tool-detail-copy');
-  await expect(copy).toHaveCount(1);
-  await copy.click();
-  await expect(copy).toHaveAttribute('aria-label', 'Copied');
-  expect(JSON.parse(await readCopiedText(page))).toMatchObject({
-    id: 'tasks-initial',
-    kind: 'todo_list',
-    payload: { items: [{ text: 'Initial task snapshot', status: 'COMPLETED' }] }
-  });
-  await first.locator('.task-list > summary').click();
-  await expect(copy).toHaveCount(0);
-  await expect(first.getByText('Initial task snapshot', { exact: true })).toBeHidden();
-  await page.getByTestId('append-task-snapshot').click();
-  await expect(first.locator('.task-list')).toHaveCount(1);
-  await expect(first.locator('.task-list')).toContainText('Latest task snapshot');
-  await expect(first.getByText('Latest task snapshot', { exact: true })).toBeVisible();
-  await expect(first).not.toContainText('Initial task snapshot');
-  await expect(second.locator('.task-list')).toContainText('Separate process task');
-  await expect(copy).toHaveAttribute('aria-label', 'Copy public record');
-  await copy.click();
-  expect(JSON.parse(await readCopiedText(page))).toMatchObject({
-    id: 'tasks-latest',
-    payload: { items: [{ text: 'Latest task snapshot', status: 'COMPLETED' }] }
-  });
-  await first.locator('.process-heading').click();
-  await expect(first.locator('.task-list')).toHaveCount(0);
-  await first.locator('.process-heading').click();
-  await expect(first.locator('.task-list')).toHaveCount(1);
-  await expect(first.locator('.task-list')).toContainText('Latest task snapshot');
-  await expect(first).not.toContainText('Initial task snapshot');
-  await expect(copy).toHaveCount(1);
-  await expect(copy).toHaveAttribute('aria-label', 'Copy public record');
-});
-
 for (const [width, theme, locale] of [
   [1280, 'daylight', 'en-US'],
   [390, 'dark', 'en-US'],
   [1280, 'dark', 'zh-CN'],
   [390, 'daylight', 'zh-CN']
 ] as const) {
-  test(`task, file and Agent lists share compact rows at ${width}px in ${locale}`, async ({
+  test(`file and Agent lists share compact rows at ${width}px in ${locale}`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -228,17 +180,14 @@ for (const [width, theme, locale] of [
       'list tree'
     );
     await agentGroup.locator('.conversation-tool-detail > summary').click();
-    const tasks = process.locator('.task-list-items');
     const files = process.locator('.conversation-file-change-list');
     const agents = process.locator('.agent-detail .mar-conversation-detail-list');
     await expect(agents.locator('li')).toHaveCount(3);
     await expect(agents).toContainText('Review native tool details');
     await expect(agents.locator('a, button')).toHaveCount(0);
-    await expect(tasks.locator('li')).toHaveCount(3);
-    for (const [list, title] of [
-      [tasks, locale === 'en-US' ? 'Tasks' : '任务列表'],
-      [agents, locale === 'en-US' ? 'Agents' : 'Agent 列表']
-    ] as const) {
+    {
+      const list = agents;
+      const title = locale === 'en-US' ? 'Agents' : 'Agent 列表';
       const layout = await list.evaluate((listElement) => {
         const element = listElement.closest('.mar-conversation-detail-body')!;
         const label = element.querySelector('.conversation-list-heading')!;
@@ -297,35 +246,19 @@ for (const [width, theme, locale] of [
         expect(alignment.offset).toBeLessThan(1);
         expect(alignment.statusOffset).toBeLessThan(1);
       }
-      if (list === tasks) {
-        const text = tasks.locator('.agent-markdown').first();
-        expect(
-          await text.evaluate(
-            (element) =>
-              element.getBoundingClientRect().height /
-              parseFloat(getComputedStyle(element).lineHeight)
-          )
-        ).toBeGreaterThan(1.5);
-      }
     }
-    const taskDetail = process.locator('.task-list .conversation-content-detail');
     const fileDetail = process.locator(
       '.conversation-file-change-details .conversation-content-detail'
     );
-    const [taskFrame, fileFrame] = await Promise.all([
-      taskDetail.boundingBox(),
-      fileDetail.boundingBox()
-    ]);
-    expect(taskFrame!.x).toBeCloseTo(fileFrame!.x, 0);
-    expect(taskFrame!.width).toBeCloseTo(fileFrame!.width, 0);
-    const copy = taskDetail.getByRole('button', {
+    const agentDetail = agentGroup.locator('.conversation-list-detail');
+    const copy = agentDetail.getByRole('button', {
       name: locale === 'en-US' ? 'Copy public record' : '复制公开记录',
       exact: true
     });
     await expect(copy).toHaveCount(1);
     await expect(copy).toBeVisible();
     // Measure both edges in one frame while ancestor disclosures may still be settling.
-    const insets = await taskDetail.evaluate((detail) => {
+    const insets = await agentDetail.evaluate((detail) => {
       const frame = detail.getBoundingClientRect();
       const action = detail.querySelector('.tool-detail-copy')!.getBoundingClientRect();
       return { right: frame.right - action.right, top: action.top - frame.top };
@@ -337,24 +270,18 @@ for (const [width, theme, locale] of [
     expect(insets.right).toBeCloseTo(copyInset, 0);
     expect(insets.top).toBeCloseTo(copyInset, 0);
     await expect(files.locator('li')).toHaveCount(6);
-    await expect(tasks.locator('.task-list-status')).toHaveText(
-      locale === 'en-US' ? ['To-do', 'In progress', 'Done'] : ['待办', '进行中', '已完成']
-    );
     const runningStatus = agents.locator('li').first().locator('.mar-conversation-list-marker');
     const idleStatus = agents.locator('li').nth(1).locator('.mar-conversation-list-marker');
     const completedStatus = agents.locator('li').nth(2).locator('.mar-conversation-list-marker');
-    const [agentGreen, taskGreen, neutral] = await agents.evaluate((element) => {
+    const [agentGreen, neutral] = await agents.evaluate((element) => {
       const style = getComputedStyle(element);
-      return [
-        '--mar-control-color-success',
-        '--mar-color-success-text',
-        '--mar-text-secondary'
-      ].map((token) => style.getPropertyValue(token).trim());
+      return ['--mar-control-color-success', '--mar-text-secondary'].map((token) =>
+        style.getPropertyValue(token).trim()
+      );
     });
     const markerColor = (marker: Locator) =>
       marker.evaluate((element) => getComputedStyle(element).color).then(resolvedColorToHex);
     expect(await markerColor(runningStatus)).toBe(agentGreen);
-    expect(await markerColor(tasks.locator('.task-list-status--done'))).toBe(taskGreen);
     expect(await markerColor(idleStatus)).toBe(neutral);
     await expect(completedStatus).toHaveCSS(
       'color',
@@ -365,14 +292,14 @@ for (const [width, theme, locale] of [
         ? ['Added', 'Modified', 'Deleted', 'Renamed', 'Copied', 'Type changed']
         : ['新增', '修改', '删除', '重命名', '复制', '类型变更']
     );
-    await expect(tasks).toHaveCSS(
+    await expect(agents).toHaveCSS(
       'row-gap',
       await files.evaluate((element) => getComputedStyle(element).rowGap)
     );
-    await expect(tasks).toHaveCSS('border-top-width', '0px');
-    for (const row of await tasks.locator('li').all())
+    await expect(agents).toHaveCSS('border-top-width', '0px');
+    for (const row of await agents.locator('li').all())
       await expect(row).toHaveCSS('border-bottom-width', '0px');
-    for (const list of [tasks, files, agents]) {
+    for (const list of [files, agents]) {
       await expect(list).toHaveCSS('font-size', '12px');
       await expect(list).toHaveCSS('font-weight', '400');
       const markers = list.locator('.mar-conversation-list-marker');
@@ -413,16 +340,7 @@ for (const [width, theme, locale] of [
     }
     await expect(fileDetail.locator('button')).toHaveCount(6);
     await expect(fileDetail.locator('.tool-detail-copy')).toHaveCount(0);
-    await expect(process.locator('.tool-detail-copy')).toHaveCount(2);
-    const taskContent = tasks.locator('.task-list-content').first();
-    await expect(taskContent).toHaveCSS('white-space', 'normal');
-    expect(
-      await taskContent.evaluate((element) => element.scrollHeight <= element.clientHeight + 1)
-    ).toBe(true);
-    await taskContent.getByRole('link', { name: 'Review fixture' }).click();
-    await expect(page.getByTestId('opened-file')).toHaveText(
-      JSON.stringify(['list-regression.md', false])
-    );
+    await expect(process.locator('.tool-detail-copy')).toHaveCount(1);
     const agentTitle = agents.locator('.agent-list-title').nth(1);
     const fullTitle =
       'Check regression coverage: ' + 'Desktop, mobile, clipboard and keyboard checks. '.repeat(4);
@@ -436,17 +354,11 @@ for (const [width, theme, locale] of [
     await page.mouse.move(0, 0);
     await agentTitle.hover();
     await expect(page.getByRole('tooltip')).toHaveText(fullTitle);
-    const agentCopy = agentGroup.getByRole('button', {
-      name: locale === 'en-US' ? 'Copy public record' : '复制公开记录',
-      exact: true
-    });
-    await agentCopy.click();
-    await expect(page.getByTestId('copied')).toContainText(fullTitle);
     await copy.click();
-    await expect(page.getByTestId('copied')).toContainText('Long task content wraps naturally.');
+    await expect(page.getByTestId('copied')).toContainText(fullTitle);
     await page.mouse.move(0, 0);
     await process.screenshot({
-      path: testInfo.outputPath(`task-file-lists-${width}-${locale}.png`)
+      path: testInfo.outputPath(`agent-file-lists-${width}-${locale}.png`)
     });
   });
 }
@@ -606,8 +518,8 @@ for (const [width, theme] of [
     const agents = process.locator('.subagent-group');
     await agents.locator('.conversation-record-group > summary').click();
     await agents.locator('.conversation-tool-detail > summary').click();
-    await expect(process.locator('.mar-conversation-detail-list')).toHaveCount(3);
-    await expect(process.locator('.tool-detail-copy')).toHaveCount(2);
+    await expect(process.locator('.mar-conversation-detail-list')).toHaveCount(2);
+    await expect(process.locator('.tool-detail-copy')).toHaveCount(1);
     await process.screenshot({ path: testInfo.outputPath(`unified-lists-${width}-${theme}.png`) });
   });
 }

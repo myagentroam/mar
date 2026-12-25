@@ -1372,44 +1372,11 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
     }
   });
 
-  it('provides one shared public-record copy button inside task-list details', async () => {
+  it('keeps plan, generated-image text and fallback content in the shared detail surface', async () => {
     const html = await render(ConversationTimeline, {
       ...timelineProps,
       turns: [
         conversationTurn([
-          conversationItem('copy-tasks', 'todo_list', {
-            items: [{ text: 'Keep **task Markdown**', status: 'IN_PROGRESS' }]
-          })
-        ])
-      ]
-    });
-    expect(html.match(/class="tool-detail-copy\b/gu)).toHaveLength(1);
-    expect(html.match(/class="mar-conversation-list-bullet"/gu)).toHaveLength(1);
-    expect(html).toContain(locale === 'en-US' ? 'Copy public record' : '复制公开记录');
-    expect(html).toContain('Keep **task Markdown**');
-    expect(html).not.toContain('detail-preview');
-  });
-
-  it('keeps one task-list icon when there are no tasks to expand', async () => {
-    const html = await render(ConversationTimeline, {
-      ...timelineProps,
-      turns: [conversationTurn([conversationItem('empty-tasks', 'todo_list', { items: [] })])]
-    });
-    expect(html.match(/data-mar-icon="task-list"/gu)).toHaveLength(1);
-    expect(html).not.toContain('mar-conversation-list-bullet');
-    expect(html).not.toContain('data-mar-icon="chevron-right"');
-    expect(html).not.toContain('task-list-items');
-    expect(html).not.toContain('tool-detail-copy');
-  });
-
-  it('keeps task, plan, generated-image text and fallback content in the shared detail surface', async () => {
-    const html = await render(ConversationTimeline, {
-      ...timelineProps,
-      turns: [
-        conversationTurn([
-          conversationItem('tasks', 'todo_list', {
-            items: [{ text: 'Preserve **task Markdown**', status: 'IN_PROGRESS' }]
-          }),
           conversationItem('plan', 'plan', {
             explanation: 'Preserve the plan explanation',
             steps: [{ text: 'Preserve the plan step', status: 'PENDING' }]
@@ -1426,39 +1393,27 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
         ])
       ]
     });
-    expect(html.match(/\bconversation-content-detail\b/gu)).toHaveLength(4);
-    expect(html).toMatch(/<details\b[^>]*class="task-list"[^>]*open/u);
-    expect(html).toMatch(
-      /<summary\b[^>]*class="[^"]*\btask-list-heading\b[^>]*>[\s\S]*?data-mar-icon="chevron-right"[\s\S]*?class="[^"]*\bconversation-record-icon\b[^>]*data-mar-icon="task-list"[\s\S]*?<strong\b/u
-    );
+    expect(html.match(/\bconversation-content-detail\b/gu)).toHaveLength(3);
     for (const text of [
-      'Preserve **task Markdown**',
       'Preserve the plan explanation',
       'Preserve the plan step',
       'Preserve the image prompt',
       'Preserve the fallback detail'
     ])
       expect(html).toContain(text);
-    expect(html).toContain('task-list-status--in-progress');
     expect(html).toContain('plan-step-list');
   });
 
-  it('keeps compacted-context and task-list heading details as muted as collapsible summaries', async () => {
+  it('keeps compacted-context heading details as muted as collapsible summaries', async () => {
     const html = await render(ConversationTimeline, {
       ...timelineProps,
       turns: [
-        conversationTurn([
-          conversationItem('compaction-1', 'context_compaction', {}, 'COMPLETED'),
-          conversationItem('task-list-1', 'todo_list', {
-            items: [{ text: 'Check the result', status: 'PENDING' }]
-          })
-        ])
+        conversationTurn([conversationItem('compaction-1', 'context_compaction', {}, 'COMPLETED')])
       ]
     });
     expect(html).toMatch(
       /class="conversation-item-heading"[^>]*><svg[^>]*data-mar-icon="collection"[^>]*>[\s\S]*?<\/svg><strong[^>]*>[^<]+<\/strong><span[^>]*>/u
     );
-    expect(html).toMatch(/<summary\b[^>]*class="[^"]*\btask-list-heading\b[^"]*"/u);
   });
 
   it('renders only blocking and installed Compact markers without exposing the candidate', async () => {

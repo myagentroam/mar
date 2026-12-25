@@ -114,7 +114,6 @@ export function textSessionStore() {
     readPage: async (id) => ({ records: await store.read(id) }),
     readExecutionState: async (id) => ({
       automaticTitlePending: false,
-      todo: { revision: 0, items: [] },
       contextRecords: await store.read(id)
     }),
     userTurnCount: async (id) =>

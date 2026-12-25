@@ -1,10 +1,4 @@
 import type { SessionRecord } from './store/types.js';
-import {
-  completedTodoWrite,
-  isTodoWrite,
-  todoInputReplacement,
-  todoWriteForCall
-} from './context-gc-todo.js';
 import { terminalExecLifecycles, type ContextGcExecFact } from './context-gc-exec-lifecycle.js';
 import {
   contextGcPatchResultFromCompletedPayload,
@@ -200,7 +194,6 @@ export function callsFromRecord(record: SessionRecord): CodeToolCallRecord[] | u
 export function retainedCodeInputs(
   records: readonly SessionRecord[],
   parent: { readonly callId: string; readonly executionId: string | undefined },
-  todoEvidenceMature?: (original: SessionRecord, successor: SessionRecord) => boolean,
   execOptions?: {
     readonly inputMode: ContextGcCodeModeInput['inputMode'];
     readonly activeProcessIds: ReadonlySet<string>;
@@ -345,39 +338,6 @@ export function retainedCodeInputs(
       const legacy = contextGcExecInputReplacement(actualInput, call.toolName, 'legacy');
       if (selected(call.callId, call.toolName, legacy))
         return [{ callId: call.callId, toolName: call.toolName, input: legacy }];
-    }
-    if (
-      isTodoWrite(call.toolName, actualInput) &&
-      todoEvidenceMature &&
-      isRecord(actualInput) &&
-      Array.isArray(actualInput.items)
-    ) {
-      const original = todoWriteForCall(records, record);
-      const successor =
-        original &&
-        records
-          .flatMap((item) => {
-            const fact = completedTodoWrite(item, records);
-            return fact &&
-              item.sequence > original.record.sequence &&
-              fact.revision > original.revision &&
-              todoEvidenceMature(original.record, item)
-              ? [{ record: item, ...fact }]
-              : [];
-          })
-          .sort((a, b) => b.revision - a.revision)[0];
-      if (original && successor)
-        return [
-          {
-            callId: call.callId,
-            toolName: call.toolName,
-            input: todoInputReplacement(
-              original.revision,
-              actualInput.items.length,
-              successor.revision
-            )
-          }
-        ];
     }
     // Successful patches have durable file evidence; other inputs retain their direct-mode semantics.
     return completedPatch

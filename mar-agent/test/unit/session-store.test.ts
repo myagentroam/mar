@@ -796,11 +796,8 @@ describe('JSONL session store', () => {
           turnId
         });
         await store.append(source.id, {
-          type: 'todo.updated',
-          payload: {
-            revision: 1,
-            items: [{ id: 'fork', step: 'Preserve branch state', status: 'in_progress' }]
-          },
+          type: 'test.progress',
+          payload: { turnId },
           executionId,
           turnId
         });
@@ -880,10 +877,6 @@ describe('JSONL session store', () => {
     ]);
     await expect(forkedStore.readExecutionState(forked.id)).resolves.toMatchObject({
       automaticTitlePending: false,
-      todo: {
-        revision: 1,
-        items: [{ id: 'fork', step: 'Preserve branch state', status: 'in_progress' }]
-      },
       contextRecords: [
         expect.objectContaining({
           type: 'compact.completed',
@@ -1389,11 +1382,8 @@ describe('JSONL session store', () => {
         turnId
       });
       await store.append(session.id, {
-        type: 'todo.updated',
-        payload: {
-          revision: index + 1,
-          items: [{ id: turnId, step: turnId, status: 'in_progress' }]
-        },
+        type: 'test.progress',
+        payload: { turnId },
         executionId,
         turnId
       });
@@ -1465,10 +1455,6 @@ describe('JSONL session store', () => {
     const reopened = await JsonlSessionStore.open(home);
     await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
       automaticTitlePending: false,
-      todo: {
-        revision: 1,
-        items: [{ id: 'turn-1', step: 'turn-1', status: 'in_progress' }]
-      },
       contextRecords: [
         expect.objectContaining({
           type: 'compact.completed',
@@ -1524,8 +1510,7 @@ describe('JSONL session store', () => {
 
     const reopened = await JsonlSessionStore.open(home);
     await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
-      automaticTitlePending: true,
-      todo: { revision: 0, items: [] }
+      automaticTitlePending: true
     });
     expect(
       (
@@ -1822,7 +1807,6 @@ describe('JSONL session store', () => {
     const reopened = await JsonlSessionStore.open(home);
     await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
       automaticTitlePending: false,
-      todo: { revision: 0, items: [] },
       contextRecords: [expect.objectContaining({ type: 'session.created' })]
     });
     expect(
@@ -2132,13 +2116,6 @@ describe('JSONL session store', () => {
     const payload = 'x'.repeat(1024 * 1024);
     for (let index = 0; index < 17; index++)
       await store.append(session.id, { type: 'large.record', payload: { index, payload } });
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 1,
-        items: [{ id: 'resume', step: 'Resume compacted work', status: 'in_progress' }]
-      }
-    });
     await store.compact(session.id, { summary: 'bounded summary' });
     await store.append(session.id, { type: 'turn.user', payload: { prompt: 'continue' } });
     await store.close();
@@ -2150,10 +2127,6 @@ describe('JSONL session store', () => {
     const release = await reopened.acquireSessionLease(session.id);
     await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
       automaticTitlePending: false,
-      todo: {
-        revision: 1,
-        items: [{ id: 'resume', step: 'Resume compacted work', status: 'in_progress' }]
-      },
       contextRecords: [
         expect.objectContaining({ type: 'compact.completed' }),
         expect.objectContaining({ type: 'turn.user' })
@@ -2163,35 +2136,11 @@ describe('JSONL session store', () => {
     await reopened.close();
   });
 
-  it('rebuilds missing resume indexes from legacy Todo snapshots', async () => {
+  it('rebuilds missing resume indexes from a legacy Compact checkpoint', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-resume-index-home-'));
     homes.push(home);
     const store = await JsonlSessionStore.open(home);
     const session = await store.createSession({ workspace: home });
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 1,
-        items: [{ id: 'inspect', step: 'Inspect', status: 'in_progress' }]
-      }
-    });
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 2,
-        items: [{ id: '', step: 'Invalid', status: 'pending' }]
-      }
-    });
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 1,
-        items: [
-          { id: 'inspect', step: 'Inspect', status: 'completed' },
-          { id: 'fix', step: 'Fix', status: 'in_progress' }
-        ]
-      }
-    });
     await store.append(session.id, {
       type: 'compact.completed',
       payload: { summary: 'legacy summary' }
@@ -2217,13 +2166,6 @@ describe('JSONL session store', () => {
     const release = await reopened.acquireSessionLease(session.id);
     await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
       automaticTitlePending: true,
-      todo: {
-        revision: 2,
-        items: [
-          { id: 'inspect', step: 'Inspect', status: 'completed' },
-          { id: 'fix', step: 'Fix', status: 'in_progress' }
-        ]
-      },
       contextRecords: [expect.objectContaining({ type: 'compact.completed' })]
     });
     await release();
@@ -2236,8 +2178,6 @@ describe('JSONL session store', () => {
         resume?: {
           version?: number;
           compactSequence?: number;
-          todoSequence?: number;
-          todoRevision?: number;
         };
       }>;
     };
@@ -2245,9 +2185,7 @@ describe('JSONL session store', () => {
       automaticTitlePending: true,
       resume: {
         version: 1,
-        compactSequence: 5,
-        todoSequence: 4,
-        todoRevision: 2
+        compactSequence: 2
       }
     });
   });
@@ -2257,24 +2195,7 @@ describe('JSONL session store', () => {
     homes.push(home);
     const store = await JsonlSessionStore.open(home);
     const session = await store.createSession({ title: 'Stale index', workspace: home });
-    const firstTodo = await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 1,
-        items: [{ id: 'inspect', step: 'Inspect', status: 'in_progress' }]
-      }
-    });
     const firstCompact = await store.compact(session.id, { summary: 'first summary' });
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: {
-        revision: 2,
-        items: [
-          { id: 'inspect', step: 'Inspect', status: 'completed' },
-          { id: 'fix', step: 'Fix', status: 'in_progress' }
-        ]
-      }
-    });
     const latestCompact = await store.compact(session.id, { summary: 'latest summary' });
     await store.append(session.id, {
       type: 'compact.completed',
@@ -2289,8 +2210,6 @@ describe('JSONL session store', () => {
         resume?: {
           version: 1;
           compactSequence?: number;
-          todoSequence?: number;
-          todoRevision: number;
         };
       }>;
     };
@@ -2298,9 +2217,7 @@ describe('JSONL session store', () => {
     expect(indexed.resume?.compactSequence).toBe(latestCompact.sequence);
     indexed.resume = {
       ...indexed.resume!,
-      compactSequence: firstCompact.sequence,
-      todoSequence: firstTodo.sequence,
-      todoRevision: 1
+      compactSequence: firstCompact.sequence
     };
     await writeFile(indexPath, JSON.stringify(disk));
 

@@ -4,19 +4,15 @@ import {
   structuredToolEventData
 } from '../../src/tools/output-projection.js';
 
-it('publishes full Todo snapshots without leaking unknown fields or clipping large lists', () => {
-  const items = Array.from({ length: 32 }, (_, index) => ({
-    id: String(index),
-    step: 'Task '.repeat(100).trim(),
-    status: 'pending'
-  }));
-  expect(structuredToolEventData('todo', { revision: 3, items, privateField: 'hidden' })).toEqual({
-    revision: 3,
-    items
-  });
-  expect(
-    structuredToolEventData('todo', { revision: 3, items: [{ id: 'invalid' }] })
-  ).toBeUndefined();
+it('does not expose snapshots from tools using retired Todo names', () => {
+  for (const name of ['todo', 'todo_read', 'todo_write']) {
+    expect(
+      structuredToolEventData(name, {
+        revision: 1,
+        items: [{ id: 'a', step: 'private', status: 'pending' }]
+      })
+    ).toBeUndefined();
+  }
 });
 
 it('publishes bounded READ source clipping independently of model and summary limits', () => {
@@ -166,13 +162,15 @@ describe('public tool metadata', () => {
       outcome: 'completed',
       result: { content: 'existing result' }
     });
-    const existing = ['apply_patch', 'todo_read', 'todo_write'].map(observation);
+    const existing = [observation('apply_patch')];
+    const retired = ['todo', 'todo_read', 'todo_write'].map(observation);
     const result = structuredToolEventData('run_code', {
       cellId: 'cell',
       status: 'completed',
-      observations: [...existing, observation('unknown_tool')]
+      observations: [...existing, ...retired, observation('unknown_tool')],
+      calls: [...existing, ...retired].map((o) => o.source)
     });
-    expect(result).toMatchObject({ observations: existing });
+    expect(result).toMatchObject({ observations: existing, calls: existing.map((o) => o.source) });
     expect(JSON.stringify(result)).not.toContain('unknown_tool');
   });
   it.each(['run_code', 'run_code_wait'])(

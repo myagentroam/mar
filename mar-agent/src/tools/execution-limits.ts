@@ -51,7 +51,5 @@ export const TOOL_EXECUTION_LIMITS = Object.freeze({
   patchMaxTotalBytes: 33_554_432,
   sleepMaxDurationMs: 1_800_000,
   questionMaxTextCharacters: 1_000,
-  questionMaxOptionCharacters: 500,
-  todoMaxItems: 100,
-  todoMaxTextCharacters: 1_000
+  questionMaxOptionCharacters: 500
 });

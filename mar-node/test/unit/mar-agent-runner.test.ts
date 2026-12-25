@@ -575,44 +575,6 @@ describe('MAR Agent Node Runner', () => {
       outcome: 'completed',
       result: { content: 'Patch applied.', data: patchData }
     };
-    const todoObservation = {
-      type: 'tool_result',
-      id: 'observation-todo',
-      source: {
-        callId: 'source-todo-read',
-        toolName: 'todo_read',
-        input: {}
-      },
-      outcome: 'completed',
-      result: {
-        content: 'Todo read.',
-        data: {
-          revision: 0,
-          items: [{ id: 'todo-existing', step: 'Existing', status: 'completed' }]
-        }
-      }
-    };
-    const todoWriteObservation = {
-      type: 'tool_result',
-      id: 'observation-todo-write',
-      source: {
-        callId: 'source-todo-write',
-        toolName: 'todo_write',
-        input: { expectedRevision: 0, items: [{ id: 'todo-1', step: 'Verify', status: 'pending' }] }
-      },
-      outcome: 'completed',
-      result: {
-        content: 'Todo updated.',
-        data: { revision: 1, items: [{ id: 'todo-1', step: 'Verify', status: 'pending' }] }
-      }
-    };
-    const todoReadWithoutData = {
-      type: 'tool_result',
-      id: 'observation-todo-read-no-data',
-      source: { callId: 'source-todo-read-no-data', toolName: 'todo_read', input: {} },
-      outcome: 'completed',
-      result: { content: '{"revision":1,"items":[]}' }
-    };
     const subagentObservation = {
       type: 'tool_result',
       id: 'observation-subagent',
@@ -634,9 +596,6 @@ describe('MAR Agent Node Runner', () => {
     };
     const observations = [
       patchObservation,
-      todoObservation,
-      todoWriteObservation,
-      todoReadWithoutData,
       subagentObservation,
       {
         type: 'tool_result',
@@ -664,12 +623,6 @@ describe('MAR Agent Node Runner', () => {
         result: patchObservation.result
       }
     ];
-    const nestedBase = {
-      timestamp: '2026-10-02T00:00:00.000Z',
-      sessionId: 'observation-session',
-      executionId: 'execution-observations',
-      turnId: 'turn-observations'
-    };
     const items = codeModeEvents('run_code', 'outer-code-exec', 'completed', observations).flatMap(
       (event) => normalizer.normalize(event)
     );
@@ -678,13 +631,6 @@ describe('MAR Agent Node Runner', () => {
       status: 'COMPLETED',
       payload: { changes: [{ path: 'note.txt', change: 'ADDED', additions: 1, deletions: 0 }] }
     });
-    expect(items.some((item) => item.kind === 'todo_list')).toBe(false);
-    expect(items.some((item) => item.itemId === 'mar-agent-todo-list:source-todo-write')).toBe(
-      false
-    );
-    expect(
-      items.some((item) => item.itemId === 'mar-agent-todo-list:source-todo-read-no-data')
-    ).toBe(false);
     expect(items.find((item) => item.itemId === 'mar-agent-tool:source-agent-start')).toMatchObject(
       {
         kind: 'tool_call',
@@ -703,22 +649,6 @@ describe('MAR Agent Node Runner', () => {
     expect(items.some((item) => item.itemId === 'mar-agent-tool:source-exec')).toBe(false);
     expect(items.some((item) => item.itemId === 'mar-agent-tool:source-generic')).toBe(false);
     expect(items.filter((item) => item.kind === 'file_change')).toHaveLength(1);
-    expect(
-      normalizer.normalize({
-        ...nestedBase,
-        eventId: 'native-todo-update',
-        sequence: 3,
-        type: 'todo.updated',
-        revision: 1,
-        items: [{ id: 'todo-1', step: 'Verify', status: 'pending' }]
-      })
-    ).toMatchObject([
-      {
-        itemId: 'mar-agent-todo-list:native-todo-update',
-        kind: 'todo_list',
-        payload: { items: [{ id: 'todo-1', text: 'Verify', status: 'PENDING' }] }
-      }
-    ]);
   });
 
   it.each(['completed', 'failed'] as const)(
@@ -1237,19 +1167,6 @@ describe('MAR Agent Node Runner', () => {
       status: 'completed',
       result: { content: 'Patch applied.', data: patchData }
     };
-    const todoCall = {
-      callId: 'ledger-todo-read',
-      toolName: 'todo_read',
-      input: {},
-      status: 'completed',
-      result: {
-        content: 'Todo read.',
-        data: {
-          revision: 3,
-          items: [{ id: 'ledger-todo', step: 'Verify ledger path', status: 'pending' }]
-        }
-      }
-    };
     const subagentCall = {
       callId: 'ledger-subagent',
       toolName: 'agent_start',
@@ -1266,7 +1183,6 @@ describe('MAR Agent Node Runner', () => {
     };
     const calls = [
       patchCall,
-      todoCall,
       subagentCall,
       {
         callId: 'ledger-running',
@@ -1307,7 +1223,6 @@ describe('MAR Agent Node Runner', () => {
       status: 'COMPLETED',
       payload: { changes: [{ path: 'ledger.txt', change: 'ADDED', additions: 1, deletions: 0 }] }
     });
-    expect(items.some((item) => item.kind === 'todo_list')).toBe(false);
     expect(items.find((item) => item.itemId === 'mar-agent-tool:ledger-subagent')).toMatchObject({
       kind: 'tool_call',
       status: 'COMPLETED',

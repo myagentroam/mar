@@ -93,26 +93,7 @@ const openedFile = ref('');
 const openedChange = ref('');
 const longAgentTitle =
   'Check regression coverage: ' + 'Desktop, mobile, clipboard and keyboard checks. '.repeat(4);
-const designTasks = [
-  'Review the list layout and status hierarchy',
-  'Verify clipboard and collapsed-state behavior',
-  'Check desktop and mobile presentation'
-];
 const listSamples: ConversationItem[] = [
-  {
-    id: 'list-tasks',
-    kind: 'todo_list',
-    status: 'COMPLETED',
-    processGroup: { id: 'process' },
-    payload: {
-      items: ['PENDING', 'IN_PROGRESS', 'COMPLETED'].map((status, index) => ({
-        text: listDesign
-          ? designTasks[index]
-          : `Verify ${status}: ${'Long task content wraps naturally. '.repeat(4)} [Review fixture](./list-regression.md)`,
-        status
-      }))
-    }
-  },
   {
     id: 'list-files',
     kind: 'file_change',
@@ -179,18 +160,6 @@ const listSamples: ConversationItem[] = [
     }
   }
 ];
-const taskSnapshotProbe = new URL(location.href).searchParams.has('task-snapshots');
-function taskSnapshot(id: string, groupId: string, text: string): ConversationItem {
-  return {
-    id,
-    kind: 'todo_list',
-    status: 'COMPLETED',
-    processGroup: { id: groupId },
-    payload: { items: [{ text, status: 'COMPLETED' }] }
-  };
-}
-const taskSnapshots = ref([taskSnapshot('tasks-initial', 'process', 'Initial task snapshot')]);
-const otherProcessTasks = taskSnapshot('tasks-other', 'other-process', 'Separate process task');
 const spacingProbe = new URL(location.href).searchParams.has('spacing-probe');
 const spacingCases: [string, Record<string, unknown>][] = [
   ['generic-input', { inputSummary: 'Only input' }],
@@ -1119,7 +1088,6 @@ const regularTurns = computed<ConversationTurn[]>(() => [
           ]
         : []),
       ...(listLayout ? listSamples : []),
-      ...(taskSnapshotProbe ? [...taskSnapshots.value, otherProcessTasks] : []),
       ...(new URL(location.href).searchParams.has('unified')
         ? detailSamples.map((item) => ({
             ...item,
@@ -1295,13 +1263,6 @@ function finish() {
       @click="compactInstalled = true"
     >
       Finish compaction
-    </button>
-    <button
-      v-if="taskSnapshotProbe"
-      data-testid="append-task-snapshot"
-      @click="taskSnapshots.push(taskSnapshot('tasks-latest', 'process', 'Latest task snapshot'))"
-    >
-      Append task snapshot
     </button>
     <section v-if="spacingProbe" data-testid="spacing-probe">
       <ConversationToolDetail

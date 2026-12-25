@@ -13,7 +13,6 @@ import {
   conversationItemLabel,
   conversationItemText,
   subagentOperationText,
-  taskListItems,
   reasoningPreview,
   approvalDetail,
   approvalReason,
@@ -1167,112 +1166,78 @@ describe('Conversation Show Aggregation', () => {
     ['web fetch', 'tool_call', { toolPresentation: { kind: 'WEB_FETCH' } }],
     ['subagent', 'tool_call', { subagentOperation: 'STATUS', subagentId: 'child-1' }],
     ['file change', 'file_change', { changes: [{ path: 'src/main.ts', change: 'MODIFIED' }] }]
-  ])('keeps %s aggregation across an in-process task list', (_category, kind, payload) => {
-    const processGroup = { id: 'process-todo' };
+  ])('keeps %s aggregation across an in-process Compact marker', (_category, kind, payload) => {
+    const processGroup = { id: 'process-compact' };
     const before = item('before', kind, payload, 'COMPLETED', processGroup);
-    const tasks = item(
-      'tasks',
-      'todo_list',
-      { items: [{ text: 'Verify fixtures', status: 'IN_PROGRESS' }] },
+    const marker = item(
+      'marker',
+      'context_compaction',
+      { phase: 'COMPLETED', trigger: 'AUTOMATIC', summary: null },
       'COMPLETED',
       processGroup
     );
     const after = item('after', kind, payload, 'IN_PROGRESS', processGroup);
-    const initial = conversationDisplayItems([before, tasks]);
-    const appended = conversationDisplayItems([before, tasks, after]);
+    const initial = conversationDisplayItems([before, marker]);
+    const appended = conversationDisplayItems([before, marker, after]);
 
-    expect(initial.map((entry) => entry.id)).toEqual(['before', 'tasks']);
-    expect(appended.map((entry) => entry.id)).toEqual(['tasks', 'before']);
-    expect(appended[0]).toEqual({ type: 'item', id: 'tasks', item: tasks });
+    expect(initial.map((entry) => entry.id)).toEqual(['before', 'marker']);
+    expect(appended.map((entry) => entry.id)).toEqual(['marker', 'before']);
+    expect(appended[0]).toEqual({ type: 'item', id: 'marker', item: marker });
     expect(appended[1]).toMatchObject({ id: initial[0]!.id, items: [before, after] });
 
-    const { processGroup: _processGroup, ...unassignedTasks } = tasks;
+    const { processGroup: _processGroup, ...unassignedMarker } = marker;
     expect(
-      conversationDisplayItems([before, unassignedTasks, after]).map((entry) => entry.id)
-    ).toEqual(['before', 'tasks', 'after']);
+      conversationDisplayItems([before, unassignedMarker, after]).map((entry) => entry.id)
+    ).toEqual(['before', 'marker', 'after']);
     const nextProcess = { ...after, processGroup: { id: 'next-process' } };
-    expect(conversationDisplayItems([before, tasks, nextProcess]).map((entry) => entry.id)).toEqual(
-      ['before', 'tasks', 'after']
-    );
-  });
-
-  it('shows only the latest task snapshot at its own position without mutating records', () => {
-    const processGroup = { id: 'task-snapshots' };
-    const records = [
-      item('command-1', 'command_execution', { command: 'inspect' }, 'COMPLETED', processGroup),
-      item(
-        'tasks-1',
-        'todo_list',
-        { items: [{ text: 'Inspect', status: 'PENDING' }] },
-        'COMPLETED',
-        processGroup
-      ),
-      item('command-2', 'command_execution', { command: 'verify' }, 'COMPLETED', processGroup),
-      item(
-        'tasks-2',
-        'todo_list',
-        { items: [{ text: 'Verify', status: 'COMPLETED' }] },
-        'COMPLETED',
-        processGroup
-      )
-    ];
-    const original = structuredClone(records);
-    const projected = conversationDisplayItems(records);
-    expect(projected.map(({ id }) => id)).toEqual(['command-1', 'tasks-2']);
-    expect(projected[0]).toMatchObject({ items: [records[0], records[2]] });
-    expect(projected[1]).toEqual({ type: 'item', id: 'tasks-2', item: records[3] });
-    expect(records).toEqual(original);
-    expect(conversationDisplayItems(records.slice(0, 2)).map(({ id }) => id)).toEqual([
-      'command-1',
-      'tasks-1'
-    ]);
-    const cleared = item('tasks-3', 'todo_list', { items: [] }, 'COMPLETED', processGroup);
-    expect(conversationDisplayItems([...records, cleared]).map(({ id }) => id)).toEqual([
-      'command-1',
-      'tasks-3'
-    ]);
-    expect(conversationDisplayItems([...records, cleared]).at(-1)).toEqual({
-      type: 'item',
-      id: 'tasks-3',
-      item: cleared
-    });
-  });
-
-  it('keeps task snapshots separate across processes and unassigned records', () => {
-    const tasks = (id: string, group?: string) =>
-      item(id, 'todo_list', { items: [] }, 'COMPLETED', group ? { id: group } : undefined);
     expect(
-      conversationDisplayItems([
-        tasks('first-old', 'first'),
-        tasks('first-latest', 'first'),
-        tasks('second-old', 'second'),
-        tasks('second-latest', 'second'),
-        tasks('unassigned-1'),
-        tasks('unassigned-2')
-      ]).map(({ id }) => id)
-    ).toEqual(['first-latest', 'second-latest', 'unassigned-1', 'unassigned-2']);
+      conversationDisplayItems([before, marker, nextProcess]).map((entry) => entry.id)
+    ).toEqual(['before', 'marker', 'after']);
   });
 
-  it('does not hide permission stops or reset task snapshots at category boundaries', () => {
-    const processGroup = { id: 'task-boundaries' };
-    const tasks = (id: string) => item(id, 'todo_list', { items: [] }, 'COMPLETED', processGroup);
-    const stop: ConversationItem = {
-      ...tasks('permission-stop'),
-      permissionStop: {
-        action: 'ask',
-        reason: 'Confirmation required',
-        source: {
-          sessionId: 'session',
-          executionId: 'execution',
-          callId: 'call',
-          toolName: 'todo_write'
-        }
-      }
+  it('does not hide permission stops at category boundaries', () => {
+    const processGroup = { id: 'command-boundaries' };
+    const command = (id: string) =>
+      item(
+        id,
+        'command_execution',
+        { command: 'pwd', cwd: null, exitCode: null, durationMs: null },
+        'COMPLETED',
+        processGroup
+      );
+    const source = {
+      sessionId: 'session',
+      executionId: 'execution',
+      callId: 'call',
+      toolName: 'run_command'
     };
-    const approval = item('approval', 'approval_request', {}, 'COMPLETED', processGroup);
-    expect(
-      conversationDisplayItems([tasks('old'), stop, approval, tasks('latest')]).map(({ id }) => id)
-    ).toEqual(['permission-stop', 'approval', 'latest']);
+    const reason = 'Confirmation required';
+    const stop: ConversationItem = {
+      ...command('permission-stop'),
+      status: 'DECLINED',
+      permissionStop: { action: 'ask', reason, source }
+    };
+    const approval = item(
+      'approval',
+      'approval_request',
+      {
+        approvalId: 'approval',
+        approvalStatus: 'PENDING',
+        expiresAt: 1000,
+        approval: { toolName: source.toolName, reason, input: { command: 'pwd' }, source }
+      },
+      'PENDING',
+      processGroup
+    );
+    for (const boundary of [stop, approval]) {
+      expect(
+        conversationDisplayItems([command('before'), boundary, command('after')])
+      ).toMatchObject([
+        { type: 'command_group', id: 'before' },
+        { type: 'item', item: boundary },
+        { type: 'command_group', id: 'after' }
+      ]);
+    }
   });
 
   it('moves an interleaved group to its latest record without moving on content or status updates', () => {
@@ -2601,52 +2566,5 @@ describe('Conversation Show Aggregation', () => {
         prompt: zhDomain.implementThePlanAbove
       }
     });
-  });
-
-  it('Mar Agent task list displays friendly status labels by interface language and uses dedicated status colors', () => {
-    const taskList = item('todo-latest', 'todo_list', {
-      items: [
-        { id: 'one', text: 'Check Existing Implementation', status: 'PENDING' },
-        { id: 'two', text: 'Modify projection', status: 'IN_PROGRESS' },
-        { id: 'three', text: 'Run Validation', status: 'COMPLETED' }
-      ]
-    });
-
-    expect(conversationItemLabel(taskList.kind)).toBe(zhGeneratedPresentation.taskList);
-    expect(conversationItemText(taskList.kind, taskList.payload)).toBe(
-      zhGeneratedPresentation.taskListItems.replace('{value0}', '3')
-    );
-    expect(taskListItems(taskList.payload)).toEqual([
-      {
-        text: 'Check Existing Implementation',
-        status: zhGeneratedPresentation.taskStatusTodo,
-        tone: 'todo'
-      },
-      {
-        text: 'Modify projection',
-        status: zhGeneratedPresentation.taskStatusInProgress,
-        tone: 'in-progress'
-      },
-      {
-        text: 'Run Validation',
-        status: zhGeneratedPresentation.taskStatusDone,
-        tone: 'done'
-      }
-    ]);
-    localePreferenceService().setLocale('en-US');
-    expect(taskListItems(taskList.payload)).toEqual([
-      { text: 'Check Existing Implementation', status: 'To-do', tone: 'todo' },
-      { text: 'Modify projection', status: 'In progress', tone: 'in-progress' },
-      { text: 'Run Validation', status: 'Done', tone: 'done' }
-    ]);
-    expect(
-      activePlanContinuation({
-        item: taskList,
-        turns: [{ id: 'turn-todo', items: [taskList] } as never],
-        commandStates: [],
-        steering: false,
-        canStartTurn: true
-      })
-    ).toBeUndefined();
   });
 });

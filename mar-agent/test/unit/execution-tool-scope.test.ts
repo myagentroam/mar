@@ -21,7 +21,6 @@ it('captures each round tool binding and restores the operation frame for tool i
     sessionWriterOwner: {},
     selectedModel: { id: 'm', contextWindowTokens: 1000, inputCapabilities: [] },
     permissionPolicy: { mode: 'auto' },
-    todo: {},
     waitInterrupt: undefined,
     skills: new Map(),
     coreExtensions: {

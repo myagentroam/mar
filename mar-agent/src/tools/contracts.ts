@@ -2,7 +2,6 @@ import type { ExecutionMode } from '../runtime/contracts.js';
 import type { ModelToolDefinition } from '../model/contracts.js';
 import type { CodeModeStateEntry, CodeModeStateMutation } from '../session/code-state.js';
 export type { CodeModeStateEntry, CodeModeStateMutation } from '../session/code-state.js';
-export type { TodoItem, TodoSnapshot } from '../session/todo.js';
 
 export type ToolCaller = 'direct' | 'programmatic';
 

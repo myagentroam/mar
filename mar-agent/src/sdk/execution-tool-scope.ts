@@ -45,7 +45,6 @@ export function createExecutionToolScope(input: {
   readonly sessionWriterOwner: object;
   readonly selectedModel: ResolvedModelConfiguration;
   readonly permissionPolicy: NonNullable<ToolRuntimeContext['permissionPolicy']>;
-  readonly todo: ToolRuntimeContext['todo'];
   readonly waitInterrupt: ToolRuntimeContext['waitInterrupt'];
   readonly skills: ToolRuntimeContext['skills'];
   readonly publishSkillContext: NonNullable<ToolRuntimeContext['publishSkillContext']>;
@@ -92,7 +91,6 @@ export function createExecutionToolScope(input: {
     sessionWriterOwner,
     selectedModel,
     permissionPolicy,
-    todo,
     waitInterrupt,
     skills,
     coreExtensions,
@@ -140,7 +138,6 @@ export function createExecutionToolScope(input: {
       host: host,
       permissionPolicy,
       writeToolResultResource: (text) => store.writeToolResultResource(sessionId, text),
-      todo,
       ...(modelMessages === undefined ? {} : { contextUpdates: modelMessages }),
       mode,
       sessionId,

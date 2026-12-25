@@ -44,7 +44,6 @@ export function advancesVisibleResponse(
     case 'tool_call':
     case 'file_change':
     case 'plan':
-    case 'todo_list':
       return before?.status !== item.status || !isDeepStrictEqual(prior, item.payload);
     default:
       return false;

@@ -1,7 +1,6 @@
 import type { ResourcePublisher, ResourceStore } from '../runtime/resource-publication.js';
 import type { ExecutionMode } from '../runtime/contracts.js';
 import type { AgentSkill } from '../runtime/context/instructions.js';
-import type { TodoStore } from './agent/todo.js';
 import type {
   McpToolCallContext,
   ToolCall,
@@ -47,7 +46,6 @@ export type ToolRuntimeEvent =
       output: import('./contracts.js').ExecOutputSnapshot;
     }
   | { type: 'sleep.started'; callId: string; durationMs: number; startedAt: string }
-  | { type: 'todo.updated'; revision: number; items: readonly import('./agent/todo.js').TodoItem[] }
   | { type: 'user_input.requested'; requestId: string; questions: unknown[] }
   | { type: 'user_input.resolved'; requestId: string };
 
@@ -61,7 +59,6 @@ export interface ToolRuntimeContext {
   outputsOnly?: boolean;
   host: ToolHost;
   imageStore?: ToolImageStore;
-  todo: TodoStore;
   mode: ExecutionMode;
   sessionId: string;
   executionId: string;

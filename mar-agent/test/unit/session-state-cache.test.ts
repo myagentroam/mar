@@ -380,24 +380,21 @@ describe('Session writer state cache', () => {
     expect(await store.readCodeModeState(id)).toEqual([{ key: 'value', value: 'current' }]);
   });
 
-  it('publishes the latest Todo and Extension state in Compact and loads only its segment', async () => {
+  it('publishes the latest Extension state in Compact and loads only its segment', async () => {
     const { home, store, id, owner, release } = await fixture();
-    const items = [{ id: 'todo', step: 'Finish the work', status: 'pending' }];
     await store.writeExtensionCheckpoint(id, 'example', 'done', false, 0, {
       owner,
       signal: new AbortController().signal
     });
-    const queuedTodo = store.append(id, { type: 'todo.updated', payload: { items } });
     const large = 'x'.repeat(1024 * 1024);
     const padding = Array.from({ length: 16 }, () =>
       store.append(id, { type: 'test.history', payload: { large } })
     );
     const checkpoint = store.compact(id, { summary: 'Keep current task state' });
-    await Promise.all([queuedTodo, ...padding]);
+    await Promise.all(padding);
     expect((await checkpoint).payload).toMatchObject({
       stateBaseline: {
         version: 1,
-        todo: { revision: 1, items },
         extensions: [{ extensionId: 'example', key: 'done', revision: 1, value: false }]
       }
     });
@@ -405,7 +402,9 @@ describe('Session writer state cache', () => {
     await store.close();
     const reopened = await openStore(home);
     resetReads();
-    expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
+    expect((await reopened.readExecutionState(id)).contextRecords[0]?.type).toBe(
+      'compact.completed'
+    );
     expect(await reopened.readExtensionCheckpoint(id, 'example', 'done')).toEqual({
       revision: 1,
       value: false
@@ -420,15 +419,12 @@ describe('Session writer state cache', () => {
     'compacts a pre-baseline Session and persists the current index (with state: %s)',
     async (withState) => {
       const { home, store, id, release } = await fixture();
-      const items = withState ? [{ id: 'todo', step: 'Retain progress', status: 'pending' }] : [];
-      const todo = { revision: Number(withState), items };
       if (withState) {
         await store.append(id, {
           type: 'turn.user',
           payload: { prompt: 'Old turn' },
           ...execution
         });
-        await store.append(id, { type: 'todo.updated', payload: { items } });
         await store.append(id, {
           type: 'extension.checkpoint.updated',
           payload: { extensionId: 'example', key: 'keep', revision: 1, value: false }
@@ -472,7 +468,6 @@ describe('Session writer state cache', () => {
         await expect(reopened.compact(id, { summary: '   ' })).rejects.toMatchObject({
           code: 'MAR_AGENT_TOOL_INPUT_INVALID'
         });
-        expect((await reopened.readExecutionState(id)).todo).toEqual(todo);
         await reopened.append(id, {
           type: 'turn.user',
           payload: { prompt: 'New turn' },
@@ -504,7 +499,6 @@ describe('Session writer state cache', () => {
       expect(compact.payload).toMatchObject({
         stateBaseline: {
           version: 1,
-          todo,
           extensions: withState
             ? [
                 { extensionId: 'example', key: 'keep', revision: 1, value: false },
@@ -528,8 +522,7 @@ describe('Session writer state cache', () => {
         }
       });
       expect(await restored.readExecutionState(id)).toMatchObject({
-        contextRecords: [compact],
-        todo
+        contextRecords: [compact]
       });
       expect(await restored.readCodeModeState(id)).toEqual(
         withState ? [{ key: 'value', value: 'legacy' }] : []
@@ -545,7 +538,6 @@ describe('Session writer state cache', () => {
         });
         await restored.rollbackSession(id, { boundaryTurnId: 'turn' });
         for (const legacyId of [fork.id, id]) {
-          expect((await restored.readExecutionState(legacyId)).todo).toEqual(todo);
           expect(await restored.readCodeModeState(legacyId)).toEqual([
             { key: 'value', value: 'legacy' }
           ]);
@@ -556,7 +548,7 @@ describe('Session writer state cache', () => {
           await expect(
             restored.compact(legacyId, { summary: 'Compact old prefix again' })
           ).resolves.toMatchObject({
-            payload: { stateBaseline: { todo } }
+            payload: { stateBaseline: { version: 1, extensions: expect.any(Array) } }
           });
         }
       }
@@ -816,8 +808,6 @@ describe('Session writer state cache', () => {
         delete indexed.stateFormat;
         delete indexed.resume.state;
       }
-      const items = [{ id: 'active', step: 'Still active', status: 'in_progress' }];
-      await store.append(id, { type: 'todo.updated', payload: { items } });
       const checkpoint = await store.compact(id, { summary: 'Recovered checkpoint' });
       await store.close();
       await fs.writeFile(indexPath, JSON.stringify(beforeCompact));
@@ -848,7 +838,9 @@ describe('Session writer state cache', () => {
           expect.stringMatching(/\.jsonl$/u)
         );
       }
-      expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
+      expect((await reopened.readExecutionState(id)).contextRecords[0]?.type).toBe(
+        'compact.completed'
+      );
       expect(await reopened.readExtensionCheckpoint(id, 'example', 'removed')).toEqual({
         revision: 1
       });
@@ -892,10 +884,9 @@ describe('Session writer state cache', () => {
     ]);
   });
 
-  it('reads a lone cold domain with its checkpoint when Todo has a newer record', async () => {
+  it('reads a lone cold domain with its checkpoint and its delta in one read', async () => {
     const { home, store, id, owner, release } = await fixture();
     await store.compact(id, { summary: 'First' });
-    await store.append(id, { type: 'todo.updated', payload: { items: [] } });
     await store.commitCodeModeState(id, set('new'), execution);
     await release();
     await store.close();
@@ -905,8 +896,7 @@ describe('Session writer state cache', () => {
     await reopened.readExtensionCheckpoint(id, 'extension', 'key');
     resetReads();
     await reopened.compact(id, { summary: 'Second' });
-    // One open for Todo, one for the Code Mode checkpoint and its delta together.
-    expect(historyReads()).toBe(2);
+    expect(historyReads()).toBe(1);
     expect(await reopened.readCodeModeState(id)).toEqual([{ key: 'value', value: 'new' }]);
   });
 
@@ -916,8 +906,6 @@ describe('Session writer state cache', () => {
     await store.commitCodeModeState(id, set('base'), execution);
     await store.writeExtensionCheckpoint(id, 'extension', 'key', 1, 0, write);
     await store.compact(id, { summary: 'First' });
-    const items = [{ id: 'next', step: 'Next step', status: 'pending' }];
-    await store.append(id, { type: 'todo.updated', payload: { items } });
     await store.commitCodeModeState(id, [{ operation: 'set', key: 'extra', value: 2 }], execution);
     await store.writeExtensionCheckpoint(id, 'extension', 'key', 2, 1, write);
     await release();
@@ -925,7 +913,6 @@ describe('Session writer state cache', () => {
 
     const reopened = await openStore(home);
     await reopened.compact(id, { summary: 'Second', automatic: true });
-    expect((await reopened.readExecutionState(id)).todo).toEqual({ revision: 1, items });
     expect(await reopened.readCodeModeState(id)).toEqual([
       { key: 'value', value: 'base' },
       { key: 'extra', value: 2 }
@@ -939,7 +926,7 @@ describe('Session writer state cache', () => {
   it('honors the empty baseline of older checkpoints and rejects duplicate keys in new ones', async () => {
     const { store, id, release, home } = await fixture();
     await store.commitCodeModeState(id, set('before'), execution);
-    const baseline = { version: 1, todo: { revision: 0, items: [] }, extensions: [] };
+    const baseline = { version: 1, extensions: [] };
     await store.append(id, {
       type: 'compact.completed',
       payload: { summary: 'Older format', stateBaseline: baseline }

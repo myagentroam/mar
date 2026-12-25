@@ -135,7 +135,6 @@ export type AgentEvent = AgentEventBase &
           | import('../tools/contracts.js').ReadEventData
           | import('../tools/contracts.js').ViewImageResult
           | import('../tools/contracts.js').SleepResult
-          | import('../tools/contracts.js').TodoSnapshot
           | Readonly<Record<string, unknown>>
           | import('./public-tool-metadata.js').PublicToolMetadata;
       }
@@ -170,11 +169,6 @@ export type AgentEvent = AgentEventBase &
         outputTokens?: number | undefined;
         cacheReadTokens?: number | undefined;
         cacheWriteTokens?: number | undefined;
-      }
-    | {
-        type: 'todo.updated';
-        revision: number;
-        items: readonly import('../tools/contracts.js').TodoItem[];
       }
     | { type: 'user_input.requested'; requestId: string; questions: unknown[] }
     | { type: 'user_input.resolved'; requestId: string }

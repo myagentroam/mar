@@ -1,12 +1,10 @@
 import { AgentError } from '../../error.js';
-import { todoItemsFromSnapshot, type TodoSnapshot } from '../todo.js';
 import type { SessionRecord } from './types.js';
 
 /** Durable non-model state at Compact. Older v1 checkpoints omitted code and reset it. */
 export interface SessionStateBaseline {
   readonly version: 1;
-  readonly todo: TodoSnapshot;
-  /** Validated lazily by Code Mode, independently of Todo and Extension reads. */
+  /** Validated lazily by Code Mode, independently of Extension reads. */
   readonly code?: unknown;
   readonly codeRecency?: unknown;
   readonly extensions: readonly Record<string, unknown>[];
@@ -30,7 +28,6 @@ export type RecordPositionObserver = (record: SessionRecord, position: StateReco
 export function canLocateStateRecord(record: SessionRecord): boolean {
   return (
     record.type === 'compact.completed' ||
-    record.type === 'todo.updated' ||
     record.type === 'code.state.updated' ||
     record.type === 'extension.checkpoint.updated'
   );
@@ -48,22 +45,11 @@ export function stateBaselineFromCheckpoint(
   if (record?.type !== 'compact.completed' || !isObject(record.payload)) return undefined;
   const baseline = record.payload.stateBaseline;
   if (baseline === undefined) return undefined;
-  if (!isObject(baseline) || baseline.version !== 1 || !isObject(baseline.todo))
-    throw invalidStateLocator();
-  const { revision } = baseline.todo;
-  const items = todoItemsFromSnapshot(baseline.todo);
-  if (
-    typeof revision !== 'number' ||
-    !Number.isSafeInteger(revision) ||
-    revision < 0 ||
-    !items ||
-    !Array.isArray(baseline.extensions) ||
-    !baseline.extensions.every(extensionStateIdentity)
-  )
+  if (!isObject(baseline) || baseline.version !== 1) throw invalidStateLocator();
+  if (!Array.isArray(baseline.extensions) || !baseline.extensions.every(extensionStateIdentity))
     throw invalidStateLocator();
   return {
     version: 1,
-    todo: { revision, items },
     code: baseline.code,
     codeRecency: baseline.codeRecency,
     extensions: baseline.extensions
@@ -74,7 +60,6 @@ export function advanceStateLocators(
   state: SessionStateLocators,
   record: SessionRecord,
   compact: boolean,
-  previousTodoSequence?: number,
   position?: StateRecordPosition
 ): void {
   let selected = true;
@@ -103,8 +88,6 @@ export function advanceStateLocators(
       delete state.positions[existing.sequence];
       existing.sequence = record.sequence;
     } else state.extensions.push({ extensionId, key, sequence: record.sequence });
-  } else if (record.type === 'todo.updated' && todoItemsFromSnapshot(record.payload)) {
-    if (previousTodoSequence !== undefined) delete state.positions[previousTodoSequence];
   } else selected = false;
   if (selected && position) state.positions[record.sequence] = position;
 }

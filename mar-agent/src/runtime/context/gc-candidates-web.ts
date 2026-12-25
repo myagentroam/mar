@@ -1,13 +1,5 @@
 import { contextGcTargetKey } from '../../session/context-gc-checkpoint.js';
 import {
-  completedTodoWrite,
-  isTodoRead,
-  todoInputReplacement,
-  todoSnapshotReplacement,
-  visibleTodoSnapshot
-} from '../../session/context-gc-todo.js';
-
-import {
   contextGcWebOutputReplacement,
   contextGcToolOutputReplacement,
   contextGcSkillOutputReplacement,
@@ -159,79 +151,6 @@ export function collectToolOutputCandidates(
       observedRollouts,
       evidenceSequence
     };
-    if (candidateSavings(candidate) > 0) eligible.push(candidate);
-  }
-  const writes = input.records.flatMap((record) => {
-    const fact = completedTodoWrite(record, input.records);
-    return fact ? [{ record, ...fact }] : [];
-  });
-  for (const group of groups.values()) {
-    if (group.failed || !group.completed || !group.call || group.call.message.role !== 'tool_call')
-      continue;
-    const ownWrite = completedTodoWrite(group.completed, input.records);
-    const snapshot =
-      isTodoRead(group.toolName, group.call.message.arguments) &&
-      group.result?.message.role === 'tool'
-        ? visibleTodoSnapshot(group.result.message.content)
-        : undefined;
-    const currentRevision = ownWrite?.revision ?? snapshot?.revision;
-    if (currentRevision === undefined) continue;
-    const targetEntry = ownWrite ? group.call : group.result;
-    if (!targetEntry) continue;
-    const target = targetFor(targetEntry.record, targetEntry.message);
-    if (!target || existingTargets.has(contextGcTargetKey(target))) continue;
-    const successor = writes
-      .filter(
-        (write) =>
-          write.revision > currentRevision &&
-          write.record.sequence > group.completed!.sequence &&
-          contextGcProtectionMature(
-            input.protection!.after(
-              Math.max(target.sequence, group.completed!.sequence, write.record.sequence)
-            )
-          )
-      )
-      .sort((a, b) => b.revision - a.revision)[0];
-    if (!successor) continue;
-    const evidenceSequence = successor.record.sequence;
-    const observedRollouts = input.protection!.after(
-      Math.max(target.sequence, group.completed.sequence, evidenceSequence)
-    );
-    let replacement: ContextCandidate['replacements'][number];
-    if (ownWrite && (group.toolName === 'todo_write' || group.toolName === 'todo')) {
-      const args = group.call.message.arguments;
-      if (!isRecord(args) || !Array.isArray(args.items)) continue;
-      replacement = {
-        kind: 'TOOL_CALL_INPUT',
-        toolName: group.toolName,
-        callId: group.callId,
-        target,
-        replacementArguments: todoInputReplacement(
-          currentRevision,
-          args.items.length,
-          successor.revision
-        ),
-        providerAliasTargets: group.aliases
-          .map(({ record, message }) => targetFor(record, message))
-          .filter((value) => value !== undefined),
-        evidenceSequence
-      };
-    } else {
-      if (!snapshot) continue;
-      replacement = {
-        kind: 'TOOL_OUTPUT',
-        toolName: group.toolName,
-        callId: group.callId,
-        target,
-        replacementContent: todoSnapshotReplacement(
-          currentRevision,
-          snapshot.count,
-          successor.revision
-        ),
-        evidenceSequence
-      };
-    }
-    const candidate = { replacements: [replacement], observedRollouts, evidenceSequence };
     if (candidateSavings(candidate) > 0) eligible.push(candidate);
   }
   const skills = [...groups.values()]

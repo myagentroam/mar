@@ -49,7 +49,6 @@ const contractSupportDependencies: Readonly<Record<string, readonly string[]>> =
     'tools/result-extension-contract.ts',
     'session/code-observation-contract.ts',
     'session/code-state.ts',
-    'session/todo.ts',
     'tools/permission-contract.ts',
     'tools/result-extensions.ts',
     'tools/wait.ts'
@@ -289,7 +288,7 @@ describe('Agent structure boundaries', () => {
   });
   it('groups Agent state tools separately from local side effects while keeping shared dispatch at the root', () => {
     const paths = new Set(files());
-    for (const name of ['question', 'skill', 'sleep', 'thought', 'todo', 'todo-tool']) {
+    for (const name of ['question', 'skill', 'sleep', 'thought']) {
       expect(paths.has(`tools/agent/${name}.ts`), name).toBe(true);
     }
     for (const name of ['apply-patch', 'exec', 'read', 'view-image']) {

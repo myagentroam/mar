@@ -879,7 +879,7 @@ describe('Code Mode SDK and protocol integration', () => {
     }
   );
 
-  it('keeps legacy Todo names absent from Code Mode before and after restoring legacy state', async () => {
+  it('keeps legacy Todo names absent from Code Mode on successive turns', async () => {
     const { home, workspace } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: home, workspace });
     const requests: ModelRequest[] = [];
@@ -893,10 +893,9 @@ describe('Code Mode SDK and protocol integration', () => {
             name: 'run_code',
             callId: `todo-${requests.length}`,
             arguments: `
-              const names = ["todo_read", "todo_write"];
+              const names = ["todo", "todo_read", "todo_write"];
               const output = {
-                registered: names.some((name) => Object.hasOwn(tools, name)),
-                todoAvailable: Object.hasOwn(tools, 'todo')
+                registered: names.some((name) => Object.hasOwn(tools, name))
               };
               for (const name of names) {
                 try {
@@ -929,23 +928,6 @@ describe('Code Mode SDK and protocol integration', () => {
       expect((await session.run({ prompt: 'Inspect available tools.' }).result()).status).toBe(
         'completed'
       );
-      const store = await JsonlSessionStore.open(home);
-      try {
-        const release = await store.acquireSessionLease(session.id);
-        try {
-          await store.append(session.id, {
-            type: 'todo.updated',
-            payload: {
-              revision: 2,
-              items: [{ id: 'restored', step: 'Restored', status: 'completed' }]
-            }
-          });
-        } finally {
-          await release();
-        }
-      } finally {
-        await store.close();
-      }
       expect(
         (await session.run({ prompt: 'Inspect available tools after restoration.' }).result())
           .status
@@ -956,10 +938,13 @@ describe('Code Mode SDK and protocol integration', () => {
         )!;
         expect(observedJSON(result.content)).toEqual({
           registered: false,
-          todoAvailable: true,
+          todo: 'MAR_AGENT_TOOL_NOT_AVAILABLE',
           todo_read: 'MAR_AGENT_TOOL_NOT_AVAILABLE',
           todo_write: 'MAR_AGENT_TOOL_NOT_AVAILABLE'
         });
+        expect(
+          requests[index]!.tools.find((t) => t.name === 'run_code')!.description
+        ).not.toContain('tools.todo');
         expect(effectiveInstructions(requests[index]!)).not.toContain('todo_read');
         expect(effectiveInstructions(requests[index]!)).not.toContain('todo_write');
       }

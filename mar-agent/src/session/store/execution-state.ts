@@ -1,5 +1,4 @@
 import { compactSummaryFromCheckpoint } from '../record-projection.js';
-import { todoItemsFromSnapshot, type TodoItem } from '../todo.js';
 import { isDeepStrictEqual } from 'node:util';
 import {
   advanceStateLocators,
@@ -16,9 +15,6 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
   let automaticTitle = false;
   let sawUserTurn = false;
   let compactSequence: number | undefined;
-  let todoSequence: number | undefined;
-  let todoRevision = 0;
-  let todoItems: TodoItem[] = [];
   let executionModel: ReturnType<typeof executionModelFromRecord>;
   let firstUserMessagePreview: string | undefined;
   let userTurns = prunedUserTurns(records[0]);
@@ -35,18 +31,7 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
     else if (record.type === 'session.title.updated') automaticTitle = false;
     else if (compact) {
       compactSequence = record.sequence;
-      const baseline = stateBaselineFromCheckpoint(record);
-      if (baseline) {
-        todoSequence = undefined;
-        todoRevision = baseline.todo.revision;
-        todoItems = baseline.todo.items;
-      }
-    } else if (record.type === 'todo.updated') {
-      const items = todoItemsFromSnapshot(record.payload);
-      if (!items) continue;
-      todoSequence = record.sequence;
-      todoRevision++;
-      todoItems = items;
+      stateBaselineFromCheckpoint(record);
     }
     const candidate = executionModelFromRecord(record);
     if (candidate !== undefined) executionModel = candidate;
@@ -54,14 +39,11 @@ export function deriveExecutionState(records: readonly SessionRecord[]): Session
   const boundary = records.findLastIndex(isCompactCheckpoint);
   return {
     automaticTitlePending: automaticTitle && !sawUserTurn,
-    todo: { revision: todoRevision, items: todoItems },
     contextRecords: boundary < 0 ? [...records] : records.slice(boundary),
     resume: {
       version: 1,
       userTurns,
       ...(compactSequence === undefined ? {} : { compactSequence }),
-      ...(todoSequence === undefined ? {} : { todoSequence }),
-      todoRevision,
       state,
       executionModelIndexed: true,
       firstUserMessageIndexed: true,
@@ -147,8 +129,6 @@ export function sameResumeIndex(
     left?.version === right.version &&
     left.userTurns === right.userTurns &&
     left.compactSequence === right.compactSequence &&
-    left.todoSequence === right.todoSequence &&
-    left.todoRevision === right.todoRevision &&
     isDeepStrictEqual(left.state, right.state) &&
     left.executionModelIndexed === right.executionModelIndexed &&
     left.firstUserMessageIndexed === right.firstUserMessageIndexed &&

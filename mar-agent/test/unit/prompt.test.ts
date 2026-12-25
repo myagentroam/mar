@@ -10,7 +10,6 @@ import { applyPatchToolDefinition } from '../../src/tools/local/apply-patch.js';
 import { questionToolDefinition } from '../../src/tools/agent/question.js';
 import { skillToolDefinition } from '../../src/tools/agent/skill.js';
 import { readToolDefinition } from '../../src/tools/local/read.js';
-import { todoToolDefinition } from '../../src/tools/agent/todo-tool.js';
 import { buildEnvironmentContext } from '../../src/prompts/core.js';
 import { retainedSessionResourcesSnapshot } from '../../src/prompts/resources.js';
 import { splitContextualPrompt } from '../../src/runtime/context/contextual-blocks.js';
@@ -272,7 +271,6 @@ describe('system prompt', () => {
         'run_command',
         'apply_patch',
         'question',
-        'todo',
         'agent_start',
         'agent_wait',
         'agent_stop'
@@ -439,7 +437,7 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'run_command', 'apply_patch', 'todo']
+      tools: ['read', 'run_command', 'apply_patch']
     } as const;
     const sections = buildSystemPromptSections(input);
     for (const id of [
@@ -522,15 +520,13 @@ describe('system prompt', () => {
       mode: 'run',
       platform: 'linux',
       workspace: '/workspace',
-      tools: ['read', 'run_command', 'apply_patch', 'todo']
+      tools: ['read', 'run_command', 'apply_patch']
     }).toLowerCase();
 
     expect(normalized).not.toContain('pending verification');
     expect(normalized).not.toContain('use todo only when coordination');
     expect(normalized).not.toContain('do not make a single-step plan');
     expect(normalized).not.toContain('expectedrevision');
-    expect(todoToolDefinition.description).not.toContain('expectedRevision');
-    expect(todoToolDefinition.description).toContain('at most one in_progress item');
     expect(normalized).not.toContain('at most one in_progress item');
   });
 

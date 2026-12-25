@@ -2,13 +2,7 @@ import { createHash } from 'node:crypto';
 import { parseComposerTags } from '@myagentroam/protocol';
 import type { NodeConversationItem, NodeConversationTurn } from '../../runtime-model.js';
 
-const members = new Set([
-  'reasoning',
-  'tool_call',
-  'command_execution',
-  'file_change',
-  'todo_list'
-]);
+const members = new Set(['reasoning', 'tool_call', 'command_execution', 'file_change']);
 const boundaries = new Set([
   'user_message',
   'assistant_message',

@@ -1,12 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
-import { restoreTodoStore, TodoStore } from '../../src/tools/agent/todo.js';
+import { describe, expect, it } from 'vitest';
 import { applyPatchToolDefinition } from '../../src/tools/local/apply-patch.js';
 import { execToolDefinition, execWaitToolDefinition } from '../../src/tools/local/exec.js';
-import { executeTodo, todoToolDefinition } from '../../src/tools/agent/todo-tool.js';
-import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
 import { executeQuestion, questionToolDefinition } from '../../src/tools/agent/question.js';
 import { AGENT_TOOL_HANDLERS, BUILTIN_TOOL_DEFINITIONS } from '../../src/tools/registry.js';
-import type { ToolRuntimeContext } from '../../src/tools/runtime-context.js';
 
 describe('workflow tools', () => {
   it('keeps child-session tools outside the Core tool registry', () => {
@@ -78,136 +74,6 @@ describe('workflow tools', () => {
       expect(patchDescription).toContain(syntax);
     expect(patchDescription).toContain('Hunk conflicts identify the path and hunk');
     expect(applyPatchToolDefinition.description).toContain('MAR_AGENT_PATCH_PARTIAL');
-  });
-
-  it('replaces Todo without a revision precondition and enforces one in-progress item', () => {
-    const store = new TodoStore();
-    expect(
-      store.write({
-        items: [
-          { id: 'a', step: 'First', status: 'in_progress' },
-          { id: 'b', step: 'Second', status: 'pending' }
-        ]
-      }).revision
-    ).toBe(1);
-    expect(() =>
-      store.write({
-        items: [
-          { id: 'a', step: 'First', status: 'in_progress' },
-          { id: 'b', step: 'Second', status: 'in_progress' }
-        ]
-      })
-    ).toThrow();
-    expect(store.write({ items: [] })).toEqual({ revision: 2, items: [] });
-  });
-
-  it('writes restored Todo directly and publishes each replacement snapshot', async () => {
-    expect(todoToolDefinition.inputSchema.required).toEqual(['action']);
-    expect(todoToolDefinition.inputSchema.properties).not.toHaveProperty('expectedRevision');
-    const emit = vi.fn(async () => undefined);
-    const context = {
-      todo: TodoStore.restore({
-        revision: 7,
-        items: [{ id: 'old', step: 'Old objective', status: 'completed' }]
-      }),
-      emit
-    } as unknown as ToolRuntimeContext;
-    const items = [{ id: 'new', step: 'New objective', status: 'in_progress' }];
-
-    const read = await executeTodo({ action: 'read' }, context);
-    expect(read.data).toEqual(context.todo.read());
-    expect(JSON.parse(read.content)).toEqual(read.data);
-    expect(await executeTodo({ action: 'read', items: null }, context)).toEqual(read);
-    expect(emit).not.toHaveBeenCalled();
-    const written = await executeTodo({ action: 'write', items }, context);
-    expect(JSON.parse(written.content)).toEqual({ revision: 8, count: 1 });
-    expect(written.data).toEqual({ revision: 8, items });
-    const cleared = await executeTodo({ action: 'write', items: [] }, context);
-    expect(JSON.parse(cleared.content)).toEqual({ revision: 9, count: 0 });
-    expect(cleared.data).toEqual({ revision: 9, items: [] });
-    expect(emit.mock.calls).toEqual([
-      [{ type: 'todo.updated', revision: 8, items }],
-      [{ type: 'todo.updated', revision: 9, items: [] }]
-    ]);
-  });
-
-  it('restores the latest valid Session Todo and rebuilds revision from snapshot order', () => {
-    const restored = restoreTodoStore([
-      {
-        revision: 1,
-        items: [{ id: 'inspect', step: 'Inspect', status: 'in_progress' }]
-      },
-      { revision: 2, items: [{ id: '', step: 'Invalid', status: 'pending' }] },
-      {
-        revision: 1,
-        items: [
-          { id: 'inspect', step: 'Inspect', status: 'completed' },
-          { id: 'fix', step: 'Fix', status: 'in_progress' }
-        ]
-      }
-    ]);
-
-    expect(restored.read()).toEqual({
-      revision: 2,
-      items: [
-        { id: 'inspect', step: 'Inspect', status: 'completed' },
-        { id: 'fix', step: 'Fix', status: 'in_progress' }
-      ]
-    });
-  });
-
-  it('validates Todo handler inputs before any mutation', async () => {
-    const emit = vi.fn(async () => undefined);
-    const context = {
-      todo: new TodoStore(),
-      emit
-    } as unknown as ToolRuntimeContext;
-    const item = { id: 'a', step: 'Do work', status: 'pending' };
-    for (const input of [
-      undefined,
-      null,
-      [],
-      {},
-      { items: [] },
-      { action: 'invalid' },
-      { action: 'read', items: [] },
-      { action: 'read', unexpected: true },
-      { action: 'write' },
-      { action: 'write', items: null },
-      { action: 'write', items: 'invalid' },
-      { action: 'write', items: [], unknown: true },
-      { action: 'write', items: [], expectedRevision: 0 },
-      { action: 'write', items: [{ ...item, id: '   ' }] },
-      { action: 'write', items: [{ ...item, id: 'a'.repeat(129) }] },
-      { action: 'write', items: [{ ...item, step: '   ' }] },
-      {
-        action: 'write',
-        items: [{ ...item, step: 'x'.repeat(TOOL_EXECUTION_LIMITS.todoMaxTextCharacters + 1) }]
-      },
-      { action: 'write', items: [{ ...item, status: 'cancelled' }] },
-      { action: 'write', items: [{ ...item, unexpected: true }] },
-      { action: 'write', items: [item, item] },
-      {
-        action: 'write',
-        items: [
-          { ...item, status: 'in_progress' },
-          { ...item, id: 'b', status: 'in_progress' }
-        ]
-      },
-      {
-        action: 'write',
-        items: Array.from({ length: TOOL_EXECUTION_LIMITS.todoMaxItems + 1 }, (_, index) => ({
-          ...item,
-          id: String(index)
-        }))
-      }
-    ]) {
-      await expect(executeTodo(input, context)).rejects.toMatchObject({
-        code: 'MAR_AGENT_TOOL_INPUT_INVALID'
-      });
-      expect(context.todo.read()).toEqual({ revision: 0, items: [] });
-      expect(emit).not.toHaveBeenCalled();
-    }
   });
 
   it('rejects question options that are not structured choices', async () => {

@@ -205,9 +205,9 @@ describe.runIf(enabled)('Anthropic-compatible Agent E2E', () => {
           expect.objectContaining({ type: 'tool.completed', toolName: 'read' })
         ])
       );
-      expect(execution.events.some((event) => event.type === 'todo.updated')).toBe(false);
       expect(requests.length).toBeGreaterThan(0);
       for (const request of requests) {
+        expect(request.tools.map((tool) => tool.name)).not.toContain('todo');
         expect(request.tools.map((tool) => tool.name)).not.toContain('todo_read');
         expect(request.tools.map((tool) => tool.name)).not.toContain('todo_write');
       }
@@ -250,7 +250,6 @@ describe.runIf(enabled)('Anthropic-compatible Agent E2E', () => {
     );
     expect(initial.result.errorCode).toBeUndefined();
     expect(initial.result).toMatchObject({ status: 'completed' });
-    expect(initial.events.some((event) => event.type === 'todo.updated')).toBe(false);
     const plan = await finish(
       session.plan({
         prompt:

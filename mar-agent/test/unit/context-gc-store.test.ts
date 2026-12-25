@@ -592,242 +592,6 @@ describe('context GC checkpoint store', () => {
       await store.close();
     }
   });
-  it.each([false, true])(
-    'commits and restores superseded Direct and cell Todo inputs (unified=%s)',
-    async (unified) => {
-      const writeName = unified ? 'todo' : 'todo_write';
-      const readName = unified ? 'todo' : 'todo_read';
-      const home = await mkdtemp(join(tmpdir(), 'mar-context-gc-todo-'));
-      homes.push(home);
-      const store = await JsonlSessionStore.open(home);
-      const session = await store.createSession({
-        workspace: '/workspace',
-        title: 'Todo revisions'
-      });
-      const append = (type: string, payload: unknown) =>
-        store.append(session.id, { type, payload, executionId: 'execution', turnId: 'turn' });
-      try {
-        await append('execution.header', {
-          modelId: 'coding',
-          contextWindowTokens: 10000,
-          mode: 'run'
-        });
-        const items = Array.from({ length: 30 }, (_, i) => ({
-          id: `old-${i}`,
-          step: 'OLD_TODO '.repeat(70),
-          status: 'pending'
-        }));
-        await store.append(session.id, {
-          type: 'tool.completed',
-          executionId: 'previous-execution',
-          turnId: 'previous-turn',
-          payload: {
-            type: 'tool.completed',
-            toolName: 'todo_write',
-            callId: 'direct',
-            data: { revision: 9, items: [] }
-          }
-        });
-        await append('tool.failed', {
-          type: 'tool.failed',
-          toolName: writeName,
-          callId: 'direct',
-          code: 'MAR_AGENT_TOOL_INPUT_INVALID',
-          message: 'Todo items are invalid.'
-        });
-        await append('model.context', {
-          role: 'tool_call',
-          name: writeName,
-          callId: 'direct',
-          arguments: { ...(unified ? { action: 'write' } : {}), items },
-          content: ''
-        });
-        if (unified)
-          await append('tool.started', {
-            type: 'tool.started',
-            toolName: writeName,
-            callId: 'direct',
-            input: { action: 'write' }
-          });
-        await append('tool.completed', {
-          type: 'tool.completed',
-          toolName: writeName,
-          callId: 'direct',
-          truncated: false,
-          data: { revision: 1, items }
-        });
-        await append('model.context', {
-          role: 'tool',
-          name: writeName,
-          callId: 'direct',
-          content: '{"revision":1,"count":30}'
-        });
-        await append('model.context', {
-          role: 'tool_call',
-          name: 'run_code',
-          callId: 'cell',
-          arguments: { code: 'task '.repeat(4000) },
-          content: ''
-        });
-        await append('tool.started', {
-          type: 'tool.started',
-          toolName: writeName,
-          callId: 'nested',
-          parentCallId: 'cell',
-          input: { ...(unified ? { action: 'write' } : {}), items }
-        });
-        await append('tool.completed', {
-          type: 'tool.completed',
-          toolName: writeName,
-          callId: 'nested',
-          parentCallId: 'cell',
-          truncated: false,
-          data: { revision: 2, items }
-        });
-        await append('tool.completed', {
-          type: 'tool.completed',
-          toolName: 'run_code',
-          callId: 'cell',
-          truncated: false,
-          data: { cellId: 'cell', status: 'completed' }
-        });
-        const observations: CodeObservation[] = [
-          {
-            type: 'tool_result',
-            id: 'nested-result',
-            outcome: 'completed',
-            source: {
-              callId: 'nested',
-              toolName: writeName,
-              input: { ...(unified ? { action: 'write' } : {}), items }
-            },
-            result: { content: '{"revision":2,"count":30}' }
-          }
-        ];
-        await append('model.context', {
-          role: 'tool',
-          name: 'run_code',
-          callId: 'cell',
-          observations,
-          content: renderObservations(observations),
-          calls: [
-            {
-              callId: 'nested',
-              toolName: writeName,
-              input: { ...(unified ? { action: 'write' } : {}), items },
-              status: 'completed',
-              result: { content: '{"revision":2,"count":30}' }
-            }
-          ]
-        });
-        await append('model.context', {
-          role: 'tool_call',
-          name: readName,
-          callId: 'read',
-          arguments: unified ? { action: 'read' } : {},
-          content: ''
-        });
-        await append('tool.completed', {
-          type: 'tool.completed',
-          toolName: readName,
-          callId: 'read',
-          truncated: false,
-          data: { revision: 2, items }
-        });
-        if (unified)
-          await append('tool.started', {
-            type: 'tool.started',
-            toolName: writeName,
-            callId: 'unseen',
-            input: { action: 'write' }
-          });
-        await append('tool.completed', {
-          type: 'tool.completed',
-          toolName: writeName,
-          callId: 'unseen',
-          truncated: false,
-          data: {
-            revision: 3,
-            items: [{ id: 'secret', step: 'UNOBSERVED_TODO', status: 'pending' }]
-          }
-        });
-        // A sibling write may complete before the batch publishes this read's result.
-        await append('model.context', {
-          role: 'tool',
-          name: readName,
-          callId: 'read',
-          content: JSON.stringify({ revision: 2, items })
-        });
-        for (let i = 0; i < TEXT_PROTECTION_ROLLOUTS; i++) {
-          await append('model.attempt', { purpose: 'EXECUTION', state: 'STARTED' });
-          await append('model.context', {
-            role: 'provider',
-            content: '',
-            provider: 'OPENAI_RESPONSES',
-            providerModelId: 'coding',
-            item: { type: 'reasoning', id: `item-${i}`, encrypted_content: 'opaque', summary: [] }
-          });
-          await append('usage.updated', {
-            type: 'usage.updated',
-            inputTokens: 6000,
-            contextInputTokens: 6000,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0
-          });
-          await append('model.attempt', { purpose: 'EXECUTION', state: 'SUCCEEDED' });
-        }
-        const records = await store.read(session.id);
-        const projection = buildContextProjection(records);
-        const plan = planContextGc({
-          records,
-          messages: projection.entries.flatMap((entry) => (entry.message ? [entry.message] : [])),
-          messageSources: projection.entries.flatMap((entry) =>
-            entry.message ? [entry.record] : []
-          ),
-          system: 'System.',
-          tools: [],
-          modelId: 'coding',
-          contextWindowTokens: 10000,
-          usage: {
-            inputTokens: 6000,
-            contextInputTokens: 6000,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0
-          },
-          workspace: '/workspace',
-          platform: 'linux',
-          activeProcessIds: new Set()
-        });
-        expect(plan?.draft.replacements).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              kind: 'TOOL_CALL_INPUT',
-              toolName: writeName,
-              replacementArguments: expect.objectContaining({
-                revision: 1,
-                supersededByRevision: 3
-              })
-            }),
-            expect.objectContaining({ kind: 'TOOL_CALL_INPUT', toolName: 'run_code' }),
-            expect.objectContaining({ kind: 'TOOL_OUTPUT', toolName: readName })
-          ])
-        );
-        await store.commitContextGc(session.id, plan!.draft);
-        const visible = JSON.stringify(
-          buildContextProjection(
-            (await store.readExecutionState(session.id)).contextRecords
-          ).entries.map(({ message }) =>
-            message?.role === 'tool_call' ? message.arguments : message?.content
-          )
-        );
-        expect(visible.includes('OLD_TODO')).toBe(false);
-        expect(visible.includes('UNOBSERVED_TODO')).toBe(false);
-        expect(visible).toContain('supersededByRevision');
-      } finally {
-        await store.close();
-      }
-    }
-  );
   it('commits a same-cell Skill successor selected after another Skill alongside an exec replacement', async () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-context-gc-skill-cell-'));
     homes.push(home);
@@ -1968,11 +1732,6 @@ describe('context GC checkpoint store', () => {
   it('drops the active GC generation when Compact establishes a new context base', async () => {
     const { home, store, session, draft } = await createFixture('Compact');
     await store.commitContextGc(session.id, draft);
-    const items = [{ id: 'resume', step: 'Continue after Compact', status: 'in_progress' }];
-    await store.append(session.id, {
-      type: 'todo.updated',
-      payload: { revision: 1, items }
-    });
     await store.compact(session.id, {
       summary: 'Continue after Compact.',
       modelId: 'coding',
@@ -1988,7 +1747,6 @@ describe('context GC checkpoint store', () => {
     const state = await store.readExecutionState(session.id);
     expect(state.contextRecords[0]?.type).toBe('compact.completed');
     expect(buildContextProjection(state.contextRecords).checkpoint).toBeUndefined();
-    expect(state.todo).toEqual({ revision: 1, items });
     await store.close();
 
     const index = JSON.parse(
@@ -1996,19 +1754,16 @@ describe('context GC checkpoint store', () => {
     ) as {
       sessions: Array<{
         id: string;
-        resume?: { compactSequence?: number; todoSequence?: number; todoRevision: number };
+        resume?: { compactSequence?: number };
       }>;
     };
     const resume = index.sessions.find((item) => item.id === session.id)?.resume;
     expect(resume).toMatchObject({
-      compactSequence: state.contextRecords[0]!.sequence,
-      todoRevision: 1
+      compactSequence: state.contextRecords[0]!.sequence
     });
-    expect(resume?.todoSequence).toBeUndefined();
     const reopened = await JsonlSessionStore.open(home);
     try {
       const restored = await reopened.readExecutionState(session.id);
-      expect(restored.todo).toEqual(state.todo);
       expect(restored.contextRecords).toEqual(state.contextRecords);
       expect(buildContextProjection(restored.contextRecords).checkpoint).toBeUndefined();
     } finally {

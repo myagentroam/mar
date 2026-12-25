@@ -3552,25 +3552,6 @@ for (const theme of ['daylight', 'dark']) {
         return { color: style.color, opacity: style.opacity };
       });
       expect(placeholder).toEqual({ color: tokens.secondary, opacity: '1' });
-      await expect(page.locator('.task-list-heading > span')).toHaveCSS('color', tokens.secondary);
-      const taskColors = await page
-        .locator('.task-list-status')
-        .evaluateAll((elements) => elements.map((element) => getComputedStyle(element).color));
-      expect(new Set(taskColors).size).toBe(3);
-      await expect(page.locator('.task-list-status')).toHaveText(['To-do', 'In progress', 'Done']);
-      await expect(page.locator('.task-list-status--done')).toHaveCSS(
-        'color',
-        theme === 'daylight' ? 'rgb(0, 107, 52)' : 'rgb(113, 228, 154)'
-      );
-      await expect(page.locator('.task-list-status--in-progress')).toHaveCSS(
-        'color',
-        theme === 'daylight' ? 'rgb(133, 74, 0)' : 'rgb(248, 203, 114)'
-      );
-      if (width === 1280) {
-        await page
-          .locator('details.task-list')
-          .screenshot({ path: testInfo.outputPath('task-list.png') });
-      }
       await expect(page.locator('.conversation-item-heading > span').first()).toHaveCSS(
         'color',
         tokens.secondary
@@ -3590,7 +3571,6 @@ for (const theme of ['daylight', 'dark']) {
       const statusSize = await completed.evaluate((element) => getComputedStyle(element).fontSize);
       for (const meta of [
         files.locator('.conversation-group-meta'),
-        page.locator('.task-list-heading > .conversation-group-meta'),
         group.locator(':scope > summary > .conversation-group-meta'),
         plan
       ]) {
@@ -3705,19 +3685,13 @@ for (const theme of ['daylight', 'dark']) {
         if (!(await detail.evaluate((element) => (element as HTMLDetailsElement).open)))
           await detail.locator(':scope > summary').click();
       }
-      for (const marker of [
-        '.task-list-status',
-        '.conversation-file-change-status',
-        '.conversation-error-code'
-      ])
+      for (const marker of ['.conversation-file-change-status', '.conversation-error-code'])
         await expect(page.locator(marker).first()).toHaveCSS('border-radius', '4px');
       await expect(page.locator('.conversation-item.user_message').first()).toHaveCSS(
         'border-radius',
         width < 768 ? '16px' : '12px'
       );
       for (const [selector, edge, size] of [
-        ['.task-list-items', 'border-top-width', '0px'],
-        ['.task-list-items > li', 'border-bottom-width', '0px'],
         ['.conversation-record-group', 'border-left-width', '0px'],
         ['.conversation-record-group > .conversation-tool-detail', 'padding-top', '0px'],
         ['.conversation-record-group > .conversation-tool-detail', 'border-top-width', '0px'],

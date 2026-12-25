@@ -35,7 +35,6 @@ export type {
 } from './types.js';
 export type { CodeModeStateEntry, CodeModeStateSnapshot } from '../code-state.js';
 export type { SessionResource } from '../resource-contract.js';
-export type { TodoSnapshot, TodoItem } from '../todo.js';
 export type { CodeToolCallRecord, CodeObservation } from '../code-observation-contract.js';
 export type { SessionModelMessage as ModelMessage } from '../model-request.js';
 export type {

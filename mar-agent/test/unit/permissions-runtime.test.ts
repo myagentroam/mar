@@ -448,7 +448,7 @@ observe.result(denied);`;
           call(
             'cell',
             {
-              code: `observe.result(await tools.todo({action:'read'}));
+              code: `observe.result(await tools.thought({title:'Fixture',content:'Check the tool directory.'}));
 await tools.effect({target:'allowed'});
 await tools.wrapped({input:{permission:'reader'}});
 observe.result(await tools.effect({target:'blocked',permission:{action:'deny',reason:'Out of scope.'}}));`
@@ -472,8 +472,9 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
     const signatures = new Map<string, string>(
       directory.map(({ name, signature }: { name: string; signature: string }) => [name, signature])
     );
-    expect(signatures.get('todo')).toContain('action:');
-    expect(signatures.get('todo')).not.toContain('permission');
+    expect(signatures.has('todo')).toBe(false);
+    expect(signatures.get('thought')).toContain('title:');
+    expect(signatures.get('thought')).not.toContain('permission');
     expect(signatures.get(effect.name)).toBe('{target: string}');
     expect(signatures.get(wrapped.name)).toBe('{input: {permission: string}}');
     expect(code.inputSchema.properties).toHaveProperty('permission');
@@ -487,7 +488,7 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
       expect.objectContaining({ content: expect.stringContaining('MAR_AGENT_PERMISSION_DENIED') })
     );
     expect(await persistedToolResult(f.home, f.session.id, 'cell')).toEqual(
-      expect.objectContaining({ content: expect.stringContaining('revision') })
+      expect.objectContaining({ content: expect.stringContaining('recorded') })
     );
     expect(f.effects).toEqual([{ target: 'allowed' }, { permission: 'reader' }]);
   });

@@ -94,7 +94,6 @@ import {
   conversationErrorPresentation,
   planExplanation,
   planSteps,
-  taskListItems,
   approvalDetail,
   approvalStatusLabel,
   approvalToolLabel,
@@ -1646,68 +1645,6 @@ function openLinkedFile(
               </span>
             </RunnerApprovalCard>
           </template>
-          <template v-else-if="displayItem.item.kind === 'todo_list'">
-            <details
-              v-if="taskListItems(displayItem.item.payload).length"
-              class="task-list"
-              :open="groupedItemDisclosure[displayItem.id] !== false"
-              @toggle="updateGroupedItemDisclosure(displayItem.id, $event)"
-            >
-              <summary class="mar-disclosure-summary conversation-record-heading task-list-heading">
-                <MarIcon class="mar-disclosure-icon" name="chevron-right" />
-                <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
-                <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-                <span class="conversation-group-meta">{{
-                  conversationItemText(displayItem.item.kind, displayItem.item.payload)
-                }}</span>
-              </summary>
-              <div
-                v-if="groupedItemDisclosure[displayItem.id] !== false"
-                class="mar-conversation-detail-body conversation-content-detail conversation-list-detail"
-              >
-                <div class="conversation-list-heading">
-                  {{ translate('presentation.taskListHeading') }}
-                </div>
-                <ConversationRecordCopy
-                  :key="displayItem.item.id"
-                  :record="displayItem.item"
-                  @copy="(text, done) => emit('copy', text, done)"
-                />
-                <ul
-                  class="task-list-items mar-conversation-detail-list mar-conversation-detail-list--status-end"
-                >
-                  <li
-                    v-for="(task, index) in taskListItems(displayItem.item.payload)"
-                    :key="index"
-                    class="mar-conversation-list-row"
-                  >
-                    <span
-                      class="task-list-status mar-conversation-list-marker"
-                      :class="`task-list-status--${task.tone}`"
-                    >
-                      {{ task.status }}
-                    </span>
-                    <div
-                      class="task-list-content mar-conversation-list-content mar-conversation-list-leading"
-                    >
-                      <span class="mar-conversation-list-bullet" aria-hidden="true" />
-                      <AgentMarkdown
-                        :content="task.text"
-                        v-bind="workspaceRoot === undefined ? {} : { workspaceRoot }"
-                        :image-resource-url="imageResourceUrl"
-                        @open-image="emit('openImage', $event)"
-                        @open-file="openLinkedFile"
-                      />
-                    </div>
-                  </li>
-                </ul>
-              </div>
-            </details>
-            <div v-else class="conversation-record-heading">
-              <ConversationRecordIcon kind="todo_list" class="conversation-record-icon" />
-              <strong>{{ conversationItemLabel(displayItem.item.kind) }}</strong>
-            </div>
-          </template>
           <template v-else-if="displayItem.item.kind === 'error'">
             <section class="conversation-error-card">
               <div class="conversation-error-heading">
@@ -2022,21 +1959,6 @@ function openLinkedFile(
   font-weight: 500;
 }
 
-.task-list-heading {
-  display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.task-list-content :deep(.agent-markdown) {
-  font-size: inherit;
-  line-height: inherit;
-}
-
-.task-list-content :deep(.agent-markdown > p) {
-  margin: 0;
-}
-
 .conversation-timeline {
   --conversation-block-gap: 8px;
   --conversation-turn-gap: 12px;
@@ -2224,7 +2146,6 @@ function openLinkedFile(
 }
 
 .conversation-item:has(> details.conversation-tool-presentation),
-.conversation-item:has(> details.task-list),
 .conversation-item.plan:has(> details),
 .conversation-item:where(
   .reasoning-group,
@@ -2237,7 +2158,6 @@ function openLinkedFile(
 }
 
 .conversation-item:has(> details.conversation-tool-presentation) > details > summary,
-.conversation-item:has(> details.task-list) > details > summary,
 .conversation-item.plan > details > summary,
 .conversation-item:where(
     .reasoning-group,
@@ -2271,8 +2191,7 @@ function openLinkedFile(
 
 .conversation-item > details > summary > span,
 .conversation-reasoning-status > span,
-:deep(.conversation-item-heading) > span,
-.task-list-heading > span {
+:deep(.conversation-item-heading) > span {
   color: var(--mar-text-secondary);
 }
 
@@ -2568,22 +2487,13 @@ details.conversation-record-group[open] > details:last-child {
   font-size: inherit;
 }
 
-.task-list-status.task-list-status--in-progress {
-  --mar-task-status-fg: var(--mar-color-warning-text);
-}
-
-.task-list-status.task-list-status--done {
-  --mar-task-status-fg: var(--mar-color-success-text);
-}
-
-.task-list-status:is(.task-list-status--in-progress, .task-list-status--done),
 .conversation-file-change-status:is(
   [data-file-change='ADDED'],
   [data-file-change='MODIFIED'],
   [data-file-change='TYPE_CHANGED'],
   [data-file-change='DELETED']
 ) {
-  --mar-detail-marker-fg: var(--mar-task-status-fg, var(--mar-file-change-fg));
+  --mar-detail-marker-fg: var(--mar-file-change-fg);
   border-color: color-mix(in srgb, var(--mar-detail-marker-fg) 32%, transparent);
   background: color-mix(in srgb, var(--mar-detail-marker-fg) 8%, transparent);
   color: var(--mar-detail-marker-fg);

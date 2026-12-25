@@ -266,9 +266,6 @@ export function isGenericContextGcTool(toolName: string): boolean {
       'skill',
       'question',
       'thought',
-      'todo',
-      'todo_read',
-      'todo_write',
       'tool_search'
     ].includes(toolName)
   );

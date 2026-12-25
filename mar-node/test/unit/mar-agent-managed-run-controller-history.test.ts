@@ -234,7 +234,7 @@ describe('MAR Agent managed run projection', () => {
     expect(JSON.parse(completed?.payload.inputSummary as string)).toEqual(input);
   });
 
-  it.each(['web_search', 'web_fetch', 'read', 'skill', 'todo_read', 'mcp__test__lookup'])(
+  it.each(['web_search', 'web_fetch', 'read', 'skill', 'mcp__test__lookup'])(
     'keeps ordinary %s names and inputs unchanged',
     (toolName) => {
       const input =
@@ -1212,7 +1212,7 @@ describe('MAR Agent managed run projection', () => {
     );
   });
 
-  it('projects Todo updates as task lists and refreshes context when MAR Agent context usage changes', () => {
+  it('refreshes context when MAR Agent context usage changes', () => {
     const emitItem = vi.fn();
     const refreshContext = vi.fn();
     const controller = new MarAgentManagedRunController(new MarAgentRunner(), {
@@ -1236,16 +1236,6 @@ describe('MAR Agent managed run projection', () => {
           project(runId: string, event: AgentEvent): void;
         }
       ).project('run', event);
-    project({
-      ...base,
-      type: 'todo.updated',
-      revision: 1,
-      items: [
-        { id: 'one', step: 'Inspect', status: 'completed' },
-        { id: 'two', step: 'Implement', status: 'in_progress' },
-        { id: 'three', step: 'Verify', status: 'pending' }
-      ]
-    });
     project({
       ...base,
       type: 'reasoning.completed',
@@ -1309,7 +1299,6 @@ describe('MAR Agent managed run projection', () => {
       retainedContext: true
     });
     expect(emitItem.mock.calls.map((call) => call[1].kind)).toEqual([
-      'todo_list',
       'reasoning',
       'tool_call',
       'context_compaction',
@@ -1318,17 +1307,7 @@ describe('MAR Agent managed run projection', () => {
     expect(refreshContext).toHaveBeenCalledTimes(2);
     expect(refreshContext).toHaveBeenNthCalledWith(1, 'run', { republish: false });
     expect(refreshContext).toHaveBeenNthCalledWith(2, 'run', { republish: true });
-    expect(emitItem.mock.calls[0]?.[1]).toMatchObject({
-      kind: 'todo_list',
-      payload: {
-        items: [
-          { id: 'one', text: 'Inspect', status: 'COMPLETED' },
-          { id: 'two', text: 'Implement', status: 'IN_PROGRESS' },
-          { id: 'three', text: 'Verify', status: 'PENDING' }
-        ]
-      }
-    });
-    expect(emitItem.mock.calls[2]?.[1]).toMatchObject({
+    expect(emitItem.mock.calls[1]?.[1]).toMatchObject({
       status: 'COMPLETED',
       payload: { namespace: 'mar-agent', toolName: 'web_search' }
     });

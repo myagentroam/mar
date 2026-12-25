@@ -145,7 +145,6 @@ describe('local workspace tools', () => {
       'run_code_wait',
       'apply_patch',
       'question',
-      'todo',
       'thought',
       'sleep'
     ]);
@@ -156,12 +155,12 @@ describe('local workspace tools', () => {
       'video_read',
       'view_video',
       'tool_search',
-      'todo',
       'thought',
       'question'
     ]);
     expect(names.some((name) => name.startsWith('agent_'))).toBe(false);
     for (const name of [
+      'todo',
       'todo_read',
       'todo_write',
       'code_exec',

@@ -230,11 +230,6 @@ it('forks bounded segments and restores resume indexes before continuing the bra
         payload: { index, text: 'x'.repeat(9 * 1024 * 1024) },
         turnId: 'boundary'
       });
-    await store.append(source.id, {
-      type: 'todo.updated',
-      payload: { revision: 1, items: [{ id: 'task', step: 'Continue', status: 'pending' }] },
-      turnId: 'boundary'
-    });
     await store.compact(source.id, {
       summary: 'Retained context',
       executionId: 'execution',
@@ -265,10 +260,6 @@ it('forks bounded segments and restores resume indexes before continuing the bra
     await store.close();
     store = await JsonlSessionStore.open(home);
     await expect(store.readExecutionState(forked.id)).resolves.toMatchObject({
-      todo: {
-        revision: 1,
-        items: [{ id: 'task', step: 'Continue', status: 'pending' }]
-      },
       contextRecords: [
         expect.objectContaining({
           type: 'compact.completed',

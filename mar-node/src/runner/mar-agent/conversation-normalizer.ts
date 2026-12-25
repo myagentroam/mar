@@ -53,7 +53,6 @@ export interface MarAgentNormalizedItem {
     | 'file_change'
     | 'tool_call'
     | 'plan'
-    | 'todo_list'
     | 'context_compaction'
     | 'reasoning'
     | 'error';
@@ -622,21 +621,6 @@ export class MarAgentConversationNormalizer {
         )
       ];
     }
-    if (event.type === 'todo.updated')
-      return [
-        {
-          itemId: itemId('todo-list', event.eventId),
-          kind: 'todo_list',
-          status: 'COMPLETED',
-          payload: {
-            items: event.items.map((entry) => ({
-              id: compactRunnerText(entry.id, 128) || 'unknown',
-              text: entry.step,
-              status: entry.status.toUpperCase()
-            }))
-          }
-        }
-      ];
     if (
       event.type === 'context.compacting' ||
       event.type === 'context.compacted' ||
@@ -1542,7 +1526,6 @@ function codeModeObservationResults(value: unknown): CodeModeToolResult[] {
 }
 
 function isPersonalizedToolName(toolName: string): boolean {
-  // Todo cards come only from native todo.updated events, never tool result snapshots.
   return toolName === 'apply_patch' || marAgentSubagentOperation(toolName) !== undefined;
 }
 

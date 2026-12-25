@@ -142,7 +142,6 @@ interface MarAgentRunHost {
         | 'file_change'
         | 'tool_call'
         | 'plan'
-        | 'todo_list'
         | 'context_compaction'
         | 'reasoning'
         | 'user_input_request'

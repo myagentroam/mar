@@ -525,7 +525,7 @@ describe('Execution tool sources outside model tool handlers', () => {
           value.hooks.intercept(key, async (input, call, next) => {
             visited++;
             const refs = value.tools.catalog();
-            for (const name of ['todo_read', 'todo_write']) {
+            for (const name of ['todo', 'todo_read', 'todo_write']) {
               expect(refs.some((ref) => ref.definition.name === name)).toBe(false);
               expect((await value.tools.check({ name, arguments: {} })).available).toBe(false);
               await expect(value.tools.invoke({ name, arguments: {} })).rejects.toThrow(

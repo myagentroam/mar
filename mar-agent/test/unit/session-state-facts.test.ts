@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { cloneCoreJson } from '../../src/session/extension-checkpoint.js';
-import { normalizeTodoItems, todoItemsFromSnapshot } from '../../src/session/todo.js';
 import {
   CODE_STATE_LIMITS,
   applyCodeModeStateMutations,
@@ -20,20 +19,6 @@ describe('Session state facts', () => {
     cyclic.self = cyclic;
     expect(() => cloneCoreJson(cyclic)).toThrowError(
       expect.objectContaining({ code: 'MAR_AGENT_EXTENSION_DATA_INVALID' })
-    );
-  });
-
-  it('normalizes todo facts and rejects malformed or conflicting snapshots', () => {
-    const input = [{ id: 'one', step: '  Do work  ', status: 'in_progress' as const }];
-    expect(todoItemsFromSnapshot({ revision: 1, items: input })).toEqual([
-      { id: 'one', step: 'Do work', status: 'in_progress' }
-    ]);
-    expect(input[0]?.step).toBe('  Do work  ');
-    expect(
-      todoItemsFromSnapshot({ items: [...input, { ...input[0], id: 'two' }] })
-    ).toBeUndefined();
-    expect(() => normalizeTodoItems([...input, ...input])).toThrowError(
-      expect.objectContaining({ code: 'MAR_AGENT_TOOL_INPUT_INVALID' })
     );
   });
 

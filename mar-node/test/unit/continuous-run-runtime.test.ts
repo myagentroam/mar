@@ -3089,49 +3089,6 @@ describe('Node continuous Run lifecycle', () => {
     expect(runtime.conversationTurnForExecution(execution.id)).toBeUndefined();
   });
 
-  it('preserves MAR Agent todo items in the live Conversation projection', () => {
-    const { runtime, session } = fixture();
-    const run = runtime.createMessageRun({
-      sessionId: session.id,
-      clientMessageId: 'mar-agent-todo',
-      content: 'run a multi-stage task'
-    }).run;
-    const execution = runtime.createExecution(run.id);
-
-    runtime.appendRunEvent({
-      runId: execution.id,
-      sequence: 1,
-      eventType: 'conversation.item',
-      payload: {
-        itemId: 'mar-agent-todo-list:execution',
-        kind: 'todo_list',
-        status: 'COMPLETED',
-        payload: {
-          items: [
-            { id: 'inspect', text: 'inspect the implementation', status: 'COMPLETED' },
-            { id: 'fix', text: 'fix the projection', status: 'IN_PROGRESS' }
-          ]
-        },
-        merge: true
-      }
-    });
-
-    expect(runtime.conversationTurnForExecution(execution.id)?.items).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          kind: 'todo_list',
-          status: 'COMPLETED',
-          payload: {
-            items: [
-              { id: 'inspect', text: 'inspect the implementation', status: 'COMPLETED' },
-              { id: 'fix', text: 'fix the projection', status: 'IN_PROGRESS' }
-            ]
-          }
-        })
-      ])
-    );
-  });
-
   it('interrupts the current Execution and keeps the same Run when a QueueItem is run immediately', async () => {
     const { runtime, session } = fixture();
     const interrupted: string[] = [];

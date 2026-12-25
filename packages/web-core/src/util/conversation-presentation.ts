@@ -335,28 +335,21 @@ export function aggregateConversationDisplayItems(
   const anchors = new Map<string, number>();
   let groupId: string | undefined;
   let collaborationAnchor: number | undefined;
-  let taskListIndex: number | undefined;
   for (const entry of projected) {
     const item = 'items' in entry ? entry.items[0]! : entry.item;
     if (item.processGroup?.id !== groupId) {
       anchors.clear();
       collaborationAnchor = undefined;
-      taskListIndex = undefined;
     }
     groupId = item.processGroup?.id;
-    // Compact, independent tool rows and task lists do not split categories in the same process.
+    // Compact and independent tool rows do not split categories in the same process.
     if (
       groupId &&
       entry.type === 'item' &&
       item.permissionStop === undefined &&
       (item.kind === 'context_compaction' ||
-        item.kind === 'todo_list' ||
         (item.kind === 'tool_call' && toolPresentation(item.payload) !== undefined))
     ) {
-      if (item.kind === 'todo_list') {
-        if (taskListIndex !== undefined) result[taskListIndex] = undefined;
-        taskListIndex = result.length;
-      }
       result.push(entry);
       continue;
     }
@@ -687,7 +680,6 @@ export function conversationItemLabel(kind: string, payload?: unknown): string {
       assistant_message: 'Agent',
       reasoning: translate('generated.conversationPresentation.reasoning'),
       plan: translate('generated.conversationPresentation.plan'),
-      todo_list: translate('generated.conversationPresentation.taskList'),
       tool_call: translate('generated.conversationPresentation.tool'),
       command_execution: translate('generated.conversationPresentation.command'),
       file_change: translate('generated.conversationPresentation.fileChanges'),
@@ -755,12 +747,6 @@ export function conversationItemText(
     return changes.length === 0
       ? ''
       : translate('generated.conversationPresentation.fileChanges2', { value0: changes.length });
-  }
-  if (kind === 'todo_list') {
-    const items = Array.isArray(value.items) ? value.items : [];
-    return items.length === 0
-      ? ''
-      : translate('generated.conversationPresentation.taskListItems', { value0: items.length });
   }
   if (kind === 'plan') {
     const explanation = planExplanation(value);
@@ -1026,40 +1012,6 @@ function legacySubagentTaskTitle(value: Record<string, unknown>): string {
   const title = rawTextField(value, 'title').trim();
   if (title.length > 0 && title.toLowerCase() !== toolName.toLowerCase()) return title;
   return '';
-}
-
-export interface TaskListEntry {
-  readonly text: string;
-  readonly status: string;
-  readonly tone: 'todo' | 'in-progress' | 'done';
-}
-
-export function taskListItems(payload: unknown): readonly TaskListEntry[] {
-  const items = conversationPayload(payload)?.items;
-  if (!Array.isArray(items)) return [];
-  return items.flatMap((item) => {
-    if (typeof item !== 'object' || item === null) return [];
-    const value = item as Record<string, unknown>;
-    const text = stringField(value, 'text');
-    return text.length === 0 ? [] : [{ text, ...taskListStatus(stringField(value, 'status')) }];
-  });
-}
-
-function taskListStatus(status: string): Omit<TaskListEntry, 'text'> {
-  if (status === 'IN_PROGRESS')
-    return {
-      status: translate('generated.conversationPresentation.taskStatusInProgress'),
-      tone: 'in-progress'
-    };
-  if (status === 'COMPLETED')
-    return {
-      status: translate('generated.conversationPresentation.taskStatusDone'),
-      tone: 'done'
-    };
-  return {
-    status: translate('generated.conversationPresentation.taskStatusTodo'),
-    tone: 'todo'
-  };
 }
 
 // The expanded plan already shows its step count in the heading. Only render real prose below it.

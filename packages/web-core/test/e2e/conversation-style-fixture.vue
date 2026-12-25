@@ -106,18 +106,6 @@ const items: ConversationItem[] = [
   },
   { id: 'compact', kind: 'context_compaction', status: 'COMPLETED', payload: {} },
   {
-    id: 'tasks',
-    kind: 'todo_list',
-    status: 'COMPLETED',
-    payload: {
-      items: [
-        { text: 'Check the result', status: 'PENDING' },
-        { text: 'Implement the change', status: 'IN_PROGRESS' },
-        { text: 'Inspect the result', status: 'COMPLETED' }
-      ]
-    }
-  },
-  {
     id: 'command',
     kind: 'command_execution',
     status: 'COMPLETED',
@@ -173,7 +161,6 @@ if (new URL(location.href).searchParams.has('static-records')) {
       payload: { toolCategory: 'IMAGE_GENERATION' }
     },
     { id: 'static-files', kind: 'file_change', status: 'COMPLETED', payload: { changes: [] } },
-    { id: 'static-tasks', kind: 'todo_list', status: 'COMPLETED', payload: { items: [] } },
     { id: 'static-plan', kind: 'plan', status: 'COMPLETED', payload: { steps: [] } }
   );
 }

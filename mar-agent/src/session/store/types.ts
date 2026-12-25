@@ -1,12 +1,10 @@
 import type { SessionRecord } from '../record-contract.js';
 export type { SessionRecord, CompactUserInput, CompactHistoryMessage } from '../record-contract.js';
-import type { TodoSnapshot } from '../todo.js';
 import type { SessionSource } from '../types.js';
 import type { ModelImage } from '../../model/image.js';
 
 export interface SessionExecutionState {
   automaticTitlePending: boolean;
-  todo: TodoSnapshot;
   contextRecords: SessionRecord[];
 }
 
@@ -49,8 +47,6 @@ export interface SessionMeta {
     version: 1;
     userTurns?: number;
     compactSequence?: number;
-    todoSequence?: number;
-    todoRevision: number;
     state?: import('./state-baseline.js').SessionStateLocators;
     executionModelIndexed?: true;
     firstUserMessageIndexed?: true;

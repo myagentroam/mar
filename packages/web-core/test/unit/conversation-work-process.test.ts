@@ -815,36 +815,27 @@ describe('Conversation work process blocks', () => {
     expect(flatManual?.entries[0]?.displayItem.id).toBe('manual');
   });
 
-  it('keeps each process reasoning and task snapshot separate across installed compaction', () => {
+  it('keeps each process reasoning separate across installed compaction', () => {
     const reasoning = (id: string) =>
       item(id, 'reasoning', {
         processGroup: { id, isStart: true },
         payload: { sections: [{ text: id }] }
       });
-    const todo = (id: string, group: string) =>
-      item(id, 'todo_list', {
-        processGroup: { id: group },
-        payload: { items: [{ text: id, status: 'PENDING' }] }
-      });
     const [prefix, boundary, tail] = conversationWorkProcessBlocks([
       turn([
         reasoning('before'),
-        todo('old-tasks', 'before'),
         item('compact', 'context_compaction', {
           payload: { phase: 'COMPLETED', trigger: 'AUTOMATIC' }
         }),
-        reasoning('after'),
-        todo('new-tasks', 'after')
+        reasoning('after')
       ])
     ]);
     expect(prefix?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
-      { type: 'reasoning_group', items: [{ id: 'before' }] },
-      { type: 'item', id: 'old-tasks' }
+      { type: 'reasoning_group', items: [{ id: 'before' }] }
     ]);
     expect(boundary?.entries[0]?.displayItem).toMatchObject({ type: 'item', id: 'compact' });
     expect(tail?.entries.map(({ displayItem }) => displayItem)).toMatchObject([
-      { type: 'reasoning_group', items: [{ id: 'after' }] },
-      { type: 'item', id: 'new-tasks' }
+      { type: 'reasoning_group', items: [{ id: 'after' }] }
     ]);
   });
 
@@ -1242,38 +1233,6 @@ describe('Conversation work process blocks', () => {
       id: 'file-1',
       items: [{ id: 'file-1' }, { id: 'file-2' }]
     });
-  });
-
-  it('replaces task snapshots across pages of one process while retaining other processes', () => {
-    const task = (id: string, group: string) =>
-      item(id, 'todo_list', {
-        processGroup: { id: group, isStart: true },
-        payload: { items: [{ text: id, status: 'IN_PROGRESS' }] }
-      });
-    const first = turn([task('tasks-old', 'first')]);
-    const latest = task('tasks-latest', 'first');
-    const next = turn([latest, task('other-tasks', 'second')], {
-      id: 'segment-2',
-      segmentIndex: 1
-    });
-    const records = [first, next];
-    const original = structuredClone(records);
-    const initial = conversationWorkProcessBlocks([first]);
-    expect(processBlock(initial, 'first').entries.map(({ displayItem }) => displayItem.id)).toEqual(
-      ['tasks-old']
-    );
-    const full = conversationWorkProcessBlocks(records);
-    expect(processBlock(full, 'first').entries).toEqual([
-      { turn: next, displayItem: { type: 'item', id: latest.id, item: latest } }
-    ]);
-    expect(processBlock(full, 'second').entries.map(({ displayItem }) => displayItem.id)).toEqual([
-      'other-tasks'
-    ]);
-    // Backfilling the old page must not resurrect the superseded snapshot.
-    const mounted = conversationWorkProcessProjection(records, [next]);
-    const backfilled = conversationWorkProcessVisibleBlocks(records, mounted.metadataBlocks);
-    expect(processBlock(backfilled, 'first').entries).toEqual(processBlock(full, 'first').entries);
-    expect(records).toEqual(original);
   });
 
   it('groups Node-projected collaboration records within their original process', () => {

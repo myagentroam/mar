@@ -122,17 +122,6 @@ export function collectCodeModeCandidates(
             ? retainedCodeInputs(
                 input.records,
                 { callId: group.callId, executionId: group.call.record.executionId },
-                (original, successor) => {
-                  const maturity = input.protection!.after(
-                    Math.max(
-                      evidenceSequence,
-                      completionSequence,
-                      original.sequence,
-                      successor.sequence
-                    )
-                  );
-                  return contextGcProtectionMature(maturity);
-                },
                 {
                   inputMode: code.inputMode,
                   activeProcessIds: input.activeProcessIds,

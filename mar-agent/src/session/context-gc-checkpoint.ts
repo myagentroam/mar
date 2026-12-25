@@ -5,15 +5,6 @@ import { inlineMediaGcAnchored, parseInlineMediaGc } from './inline-media.js';
 import { buildContextGcProtection, contextGcProtectionMature } from './context-gc-protection.js';
 import { findEarlyExecCompletion } from './context-gc-tool-evidence.js';
 import {
-  completedTodoWrite,
-  todoWriteForCall,
-  isTodoRead,
-  isTodoWrite,
-  todoInputReplacement,
-  todoSnapshotReplacement,
-  visibleTodoSnapshot
-} from './context-gc-todo.js';
-import {
   codeCallEvidence,
   codePartialPatchCallEvidence,
   callsFromRecord,
@@ -365,14 +356,6 @@ export function validateContextGcCheckpoint(
           )
         : [Math.max(replacement.target.sequence, ...evidence)];
     if (
-      replacement.kind === 'TOOL_CALL_INPUT' &&
-      ['todo_write', 'todo'].includes(replacement.toolName)
-    ) {
-      const source = recordsBySequence.get(replacement.target.sequence)!;
-      const own = todoWriteForCall(records, source);
-      if (own) anchors[0] = Math.max(anchors[0]!, own.record.sequence);
-    }
-    if (
       (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code') ||
       (replacement.kind === 'CODE_MODE_OUTPUT' && !replacement.target.observationId)
     ) {
@@ -622,27 +605,6 @@ function replacementMatchesRecords(
       )
     );
   }
-  if (
-    replacement.kind === 'TOOL_CALL_INPUT' &&
-    isTodoWrite(replacement.toolName, source.payload.arguments)
-  ) {
-    const original = todoWriteForCall(records, source);
-    const successorRecord = recordsBySequence.get(replacement.evidenceSequence);
-    const successor = successorRecord && completedTodoWrite(successorRecord, records);
-    const args = source.payload.arguments;
-    return (
-      original !== undefined &&
-      successor !== undefined &&
-      successorRecord!.sequence > original.record.sequence &&
-      successor.revision > original.revision &&
-      isRecord(args) &&
-      Array.isArray(args.items) &&
-      isDeepStrictEqual(
-        replacement.replacementArguments,
-        todoInputReplacement(original.revision, args.items.length, successor.revision)
-      )
-    );
-  }
   if (replacement.kind === 'TOOL_CALL_INPUT' && replacement.toolName === 'run_code') {
     const evidence = successfulToolEvidence(
       records,
@@ -679,18 +641,6 @@ function replacementMatchesRecords(
           ? retainedCodeInputs(
               records,
               { callId: replacement.callId, executionId: evidence.call.executionId },
-              (original, successor) => {
-                const count = protection.after(
-                  Math.max(
-                    replacement.target.sequence,
-                    replacement.evidenceSequence,
-                    completion,
-                    original.sequence,
-                    successor.sequence
-                  )
-                );
-                return contextGcProtectionMature(count);
-              },
               {
                 inputMode: input.inputMode,
                 activeProcessIds: new Set(),
@@ -825,32 +775,6 @@ function replacementMatchesRecords(
             );
           })
         ) && successors.some((item) => item.sequence === replacement.evidenceSequence)
-      );
-    }
-    if (replacement.toolName === 'todo_read' || replacement.toolName === 'todo') {
-      const original = successfulToolEvidence(
-        records,
-        recordsBySequence,
-        source.sequence,
-        replacement.toolName,
-        replacement.callId
-      );
-      const successorRecord = recordsBySequence.get(replacement.evidenceSequence);
-      const successor = successorRecord && completedTodoWrite(successorRecord, records);
-      const snapshot =
-        typeof source.payload.content === 'string'
-          ? visibleTodoSnapshot(source.payload.content)
-          : undefined;
-      return (
-        original !== undefined &&
-        isRecord(original.call.payload) &&
-        isTodoRead(replacement.toolName, original.call.payload.arguments) &&
-        snapshot !== undefined &&
-        successor !== undefined &&
-        successorRecord!.sequence > original.completed.sequence &&
-        successor.revision > snapshot.revision &&
-        replacement.replacementContent ===
-          todoSnapshotReplacement(snapshot.revision, snapshot.count, successor.revision)
       );
     }
     if (replacement.toolName === 'skill') {
@@ -1589,9 +1513,7 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
       (value.toolName === 'apply_patch' ||
         value.toolName === 'run_command' ||
         value.toolName === 'run_command_wait' ||
-        value.toolName === 'run_code' ||
-        value.toolName === 'todo_write' ||
-        value.toolName === 'todo') &&
+        value.toolName === 'run_code') &&
       (value.terminalCallId === undefined ||
         ((value.toolName === 'run_command' || value.toolName === 'run_command_wait') &&
           isNonemptyString(value.terminalCallId))) &&
@@ -1676,8 +1598,6 @@ function isContextGcReplacement(value: unknown): value is ContextGcReplacement {
       value.target.role === 'tool' &&
       isNonemptyString(value.toolName) &&
       (value.toolName === 'skill' ||
-        value.toolName === 'todo_read' ||
-        value.toolName === 'todo' ||
         value.toolName === 'tool_search' ||
         isGenericContextGcTool(value.toolName)) &&
       (value.target.toolName === undefined || value.target.toolName === value.toolName) &&

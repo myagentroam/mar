@@ -110,7 +110,7 @@ describe('Session execution model index', () => {
   it('reads only the tail needed for a model and leaves unrelated resume state unchanged', async () => {
     const { home, ids, indexPath } = await legacySessions(1, true);
     const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-    index.sessions[0].resume.todoRevision = 7;
+    index.sessions[0].resume.userTurns = 7;
     await fs.writeFile(indexPath, JSON.stringify(index));
     const store = await openStore(home);
     const fullRead = vi.spyOn(store, 'read');
@@ -132,7 +132,7 @@ describe('Session execution model index', () => {
     expect(reads[0]!.mock.calls).toHaveLength(1);
     await store.close();
     const persisted = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-    expect(persisted.sessions[0].resume.todoRevision).toBe(7);
+    expect(persisted.sessions[0].resume.userTurns).toBe(7);
   });
 
   it('finds the latest valid header across segments and ignores an interrupted final line', async () => {
@@ -193,8 +193,7 @@ describe('Session execution model index', () => {
         return;
       }
       await expect(reopened.readExecutionState(session.id)).resolves.toMatchObject({
-        automaticTitlePending: true,
-        todo: { revision: 0, items: [] }
+        automaticTitlePending: true
       });
     }
   );

@@ -103,7 +103,6 @@ export async function replaceSessionHistory(
   const locators = state?.resume.state;
   const wantedPositions = new Set([
     state?.resume.compactSequence,
-    state?.resume.todoSequence,
     ...(locators?.code ?? []),
     ...(locators?.extensions.map((entry) => entry.sequence) ?? [])
   ]);

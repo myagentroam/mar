@@ -36,7 +36,7 @@ function evidence(record: SessionRecord): RetainedGcEntry | undefined {
     truncated,
     code
   };
-  if (type === 'tool.started' && (parentCallId || toolName === 'todo')) fact.input = payload.input;
+  if (type === 'tool.started' && parentCallId) fact.input = payload.input;
   if (object(data)) {
     if (toolName === 'run_code' || toolName === 'run_code_wait')
       fact.data = { cellId: data.cellId, status: data.status };
@@ -44,8 +44,6 @@ function evidence(record: SessionRecord): RetainedGcEntry | undefined {
       const { stdout: _out, stderr: _err, executionSource: _src, ...metadata } = data;
       fact.data = metadata;
     } else if (toolName === 'apply_patch' || toolName.startsWith('agent_')) fact.data = data;
-    else if (toolName === 'todo' || toolName === 'todo_write')
-      fact.data = { revision: data.revision };
   }
   return { ...retainedScope(record), type, payload: fact };
 }

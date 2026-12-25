@@ -54,7 +54,5 @@ export type {
   SessionHistoryPruneOptions,
   SessionHistoryPruneResult,
   SessionStoreMaintenance,
-  SessionStoreSession,
-  TodoItem,
-  TodoSnapshot
+  SessionStoreSession
 } from './session/store/contracts.js';
