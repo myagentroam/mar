@@ -1,11 +1,24 @@
-import type { MarAgentStoredModelConfiguration } from '@myagentroam/protocol';
+import type { MarAgentStoredModelConfiguration, ResourceOwnership } from '@myagentroam/protocol';
 
-/** Replace a persisted proxy reference with its user-authorized URL for one runtime snapshot. */
+/** Server-only scope from the persisted model row, never from a caller or the Node protocol. */
+export type StoredModel = MarAgentStoredModelConfiguration & {
+  readonly proxyOrganizationId?: number;
+};
+
+export interface ModelProxySource {
+  resolveNetworkProxy?(owner: ResourceOwnership, id: string): Promise<string>;
+}
+
+/** Consume the binding without exposing the proxy identifier or its scope to the Node. */
 function projectResolvedModelNetworkProxy(
-  model: MarAgentStoredModelConfiguration,
+  model: StoredModel,
   socks5Url: string
 ): MarAgentStoredModelConfiguration {
-  const { networkProxyId: _networkProxyId, ...configuration } = model;
+  const {
+    networkProxyId: _networkProxyId,
+    proxyOrganizationId: _organization,
+    ...configuration
+  } = model;
   return { ...configuration, socks5Url };
 }
 
@@ -23,12 +36,13 @@ function isNetworkProxyUnavailable(error: unknown): boolean {
 
 /** Unavailable optional entries cannot block an unrelated explicitly selected model. */
 export async function resolveModelProxies(
-  source: { resolveNetworkProxy?: (userId: number, id: string) => Promise<string> },
+  source: ModelProxySource,
   userId: number,
-  models: readonly MarAgentStoredModelConfiguration[],
+  models: readonly StoredModel[],
   required?: MarAgentStoredModelConfiguration
 ) {
   const resolved: MarAgentStoredModelConfiguration[] = [];
+  // A shared proxy may be valid for one model owner and forbidden for another.
   const urls = new Map<string, Promise<string>>();
   for (const model of models) {
     const id = model.networkProxyId;
@@ -36,10 +50,19 @@ export async function resolveModelProxies(
       resolved.push(model);
       continue;
     }
-    if (!source.resolveNetworkProxy) throw new Error('NETWORK_PROXY_INVALID');
     try {
-      const url = urls.get(id) ?? source.resolveNetworkProxy(userId, id);
-      urls.set(id, url);
+      if (!source.resolveNetworkProxy) throw new Error('NETWORK_PROXY_INVALID');
+      const organization = model.proxyOrganizationId;
+      const key = organization === undefined ? 'user:' + id : 'org:' + organization + ':' + id;
+      const url =
+        urls.get(key) ??
+        source.resolveNetworkProxy(
+          organization === undefined
+            ? { ownerType: 'PERSONAL', ownerUserId: userId }
+            : { ownerType: 'ORGANIZATION', ownerOrganizationId: organization },
+          id
+        );
+      urls.set(key, url);
       resolved.push(projectResolvedModelNetworkProxy(model, await url));
     } catch (error) {
       if (model.id === required?.id || !isNetworkProxyUnavailable(error)) throw error;

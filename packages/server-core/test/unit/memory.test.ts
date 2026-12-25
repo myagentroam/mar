@@ -201,27 +201,33 @@ it('binds randomized memory ciphertext to the owner, field and application key',
   expect(() => cipher.open(1, 'summary', encrypted)).toThrow('MEMORY_DECRYPTION_FAILED');
 });
 
-it('keeps a personal summary intact when the configured model is unavailable', async () => {
-  const pool = {
-    execute: vi.fn(async () => [
-      [{ setting_value: { enabled: true, modelId: 'model', reasoningEffort: 'low' } }]
-    ])
-  };
-  const service = new MemoryService(pool as never, Buffer.alloc(32, 7), {
-    canUseModel: async () => true,
-    readModel: async () => ({ enabled: false })
-  } as never);
-  vi.spyOn(service.store, 'read').mockResolvedValue({
-    personalEnabled: true,
-    summary: 'unchanged',
-    revision: 3
-  });
-  const commit = vi.spyOn(service.store, 'commit');
-  await expect(service.revise(1, 3, 'update')).rejects.toMatchObject({
-    code: 'MEMORY_MODEL_UNAVAILABLE'
-  });
-  expect(commit).not.toHaveBeenCalled();
-});
+it.each([
+  { enabled: false },
+  { enabled: true, networkProxyId: 'missing-resolver', proxyOrganizationId: 1 }
+])(
+  'keeps a personal summary intact when the configured model is unavailable: %o',
+  async (config) => {
+    const pool = {
+      execute: vi.fn(async () => [
+        [{ setting_value: { enabled: true, modelId: 'model', reasoningEffort: 'low' } }]
+      ])
+    };
+    const service = new MemoryService(pool as never, Buffer.alloc(32, 7), {
+      canUseModel: async () => true,
+      readModel: async () => ({ id: 'model', ...config })
+    } as never);
+    vi.spyOn(service.store, 'read').mockResolvedValue({
+      personalEnabled: true,
+      summary: 'unchanged',
+      revision: 3
+    });
+    const commit = vi.spyOn(service.store, 'commit');
+    await expect(service.revise(1, 3, 'update')).rejects.toMatchObject({
+      code: 'MEMORY_MODEL_UNAVAILABLE'
+    });
+    expect(commit).not.toHaveBeenCalled();
+  }
+);
 
 it('requires exactly one structured memory response and never retries malformed cue extraction', async () => {
   const call = { name: 'submit_cues', arguments: empty };

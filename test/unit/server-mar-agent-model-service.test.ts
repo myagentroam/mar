@@ -921,6 +921,7 @@ describe('MAR Agent model service', () => {
       expect(modelSettingsDocument(db.raw.execute, 'grok-id')).toEqual({
         version: 1,
         unifiedCompact: false,
+        responsesNativeVideo: false,
         contextGcMode: 'off',
         hostedWebSearch,
         serviceTier: 'default',
@@ -1020,6 +1021,7 @@ describe('MAR Agent model service', () => {
       expect(modelSettingsDocument(db.raw.execute, 'http-model')).toEqual({
         version: 1,
         unifiedCompact: false,
+        responsesNativeVideo: false,
         contextGcMode: 'off',
         hostedWebSearch: false,
         responsesTransport: { transport: 'HTTP', httpVersion },
@@ -1529,6 +1531,7 @@ describe('MAR Agent model service', () => {
       expect(modelSettingsDocument(createDatabase.raw.execute, 'responses-id')).toEqual({
         version: 1,
         unifiedCompact: false,
+        responsesNativeVideo: false,
         contextGcMode: 'off',
         hostedWebSearch: false,
         serviceTier: 'auto',
@@ -1567,6 +1570,7 @@ describe('MAR Agent model service', () => {
       expect(modelSettingsDocument(updateDatabase.raw.execute, 'responses-id')).toEqual({
         version: 1,
         unifiedCompact: false,
+        responsesNativeVideo: false,
         contextGcMode: 'off',
         hostedWebSearch: false,
         serviceTier: 'auto',
@@ -1636,6 +1640,7 @@ describe('MAR Agent model service', () => {
     expect(modelSettingsDocument(db.raw.execute, 'codex-id')).toEqual({
       version: 1,
       unifiedCompact: false,
+      responsesNativeVideo: false,
       contextGcMode: 'off',
       hostedWebSearch: true,
       serviceTier: 'default',
@@ -1842,6 +1847,7 @@ describe('MAR Agent model service', () => {
     expect(modelSettingsDocument(db.raw.execute, 'codex-id')).toEqual({
       version: 1,
       unifiedCompact: false,
+      responsesNativeVideo: false,
       contextGcMode: 'off',
       hostedWebSearch: true,
       serviceTier: 'priority',

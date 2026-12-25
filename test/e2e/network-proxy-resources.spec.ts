@@ -6,7 +6,10 @@ import { createPlaywrightTestLicenseDocument } from './support/playwright-test-l
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
 import { NetworkProxyAccess } from '../../ee/server/src/rbac/network-proxy-access.js';
+import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
+import { MarAgentModelService } from '../../ee/server/src/service/mar-agent-model-service.js';
 import { NetworkProxyService } from '../../packages/server-core/src/network-proxy-service.js';
+import { MarAgentRuntimeModelService } from '../../packages/server-core/src/mar-agent-runtime-model-service.js';
 
 const proxies = '/api/network-proxies';
 const models = '/api/admin/mar-agent/models';
@@ -81,6 +84,23 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     const path = proxies + '/' + id;
     expect(await member.call(proxies + '/options')).toEqual({ items: [] });
     await expect(resolver.resolve(user.id, id)).rejects.toThrow('NETWORK_PROXY_ACCESS_DENIED');
+    const input = {
+      name: 'Hidden model',
+      protocol: 'ANTHROPIC_MESSAGES',
+      baseUrl: 'https://models.example.test',
+      credential: { type: 'INLINE_API_KEY', value: 'private-fixture' },
+      modelId: 'test',
+      contextWindowTokens: 200000,
+      maxOutputTokens: 16384,
+      inputCapabilities: ['TEXT'],
+      outputCapabilities: ['TEXT'],
+      reasoningEfforts: ['high'],
+      defaultReasoningEffort: 'high',
+      hostedWebSearch: false,
+      enabled: true,
+      networkProxyId: id
+    };
+    await member.call(models, 'POST', input, 403);
     const grant = await call(
       grants,
       'POST',
@@ -113,27 +133,7 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     await expect(resolver.resolve(user.id, id)).rejects.toThrow('NETWORK_PROXY_DISABLED');
     await call(path, 'PATCH', { name: body.name, revision: 3, enabled: true });
     expect(await resolver.resolve(user.id, id)).toBe(replacement);
-    const { model } = await member.call(
-      models,
-      'POST',
-      {
-        name: 'Hidden model',
-        protocol: 'ANTHROPIC_MESSAGES',
-        baseUrl: 'https://models.example.test',
-        credential: { type: 'INLINE_API_KEY', value: 'private-fixture' },
-        modelId: 'test',
-        contextWindowTokens: 200000,
-        maxOutputTokens: 16384,
-        inputCapabilities: ['TEXT'],
-        outputCapabilities: ['TEXT'],
-        reasoningEfforts: ['high'],
-        defaultReasoningEffort: 'high',
-        hostedWebSearch: false,
-        enabled: true,
-        networkProxyId: id
-      },
-      201
-    );
+    const { model } = await member.call(models, 'POST', input, 201);
     const connection = models + '/' + model.id + '/connection';
     expect((await member.call(connection)).details).toMatchObject({
       socks5Url: null,
@@ -144,6 +144,123 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     expect((await member.call(connection)).details.networkProxy).toEqual({
       id,
       status: 'ACCESS_DENIED'
+    });
+    const { model: shared } = await call(
+      models,
+      'POST',
+      { ...input, name: 'Shared model', ownership },
+      201
+    );
+    const service = new MarAgentModelService(
+      database,
+      Date.now,
+      undefined,
+      new ResourceAccessService(database, new AuthorizationService(database)),
+      undefined,
+      undefined,
+      resolver
+    );
+    await expect(service.runtimeForUser(user.id, shared.id)).rejects.toThrow(
+      'MAR_AGENT_MODEL_FORBIDDEN'
+    );
+    await call(
+      grants,
+      'POST',
+      { resourceType: 'MODEL', modelId: shared.id, targetType: 'USER', targetUserId: user.id },
+      201
+    );
+    expect(await member.call(proxies + '/options')).toEqual({ items: [] });
+    await expect(service.runtimeForUser(user.id, shared.id)).resolves.toMatchObject({
+      socks5Url: replacement
+    });
+    await expect(service.runtimeForUser(user.id, model.id)).rejects.toThrow(
+      'NETWORK_PROXY_ACCESS_DENIED'
+    );
+    expect((await service.runtimeConfigurationsForUser(user.id)).map((m) => m.id)).toEqual([
+      shared.id
+    ]);
+    await member.call(models + '/' + shared.id + '/connection', 'GET', undefined, 403);
+    const runtime = new MarAgentRuntimeModelService({
+      models: service,
+      tickets: {
+        issue: async () => {
+          throw new Error('Unexpected credential ticket');
+        }
+      },
+      capability: () => ({
+        apiVersion: 1,
+        websocket: true,
+        httpVersions: ['1.1'],
+        modelSocks5Proxy: true
+      })
+    });
+    const prepared = await runtime.prepare({
+      userId: user.id,
+      nodeId: 'node',
+      workspaceId: 'workspace',
+      selectedModelId: shared.id
+    });
+    expect(prepared.models.map((m) => m.id)).toEqual([shared.id]);
+    expect(prepared.model).toMatchObject({ id: shared.id, socks5Url: replacement });
+    expect(prepared.model).not.toHaveProperty('networkProxyId');
+    expect(prepared.model).not.toHaveProperty('proxyOrganizationId');
+    // Only the child, not this member, holds the proxy grant.
+    const { organization: child } = await call(
+      '/api/organizations',
+      'POST',
+      { name: 'Child', parentOrganizationId: 1 },
+      201
+    );
+    const childGrant = {
+      resourceType: 'NETWORK_PROXY',
+      networkProxyId: id,
+      targetType: 'ORGANIZATION',
+      targetOrganizationId: child.id
+    };
+    const delegated = await call(grants, 'POST', childGrant, 201);
+    expect(await member.call(proxies + '/options')).toEqual({ items: [] });
+    const { model: childModel } = await call(
+      models,
+      'POST',
+      {
+        ...input,
+        name: 'Child model',
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: child.id }
+      },
+      201
+    );
+    await call(
+      grants,
+      'POST',
+      { resourceType: 'MODEL', modelId: childModel.id, targetType: 'USER', targetUserId: user.id },
+      201
+    );
+    await expect(service.runtimeForUser(user.id, childModel.id)).resolves.toMatchObject({
+      socks5Url: replacement
+    });
+    await call(grants + '/' + delegated.id, 'DELETE', undefined, 204);
+    await expect(service.runtimeForUser(user.id, childModel.id)).rejects.toThrow(
+      'NETWORK_PROXY_ACCESS_DENIED'
+    );
+    expect((await service.runtimeConfigurationsForUser(user.id)).map((m) => m.id)).toEqual([
+      shared.id
+    ]);
+    const restored = await call(grants, 'POST', childGrant, 201);
+    await expect(service.runtimeForUser(user.id, childModel.id)).resolves.toMatchObject({
+      socks5Url: replacement
+    });
+    await call(grants + '/' + restored.id, 'DELETE', undefined, 204);
+    await call(models + '/' + childModel.id, 'PUT', { networkProxyId: null });
+    await call(models + '/' + shared.id, 'PUT', { networkProxyId: null });
+    const { model: direct } = await member.call(
+      models,
+      'POST',
+      { ...input, name: 'Direct', networkProxyId: null },
+      201
+    );
+    await member.call(models + '/' + direct.id, 'PUT', { networkProxyId: id }, 403);
+    expect((await member.call(models + '/' + direct.id + '/connection')).details).toEqual({
+      socks5Url: null
     });
     const before = await call(path + '/references');
     expect(before).toEqual({ referenceCount: 1, items: [{ type: 'MODEL' }] });

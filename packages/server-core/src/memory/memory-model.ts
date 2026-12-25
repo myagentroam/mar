@@ -8,15 +8,18 @@ import {
 } from '@myagentroam/agent';
 import {
   resolveMarAgentDefaultReasoningEffort,
-  type MarAgentStoredModelConfiguration,
   type ResolvedRuntimeCredential
 } from '@myagentroam/protocol';
 import type { ModelUsageStore } from '../model-usage-store.js';
+import {
+  resolveModelProxies,
+  type ModelProxySource,
+  type StoredModel
+} from '../model-network-proxy.js';
 
-export interface MemoryModelAccess {
+export interface MemoryModelAccess extends ModelProxySource {
   canUseModel(userId: number, modelId: string): Promise<boolean>;
-  readModel(id: string): Promise<MarAgentStoredModelConfiguration>;
-  resolveNetworkProxy?(userId: number, id: string): Promise<string>;
+  readModel(id: string): Promise<StoredModel>;
   authorizeCredential(userId: number, id: string): Promise<void>;
   resolveCredential(
     id: string,
@@ -41,13 +44,11 @@ export class MemoryModel {
       throw new MemoryError('MEMORY_MODEL_FORBIDDEN');
     const config = await this.access.readModel(modelId);
     if (!config.enabled) throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
-    const { credential, networkProxyId } = config;
-    const socks5Url =
-      networkProxyId === undefined
-        ? config.socks5Url
-        : await this.access.resolveNetworkProxy?.(userId, networkProxyId);
-    if (networkProxyId !== undefined && !socks5Url)
-      throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
+    const {
+      models: [resolved]
+    } = await resolveModelProxies(this.access, userId, [config]);
+    if (!resolved) throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
+    const { credential, socks5Url } = resolved;
     if (credential.type === 'CREDENTIAL_REF')
       await this.access.authorizeCredential(userId, credential.credentialId);
     const model: AgentModelConfiguration = {

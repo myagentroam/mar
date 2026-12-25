@@ -33,7 +33,7 @@ import {
   type MarAgentRuntimeModelConfiguration,
   type MarAgentStoredModelConfiguration
 } from '@myagentroam/protocol';
-import { resolveModelProxies } from './model-network-proxy.js';
+import { resolveModelProxies, type StoredModel } from './model-network-proxy.js';
 
 const CHATGPT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_CODEX_BASE_URL = 'https://chatgpt.com/backend-api/codex';
@@ -272,9 +272,9 @@ export class MarAgentModelService {
     };
   }
 
-  resolveNetworkProxy(userId: number, id: string) {
+  resolveNetworkProxy(owner: ResourceOwnership, id: string) {
     if (!this.networkProxies) throw new Error('NETWORK_PROXY_INVALID');
-    return this.networkProxies.resolve(userId, id);
+    return this.networkProxies.resolveForOwner(owner, id);
   }
 
   async create(userId: number, raw: unknown): Promise<MarAgentModelSummary> {
@@ -817,7 +817,7 @@ export class MarAgentModelService {
     return runtimeConfiguration(await this.stored(modelId), await this.resourceInputEnabled());
   }
 
-  async stored(modelId: string): Promise<MarAgentStoredModelConfiguration> {
+  async stored(modelId: string): Promise<StoredModel> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       "SELECT model.*,model_settings.setting_value AS model_settings FROM mar_agent_models model LEFT JOIN system_settings model_settings ON model_settings.setting_key=CONCAT('mar_agent_model_config:',model.id) WHERE model.id=?",
       [modelId]
@@ -830,16 +830,14 @@ export class MarAgentModelService {
     return (await this.#resourceMetadata([model]))[0]!;
   }
 
-  async storedConfigurations(): Promise<readonly MarAgentStoredModelConfiguration[]> {
+  async storedConfigurations(): Promise<readonly StoredModel[]> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       "SELECT model.*,model_settings.setting_value AS model_settings FROM mar_agent_models model LEFT JOIN system_settings model_settings ON model_settings.setting_key=CONCAT('mar_agent_model_config:',model.id) WHERE model.enabled=1 ORDER BY model.sort_order,model.normalized_name,model.id"
     );
     return this.#storedConfigurations(rows);
   }
 
-  async #storedConfigurations(
-    rows: readonly RowDataPacket[]
-  ): Promise<readonly MarAgentStoredModelConfiguration[]> {
+  async #storedConfigurations(rows: readonly RowDataPacket[]): Promise<readonly StoredModel[]> {
     const settings = await this.#settingsForRows(rows);
     const models = rows.map((row) => storedConfiguration(row, settings.get(String(row.id))!));
     await Promise.all(models.map((model) => this.#assertStoredTarget(model)));
@@ -863,7 +861,7 @@ export class MarAgentModelService {
   async storedConfigurationsForUser(
     userId: number,
     includeHostedPersonal = false
-  ): Promise<readonly (MarAgentStoredModelConfiguration & { hostedPersonal?: true })[]> {
+  ): Promise<readonly (StoredModel & { hostedPersonal?: true })[]> {
     const candidates = await this.#candidateRows(true, false);
     const visible =
       this.access === undefined
@@ -1128,15 +1126,12 @@ function runtimeConfiguration(
     enabled: value.enabled
   }) as MarAgentRuntimeModelConfiguration;
 }
-function storedConfiguration(
-  row: RowDataPacket,
-  settings: ModelSettings
-): MarAgentStoredModelConfiguration {
+function storedConfiguration(row: RowDataPacket, settings: ModelSettings): StoredModel {
   const value = summary(row, settings);
   const baseUrl = String(row.base_url).trim();
   const credential = storedCredential(row);
   validateCredentialTarget(credential, value.protocol, baseUrl, value.responsesTransport);
-  return marAgentStoredModelConfigurationSchema.parse({
+  const model = marAgentStoredModelConfigurationSchema.parse({
     id: value.id,
     name: value.name,
     protocol: value.protocol,
@@ -1171,6 +1166,9 @@ function storedConfiguration(
     responsesPreviousResponseId: value.responsesPreviousResponseId,
     enabled: value.enabled
   });
+  return model.networkProxyId && value.ownership?.ownerType === 'ORGANIZATION'
+    ? { ...model, proxyOrganizationId: value.ownership.ownerOrganizationId }
+    : model;
 }
 function validateCredentialTarget(
   credential: MarAgentModelCredential,
