@@ -93,7 +93,25 @@ test('Administrators reorder the full active directory, cancel or save', async (
     return route.fulfill({ status: 204 });
   });
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
-  await click('Adjust order');
+  await expect(page.getByRole('button', { name: 'Adjust order' })).toBeEnabled();
+  const pending = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/admin/conversation-templates?*',
+    async (route) => {
+      await pending.promise;
+      await route.fallback();
+    },
+    { times: 1 }
+  );
+  try {
+    await click('Refresh');
+    await expect(page.getByRole('button', { name: 'Refresh' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Adjust order' })).toBeEnabled();
+    await click('Adjust order');
+    await expect(page.getByRole('button', { name: 'Move Another up' })).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
   await expect(page.getByText('Old', { exact: true })).toHaveCount(0);
   await click('Move Another up');
   await click('Cancel');

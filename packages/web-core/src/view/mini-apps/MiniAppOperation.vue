@@ -127,7 +127,7 @@ async function submit(asNew = false) {
         {{ catalog.ownerLabel(app.organizationId) }}
       </div>
       <MarFormItem
-        v-if="kind === 'copy' || (kind === 'import' && managed.length)"
+        v-if="kind === 'copy' || (kind === 'import' && (managed.length || invalidOwner))"
         :label="t('miniApps.importOwner')"
         ><MarSelect
           v-model="owner"

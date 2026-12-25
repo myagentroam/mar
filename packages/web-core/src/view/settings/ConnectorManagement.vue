@@ -734,7 +734,6 @@ onBeforeUnmount(() => {
           <div class="mar-row-actions" @click.stop="cancelOpening">
             <MarButton
               v-if="writable && row.template && !row.instance.unavailable"
-              :disabled="loading"
               :loading="openingId === row.id"
               link
               :icon="marIcon('edit')"
@@ -744,7 +743,6 @@ onBeforeUnmount(() => {
             <MarButton
               v-if="writable && row.template?.custom"
               link
-              :disabled="loading"
               :icon="marIcon('upload')"
               @click="chooseUpdate(row.id)"
               >{{ translate('marAgentModels.connectorUpdate') }}</MarButton

@@ -132,13 +132,19 @@ export function createModelManagementCollectionService(
       : marAgentModelConnectionDetailsSchema.parse(response.details);
   }
 
-  function dispose(): void {
-    disposed = true;
+  // Editing takes ownership of the displayed order; older reads must not replace it.
+  function invalidateRead(): void {
     sequence += 1;
     loading.value = false;
   }
 
+  function dispose(): void {
+    disposed = true;
+    invalidateRead();
+  }
+
   return {
+    invalidateRead,
     models,
     loading,
     ready,

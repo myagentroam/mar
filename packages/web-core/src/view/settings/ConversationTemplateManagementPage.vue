@@ -935,7 +935,7 @@ onMounted(() => {
         v-if="writable"
         :loading="readingOrder"
         :disabled="
-          loading ||
+          operationLoading ||
           savingOrder ||
           mutations.size > 0 ||
           publishing.size > 0 ||

@@ -389,7 +389,25 @@ for (const mobile of [false, true])
         await editor.getByRole('button', { name: '取消' }).press('Enter');
         await expect(adjust).toBeFocused();
       }
-      await editor.getByRole('button', { name: '调整我的顺序' }).click();
+      const personalRead = Promise.withResolvers<void>();
+      const personalRefresh = editor.getByRole('button', { name: '刷新', exact: true });
+      await expect(editor.getByRole('listitem')).toHaveCount(models.length);
+      await page.route(
+        '**/api/mar-agent/models',
+        async (route) => {
+          await personalRead.promise;
+          await json(route, { models: [] });
+        },
+        { times: 1 }
+      );
+      try {
+        await personalRefresh.click();
+        await expect(personalRefresh).toBeDisabled();
+        await expect(editor.getByRole('listitem')).toHaveCount(models.length);
+        await editor.getByRole('button', { name: '调整我的顺序' }).click();
+      } finally {
+        personalRead.resolve();
+      }
       const saveOrder = editor.getByRole('button', { name: '保存排序', exact: true });
       const cancelOrder = editor.getByRole('button', { name: '取消', exact: true });
       await expect(saveOrder.locator('svg.mar-icon')).toHaveAttribute('data-mar-icon', 'check');
@@ -503,6 +521,27 @@ for (const mobile of [false, true])
       await expect(button('我的模型顺序')).toBeVisible();
       await expect(button('我的模型顺序').locator('[data-mar-icon="external-link"]')).toBeVisible();
       await capture('models');
+      const modelRead = Promise.withResolvers<void>();
+      await page.route(
+        '**/api/admin/mar-agent/models',
+        async (route) => {
+          await modelRead.promise;
+          await json(route, { models: [] });
+        },
+        { times: 1 }
+      );
+      try {
+        await button('刷新').click();
+        await expect(button('刷新')).toBeDisabled();
+        await expect(button('调整排序')).toBeEnabled();
+        await expect(button('添加模型')).toBeEnabled();
+        await button('调整排序').click();
+        await expect(button('保存排序')).toBeVisible();
+      } finally {
+        modelRead.resolve();
+      }
+      await button('取消').click();
+      await expect(button('刷新')).toBeEnabled();
       await button('我的模型顺序').click();
       await expect(editor).toBeVisible();
       await editor.getByRole('button', { name: '调整我的顺序' }).click();
@@ -527,23 +566,61 @@ for (const mobile of [false, true])
       await expect(page).toHaveURL(/management=mar-agent-models/);
       await expect(back).toHaveCount(0);
       await page.route('**/api/experimental/apps/organizations', (r) =>
-        json(r, { managed: [], directory: [] })
+        json(r, {
+          managed: [8],
+          directory: [{ id: 8, name: '研发中心', parentOrganizationId: null }]
+        })
       );
       await page.goto('/console?view=management&management=mini-apps');
       await expect(
         page.getByTestId('mini-app-management').getByRole('row').filter({ hasText: 'MAR Theme' })
       ).toBeVisible();
       const appManager = page.getByTestId('mini-app-management');
-      await expect(appManager.locator('.mar-filter-field > span:first-child')).toHaveText([
-        '应用：',
-        '发布状态：'
-      ]);
+      const appFilters = appManager.locator('.mar-filter-field > span:first-child');
+      await expect(appFilters).toHaveText(['应用：', '归属：', '发布状态：']);
       await expect(
         appManager
           .getByRole('button', { name: '我的应用' })
           .locator('[data-mar-icon="external-link"]')
       ).toBeVisible();
       await capture('manage-apps');
+      const destinations = Promise.withResolvers<void>();
+      await page.route(
+        '**/api/experimental/apps/organizations',
+        async (route) => {
+          await destinations.promise;
+          await json(route, { managed: [], directory: [] });
+        },
+        { times: 1 }
+      );
+      const refreshApps = appManager.getByRole('button', { name: '刷新', exact: true });
+      const importZip = appManager.getByRole('button', { name: '导入 ZIP', exact: true });
+      const importDialog = page.getByRole('dialog', { name: '导入 ZIP' });
+      const destination = importDialog.getByRole('combobox', { name: '导入到' });
+      const submitZip = importDialog.getByRole('button', { name: '导入 ZIP' });
+      try {
+        await refreshApps.click();
+        await expect(refreshApps).toBeDisabled();
+        await expect(importZip).toBeEnabled();
+        await importZip.click();
+        await destination.click();
+        await page.getByRole('option', { name: '研发中心' }).click();
+        await importDialog.locator('input[type=file]').setInputFiles({
+          name: 'draft.zip',
+          mimeType: 'application/zip',
+          buffer: Buffer.from('draft')
+        });
+      } finally {
+        destinations.resolve();
+      }
+      await expect(refreshApps).toBeEnabled();
+      await expect(appFilters).toHaveText(['应用：', '发布状态：']);
+      await expect(importDialog.getByText('draft.zip')).toBeVisible();
+      await expect(submitZip).toBeDisabled();
+      await destination.click();
+      await page.getByRole('option', { name: '个人', exact: true }).click();
+      await expect(submitZip).toBeEnabled();
+      await importDialog.getByRole('button', { name: '取消' }).click();
       const openMyApps = appManager.getByRole('button', { name: '我的应用', exact: true });
       await openMyApps.click();
       await expect(list).toBeVisible();

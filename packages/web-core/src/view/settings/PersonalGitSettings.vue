@@ -135,7 +135,7 @@ function closeCredential(): void {
   editing.value = undefined;
 }
 function openCredentialDetail(value: GitCredentialSummary, event?: MouseEvent): void {
-  if (loading.value || saving.value || removingId.value !== undefined) return;
+  if (saving.value || removingId.value !== undefined) return;
   if (event?.currentTarget instanceof HTMLElement) {
     const selection = event.currentTarget.ownerDocument.getSelection();
     if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true))
@@ -315,7 +315,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
           <MarButton
             link
             class="git-name"
-            :disabled="loading || saving || removingId !== undefined"
+            :disabled="saving || removingId !== undefined"
             @click.stop="openCredentialDetail(row)"
             >{{ row.name }}</MarButton
           >
@@ -324,7 +324,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
           <MarButton
             link
             :icon="marIcon('edit')"
-            :disabled="loading || saving || removingId !== undefined"
+            :disabled="saving || removingId !== undefined"
             @click.stop="openCredential(row)"
             >{{ t('personalGit.edit') }}</MarButton
           >
@@ -332,7 +332,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
             link
             type="danger"
             :icon="marIcon('delete')"
-            :disabled="loading || saving || removingId !== undefined"
+            :disabled="saving || removingId !== undefined"
             :loading="removingId === row.id"
             @click.stop="removeCredential(row)"
             >{{ t('personalGit.remove') }}</MarButton

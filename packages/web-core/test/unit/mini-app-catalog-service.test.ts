@@ -58,13 +58,18 @@ it('drops stale destinations after a directory failure and recovers on the next 
     } as T;
   };
   const catalog = createMiniAppCatalogService({ request });
+  expect(catalog.destinationsReady.value).toBe(false);
   await catalog.refreshManagement();
   expect(catalog.managed.value).toEqual([1]);
-  await catalog.refreshManagement();
+  const refreshing = catalog.refreshManagement();
+  expect(catalog.destinationsReady.value).toBe(true);
+  await refreshing;
+  expect(catalog.destinationsReady.value).toBe(false);
   expect(catalog.error.value).toBeTruthy();
   expect(catalog.managed.value).toEqual([]);
   await catalog.refresh();
   expect(catalog.managed.value).toEqual([3]);
+  expect(catalog.destinationsReady.value).toBe(true);
   expect(catalog.error.value).toBeUndefined();
 });
 

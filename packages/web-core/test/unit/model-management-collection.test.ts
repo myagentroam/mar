@@ -115,6 +115,38 @@ describe('model management collection', () => {
     expect(collection.loading.value).toBe(false);
   });
 
+  it.each(['success', 'failure'])(
+    'keeps an order draft after a late refresh %s',
+    async (outcome) => {
+      const pending = deferred<unknown>();
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce({
+          models: ['a', 'b'].map((id) => ({
+            id,
+            reasoningEfforts: ['low'],
+            defaultReasoningEffort: 'low'
+          }))
+        })
+        .mockReturnValueOnce(pending.promise);
+      const collection = createModelManagementCollectionService(
+        request,
+        '/api/mar-agent/models',
+        () => true
+      );
+      await collection.load();
+      const refresh = collection.load();
+      collection.invalidateRead();
+      collection.models.value.reverse();
+      expect(collection.loading.value).toBe(false);
+      if (outcome === 'success') pending.resolve({ models: [] });
+      else pending.reject(new Error('offline'));
+      await refresh;
+      expect(collection.ready.value).toBe(true);
+      expect(collection.models.value.map((model) => model.id)).toEqual(['b', 'a']);
+    }
+  );
+
   it('serializes order writes and leaves the editable order intact on failure', async () => {
     const gate = deferred<void>();
     const request = vi.fn(async () => {

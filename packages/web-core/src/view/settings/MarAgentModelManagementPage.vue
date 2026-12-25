@@ -208,15 +208,14 @@ const credentialLoading = ref(false);
 const credentialsLoaded = ref(false);
 let credentialLoadSequence = 0;
 const saving = ref(false);
-const order = createManagementOrderState(
-  models,
-  () => props.writable && !savingOrder.value && !loading.value
+const canAdjustOrder = computed(
+  () => props.writable && managedModels.ready.value && !savingOrder.value
 );
+const order = createManagementOrderState(models, () => canAdjustOrder.value);
 const settingsNavigation = useOrderLeave(order, savingOrder, models);
 const {
   sorting,
   draggedId: draggedModelId,
-  startSorting,
   cancelSorting,
   finishSorting,
   dragStart,
@@ -713,6 +712,12 @@ function changeProtocol(protocol: ProtocolChoice): void {
   }
   formRef.value?.clearValidate();
   if (oauth) void ensureCredentials();
+}
+
+function startSorting() {
+  if (!canAdjustOrder.value) return;
+  managedModels.invalidateRead();
+  order.startSorting();
 }
 
 async function saveOrder() {
@@ -1535,9 +1540,13 @@ onBeforeUnmount(() => {
           <MarButton :icon="marIcon('refresh')" :disabled="loading || sorting" @click="load()">{{
             translate('marAgentModels.refresh')
           }}</MarButton>
-          <MarButton v-if="writable && !sorting" :icon="marIcon('queue')" @click="startSorting">{{
-            translate('marAgentModels.adjustOrder')
-          }}</MarButton>
+          <MarButton
+            v-if="writable && !sorting"
+            :icon="marIcon('queue')"
+            :disabled="!canAdjustOrder"
+            @click="startSorting"
+            >{{ translate('marAgentModels.adjustOrder') }}</MarButton
+          >
           <MarButton
             v-if="writable && sorting"
             type="primary"

@@ -205,7 +205,7 @@ describe('Shared personal settings components', () => {
   );
 
   it.each(['en-US', 'zh-CN'] as const)(
-    'preserves loaded quick prompts and disables their actions during refresh: %s',
+    'preserves loaded quick prompts and leaves row actions available during reads: %s',
     async (locale) => {
       localePreferenceService().setLocale(locale);
       const app = createSSRApp(QuickPromptSettings, {
@@ -221,7 +221,11 @@ describe('Shared personal settings components', () => {
       expect(html).toContain('#review');
       expect(html).toContain('Review this change');
       expect(html).not.toContain(commonMessages[locale].quickPrompts.empty);
-      expect(html.match(/<button\b[^>]*\bdisabled/gu)).toHaveLength(4);
+      expect(html.match(/<button\b[^>]*\bdisabled/gu)).toHaveLength(2);
+      const row = html.match(/<li\b[^>]*>[\s\S]*?<\/li>/u)?.[0] ?? '';
+      expect(row).toContain(commonMessages[locale].quickPrompts.edit);
+      expect(row).toContain(commonMessages[locale].quickPrompts.remove);
+      expect(row).not.toMatch(/<button\b[^>]*\bdisabled/u);
     }
   );
 

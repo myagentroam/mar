@@ -701,7 +701,24 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
   await expect(dialog.getByText('production')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('cell', { name: 'Hello', exact: true })).toBeVisible();
-  await button('Update version').click();
+  const refreshCatalog = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/connectors/catalog',
+    async (route) => {
+      await refreshCatalog.promise;
+      await route.fallback();
+    },
+    { times: 1 }
+  );
+  try {
+    await button('Refresh').click();
+    await expect(button('Refresh')).toBeDisabled();
+    await expect(button('Edit')).toBeEnabled();
+    await expect(button('Update version')).toBeEnabled();
+    await button('Update version').click();
+  } finally {
+    refreshCatalog.resolve();
+  }
   await expect(dialog).not.toContainText('Hello');
   await expect(dialog).not.toContainText('1.0.0');
   const chooseFile = dialog.getByRole('button', { name: 'Choose file' });

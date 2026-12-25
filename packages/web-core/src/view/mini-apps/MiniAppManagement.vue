@@ -57,7 +57,7 @@ const { apps, error, loading } = catalog;
 const query = ref(''),
   scope = ref(''),
   status = ref('');
-const { managed, enterprise, refreshManagement: refresh } = catalog;
+const { managed, destinationsReady, enterprise, refreshManagement: refresh } = catalog;
 const operation = shallowRef<{
   kind: 'import' | 'update' | 'publish' | 'copy';
   app?: MiniAppSummary;
@@ -198,7 +198,7 @@ function canPublish(app: MiniAppSummary) {
           v-if="writable"
           icon="upload"
           type="primary"
-          :disabled="loading || !!error"
+          :disabled="!destinationsReady"
           @click="operation = { kind: 'import' }"
           >{{ t('miniApps.import') }}</MarButton
         >
@@ -441,7 +441,7 @@ function canPublish(app: MiniAppSummary) {
       v-if="operation"
       v-bind="operation"
       :managed="managed"
-      :writable="writable"
+      :writable="writable && (operation.kind !== 'import' || destinationsReady)"
       @close="operation = undefined"
     />
     <MiniAppShares v-if="sharing" :app="sharing" @close="sharing = undefined" />

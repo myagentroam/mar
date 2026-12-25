@@ -133,7 +133,7 @@ async function save(): Promise<void> {
   await refreshAfterWrite();
 }
 async function remove(prompt: QuickPrompt): Promise<void> {
-  if (busy.value || props.loading || writes.pending.has(prompt.id)) return;
+  if (busy.value || writes.pending.has(prompt.id)) return;
   try {
     await MarMessageBox.confirm(
       translate('quickPrompts.removeConfirmation', { value0: `#${prompt.phrase}` }),
@@ -206,7 +206,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
           <MarButton
             :icon="marIcon('edit')"
             link
-            :disabled="loading || busy || writes.pending.has(prompt.id)"
+            :disabled="busy || writes.pending.has(prompt.id)"
             @click="openEdit(prompt)"
             >{{ translate('quickPrompts.edit') }}</MarButton
           >
@@ -214,7 +214,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
             :icon="marIcon('delete')"
             link
             type="danger"
-            :disabled="loading || busy || writes.pending.has(prompt.id)"
+            :disabled="busy || writes.pending.has(prompt.id)"
             :loading="removingId === prompt.id"
             @click="remove(prompt)"
             >{{ translate('quickPrompts.remove') }}</MarButton

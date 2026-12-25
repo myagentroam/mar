@@ -312,7 +312,7 @@ async function save(): Promise<void> {
 }
 
 async function remove(secret: Secret): Promise<void> {
-  if (confirmingDelete || loading.value || props.active === false || props.writable === false)
+  if (confirmingDelete || writing.value || props.active === false || props.writable === false)
     return;
   const { signal } = writeContext;
   confirmingDelete = true;
@@ -518,7 +518,7 @@ function message(error: unknown): string {
             <MarButton
               link
               :icon="marIcon('edit')"
-              :disabled="writable === false || loading"
+              :disabled="writable === false || writing"
               @click="openReplace(row)"
               >{{ translate('generated.environmentSecretManager.updateValue') }}</MarButton
             >
@@ -526,7 +526,7 @@ function message(error: unknown): string {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="writable === false || loading"
+              :disabled="writable === false || writing"
               @click="remove(row)"
               >{{ translate('generated.environmentSecretManager.delete') }}</MarButton
             >

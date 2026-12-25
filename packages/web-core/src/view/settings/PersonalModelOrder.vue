@@ -23,13 +23,14 @@ const collection = createModelManagementCollectionService(
 const { models, loading, ready, savingOrder } = collection;
 const order = createManagementOrderState(
   models,
-  () => props.writable && ready.value && !loading.value && !savingOrder.value
+  () => props.writable && ready.value && !savingOrder.value
 );
 const { sorting, draggedId } = order;
 useOrderLeave(order, savingOrder, models);
 const list = ref<HTMLOListElement>();
 const adjust = ref<InstanceType<typeof MarButton>>();
 async function start(event?: MouseEvent) {
+  collection.invalidateRead();
   order.startSorting();
   if (event?.detail === 0) {
     await nextTick();
@@ -119,6 +120,7 @@ onBeforeUnmount(() => {
         v-if="!sorting"
         icon="refresh"
         :disabled="loading || savingOrder"
+        :loading="loading && ready"
         @click="refresh"
         >{{ t('marAgentModels.refresh') }}</MarButton
       >
@@ -126,7 +128,7 @@ onBeforeUnmount(() => {
         v-if="writable && !sorting && ready && models.length > 1"
         icon="queue"
         ref="adjust"
-        :disabled="loading || savingOrder"
+        :disabled="savingOrder"
         @click="start"
         >{{ t('marAgentModels.adjustPersonalOrder') }}</MarButton
       >
@@ -141,7 +143,7 @@ onBeforeUnmount(() => {
     </div>
     <div role="status" class="announcement">{{ status }}</div>
     <p role="alert" v-if="error">{{ error }}</p>
-    <p v-else-if="loading">{{ t('common.loading') }}</p>
+    <p v-else-if="loading && !ready">{{ t('common.loading') }}</p>
     <p v-else-if="ready && !models.length">{{ t('navigation.order.empty') }}</p>
     <ol ref="list" v-else :aria-busy="savingOrder">
       <li

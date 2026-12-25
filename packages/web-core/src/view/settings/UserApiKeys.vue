@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
         <MarButton
           v-if="keys.length > 1"
           link
-          :disabled="loading || busy"
+          :disabled="busy"
           :icon="
             marIcon(
               order === 'descending'
@@ -203,19 +203,14 @@ onBeforeUnmount(() => {
           </MarTag>
         </template>
         <template v-if="!expired(row)" #actions>
-          <MarButton
-            link
-            :icon="marIcon('swap')"
-            :disabled="busy || loading"
-            @click="act('rotate', row)"
-          >
+          <MarButton link :icon="marIcon('swap')" :disabled="busy" @click="act('rotate', row)">
             {{ t('marAgentModels.keyRotate') }}
           </MarButton>
           <MarButton
             link
             type="danger"
             :icon="marIcon('delete')"
-            :disabled="busy || loading"
+            :disabled="busy"
             @click="act('revoke', row)"
           >
             {{ t('marAgentModels.keyRevoke') }}

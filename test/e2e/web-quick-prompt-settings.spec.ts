@@ -180,7 +180,8 @@ test('List refresh keeps prompt creation available and preserves the open draft'
   page
 }) => {
   await prepare(page);
-  await page.route('**/api/quick-prompts**', (route) => json(route, { prompts: [] }));
+  const prompts = [{ id: 'first', phrase: 'first', prompt: 'Saved', updatedAt: 1 }];
+  await page.route('**/api/quick-prompts**', (route) => json(route, { prompts }));
   await openSettings(page);
   const panel = page.locator('.quick-prompts');
   const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
@@ -195,6 +196,8 @@ test('List refresh keeps prompt creation available and preserves the open draft'
     await refresh.click();
     await expect(refresh).toHaveAttribute('aria-busy', 'true');
     await expect(add).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Edit', exact: true })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
     await add.click();
     await phrase.fill('draft');
   } finally {

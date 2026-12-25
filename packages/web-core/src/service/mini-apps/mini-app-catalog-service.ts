@@ -39,7 +39,10 @@ export function miniAppUrl(app: MiniAppSummary) {
  * patches an older list response into a newer view. */
 export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 'request'>) {
   const directory = shallowRef<OrganizationSummary[]>([]);
-  const managed = shallowRef<number[]>([]);
+  // An empty verified directory permits personal imports; an unknown one does not.
+  const destinations = shallowRef<number[]>();
+  const managed = computed(() => destinations.value ?? []);
+  const destinationsReady = computed(() => destinations.value !== undefined);
   const enterprise = computed(
     () => directory.value.length > 0 || records.value.some((a) => a.organizationId !== null)
   );
@@ -84,7 +87,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     synced.value = false;
     records.value = [];
     directory.value = [];
-    managed.value = [];
+    destinations.value = undefined;
     loading.value = false;
     error.value = undefined;
     extensions.bind(accountId);
@@ -147,7 +150,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
           if (current !== generation) return;
           needsDirectory = false;
           directory.value = scope.directory;
-          managed.value = scope.managed;
+          destinations.value = scope.managed;
         }
         error.value = undefined;
       }
@@ -155,7 +158,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       if (current !== generation) return;
       // A failed scope refresh cannot authorize a destination from an older response.
       if (needsDirectory) {
-        managed.value = [];
+        destinations.value = undefined;
         directory.value = [];
       }
       error.value = e;
@@ -212,6 +215,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     pins,
     http,
     managed,
+    destinationsReady,
     enterprise,
     ownerLabel,
     refreshManagement,
