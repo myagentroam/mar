@@ -3,7 +3,7 @@ import '../conversation-detail.css';
 import { computed } from 'vue';
 import { translate } from '../../../service/locale-preference-service.js';
 import type { ToolPresentation } from '@myagentroam/protocol';
-import type { readToolOutput } from '../../../util/tool-presentation.js';
+import { toolOutputText, type readToolOutput } from '../../../util/tool-presentation.js';
 type Output = ReturnType<typeof readToolOutput>;
 const props = defineProps<{
   compactDetail: Extract<ToolPresentation, { kind: 'IMAGE_VIEW' }>;
@@ -15,12 +15,7 @@ const props = defineProps<{
   errorMessage?: string | undefined;
   permissionReason?: string | undefined;
 }>();
-const outputText = computed(() =>
-  props.genericOutput?.blocks
-    .map((block) => block.text)
-    .filter(Boolean)
-    .join('\n')
-);
+const outputText = computed(() => toolOutputText(props.genericOutput));
 const compactShowsOutput = computed(
   () => ['FAILED', 'DECLINED', 'CANCELLED', 'INTERRUPTED'].includes(props.status) || false
 );

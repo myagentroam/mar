@@ -2,7 +2,7 @@
 import '../conversation-detail.css';
 import { computed } from 'vue';
 import { translate } from '../../../service/locale-preference-service.js';
-import type { readToolOutput } from '../../../util/tool-presentation.js';
+import { toolOutputText, type readToolOutput } from '../../../util/tool-presentation.js';
 type Output = ReturnType<typeof readToolOutput>;
 const props = defineProps<{
   title?: string | undefined;
@@ -15,12 +15,7 @@ const props = defineProps<{
   errorMessage?: string | undefined;
   permissionReason?: string | undefined;
 }>();
-const outputText = computed(() =>
-  props.genericOutput?.blocks
-    .map((block) => block.text)
-    .filter(Boolean)
-    .join('\n')
-);
+const outputText = computed(() => toolOutputText(props.genericOutput));
 </script>
 
 <template>

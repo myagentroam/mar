@@ -99,7 +99,11 @@ describe('single shared Web implementation', () => {
 
   it('keeps enterprise adapters dependent on their shared entry points', () => {
     for (const [entry, target] of Object.entries<string>(manifest.exports)) {
-      const adapter = posix.join('ee/web', target);
+      // The generated catalog selects shared namespaces before the EE locale root assembles them.
+      const adapter =
+        entry === './messages'
+          ? 'ee/web/src/i18n/messages.generated.ts'
+          : posix.join('ee/web', target);
       if (!existsSync(adapter) || !/\.(ts|vue)$/u.test(adapter)) continue;
       // Both management hosts compose the EE panel, which extends the shared panel.
       const expected = ['./NodeManagementPage.vue', './WorkspaceManagementPage.vue'].includes(entry)
@@ -136,7 +140,15 @@ describe('single shared Web implementation', () => {
       expect.arrayContaining([
         '@myagentroam/web-core/MarAgentModelManagementPage.vue',
         'ee/web/src/view/settings/ModelGrantExtension.vue',
-        'ee/web/src/view/settings/ConnectorGrantExtension.vue',
+        '@/service/model-credential-ownership-service'
+      ])
+    );
+    const grant = 'ee/web/src/view/settings/ConnectorGrantExtension.vue';
+    expect(adapter).not.toContain(grant);
+    expect(dependencies('ee/web/src/view/settings/ConnectorManagementPage.vue')).toEqual(
+      expect.arrayContaining([
+        '@myagentroam/web-core/ConnectorManagement.vue',
+        grant,
         '@/service/model-credential-ownership-service'
       ])
     );
@@ -331,19 +343,32 @@ describe('single shared Web implementation', () => {
       const file = expectSharedEntry(`${name}.vue`);
       const imports = dependencies(file);
       if (name === 'CodeFileEditor') expect(imports).toContain('@myagentroam/code-editor/editor');
-      // The standalone window also serves Conversation files through its download adapter.
+      // Only the standalone host composes the dedicated Chat file window.
+      expect(
+        imports.filter((target) => target.includes('/view/conversation/')),
+        file
+      ).toEqual(
+        name === 'StandaloneFilePreviewPage'
+          ? [`${root}/src/view/conversation/StandaloneConversationFiles.vue`]
+          : []
+      );
       for (const target of imports)
         expect(target, file).not.toMatch(
-          /\/(?:view\/conversation\/|conversation-(?:workspace|directory|project|snapshot)-)/u
+          /\/conversation-(?:workspace|directory|project|snapshot)-/u
         );
       expect(read(file), file).not.toContain('/api/conversations');
     }
     expect(dependencies('ee/web/src/bootstrap.ts')).toContain(
       '@myagentroam/web-core/StandaloneFilePreviewPage.vue'
     );
+    for (const host of ['ConversationWorkspacePage', 'StandaloneConversationFiles']) {
+      expect(dependencies(`${root}/src/view/conversation/${host}.vue`)).toContain(
+        `${root}/src/view/conversation/ConversationFileWindow.vue`
+      );
+    }
     for (const host of [
       'workspace/WorkspaceFileWorkbench',
-      'conversation/ConversationWorkspacePage'
+      'conversation/ConversationFileWindow'
     ]) {
       expect(dependencies(`${root}/src/view/${host}.vue`)).toContain(
         `${root}/src/view/workspace/WorkspaceTextFilePage.vue`

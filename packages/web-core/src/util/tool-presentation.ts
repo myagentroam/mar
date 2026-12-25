@@ -271,16 +271,21 @@ export function readFileDetail(payload: Record<string, unknown>, path: string): 
   return sections.join('\n\n');
 }
 
+export function toolOutputText(output: ReturnType<typeof readToolOutput>): string {
+  return (
+    output?.blocks
+      .map((block) => block.text)
+      .filter(Boolean)
+      .join('\n') ?? ''
+  );
+}
+
 export function toolOutputDetail(
   payload: Record<string, unknown>,
   label: string = conversationUiEnUS.presentation.output
 ): string {
   const output = readToolOutput(payload);
-  const text =
-    output?.blocks
-      .map((block) => block.text)
-      .filter(Boolean)
-      .join('\n') ?? '';
+  const text = toolOutputText(output);
   return [
     output?.truncation === 'HEAD' ? translate('toolPresentation.detail.truncated') : '',
     text ? `${label}:\n${text}` : '',

@@ -3316,7 +3316,8 @@ for (const stage of ['document', 'bundle', 'reload'] as const) {
       await chips.first().click({ modifiers: ['Control'] });
       await started.promise;
       await page.evaluate(() => {
-        const child = (window as Window & { chatPopup: Window }).chatPopup;
+        const child = (window as Window & { chatPopup?: Window | null }).chatPopup;
+        if (!child) throw new Error('Expected the first Chat popup to be open');
         const focus = child.focus.bind(child);
         child.focus = () => {
           document.body.dataset.popupFocus = 'yes';

@@ -1,2186 +1,659 @@
-import { resourceDetailsEnUS } from '@myagentroam/web-core/resource-details-messages';
-import { catalogSourcesEnUS } from '@myagentroam/web-core/catalog-sources-messages';
-import { systemConfigurationEnUS } from '@myagentroam/web-core/system-configuration-messages';
-import { environmentSecretsEnUS } from '@myagentroam/web-core/environment-secrets-messages';
-import { skillConfigurationEnUS } from '@myagentroam/web-core/skill-configuration-messages';
-import { workbenchPageEnUS } from '@myagentroam/web-core/workbench-page-messages';
-import { workbenchShellEnUS } from '@myagentroam/web-core/workbench-shell-messages';
-import { workbenchCompositionEnUS } from '@myagentroam/web-core/workbench-composition-messages';
-import { notificationsEnUS } from '@myagentroam/web-core/notification-messages';
-import { personalSettingsEnUS } from '@myagentroam/web-core/settings-messages';
-import { conversationUiEnUS } from '@myagentroam/web-core/conversation-ui-messages';
-import { workspaceInspectorEnUS } from '@myagentroam/web-core/workspace-inspector-messages';
-import { filePreviewEnUS } from '@myagentroam/web-core/file-preview-messages';
-import { fileNavigationEnUS } from '@myagentroam/web-core/file-navigation-messages';
-import { workspaceEnUS } from '@myagentroam/web-core/workspace-messages';
-import { composerEnUS } from '@myagentroam/web-core/composer-messages';
-import { terminalEnUS } from '@myagentroam/web-core/terminal-messages';
-import { conversationHistoryEnUS } from '@myagentroam/web-core/conversation-messages';
-import { sessionPresentationEnUS } from '@myagentroam/web-core/session-messages';
-import { systemInformationEnUS } from '@myagentroam/web-core/system-messages';
-import { authenticationEnUS } from '@myagentroam/web-core/auth-messages';
-import { expandGeneratedMessages } from './messages.generated.js';
+import { sharedGeneratedMessages } from './messages.generated.js';
 
-const generatedEnUSFlat: Readonly<Record<string, string>> = {
-  ...Object.fromEntries(
-    Object.entries(systemConfigurationEnUS.generated.systemConfigurationPage).map(
-      ([key, value]) => [`systemConfigurationPage.${key}`, value]
-    )
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationHeader).map(([key, value]) => [
-      `conversationHeader.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationScroll).map(([key, value]) => [
-      `conversationScroll.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationTimeline).map(([key, value]) => [
-      `conversationTimeline.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationApprovals).map(([key, value]) => [
-      `conversationApprovals.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationPresentation).map(([key, value]) => [
-      `conversationPresentation.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.imagePreviewDialogs).map(([key, value]) => [
-      `imagePreviewDialogs.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationImageService).map(([key, value]) => [
-      `conversationImageService.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationUiEnUS.generated.conversationDomain).map(([key, value]) => [
-      `conversationDomain.${key}`,
-      value
-    ])
-  ),
+const shared = sharedGeneratedMessages('en-US');
 
-  ...Object.fromEntries(
-    Object.entries(workspaceInspectorEnUS.generated.workspaceInspector).map(([key, value]) => [
-      `workspaceInspector.${key}`,
-      value
-    ])
-  ),
-
-  ...Object.fromEntries(
-    Object.entries(filePreviewEnUS.generated.gitDiffViewer).map(([key, value]) => [
-      `gitDiffViewer.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(filePreviewEnUS.generated.standaloneFilePreviewPage).map(([key, value]) => [
-      `standaloneFilePreviewPage.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(filePreviewEnUS.generated.filePreviewDialog).map(([key, value]) => [
-      `filePreviewDialog.${key}`,
-      value
-    ])
-  ),
-
-  ...Object.fromEntries(
-    Object.entries(fileNavigationEnUS.generated.workspaceFileTree).map(([key, value]) => [
-      `workspaceFileTree.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(fileNavigationEnUS.generated.quickOpenDialog).map(([key, value]) => [
-      `quickOpenDialog.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(fileNavigationEnUS.generated.composerFileReferencePicker).map(([key, value]) => [
-      `composerFileReferencePicker.${key}`,
-      value
-    ])
-  ),
-
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.composerAttachments).map(([key, value]) => [
-      `composerAttachments.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.composerCommandPicker).map(([key, value]) => [
-      `composerCommandPicker.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.composerQueue).map(([key, value]) => [
-      `composerQueue.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.composerToolbar).map(([key, value]) => [
-      `composerToolbar.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.conversationComposer).map(([key, value]) => [
-      `conversationComposer.${key}`,
-      value
-    ])
-  ),
-
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.workbenchRunControlService).map(([key, value]) => [
-      `workbenchRunControlService.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.composerAttachmentService).map(([key, value]) => [
-      `composerAttachmentService.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.workbenchComposerController).map(([key, value]) => [
-      `workbenchComposerController.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.runnerProfileService).map(([key, value]) => [
-      `runnerProfileService.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(terminalEnUS.generated.terminalTabView).map(([key, value]) => [
-      `terminalTabView.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(terminalEnUS.generated.terminalDock).map(([key, value]) => [
-      `terminalDock.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(terminalEnUS.generated.terminalRelayService).map(([key, value]) => [
-      `terminalRelayService.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationHistoryEnUS.generated.workbenchConversationPagingService).map(
-      ([key, value]) => [`workbenchConversationPagingService.${key}`, value]
-    )
-  ),
-  ...Object.fromEntries(
-    Object.entries(conversationHistoryEnUS.generated.conversationHistory).map(([key, value]) => [
-      `conversationHistory.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(sessionPresentationEnUS.generated.sessionPresentation).map(([key, value]) => [
-      `sessionPresentation.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(systemInformationEnUS.generated.settingsContent).map(([key, value]) => [
-      `settingsContent.${key}`,
-      value
-    ])
-  ),
-  ...Object.fromEntries(
-    Object.entries(authenticationEnUS.generated.adminAuthService).map(([key, value]) => [
-      `adminAuthService.${key}`,
-      value
-    ])
-  ),
-
-  'workspaceUploadService.uploading': notificationsEnUS.generated.workspaceUploadService.uploading,
-  'workspaceUploadService.queued': notificationsEnUS.generated.workspaceUploadService.queued,
-  'workspaceUploadService.completed': notificationsEnUS.generated.workspaceUploadService.completed,
-  'workspaceUploadService.canceled': notificationsEnUS.generated.workspaceUploadService.canceled,
-  'workspaceUploadService.interrupted':
-    notificationsEnUS.generated.workspaceUploadService.interrupted,
-  'workspaceUploadService.failed': notificationsEnUS.generated.workspaceUploadService.failed,
-  'workspaceUploadService.selectTheOriginalFileWithTheSame':
-    notificationsEnUS.generated.workspaceUploadService.selectTheOriginalFileWithTheSame,
-  'workspaceSessionService.unableToLoadMoreSessions':
-    workspaceEnUS.generated.workspaceSessionService.unableToLoadMoreSessions,
-  'workspaceSessionService.unableToSynchronizeSessions':
-    workspaceEnUS.generated.workspaceSessionService.unableToSynchronizeSessions,
-
-  'workbenchEntityService.leaveBlankToDisplayTheRegisteredAddress':
-    workbenchCompositionEnUS.generated.workbenchEntityService
-      .leaveBlankToDisplayTheRegisteredAddress,
-  'workbenchEntityService.renameNode':
-    workbenchCompositionEnUS.generated.workbenchEntityService.renameNode,
-  'workbenchEntityService.nodeName':
-    workbenchCompositionEnUS.generated.workbenchEntityService.nodeName,
-  'workbenchEntityService.nodeNameCannotExceed80Characters':
-    workbenchCompositionEnUS.generated.workbenchEntityService.nodeNameCannotExceed80Characters,
-  'workbenchEntityService.save': workbenchCompositionEnUS.generated.workbenchEntityService.save,
-  'workbenchEntityService.cancel': workbenchCompositionEnUS.generated.workbenchEntityService.cancel,
-  'workbenchEntityService.unableToUpdateTheNodeName':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToUpdateTheNodeName,
-  'workbenchEntityService.enterANonEmptySessionName':
-    workbenchCompositionEnUS.generated.workbenchEntityService.enterANonEmptySessionName,
-  'workbenchEntityService.renameSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.renameSession,
-  'workbenchEntityService.sessionName':
-    workbenchCompositionEnUS.generated.workbenchEntityService.sessionName,
-  'workbenchEntityService.sessionNameCannotBeEmpty':
-    workbenchCompositionEnUS.generated.workbenchEntityService.sessionNameCannotBeEmpty,
-  'workbenchEntityService.sessionNameCannotExceed160Characters':
-    workbenchCompositionEnUS.generated.workbenchEntityService.sessionNameCannotExceed160Characters,
-  'workbenchEntityService.save2': workbenchCompositionEnUS.generated.workbenchEntityService.save2,
-  'workbenchEntityService.cancel2':
-    workbenchCompositionEnUS.generated.workbenchEntityService.cancel2,
-  'workbenchEntityService.unableToUpdateTheSessionName':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToUpdateTheSessionName,
-  'workbenchEntityService.unableToTheSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToTheSession,
-  'workbenchEntityService.unableToMoveThePinnedSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToMoveThePinnedSession,
-  'workbenchEntityService.confirmDeleteSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.confirmDeleteSession,
-  'workbenchEntityService.deleteSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.deleteSession,
-  'workbenchEntityService.deleteSession2':
-    workbenchCompositionEnUS.generated.workbenchEntityService.deleteSession2,
-  'workbenchEntityService.cancel3':
-    workbenchCompositionEnUS.generated.workbenchEntityService.cancel3,
-  'workbenchEntityService.sessionDeleted':
-    workbenchCompositionEnUS.generated.workbenchEntityService.sessionDeleted,
-  'workbenchEntityService.unableToDeleteTheSession':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToDeleteTheSession,
-  'workbenchEntityService.deleteNode':
-    workbenchCompositionEnUS.generated.workbenchEntityService.deleteNode,
-  'workbenchEntityService.deleteNode2':
-    workbenchCompositionEnUS.generated.workbenchEntityService.deleteNode2,
-  'workbenchEntityService.cancel4':
-    workbenchCompositionEnUS.generated.workbenchEntityService.cancel4,
-  'workbenchEntityService.nodeDeletedCreateANewRegistrationToken':
-    workbenchCompositionEnUS.generated.workbenchEntityService
-      .nodeDeletedCreateANewRegistrationToken,
-  'workbenchEntityService.unableToDeleteTheNode':
-    workbenchCompositionEnUS.generated.workbenchEntityService.unableToDeleteTheNode,
-  'workbenchPresentationStateService.contextWindow':
-    workbenchCompositionEnUS.generated.workbenchPresentationStateService.contextWindow,
-  'workbenchPresentationStateService.stopping':
-    workbenchCompositionEnUS.generated.workbenchPresentationStateService.stopping,
-
-  'workbenchSessionMessageService.enterAMessageWhenAttachingFiles':
-    composerEnUS.generated.workbenchSessionMessageService.enterAMessageWhenAttachingFiles,
-  'workbenchSessionMessageService.attachmentsAreStillUploadingOrFailedWait':
-    composerEnUS.generated.workbenchSessionMessageService.attachmentsAreStillUploadingOrFailedWait,
-  'workbenchSessionMessageService.sendARegularMessageToCreateThe':
-    composerEnUS.generated.workbenchSessionMessageService.sendARegularMessageToCreateThe,
-  'workbenchSessionMessageService.selectAWorkspaceBeforeSendingAMessage':
-    composerEnUS.generated.workbenchSessionMessageService.selectAWorkspaceBeforeSendingAMessage,
-  'workbenchSessionMessageService.unableToSendTheMessage':
-    composerEnUS.generated.workbenchSessionMessageService.unableToSendTheMessage,
-
-  'workbenchPageInteractionService.filePreviewIsCurrentlyUnavailable':
-    workbenchCompositionEnUS.generated.workbenchPageInteractionService
-      .filePreviewIsCurrentlyUnavailable,
-  'workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe,
-  'workbenchWorkspaceSelectionService.unableToLoadWorkspace':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.unableToLoadWorkspace,
-  'workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe2':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe2,
-  'workbenchWorkspaceSelectionService.unableToRefreshNodeWorkspaces':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.unableToRefreshNodeWorkspaces,
-  'workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe3':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.thisWorkspaceIsNoLongerInThe3,
-  'workbenchWorkspaceSelectionService.unableToLoadTheNodeState':
-    workspaceEnUS.generated.workbenchWorkspaceSelectionService.unableToLoadTheNodeState,
-  'workbenchNewSessionController.foldersCannotBeAttachedCompressTheFolder':
-    workbenchCompositionEnUS.generated.workbenchNewSessionController
-      .foldersCannotBeAttachedCompressTheFolder,
-  ...Object.fromEntries(
-    Object.entries(workbenchPageEnUS.generated.workbenchPageController).map(([key, value]) => [
-      `workbenchPageController.${key}`,
-      value
-    ])
-  ),
-  'workspaceQueueService.theQueueOrderChangedTryAgain':
-    composerEnUS.generated.workspaceQueueService.theQueueOrderChangedTryAgain,
-  'workspaceQueueService.unableToEditTheQueuedMessage':
-    composerEnUS.generated.workspaceQueueService.unableToEditTheQueuedMessage,
-  'workspaceQueueService.unableToDeleteTheQueuedMessage':
-    composerEnUS.generated.workspaceQueueService.unableToDeleteTheQueuedMessage,
-  'workspaceQueueService.unableToRunTheQueuedMessageNow':
-    composerEnUS.generated.workspaceQueueService.unableToRunTheQueuedMessageNow,
-  'conversationUserInputService.answerEveryQuestionBeforeSubmitting':
-    composerEnUS.generated.conversationUserInputService.answerEveryQuestionBeforeSubmitting,
-  'conversationUserInputService.answersWereNotSubmitted':
-    composerEnUS.generated.conversationUserInputService.answersWereNotSubmitted,
-  'workbenchSessionSelectionService.unableToLoadConversationHistory':
-    workspaceEnUS.generated.workbenchSessionSelectionService.unableToLoadConversationHistory,
-  'runnerUsageService.usageCapabilityDetectionFailedCloseAndReopen':
-    workbenchCompositionEnUS.generated.runnerUsageService
-      .usageCapabilityDetectionFailedCloseAndReopen,
-  'runnerUsageService.detectingUsageCapability':
-    workbenchCompositionEnUS.generated.runnerUsageService.detectingUsageCapability,
-  'runnerUsageService.usageQueriesRequireAnOfficialOAuthAccount':
-    workbenchCompositionEnUS.generated.runnerUsageService.usageQueriesRequireAnOfficialOAuthAccount,
-  'runnerUsageService.thisRunnerIsUnavailableSoUsageCannot':
-    workbenchCompositionEnUS.generated.runnerUsageService.thisRunnerIsUnavailableSoUsageCannot,
-  'runnerUsageService.thisRunnerDoesNotCurrentlySupportUsage':
-    workbenchCompositionEnUS.generated.runnerUsageService.thisRunnerDoesNotCurrentlySupportUsage,
-  'runnerUsageService.unableToQueryUsage':
-    workbenchCompositionEnUS.generated.runnerUsageService.unableToQueryUsage,
-  'runnerUsageService.notProvided':
-    workbenchCompositionEnUS.generated.runnerUsageService.notProvided,
-  'workbenchCapabilityService.unableToLoadNodes':
-    workbenchCompositionEnUS.generated.workbenchCapabilityService.unableToLoadNodes,
-  'workbenchCapabilityService.unknown':
-    workbenchCompositionEnUS.generated.workbenchCapabilityService.unknown,
-  'workbenchCapabilityService.unknown2':
-    workbenchCompositionEnUS.generated.workbenchCapabilityService.unknown2,
-  'environmentSecretService.enterAnEnvironmentVariableName':
-    environmentSecretsEnUS.generated.environmentSecretService.enterAnEnvironmentVariableName,
-  'environmentSecretService.theEnvironmentVariableNameCannotExceed128':
-    environmentSecretsEnUS.generated.environmentSecretService
-      .theEnvironmentVariableNameCannotExceed128,
-  'environmentSecretService.theEnvironmentVariableNameMustStartWith':
-    environmentSecretsEnUS.generated.environmentSecretService
-      .theEnvironmentVariableNameMustStartWith,
-  'environmentSecretService.theEnvironmentVariableNameCanContainOnly':
-    environmentSecretsEnUS.generated.environmentSecretService
-      .theEnvironmentVariableNameCanContainOnly,
-  'environmentSecretService.enterASecretValue':
-    environmentSecretsEnUS.generated.environmentSecretService.enterASecretValue,
-  'environmentSecretService.theSecretValueCannotContainNullCharacters':
-    environmentSecretsEnUS.generated.environmentSecretService
-      .theSecretValueCannotContainNullCharacters,
-  'environmentSecretService.theSecretValueCannotExceed16KiB':
-    environmentSecretsEnUS.generated.environmentSecretService.theSecretValueCannotExceed16KiB,
-  'enterpriseManagementService.systemAdministrator': 'System Administrator',
-  'enterpriseManagementService.organizationAdministrator': 'Organization Administrator',
-  'enterpriseManagementService.member': 'Member',
-  'workbenchPlanService.unableToImplementThePlan':
-    composerEnUS.generated.workbenchPlanService.unableToImplementThePlan,
-  ...Object.fromEntries(
-    Object.entries(composerEnUS.generated.workbenchContextCommandService).map(([key, value]) => [
-      `workbenchContextCommandService.${key}`,
-      value
-    ])
-  ),
-  'mcpCenterPanel.thisAccountHasNoManageableNodes':
-    skillConfigurationEnUS.generated.mcpCenterPanel.thisAccountHasNoManageableNodes,
-  'mcpCenterPanel.selectANode': skillConfigurationEnUS.generated.mcpCenterPanel.selectANode,
-  'mcpCenterPanel.theSelectedNodeIsUnavailableSelectAnother':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theSelectedNodeIsUnavailableSelectAnother,
-  'mcpCenterPanel.theSelectedNodeIsDisabledAndCannot':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theSelectedNodeIsDisabledAndCannot,
-  'mcpCenterPanel.theSelectedNodeIsOfflineMCPCan':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theSelectedNodeIsOfflineMCPCan,
-  'mcpCenterPanel.nodeVersionDoesNotSupportMCPUpgrade':
-    'Node version {value0} does not support MCP. Upgrade the node first.',
-  'mcpCenterPanel.theSelectedNodeHasNoManageableWorkspaces':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theSelectedNodeHasNoManageableWorkspaces,
-  'mcpCenterPanel.selectAWorkspace':
-    skillConfigurationEnUS.generated.mcpCenterPanel.selectAWorkspace,
-  'mcpCenterPanel.thisMCPServerWasRemovedFromThe':
-    skillConfigurationEnUS.generated.mcpCenterPanel.thisMCPServerWasRemovedFromThe,
-  'mcpCenterPanel.personal': skillConfigurationEnUS.generated.mcpCenterPanel.personal,
-  'mcpCenterPanel.upToDate': skillConfigurationEnUS.generated.mcpCenterPanel.upToDate,
-  'mcpCenterPanel.updateAvailable': skillConfigurationEnUS.generated.mcpCenterPanel.updateAvailable,
-  'mcpCenterPanel.invalidConfiguration':
-    skillConfigurationEnUS.generated.mcpCenterPanel.invalidConfiguration,
-  'mcpCenterPanel.catalogEntryUnavailable':
-    skillConfigurationEnUS.generated.mcpCenterPanel.catalogEntryUnavailable,
-  'mcpCenterPanel.updateAvailable2':
-    skillConfigurationEnUS.generated.mcpCenterPanel.updateAvailable2,
-  'mcpCenterPanel.mCPInstallationWasValidatedOnTheNode':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPInstallationWasValidatedOnTheNode,
-  'mcpCenterPanel.mCPServerDisabled':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPServerDisabled,
-  'mcpCenterPanel.removeFromTheCurrentTarget':
-    skillConfigurationEnUS.generated.mcpCenterPanel.removeFromTheCurrentTarget,
-  'mcpCenterPanel.removeMCPServer': skillConfigurationEnUS.generated.mcpCenterPanel.removeMCPServer,
-  'mcpCenterPanel.remove': skillConfigurationEnUS.generated.mcpCenterPanel.remove,
-  'mcpCenterPanel.cancel': skillConfigurationEnUS.generated.mcpCenterPanel.cancel,
-  'mcpCenterPanel.mCPServerRemoved':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPServerRemoved,
-  'mcpCenterPanel.theNodeIsOfflineTryAgainAfter':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theNodeIsOfflineTryAgainAfter,
-  'mcpCenterPanel.thisNodeVersionDoesNotSupportMCP':
-    skillConfigurationEnUS.generated.mcpCenterPanel.thisNodeVersionDoesNotSupportMCP,
-  'mcpCenterPanel.mCPManagementIsNotEnabledOnThis':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPManagementIsNotEnabledOnThis,
-  'mcpCenterPanel.theWorkspaceNoLongerExistsSelectAnother':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theWorkspaceNoLongerExistsSelectAnother,
-  'mcpCenterPanel.mCPInstallationValidationTimedOutCheckNode':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPInstallationValidationTimedOutCheckNode,
-  'mcpCenterPanel.aSecretReferencedByMCPIsMissing':
-    skillConfigurationEnUS.generated.mcpCenterPanel.aSecretReferencedByMCPIsMissing,
-  'mcpCenterPanel.mCPAuthenticationFailedCheckTheReferencedSecrets':
-    skillConfigurationEnUS.generated.mcpCenterPanel
-      .mCPAuthenticationFailedCheckTheReferencedSecrets,
-  'mcpCenterPanel.theNodeCouldNotStartTheMCP':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theNodeCouldNotStartTheMCP,
-  'mcpCenterPanel.theNodeCouldNotConnectToThe':
-    skillConfigurationEnUS.generated.mcpCenterPanel.theNodeCouldNotConnectToThe,
-  'mcpCenterPanel.mCPProtocolValidationFailedAfterStartupCheck':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPProtocolValidationFailedAfterStartupCheck,
-  'mcpCenterPanel.mCPConnectedButExposedNoToolsCheck':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPConnectedButExposedNoToolsCheck,
-  'mcpCenterPanel.youDoNotHavePermissionToManage':
-    skillConfigurationEnUS.generated.mcpCenterPanel.youDoNotHavePermissionToManage,
-  'mcpCenterPanel.theMCPOperationDidNotCompleteTry':
-    'The MCP operation did not complete. Try again later.',
-  'mcpCenterPanel.mCPConfigurationTarget':
-    skillConfigurationEnUS.generated.mcpCenterPanel.mCPConfigurationTarget,
-  'mcpCenterPanel.configurationTarget':
-    skillConfigurationEnUS.generated.mcpCenterPanel.configurationTarget,
-  'mcpCenterPanel.selectWhereTheMCPServerWillBe':
-    skillConfigurationEnUS.generated.mcpCenterPanel.selectWhereTheMCPServerWillBe,
-  'mcpCenterPanel.node': skillConfigurationEnUS.generated.mcpCenterPanel.node,
-  'mcpCenterPanel.workspace': skillConfigurationEnUS.generated.mcpCenterPanel.workspace,
-  'mcpCenterPanel.selectANode2': skillConfigurationEnUS.generated.mcpCenterPanel.selectANode2,
-  'mcpCenterPanel.disabled': skillConfigurationEnUS.generated.mcpCenterPanel.disabled,
-  'mcpCenterPanel.online': skillConfigurationEnUS.generated.mcpCenterPanel.online,
-  'mcpCenterPanel.offline': skillConfigurationEnUS.generated.mcpCenterPanel.offline,
-  'mcpCenterPanel.selectAWorkspace2':
-    skillConfigurationEnUS.generated.mcpCenterPanel.selectAWorkspace2,
-  'mcpCenterPanel.availableMCPServers':
-    skillConfigurationEnUS.generated.mcpCenterPanel.availableMCPServers,
-  'mcpCenterPanel.installedMCPServers':
-    skillConfigurationEnUS.generated.mcpCenterPanel.installedMCPServers,
-  'mcpCenterPanel.searchMCPServers':
-    skillConfigurationEnUS.generated.mcpCenterPanel.searchMCPServers,
-  'mcpCenterPanel.mCPCategories': skillConfigurationEnUS.generated.mcpCenterPanel.mCPCategories,
-  'mcpCenterPanel.all': skillConfigurationEnUS.generated.mcpCenterPanel.all,
-  'mcpCenterPanel.updateAvailable3':
-    skillConfigurationEnUS.generated.mcpCenterPanel.updateAvailable3,
-  'mcpCenterPanel.noDescriptionIsAvailableForThisMCP':
-    skillConfigurationEnUS.generated.mcpCenterPanel.noDescriptionIsAvailableForThisMCP,
-  'mcpCenterPanel.featured': skillConfigurationEnUS.generated.mcpCenterPanel.featured,
-  'mcpCenterPanel.inheritedFromNode':
-    skillConfigurationEnUS.generated.mcpCenterPanel.inheritedFromNode,
-  'mcpCenterPanel.downloadingAndValidatingMCPOnTheNode':
-    skillConfigurationEnUS.generated.mcpCenterPanel.downloadingAndValidatingMCPOnTheNode,
-  'mcpCenterPanel.details2': 'Details',
-  'mcpCenterPanel.disable': skillConfigurationEnUS.generated.mcpCenterPanel.disable,
-  'mcpCenterPanel.enable': skillConfigurationEnUS.generated.mcpCenterPanel.enable,
-  'mcpCenterPanel.update': skillConfigurationEnUS.generated.mcpCenterPanel.update,
-  'mcpCenterPanel.reinstall': skillConfigurationEnUS.generated.mcpCenterPanel.reinstall,
-  'mcpCenterPanel.delete': skillConfigurationEnUS.generated.mcpCenterPanel.delete,
-  'mcpCenterPanel.details3': 'Details',
-  'mcpCenterPanel.update2': skillConfigurationEnUS.generated.mcpCenterPanel.update2,
-  'mcpCenterPanel.reinstall2': skillConfigurationEnUS.generated.mcpCenterPanel.reinstall2,
-  'mcpCenterPanel.install': skillConfigurationEnUS.generated.mcpCenterPanel.install,
-  'mcpCenterPanel.thisTargetHasNoInstalledMCPServers':
-    skillConfigurationEnUS.generated.mcpCenterPanel.thisTargetHasNoInstalledMCPServers,
-  'mcpCenterPanel.noMCPServersAreAvailableAddOne':
-    skillConfigurationEnUS.generated.mcpCenterPanel.noMCPServersAreAvailableAddOne,
-  'workbenchNotificationService.fileUploadFailed':
-    notificationsEnUS.generated.workbenchNotificationService.fileUploadFailed,
-  'workbenchNotificationService.fileUploadCompleted':
-    notificationsEnUS.generated.workbenchNotificationService.fileUploadCompleted,
-  'workbenchNotificationService.uploadingFile':
-    notificationsEnUS.generated.workbenchNotificationService.uploadingFile,
-  'workbenchNotificationService.runCompleted':
-    notificationsEnUS.generated.workbenchNotificationService.runCompleted,
-  'workbenchNotificationService.runFailed':
-    notificationsEnUS.generated.workbenchNotificationService.runFailed,
-  'workbenchNotificationService.runCancelled':
-    notificationsEnUS.generated.workbenchNotificationService.runCancelled,
-  'workbenchNotificationService.runInterrupted':
-    notificationsEnUS.generated.workbenchNotificationService.runInterrupted,
-  'workbenchNotificationService.clickToOpenTheRelatedSession':
-    notificationsEnUS.generated.workbenchNotificationService.clickToOpenTheRelatedSession,
-  'workbenchNotificationService.approvalRequired':
-    notificationsEnUS.generated.workbenchNotificationService.approvalRequired,
-  'workbenchNotificationService.theAgentIsWaitingForYourConfirmation':
-    notificationsEnUS.generated.workbenchNotificationService.theAgentIsWaitingForYourConfirmation,
-  'workbenchNotificationService.planReadyToImplement':
-    notificationsEnUS.generated.workbenchNotificationService.planReadyToImplement,
-  'workbenchNotificationService.openTheSessionToViewTheImplementation':
-    notificationsEnUS.generated.workbenchNotificationService.openTheSessionToViewTheImplementation,
-  'workbenchNotificationService.yourAnswerIsRequired':
-    notificationsEnUS.generated.workbenchNotificationService.yourAnswerIsRequired,
-  'workbenchNotificationService.theAgentIsWaitingForYourAnswer':
-    notificationsEnUS.generated.workbenchNotificationService.theAgentIsWaitingForYourAnswer,
-  'workbenchNotificationService.session':
-    notificationsEnUS.generated.workbenchNotificationService.session,
-  'workbenchSelectionStateService.unknown':
-    workbenchPageEnUS.generated.workbenchSelectionStateService.unknown,
-
-  'workbenchWorkspaceTreeController.thisWorkspaceIsNoLongerInThe':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.thisWorkspaceIsNoLongerInThe,
-  'workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces,
-  'workbenchWorkspaceTreeController.unregisterWorkspace':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.unregisterWorkspace,
-  'workbenchWorkspaceTreeController.unregister':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.unregister,
-  'workbenchWorkspaceTreeController.cancel':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.cancel,
-  'workbenchWorkspaceTreeController.cleanupOldSessions': 'Clean up sessions',
-  'workbenchWorkspaceTreeController.inactiveDaysMustBeBetween':
-    'Enter a whole number of days from 1 to 365.',
-  'workbenchWorkspaceTreeController.cleanup': 'Clean up sessions',
-  'workbenchWorkspaceTreeController.oldSessionsCleanupCompleted':
-    'Old session cleanup completed: {value0} deleted ({value3}), {value1} skipped, {value2} failed.',
-  'workbenchWorkspaceTreeController.cleanupByRunner': 'by Agent: {value0}',
-  'workbenchWorkspaceTreeController.noSessionsDeleted': 'no Agent sessions deleted',
-  'workbenchWorkspaceTreeController.unableToCleanUpOldSessions':
-    'Unable to clean up sessions: {value0}',
-  'workbenchWorkspaceTreeController.theWorkspaceWasUnregisteredItsLocalDirectory':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController
-      .theWorkspaceWasUnregisteredItsLocalDirectory,
-  'workbenchWorkspaceTreeController.unableToUnregisterTheWorkspace':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.unableToUnregisterTheWorkspace,
-
-  'workbenchApprovalService.approvalWasNotSubmitted':
-    composerEnUS.generated.workbenchApprovalService.approvalWasNotSubmitted,
-
-  'workspaceRegistrationService.unableToLoadAvailableDirectories':
-    workspaceEnUS.generated.workspaceRegistrationService.unableToLoadAvailableDirectories,
-  'workspaceRegistrationService.aDirectoryWithThisNameAlreadyExists':
-    workspaceEnUS.generated.workspaceRegistrationService.aDirectoryWithThisNameAlreadyExists,
-  'workspaceRegistrationService.theDirectoryNameIsInvalidEnterA':
-    workspaceEnUS.generated.workspaceRegistrationService.theDirectoryNameIsInvalidEnterA,
-  'workspaceRegistrationService.theSelectedDirectoryIsOutsideTheWorkspace':
-    workspaceEnUS.generated.workspaceRegistrationService.theSelectedDirectoryIsOutsideTheWorkspace,
-  'workspaceRegistrationService.unableToRegisterTheWorkspace':
-    workspaceEnUS.generated.workspaceRegistrationService.unableToRegisterTheWorkspace,
-  'skillDetailsDialog.skillDetails':
-    skillConfigurationEnUS.generated.skillDetailsDialog.skillDetails,
-  'skillDetailsDialog.noDescriptionIsAvailableForThisSkill':
-    skillConfigurationEnUS.generated.skillDetailsDialog.noDescriptionIsAvailableForThisSkill,
-  'skillDetailsDialog.source': skillConfigurationEnUS.generated.skillDetailsDialog.source,
-  'skillDetailsDialog.availability':
-    skillConfigurationEnUS.generated.skillDetailsDialog.availability,
-  'skillDetailsDialog.skillPath': skillConfigurationEnUS.generated.skillDetailsDialog.skillPath,
-  'skillDetailsDialog.version': skillConfigurationEnUS.generated.skillDetailsDialog.version,
-  'skillDetailsDialog.updated': skillConfigurationEnUS.generated.skillDetailsDialog.updated,
-  'skillDetailsDialog.status': skillConfigurationEnUS.generated.skillDetailsDialog.status,
-  'skillDetailsDialog.installs': skillConfigurationEnUS.generated.skillDetailsDialog.installs,
-  'skillDetailsDialog.tags': skillConfigurationEnUS.generated.skillDetailsDialog.tags,
-  'skillDetailsDialog.featured': skillConfigurationEnUS.generated.skillDetailsDialog.featured,
-  'skillDetailsDialog.close': skillConfigurationEnUS.generated.skillDetailsDialog.close,
-
-  'skillCenterPage.theSkillOperationDidNotCompleteTry':
-    skillConfigurationEnUS.generated.skillCenterPage.theSkillOperationDidNotCompleteTry,
-  'skillCenterPage.compatibleLink': skillConfigurationEnUS.generated.skillCenterPage.compatibleLink,
-  'skillCenterPage.directoryJunction':
-    skillConfigurationEnUS.generated.skillCenterPage.directoryJunction,
-  'skillCenterPage.managedCopy': skillConfigurationEnUS.generated.skillCenterPage.managedCopy,
-  'skillCenterPage.unavailable': skillConfigurationEnUS.generated.skillCenterPage.unavailable,
-  'skillCenterPage.environmentModeSkillsFoundRequireAttention':
-    skillConfigurationEnUS.generated.skillCenterPage.environmentModeSkillsFoundRequireAttention,
-  'skillCenterPage.environmentCheckFoundIssues':
-    skillConfigurationEnUS.generated.skillCenterPage.environmentCheckFoundIssues,
-  'skillCenterPage.environmentCheckPassed':
-    skillConfigurationEnUS.generated.skillCenterPage.environmentCheckPassed,
-  'skillCenterPage.oK': skillConfigurationEnUS.generated.skillCenterPage.oK,
-  'skillCenterPage.theEnvironmentCheckDidNotCompleteTry':
-    skillConfigurationEnUS.generated.skillCenterPage.theEnvironmentCheckDidNotCompleteTry,
-  'skillCenterPage.installing': skillConfigurationEnUS.generated.skillCenterPage.installing,
-  'skillCenterPage.install': skillConfigurationEnUS.generated.skillCenterPage.install,
-  'skillCenterPage.reinstall': skillConfigurationEnUS.generated.skillCenterPage.reinstall,
-  'skillCenterPage.update': skillConfigurationEnUS.generated.skillCenterPage.update,
-  'skillCenterPage.reinstallingWillOverwriteExistingFilesForManual':
-    skillConfigurationEnUS.generated.skillCenterPage
-      .reinstallingWillOverwriteExistingFilesForManual,
-  'skillCenterPage.overwriteSkill': skillConfigurationEnUS.generated.skillCenterPage.overwriteSkill,
-  'skillCenterPage.continue': skillConfigurationEnUS.generated.skillCenterPage.continue,
-  'skillCenterPage.cancel': skillConfigurationEnUS.generated.skillCenterPage.cancel,
-  'skillCenterPage.skillUpdated': skillConfigurationEnUS.generated.skillCenterPage.skillUpdated,
-  'skillCenterPage.skillInstalled': skillConfigurationEnUS.generated.skillCenterPage.skillInstalled,
-  'skillCenterPage.theTargetContainsGitTrackedFilesOverwritten':
-    skillConfigurationEnUS.generated.skillCenterPage.theTargetContainsGitTrackedFilesOverwritten,
-  'skillCenterPage.overwriteTrackedFiles':
-    skillConfigurationEnUS.generated.skillCenterPage.overwriteTrackedFiles,
-  'skillCenterPage.overwriteFiles': skillConfigurationEnUS.generated.skillCenterPage.overwriteFiles,
-  'skillCenterPage.cancel2': skillConfigurationEnUS.generated.skillCenterPage.cancel2,
-  'skillCenterPage.skillInstallationDidNotCompleteTryAgain':
-    skillConfigurationEnUS.generated.skillCenterPage.skillInstallationDidNotCompleteTryAgain,
-  'skillCenterPage.skillInstallationDidNotCompleteTryAgain2':
-    skillConfigurationEnUS.generated.skillCenterPage.skillInstallationDidNotCompleteTryAgain2,
-  'skillCenterPage.unknownVersion': skillConfigurationEnUS.generated.skillCenterPage.unknownVersion,
-  'skillCenterPage.incompleteInstallation':
-    skillConfigurationEnUS.generated.skillCenterPage.incompleteInstallation,
-  'skillCenterPage.gitRulesNeedRepair':
-    skillConfigurationEnUS.generated.skillCenterPage.gitRulesNeedRepair,
-  'skillCenterPage.directoryError': skillConfigurationEnUS.generated.skillCenterPage.directoryError,
-  'skillCenterPage.unknownVersion2':
-    skillConfigurationEnUS.generated.skillCenterPage.unknownVersion2,
-  'skillCenterPage.upToDate': skillConfigurationEnUS.generated.skillCenterPage.upToDate,
-  'skillCenterPage.updateAvailable':
-    skillConfigurationEnUS.generated.skillCenterPage.updateAvailable,
-  'skillCenterPage.deleteFromTheCurrentTargetTheSystem':
-    skillConfigurationEnUS.generated.skillCenterPage.deleteFromTheCurrentTargetTheSystem,
-  'skillCenterPage.deleteSkill': skillConfigurationEnUS.generated.skillCenterPage.deleteSkill,
-  'skillCenterPage.deleteDirectory':
-    skillConfigurationEnUS.generated.skillCenterPage.deleteDirectory,
-  'skillCenterPage.cancel3': skillConfigurationEnUS.generated.skillCenterPage.cancel3,
-  'skillCenterPage.unableToConfirmDeletionTryAgainLater':
-    skillConfigurationEnUS.generated.skillCenterPage.unableToConfirmDeletionTryAgainLater,
-  'skillCenterPage.skillDeleted': skillConfigurationEnUS.generated.skillCenterPage.skillDeleted,
-  'skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS':
-    skillConfigurationEnUS.generated.skillCenterPage.repairingTheEnvironmentUpdatesTheWorkspaceS,
-  'skillCenterPage.repairSkillEnvironment':
-    skillConfigurationEnUS.generated.skillCenterPage.repairSkillEnvironment,
-  'skillCenterPage.repair': skillConfigurationEnUS.generated.skillCenterPage.repair,
-  'skillCenterPage.cancel4': skillConfigurationEnUS.generated.skillCenterPage.cancel4,
-  'skillCenterPage.unableToConfirmRepairTryAgainLater':
-    skillConfigurationEnUS.generated.skillCenterPage.unableToConfirmRepairTryAgainLater,
-  'skillCenterPage.localGitExcludeRulesRepaired':
-    skillConfigurationEnUS.generated.skillCenterPage.localGitExcludeRulesRepaired,
-  'skillCenterPage.theSkillOperationDidNotCompleteTry2':
-    skillConfigurationEnUS.generated.skillCenterPage.theSkillOperationDidNotCompleteTry2,
-  'skillCenterPage.enterprise': 'Enterprise',
-  'skillCenterPage.organization': 'Organization',
-  'skillCenterPage.personal': skillConfigurationEnUS.generated.skillCenterPage.personal,
-  'skillCenterPage.skillConfiguration':
-    skillConfigurationEnUS.generated.skillCenterPage.skillConfiguration,
-  'skillCenterPage.skillConfiguration2':
-    skillConfigurationEnUS.generated.skillCenterPage.skillConfiguration2,
-  'skillCenterPage.installAndMaintainSkillsForNodesOr':
-    skillConfigurationEnUS.generated.skillCenterPage.installAndMaintainSkillsForNodesOr,
-  'skillCenterPage.skillConfigurationTarget':
-    skillConfigurationEnUS.generated.skillCenterPage.skillConfigurationTarget,
-  'skillCenterPage.configurationTarget':
-    skillConfigurationEnUS.generated.skillCenterPage.configurationTarget,
-  'skillCenterPage.selectWhereTheSkillWillBeUsed':
-    skillConfigurationEnUS.generated.skillCenterPage.selectWhereTheSkillWillBeUsed,
-  'skillCenterPage.node': skillConfigurationEnUS.generated.skillCenterPage.node,
-  'skillCenterPage.workspace': skillConfigurationEnUS.generated.skillCenterPage.workspace,
-  'skillCenterPage.selectANode': skillConfigurationEnUS.generated.skillCenterPage.selectANode,
-  'skillCenterPage.skillNode': skillConfigurationEnUS.generated.skillCenterPage.skillNode,
-  'skillCenterPage.disabled': skillConfigurationEnUS.generated.skillCenterPage.disabled,
-  'skillCenterPage.online': skillConfigurationEnUS.generated.skillCenterPage.online,
-  'skillCenterPage.offline': skillConfigurationEnUS.generated.skillCenterPage.offline,
-  'skillCenterPage.selectAWorkspace':
-    skillConfigurationEnUS.generated.skillCenterPage.selectAWorkspace,
-  'skillCenterPage.skillWorkspace': skillConfigurationEnUS.generated.skillCenterPage.skillWorkspace,
-  'skillCenterPage.checkEnvironment':
-    skillConfigurationEnUS.generated.skillCenterPage.checkEnvironment,
-  'skillCenterPage.repairEnvironment':
-    skillConfigurationEnUS.generated.skillCenterPage.repairEnvironment,
-  'skillCenterPage.noManageableNodesAreAvailableForSkill':
-    skillConfigurationEnUS.generated.skillCenterPage.noManageableNodesAreAvailableForSkill,
-  'skillCenterPage.theCurrentNodeDoesNotSupportThis':
-    skillConfigurationEnUS.generated.skillCenterPage.theCurrentNodeDoesNotSupportThis,
-  'skillCenterPage.availableSkills':
-    skillConfigurationEnUS.generated.skillCenterPage.availableSkills,
-  'skillCenterPage.searchSkillNamesOrDescriptions2':
-    skillConfigurationEnUS.generated.skillCenterPage.searchSkillNamesOrDescriptions2,
-  'skillCenterPage.showAll': 'Show all',
-  'skillCenterPage.skillCategories2':
-    skillConfigurationEnUS.generated.skillCenterPage.skillCategories2,
-  'skillCenterPage.all2': skillConfigurationEnUS.generated.skillCenterPage.all2,
-  'skillCenterPage.noDescriptionIsAvailableForThisSkill2':
-    skillConfigurationEnUS.generated.skillCenterPage.noDescriptionIsAvailableForThisSkill2,
-  'skillCenterPage.featured2': skillConfigurationEnUS.generated.skillCenterPage.featured2,
-  'skillCenterPage.installingAndValidatingTheSkillOnThe':
-    skillConfigurationEnUS.generated.skillCenterPage.installingAndValidatingTheSkillOnThe,
-  'skillCenterPage.details2': 'Details',
-  'skillCenterPage.noSkillsAreAvailableAddSkillsFrom2':
-    skillConfigurationEnUS.generated.skillCenterPage.noSkillsAreAvailableAddSkillsFrom2,
-  'skillCenterPage.noMatchingSkills2':
-    skillConfigurationEnUS.generated.skillCenterPage.noMatchingSkills2,
-  'skillCenterPage.installedSkills':
-    skillConfigurationEnUS.generated.skillCenterPage.installedSkills,
-  'skillCenterPage.noValidSkillDescriptionWasFound':
-    skillConfigurationEnUS.generated.skillCenterPage.noValidSkillDescriptionWasFound,
-  'skillCenterPage.installingAndValidatingTheSkillOnThe2':
-    skillConfigurationEnUS.generated.skillCenterPage.installingAndValidatingTheSkillOnThe2,
-  'skillCenterPage.details3': 'Details',
-  'skillCenterPage.update2': skillConfigurationEnUS.generated.skillCenterPage.update2,
-  'skillCenterPage.reinstall2': skillConfigurationEnUS.generated.skillCenterPage.reinstall2,
-  'skillCenterPage.delete': skillConfigurationEnUS.generated.skillCenterPage.delete,
-  'skillCenterPage.thisTargetHasNoInstalledSkills':
-    skillConfigurationEnUS.generated.skillCenterPage.thisTargetHasNoInstalledSkills,
-  'skillSourceManagementPage.enterASourceName':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterASourceName,
-  'skillSourceManagementPage.enterARepositoryURL':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterARepositoryURL,
-  'skillSourceManagementPage.enterAnHTTPSOrGitSSHRepository':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterAnHTTPSOrGitSSHRepository,
-  'skillSourceManagementPage.selectAnOrganization': 'Select an organization',
-  'skillSourceManagementPage.eachTagMustContain132Characters':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.eachTagMustContain132Characters,
-  'skillSourceManagementPage.duplicateTagsAreNotAllowed':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.duplicateTagsAreNotAllowed,
-  'skillSourceManagementPage.theSkillSourceOperationDidNotComplete':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.theSkillSourceOperationDidNotComplete,
-  'skillSourceManagementPage.skillSourceAdded':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillSourceAdded,
-  'skillSourceManagementPage.skillInformationUpdated':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillInformationUpdated,
-  'skillSourceManagementPage.skillAddedToTheCatalog':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillAddedToTheCatalog,
-  'skillSourceManagementPage.updateAvailable':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.updateAvailable,
-  'skillSourceManagementPage.alreadyUpToDate':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.alreadyUpToDate,
-  'skillSourceManagementPage.catalogSkillUpdated':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.catalogSkillUpdated,
-  'skillSourceManagementPage.deleteSkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.deleteSkillSource,
-  'skillSourceManagementPage.deleteSkillSource2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.deleteSkillSource2,
-  'skillSourceManagementPage.delete': catalogSourcesEnUS.generated.skillSourceManagementPage.delete,
-  'skillSourceManagementPage.cancel': catalogSourcesEnUS.generated.skillSourceManagementPage.cancel,
-  'skillSourceManagementPage.unableToConfirmDeletionTryAgainLater':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.unableToConfirmDeletionTryAgainLater,
-  'skillSourceManagementPage.skillSourceDeleted':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillSourceDeleted,
-  'skillSourceManagementPage.removeFromTheSkillCatalogInstalledCopies':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.removeFromTheSkillCatalogInstalledCopies,
-  'skillSourceManagementPage.removeSkill':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.removeSkill,
-  'skillSourceManagementPage.remove': catalogSourcesEnUS.generated.skillSourceManagementPage.remove,
-  'skillSourceManagementPage.cancel2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.cancel2,
-  'skillSourceManagementPage.unableToConfirmRemovalTryAgainLater':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.unableToConfirmRemovalTryAgainLater,
-  'skillSourceManagementPage.skillRemoved':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillRemoved,
-  'skillSourceManagementPage.enterprise': 'Enterprise',
-  'skillSourceManagementPage.organization': 'Organization',
-  'skillSourceManagementPage.personal':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.personal,
-  'skillSourceManagementPage.skillSources':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillSources,
-  'skillSourceManagementPage.manageExternalSourcesAndAddSkillsTo':
-    'Manage external sources and add skills to personal, organization, or enterprise catalogs.',
-  'skillSourceManagementPage.addSkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.addSkillSource,
-  'skillSourceManagementPage.name': skillConfigurationEnUS.generated.skillSourceManagementPage.name,
-  'skillSourceManagementPage.scope': catalogSourcesEnUS.generated.skillSourceManagementPage.scope,
-  'skillSourceManagementPage.uRL': catalogSourcesEnUS.generated.skillSourceManagementPage.uRL,
-  'skillSourceManagementPage.status': catalogSourcesEnUS.generated.skillSourceManagementPage.status,
-  'skillSourceManagementPage.enabled':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enabled,
-  'skillSourceManagementPage.disabled':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.disabled,
-  'skillSourceManagementPage.actions':
-    skillConfigurationEnUS.generated.skillSourceManagementPage.actions,
-  'skillSourceManagementPage.skillSourceStatusUpdated':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.skillSourceStatusUpdated,
-  'skillSourceManagementPage.updateSkillSourceStatus':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.updateSkillSourceStatus,
-  'skillSourceManagementPage.confirmDisableSkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.confirmDisableSkillSource,
-  'skillSourceManagementPage.confirmEnableSkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.confirmEnableSkillSource,
-  'skillSourceManagementPage.unableToConfirmSourceStatusChange':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.unableToConfirmSourceStatusChange,
-  'skillSourceManagementPage.disable':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.disable,
-  'skillSourceManagementPage.enable': catalogSourcesEnUS.generated.skillSourceManagementPage.enable,
-  'skillSourceManagementPage.delete2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.delete2,
-  'skillSourceManagementPage.sourceSkills':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.sourceSkills,
-  'skillSourceManagementPage.selectASkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.selectASkillSource,
-  'skillSourceManagementPage.selectAnEnabledSkillSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.selectAnEnabledSkillSource,
-  'skillSourceManagementPage.enterASkillNameOrDescription':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterASkillNameOrDescription,
-  'skillSourceManagementPage.search': catalogSourcesEnUS.generated.skillSourceManagementPage.search,
-  'skillSourceManagementPage.noDescriptionWasProvidedByThisSource':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.noDescriptionWasProvidedByThisSource,
-  'skillSourceManagementPage.details': 'Details',
-  'skillSourceManagementPage.addToCatalog':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.addToCatalog,
-  'skillSourceManagementPage.noPopularSkillsAreAvailableEnterA':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.noPopularSkillsAreAvailableEnterA,
-  'skillSourceManagementPage.thisSourceHasNoAvailableSkills':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.thisSourceHasNoAvailableSkills,
-  'skillSourceManagementPage.selectAnEnabledSkillSource2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.selectAnEnabledSkillSource2,
-  'skillSourceManagementPage.catalogSkills':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.catalogSkills,
-  'skillSourceManagementPage.searchSkillNamesOrDescriptions':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.searchSkillNamesOrDescriptions,
-  'skillSourceManagementPage.catalogSkillCategories':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.catalogSkillCategories,
-  'skillSourceManagementPage.all': catalogSourcesEnUS.generated.skillSourceManagementPage.all,
-  'skillSourceManagementPage.noDescriptionIsAvailableForThisSkill':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.noDescriptionIsAvailableForThisSkill,
-  'skillSourceManagementPage.version': 'Version',
-  'skillSourceManagementPage.updated':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.updated,
-  'skillSourceManagementPage.featured':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.featured,
-  'skillSourceManagementPage.details2': 'Details',
-  'skillSourceManagementPage.edit': catalogSourcesEnUS.generated.skillSourceManagementPage.edit,
-  'skillSourceManagementPage.checkForUpdates':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.checkForUpdates,
-  'skillSourceManagementPage.updateTo':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.updateTo,
-  'skillSourceManagementPage.remove2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.remove2,
-  'skillSourceManagementPage.noCatalogSkills':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.noCatalogSkills,
-  'skillSourceManagementPage.noMatchingSkills':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.noMatchingSkills,
-  'skillSourceManagementPage.addSkillSource2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.addSkillSource2,
-  'skillSourceManagementPage.name2': catalogSourcesEnUS.generated.skillSourceManagementPage.name2,
-  'skillSourceManagementPage.repositoryURL':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.repositoryURL,
-  'skillSourceManagementPage.httpsGithubComOrgRepoOrGit':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.httpsGithubComOrgRepoOrGit,
-  'skillSourceManagementPage.gitRepositoriesUseTheServerProcessUser':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.gitRepositoriesUseTheServerProcessUser,
-  'skillSourceManagementPage.scope2': catalogSourcesEnUS.generated.skillSourceManagementPage.scope2,
-  'skillSourceManagementPage.personal2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.personal2,
-  'skillSourceManagementPage.organization2': 'Organization',
-  'skillSourceManagementPage.enterprise2': 'Enterprise',
-  'skillSourceManagementPage.organization3': 'Organization',
-  'skillSourceManagementPage.selectAManageableOrganization': 'Select organization',
-  'skillSourceManagementPage.cancel3':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.cancel3,
-  'skillSourceManagementPage.add': catalogSourcesEnUS.generated.skillSourceManagementPage.add,
-  'skillSourceManagementPage.addToCatalog2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.addToCatalog2,
-  'skillSourceManagementPage.availability':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.availability,
-  'skillSourceManagementPage.personal3':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.personal3,
-  'skillSourceManagementPage.organizationMembers': 'Organization Members',
-  'skillSourceManagementPage.enterpriseMembers': 'Enterprise Members',
-  'skillSourceManagementPage.organization4': 'Organization',
-  'skillSourceManagementPage.selectAManageableOrganization2': 'Select organization',
-  'skillSourceManagementPage.featured2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.featured2,
-  'skillSourceManagementPage.tags': catalogSourcesEnUS.generated.skillSourceManagementPage.tags,
-  'skillSourceManagementPage.enterATagAndPressEnterUp':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterATagAndPressEnterUp,
-  'skillSourceManagementPage.cancel4':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.cancel4,
-  'skillSourceManagementPage.add2': catalogSourcesEnUS.generated.skillSourceManagementPage.add2,
-  'skillSourceManagementPage.editSkillInformation':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.editSkillInformation,
-  'skillSourceManagementPage.featured3':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.featured3,
-  'skillSourceManagementPage.tags2': catalogSourcesEnUS.generated.skillSourceManagementPage.tags2,
-  'skillSourceManagementPage.enterATagAndPressEnterUp2':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.enterATagAndPressEnterUp2,
-  'skillSourceManagementPage.cancel5':
-    catalogSourcesEnUS.generated.skillSourceManagementPage.cancel5,
-  'skillSourceManagementPage.save': catalogSourcesEnUS.generated.skillSourceManagementPage.save,
-
-  'mcpSourceManagementPage.enterASourceName':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.enterASourceName,
-  'mcpSourceManagementPage.enterARegistryURL':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.enterARegistryURL,
-  'mcpSourceManagementPage.enterAnHTTPSURL':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.enterAnHTTPSURL,
-  'mcpSourceManagementPage.selectAnOrganization': 'Select an organization',
-  'mcpSourceManagementPage.selectAnOrganization2': 'Select an organization',
-  'mcpSourceManagementPage.addNoMoreThan10Tags':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addNoMoreThan10Tags,
-  'mcpSourceManagementPage.eachTagMustContain132Characters':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.eachTagMustContain132Characters,
-  'mcpSourceManagementPage.duplicateTagsAreNotAllowed':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.duplicateTagsAreNotAllowed,
-  'mcpSourceManagementPage.mCPSourceAdded':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.mCPSourceAdded,
-  'mcpSourceManagementPage.deleteMCPSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.deleteMCPSource,
-  'mcpSourceManagementPage.deleteMCPSource2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.deleteMCPSource2,
-  'mcpSourceManagementPage.delete': catalogSourcesEnUS.generated.mcpSourceManagementPage.delete,
-  'mcpSourceManagementPage.cancel': catalogSourcesEnUS.generated.mcpSourceManagementPage.cancel,
-  'mcpSourceManagementPage.mCPSourceDeleted':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.mCPSourceDeleted,
-  'mcpSourceManagementPage.addedToMCPCenter':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addedToMCPCenter,
-  'mcpSourceManagementPage.mCPInformationUpdated':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.mCPInformationUpdated,
-  'mcpSourceManagementPage.updateAvailable':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.updateAvailable,
-  'mcpSourceManagementPage.alreadyUpToDate':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.alreadyUpToDate,
-  'mcpSourceManagementPage.mCPCatalogVersionUpdated':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.mCPCatalogVersionUpdated,
-  'mcpSourceManagementPage.removeFromMCPCenter':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.removeFromMCPCenter,
-  'mcpSourceManagementPage.removeCatalogEntry':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.removeCatalogEntry,
-  'mcpSourceManagementPage.remove': catalogSourcesEnUS.generated.mcpSourceManagementPage.remove,
-  'mcpSourceManagementPage.cancel2': catalogSourcesEnUS.generated.mcpSourceManagementPage.cancel2,
-  'mcpSourceManagementPage.removedFromMCPCenter':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.removedFromMCPCenter,
-  'mcpSourceManagementPage.thisMCPServerIsAlreadyInThe':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.thisMCPServerIsAlreadyInThe,
-  'mcpSourceManagementPage.theMCPSourceOperationDidNotComplete':
-    'The MCP source operation did not complete.',
-  'mcpSourceManagementPage.enterprise': 'Enterprise',
-  'mcpSourceManagementPage.organization': 'Organization',
-  'mcpSourceManagementPage.personal': catalogSourcesEnUS.generated.mcpSourceManagementPage.personal,
-  'mcpSourceManagementPage.mCPSources':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.mCPSources,
-  'mcpSourceManagementPage.manageRegistrySourcesAndAddMCPServers':
-    'Manage registry sources and add MCP servers to personal, organization, or enterprise catalogs.',
-  'mcpSourceManagementPage.addMCPSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addMCPSource,
-  'mcpSourceManagementPage.name': skillConfigurationEnUS.generated.mcpSourceManagementPage.name,
-  'mcpSourceManagementPage.scope': skillConfigurationEnUS.generated.mcpSourceManagementPage.scope,
-  'mcpSourceManagementPage.uRL': catalogSourcesEnUS.generated.mcpSourceManagementPage.uRL,
-  'mcpSourceManagementPage.status': catalogSourcesEnUS.generated.mcpSourceManagementPage.status,
-  'mcpSourceManagementPage.enabled': catalogSourcesEnUS.generated.mcpSourceManagementPage.enabled,
-  'mcpSourceManagementPage.disabled': catalogSourcesEnUS.generated.mcpSourceManagementPage.disabled,
-  'mcpSourceManagementPage.actions':
-    skillConfigurationEnUS.generated.mcpSourceManagementPage.actions,
-  'mcpSourceManagementPage.updateMCPSourceStatus':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.updateMCPSourceStatus,
-  'mcpSourceManagementPage.confirmDisableMCPSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.confirmDisableMCPSource,
-  'mcpSourceManagementPage.confirmEnableMCPSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.confirmEnableMCPSource,
-  'mcpSourceManagementPage.disable': catalogSourcesEnUS.generated.mcpSourceManagementPage.disable,
-  'mcpSourceManagementPage.enable': catalogSourcesEnUS.generated.mcpSourceManagementPage.enable,
-  'mcpSourceManagementPage.delete2': catalogSourcesEnUS.generated.mcpSourceManagementPage.delete2,
-  'mcpSourceManagementPage.sourceMCPServers':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.sourceMCPServers,
-  'mcpSourceManagementPage.selectAnEnabledMCPSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.selectAnEnabledMCPSource,
-  'mcpSourceManagementPage.enterAnMCPServerNameOrDescription':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.enterAnMCPServerNameOrDescription,
-  'mcpSourceManagementPage.search': catalogSourcesEnUS.generated.mcpSourceManagementPage.search,
-  'mcpSourceManagementPage.noDescriptionWasProvidedByThisSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.noDescriptionWasProvidedByThisSource,
-  'mcpSourceManagementPage.version': 'Version',
-  'mcpSourceManagementPage.details': 'Details',
-  'mcpSourceManagementPage.added': catalogSourcesEnUS.generated.mcpSourceManagementPage.added,
-  'mcpSourceManagementPage.addToCatalog':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addToCatalog,
-  'mcpSourceManagementPage.enterAKeywordToSearchThisSource':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.enterAKeywordToSearchThisSource,
-  'mcpSourceManagementPage.selectAnEnabledMCPSource2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.selectAnEnabledMCPSource2,
-  'mcpSourceManagementPage.catalogMCPServers':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.catalogMCPServers,
-  'mcpSourceManagementPage.noDescriptionIsAvailableForThisMCP':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.noDescriptionIsAvailableForThisMCP,
-  'mcpSourceManagementPage.featured': catalogSourcesEnUS.generated.mcpSourceManagementPage.featured,
-  'mcpSourceManagementPage.version2': 'Version',
-  'mcpSourceManagementPage.details2': 'Details',
-  'mcpSourceManagementPage.edit': catalogSourcesEnUS.generated.mcpSourceManagementPage.edit,
-  'mcpSourceManagementPage.checkForUpdates':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.checkForUpdates,
-  'mcpSourceManagementPage.updateTo': catalogSourcesEnUS.generated.mcpSourceManagementPage.updateTo,
-  'mcpSourceManagementPage.remove2': catalogSourcesEnUS.generated.mcpSourceManagementPage.remove2,
-  'mcpSourceManagementPage.noCatalogMCPServers':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.noCatalogMCPServers,
-  'mcpSourceManagementPage.addMCPSource2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addMCPSource2,
-  'mcpSourceManagementPage.name2': catalogSourcesEnUS.generated.mcpSourceManagementPage.name2,
-  'mcpSourceManagementPage.scope2': catalogSourcesEnUS.generated.mcpSourceManagementPage.scope2,
-  'mcpSourceManagementPage.personal2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.personal2,
-  'mcpSourceManagementPage.organization2': 'Organization',
-  'mcpSourceManagementPage.enterprise2': 'Enterprise',
-  'mcpSourceManagementPage.organization3': 'Organization',
-  'mcpSourceManagementPage.cancel3': catalogSourcesEnUS.generated.mcpSourceManagementPage.cancel3,
-  'mcpSourceManagementPage.confirm': catalogSourcesEnUS.generated.mcpSourceManagementPage.confirm,
-  'mcpSourceManagementPage.addToMCPCenter':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.addToMCPCenter,
-  'mcpSourceManagementPage.scope3': catalogSourcesEnUS.generated.mcpSourceManagementPage.scope3,
-  'mcpSourceManagementPage.personal3':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.personal3,
-  'mcpSourceManagementPage.organization4': 'Organization',
-  'mcpSourceManagementPage.enterprise3': 'Enterprise',
-  'mcpSourceManagementPage.organization5': 'Organization',
-  'mcpSourceManagementPage.tags': catalogSourcesEnUS.generated.mcpSourceManagementPage.tags,
-  'mcpSourceManagementPage.selectAnExistingTagOrEnterA':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.selectAnExistingTagOrEnterA,
-  'mcpSourceManagementPage.featured2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.featured2,
-  'mcpSourceManagementPage.cancel4': catalogSourcesEnUS.generated.mcpSourceManagementPage.cancel4,
-  'mcpSourceManagementPage.confirm2': catalogSourcesEnUS.generated.mcpSourceManagementPage.confirm2,
-  'mcpSourceManagementPage.editMCPInformation':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.editMCPInformation,
-  'mcpSourceManagementPage.featured3':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.featured3,
-  'mcpSourceManagementPage.tags2': catalogSourcesEnUS.generated.mcpSourceManagementPage.tags2,
-  'mcpSourceManagementPage.selectAnExistingTagOrEnterA2':
-    catalogSourcesEnUS.generated.mcpSourceManagementPage.selectAnExistingTagOrEnterA2,
-  'mcpSourceManagementPage.cancel5': catalogSourcesEnUS.generated.mcpSourceManagementPage.cancel5,
-  'mcpSourceManagementPage.save': catalogSourcesEnUS.generated.mcpSourceManagementPage.save,
-
-  'mcpDetailsDialog.mCPDetails': skillConfigurationEnUS.generated.mcpDetailsDialog.mCPDetails,
-  'mcpDetailsDialog.noDescriptionIsAvailableForThisMCP':
-    skillConfigurationEnUS.generated.mcpDetailsDialog.noDescriptionIsAvailableForThisMCP,
-  'mcpDetailsDialog.serverName': skillConfigurationEnUS.generated.mcpDetailsDialog.serverName,
-  'mcpDetailsDialog.source': skillConfigurationEnUS.generated.mcpDetailsDialog.source,
-  'mcpDetailsDialog.availability': skillConfigurationEnUS.generated.mcpDetailsDialog.availability,
-  'mcpDetailsDialog.version': skillConfigurationEnUS.generated.mcpDetailsDialog.version,
-  'mcpDetailsDialog.transport': skillConfigurationEnUS.generated.mcpDetailsDialog.transport,
-  'mcpDetailsDialog.updated': skillConfigurationEnUS.generated.mcpDetailsDialog.updated,
-  'mcpDetailsDialog.status': skillConfigurationEnUS.generated.mcpDetailsDialog.status,
-  'mcpDetailsDialog.tags': skillConfigurationEnUS.generated.mcpDetailsDialog.tags,
-  'mcpDetailsDialog.featured': skillConfigurationEnUS.generated.mcpDetailsDialog.featured,
-  'mcpDetailsDialog.close': skillConfigurationEnUS.generated.mcpDetailsDialog.close,
-
-  'auditManagementPage.managementOperation': 'Management Operation',
-  'auditManagementPage.conversationInput': 'Conversation Input',
-  'auditManagementPage.administratorInitialized': 'Administrator Initialized',
-  'auditManagementPage.signInSucceeded': 'Sign-in Succeeded',
-  'auditManagementPage.signInFailed': 'Sign-in Failed',
-  'auditManagementPage.signInRateLimited': 'Sign-in Rate Limited',
-  'auditManagementPage.signInSessionEvicted': 'Sign-in Session Evicted',
-  'auditManagementPage.signedOut': 'Signed Out',
-  'auditManagementPage.userSessionRevoked': 'User Session Revoked',
-  'auditManagementPage.passwordChanged': 'Password Changed',
-  'auditManagementPage.passwordReset': 'Password Reset',
-  'auditManagementPage.userPasswordResetByAdministrator': 'User Password Reset by Administrator',
-  'auditManagementPage.userCreated': 'User Created',
-  'auditManagementPage.userCreatedByAdministrator': 'User Created by Administrator',
-  'auditManagementPage.userDeleted': 'User Deleted',
-  'auditManagementPage.userDeletedByAdministrator': 'User Deleted by Administrator',
-  'auditManagementPage.nodeRegistered': 'Node Registered',
-  'auditManagementPage.nodeRegistrationTokenCreated': 'Node Registration Key Created',
-  'auditManagementPage.nodeRevoked': 'Node Revoked',
-  'auditManagementPage.nodeDeleted': 'Node Deleted',
-  'auditManagementPage.environmentSecretCreated': 'Environment Secret Created',
-  'auditManagementPage.environmentSecretReplaced': 'Environment Secret Replaced',
-  'auditManagementPage.environmentSecretDeleted': 'Environment Secret Deleted',
-  'auditManagementPage.approvalDecided': 'Approval Decided',
-  'auditManagementPage.agentInputRequestAnswered': 'Agent Input Request Answered',
-  'auditManagementPage.sessionInterruptRequested': 'Session Interrupt Requested',
-  'auditManagementPage.licenseImported': 'License Imported',
-  'auditManagementPage.resourceGrant': 'Resource Grant',
-  'auditManagementPage.resourceOwnershipChanged': 'Resource Ownership Changed',
-  'auditManagementPage.oAuthIdentityBound': 'OAuth Identity Bound',
-  'auditManagementPage.oAuthIdentityUnbound': 'OAuth Identity Unbound',
-  'auditManagementPage.create': 'Create',
-  'auditManagementPage.update': 'Update',
-  'auditManagementPage.delete': 'Delete',
-  'auditManagementPage.view': 'View',
-  'auditManagementPage.sendMessage': 'Send Message',
-  'auditManagementPage.import': 'Import',
-  'auditManagementPage.export': 'Export',
-  'auditManagementPage.grant': 'Grant',
-  'auditManagementPage.revokeGrant': 'Revoke Grant',
-  'auditManagementPage.workspace': 'Workspace',
-  'auditManagementPage.session': 'Session',
-  'auditManagementPage.conversation': 'Conversation',
-  'auditManagementPage.terminal': 'Terminal',
-  'auditManagementPage.file': 'File',
-  'auditManagementPage.node': 'Node',
-  'auditManagementPage.organization': 'Organization',
-  'auditManagementPage.user': 'User',
-  'auditManagementPage.oAuthProvider': 'OAuth Provider',
-  'auditManagementPage.resource': 'Resource',
-  'auditManagementPage.create2': 'Create',
-  'auditManagementPage.start': 'Start',
-  'auditManagementPage.open': 'Open',
-  'auditManagementPage.update2': 'Update',
-  'auditManagementPage.save': 'Save',
-  'auditManagementPage.delete2': 'Delete',
-  'auditManagementPage.remove': 'Remove',
-  'auditManagementPage.close': 'Close',
-  'auditManagementPage.cancel': 'Cancel',
-  'auditManagementPage.interrupt': 'Interrupt',
-  'auditManagementPage.respond': 'Respond',
-  'auditManagementPage.decide': 'Decide',
-  'auditManagementPage.restore': 'Restore',
-  'auditManagementPage.execute': 'Execute',
-  'auditManagementPage.reorder': 'Reorder',
-  'auditManagementPage.pause': 'Pause',
-  'auditManagementPage.resume': 'Resume',
-  'auditManagementPage.sendMessage2': 'Send Message',
-  'auditManagementPage.success': 'Success',
-  'auditManagementPage.denied': 'Denied',
-  'auditManagementPage.failed': 'Failed',
-  'auditManagementPage.user2': 'User',
-  'auditManagementPage.organization2': 'Organization',
-  'auditManagementPage.enterprise': 'Enterprise',
-  'auditManagementPage.node2': 'Node',
-  'auditManagementPage.workspace2': 'Workspace',
-  'auditManagementPage.session2': 'Session',
-  'auditManagementPage.run': 'Run',
-  'auditManagementPage.password': 'Password',
-  'auditManagementPage.system': 'System',
-  'auditManagementPage.requestID': 'Request ID',
-  'auditManagementPage.operationID': 'Operation ID',
-  'auditManagementPage.targetType': 'Target Type',
-  'auditManagementPage.targetID': 'Target ID',
-  'auditManagementPage.organizationID': 'Organization ID',
-  'auditManagementPage.nodeID': 'Node ID',
-  'auditManagementPage.workspaceID': 'Workspace ID',
-  'auditManagementPage.sessionID': 'Session ID',
-  'auditManagementPage.runID': 'Run ID',
-  'auditManagementPage.clientMessageID': 'Client Message ID',
-  'auditManagementPage.queueItemID': 'Queue Item ID',
-  'auditManagementPage.inputMode': 'Input Mode',
-  'auditManagementPage.insufficientPermissions': 'Insufficient Permissions',
-  'auditManagementPage.licenseManagementFrozen': 'License Management Frozen',
-  'auditManagementPage.requestValidationFailed': 'Request Validation Failed',
-  'auditManagementPage.requestOriginNotAllowed': 'Request Origin Not Allowed',
-  'auditManagementPage.executeRunnerCommand': 'Execute Agent Command',
-  'auditManagementPage.createNodeRegistrationToken': 'Create Node Registration Key',
-  'auditManagementPage.pushNodeUpgrade': 'Push Node Upgrade',
-  'auditManagementPage.cancelNodeUpgrade': 'Cancel Node Upgrade',
-  'auditManagementPage.createResourceGrant': 'Create Resource Grant',
-  'auditManagementPage.createOAuthProvider': 'Create OAuth Provider',
-  'auditManagementPage.importLicense': 'Import License',
-  'auditManagementPage.createExecute': 'Create/Execute',
-  'auditManagementPage.replace': 'Replace',
-  'auditManagementPage.update3': 'Update',
-  'auditManagementPage.delete3': 'Delete',
-  'auditManagementPage.organization3': 'Organization',
-  'auditManagementPage.managedObject': 'Managed Object',
-  'auditManagementPage.enterpriseUser': 'Enterprise User',
-  'auditManagementPage.node3': 'Node',
-  'auditManagementPage.workspace3': 'Workspace',
-  'auditManagementPage.resourceGrant2': 'Resource Grant',
-  'auditManagementPage.oAuthProvider2': 'OAuth Provider',
-  'auditManagementPage.systemConfiguration': 'System Configuration',
-  'auditManagementPage.secret': 'Secret',
-  'auditManagementPage.nodeRegistrationToken': 'Node Registration Key',
-  'auditManagementPage.runnerProfile': 'Agent Profile',
-  'auditManagementPage.runnerCommand': 'Agent Command',
-  'auditManagementPage.auditEvent': 'Audit Event',
-  'auditManagementPage.authentication': 'Authentication',
-  'auditManagementPage.systemOperation': 'System Operation',
-  'auditManagementPage.systemOperation2': 'System Operation',
-  'auditManagementPage.unableToLoadAuditEvents': 'Unable to load audit events',
-  'auditManagementPage.auditLog': 'Audit Log',
-  'auditManagementPage.recordsOperationsAndRelatedIDsWithoutStoring':
-    'Records operations and related IDs without storing conversation or terminal content.',
-  'auditManagementPage.timeRange': 'Time Range:',
-  'auditManagementPage.to': 'to',
-  'auditManagementPage.startTime': 'Start Time',
-  'auditManagementPage.endTime': 'End Time',
-  'auditManagementPage.refresh': 'Refresh',
-  'auditManagementPage.exportCSV': 'Export CSV',
-  'auditManagementPage.time': 'Time',
-  'auditManagementPage.event': 'Event',
-  'auditManagementPage.actor': 'Actor',
-  'auditManagementPage.result': 'Result',
-  'auditManagementPage.actions': 'Actions',
-  'auditManagementPage.view2': 'View',
-  'auditManagementPage.loadMore': 'Load More',
-  'auditManagementPage.auditDetails': 'Audit Details',
-  'auditManagementPage.auditEventId': 'Audit event ID',
-  'auditManagementPage.event2': 'Event',
-  'auditManagementPage.time2': 'Time',
-  'auditManagementPage.actor2': 'Actor',
-  'auditManagementPage.authentication2': 'Authentication',
-  'auditManagementPage.result2': 'Result',
-  'auditManagementPage.sharedConversationInputAccepted': 'Shared conversation input accepted',
-  'auditManagementPage.sharedConversationInputRejected': 'Shared conversation input rejected',
-  'auditManagementPage.sharedConversationQueueUpdated': 'Shared conversation queue updated',
-  'auditManagementPage.sharedConversationQueueDeleted': 'Shared conversation queue deleted',
-  'auditManagementPage.sharedConversationQueueReordered': 'Shared conversation queue reordered',
-  'auditManagementPage.sharedConversationQueueExecuteRequested':
-    'Shared conversation queue execute requested',
-  'auditManagementPage.conversationHostingDisabled': 'Conversation hosting disabled',
-  'auditManagementPage.conversationHostingStorageInspected':
-    'Conversation hosting storage inspected',
-  'auditManagementPage.sessionPublicID': 'Public session ID',
-  'auditManagementPage.conversationTitle': 'Conversation title',
-  'auditManagementPage.userMessage': 'User message',
-  'auditManagementPage.errorCode': 'Error code',
-  'auditManagementPage.inputModeNewSession': 'New session',
-  'auditManagementPage.inputModeSend': 'Send message',
-  'auditManagementPage.inputModeContinue': 'Continue run',
-  'auditManagementPage.inputModeSteer': 'Steer run',
-  'auditManagementPage.inputModeQueue': 'Queue message',
-  'auditManagementPage.inputModeReplaceCurrent': 'Replace current run',
-  'auditManagementPage.inputModeRunNow': 'Run now',
-  'auditManagementPage.inputModeUserInputResponse': 'Respond to run input',
-  'auditManagementPage.inputModeEditQueue': 'Edit queued message',
-  'auditManagementPage.inputModeDeleteQueue': 'Delete queued message',
-  'auditManagementPage.inputModeReorderQueue': 'Reorder queue',
-  'auditManagementPage.inputModeExecuteQueue': 'Execute queued message',
-  'auditManagementPage.inputModePauseQueue': 'Pause queue',
-  'auditManagementPage.inputModeResumeQueue': 'Resume queue',
-
-  'workspaceTree.collapseWorkspaces': workbenchShellEnUS.generated.workspaceTree.collapseWorkspaces,
-  'workspaceTree.expandWorkspaces': workbenchShellEnUS.generated.workspaceTree.expandWorkspaces,
-  'workspaceTree.addWorkspace': workbenchShellEnUS.generated.workspaceTree.addWorkspace,
-  'workspaceTree.refreshWorkspaces': workbenchShellEnUS.generated.workspaceTree.refreshWorkspaces,
-  'workspaceTree.nodeActions': workbenchShellEnUS.generated.workspaceTree.nodeActions,
-  'workspaceTree.nodeDetails': workbenchShellEnUS.generated.workspaceTree.nodeDetails,
-  'workspaceTree.workspaceActions': workbenchShellEnUS.generated.workspaceTree.workspaceActions,
-  'workspaceTree.workspaceDetails': workbenchShellEnUS.generated.workspaceTree.workspaceDetails,
-  'workspaceTree.rename': workbenchShellEnUS.generated.workspaceTree.rename,
-  'workspaceTree.cleanupSessions': 'Clean up sessions',
-  'workspaceTree.delete': workbenchShellEnUS.generated.workspaceTree.delete,
-  'workspaceTree.enterWorkspaceName': workspaceEnUS.generated.workspaceTree.enterWorkspaceName,
-  'workspaceTree.renameWorkspace': workspaceEnUS.generated.workspaceTree.renameWorkspace,
-  'workspaceTree.workspaceNameRequired':
-    workspaceEnUS.generated.workspaceTree.workspaceNameRequired,
-  'workspaceTree.workspaceNameTooLong': workspaceEnUS.generated.workspaceTree.workspaceNameTooLong,
-  'workspaceTree.save': workspaceEnUS.generated.workspaceTree.save,
-  'workspaceTree.cancel': workspaceEnUS.generated.workspaceTree.cancel,
-  'workspaceTree.unregister': 'Remove {value0}',
-  'workspaceTree.unregisterWorkspace': 'Remove workspace',
-  'workspaceTree.selectAWorkspaceToContinueInThe':
-    workbenchShellEnUS.generated.workspaceTree.selectAWorkspaceToContinueInThe,
-  'workspaceTree.noNodes': workbenchShellEnUS.generated.workspaceTree.noNodes,
-  'nodeManagementPage.unableToDeleteNode': 'Unable to delete node',
-  'nodeManagementPage.deleteNodeItMustBeRegisteredAgain':
-    'Delete node “{value0}”? It must be registered again before it can be used.',
-  'nodeManagementPage.deleteNode': 'Delete Node',
-  'nodeManagementPage.deleteNode2': 'Delete Node',
-  'nodeManagementPage.cancel': 'Cancel',
-  'nodeManagementPage.disabled': 'Disabled',
-  'nodeManagementPage.online': 'Online',
-  'nodeManagementPage.offline': 'Offline',
-  'nodeManagementPage.noHeartbeat': 'No heartbeat',
-  'nodeManagementPage.available': 'Available',
-  'nodeManagementPage.nodeManagement': 'Node Management',
-  'nodeManagementPage.viewNodeRegistrationStatusAndRemoveNodes':
-    'View node registration status and remove nodes.',
-  'nodeManagementPage.selectOwner': 'Select owner',
-  'nodeManagementPage.selectStatus': 'Select status',
-  'nodeManagementPage.online2': 'Online',
-  'nodeManagementPage.offline2': 'Offline',
-  'nodeManagementPage.disabled2': 'Disabled',
-  'nodeManagementPage.node': 'Node',
-  'nodeManagementPage.owner': 'Owner',
-  'nodeManagementPage.platform': 'Platform',
-  'nodeManagementPage.nodeVersion': 'Node Version',
-  'nodeManagementPage.status': 'Status',
-  'nodeManagementPage.actions': 'Actions',
-  'nodeManagementPage.details': 'Details',
-  'nodeManagementPage.delete': 'Delete',
-  'nodeManagementPage.nodeDetails': 'Node Details',
-  'nodeManagementPage.name': 'Name',
-  'nodeManagementPage.owner2': 'Owner',
-  'nodeManagementPage.registeredAddress': 'Registered Address',
-  'nodeManagementPage.status2': 'Status',
-  'nodeManagementPage.system': 'System',
-  'nodeManagementPage.nodeVersion2': 'Node Version',
-  'nodeManagementPage.toolEnvironment': 'Tool Environment',
-  'nodeManagementPage.supportedAgents': 'Supported Agents',
-  'nodeManagementPage.none': 'None',
-  'nodeManagementPage.lastHeartbeat': 'Last Heartbeat',
-
-  'oAuthManagementPage.oAuthURLsMustUseHTTPS': 'OAuth URLs must use HTTPS',
-  'oAuthManagementPage.enterAValidOAuthURL': 'Enter a valid OAuth URL',
-  'oAuthManagementPage.enterAProviderKey': 'Enter a provider key',
-  'oAuthManagementPage.theProviderKeyCanContainOnlyLowercase':
-    'The provider key can contain only lowercase letters, numbers, and hyphens',
-  'oAuthManagementPage.enterADisplayName': 'Enter a display name',
-  'oAuthManagementPage.theDisplayNameCannotExceed128Characters':
-    'The display name cannot exceed 128 characters',
-  'oAuthManagementPage.enterTheClientID': 'Enter the Client ID',
-  'oAuthManagementPage.theClientIDCannotExceed512Characters':
-    'The Client ID cannot exceed 512 characters',
-  'oAuthManagementPage.enterTheClientSecret': 'Enter the Client Secret',
-  'oAuthManagementPage.enterTheAuthorizationURL': 'Enter the authorization URL',
-  'oAuthManagementPage.enterTheTokenURL': 'Enter the token URL',
-  'oAuthManagementPage.enterTheUserInfoURL': 'Enter the UserInfo URL',
-  'oAuthManagementPage.scopesCanContainUpTo32Entries':
-    'Scopes can contain up to 32 entries of 128 characters each',
-  'oAuthManagementPage.selectAPKCEMode': 'Select a PKCE mode',
-  'oAuthManagementPage.selectHowToSendTheClientSecret': 'Select how to send the Client Secret',
-  'oAuthManagementPage.enterTheExternalUserIDJSONPointer':
-    'Enter the external user ID JSON Pointer',
-  'oAuthManagementPage.enterAValidJSONPointerSuchAs':
-    'Enter a valid JSON Pointer, such as /data/open_id',
-  'oAuthManagementPage.enterAValidJSONPointer': 'Enter a valid JSON Pointer',
-  'oAuthManagementPage.enterAValidJSONPointer2': 'Enter a valid JSON Pointer',
-  'oAuthManagementPage.unableToLoadOAuthProviders': 'Unable to load OAuth providers',
-  'oAuthManagementPage.enterTheClientSecret2': 'Enter the Client Secret',
-  'oAuthManagementPage.oAuthProviderSavedTestItBeforeEnabling':
-    'OAuth provider saved. Test it before enabling it.',
-  'oAuthManagementPage.unableToSaveOAuthProvider': 'Unable to save OAuth provider',
-  'oAuthManagementPage.configurationTestPassed': 'Configuration test passed',
-  'oAuthManagementPage.oAuthConfigurationTestFailed': 'OAuth configuration test failed',
-  'oAuthManagementPage.unableToUpdateProviderStatus': 'Unable to update provider status',
-  'oAuthManagementPage.deleteOAuthProvider': 'Delete OAuth provider “{value0}”?',
-  'oAuthManagementPage.deleteOAuthProvider2': 'Delete OAuth Provider',
-  'oAuthManagementPage.delete': 'Delete',
-  'oAuthManagementPage.cancel': 'Cancel',
-  'oAuthManagementPage.unableToDeleteOAuthProvider': 'Unable to delete OAuth provider',
-  'oAuthManagementPage.oAuthConfiguration': 'OAuth Configuration',
-  'oAuthManagementPage.mapExternalIdentitiesOnlyFromTheToken':
-    'Map external identities only from the token response. Each provider uses a unique key and callback.',
-  'oAuthManagementPage.provider': 'Provider:',
-  'oAuthManagementPage.enterAProviderNameOrKey': 'Name or key',
-  'oAuthManagementPage.refresh': 'Refresh',
-  'oAuthManagementPage.addProvider': 'Add provider',
-  'oAuthManagementPage.provider2': 'Provider',
-  'oAuthManagementPage.providerKey': 'Provider Key',
-  'oAuthManagementPage.autoProvisioning': 'Auto Provisioning',
-  'oAuthManagementPage.rootOrganizationMEMBER': 'New users join the root organization as members',
-  'oAuthManagementPage.updateOAuthProviderStatus': 'Update OAuth Provider Status',
-  'oAuthManagementPage.confirmDisableOAuthProvider':
-    'Disable OAuth provider “{value0}”? Users can no longer sign in through it.',
-  'oAuthManagementPage.confirmEnableOAuthProvider':
-    'Enable OAuth provider “{value0}”? Users can sign in through it.',
-  'oAuthManagementPage.off': 'Off',
-  'oAuthManagementPage.status': 'Status',
-  'oAuthManagementPage.enabled': 'Enabled',
-  'oAuthManagementPage.untested': 'Untested',
-  'oAuthManagementPage.disabled': 'Disabled',
-  'oAuthManagementPage.actions': 'Actions',
-  'oAuthManagementPage.edit': 'Edit',
-  'oAuthManagementPage.test': 'Test',
-  'oAuthManagementPage.disable': 'Disable',
-  'oAuthManagementPage.enable': 'Enable',
-  'oAuthManagementPage.delete2': 'Delete',
-  'oAuthManagementPage.editOAuthProvider': 'Edit OAuth Provider',
-  'oAuthManagementPage.addOAuthProvider': 'Add OAuth Provider',
-  'oAuthManagementPage.providerKey2': 'Provider Key',
-  'oAuthManagementPage.forExampleFeishu': 'For example, feishu',
-  'oAuthManagementPage.displayName': 'Display Name',
-  'oAuthManagementPage.enterADisplayName2': 'Enter a display name',
-  'oAuthManagementPage.callbackURL': 'Callback URL',
-  'oAuthManagementPage.enterTheClientID2': 'Enter the Client ID',
-  'oAuthManagementPage.leaveBlankToKeepTheCurrentValue': 'Leave blank to keep the current value',
-  'oAuthManagementPage.required': 'Required',
-  'oAuthManagementPage.authorizationURL': 'Authorization URL',
-  'oAuthManagementPage.enterTheOAuthAuthorizationURL': 'Enter the OAuth authorization URL',
-  'oAuthManagementPage.tokenURL': 'Token URL',
-  'oAuthManagementPage.enterTheOAuthTokenURL': 'Enter the OAuth token URL',
-  'oAuthManagementPage.userInfoURL': 'UserInfo URL',
-  'oAuthManagementPage.enterTheOAuthUserInfoURL': 'Enter the OAuth UserInfo URL',
-  'oAuthManagementPage.scopesOnePerLine': 'Scopes (one per line)',
-  'oAuthManagementPage.enterOneScopePerLine': 'Enter one scope per line',
-  'oAuthManagementPage.externalUserIDJSONPointer': 'External User ID JSON Pointer',
-  'oAuthManagementPage.emailJSONPointerOptional': 'Email JSON Pointer (Optional)',
-  'oAuthManagementPage.leaveBlankToSkipExistingAccountMatching':
-    'Leave blank to skip existing-account matching',
-  'oAuthManagementPage.nameJSONPointerOptional': 'Name JSON Pointer (Optional)',
-  'oAuthManagementPage.forExampleDataName': 'For example, /data/name',
-  'oAuthManagementPage.selectAPKCEMode2': 'Select a PKCE mode',
-  'oAuthManagementPage.required2': 'Required',
-  'oAuthManagementPage.supported': 'Supported',
-  'oAuthManagementPage.disabled2': 'Disabled',
-  'oAuthManagementPage.clientSecretMethod': 'Client Secret Method',
-  'oAuthManagementPage.selectAMethod': 'Select a method',
-  'oAuthManagementPage.allowAutoProvisioningNewUsersAreCreated':
-    'Allow auto provisioning (new users join the root organization as members)',
-  'oAuthManagementPage.cancel2': 'Cancel',
-  'oAuthManagementPage.saveAndDisable': 'Save and disable',
-
-  'workbenchSurface.selectAWorkspace':
-    workbenchPageEnUS.generated.workbenchSurface.selectAWorkspace,
-  'workbenchSurface.selectANodeInTheResourceExplorer':
-    workbenchPageEnUS.generated.workbenchSurface.selectANodeInTheResourceExplorer,
-  'workbenchSurface.noNodeConnectedYetCreateARegistration':
-    workbenchPageEnUS.generated.workbenchSurface.noNodeConnectedYetCreateARegistration,
-  'workbenchSurface.openNodeManagement':
-    workbenchPageEnUS.generated.workbenchSurface.openNodeManagement,
-  'workbenchSurface.openAWorkspace': workbenchPageEnUS.generated.workbenchSurface.openAWorkspace,
-  'workbenchSurface.selectAWorkspaceOnTheCurrentNode':
-    workbenchPageEnUS.generated.workbenchSurface.selectAWorkspaceOnTheCurrentNode,
-  'workbenchSurface.agentConversation':
-    workbenchPageEnUS.generated.workbenchSurface.agentConversation,
-  'workbenchSurface.run': workbenchPageEnUS.generated.workbenchSurface.run,
-  'workbenchSurface.typeForCommandsToReferenceWorkspaceFiles':
-    workbenchPageEnUS.generated.workbenchSurface.typeForCommandsToReferenceWorkspaceFiles,
-  'workbenchSurface.readOnlyInspector':
-    workbenchPageEnUS.generated.workbenchSurface.readOnlyInspector,
-  'workbenchSurface.workspace': workbenchPageEnUS.generated.workbenchSurface.workspace,
-  'workbenchSurface.theEnterpriseLicenseIsFrozenConfiguredResources':
-    'The enterprise license is frozen. Configured resources continue running, but management writes are disabled. Import a new license in System Information.',
-  'workbenchSurface.theEnterpriseLicenseIsFrozenConfiguredResources2':
-    'The enterprise license is frozen. Configured resources continue running, but management writes are disabled. Contact your enterprise administrator to update the license.',
-  'workspaceTabs.openWorkspaces': workbenchShellEnUS.generated.workspaceTabs.openWorkspaces,
-  'workspaceTabs.close': workbenchShellEnUS.generated.workspaceTabs.close,
-  'resourceSharingPage.enterAResourceName':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterAResourceName,
-  'resourceSharingPage.theNodeNameCannotExceed128Characters':
-    resourceDetailsEnUS.generated.resourceSharingPage.theNodeNameCannotExceed128Characters,
-  'resourceSharingPage.theWorkspaceNameCannotExceed255Characters':
-    resourceDetailsEnUS.generated.resourceSharingPage.theWorkspaceNameCannotExceed255Characters,
-  'resourceSharingPage.enterANodeName':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterANodeName,
-  'resourceSharingPage.theNodeNameCannotExceed128Characters2':
-    resourceDetailsEnUS.generated.resourceSharingPage.theNodeNameCannotExceed128Characters2,
-  'resourceSharingPage.selectATargetOrganization': 'Select a target organization',
-  'resourceSharingPage.selectATargetUser': 'Select a target user',
-  'resourceSharingPage.personal': resourceDetailsEnUS.generated.resourceSharingPage.personal,
-  'resourceSharingPage.unableToLoadResources':
-    resourceDetailsEnUS.generated.resourceSharingPage.unableToLoadResources,
-  'resourceSharingPage.disabled': resourceDetailsEnUS.generated.resourceSharingPage.disabled,
-  'resourceSharingPage.online': resourceDetailsEnUS.generated.resourceSharingPage.online,
-  'resourceSharingPage.offline': resourceDetailsEnUS.generated.resourceSharingPage.offline,
-  'resourceSharingPage.waitingForRuns':
-    resourceDetailsEnUS.generated.resourceSharingPage.waitingForRuns,
-  'resourceSharingPage.readyToRestart':
-    resourceDetailsEnUS.generated.resourceSharingPage.readyToRestart,
-  'resourceSharingPage.upgradeFailed':
-    resourceDetailsEnUS.generated.resourceSharingPage.upgradeFailed,
-  'resourceSharingPage.unavailable': resourceDetailsEnUS.generated.resourceSharingPage.unavailable,
-  'resourceSharingPage.upgradeTo': resourceDetailsEnUS.generated.resourceSharingPage.upgradeTo,
-  'resourceSharingPage.upToDate': resourceDetailsEnUS.generated.resourceSharingPage.upToDate,
-  'resourceSharingPage.nodeIsNewerThanServer':
-    resourceDetailsEnUS.generated.resourceSharingPage.nodeIsNewerThanServer,
-  'resourceSharingPage.unknownOrUnsupportedVersion':
-    resourceDetailsEnUS.generated.resourceSharingPage.unknownOrUnsupportedVersion,
-  'resourceSharingPage.enableSupervisorManually':
-    resourceDetailsEnUS.generated.resourceSharingPage.enableSupervisorManually,
-  'resourceSharingPage.targetNpmPackageUnavailable':
-    resourceDetailsEnUS.generated.resourceSharingPage.targetNpmPackageUnavailable,
-  'resourceSharingPage.upgradeToLimitedByTheLatestStable':
-    resourceDetailsEnUS.generated.resourceSharingPage.upgradeToLimitedByTheLatestStable,
-  'resourceSharingPage.pushNodeUpgrade':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushNodeUpgrade,
-  'resourceSharingPage.pushUpgrade': resourceDetailsEnUS.generated.resourceSharingPage.pushUpgrade,
-  'resourceSharingPage.pushAllUpgrades':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushAllUpgrades,
-  'resourceSharingPage.confirmPushAllUpgrades':
-    resourceDetailsEnUS.generated.resourceSharingPage.confirmPushAllUpgrades,
-  'resourceSharingPage.pushAllUpgradesImpact':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushAllUpgradesImpact,
-  'resourceSharingPage.pushAllUpgradesSucceeded':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushAllUpgradesSucceeded,
-  'resourceSharingPage.pushAllUpgradesPartial':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushAllUpgradesPartial,
-  'resourceSharingPage.cancel': resourceDetailsEnUS.generated.resourceSharingPage.cancel,
-  'resourceSharingPage.upgradeRequestedTheNodeWillUpgradeWhen':
-    resourceDetailsEnUS.generated.resourceSharingPage.upgradeRequestedTheNodeWillUpgradeWhen,
-  'resourceSharingPage.pendingUpgradeCanceled':
-    resourceDetailsEnUS.generated.resourceSharingPage.pendingUpgradeCanceled,
-  'resourceSharingPage.unableToCancelUpgrade':
-    resourceDetailsEnUS.generated.resourceSharingPage.unableToCancelUpgrade,
-  'resourceSharingPage.resourceUpdated':
-    resourceDetailsEnUS.generated.resourceSharingPage.resourceUpdated,
-  'resourceSharingPage.unableToUpdateResource':
-    resourceDetailsEnUS.generated.resourceSharingPage.unableToUpdateResource,
-  'resourceSharingPage.unableToCreateRegistrationToken':
-    resourceDetailsEnUS.generated.resourceSharingPage.unableToCreateRegistrationToken,
-  'resourceSharingPage.nodeOwnershipMoveHint':
-    resourceDetailsEnUS.generated.resourceSharingPage.nodeOwnershipMoveHint,
-  'resourceSharingPage.deletingTheNodeRegistrationRequiresANew':
-    resourceDetailsEnUS.generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew,
-  'resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration':
-    resourceDetailsEnUS.generated.resourceSharingPage
-      .unregisteringTheWorkspaceRemovesOnlyItsRegistration,
-  'resourceSharingPage.deleteNode': resourceDetailsEnUS.generated.resourceSharingPage.deleteNode,
-  'resourceSharingPage.unregisterWorkspace':
-    resourceDetailsEnUS.generated.resourceSharingPage.unregisterWorkspace,
-  'resourceSharingPage.deleteNode2': resourceDetailsEnUS.generated.resourceSharingPage.deleteNode2,
-  'resourceSharingPage.unregisterWorkspace2':
-    resourceDetailsEnUS.generated.resourceSharingPage.unregisterWorkspace2,
-  'resourceSharingPage.cancel2': resourceDetailsEnUS.generated.resourceSharingPage.cancel2,
-  'resourceSharingPage.unableToLoadUsage':
-    resourceDetailsEnUS.generated.resourceSharingPage.unableToLoadUsage,
-  'resourceSharingPage.usageUnavailable':
-    resourceDetailsEnUS.generated.resourceSharingPage.usageUnavailable,
-  'resourceSharingPage.type': resourceDetailsEnUS.generated.resourceSharingPage.type,
-  'resourceSharingPage.branch': resourceDetailsEnUS.generated.resourceSharingPage.branch,
-  'resourceSharingPage.unableToLoadGrants': 'Unable to load grants',
-  'resourceSharingPage.unableToCreateGrant': 'Unable to create grant',
-  'resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect':
-    '“{target}” will immediately lose the direct grant for “{resource}”.',
-  'resourceSharingPage.revokeGrant': 'Revoke Grant',
-  'resourceSharingPage.revoke': 'Revoke',
-  'resourceSharingPage.cancel3': 'Cancel',
-  'resourceSharingPage.nodeManagement':
-    resourceDetailsEnUS.generated.resourceSharingPage.nodeManagement,
-  'resourceSharingPage.workspaceManagement':
-    resourceDetailsEnUS.generated.resourceSharingPage.workspaceManagement,
-  'resourceSharingPage.ownershipDeterminesManagementScopeGrantsProvideFull':
-    'Ownership determines management scope. Grants provide full access, and node grants automatically cover its workspaces.',
-  'resourceSharingPage.keyword': resourceDetailsEnUS.generated.resourceSharingPage.keyword,
-  'resourceSharingPage.enterANameOrID':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterANameOrID,
-  'resourceSharingPage.ownerType': 'Owner Type:',
-  'resourceSharingPage.ownershipType':
-    resourceDetailsEnUS.generated.resourceSharingPage.ownershipType,
-  'resourceSharingPage.selectAnOwnerType': 'Owner type',
-  'resourceSharingPage.personal2': resourceDetailsEnUS.generated.resourceSharingPage.personal2,
-  'resourceSharingPage.organization': 'Organization',
-  'resourceSharingPage.organization2': 'Organization:',
-  'resourceSharingPage.selectAnOwnerOrganization': 'Select',
-  'resourceSharingPage.status': resourceDetailsEnUS.generated.resourceSharingPage.status,
-  'resourceSharingPage.selectAStatus':
-    resourceDetailsEnUS.generated.resourceSharingPage.selectAStatus,
-  'resourceSharingPage.online2': resourceDetailsEnUS.generated.resourceSharingPage.online2,
-  'resourceSharingPage.offline2': resourceDetailsEnUS.generated.resourceSharingPage.offline2,
-  'resourceSharingPage.disabled2': resourceDetailsEnUS.generated.resourceSharingPage.disabled2,
-  'resourceSharingPage.refresh': resourceDetailsEnUS.generated.resourceSharingPage.refresh,
-  'resourceSharingPage.registerNode':
-    resourceDetailsEnUS.generated.resourceSharingPage.registerNode,
-  'resourceSharingPage.nodeName': resourceDetailsEnUS.generated.resourceSharingPage.nodeName,
-  'resourceSharingPage.workspaceName':
-    resourceDetailsEnUS.generated.resourceSharingPage.workspaceName,
-  'resourceSharingPage.node': resourceDetailsEnUS.generated.resourceSharingPage.node,
-  'resourceSharingPage.node5': resourceDetailsEnUS.generated.resourceSharingPage.node5,
-  'resourceSharingPage.workspace4': resourceDetailsEnUS.generated.resourceSharingPage.workspace4,
-  'resourceSharingPage.status2': resourceDetailsEnUS.generated.resourceSharingPage.status2,
-  'resourceSharingPage.owner': resourceDetailsEnUS.generated.resourceSharingPage.owner,
-  'resourceSharingPage.lastHeartbeat':
-    resourceDetailsEnUS.generated.resourceSharingPage.lastHeartbeat,
-  'resourceSharingPage.upgradeStatus':
-    resourceDetailsEnUS.generated.resourceSharingPage.upgradeStatus,
-  'resourceSharingPage.actions': resourceDetailsEnUS.generated.resourceSharingPage.actions,
-  'resourceSharingPage.details': 'Details',
-  'resourceSharingPage.edit': resourceDetailsEnUS.generated.resourceSharingPage.edit,
-  'resourceSharingPage.manageGrants': 'Manage grants',
-  'resourceSharingPage.editNode': resourceDetailsEnUS.generated.resourceSharingPage.editNode,
-  'resourceSharingPage.editWorkspace':
-    resourceDetailsEnUS.generated.resourceSharingPage.editWorkspace,
-  'resourceSharingPage.nodeName2': resourceDetailsEnUS.generated.resourceSharingPage.nodeName2,
-  'resourceSharingPage.workspaceName2':
-    resourceDetailsEnUS.generated.resourceSharingPage.workspaceName2,
-  'resourceSharingPage.enterANodeName2':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterANodeName2,
-  'resourceSharingPage.enterAWorkspaceName':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterAWorkspaceName,
-  'resourceSharingPage.owner2': resourceDetailsEnUS.generated.resourceSharingPage.owner2,
-  'resourceSharingPage.personal3': resourceDetailsEnUS.generated.resourceSharingPage.personal3,
-  'resourceSharingPage.selectAnOrganization': 'Select an organization',
-  'resourceSharingPage.cancel4': resourceDetailsEnUS.generated.resourceSharingPage.cancel4,
-  'resourceSharingPage.save': resourceDetailsEnUS.generated.resourceSharingPage.save,
-  'resourceSharingPage.workspaceDetails':
-    resourceDetailsEnUS.generated.resourceSharingPage.workspaceDetails,
-  'resourceSharingPage.workspaceName3':
-    resourceDetailsEnUS.generated.resourceSharingPage.workspaceName3,
-  'resourceSharingPage.owner3': resourceDetailsEnUS.generated.resourceSharingPage.owner3,
-  'resourceSharingPage.fullPath': resourceDetailsEnUS.generated.resourceSharingPage.fullPath,
-  'resourceSharingPage.theNodeIsOfflineThePathIs':
-    resourceDetailsEnUS.generated.resourceSharingPage.theNodeIsOfflineThePathIs,
-  'resourceSharingPage.upgradeStatus2':
-    resourceDetailsEnUS.generated.resourceSharingPage.upgradeStatus2,
-  'resourceSharingPage.close': 'Close',
-  'resourceSharingPage.pushUpgrade2':
-    resourceDetailsEnUS.generated.resourceSharingPage.pushUpgrade2,
-  'resourceSharingPage.cancelUpgrade':
-    resourceDetailsEnUS.generated.resourceSharingPage.cancelUpgrade,
-  'resourceSharingPage.deleteNode3': 'Delete Node',
-  'resourceSharingPage.unregisterWorkspace3': 'Remove Workspace',
-  'resourceSharingPage.registerNode2':
-    resourceDetailsEnUS.generated.resourceSharingPage.registerNode2,
-  'resourceSharingPage.nodeName4': resourceDetailsEnUS.generated.resourceSharingPage.nodeName4,
-  'resourceSharingPage.enterANodeName3':
-    resourceDetailsEnUS.generated.resourceSharingPage.enterANodeName3,
-  'resourceSharingPage.owner4': resourceDetailsEnUS.generated.resourceSharingPage.owner4,
-  'resourceSharingPage.personal4': resourceDetailsEnUS.generated.resourceSharingPage.personal4,
-  'resourceSharingPage.selectAnOwner': 'Select an owner',
-  'resourceSharingPage.personal5': 'Personal',
-  'resourceSharingPage.docsEnUSDeploymentNodeInstallation':
-    resourceDetailsEnUS.generated.resourceSharingPage.docsEnUSDeploymentNodeInstallation,
-  'resourceSharingPage.viewNodeDeploymentAndAutostartGuide':
-    resourceDetailsEnUS.generated.resourceSharingPage.viewNodeDeploymentAndAutostartGuide,
-  'resourceSharingPage.close2': resourceDetailsEnUS.generated.resourceSharingPage.close2,
-  'resourceSharingPage.createOneTimeRegistrationToken':
-    resourceDetailsEnUS.generated.resourceSharingPage.createOneTimeRegistrationToken,
-  'resourceSharingPage.resets': 'Resets: ',
-  'resourceSharingPage.updated': 'Updated',
-  'resourceSharingPage.close3': 'Close',
-  'resourceSharingPage.resourceGrants': 'Resource Grants',
-  'resourceSharingPage.targetType': 'Target Type',
-  'resourceSharingPage.selectATargetType': 'Select a target type',
-  'resourceSharingPage.organization3': 'Organization',
-  'resourceSharingPage.user': 'User',
-  'resourceSharingPage.entireEnterprise': 'Entire Enterprise',
-  'resourceSharingPage.targetOrganization': 'Target Organization',
-  'resourceSharingPage.selectATargetOrganization2': 'Select a target organization',
-  'resourceSharingPage.targetUser': 'Target User',
-  'resourceSharingPage.selectATargetUser2': 'Select a target user',
-  'resourceSharingPage.targetType2': 'Target Type',
-  'resourceSharingPage.entireEnterprise2': 'Entire Enterprise',
-  'resourceSharingPage.user2': 'User',
-  'resourceSharingPage.organization4': 'Organization',
-  'resourceSharingPage.target': 'Target',
-  'resourceSharingPage.entireEnterprise3': 'Entire Enterprise',
-  'resourceSharingPage.actions2': 'Actions',
-  'resourceSharingPage.revoke2': 'Revoke',
-  'resourceSharingPage.close4': 'Close',
-  'resourceSharingPage.grantAccess': 'Grant Access',
-  'workspaceSessionList.unableToLoadCurrentSkillsTryAgain':
-    workbenchShellEnUS.generated.workspaceSessionList.unableToLoadCurrentSkillsTryAgain,
-  'workspaceSessionList.unableToLoadCurrentMCPServersTry':
-    workbenchShellEnUS.generated.workspaceSessionList.unableToLoadCurrentMCPServersTry,
-  'workspaceSessionList.incompleteInstallation':
-    workbenchShellEnUS.generated.workspaceSessionList.incompleteInstallation,
-  'workspaceSessionList.invalidGitRules':
-    workbenchShellEnUS.generated.workspaceSessionList.invalidGitRules,
-  'workspaceSessionList.invalidDirectory':
-    workbenchShellEnUS.generated.workspaceSessionList.invalidDirectory,
-  'workspaceSessionList.workspaceSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.workspaceSessions,
-  'workspaceSessionList.sessions': workbenchShellEnUS.generated.workspaceSessionList.sessions,
-  'workspaceSessionList.newSession': workbenchShellEnUS.generated.workspaceSessionList.newSession,
-  'workspaceSessionList.refreshWorkspaceSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.refreshWorkspaceSessions,
-  'workspaceSessionList.resyncWorkspaceSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.resyncWorkspaceSessions,
-  'workspaceSessionList.moreWorkspaceActions':
-    workbenchShellEnUS.generated.workspaceSessionList.moreWorkspaceActions,
-  'workspaceSessionList.loadedSkills':
-    workbenchShellEnUS.generated.workspaceSessionList.loadedSkills,
-  'workspaceSessionList.loadedMCP': workbenchShellEnUS.generated.workspaceSessionList.loadedMCP,
-  'workspaceSessionList.cleanupSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.cleanupSessions,
-  'workspaceSessionList.pinned': workbenchShellEnUS.generated.workspaceSessionList.pinned,
-  'workspaceSessionList.pinned2': workbenchShellEnUS.generated.workspaceSessionList.pinned2,
-  'workspaceSessionList.hasUnreadNotifications':
-    workbenchShellEnUS.generated.workspaceSessionList.hasUnreadNotifications,
-  'workspaceSessionList.hasUnreadNotifications2':
-    workbenchShellEnUS.generated.workspaceSessionList.hasUnreadNotifications2,
-  'workspaceSessionList.unread': workbenchShellEnUS.generated.workspaceSessionList.unread,
-  'workspaceSessionList.moreSessionActions':
-    workbenchShellEnUS.generated.workspaceSessionList.moreSessionActions,
-  'workspaceSessionList.moreSessionActions2':
-    workbenchShellEnUS.generated.workspaceSessionList.moreSessionActions2,
-  'workspaceSessionList.pin': workbenchShellEnUS.generated.workspaceSessionList.pin,
-  'workspaceSessionList.unpin': workbenchShellEnUS.generated.workspaceSessionList.unpin,
-  'workspaceSessionList.moveUp': workbenchShellEnUS.generated.workspaceSessionList.moveUp,
-  'workspaceSessionList.moveDown': workbenchShellEnUS.generated.workspaceSessionList.moveDown,
-  'workspaceSessionList.rename': workbenchShellEnUS.generated.workspaceSessionList.rename,
-  'workspaceSessionList.delete': workbenchShellEnUS.generated.workspaceSessionList.delete,
-  'workspaceSessionList.loadMoreSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.loadMoreSessions,
-  'workspaceSessionList.loading': workbenchShellEnUS.generated.workspaceSessionList.loading,
-  'workspaceSessionList.loadMore': workbenchShellEnUS.generated.workspaceSessionList.loadMore,
-  'workspaceSessionList.syncingOpenCodeCodexAndClaudeCodeSessions':
-    workbenchShellEnUS.generated.workspaceSessionList.syncingOpenCodeCodexAndClaudeCodeSessions,
-  'workspaceSessionList.currentSkills':
-    workbenchShellEnUS.generated.workspaceSessionList.currentSkills,
-  'workspaceSessionList.thisWorkspaceHasNoAvailableSkills':
-    workbenchShellEnUS.generated.workspaceSessionList.thisWorkspaceHasNoAvailableSkills,
-  'workspaceSessionList.noDescription':
-    workbenchShellEnUS.generated.workspaceSessionList.noDescription,
-  'workspaceSessionList.loadedMCP2': workbenchShellEnUS.generated.workspaceSessionList.loadedMCP2,
-  'workspaceSessionList.thisWorkspaceHasNoLoadedMCPServers':
-    workbenchShellEnUS.generated.workspaceSessionList.thisWorkspaceHasNoLoadedMCPServers,
-  'workspaceSessionList.loaded': workbenchShellEnUS.generated.workspaceSessionList.loaded,
-  'workspaceSessionList.marScheduleMcp':
-    workbenchShellEnUS.generated.workspaceSessionList.marScheduleMcp,
-  'workspaceSessionList.marNotificationMcp':
-    workbenchShellEnUS.generated.workspaceSessionList.marNotificationMcp,
-  'workspaceSessionList.executionInjected':
-    workbenchShellEnUS.generated.workspaceSessionList.executionInjected,
-  'workspaceSessionList.builtInMcp': workbenchShellEnUS.generated.workspaceSessionList.builtInMcp,
-  'workspaceSessionCleanupDialog.title':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.title,
-  'workspaceSessionCleanupDialog.description':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.description,
-  'workspaceSessionCleanupDialog.inactiveDays':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.inactiveDays,
-  'workspaceSessionCleanupDialog.inactiveDaysInvalid':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.inactiveDaysInvalid,
-  'workspaceSessionCleanupDialog.cancel':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.cancel,
-  'workspaceSessionCleanupDialog.cleanup':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.cleanup,
-  'workspaceSessionCleanupDialog.cleaning':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.cleaning,
-  'workspaceSessionCleanupDialog.cleanupFailed':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.cleanupFailed,
-  'workspaceSessionCleanupDialog.completed':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.completed,
-  'workspaceSessionCleanupDialog.deleted':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.deleted,
-  'workspaceSessionCleanupDialog.skipped':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.skipped,
-  'workspaceSessionCleanupDialog.failed':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.failed,
-  'workspaceSessionCleanupDialog.byRunner':
-    workbenchShellEnUS.generated.workspaceSessionCleanupDialog.byRunner,
-  'environmentSecretManager.selectAnOrganization': 'Select an organization',
-  'environmentSecretManager.deleteEnvironmentSecretNewConversationRunsAnd':
-    environmentSecretsEnUS.generated.environmentSecretManager
-      .deleteEnvironmentSecretNewConversationRunsAnd,
-  'environmentSecretManager.deleteSecret':
-    environmentSecretsEnUS.generated.environmentSecretManager.deleteSecret,
-  'environmentSecretManager.deleteSecret2':
-    environmentSecretsEnUS.generated.environmentSecretManager.deleteSecret2,
-  'environmentSecretManager.cancel':
-    environmentSecretsEnUS.generated.environmentSecretManager.cancel,
-  'environmentSecretManager.environmentSecrets':
-    environmentSecretsEnUS.generated.environmentSecretManager.environmentSecrets,
-  'environmentSecretManager.secretName':
-    environmentSecretsEnUS.generated.environmentSecretManager.secretName,
-  'environmentSecretManager.enterASecretName':
-    environmentSecretsEnUS.generated.environmentSecretManager.enterASecretName,
-  'environmentSecretManager.refresh':
-    environmentSecretsEnUS.generated.environmentSecretManager.refresh,
-  'environmentSecretManager.addSecret':
-    environmentSecretsEnUS.generated.environmentSecretManager.addSecret,
-  'environmentSecretManager.environmentSecretList':
-    environmentSecretsEnUS.generated.environmentSecretManager.environmentSecretList,
-  'environmentSecretManager.name': environmentSecretsEnUS.generated.environmentSecretManager.name,
-  'environmentSecretManager.scope': environmentSecretsEnUS.generated.environmentSecretManager.scope,
-  'environmentSecretManager.personal':
-    environmentSecretsEnUS.generated.environmentSecretManager.personal,
-  'environmentSecretManager.node': environmentSecretsEnUS.generated.environmentSecretManager.node,
-  'environmentSecretManager.organization': 'Organization',
-  'environmentSecretManager.owner': environmentSecretsEnUS.generated.environmentSecretManager.owner,
-  'environmentSecretManager.personal2':
-    environmentSecretsEnUS.generated.environmentSecretManager.personal2,
-  'environmentSecretManager.visibility':
-    environmentSecretsEnUS.generated.environmentSecretManager.visibility,
-  'environmentSecretManager.public': 'Public',
-  'environmentSecretManager.private': 'Private',
-  'environmentSecretManager.actions':
-    environmentSecretsEnUS.generated.environmentSecretManager.actions,
-  'environmentSecretManager.updateValue':
-    environmentSecretsEnUS.generated.environmentSecretManager.updateValue,
-  'environmentSecretManager.delete':
-    environmentSecretsEnUS.generated.environmentSecretManager.delete,
-  'environmentSecretManager.addSecret2':
-    environmentSecretsEnUS.generated.environmentSecretManager.addSecret2,
-  'environmentSecretManager.updateSecretValue':
-    environmentSecretsEnUS.generated.environmentSecretManager.updateSecretValue,
-  'environmentSecretManager.scope2':
-    environmentSecretsEnUS.generated.environmentSecretManager.scope2,
-  'environmentSecretManager.selectAScope':
-    environmentSecretsEnUS.generated.environmentSecretManager.selectAScope,
-  'environmentSecretManager.personal3': 'Personal',
-  'environmentSecretManager.node2': 'Node',
-  'environmentSecretManager.organization2': 'Organization',
-  'environmentSecretManager.visibility2': 'Visibility',
-  'environmentSecretManager.selectVisibility': 'Select visibility',
-  'environmentSecretManager.privateThisOrganizationOnly': 'Private (this organization only)',
-  'environmentSecretManager.publicInheritedByChildOrganizations':
-    'Public (inherited by child organizations)',
-  'environmentSecretManager.organization3': 'Organization',
-  'environmentSecretManager.selectAnOrganization2': 'Select an organization',
-  'environmentSecretManager.environmentVariableName':
-    environmentSecretsEnUS.generated.environmentSecretManager.environmentVariableName,
-  'environmentSecretManager.enterAnEnvironmentVariableName':
-    environmentSecretsEnUS.generated.environmentSecretManager.enterAnEnvironmentVariableName,
-  'environmentSecretManager.secretValue':
-    environmentSecretsEnUS.generated.environmentSecretManager.secretValue,
-  'environmentSecretManager.enterASecretValue':
-    environmentSecretsEnUS.generated.environmentSecretManager.enterASecretValue,
-  'environmentSecretManager.cancel2':
-    environmentSecretsEnUS.generated.environmentSecretManager.cancel2,
-  'environmentSecretManager.save': environmentSecretsEnUS.generated.environmentSecretManager.save,
-
-  'systemConfigurationPage.unableToLoadSystemConfiguration':
-    systemConfigurationEnUS.generated.systemConfigurationPage.unableToLoadSystemConfiguration,
-  'systemConfigurationPage.systemConfigurationSaved':
-    systemConfigurationEnUS.generated.systemConfigurationPage.systemConfigurationSaved,
-  'systemConfigurationPage.unableToSaveSystemConfiguration':
-    systemConfigurationEnUS.generated.systemConfigurationPage.unableToSaveSystemConfiguration,
-  'systemConfigurationPage.systemConfiguration':
-    systemConfigurationEnUS.generated.systemConfigurationPage.systemConfiguration,
-  'systemConfigurationPage.manageEnterpriseRuntimeSettings': 'Manage enterprise runtime settings.',
-  'systemConfigurationPage.refresh':
-    systemConfigurationEnUS.generated.systemConfigurationPage.refresh,
-  'systemConfigurationPage.auditRetentionDays': 'Audit Retention Days',
-  'systemConfigurationPage.theServerRemovesExpiredEventsInBatches':
-    'The server removes expired events in batches. Valid range: 1–3650 days.',
-  'systemConfigurationPage.setting':
-    systemConfigurationEnUS.generated.systemConfigurationPage.setting,
-  'systemConfigurationPage.description':
-    systemConfigurationEnUS.generated.systemConfigurationPage.description,
-  'systemConfigurationPage.value': systemConfigurationEnUS.generated.systemConfigurationPage.value,
-  'systemConfigurationPage.enterRetentionDays': 'Enter retention days',
-  'systemConfigurationPage.actions':
-    systemConfigurationEnUS.generated.systemConfigurationPage.actions,
-  'systemConfigurationPage.edit': systemConfigurationEnUS.generated.systemConfigurationPage.edit,
-  'systemConfigurationPage.save': systemConfigurationEnUS.generated.systemConfigurationPage.save,
-  'nodeDetailsDialogs.nodeDetails': resourceDetailsEnUS.generated.nodeDetailsDialogs.nodeDetails,
-  'nodeDetailsDialogs.name': resourceDetailsEnUS.generated.nodeDetailsDialogs.name,
-  'nodeDetailsDialogs.registeredAddress':
-    resourceDetailsEnUS.generated.nodeDetailsDialogs.registeredAddress,
-  'nodeDetailsDialogs.system': resourceDetailsEnUS.generated.nodeDetailsDialogs.system,
-  'nodeDetailsDialogs.unknown': resourceDetailsEnUS.generated.nodeDetailsDialogs.unknown,
-  'nodeDetailsDialogs.nodeVersion': resourceDetailsEnUS.generated.nodeDetailsDialogs.nodeVersion,
-  'nodeDetailsDialogs.toolEnvironment':
-    resourceDetailsEnUS.generated.nodeDetailsDialogs.toolEnvironment,
-  'nodeDetailsDialogs.computerUse': resourceDetailsEnUS.generated.nodeDetailsDialogs.computerUse,
-  'nodeDetailsDialogs.status': resourceDetailsEnUS.generated.nodeDetailsDialogs.status,
-  'nodeDetailsDialogs.disabled': resourceDetailsEnUS.generated.nodeDetailsDialogs.disabled,
-  'nodeDetailsDialogs.online': resourceDetailsEnUS.generated.nodeDetailsDialogs.online,
-  'nodeDetailsDialogs.offline': resourceDetailsEnUS.generated.nodeDetailsDialogs.offline,
-  'nodeDetailsDialogs.supportedAgents':
-    resourceDetailsEnUS.generated.nodeDetailsDialogs.supportedAgents,
-  'nodeDetailsDialogs.available': resourceDetailsEnUS.generated.nodeDetailsDialogs.available,
-  'nodeDetailsDialogs.none': resourceDetailsEnUS.generated.nodeDetailsDialogs.none,
-  'nodeDetailsDialogs.close': resourceDetailsEnUS.generated.nodeDetailsDialogs.close,
-  'nodeDetailsDialogs.deleteNode': 'Delete Node',
-  'nodeDetailsDialogs.resets': resourceDetailsEnUS.generated.nodeDetailsDialogs.resets,
-  'nodeDetailsDialogs.updated': resourceDetailsEnUS.generated.nodeDetailsDialogs.updated,
-  'nodeDetailsDialogs.close2': resourceDetailsEnUS.generated.nodeDetailsDialogs.close2,
-  'settingsContent.unableToLoadOAuthBindings': 'Unable to load OAuth bindings',
-  'settingsContent.unableToStartOAuthBinding': 'Unable to start OAuth binding',
-  'settingsContent.unbindFromTheCurrentAccount': 'Unbind “{value0}” from the current account?',
-  'settingsContent.unbindOAuth': 'Unbind OAuth',
-  'settingsContent.oAuthBindingRemoved': 'OAuth binding removed',
-  'settingsContent.unableToRemoveOAuthBinding': 'Unable to remove OAuth binding',
-  'settingsContent.accountSecurity': personalSettingsEnUS.generated.settingsContent.accountSecurity,
-  'settingsContent.currentAccountUpTo5Devices':
-    personalSettingsEnUS.generated.settingsContent.currentAccountUpTo5Devices,
-  'settingsContent.signInSessions': personalSettingsEnUS.generated.settingsContent.signInSessions,
-  'settingsContent.signInSessions5': personalSettingsEnUS.generated.settingsContent.signInSessions5,
-  'settingsContent.refreshSignInSessions':
-    personalSettingsEnUS.generated.settingsContent.refreshSignInSessions,
-  'settingsContent.noActiveSignInSessions':
-    personalSettingsEnUS.generated.settingsContent.noActiveSignInSessions,
-  'settingsContent.currentDevice': personalSettingsEnUS.generated.settingsContent.currentDevice,
-  'settingsContent.signedInDevice': personalSettingsEnUS.generated.settingsContent.signedInDevice,
-  'settingsContent.signedIn': personalSettingsEnUS.generated.settingsContent.signedIn,
-  'settingsContent.expires': personalSettingsEnUS.generated.settingsContent.expires,
-  'settingsContent.signOut': personalSettingsEnUS.generated.settingsContent.signOut,
-  'settingsContent.confirmSignOutSession':
-    personalSettingsEnUS.generated.settingsContent.confirmSignOutSession,
-  'settingsContent.oAuthAccountBindings': 'OAuth Account Bindings',
-  'settingsContent.oAuthAccountBindings2': 'OAuth Account Bindings',
-  'settingsContent.refresh': 'Refresh',
-  'settingsContent.identityProvider': 'Identity Provider',
-  'settingsContent.status': 'Status',
-  'settingsContent.bound': 'Bound',
-  'settingsContent.notBound': 'Not Bound',
-  'settingsContent.actions': 'Actions',
-  'settingsContent.bind': 'Bind',
-  'settingsContent.unbind': 'Unbind',
-  'settingsContent.changePassword': personalSettingsEnUS.generated.settingsContent.changePassword,
-  'settingsContent.signOut2': personalSettingsEnUS.generated.settingsContent.signOut2,
-  'settingsContent.confirmSignOut': personalSettingsEnUS.generated.settingsContent.confirmSignOut,
-  'settingsContent.changePassword2': personalSettingsEnUS.generated.settingsContent.changePassword2,
-  'settingsContent.currentPassword': personalSettingsEnUS.generated.settingsContent.currentPassword,
-  'settingsContent.enterCurrentPassword':
-    personalSettingsEnUS.generated.settingsContent.enterCurrentPassword,
-  'settingsContent.currentPassword2':
-    personalSettingsEnUS.generated.settingsContent.currentPassword2,
-  'settingsContent.newPassword': personalSettingsEnUS.generated.settingsContent.newPassword,
-  'settingsContent.enterNewPassword':
-    personalSettingsEnUS.generated.settingsContent.enterNewPassword,
-  'settingsContent.newPassword2': personalSettingsEnUS.generated.settingsContent.newPassword2,
-  'settingsContent.confirmNewPassword':
-    personalSettingsEnUS.generated.settingsContent.confirmNewPassword,
-  'settingsContent.enterTheNewPasswordAgain':
-    personalSettingsEnUS.generated.settingsContent.enterTheNewPasswordAgain,
-  'settingsContent.confirmNewPassword2':
-    personalSettingsEnUS.generated.settingsContent.confirmNewPassword2,
-  'settingsContent.cancel': personalSettingsEnUS.generated.settingsContent.cancel,
-  'settingsContent.confirmChange': personalSettingsEnUS.generated.settingsContent.confirmChange,
-  'settingsContent.keyboardShortcuts':
-    personalSettingsEnUS.generated.settingsContent.keyboardShortcuts,
-  'settingsContent.theFollowingShortcutsAreAvailableInThe':
-    personalSettingsEnUS.generated.settingsContent.theFollowingShortcutsAreAvailableInThe,
-  'settingsContent.quickOpenFilesInTheCurrentWorkspace':
-    'Quick Open Workspaces, Sessions, Conversations, or Files',
-  'settingsContent.switchTheInspectorToGitChanges': 'Switch the Inspector to Git Changes',
-  'settingsContent.searchFileContentsInTheCurrentWorkspace':
-    'Search File Contents in the Current Workspace',
-  'settingsContent.expandAndFocusTheSelectedWorkspaceTerminal':
-    'Expand and Focus the Selected Workspace Terminal',
-  'workbenchNotificationCenter.openNotificationCenter':
-    notificationsEnUS.generated.workbenchNotificationCenter.openNotificationCenter,
-  'workbenchNotificationCenter.notificationCenter':
-    notificationsEnUS.generated.workbenchNotificationCenter.notificationCenter,
-  'workbenchNotificationCenter.notifications':
-    notificationsEnUS.generated.workbenchNotificationCenter.notifications,
-  'workbenchNotificationCenter.markAllRead':
-    notificationsEnUS.generated.workbenchNotificationCenter.markAllRead,
-  'workbenchNotificationCenter.clearAll':
-    notificationsEnUS.generated.workbenchNotificationCenter.clearAll,
-  'workbenchNotificationCenter.fileTransfers':
-    notificationsEnUS.generated.workbenchNotificationCenter.fileTransfers,
-  'workbenchNotificationCenter.resume':
-    notificationsEnUS.generated.workbenchNotificationCenter.resume,
-  'workbenchNotificationCenter.retry':
-    notificationsEnUS.generated.workbenchNotificationCenter.retry,
-  'workbenchNotificationCenter.delete':
-    notificationsEnUS.generated.workbenchNotificationCenter.delete,
-  'workbenchNotificationCenter.cancel':
-    notificationsEnUS.generated.workbenchNotificationCenter.cancel,
-  'workbenchNotificationCenter.noNotifications':
-    notificationsEnUS.generated.workbenchNotificationCenter.noNotifications,
-  'workbenchNotificationCenter.unread':
-    notificationsEnUS.generated.workbenchNotificationCenter.unread,
-  'workbenchNotificationCenter.deleteNotification':
-    notificationsEnUS.generated.workbenchNotificationCenter.deleteNotification,
-  'workspaceRegistrationPicker.enterADirectoryName':
-    workspaceEnUS.generated.workspaceRegistrationPicker.enterADirectoryName,
-  'workspaceRegistrationPicker.enterASingleDirectoryNameWithoutPath':
-    workspaceEnUS.generated.workspaceRegistrationPicker.enterASingleDirectoryNameWithoutPath,
-  'workspaceRegistrationPicker.resourceOwner': 'Resource Owner',
-  'workspaceRegistrationPicker.personal': 'Personal',
-  'workspaceRegistrationPicker.mEMBERUsersCannotCreateOrganizationWorkspaces':
-    'MEMBER users cannot create organization workspaces',
-  'workspaceRegistrationPicker.goToParentDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.goToParentDirectory,
-  'workspaceRegistrationPicker.goToParentDirectory2':
-    workspaceEnUS.generated.workspaceRegistrationPicker.goToParentDirectory2,
-  'workspaceRegistrationPicker.up': workspaceEnUS.generated.workspaceRegistrationPicker.up,
-  'workspaceRegistrationPicker.roots': workspaceEnUS.generated.workspaceRegistrationPicker.roots,
-  'workspaceRegistrationPicker.currentDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.currentDirectory,
-  'workspaceRegistrationPicker.refreshDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.refreshDirectory,
-  'workspaceRegistrationPicker.refreshDirectory2':
-    workspaceEnUS.generated.workspaceRegistrationPicker.refreshDirectory2,
-  'workspaceRegistrationPicker.newDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.newDirectory,
-  'workspaceRegistrationPicker.selectCurrentDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.selectCurrentDirectory,
-  'workspaceRegistrationPicker.pending':
-    workspaceEnUS.generated.workspaceRegistrationPicker.pending,
-  'workspaceRegistrationPicker.cancelNewDirectory':
-    workspaceEnUS.generated.workspaceRegistrationPicker.cancelNewDirectory,
-  'workspaceRegistrationPicker.cancelNewDirectory2':
-    workspaceEnUS.generated.workspaceRegistrationPicker.cancelNewDirectory2,
-  'workspaceRegistrationPicker.outsideAllowedRoots':
-    workspaceEnUS.generated.workspaceRegistrationPicker.outsideAllowedRoots,
-  'workspaceRegistrationPicker.open': workspaceEnUS.generated.workspaceRegistrationPicker.open,
-  'workspaceRegistrationPicker.open2': workspaceEnUS.generated.workspaceRegistrationPicker.open2,
-  'workspaceRegistrationPicker.loadingAllowedRoots':
-    workspaceEnUS.generated.workspaceRegistrationPicker.loadingAllowedRoots,
-  'workspaceRegistrationPicker.selectADirectoryToRegister':
-    workspaceEnUS.generated.workspaceRegistrationPicker.selectADirectoryToRegister,
-  'workspaceRegistrationPicker.onlyTheFirst200ChildDirectoriesAre':
-    workspaceEnUS.generated.workspaceRegistrationPicker.onlyTheFirst200ChildDirectoriesAre,
-  'workspaceRegistrationPicker.selected':
-    workspaceEnUS.generated.workspaceRegistrationPicker.selected,
-  'workspaceRegistrationPicker.createAndRegister':
-    workspaceEnUS.generated.workspaceRegistrationPicker.createAndRegister,
-  'workspaceRegistrationPicker.registerWorkspace':
-    workspaceEnUS.generated.workspaceRegistrationPicker.registerWorkspace,
-  'workspaceRegistrationPicker.newDirectory2':
-    workspaceEnUS.generated.workspaceRegistrationPicker.newDirectory2,
-  'workspaceRegistrationPicker.directoryName':
-    workspaceEnUS.generated.workspaceRegistrationPicker.directoryName,
-  'workspaceRegistrationPicker.enterADirectoryName2':
-    workspaceEnUS.generated.workspaceRegistrationPicker.enterADirectoryName2,
-  'workspaceRegistrationPicker.cancel': workspaceEnUS.generated.workspaceRegistrationPicker.cancel,
-  'workspaceRegistrationPicker.confirm':
-    workspaceEnUS.generated.workspaceRegistrationPicker.confirm,
-  'secretManagementPage.unableToLoadOrganizations': 'Unable to load organizations',
-  'secretManagementPage.secretManagement':
-    environmentSecretsEnUS.generated.secretManagementPage.secretManagement,
-  'secretManagementPage.managePersonalAndOrganizationEnvironmentSecretsManage':
-    'Manage sensitive information required by Agents and terminals at personal and organization scopes. It is injected through environment variables when new Agent runs and terminals start. Manage Node environment secrets in Node details.',
-  'organizationUserManagementPage.enterAnOrganizationName': 'Enter an organization name',
-  'organizationUserManagementPage.theOrganizationNameCannotExceed128Characters':
-    'The organization name cannot exceed 128 characters',
-  'organizationUserManagementPage.enterAUsername': 'Enter a username',
-  'organizationUserManagementPage.theUsernameCannotExceed80Characters':
-    'The username cannot exceed 80 characters',
-  'organizationUserManagementPage.enterAValidEmailAddress': 'Enter a valid email address',
-  'organizationUserManagementPage.theEmailAddressCannotExceed254Characters':
-    'The email address cannot exceed 254 characters',
-  'organizationUserManagementPage.theDisplayNameCannotExceed80Characters':
-    'The display name cannot exceed 80 characters',
-  'organizationUserManagementPage.selectARole': 'Select a role',
-  'organizationUserManagementPage.selectAnOrganization': 'Select an organization',
-  'organizationUserManagementPage.unableToLoadOrganizationsAndUsers':
-    'Unable to load organizations and users',
-  'organizationUserManagementPage.unableToSaveOrganization': 'Unable to save organization',
-  'organizationUserManagementPage.userCreated': 'User Created',
-  'organizationUserManagementPage.unableToCreateUser': 'Unable to create user',
-  'organizationUserManagementPage.userUpdated': 'User updated',
-  'organizationUserManagementPage.unableToUpdateUser': 'Unable to update user',
-  'organizationUserManagementPage.resetThePasswordForExistingSessionsWill':
-    '“{value0}” will be signed out everywhere and must change the temporary password at next sign-in.',
-  'organizationUserManagementPage.resetPassword': 'Reset Password',
-  'organizationUserManagementPage.resetPassword2': 'Reset password',
-  'organizationUserManagementPage.cancel': 'Cancel',
-  'organizationUserManagementPage.passwordReset': 'Password Reset',
-  'organizationUserManagementPage.usernamePassword': 'Username: {value0}\nPassword: {value1}',
-  'organizationUserManagementPage.usernameAndPasswordCopied': 'Username and password copied.',
-  'organizationUserManagementPage.unableToAccessTheClipboardCopyThe':
-    'Unable to access the clipboard. Copy the username and password manually.',
-  'organizationUserManagementPage.suspend': 'Suspend',
-  'organizationUserManagementPage.restore': 'Restore',
-  'organizationUserManagementPage.suspendConfirm':
-    'Suspend “{value0}”? Sign-in sessions, API keys and unused registration tokens will be revoked. Automations will pause. Personal data will be retained.',
-  'organizationUserManagementPage.restoreConfirm':
-    'Restore “{value0}”? A new sign-in is required. Old API keys stay revoked and automations must be restarted manually.',
-  'organizationUserManagementPage.deletingRemovesPersonalNodesPersonalWorkspacesSessions':
-    'Deleting “{value0}” removes {value1} personal nodes, {value2} personal workspaces, {value3} sessions, {value4} external identities, and {value5} direct grants from the server. Directories and files on node hosts are not deleted. Also removes automations ({value6}), models ({value7}), connectors ({value8}), credentials ({value9}), environment secrets ({value10}), apps and their data ({value11}), conversation entries ({value12}), projects ({value13}), proxies ({value14}), subscriptions ({value15}), memory and usage. This cannot be undone. SSO may still create a new account.',
-  'organizationUserManagementPage.deleteUser': 'Delete User',
-  'organizationUserManagementPage.deleteUser2': 'Delete user',
-  'organizationUserManagementPage.cancel2': 'Cancel',
-  'organizationUserManagementPage.deleteItsOrganizationResourcesWillBeTransferred':
-    'Delete “{value0}” and move resources to “{value1}”? Nodes: {value2}, workspaces: {value3}, models: {value4}, connectors: {value5}, proxies: {value6}, credentials: {value7}, environment secrets: {value8} (inherited: {value9}), Skill sources: {value10}, favorites: {value11}, MCP sources: {value12}, entries: {value13}. Grants revoked: {value14}. Templates losing all grants: {value15}. {value16} Contact a system administrator to share again. Secrets may affect parent nodes and inheritance may extend to other teams or everyone at the root. This cannot be undone.',
-  'organizationUserManagementPage.deleteOrganization': 'Delete Organization',
-  'organizationUserManagementPage.deleteOrganization2': 'Delete organization',
-  'organizationUserManagementPage.cancel3': 'Cancel',
-  'organizationUserManagementPage.organizationManagement': 'Organization Management',
-  'organizationUserManagementPage.userManagement': 'User Management',
-  'organizationUserManagementPage.theOrganizationTreeDefinesPermissionInheritanceChild':
-    'The organization tree defines permission inheritance. Child organizations can be created under any manageable level.',
-  'organizationUserManagementPage.eachUserBelongsToOneOrganizationAnd':
-    'Each user belongs to one organization and must have a role.',
-  'organizationUserManagementPage.organization': 'Organization:',
-  'organizationUserManagementPage.user': 'User:',
-  'organizationUserManagementPage.enterAnOrganizationNameOrID': 'Name or ID',
-  'organizationUserManagementPage.enterAUsernameEmailOrDisplayName': 'Name or email',
-  'organizationUserManagementPage.role': 'Role:',
-  'organizationUserManagementPage.selectARole2': 'Select a role',
-  'organizationUserManagementPage.organization2': 'Organization:',
-  'organizationUserManagementPage.selectAnOrganization2': 'Select organization',
-  'organizationUserManagementPage.status': 'Status:',
-  'organizationUserManagementPage.selectAStatus': 'Select a status',
-  'organizationUserManagementPage.allStatuses': 'All Statuses',
-  'organizationUserManagementPage.enabled': 'Enabled',
-  'organizationUserManagementPage.disabled': 'Disabled',
-  'organizationUserManagementPage.refresh': 'Refresh',
-  'organizationUserManagementPage.createUser': 'Create user',
-  'organizationUserManagementPage.organizationName': 'Organization Name',
-  'organizationUserManagementPage.organizationID': 'Organization ID',
-  'organizationUserManagementPage.organizationDetails': 'Organization details',
-  'organizationUserManagementPage.userDetails': 'User details',
-  'organizationUserManagementPage.rootOrganization': 'Root organization',
-  'organizationUserManagementPage.actions': 'Actions',
-  'organizationUserManagementPage.edit': 'Edit',
-  'organizationUserManagementPage.addChild': 'Add child',
-  'organizationUserManagementPage.delete': 'Delete',
-  'organizationUserManagementPage.user2': 'User',
-  'organizationUserManagementPage.email': 'Email',
-  'organizationUserManagementPage.displayName': 'Display Name',
-  'organizationUserManagementPage.role2': 'Role',
-  'organizationUserManagementPage.organization3': 'Organization',
-  'organizationUserManagementPage.status2': 'Status',
-  'organizationUserManagementPage.enabled2': 'Enabled',
-  'organizationUserManagementPage.disabled2': 'Disabled',
-  'organizationUserManagementPage.actions2': 'Actions',
-  'organizationUserManagementPage.edit2': 'Edit',
-  'organizationUserManagementPage.resetPassword3': 'Reset password',
-  'organizationUserManagementPage.delete2': 'Delete',
-  'organizationUserManagementPage.createOrganization': 'Create Organization',
-  'organizationUserManagementPage.editOrganization': 'Edit Organization',
-  'organizationUserManagementPage.name': 'Name',
-  'organizationUserManagementPage.enterAnOrganizationName2': 'Enter an organization name',
-  'organizationUserManagementPage.parentOrganization': 'Parent Organization',
-  'organizationUserManagementPage.parentOrganization2': 'Parent Organization',
-  'organizationUserManagementPage.cancel4': 'Cancel',
-  'organizationUserManagementPage.createOrganization2': 'Create organization',
-  'organizationUserManagementPage.save': 'Save',
-  'organizationUserManagementPage.createUser2': 'Create User',
-  'organizationUserManagementPage.editUser': 'Edit User',
-  'organizationUserManagementPage.username': 'Username',
-  'organizationUserManagementPage.enterAUsername2': 'Enter a username',
-  'organizationUserManagementPage.email2': 'Email',
-  'organizationUserManagementPage.enterAnEmailAddressOptional': 'Enter an email address (optional)',
-  'organizationUserManagementPage.displayName2': 'Display Name',
-  'organizationUserManagementPage.enterADisplayNameOptional': 'Enter a display name (optional)',
-  'organizationUserManagementPage.role3': 'Role',
-  'organizationUserManagementPage.selectARole3': 'Select a role',
-  'organizationUserManagementPage.organization4': 'Organization',
-  'organizationUserManagementPage.selectAnOrganization3': 'Select an organization',
-  'organizationUserManagementPage.cancel5': 'Cancel',
-  'organizationUserManagementPage.createUser3': 'Create user',
-  'organizationUserManagementPage.save2': 'Save',
-  'organizationUserManagementPage.temporaryCredentialsAreShownOnlyOnceThe':
-    'Temporary credentials are shown only once. The user must change the password after the first sign-in.',
-  'organizationUserManagementPage.username2': 'Username',
-  'organizationUserManagementPage.temporaryPassword': 'Temporary Password',
-  'organizationUserManagementPage.copyUsernameAndPassword': 'Copy username and password',
-  'organizationUserManagementPage.done': 'Done',
-  'licenseManagementPage.enterprise': 'Enterprise',
-  'licenseManagementPage.personal': 'Community',
-  'licenseManagementPage.permanent': 'Permanent',
-  'licenseManagementPage.unableToGenerateLicenseRequestCode':
-    'Unable to generate license request code',
-  'licenseManagementPage.unableToLoadLicense': 'Unable to load license',
-  'licenseManagementPage.licenseRequestCodeCopied': 'License request code copied.',
-  'licenseManagementPage.unableToCopyCheckBrowserClipboardPermissions':
-    'Unable to copy. Check browser clipboard permissions.',
-  'licenseManagementPage.licenseImported': 'License imported',
-  'licenseManagementPage.unableToImportLicense': 'Unable to import license',
-  'licenseManagementPage.viewTheCurrentLicenseStatusAndImport':
-    'View the current license status and import a license bound to this deployment.',
-  'licenseManagementPage.license': 'License',
-  'licenseManagementPage.licenseStatus': 'License Status',
-  'licenseManagementPage.edition': 'Edition',
-  'licenseManagementPage.expired': 'Expired',
-  'licenseManagementPage.organization': 'Organization',
-  'licenseManagementPage.expires': 'Expires',
-  'licenseManagementPage.statusReason': 'Status Reason',
-  'licenseManagementPage.licenseRequestCode': 'License Request Code',
-  'licenseManagementPage.generating': 'Generating…',
-  'licenseManagementPage.generationFailed': 'Generation failed',
-  'licenseManagementPage.copyLicenseRequestCode': 'Copy license request code',
-  'licenseManagementPage.copy': 'Copy',
-  'licenseManagementPage.sendThisCodeToTheLicenseIssuer':
-    'Send this code to the license issuer to generate a license for this deployment. Reopening this page generates a new code.',
-  'licenseManagementPage.licenseDocument': 'License Document',
-  'licenseManagementPage.pasteTheCompleteLicenseDocument': 'Paste the complete license document',
-  'licenseManagementPage.importLicense': 'Import license',
-  ...Object.fromEntries(
-    Object.entries(resourceDetailsEnUS.generated.nodeRuntimeEnvironment).map(([key, value]) => [
-      `nodeRuntimeEnvironment.${key}`,
-      value
-    ])
-  ),
-  'skillErrors.SKILL_SOURCE_IN_USE':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_IN_USE,
-  'skillErrors.SKILL_SOURCE_LIMIT_EXCEEDED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_LIMIT_EXCEEDED,
-  'skillErrors.SKILL_SOURCE_QUERY_INVALID':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_QUERY_INVALID,
-  'skillErrors.SKILL_SOURCE_PROVIDER_UNSUPPORTED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_PROVIDER_UNSUPPORTED,
-  'skillErrors.SKILL_SOURCE_UNAVAILABLE':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_UNAVAILABLE,
-  'skillErrors.SKILL_SOURCE_ADDRESS_FORBIDDEN':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_ADDRESS_FORBIDDEN,
-  'skillErrors.SKILL_SOURCE_RATE_LIMITED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_RATE_LIMITED,
-  'skillErrors.SKILL_SOURCE_RESPONSE_INVALID':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_RESPONSE_INVALID,
-  'skillErrors.SKILL_SOURCE_DISABLED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_DISABLED,
-  'skillErrors.SKILL_SOURCE_NOT_FOUND':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_NOT_FOUND,
-  'skillErrors.SKILL_SOURCE_FORBIDDEN':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_SOURCE_FORBIDDEN,
-  'skillErrors.SKILL_FAVORITE_NOT_FOUND':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_FAVORITE_NOT_FOUND,
-  'skillErrors.SKILL_FAVORITE_FORBIDDEN':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_FAVORITE_FORBIDDEN,
-  'skillErrors.SKILL_INSTALL_FAILED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_INSTALL_FAILED,
-  'skillErrors.SKILL_INSTALL_STATUS_TIMEOUT':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_INSTALL_STATUS_TIMEOUT,
-  'skillErrors.SKILL_CONTENT_INVALID':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_CONTENT_INVALID,
-  'skillErrors.SKILL_INSTALL_INVALID_LINK':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_INSTALL_INVALID_LINK,
-  'skillErrors.SKILL_INSTALL_RECOVERY_REQUIRED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_INSTALL_RECOVERY_REQUIRED,
-  'skillErrors.SKILL_NAME_CONFLICT':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_NAME_CONFLICT,
-  'skillErrors.SKILL_TARGET_LIMIT_EXCEEDED':
-    skillConfigurationEnUS.generated.skillErrors.SKILL_TARGET_LIMIT_EXCEEDED,
-  'skillErrors.WORKSPACE_BUSY': skillConfigurationEnUS.generated.skillErrors.WORKSPACE_BUSY,
-  'skillErrors.WORKSPACE_SKILL_GIT_EXCLUDE_FAILED':
-    skillConfigurationEnUS.generated.skillErrors.WORKSPACE_SKILL_GIT_EXCLUDE_FAILED,
-  'skillErrors.NODE_REQUEST_TIMEOUT':
-    skillConfigurationEnUS.generated.skillErrors.NODE_REQUEST_TIMEOUT,
-  'skillErrors.NODE_OFFLINE': skillConfigurationEnUS.generated.skillErrors.NODE_OFFLINE
-};
-
-export const generatedEnUS = expandGeneratedMessages(generatedEnUSFlat);
+export const generatedEnUS = {
+  ...shared,
+  systemConfigurationPage: {
+    ...shared.systemConfigurationPage,
+    manageEnterpriseRuntimeSettings: 'Manage enterprise runtime settings.',
+    auditRetentionDays: 'Audit Retention Days',
+    theServerRemovesExpiredEventsInBatches:
+      'The server removes expired events in batches. Valid range: 1–3650 days.',
+    enterRetentionDays: 'Enter retention days'
+  },
+  settingsContent: {
+    ...shared.settingsContent,
+    unableToLoadOAuthBindings: 'Unable to load OAuth bindings',
+    unableToStartOAuthBinding: 'Unable to start OAuth binding',
+    unbindFromTheCurrentAccount: 'Unbind “{value0}” from the current account?',
+    unbindOAuth: 'Unbind OAuth',
+    oAuthBindingRemoved: 'OAuth binding removed',
+    unableToRemoveOAuthBinding: 'Unable to remove OAuth binding',
+    oAuthAccountBindings: 'OAuth Account Bindings',
+    oAuthAccountBindings2: 'OAuth Account Bindings',
+    refresh: 'Refresh',
+    identityProvider: 'Identity Provider',
+    status: 'Status',
+    bound: 'Bound',
+    notBound: 'Not Bound',
+    actions: 'Actions',
+    bind: 'Bind',
+    unbind: 'Unbind',
+    quickOpenFilesInTheCurrentWorkspace: 'Quick Open Workspaces, Sessions, Conversations, or Files',
+    switchTheInspectorToGitChanges: 'Switch the Inspector to Git Changes',
+    searchFileContentsInTheCurrentWorkspace: 'Search File Contents in the Current Workspace',
+    expandAndFocusTheSelectedWorkspaceTerminal: 'Expand and Focus the Selected Workspace Terminal'
+  },
+  enterpriseManagementService: {
+    systemAdministrator: 'System Administrator',
+    organizationAdministrator: 'Organization Administrator',
+    member: 'Member'
+  },
+  mcpCenterPanel: {
+    ...shared.mcpCenterPanel,
+    nodeVersionDoesNotSupportMCPUpgrade:
+      'Node version {value0} does not support MCP. Upgrade the node first.',
+    theMCPOperationDidNotCompleteTry: 'The MCP operation did not complete. Try again later.',
+    details2: 'Details',
+    details3: 'Details'
+  },
+  workbenchWorkspaceTreeController: {
+    ...shared.workbenchWorkspaceTreeController,
+    cleanupOldSessions: 'Clean up sessions',
+    inactiveDaysMustBeBetween: 'Enter a whole number of days from 1 to 365.',
+    cleanup: 'Clean up sessions',
+    oldSessionsCleanupCompleted:
+      'Old session cleanup completed: {value0} deleted ({value3}), {value1} skipped, {value2} failed.',
+    cleanupByRunner: 'by Agent: {value0}',
+    noSessionsDeleted: 'no Agent sessions deleted',
+    unableToCleanUpOldSessions: 'Unable to clean up sessions: {value0}'
+  },
+  skillCenterPage: {
+    ...shared.skillCenterPage,
+    enterprise: 'Enterprise',
+    organization: 'Organization',
+    showAll: 'Show all',
+    details2: 'Details',
+    details3: 'Details'
+  },
+  skillSourceManagementPage: {
+    ...shared.skillSourceManagementPage,
+    selectAnOrganization: 'Select an organization',
+    enterprise: 'Enterprise',
+    organization: 'Organization',
+    manageExternalSourcesAndAddSkillsTo:
+      'Manage external sources and add skills to personal, organization, or enterprise catalogs.',
+    details: 'Details',
+    version: 'Version',
+    details2: 'Details',
+    organization2: 'Organization',
+    enterprise2: 'Enterprise',
+    organization3: 'Organization',
+    selectAManageableOrganization: 'Select organization',
+    organizationMembers: 'Organization Members',
+    enterpriseMembers: 'Enterprise Members',
+    organization4: 'Organization',
+    selectAManageableOrganization2: 'Select organization'
+  },
+  mcpSourceManagementPage: {
+    ...shared.mcpSourceManagementPage,
+    selectAnOrganization: 'Select an organization',
+    selectAnOrganization2: 'Select an organization',
+    theMCPSourceOperationDidNotComplete: 'The MCP source operation did not complete.',
+    enterprise: 'Enterprise',
+    organization: 'Organization',
+    manageRegistrySourcesAndAddMCPServers:
+      'Manage registry sources and add MCP servers to personal, organization, or enterprise catalogs.',
+    version: 'Version',
+    details: 'Details',
+    version2: 'Version',
+    details2: 'Details',
+    organization2: 'Organization',
+    enterprise2: 'Enterprise',
+    organization3: 'Organization',
+    organization4: 'Organization',
+    enterprise3: 'Enterprise',
+    organization5: 'Organization'
+  },
+  auditManagementPage: {
+    managementOperation: 'Management Operation',
+    conversationInput: 'Conversation Input',
+    administratorInitialized: 'Administrator Initialized',
+    signInSucceeded: 'Sign-in Succeeded',
+    signInFailed: 'Sign-in Failed',
+    signInRateLimited: 'Sign-in Rate Limited',
+    signInSessionEvicted: 'Sign-in Session Evicted',
+    signedOut: 'Signed Out',
+    userSessionRevoked: 'User Session Revoked',
+    passwordChanged: 'Password Changed',
+    passwordReset: 'Password Reset',
+    userPasswordResetByAdministrator: 'User Password Reset by Administrator',
+    userCreated: 'User Created',
+    userCreatedByAdministrator: 'User Created by Administrator',
+    userDeleted: 'User Deleted',
+    userDeletedByAdministrator: 'User Deleted by Administrator',
+    nodeRegistered: 'Node Registered',
+    nodeRegistrationTokenCreated: 'Node Registration Key Created',
+    nodeRevoked: 'Node Revoked',
+    nodeDeleted: 'Node Deleted',
+    environmentSecretCreated: 'Environment Secret Created',
+    environmentSecretReplaced: 'Environment Secret Replaced',
+    environmentSecretDeleted: 'Environment Secret Deleted',
+    approvalDecided: 'Approval Decided',
+    agentInputRequestAnswered: 'Agent Input Request Answered',
+    sessionInterruptRequested: 'Session Interrupt Requested',
+    licenseImported: 'License Imported',
+    resourceGrant: 'Resource Grant',
+    resourceOwnershipChanged: 'Resource Ownership Changed',
+    oAuthIdentityBound: 'OAuth Identity Bound',
+    oAuthIdentityUnbound: 'OAuth Identity Unbound',
+    create: 'Create',
+    update: 'Update',
+    delete: 'Delete',
+    view: 'View',
+    sendMessage: 'Send Message',
+    import: 'Import',
+    export: 'Export',
+    grant: 'Grant',
+    revokeGrant: 'Revoke Grant',
+    workspace: 'Workspace',
+    session: 'Session',
+    conversation: 'Conversation',
+    terminal: 'Terminal',
+    file: 'File',
+    node: 'Node',
+    organization: 'Organization',
+    user: 'User',
+    oAuthProvider: 'OAuth Provider',
+    resource: 'Resource',
+    create2: 'Create',
+    start: 'Start',
+    open: 'Open',
+    update2: 'Update',
+    save: 'Save',
+    delete2: 'Delete',
+    remove: 'Remove',
+    close: 'Close',
+    cancel: 'Cancel',
+    interrupt: 'Interrupt',
+    respond: 'Respond',
+    decide: 'Decide',
+    restore: 'Restore',
+    execute: 'Execute',
+    reorder: 'Reorder',
+    pause: 'Pause',
+    resume: 'Resume',
+    sendMessage2: 'Send Message',
+    success: 'Success',
+    denied: 'Denied',
+    failed: 'Failed',
+    user2: 'User',
+    organization2: 'Organization',
+    enterprise: 'Enterprise',
+    node2: 'Node',
+    workspace2: 'Workspace',
+    session2: 'Session',
+    run: 'Run',
+    password: 'Password',
+    system: 'System',
+    requestID: 'Request ID',
+    operationID: 'Operation ID',
+    targetType: 'Target Type',
+    targetID: 'Target ID',
+    organizationID: 'Organization ID',
+    nodeID: 'Node ID',
+    workspaceID: 'Workspace ID',
+    sessionID: 'Session ID',
+    runID: 'Run ID',
+    clientMessageID: 'Client Message ID',
+    queueItemID: 'Queue Item ID',
+    inputMode: 'Input Mode',
+    insufficientPermissions: 'Insufficient Permissions',
+    licenseManagementFrozen: 'License Management Frozen',
+    requestValidationFailed: 'Request Validation Failed',
+    requestOriginNotAllowed: 'Request Origin Not Allowed',
+    executeRunnerCommand: 'Execute Agent Command',
+    createNodeRegistrationToken: 'Create Node Registration Key',
+    pushNodeUpgrade: 'Push Node Upgrade',
+    cancelNodeUpgrade: 'Cancel Node Upgrade',
+    createResourceGrant: 'Create Resource Grant',
+    createOAuthProvider: 'Create OAuth Provider',
+    importLicense: 'Import License',
+    createExecute: 'Create/Execute',
+    replace: 'Replace',
+    update3: 'Update',
+    delete3: 'Delete',
+    organization3: 'Organization',
+    managedObject: 'Managed Object',
+    enterpriseUser: 'Enterprise User',
+    node3: 'Node',
+    workspace3: 'Workspace',
+    resourceGrant2: 'Resource Grant',
+    oAuthProvider2: 'OAuth Provider',
+    systemConfiguration: 'System Configuration',
+    secret: 'Secret',
+    nodeRegistrationToken: 'Node Registration Key',
+    runnerProfile: 'Agent Profile',
+    runnerCommand: 'Agent Command',
+    auditEvent: 'Audit Event',
+    authentication: 'Authentication',
+    systemOperation: 'System Operation',
+    systemOperation2: 'System Operation',
+    unableToLoadAuditEvents: 'Unable to load audit events',
+    auditLog: 'Audit Log',
+    recordsOperationsAndRelatedIDsWithoutStoring:
+      'Records operations and related IDs without storing conversation or terminal content.',
+    timeRange: 'Time Range:',
+    to: 'to',
+    startTime: 'Start Time',
+    endTime: 'End Time',
+    refresh: 'Refresh',
+    exportCSV: 'Export CSV',
+    time: 'Time',
+    event: 'Event',
+    actor: 'Actor',
+    result: 'Result',
+    actions: 'Actions',
+    view2: 'View',
+    loadMore: 'Load More',
+    auditDetails: 'Audit Details',
+    auditEventId: 'Audit event ID',
+    event2: 'Event',
+    time2: 'Time',
+    actor2: 'Actor',
+    authentication2: 'Authentication',
+    result2: 'Result',
+    sharedConversationInputAccepted: 'Shared conversation input accepted',
+    sharedConversationInputRejected: 'Shared conversation input rejected',
+    sharedConversationQueueUpdated: 'Shared conversation queue updated',
+    sharedConversationQueueDeleted: 'Shared conversation queue deleted',
+    sharedConversationQueueReordered: 'Shared conversation queue reordered',
+    sharedConversationQueueExecuteRequested: 'Shared conversation queue execute requested',
+    conversationHostingDisabled: 'Conversation hosting disabled',
+    conversationHostingStorageInspected: 'Conversation hosting storage inspected',
+    sessionPublicID: 'Public session ID',
+    conversationTitle: 'Conversation title',
+    userMessage: 'User message',
+    errorCode: 'Error code',
+    inputModeNewSession: 'New session',
+    inputModeSend: 'Send message',
+    inputModeContinue: 'Continue run',
+    inputModeSteer: 'Steer run',
+    inputModeQueue: 'Queue message',
+    inputModeReplaceCurrent: 'Replace current run',
+    inputModeRunNow: 'Run now',
+    inputModeUserInputResponse: 'Respond to run input',
+    inputModeEditQueue: 'Edit queued message',
+    inputModeDeleteQueue: 'Delete queued message',
+    inputModeReorderQueue: 'Reorder queue',
+    inputModeExecuteQueue: 'Execute queued message',
+    inputModePauseQueue: 'Pause queue',
+    inputModeResumeQueue: 'Resume queue'
+  },
+  workspaceTree: {
+    ...shared.workspaceTree,
+    cleanupSessions: 'Clean up sessions',
+    unregister: 'Remove {value0}',
+    unregisterWorkspace: 'Remove workspace'
+  },
+  nodeManagementPage: {
+    unableToDeleteNode: 'Unable to delete node',
+    deleteNodeItMustBeRegisteredAgain:
+      'Delete node “{value0}”? It must be registered again before it can be used.',
+    deleteNode: 'Delete Node',
+    deleteNode2: 'Delete Node',
+    cancel: 'Cancel',
+    disabled: 'Disabled',
+    online: 'Online',
+    offline: 'Offline',
+    noHeartbeat: 'No heartbeat',
+    available: 'Available',
+    nodeManagement: 'Node Management',
+    viewNodeRegistrationStatusAndRemoveNodes: 'View node registration status and remove nodes.',
+    selectOwner: 'Select owner',
+    selectStatus: 'Select status',
+    online2: 'Online',
+    offline2: 'Offline',
+    disabled2: 'Disabled',
+    node: 'Node',
+    owner: 'Owner',
+    platform: 'Platform',
+    nodeVersion: 'Node Version',
+    status: 'Status',
+    actions: 'Actions',
+    details: 'Details',
+    delete: 'Delete',
+    nodeDetails: 'Node Details',
+    name: 'Name',
+    owner2: 'Owner',
+    registeredAddress: 'Registered Address',
+    status2: 'Status',
+    system: 'System',
+    nodeVersion2: 'Node Version',
+    toolEnvironment: 'Tool Environment',
+    supportedAgents: 'Supported Agents',
+    none: 'None',
+    lastHeartbeat: 'Last Heartbeat'
+  },
+  oAuthManagementPage: {
+    oAuthURLsMustUseHTTPS: 'OAuth URLs must use HTTPS',
+    enterAValidOAuthURL: 'Enter a valid OAuth URL',
+    enterAProviderKey: 'Enter a provider key',
+    theProviderKeyCanContainOnlyLowercase:
+      'The provider key can contain only lowercase letters, numbers, and hyphens',
+    enterADisplayName: 'Enter a display name',
+    theDisplayNameCannotExceed128Characters: 'The display name cannot exceed 128 characters',
+    enterTheClientID: 'Enter the Client ID',
+    theClientIDCannotExceed512Characters: 'The Client ID cannot exceed 512 characters',
+    enterTheClientSecret: 'Enter the Client Secret',
+    enterTheAuthorizationURL: 'Enter the authorization URL',
+    enterTheTokenURL: 'Enter the token URL',
+    enterTheUserInfoURL: 'Enter the UserInfo URL',
+    scopesCanContainUpTo32Entries: 'Scopes can contain up to 32 entries of 128 characters each',
+    selectAPKCEMode: 'Select a PKCE mode',
+    selectHowToSendTheClientSecret: 'Select how to send the Client Secret',
+    enterTheExternalUserIDJSONPointer: 'Enter the external user ID JSON Pointer',
+    enterAValidJSONPointerSuchAs: 'Enter a valid JSON Pointer, such as /data/open_id',
+    enterAValidJSONPointer: 'Enter a valid JSON Pointer',
+    enterAValidJSONPointer2: 'Enter a valid JSON Pointer',
+    unableToLoadOAuthProviders: 'Unable to load OAuth providers',
+    enterTheClientSecret2: 'Enter the Client Secret',
+    oAuthProviderSavedTestItBeforeEnabling: 'OAuth provider saved. Test it before enabling it.',
+    unableToSaveOAuthProvider: 'Unable to save OAuth provider',
+    configurationTestPassed: 'Configuration test passed',
+    oAuthConfigurationTestFailed: 'OAuth configuration test failed',
+    unableToUpdateProviderStatus: 'Unable to update provider status',
+    deleteOAuthProvider: 'Delete OAuth provider “{value0}”?',
+    deleteOAuthProvider2: 'Delete OAuth Provider',
+    delete: 'Delete',
+    cancel: 'Cancel',
+    unableToDeleteOAuthProvider: 'Unable to delete OAuth provider',
+    oAuthConfiguration: 'OAuth Configuration',
+    mapExternalIdentitiesOnlyFromTheToken:
+      'Map external identities only from the token response. Each provider uses a unique key and callback.',
+    provider: 'Provider:',
+    enterAProviderNameOrKey: 'Name or key',
+    refresh: 'Refresh',
+    addProvider: 'Add provider',
+    provider2: 'Provider',
+    providerKey: 'Provider Key',
+    autoProvisioning: 'Auto Provisioning',
+    rootOrganizationMEMBER: 'New users join the root organization as members',
+    updateOAuthProviderStatus: 'Update OAuth Provider Status',
+    confirmDisableOAuthProvider:
+      'Disable OAuth provider “{value0}”? Users can no longer sign in through it.',
+    confirmEnableOAuthProvider: 'Enable OAuth provider “{value0}”? Users can sign in through it.',
+    off: 'Off',
+    status: 'Status',
+    enabled: 'Enabled',
+    untested: 'Untested',
+    disabled: 'Disabled',
+    actions: 'Actions',
+    edit: 'Edit',
+    test: 'Test',
+    disable: 'Disable',
+    enable: 'Enable',
+    delete2: 'Delete',
+    editOAuthProvider: 'Edit OAuth Provider',
+    addOAuthProvider: 'Add OAuth Provider',
+    providerKey2: 'Provider Key',
+    forExampleFeishu: 'For example, feishu',
+    displayName: 'Display Name',
+    enterADisplayName2: 'Enter a display name',
+    callbackURL: 'Callback URL',
+    enterTheClientID2: 'Enter the Client ID',
+    leaveBlankToKeepTheCurrentValue: 'Leave blank to keep the current value',
+    required: 'Required',
+    authorizationURL: 'Authorization URL',
+    enterTheOAuthAuthorizationURL: 'Enter the OAuth authorization URL',
+    tokenURL: 'Token URL',
+    enterTheOAuthTokenURL: 'Enter the OAuth token URL',
+    userInfoURL: 'UserInfo URL',
+    enterTheOAuthUserInfoURL: 'Enter the OAuth UserInfo URL',
+    scopesOnePerLine: 'Scopes (one per line)',
+    enterOneScopePerLine: 'Enter one scope per line',
+    externalUserIDJSONPointer: 'External User ID JSON Pointer',
+    emailJSONPointerOptional: 'Email JSON Pointer (Optional)',
+    leaveBlankToSkipExistingAccountMatching: 'Leave blank to skip existing-account matching',
+    nameJSONPointerOptional: 'Name JSON Pointer (Optional)',
+    forExampleDataName: 'For example, /data/name',
+    selectAPKCEMode2: 'Select a PKCE mode',
+    required2: 'Required',
+    supported: 'Supported',
+    disabled2: 'Disabled',
+    clientSecretMethod: 'Client Secret Method',
+    selectAMethod: 'Select a method',
+    allowAutoProvisioningNewUsersAreCreated:
+      'Allow auto provisioning (new users join the root organization as members)',
+    cancel2: 'Cancel',
+    saveAndDisable: 'Save and disable'
+  },
+  workbenchSurface: {
+    ...shared.workbenchSurface,
+    theEnterpriseLicenseIsFrozenConfiguredResources:
+      'The enterprise license is frozen. Configured resources continue running, but management writes are disabled. Import a new license in System Information.',
+    theEnterpriseLicenseIsFrozenConfiguredResources2:
+      'The enterprise license is frozen. Configured resources continue running, but management writes are disabled. Contact your enterprise administrator to update the license.'
+  },
+  resourceSharingPage: {
+    ...shared.resourceSharingPage,
+    selectATargetOrganization: 'Select a target organization',
+    selectATargetUser: 'Select a target user',
+    unableToLoadGrants: 'Unable to load grants',
+    unableToCreateGrant: 'Unable to create grant',
+    afterRevocationTheTargetImmediatelyLosesDirect:
+      '“{target}” will immediately lose the direct grant for “{resource}”.',
+    revokeGrant: 'Revoke Grant',
+    revoke: 'Revoke',
+    cancel3: 'Cancel',
+    ownershipDeterminesManagementScopeGrantsProvideFull:
+      'Ownership determines management scope. Grants provide full access, and node grants automatically cover its workspaces.',
+    ownerType: 'Owner Type:',
+    selectAnOwnerType: 'Owner type',
+    organization: 'Organization',
+    organization2: 'Organization:',
+    selectAnOwnerOrganization: 'Select',
+    details: 'Details',
+    manageGrants: 'Manage grants',
+    selectAnOrganization: 'Select an organization',
+    close: 'Close',
+    deleteNode3: 'Delete Node',
+    unregisterWorkspace3: 'Remove Workspace',
+    selectAnOwner: 'Select an owner',
+    personal5: 'Personal',
+    resets: 'Resets: ',
+    updated: 'Updated',
+    close3: 'Close',
+    resourceGrants: 'Resource Grants',
+    targetType: 'Target Type',
+    selectATargetType: 'Select a target type',
+    organization3: 'Organization',
+    user: 'User',
+    entireEnterprise: 'Entire Enterprise',
+    targetOrganization: 'Target Organization',
+    selectATargetOrganization2: 'Select a target organization',
+    targetUser: 'Target User',
+    selectATargetUser2: 'Select a target user',
+    targetType2: 'Target Type',
+    entireEnterprise2: 'Entire Enterprise',
+    user2: 'User',
+    organization4: 'Organization',
+    target: 'Target',
+    entireEnterprise3: 'Entire Enterprise',
+    actions2: 'Actions',
+    revoke2: 'Revoke',
+    close4: 'Close',
+    grantAccess: 'Grant Access'
+  },
+  environmentSecretManager: {
+    ...shared.environmentSecretManager,
+    selectAnOrganization: 'Select an organization',
+    organization: 'Organization',
+    public: 'Public',
+    private: 'Private',
+    personal3: 'Personal',
+    node2: 'Node',
+    organization2: 'Organization',
+    visibility2: 'Visibility',
+    selectVisibility: 'Select visibility',
+    privateThisOrganizationOnly: 'Private (this organization only)',
+    publicInheritedByChildOrganizations: 'Public (inherited by child organizations)',
+    organization3: 'Organization',
+    selectAnOrganization2: 'Select an organization'
+  },
+  nodeDetailsDialogs: {
+    ...shared.nodeDetailsDialogs,
+    deleteNode: 'Delete Node'
+  },
+  workspaceRegistrationPicker: {
+    ...shared.workspaceRegistrationPicker,
+    resourceOwner: 'Resource Owner',
+    personal: 'Personal',
+    mEMBERUsersCannotCreateOrganizationWorkspaces:
+      'MEMBER users cannot create organization workspaces'
+  },
+  secretManagementPage: {
+    ...shared.secretManagementPage,
+    unableToLoadOrganizations: 'Unable to load organizations',
+    managePersonalAndOrganizationEnvironmentSecretsManage:
+      'Manage sensitive information required by Agents and terminals at personal and organization scopes. It is injected through environment variables when new Agent runs and terminals start. Manage Node environment secrets in Node details.'
+  },
+  organizationUserManagementPage: {
+    enterAnOrganizationName: 'Enter an organization name',
+    theOrganizationNameCannotExceed128Characters:
+      'The organization name cannot exceed 128 characters',
+    enterAUsername: 'Enter a username',
+    theUsernameCannotExceed80Characters: 'The username cannot exceed 80 characters',
+    enterAValidEmailAddress: 'Enter a valid email address',
+    theEmailAddressCannotExceed254Characters: 'The email address cannot exceed 254 characters',
+    theDisplayNameCannotExceed80Characters: 'The display name cannot exceed 80 characters',
+    selectARole: 'Select a role',
+    selectAnOrganization: 'Select an organization',
+    unableToLoadOrganizationsAndUsers: 'Unable to load organizations and users',
+    unableToSaveOrganization: 'Unable to save organization',
+    userCreated: 'User Created',
+    unableToCreateUser: 'Unable to create user',
+    userUpdated: 'User updated',
+    unableToUpdateUser: 'Unable to update user',
+    resetThePasswordForExistingSessionsWill:
+      '“{value0}” will be signed out everywhere and must change the temporary password at next sign-in.',
+    resetPassword: 'Reset Password',
+    resetPassword2: 'Reset password',
+    cancel: 'Cancel',
+    passwordReset: 'Password Reset',
+    usernamePassword: 'Username: {value0}\nPassword: {value1}',
+    usernameAndPasswordCopied: 'Username and password copied.',
+    unableToAccessTheClipboardCopyThe:
+      'Unable to access the clipboard. Copy the username and password manually.',
+    suspend: 'Suspend',
+    restore: 'Restore',
+    suspendConfirm:
+      'Suspend “{value0}”? Sign-in sessions, API keys and unused registration tokens will be revoked. Automations will pause. Personal data will be retained.',
+    restoreConfirm:
+      'Restore “{value0}”? A new sign-in is required. Old API keys stay revoked and automations must be restarted manually.',
+    deletingRemovesPersonalNodesPersonalWorkspacesSessions:
+      'Deleting “{value0}” removes {value1} personal nodes, {value2} personal workspaces, {value3} sessions, {value4} external identities, and {value5} direct grants from the server. Directories and files on node hosts are not deleted. Also removes automations ({value6}), models ({value7}), connectors ({value8}), credentials ({value9}), environment secrets ({value10}), apps and their data ({value11}), conversation entries ({value12}), projects ({value13}), proxies ({value14}), subscriptions ({value15}), memory and usage. This cannot be undone. SSO may still create a new account.',
+    deleteUser: 'Delete User',
+    deleteUser2: 'Delete user',
+    cancel2: 'Cancel',
+    deleteItsOrganizationResourcesWillBeTransferred:
+      'Delete “{value0}” and move resources to “{value1}”? Nodes: {value2}, workspaces: {value3}, models: {value4}, connectors: {value5}, proxies: {value6}, credentials: {value7}, environment secrets: {value8} (inherited: {value9}), Skill sources: {value10}, favorites: {value11}, MCP sources: {value12}, entries: {value13}. Grants revoked: {value14}. Templates losing all grants: {value15}. {value16} Contact a system administrator to share again. Secrets may affect parent nodes and inheritance may extend to other teams or everyone at the root. This cannot be undone.',
+    deleteOrganization: 'Delete Organization',
+    deleteOrganization2: 'Delete organization',
+    cancel3: 'Cancel',
+    organizationManagement: 'Organization Management',
+    userManagement: 'User Management',
+    theOrganizationTreeDefinesPermissionInheritanceChild:
+      'The organization tree defines permission inheritance. Child organizations can be created under any manageable level.',
+    eachUserBelongsToOneOrganizationAnd:
+      'Each user belongs to one organization and must have a role.',
+    organization: 'Organization:',
+    user: 'User:',
+    enterAnOrganizationNameOrID: 'Name or ID',
+    enterAUsernameEmailOrDisplayName: 'Name or email',
+    role: 'Role:',
+    selectARole2: 'Select a role',
+    organization2: 'Organization:',
+    selectAnOrganization2: 'Select organization',
+    status: 'Status:',
+    selectAStatus: 'Select a status',
+    allStatuses: 'All Statuses',
+    enabled: 'Enabled',
+    disabled: 'Disabled',
+    refresh: 'Refresh',
+    createUser: 'Create user',
+    organizationName: 'Organization Name',
+    organizationID: 'Organization ID',
+    organizationDetails: 'Organization details',
+    userDetails: 'User details',
+    rootOrganization: 'Root organization',
+    actions: 'Actions',
+    edit: 'Edit',
+    addChild: 'Add child',
+    delete: 'Delete',
+    user2: 'User',
+    email: 'Email',
+    displayName: 'Display Name',
+    role2: 'Role',
+    organization3: 'Organization',
+    status2: 'Status',
+    enabled2: 'Enabled',
+    disabled2: 'Disabled',
+    actions2: 'Actions',
+    edit2: 'Edit',
+    resetPassword3: 'Reset password',
+    delete2: 'Delete',
+    createOrganization: 'Create Organization',
+    editOrganization: 'Edit Organization',
+    name: 'Name',
+    enterAnOrganizationName2: 'Enter an organization name',
+    parentOrganization: 'Parent Organization',
+    parentOrganization2: 'Parent Organization',
+    cancel4: 'Cancel',
+    createOrganization2: 'Create organization',
+    save: 'Save',
+    createUser2: 'Create User',
+    editUser: 'Edit User',
+    username: 'Username',
+    enterAUsername2: 'Enter a username',
+    email2: 'Email',
+    enterAnEmailAddressOptional: 'Enter an email address (optional)',
+    displayName2: 'Display Name',
+    enterADisplayNameOptional: 'Enter a display name (optional)',
+    role3: 'Role',
+    selectARole3: 'Select a role',
+    organization4: 'Organization',
+    selectAnOrganization3: 'Select an organization',
+    cancel5: 'Cancel',
+    createUser3: 'Create user',
+    save2: 'Save',
+    temporaryCredentialsAreShownOnlyOnceThe:
+      'Temporary credentials are shown only once. The user must change the password after the first sign-in.',
+    username2: 'Username',
+    temporaryPassword: 'Temporary Password',
+    copyUsernameAndPassword: 'Copy username and password',
+    done: 'Done'
+  },
+  licenseManagementPage: {
+    enterprise: 'Enterprise',
+    personal: 'Community',
+    permanent: 'Permanent',
+    unableToGenerateLicenseRequestCode: 'Unable to generate license request code',
+    unableToLoadLicense: 'Unable to load license',
+    licenseRequestCodeCopied: 'License request code copied.',
+    unableToCopyCheckBrowserClipboardPermissions:
+      'Unable to copy. Check browser clipboard permissions.',
+    licenseImported: 'License imported',
+    unableToImportLicense: 'Unable to import license',
+    viewTheCurrentLicenseStatusAndImport:
+      'View the current license status and import a license bound to this deployment.',
+    license: 'License',
+    licenseStatus: 'License Status',
+    edition: 'Edition',
+    expired: 'Expired',
+    organization: 'Organization',
+    expires: 'Expires',
+    statusReason: 'Status Reason',
+    licenseRequestCode: 'License Request Code',
+    generating: 'Generating…',
+    generationFailed: 'Generation failed',
+    copyLicenseRequestCode: 'Copy license request code',
+    copy: 'Copy',
+    sendThisCodeToTheLicenseIssuer:
+      'Send this code to the license issuer to generate a license for this deployment. Reopening this page generates a new code.',
+    licenseDocument: 'License Document',
+    pasteTheCompleteLicenseDocument: 'Paste the complete license document',
+    importLicense: 'Import license'
+  }
+} as const;

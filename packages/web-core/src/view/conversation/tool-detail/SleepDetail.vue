@@ -3,9 +3,12 @@ import '../conversation-detail.css';
 import { computed } from 'vue';
 import { translate } from '../../../service/locale-preference-service.js';
 import type { ToolPresentation } from '@myagentroam/protocol';
-import type { readToolOutput } from '../../../util/tool-presentation.js';
+import {
+  durationLabel,
+  toolOutputText,
+  type readToolOutput
+} from '../../../util/tool-presentation.js';
 type Output = ReturnType<typeof readToolOutput>;
-import { durationLabel } from '../../../util/tool-presentation.js';
 const props = defineProps<{
   compactDetail: Extract<ToolPresentation, { kind: 'SLEEP' }>;
   toolName?: string | undefined;
@@ -16,12 +19,7 @@ const props = defineProps<{
   errorMessage?: string | undefined;
   permissionReason?: string | undefined;
 }>();
-const outputText = computed(() =>
-  props.genericOutput?.blocks
-    .map((block) => block.text)
-    .filter(Boolean)
-    .join('\n')
-);
+const outputText = computed(() => toolOutputText(props.genericOutput));
 const compactShowsOutput = computed(
   () =>
     ['FAILED', 'DECLINED', 'CANCELLED', 'INTERRUPTED'].includes(props.status) ||

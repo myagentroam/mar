@@ -2335,10 +2335,14 @@ test('File deliveries keep images in delivery order with compact, aligned icons'
         image: item.querySelector('img')?.getBoundingClientRect().width
       }))
     );
-    for (const [i, box] of boxes.entries()) {
-      expect(box.title).toBe(boxes[0].title);
-      expect(box.row.height).toBe(boxes[0].row.height);
-      if (i) expect(box.row.top).toBeGreaterThan(boxes[i - 1].row.bottom);
+    const first = boxes[0];
+    if (!first) throw new Error('Expected file delivery rows');
+    let previousBottom: number | undefined;
+    for (const box of boxes) {
+      expect(box.title).toBe(first.title);
+      expect(box.row.height).toBe(first.row.height);
+      if (previousBottom !== undefined) expect(box.row.top).toBeGreaterThan(previousBottom);
+      previousBottom = box.row.bottom;
       if (box.image !== undefined) expect(box.image).toBeLessThanOrEqual(44);
     }
   };
@@ -2393,15 +2397,14 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   const columns = () =>
     files.evaluateAll((rows) => new Set(rows.map((row) => row.getBoundingClientRect().x)).size);
   const checkGaps = async () => {
-    const gaps = await page
-      .locator('.artifact')
-      .evaluateAll((cards) =>
-        cards
-          .slice(1)
-          .map(
-            (card, i) => card.getBoundingClientRect().top - cards[i].getBoundingClientRect().bottom
-          )
-      );
+    const gaps = await page.locator('.artifact').evaluateAll((cards) =>
+      cards.flatMap((card, i) => {
+        const previous = cards[i - 1];
+        return previous
+          ? [card.getBoundingClientRect().top - previous.getBoundingClientRect().bottom]
+          : [];
+      })
+    );
     expect(gaps).toHaveLength(4);
     for (const gap of gaps) expect(gap).toBeCloseTo(8, 3);
   };
@@ -2657,8 +2660,8 @@ test('Mini App artifact opens only on demand and switches surface without changi
         .locator('body')
         .evaluate(() =>
           (
-            window as Window & { mar: { app: { context: { get(): unknown } } } }
-          ).mar.app.context.get()
+            window as Window & { mar?: { app: { context: { get(): unknown } } } }
+          ).mar?.app.context.get()
         )
     ).toMatchObject({ surface, apiRevision: 1 });
   }

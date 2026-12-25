@@ -1,6 +1,19 @@
+import { isPlainRecord } from '../../util/records.js';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { forEachJsonlRecord, type JsonlBackwardWindow } from '../../native-jsonl-reader.js';
+import {
+  compact,
+  fallbackSessionId,
+  firstString,
+  isHiddenTranscriptRecord,
+  messageText,
+  nestedString,
+  roleOf,
+  timestampOf,
+  unsupportedTranscriptItems,
+  workspacePath
+} from '../../native-transcript-record.js';
 import type {
   NativeTranscriptAdapter,
   ParsedNativeTranscript,
@@ -31,7 +44,7 @@ function parse(_path: string, window: JsonlBackwardWindow): ParsedNativeTranscri
     id ??= sessionId(value);
   });
   forEachJsonlRecord(truncated ? window.pageContent : content, (value) => {
-    if (value['type'] === 'event_msg' && isRecord(value['payload'])) {
+    if (value['type'] === 'event_msg' && isPlainRecord(value['payload'])) {
       const payload = value['payload'];
       if (payload['type'] === 'task_started')
         codexTurnId = typeof payload['turn_id'] === 'string' ? payload['turn_id'] : undefined;
@@ -49,7 +62,7 @@ function parse(_path: string, window: JsonlBackwardWindow): ParsedNativeTranscri
     const generatedImage = codexGeneratedImageEvent(value);
     if (generatedImage !== undefined) items.push(generatedImage);
     const sourceItemId = codexTranscriptSourceItemId(value, codexTurnId);
-    for (const parsedItem of transcriptItems(value)) {
+    for (const parsedItem of transcriptRecordItems(value)) {
       const item = {
         ...parsedItem,
         ...(sourceItemId === undefined ? {} : { sourceItemId }),
@@ -100,19 +113,14 @@ type NativeToolResult = {
 
 function derivedTranscriptRecord(value: Record<string, unknown>): boolean {
   if (value['type'] !== 'session_meta') return false;
-  const payload = isRecord(value['payload']) ? value['payload'] : undefined;
+  const payload = isPlainRecord(value['payload']) ? value['payload'] : undefined;
   if (payload === undefined) return false;
   if (payload['thread_source'] === 'subagent') return true;
   const source = payload['source'];
   return (
     source === 'subagent' ||
-    (isRecord(source) && (source['kind'] === 'subagent' || isRecord(source['subagent'])))
+    (isPlainRecord(source) && (source['kind'] === 'subagent' || isPlainRecord(source['subagent'])))
   );
-}
-function transcriptItems(
-  record: Record<string, unknown>
-): readonly (NativeTranscriptItem | NativeToolResult)[] {
-  return transcriptRecordItems(record);
 }
 function transcriptRecordItems(
   record: Record<string, unknown>
@@ -128,7 +136,7 @@ function transcriptRecordItems(
   ];
   const role = roleOf(record);
   if (role === undefined) return values;
-  const rawText = messageText(textOf(record) ?? '');
+  const rawText = messageText(record);
   if (rawText.length === 0) return values;
   // Codex transcripts can contain the host's injected AGENTS.md and runtime
   // context as a `user` item before the first actual prompt.  It is neither a
@@ -212,7 +220,7 @@ function codexToolResultsOf(
 }
 
 function codexToolPayload(record: Record<string, unknown>): Record<string, unknown> | undefined {
-  return record['type'] === 'response_item' && isRecord(record['payload'])
+  return record['type'] === 'response_item' && isPlainRecord(record['payload'])
     ? record['payload']
     : undefined;
 }
@@ -220,7 +228,7 @@ function codexToolPayload(record: Record<string, unknown>): Record<string, unkno
 function codexGeneratedImageEvent(
   record: Record<string, unknown>
 ): NativeTranscriptToolCall | undefined {
-  if (record['type'] !== 'event_msg' || !isRecord(record['payload'])) return undefined;
+  if (record['type'] !== 'event_msg' || !isPlainRecord(record['payload'])) return undefined;
   const payload = record['payload'];
   if (
     payload['type'] !== 'image_generation_end' ||
@@ -252,7 +260,7 @@ function codexToolOutput(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const text = value.flatMap((block) => {
     if (typeof block === 'string') return [block];
-    if (!isRecord(block)) return [];
+    if (!isPlainRecord(block)) return [];
     const direct = firstString(block, ['text', 'content']);
     return direct === undefined ? [] : [codexVisibleToolText(direct)];
   });
@@ -300,7 +308,7 @@ function codexImagePlaceholders(value: unknown): readonly NativeTranscriptImageA
       for (const entry of current) visit(entry, depth + 1);
       return;
     }
-    if (!isRecord(current)) return;
+    if (!isPlainRecord(current)) return;
     const type = typeof current['type'] === 'string' ? current['type'] : '';
     if (type === 'input_text' && typeof current['text'] === 'string') {
       const mime = /["']image_url["']\s*:\s*["']data:(image\/[^;,"']+)[;,]/.exec(
@@ -309,7 +317,7 @@ function codexImagePlaceholders(value: unknown): readonly NativeTranscriptImageA
       if (mime !== undefined)
         attachments.push({ name: `image-${attachments.length + 1}.${imageExtension(mime)}`, mime });
     }
-    const imageUrl = isRecord(current['image_url'])
+    const imageUrl = isPlainRecord(current['image_url'])
       ? firstString(current['image_url'], ['url'])
       : typeof current['image_url'] === 'string'
         ? current['image_url']
@@ -361,7 +369,7 @@ function imageExtension(mime: string): string {
 function codexViewedImagePath(call: NativeTranscriptToolCall): string | undefined {
   const toolName = call.toolName.toLowerCase();
   if (toolName === 'view_image' || toolName === 'imageview') {
-    return isRecord(call.input) && typeof call.input['path'] === 'string'
+    return isPlainRecord(call.input) && typeof call.input['path'] === 'string'
       ? call.input['path']
       : undefined;
   }
@@ -451,13 +459,6 @@ function withToolResult(
     failed: call.failed || result.failed
   };
 }
-function workspacePath(record: Record<string, unknown>): string | undefined {
-  return (
-    firstString(record, ['cwd', 'working_directory', 'workspacePath']) ??
-    nestedString(record, ['payload', 'cwd']) ??
-    nestedString(record, ['message', 'cwd'])
-  );
-}
 
 function sessionId(record: Record<string, unknown>): string | undefined {
   // A Codex sub-agent transcript records its own thread in `payload.id`, but
@@ -469,148 +470,9 @@ function sessionId(record: Record<string, unknown>): string | undefined {
     const transcriptId = nestedString(record, ['payload', 'id']);
     if (transcriptId !== undefined) return transcriptId;
   }
-  return (
-    firstString(record, ['sessionId', 'session_id', 'thread_id', 'conversationId']) ??
-    nestedString(record, ['payload', 'id']) ??
-    nestedString(record, ['payload', 'session_id']) ??
-    nestedString(record, ['payload', 'thread_id'])
-  );
+  return fallbackSessionId(record);
 }
 
-function timestampOf(record: Record<string, unknown>): number | null {
-  const raw = record['timestamp'] ?? record['created_at'] ?? record['createdAt'];
-  if (typeof raw === 'number' && Number.isFinite(raw))
-    return raw < 10_000_000_000 ? raw * 1_000 : raw;
-  if (typeof raw === 'string') {
-    const value = Date.parse(raw);
-    return Number.isNaN(value) ? null : value;
-  }
-  return null;
-}
-
-function firstString(value: Record<string, unknown>, keys: readonly string[]): string | undefined {
-  for (const key of keys)
-    if (typeof value[key] === 'string' && (value[key] as string).length > 0)
-      return value[key] as string;
-  return undefined;
-}
-
-function nestedString(value: Record<string, unknown>, keys: readonly string[]): string | undefined {
-  let current: unknown = value;
-  for (const key of keys) {
-    if (!isRecord(current)) return undefined;
-    current = current[key];
-  }
-  return typeof current === 'string' && current.length > 0 ? current : undefined;
-}
-
-function compact(value: string): string {
-  return value.replace(/\s+/g, ' ').trim().slice(0, 16_000);
-}
-
-function messageText(value: string): string {
-  return value.trim().slice(0, 16_000);
-}
-
-function roleOf(record: Record<string, unknown>): NativeTranscriptMessage['role'] | undefined {
-  const candidates = [
-    firstString(record, ['role']),
-    nestedString(record, ['message', 'role']),
-    nestedString(record, ['payload', 'role']),
-    firstString(record, ['type']),
-    nestedString(record, ['payload', 'type'])
-  ];
-  if (candidates.some((value) => value === 'user' || value === 'human' || value === 'input'))
-    return 'USER';
-  if (candidates.some((value) => value === 'assistant' || value === 'agent' || value === 'output'))
-    return 'ASSISTANT';
-  return undefined;
-}
-
-function textOf(record: Record<string, unknown>): string | undefined {
-  return (
-    firstString(record, ['content', 'text']) ??
-    nestedText(record['message']) ??
-    nestedText(record['payload'])
-  );
-}
-
-function nestedText(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (!isRecord(value)) return undefined;
-  const direct = firstString(value, ['content', 'text', 'message']);
-  if (direct !== undefined) return direct;
-  if (Array.isArray(value['content'])) {
-    const parts = value['content'].flatMap((part) => {
-      if (typeof part === 'string') return [part];
-      if (!isRecord(part)) return [];
-      return [firstString(part, ['text', 'content'])].filter(
-        (text): text is string => text !== undefined
-      );
-    });
-    return parts.join('\n');
-  }
-  return undefined;
-}
-
-function contentBlocks(record: Record<string, unknown>): readonly Record<string, unknown>[] {
-  const values = [record['message'], record['payload']];
-  for (const value of values)
-    if (isRecord(value) && Array.isArray(value['content']))
-      return value['content'].filter(isRecord);
-  return [];
-}
-
-function isHiddenTranscriptRecord(record: Record<string, unknown>): boolean {
-  if (contentBlocks(record).some((block) => block['type'] === 'tool_result')) return false;
-  if (
-    record['interruptedByShutdown'] === true ||
-    record['isMeta'] === true ||
-    record['isVisibleInTranscriptOnly'] === true ||
-    record['isCompactSummary'] === true
-  )
-    return true;
-  const text = textOf(record)?.trim() ?? '';
-  return (
-    text.startsWith('<local-command-') ||
-    text.startsWith('<command-name>') ||
-    text.startsWith('<command-message>')
-  );
-}
-
-function unsupportedTranscriptItems(
-  record: Record<string, unknown>,
-  createdAt: number | null
-): readonly NativeTranscriptUnknown[] {
-  return contentBlocks(record).flatMap((block) => {
-    const type = typeof block.type === 'string' ? block.type : undefined;
-    if (
-      type === undefined ||
-      type === 'text' ||
-      type === 'input_text' ||
-      type === 'output_text' ||
-      type === 'image' ||
-      type === 'input_image' ||
-      type === 'thinking' ||
-      type === 'redacted_thinking' ||
-      type === 'encrypted_thinking' ||
-      type === 'tool_use' ||
-      type === 'tool_result'
-    )
-      return [];
-    return [
-      {
-        kind: 'unknown' as const,
-        sourceEventType: `transcript:${type}`,
-        label: `Agent ${compact(type).slice(0, 128)}`,
-        createdAt
-      }
-    ];
-  });
-}
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 export const codexNativeTranscriptAdapter: NativeTranscriptAdapter = {
   runner: 'codex',
   transcriptRoot: () => join(homedir(), '.codex', 'sessions'),

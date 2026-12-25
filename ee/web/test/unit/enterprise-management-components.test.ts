@@ -134,13 +134,20 @@ describe('Enterprise management components', () => {
     }
   );
 
-  it.each(['ADMIN', 'ORG_ADMIN', 'MEMBER'] as const)(
-    'projects personal model management and scoped ownership for enterprise %s',
-    async (role) => {
+  it.each([
+    ['ADMIN', 'Fixture organization'],
+    ['ORG_ADMIN', 'Fixture organization'],
+    ['ORG_ADMIN', undefined],
+    ['MEMBER', undefined]
+  ] as const)(
+    'projects personal model management and scoped ownership for enterprise %s (organization name: %s)',
+    async (role, organizationName) => {
       const request = vi.fn(async (path: string) => {
         if (path === '/api/organizations')
           return {
-            organizations: [{ id: 2, name: 'Fixture organization', parentOrganizationId: null }]
+            organizations: organizationName
+              ? [{ id: 2, name: organizationName, parentOrganizationId: null }]
+              : []
           };
         if (path === '/api/admin/mar-agent/models' || path === '/api/mar-agent/models')
           return {
@@ -164,7 +171,10 @@ describe('Enterprise management components', () => {
                 codeMode: false,
                 enabled: true,
                 sortOrder: 0,
-                ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 2 },
+                ownership:
+                  role === 'MEMBER'
+                    ? { ownerType: 'PERSONAL', ownerUserId: 7 }
+                    : { ownerType: 'ORGANIZATION', ownerOrganizationId: 2 },
                 access: 'PUBLIC'
               }
             ]
@@ -184,14 +194,25 @@ describe('Enterprise management components', () => {
         await flushComponent();
         if (role === 'MEMBER') expect(request).not.toHaveBeenCalledWith('/api/organizations');
         else expect(request).toHaveBeenCalledWith('/api/organizations');
+        const organization = view
+          .findAll('input')
+          .find((node) => node.props.value === 'ORGANIZATION');
+        if (role === 'MEMBER') expect(organization).toBeUndefined();
+        else {
+          expect(organization!.props.checked).toBe(false);
+          expect(textContent(view.root)).not.toContain('Scoped fixture model');
+          await trigger(organization!, 'onChange');
+        }
         const modelTable = view
           .findAll('MarTable')
           .find((node) => (node.props['data'] as unknown[])?.length === 1)!;
         await trigger(modelTable, 'onRowClick', (modelTable.props['data'] as unknown[])[0]);
         expect(textContent(view.findAll('MarDialog')[0]!)).toContain(
-          i18n.global.t('marAgentModels.codexCredentialScopeOrganization', {
-            value0: role === 'MEMBER' ? '2' : 'Fixture organization'
-          })
+          role === 'MEMBER'
+            ? i18n.global.t('marAgentModels.codexCredentialScopePersonal')
+            : i18n.global.t('marAgentModels.codexCredentialScopeOrganization', {
+                value0: organizationName ?? '2'
+              })
         );
         await trigger(view.findAll('MarDialog')[0]!, 'onUpdate:modelValue', false);
         const tabs = view.findAll('MarTabPane').map((node) => node.props['name']);
@@ -322,6 +343,7 @@ describe('Enterprise management components', () => {
 
     const updates = vi.fn();
     const filters = renderComponent(ResourceManagementFilters, {
+      scope: 'ALL',
       resourceType: 'NODE',
       keyword: '',
       ownerType: 'ORGANIZATION',
@@ -802,6 +824,10 @@ describe('Enterprise management components', () => {
         expect(
           request.mock.calls.some(([path]) => String(path).includes('/mar-agent/models'))
         ).toBe(false);
+        const scope = view.findAll('input').find((node) => node.props.value === 'ORGANIZATION')!;
+        expect(scope.props.checked).toBe(false);
+        expect(textContent(view.root)).not.toContain(translate(name));
+        await trigger(scope, 'onChange');
         expect(textContent(view.root)).toContain(translate(name));
         await trigger(button(view, 'Grant'), 'onClick');
         const dialog = view.findAll('MarDialog')[0]!;

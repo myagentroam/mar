@@ -5,7 +5,8 @@ import {
   conversationTemplateModelSelectionIsAvailable,
   createConversationTemplateService,
   conversationTemplateErrorMessageKey,
-  conversationTemplateMiBToBytes
+  conversationTemplateMiBToBytes,
+  sameConversationTemplateRequestContext
 } from '../../src/service/conversation-template-service.js';
 
 const summary = {
@@ -343,3 +344,16 @@ function recordRequest(
 ): void {
   requests.push(init === undefined ? { path } : { path, init });
 }
+
+it.each([
+  [{ sequence: 3, resourceId: 'template-1' }, true],
+  [{ sequence: 4, resourceId: 'template-1' }, false],
+  [{ sequence: 3, resourceId: 'template-2' }, false]
+] as const)(
+  'matches response context %j only when sequence and resource agree',
+  (context, expected) => {
+    expect(
+      sameConversationTemplateRequestContext(context, { sequence: 3, resourceId: 'template-1' })
+    ).toBe(expected);
+  }
+);

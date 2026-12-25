@@ -26,6 +26,7 @@
     "./http": "./src/service/workbench-http-service.ts",
     "./scoped-http": "./src/service/scoped-http-service.ts",
     "./api-error": "./src/util/api-error.ts",
+    "./messages": "./src/i18n/messages.ts",
     "./locale-config": "./src/i18n/locale-config.ts",
     "./locale": "./src/service/locale-preference-service.ts",
     "./organization-label": "./src/service/organization-label.ts",

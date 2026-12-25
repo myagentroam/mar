@@ -20,6 +20,7 @@ import {
   detailOnlyToolText,
   readFileDetail,
   readToolOutput,
+  toolOutputText,
   toolPresentation,
   toolPresentationReadRange,
   webToolPresentation
@@ -127,10 +128,7 @@ const detailText = computed(() => {
   const text =
     output.value === undefined
       ? conversationItemDetail(props.item.kind, props.item.payload)
-      : output.value.blocks
-          .map((block) => block.text)
-          .filter(Boolean)
-          .join('\n');
+      : toolOutputText(output.value);
   return [
     output.value?.truncation === 'HEAD' ? translate('toolPresentation.detail.truncated') : '',
     text,

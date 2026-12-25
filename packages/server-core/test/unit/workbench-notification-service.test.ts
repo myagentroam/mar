@@ -3,8 +3,6 @@ import { WorkbenchNotificationService } from '../../src/workbench-notification-s
 import { workbenchNotificationMessages } from '../../src/i18n/workbench-notifications.js';
 import { createWorkbenchNotificationPool } from './support/workbench-notification-pool.js';
 
-const zhMessages = workbenchNotificationMessages['zh-CN'];
-
 function transactionalDatabase(
   execute: (sql: string, parameters?: unknown[]) => Promise<unknown>,
   userCanRequestNode: () => Promise<boolean>
@@ -365,7 +363,7 @@ describe('Server Workbench notification service', () => {
       if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
       if (sql.includes('SELECT locale FROM users')) return [[{ locale }], []];
       if (sql.includes('SELECT display_name FROM workspaces'))
-        return [[{ display_name: 'My Workspace' }], []];
+        return [[{ display_name: '我的工作区' }], []];
       if (sql.includes('UPDATE users SET locale')) {
         locale = String(parameters[0]);
         return [{ affectedRows: 1 }, []];
@@ -418,7 +416,7 @@ describe('Server Workbench notification service', () => {
       kind: 'RUN_TERMINAL',
       workspaceId: 'workspace-1',
       sessionId: 'session-1',
-      sessionTitle: 'Test Session',
+      sessionTitle: '测试会话',
       runId: 'run-1',
       occurredAt: 900,
       outcome: 'SUCCEEDED'
@@ -430,8 +428,8 @@ describe('Server Workbench notification service', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual(
       expect.objectContaining({
-        title: `My Workspace${zhMessages.titleSeparator}Test Session`,
-        message: `${zhMessages.run.succeeded}${zhMessages.run.separator}${zhMessages.run.sessionDetail}`
+        title: '我的工作区：测试会话',
+        message: '运行已完成，点击查看相关会话。'
       })
     );
     expect(push).toHaveBeenCalledTimes(1);
@@ -772,46 +770,53 @@ describe('Server Workbench notification service', () => {
     );
   });
 
-  it('limits notification titles with workspace names and separators to fit notification storage', async () => {
-    let insertedTitle = '';
-    const execute = vi.fn(async (sql: string, parameters: unknown[] = []) => {
-      if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
-      if (sql.includes('SELECT locale FROM users')) return [[{ locale: 'zh-CN' }], []];
-      if (sql.includes('SELECT display_name FROM workspaces'))
-        return [[{ display_name: 'W'.repeat(200) }], []];
-      if (sql.includes('INSERT INTO workbench_notifications')) {
-        insertedTitle = String(parameters[5]);
-        return [{ affectedRows: 1 }, []];
-      }
-      if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents')) return [[], []];
-      throw new Error(`UNEXPECTED_SQL:${sql}`);
-    });
-    const database = transactionalDatabase(
-      execute,
-      vi.fn(async () => true)
-    );
-    const service = new WorkbenchNotificationService(
-      database as never,
-      database.userCanRequestNode,
-      vi.fn(),
-      () => 1_000
-    );
+  it.each([
+    ['W', 'Test Session', 147],
+    ['工', '测试会话', 155]
+  ] as const)(
+    'limits notification titles with workspace names and separators to fit notification storage (%s)',
+    async (character, sessionTitle, limit) => {
+      let insertedTitle = '';
+      const execute = vi.fn(async (sql: string, parameters: unknown[] = []) => {
+        if (sql.includes('DELETE FROM workbench_notifications')) return [{ affectedRows: 0 }, []];
+        if (sql.includes('SELECT locale FROM users')) return [[{ locale: 'zh-CN' }], []];
+        if (sql.includes('SELECT display_name FROM workspaces'))
+          return [[{ display_name: character.repeat(200) }], []];
+        if (sql.includes('INSERT INTO workbench_notifications')) {
+          insertedTitle = String(parameters[5]);
+          return [{ affectedRows: 1 }, []];
+        }
+        if (sql.includes('FROM workbench_notifications n LEFT JOIN personal_agents'))
+          return [[], []];
+        throw new Error(`UNEXPECTED_SQL:${sql}`);
+      });
+      const database = transactionalDatabase(
+        execute,
+        vi.fn(async () => true)
+      );
+      const service = new WorkbenchNotificationService(
+        database as never,
+        database.userCanRequestNode,
+        vi.fn(),
+        () => 1_000
+      );
 
-    await service.consume('node-1', {
-      userId: 7,
-      notificationId: 'run:workspace-1:run-1',
-      kind: 'RUN_TERMINAL',
-      workspaceId: 'workspace-1',
-      sessionId: 'session-1',
-      sessionTitle: 'Test Session',
-      runId: 'run-1',
-      occurredAt: 900,
-      outcome: 'SUCCEEDED'
-    });
+      await service.consume('node-1', {
+        userId: 7,
+        notificationId: 'run:workspace-1:run-1',
+        kind: 'RUN_TERMINAL',
+        workspaceId: 'workspace-1',
+        sessionId: 'session-1',
+        sessionTitle,
+        runId: 'run-1',
+        occurredAt: 900,
+        outcome: 'SUCCEEDED'
+      });
 
-    expect(insertedTitle).toBe(`${'W'.repeat(147)}${zhMessages.titleSeparator}Test Session`);
-    expect(insertedTitle).toHaveLength(160);
-  });
+      expect(insertedTitle).toBe(`${character.repeat(limit)}：${sessionTitle}`);
+      expect(insertedTitle).toHaveLength(160);
+    }
+  );
 
   it('rejects Node events whose notification type and terminal outcome do not match', async () => {
     const database = {
@@ -960,7 +965,7 @@ describe('Server Workbench notification service', () => {
       () => 1_000,
       authorizeConversationTarget,
       undefined,
-      async () => (locale === 'en-US' ? 'Hosted research' : 'Hosted Research')
+      async () => (locale === 'en-US' ? 'Hosted research' : '托管研究')
     );
 
     expect(
@@ -980,12 +985,12 @@ describe('Server Workbench notification service', () => {
     expect(authorizeConversationTarget).toHaveBeenCalledWith(7, 'node-1', 'template-1');
     expect(userCanRequestNode).not.toHaveBeenCalled();
     expect(inserted).toMatchObject({
-      title: 'Hosted Research',
-      message: `${zhMessages.run.failed}${zhMessages.run.separator}${zhMessages.run.conversationDetail}`,
+      title: '托管研究',
+      message: '运行失败，点击查看对话。',
       target_type: 'HOSTED_CONVERSATION',
       workspace_id: null,
       session_id: null,
-      session_title: 'Hosted Research',
+      session_title: '托管研究',
       conversation_id: 'conversation-1'
     });
     expect(push).toHaveBeenCalledWith(7, {
@@ -995,7 +1000,7 @@ describe('Server Workbench notification service', () => {
           targetType: 'CONVERSATION',
           nodeId: 'node-1',
           conversationId: 'conversation-1',
-          conversationName: 'Hosted Research'
+          conversationName: '托管研究'
         }
       })
     });
@@ -1020,11 +1025,10 @@ describe('Server Workbench notification service', () => {
   });
 
   it('rejects hosted notifications when template authorization fails and synchronizes bulk conversation reads only when they change', async () => {
-    const execute = vi.fn(async (sql: string) =>
-      sql.startsWith('SELECT id')
-        ? [[{ id: 'notification-1' }, { id: 'notification-2' }], []]
-        : [{ affectedRows: 2 }, []]
-    );
+    const execute = vi
+      .fn()
+      .mockResolvedValueOnce([{ affectedRows: 2 }, []])
+      .mockResolvedValueOnce([[{ id: 'notification-1' }, { id: 'notification-2' }], []]);
     const push = vi.fn();
     const service = new WorkbenchNotificationService(
       { raw: { execute } } as never,
@@ -1050,10 +1054,18 @@ describe('Server Workbench notification service', () => {
     expect(execute).not.toHaveBeenCalled();
 
     await service.markConversationRead(7, 'node-1', 'conversation-1');
-    expect(execute).toHaveBeenCalledWith(
+    expect(execute).toHaveBeenNthCalledWith(
+      1,
       expect.stringContaining("target_type='HOSTED_CONVERSATION'"),
       [1_000, 7, 'node-1', 'conversation-1', 1_000]
     );
+    expect(execute).toHaveBeenNthCalledWith(2, expect.stringContaining('SELECT id'), [
+      7,
+      'node-1',
+      'conversation-1',
+      1_000,
+      1_000
+    ]);
     expect(push).toHaveBeenCalledWith(7, {
       type: 'notification.conversation-read',
       nodeId: 'node-1',
@@ -1364,7 +1376,10 @@ describe('Server Workbench notification service', () => {
     expect(push).toHaveBeenNthCalledWith(
       1,
       7,
-      expect.objectContaining({ type: 'notification.session-read' })
+      expect.objectContaining({
+        type: 'notification.session-read',
+        notificationIds: ['notification-1', 'notification-2']
+      })
     );
     expect(push).toHaveBeenNthCalledWith(
       2,
