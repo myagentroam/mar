@@ -9,7 +9,13 @@ lastUpdated: 2026-12-25
 
 After a successful reply, finished files such as reports, slides, images and HTML pages can appear below the answer. Images appear as thumbnails. Select the title, icon, thumbnail or **Preview** for the same result as following the file link in the reply. Ctrl-click (⌘-click on macOS) to view it in a separate window.
 
-In Work, links open in the [file window](files.md). Markdown uses your reading or editing preference. Images, audio, video, PDFs and Office files open directly in their viewers. Chat shows one read-only file at a time. HTML links in replies open the page in the side pane. Selecting HTML in Files or Related files opens its source. Ctrl-click (⌘-click on macOS) preserves that choice in a separate window. Source links with line numbers jump to the specified line. To inspect a change, select its entry under **File changes**. For ZIP archives, follow the link in the reply to see file details and download the archive. If a preview fails, check that the file still exists and you have access, then retry.
+In Work, links open in the [file window](files.md). Markdown uses your reading or editing preference. Images, audio, video, PDFs and Office files open directly in their viewers.
+
+In Chat, files open read-only. To compare files, select **Minimize file window**, then open another file from a reply, a delivery card, or **Related files**. You can also select **Restore file window** at the top of the chat. The tab strip appears when you open a second file. Reopening the same file selects its tab. The × on a tab closes that file. The × at the top right closes the entire file window. The tab strip disappears when one file remains.
+
+Switching chats closes the file window on the current page. To keep files open across chats, Ctrl-click (⌘-click on macOS) each file and switch tabs in the separate window. Refreshing that window restores only files your current account can still access.
+
+HTML links in replies open the page in the side pane. Selecting HTML in Files or Related files opens its source. Ctrl-click (⌘-click on macOS) preserves that choice in a separate window. Source links with line numbers jump to the specified line. To inspect a change, select its entry under **File changes**. For ZIP archives, follow the link in the reply to see file details and download the archive. If a preview fails, check that the file still exists and you have access, then retry.
 
 In Chat, both the side pane and the separate window can load images, stylesheets, and other files from the same chat using relative paths in a saved HTML file. When the page or a file it loaded changes, the preview reloads automatically and **you lose any unsaved input**. Temporary HTML files and attachments open as single documents. They cannot load other local files and do not reload automatically. See [Preview an HTML page in Chat](hosted-conversations.md#preview-an-html-page).
 

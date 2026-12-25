@@ -2,6 +2,7 @@ import { createSSRApp, h, type Component, type Ref, type SetupContext } from 'vu
 import { renderToString } from 'vue/server-renderer';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { workspaceFileTabIdentity } from '../../src/util/workspace-file-tab.js';
 import { fileSpecifierParser } from '@myagentroam/code-navigation';
 import { filePreviewEnUS, filePreviewZhCN } from '../../src/i18n/file-preview.js';
 import { commonMessages } from '../../src/i18n/messages.js';
@@ -177,7 +178,14 @@ async function setupStandaloneWithCachedDraft() {
   );
   vi.stubGlobal('location', locationUrl);
   const draft = {
-    tabIdentity: 'inactive-tab',
+    tabIdentity: workspaceFileTabIdentity({
+      nodeId: 'node-1',
+      workspaceId: 'workspace-1',
+      kind: 'WORKTREE_TEXT',
+      path: 'inactive.txt',
+      repositoryPath: '',
+      worktreePath: ''
+    }),
     path: 'inactive.txt',
     content: 'unsaved draft',
     expectedRevision: 'revision-1'
@@ -185,6 +193,8 @@ async function setupStandaloneWithCachedDraft() {
   const cachedTab = {
     id: 7,
     identity: draft.tabIdentity,
+    repositoryPath: '',
+    worktreePath: '',
     nodeId: 'node-1',
     workspaceId: 'workspace-1',
     kind: 'WORKTREE_TEXT',
@@ -193,7 +203,14 @@ async function setupStandaloneWithCachedDraft() {
     url: `${locationUrl.origin}/console?standaloneFile=1&nodeId=node-1&workspaceId=workspace-1&path=inactive.txt`
   };
   const storage = new Map([
-    ['mar.standalone-file-tabs.v1', JSON.stringify([cachedTab])],
+    [
+      'mar.standalone-file-tabs.v1',
+      JSON.stringify([
+        cachedTab,
+        { ...cachedTab, id: 8, url: cachedTab.url + '&source=conversation' },
+        { ...cachedTab, id: 9, url: cachedTab.url.replace('node-1', 'node-2') }
+      ])
+    ],
     ['mar.standalone-file-drafts.v1', JSON.stringify([draft])]
   ]);
   vi.stubGlobal('sessionStorage', {
@@ -337,6 +354,7 @@ describe('standalone cached-draft close confirmation', () => {
   it('does not prompt for clean tabs and removes only the individually closed draft', async () => {
     const state = await setupStandaloneWithCachedDraft();
     const confirm = vi.spyOn(MarMessageBox, 'confirm').mockResolvedValueOnce('confirm');
+    expect(state.bindings.standaloneTabs.value.map((tab) => tab.id)).toEqual([7, 8]);
     const cleanId = state.bindings.standaloneTabs.value.find((tab) => tab.id !== 7)!.id;
     await expect(state.bindings.canCloseUnmountedTab(cleanId)).resolves.toBe(true);
     expect(confirm).not.toHaveBeenCalled();

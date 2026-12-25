@@ -4,6 +4,8 @@ import { onBeforeUnmount, ref } from 'vue';
 
 const props = defineProps<{
   readonly overlay: boolean;
+  readonly suspended?: boolean;
+  readonly retain?: boolean;
   readonly requestDismiss: () => Promise<boolean | void>;
   readonly blockExternalDismiss?: () => boolean;
   readonly dialogClose?: boolean;
@@ -54,7 +56,7 @@ defineExpose({ close, cancelClose, focusClose: () => dialog.value?.focusClose() 
   <MarDialog
     v-if="props.overlay"
     ref="dialog"
-    :model-value="props.overlay && !closing"
+    :model-value="props.overlay && !closing && !suspended"
     :title="props.label"
     :aria-label="props.label"
     :show-close="dialogClose"
@@ -64,7 +66,7 @@ defineExpose({ close, cancelClose, focusClose: () => dialog.value?.focusClose() 
     :block-external-dismiss="blockExternalDismiss ?? false"
     append-to-body
     align-center
-    destroy-on-close
+    :destroy-on-close="!retain"
     class="file-preview-surface"
     :class="{ 'has-dialog-close': dialogClose }"
     @focus="focusContent"

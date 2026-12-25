@@ -109,34 +109,6 @@ export function createConversationFileService(options: {
     return parsed.data;
   }
 
-  async function readFile(
-    reference: ConversationFileReference,
-    offset = 0,
-    limit = 512 * 1024,
-    signal = new AbortController().signal,
-    mode: 'range' | 'whole' = 'range'
-  ): Promise<ConversationFileReadResult> {
-    const context = options.requireContext();
-    const file = await options.downloads.describe(fileTarget(context, reference), signal);
-    signal.throwIfAborted();
-    // Check the current version, not the projection captured when the tab opened.
-    if (mode === 'whole' && (offset !== 0 || file.size > limit))
-      throw new Error('CONVERSATION_FILE_TOO_LARGE');
-    const bytes = await options.downloads.readRange(context.nodeId, file, offset, limit, signal);
-    const nextOffset = offset + bytes.byteLength;
-    const eof = nextOffset === file.size;
-    return { file, bytes, offset, nextOffset: eof ? null : nextOffset, eof };
-  }
-
-  function contentUrl(file: ConversationFileProjection | ConversationFileReference): string {
-    const context = options.requireContext();
-    if (typeof file !== 'string' && 'conversationId' in file) {
-      if (file.conversationId !== context.conversationId) throw responseInvalid();
-      file = fileReference(file);
-    }
-    return conversationFileUrl(fileTarget(context, file), 'content');
-  }
-
   async function uploadFile(
     file: File,
     clientRequestId: string,
@@ -266,21 +238,7 @@ export function createConversationFileService(options: {
     },
     deleteDirectory,
     deleteFile,
-    readFile,
-    contentUrl,
-    describeFile: (reference: ConversationFileReference, signal: AbortSignal) => {
-      const context = options.requireContext();
-      return options.downloads.describe(fileTarget(context, reference), signal);
-    },
-    downloadFile: (reference: ConversationFileReference, signal: AbortSignal) => {
-      const context = options.requireContext();
-      return options.downloads.download(fileTarget(context, reference), signal);
-    },
-    async previewObjectUrl(reference: ConversationFileReference, signal: AbortSignal) {
-      const context = options.requireContext();
-      const file = await options.downloads.describe(fileTarget(context, reference), signal);
-      return options.downloads.objectUrl(context.nodeId, file, signal);
-    },
+    ...createConversationFileReader(options),
     uploadFile,
     clearUploads: () => {
       uploads.abort(new Error('UPLOAD_CANCELLED'));
@@ -299,4 +257,57 @@ function parseUploadResponse(value: unknown, conversationId: string): Conversati
   if (!parsed.success || parsed.data.conversationId !== conversationId)
     throw new Error('CONVERSATION_RESPONSE_INVALID');
   return parsed.data;
+}
+
+/** Both the selected Chat and a standalone tab resolve reads through the same protocol. */
+export function createConversationFileReader(options: {
+  requireContext: () => FileTarget;
+  downloads: ReturnType<typeof createConversationFileDownloadService>;
+}) {
+  async function readFile(
+    reference: ConversationFileReference,
+    offset = 0,
+    limit = 512 * 1024,
+    signal = new AbortController().signal,
+    mode: 'range' | 'whole' = 'range'
+  ): Promise<ConversationFileReadResult> {
+    const context = options.requireContext();
+    const file = await options.downloads.describe(fileTarget(context, reference), signal);
+    signal.throwIfAborted();
+    // Check the current version, not the projection captured when the tab opened.
+    if (mode === 'whole' && (offset !== 0 || file.size > limit))
+      throw new Error('CONVERSATION_FILE_TOO_LARGE');
+    const bytes = await options.downloads.readRange(context.nodeId, file, offset, limit, signal);
+    const nextOffset = offset + bytes.byteLength;
+    const eof = nextOffset === file.size;
+    return { file, bytes, offset, nextOffset: eof ? null : nextOffset, eof };
+  }
+
+  function contentUrl(file: ConversationFileProjection | ConversationFileReference): string {
+    const context = options.requireContext();
+    if (typeof file !== 'string' && 'conversationId' in file) {
+      if (file.conversationId !== context.conversationId)
+        throw new Error('CONVERSATION_RESPONSE_INVALID');
+      file = fileReference(file);
+    }
+    return conversationFileUrl(fileTarget(context, file), 'content');
+  }
+
+  return {
+    readFile,
+    contentUrl,
+    describeFile: (reference: ConversationFileReference, signal: AbortSignal) => {
+      const context = options.requireContext();
+      return options.downloads.describe(fileTarget(context, reference), signal);
+    },
+    downloadFile: (reference: ConversationFileReference, signal: AbortSignal) => {
+      const context = options.requireContext();
+      return options.downloads.download(fileTarget(context, reference), signal);
+    },
+    async previewObjectUrl(reference: ConversationFileReference, signal: AbortSignal) {
+      const context = options.requireContext();
+      const file = await options.downloads.describe(fileTarget(context, reference), signal);
+      return options.downloads.objectUrl(context.nodeId, file, signal);
+    }
+  };
 }

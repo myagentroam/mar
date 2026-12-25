@@ -11,7 +11,7 @@ export interface WorkspaceFileTabService {
   readonly tabs: DeepReadonly<Ref<readonly WorkspaceFileTab[]>>;
   readonly activeTabId: DeepReadonly<Ref<number | undefined>>;
   readonly activeTab: ComputedRef<WorkspaceFileTab | undefined>;
-  open(intent: WorkspaceFileOpenIntent): WorkspaceFileTab;
+  open(intent: WorkspaceFileOpenIntent, activate?: boolean): WorkspaceFileTab;
   activate(id: number): void;
   setQuotePane(id: number, pane: 'main' | 'aside'): void;
   move(id: number, targetIndex: number): void;
@@ -35,10 +35,11 @@ export function createWorkspaceFileTabService(): WorkspaceFileTabService {
     if (tabs.value.some((tab) => tab.id === id)) activeTabId.value = id;
   }
 
-  function open(intent: WorkspaceFileOpenIntent): WorkspaceFileTab {
+  function open(intent: WorkspaceFileOpenIntent, activate = true): WorkspaceFileTab {
     const identity = workspaceFileTabIdentity(intent);
     const existing = tabs.value.find((tab) => tab.identity === identity);
     if (existing !== undefined) {
+      if (!activate) return existing;
       const updated = {
         ...existing,
         quotePane: intent.quotePane ?? 'main',
@@ -56,7 +57,7 @@ export function createWorkspaceFileTabService(): WorkspaceFileTabService {
       fileName: workspaceFileTabName(intent.path)
     };
     tabs.value = [...tabs.value, tab];
-    activeTabId.value = tab.id;
+    if (activate || activeTabId.value === undefined) activeTabId.value = tab.id;
     return tab;
   }
 
@@ -87,7 +88,14 @@ export function createWorkspaceFileTabService(): WorkspaceFileTabService {
 
   function updatePath(identity: string, path: string): void {
     tabs.value = tabs.value.map((tab) =>
-      tab.identity === identity ? { ...tab, path, fileName: workspaceFileTabName(path) } : tab
+      tab.identity === identity
+        ? {
+            ...tab,
+            path,
+            identity: workspaceFileTabIdentity({ ...tab, path }),
+            fileName: workspaceFileTabName(path)
+          }
+        : tab
     );
   }
 
@@ -107,13 +115,14 @@ export function createWorkspaceFileTabService(): WorkspaceFileTabService {
     const restored: WorkspaceFileTab[] = [];
     let greatestId = 0;
     for (const candidate of snapshot.tabs) {
-      if (identities.has(candidate.identity)) continue;
-      identities.add(candidate.identity);
-      restored.push(candidate);
+      const identity = workspaceFileTabIdentity(candidate);
+      if (identities.has(identity)) continue;
+      identities.add(identity);
+      restored.push({ ...candidate, identity, fileName: workspaceFileTabName(candidate.path) });
       greatestId = Math.max(greatestId, candidate.id);
     }
     tabs.value = restored;
-    nextId = greatestId;
+    nextId = Math.max(nextId, greatestId);
     activeTabId.value =
       restored.find((tab) => tab.identity === snapshot.activeIdentity)?.id ?? restored.at(-1)?.id;
   }

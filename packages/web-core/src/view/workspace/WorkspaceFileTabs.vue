@@ -40,9 +40,12 @@ const props = defineProps<{
   readonly canCloseUnmountedTab?: (id: number) => Promise<boolean>;
   readonly prepareConfirmedClose?: (ids: readonly number[]) => () => void;
   readonly initialFocusClose?: boolean;
+  readonly suspended?: boolean;
+  readonly collapsible?: boolean;
 }>();
 
 const emit = defineEmits<{
+  suspend: [];
   activate: [id: number];
   close: [id: number];
   closeAll: [ids: readonly number[]];
@@ -74,7 +77,7 @@ const previewLabel = computed(() => {
 });
 let unregisterShortcut: (() => void) | undefined;
 const windowInteraction = createFilePreviewWindowInteractionService({
-  isOpen: () => props.tabs.length > 0,
+  isOpen: () => !props.suspended && props.tabs.length > 0,
   root: () => root.value,
   closeWindow: requestCloseAll,
   closeTab: () => (activeTab.value === undefined ? false : requestClose(activeTab.value.id))
@@ -166,7 +169,7 @@ async function requestCloseTabs(ids: readonly number[], all: boolean): Promise<b
   }
 }
 
-const shortcutOwner = () => root.value;
+const shortcutOwner = () => (props.suspended ? undefined : root.value);
 const activeHandle = () =>
   activeTab.value === undefined ? undefined : pageHandles.get(activeTab.value.id);
 const shortcutBindings: readonly ConsoleShortcutBinding[] = [
@@ -307,6 +310,8 @@ defineExpose({
     ref="surface"
     :overlay="props.presentation !== 'window'"
     :label="previewLabel"
+    :suspended="suspended"
+    :retain="collapsible"
     @focus="focusActivePage"
     :request-dismiss="requestCloseAll"
     :block-external-dismiss="hasPendingSave"
@@ -314,7 +319,11 @@ defineExpose({
     <section
       ref="root"
       class="workspace-file-tabs"
-      :class="{ 'is-window': props.presentation === 'window', 'is-single': !multiple }"
+      :class="{
+        'is-collapsible': collapsible,
+        'is-window': props.presentation === 'window',
+        'is-single': !multiple
+      }"
       :inert="leaving"
       tabindex="-1"
       :role="props.presentation === 'window' && multiple ? 'region' : undefined"
@@ -354,6 +363,17 @@ defineExpose({
           @tab-close="requestClose"
         />
         <button
+          v-if="collapsible"
+          type="button"
+          class="mar-icon-button mar-icon-action workspace-file-window-collapse"
+          :disabled="closing"
+          :aria-label="translate('filePreviewDialog.collapseWindow')"
+          v-tooltip="translate('filePreviewDialog.collapseWindow')"
+          @click="emit('suspend')"
+        >
+          <MarIcon name="subtract" />
+        </button>
+        <button
           ref="closeButton"
           v-tooltip="
             shortcutTooltip(
@@ -383,7 +403,7 @@ defineExpose({
         >
           <slot
             :tab="tab"
-            :active="tab.id === activeTab?.id"
+            :active="!suspended && tab.id === activeTab?.id"
             :register-page-handle="(handle: unknown) => registerPageHandle(tab.id, handle)"
             :request-close="() => requestClose(tab.id)"
             :request-close-all="requestCloseAll"
@@ -440,6 +460,10 @@ defineExpose({
   color: var(--mar-text-secondary);
 }
 
+.workspace-file-tabs.is-single.is-collapsible :deep(.file-preview-header) {
+  padding-inline-end: 82px;
+}
+.workspace-file-window-collapse,
 .workspace-file-window-close {
   display: grid;
   width: 24px;
@@ -452,6 +476,7 @@ defineExpose({
   font-size: 13px;
 }
 
+.workspace-file-window-collapse:focus-visible,
 .workspace-file-window-close:focus-visible {
   outline-offset: -2px;
 }
@@ -477,6 +502,7 @@ defineExpose({
     flex: 0 0 40px;
   }
 
+  .workspace-file-window-collapse,
   .workspace-file-window-close {
     width: 36px;
     min-width: 36px;

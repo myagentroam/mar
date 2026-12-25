@@ -147,7 +147,26 @@ test('Standalone Workspace surfaces a stream grant failure without retrying the 
 test('Standalone Hosted image keeps the logical path when switching to the original', async ({
   page
 }) => {
+  await page.route('**/api/auth/me', (route) =>
+    route.fulfill({ json: { authenticated: true, userId: 1 } })
+  );
   const path = '/tmp/chart #1+.png';
+  await page.route('**/api/nodes/node/conversations/conversation/files/metadata?*', (route) =>
+    route.fulfill({
+      json: {
+        id: 'picture',
+        conversationId: 'conversation',
+        logicalPath: path,
+        category: 'FILE',
+        relativePath: 'chart #1+.png',
+        displayName: 'chart #1+.png',
+        mimeType: 'image/png',
+        size: 128,
+        createdAt: 1,
+        updatedAt: 2
+      }
+    })
+  );
   const requests: string[] = [];
   await page.route('**/api/nodes/node/conversations/conversation/files/content?*', (route) => {
     const query = new URL(route.request().url()).searchParams;
@@ -173,7 +192,7 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
   await page.goto(`${fixture.url}standalone-preview.html?${params}`);
   const image = page.locator('img.file-binary-preview');
   await expect(image).toHaveJSProperty('naturalWidth', 24);
-  await expect(page.locator('.mar-file-preview-eyebrow')).toHaveCount(0);
+  await expect(page.locator('.mar-file-preview-eyebrow')).toContainText('128');
   const original = page.getByRole('button', { name: /View original|查看原图/u });
   await original.click();
   await expect(original).toHaveCount(0);
@@ -185,6 +204,9 @@ downloadTest(
   'Standalone Hosted preview and download share a Relay without HTTP file bodies',
   async ({ page }) => {
     await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
+    await page.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { authenticated: true, userId: 1 } })
+    );
     const bytes = Buffer.from('Hosted snapshot z\u00e9ro\n');
     const previous = Buffer.alloc(8192, 65);
     const filePath = '**/api/nodes/node/conversations/conversation/files/file';

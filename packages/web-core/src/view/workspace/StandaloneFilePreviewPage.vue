@@ -17,6 +17,7 @@ import { createSessionShareClientService } from '../../service/session-share-cli
 import { createFilePreviewWindowInteractionService } from '../../service/file-preview-window-interaction-service.js';
 import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
+import StandaloneConversationFiles from '../conversation/StandaloneConversationFiles.vue';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import HtmlPreviewBrowser from './HtmlPreviewBrowser.vue';
@@ -102,6 +103,7 @@ const markdownPreviewMode = !query.has('repositoryPath') && query.get('markdownP
 const htmlPreviewMode = !query.has('repositoryPath') && query.get('htmlPreview') === '1';
 const renderedPreviewMode = markdownPreviewMode || htmlPreviewMode;
 const conversationMode = query.get('source') === 'conversation';
+const chatTabs = conversationMode && !renderedPreviewMode;
 const storageScope =
   shareAccess === undefined ? '' : `:share:${shareAccess.session.value!.share.id}`;
 const STANDALONE_TABS_KEY = 'mar.standalone-file-tabs.v1' + storageScope;
@@ -113,7 +115,9 @@ const dialogSignal = useMessageBoxSignal();
 const standaloneTabs = ref<readonly StandaloneFileTab[]>([]);
 const activeStandaloneTabId = ref<number>();
 const standaloneFileTabs = ref<{ captureDirtyDrafts(): readonly unknown[] }>();
-const dirtyDrafts = ref<readonly DirtyTextDraft[]>(restoreDirtyDrafts());
+const dirtyDrafts = ref<readonly DirtyTextDraft[]>(
+  conversationMode || renderedPreviewMode ? [] : restoreDirtyDrafts()
+);
 const file = ref<FileRead>();
 const standaloneRoot = ref<HTMLElement>();
 const readFailureKey = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
@@ -141,7 +145,7 @@ const http =
 const conversationLifetime = new AbortController();
 let conversationConnection: ReturnType<typeof createStandaloneFileConnection> | undefined;
 const conversationFiles =
-  !conversationMode || shareAccess !== undefined
+  !conversationMode || chatTabs || shareAccess !== undefined
     ? undefined
     : createConversationFileDownloadService({
         http,
@@ -190,7 +194,7 @@ function workspaceTransfer() {
 }
 
 function restoreStandaloneTabs(): void {
-  if (renderedPreviewMode) return;
+  if (renderedPreviewMode || chatTabs) return;
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
   const path = query.get('path');
@@ -252,6 +256,7 @@ function isStandaloneFileTab(value: unknown): value is StandaloneFileTab {
   if (
     !Number.isSafeInteger(tab.id) ||
     (tab.kind !== 'WORKTREE_TEXT' && tab.kind !== 'WORKTREE_PREVIEW') ||
+    tab.conversationFileId !== undefined ||
     typeof tab.identity !== 'string' ||
     typeof tab.nodeId !== 'string' ||
     typeof tab.workspaceId !== 'string' ||
@@ -266,7 +271,18 @@ function isStandaloneFileTab(value: unknown): value is StandaloneFileTab {
       url.origin === location.origin &&
       url.pathname === location.pathname &&
       url.searchParams.get('standaloneFile') === '1' &&
-      url.searchParams.get('markdownPreview') !== '1'
+      !url.searchParams.has('source') &&
+      url.searchParams.get('htmlPreview') !== '1' &&
+      url.searchParams.get('markdownPreview') !== '1' &&
+      url.searchParams.get('path') === tab.path &&
+      (shareAccess
+        ? tab.nodeId === query.get('nodeId') && tab.workspaceId === query.get('workspaceId')
+        : url.searchParams.get('nodeId') === tab.nodeId &&
+          url.searchParams.get('workspaceId') === tab.workspaceId) &&
+      (url.searchParams.get('repositoryPath') ?? '') === tab.repositoryPath &&
+      (url.searchParams.get('worktreePath') ?? '') === tab.worktreePath &&
+      url.searchParams.has('repositoryPath') === !!tab.gitFile &&
+      tab.identity === workspaceFileTabIdentity(tab as WorkspaceFileTab)
     );
   } catch {
     return false;
@@ -347,6 +363,7 @@ function consumeDirtyDraft(tabIdentity: string): void {
 restoreStandaloneTabs();
 
 onMounted(async () => {
+  if (chatTabs) return;
   if (renderedPreviewMode) windowInteraction.mount();
   else window.addEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
   const nodeId = query.get('nodeId');
@@ -738,7 +755,8 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
   <Teleport v-if="markdownPreviewMode" to="head">
     <link rel="stylesheet" :href="githubMarkdownLightThemeUrl" />
   </Teleport>
-  <main v-if="renderedPreviewMode" ref="standaloneRoot" class="standalone-file-preview">
+  <StandaloneConversationFiles v-if="chatTabs" :http="http" />
+  <main v-else-if="renderedPreviewMode" ref="standaloneRoot" class="standalone-file-preview">
     <p v-if="error" class="standalone-error">{{ error }}</p>
     <template v-else-if="htmlPreviewMode">
       <HtmlPreviewBrowser

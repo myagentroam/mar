@@ -5,6 +5,7 @@ export interface StandaloneFileWindowService {
   openNew(url: string): Window | undefined;
 }
 
+export const CHAT_FILES_READY = 'mar-chat-files-ready';
 export const STANDALONE_FILE_OPEN_EVENT = 'mar-open-standalone-file';
 export function standaloneFileContext(url: string): string {
   const parsed = new URL(
@@ -92,6 +93,39 @@ export function createStandaloneFileWindowService(
   context = 'workbench'
 ): StandaloneFileWindowService {
   let fileWindow: Window | undefined;
+  let chatWindow: Window | undefined;
+  const pendingChat: string[] = [];
+  function deliver(popup: Window, url: string) {
+    return !popup.dispatchEvent(
+      new CustomEvent(STANDALONE_FILE_OPEN_EVENT, { cancelable: true, detail: { url } })
+    );
+  }
+  function deliverOrQueue(popup: Window, url: string, waitForChat: boolean) {
+    try {
+      if (deliver(popup, url)) return true;
+      if (
+        !waitForChat ||
+        popup.location.origin !== window.location.origin ||
+        popup.location.pathname !== '/console' ||
+        new URLSearchParams(popup.location.search).get('source') !== 'conversation'
+      )
+        return false;
+      // The preview bundle may still be loading. Replacing the URL now would lose the first file.
+      if (!pendingChat.length)
+        popup.addEventListener(
+          CHAT_FILES_READY,
+          () => {
+            for (const target of pendingChat.splice(0)) deliver(popup, target);
+          },
+          { once: true }
+        );
+      pendingChat.push(url);
+      return true;
+    } catch {
+      // A previously reused named window may currently be cross-origin.
+      return false;
+    }
+  }
   let markdownWindow: Window | undefined;
   let htmlWindow: Window | undefined;
   return {
@@ -110,10 +144,17 @@ export function createStandaloneFileWindowService(
       const opener =
         openWindow ?? (typeof window === 'undefined' ? undefined : window.open.bind(window));
       if (opener === undefined) return undefined;
-      const markdownPreview =
-        new URL(url, 'http://localhost').searchParams.get('markdownPreview') === '1';
-      const htmlPreview = new URL(url, 'http://localhost').searchParams.get('htmlPreview') === '1';
-      const existing = htmlPreview ? htmlWindow : markdownPreview ? markdownWindow : fileWindow;
+      const query = new URL(url, 'http://localhost').searchParams;
+      const markdownPreview = query.get('markdownPreview') === '1';
+      const htmlPreview = query.get('htmlPreview') === '1';
+      const chat = context === 'workbench' && query.get('source') === 'conversation';
+      const existing = htmlPreview
+        ? htmlWindow
+        : markdownPreview
+          ? markdownWindow
+          : chat
+            ? chatWindow
+            : fileWindow;
       const isNew = existing === undefined || existing.closed;
       const standalone =
         isNew &&
@@ -128,28 +169,26 @@ export function createStandaloneFileWindowService(
                 ? `mar-html-preview${context === 'workbench' ? '' : ':' + context}`
                 : markdownPreview
                   ? `mar-markdown-preview${context === 'workbench' ? '' : ':' + context}`
-                  : `mar-file-preview${context === 'workbench' ? '' : ':' + context}`
+                  : chat
+                    ? 'mar-chat-file-preview'
+                    : `mar-file-preview${context === 'workbench' ? '' : ':' + context}`
             );
       if (popup === null) return undefined;
       if (htmlPreview) htmlWindow = popup;
       else if (markdownPreview) markdownWindow = popup;
+      else if (chat) chatWindow = popup;
       else fileWindow = popup;
+      if (chat && !htmlPreview && !markdownPreview && isNew) pendingChat.length = 0;
       if (standalone) {
         popup.opener = null;
         popup.focus();
         return popup;
       }
-      let handled = false;
-      try {
-        handled = !popup.dispatchEvent(
-          new CustomEvent(STANDALONE_FILE_OPEN_EVENT, {
-            cancelable: true,
-            detail: { url }
-          })
-        );
-      } catch {
-        // A previously reused named window may currently be cross-origin.
-      }
+      const handled = deliverOrQueue(
+        popup,
+        url,
+        chat && !htmlPreview && !markdownPreview && !isNew
+      );
       popup.opener = null;
       if (!handled) popup.location.replace(url);
       popup.focus();

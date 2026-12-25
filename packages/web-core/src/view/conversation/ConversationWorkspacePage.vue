@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { resolveConversationMarkdownPath } from '../../util/markdown-preview.js';
 import { useConversationFilePicker } from '../../service/conversation-file-picker.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { useSurfaceConnection } from '../../service/surface-connection.js';
@@ -68,8 +67,11 @@ import {
   deletionAffectsPreview,
   type ConversationFileTreeNode
 } from '../../service/conversation-file-tree-service.js';
-import { createConversationFilePreviewService } from '../../service/conversation-file-preview-service.js';
-import { projectedFilePath } from '../../service/conversation-file-preview-service.js';
+import {
+  createConversationFileWindow,
+  conversationPreviewUrl,
+  type ConversationFileLocation
+} from '../../service/conversation-file-window.js';
 import { createStandaloneFileWindowService } from '../../service/standalone-file-window-service.js';
 import { useConversationWaterfall } from '../../service/conversation-waterfall.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -84,12 +86,12 @@ import { conversationItemText } from '../../util/conversation-presentation.js';
 import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
-import { errorMessage, filePreviewErrorSummary } from '../../util/error-presentation.js';
+import { errorMessage } from '../../util/error-presentation.js';
 import type { ConversationFileReference } from '../../util/conversation-file-reference.js';
 import { useConversationAside } from './conversation-aside.js';
 import ConversationHtmlBrowser from './ConversationHtmlBrowser.vue';
 import BrowserTabLabel from '../workbench/BrowserTabLabel.vue';
-import { isHtmlFile, isMarkdownFile } from '../../util/file-preview.js';
+import { isHtmlFile } from '../../util/file-preview.js';
 import { conversationTitle } from '../../util/conversation-title.js';
 import type { WindowHistory, WindowTimeline } from './ConversationWindow.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -105,10 +107,7 @@ import ConversationFileTree from './ConversationFileTree.vue';
 import { createConversationEntryService } from '../../service/conversation-entry-service.js';
 import PersonalAgentSettingsDialog from './PersonalAgentSettingsDialog.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
-import WorkspaceTextFilePage from '../workspace/WorkspaceTextFilePage.vue';
-import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
-import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
-
+import ConversationFileWindow from './ConversationFileWindow.vue';
 import { conversationBrowserKey } from '@myagentroam/protocol';
 import ConversationNodeBrowser from './ConversationNodeBrowser.vue';
 import type { WorkbenchBrowserService } from '../../service/workbench-browser-service.js';
@@ -164,8 +163,8 @@ async function openChangeSourceFile(path: string): Promise<void> {
     showMessage(translate('presentation.currentFileUnavailable'), 'error');
     return;
   }
-  await filePreview.openFile(file);
-  if (filePreview.visible.value) toolReview.clear();
+  openRelatedFile(file, false);
+  toolReview.clear();
 }
 const emit = defineEmits<{
   browserSettings: [id: string | undefined];
@@ -820,24 +819,8 @@ const conversationImages = createConversationImageService(props.workspace.select
     return `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`;
   }
 });
-const filePage = ref<{ focus(): void }>();
-const fileSurface = ref<InstanceType<typeof FilePreviewSurface>>();
-let closingFileSurface = false;
-const filePreview = createConversationFilePreviewService({
-  source: props.workspace,
-  onDownloadError: (failure) => showMessage(conversationErrorMessage(failure), 'error', failure)
-});
-watch(
-  filePreview.file,
-  (file) => {
-    if (file && closingFileSurface) fileSurface.value?.cancelClose();
-  },
-  { flush: 'sync' }
-);
-const filePreviewError = computed(() =>
-  filePreview.error.value === undefined
-    ? undefined
-    : filePreviewErrorSummary(filePreview.error.value, filePreview.file.value?.relativePath ?? '')
+const fileWindow = createConversationFileWindow((failure) =>
+  showMessage(conversationErrorMessage(failure), 'error', failure)
 );
 
 function closeMobileHistory(): void {
@@ -1584,11 +1567,14 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   deletingFiles.value = true;
   try {
     if (!filesWritable.value) throw new Error('CONVERSATION_STATE_INVALID');
-    const preview = filePreview.file.value;
+    const previews = [...fileWindow.frames.entries()];
     if (folder) await props.workspace.deleteDirectory(name, node.directoryRevision!);
     else await props.workspace.deleteFile(node.file);
     if (!current()) return;
-    if (deletionAffectsPreview(node, preview, filePreview.file.value)) filePreview.close();
+    for (const [id, frame] of previews) {
+      if (deletionAffectsPreview(node, frame.file, fileWindow.frames.get(id)?.file))
+        fileWindow.close(id);
+    }
     showMessage(
       folder
         ? translate('conversations.folderDeleted', { name })
@@ -1611,60 +1597,62 @@ async function deleteBranch(node: ConversationFileTreeNode): Promise<void> {
   }
 }
 
+// Closing invalidates pending lookups. A slower successful lookup can still add a
+// background tab, but cannot replace a more recent selection or its location.
 let linkSequence = 0;
-async function previewHtmlSource() {
-  const file = filePreview.file.value;
-  if (!file) return;
-  const sequence = ++linkSequence;
-  await dismissFilePreview();
-  if (sequence === linkSequence && !filePreview.visible.value) html.open(file);
+let nextOpen = 0;
+let lastPresented = 0;
+let externalHandoff = Promise.resolve();
+function previewHtmlSource(id: number) {
+  const frame = fileWindow.frames.get(id);
+  if (frame && html.open(frame.file)) fileWindow.suspended.value = true;
 }
-function openRelatedFile(file: ConversationFileProjection, external: boolean): void {
-  if (external) return openConversationFileWindow(file, false);
-  linkSequence++;
-  void filePreview.openFile(file);
+function openRelatedFile(file: ConversationFileProjection, external: boolean) {
+  openProjectedFile(file, external, false, {});
 }
-
-function openConversationFileWindow(
+function openProjectedFile(
   file: ConversationFileProjection,
+  external: boolean,
   webPage: boolean,
-  line?: number,
-  column?: number
-): void {
+  location: ConversationFileLocation,
+  order = ++nextOpen
+) {
   const nodeId = props.workspace.selectedNodeId.value;
-  const conversationId = props.workspace.selectedConversationId.value;
-  if (nodeId === undefined || conversationId === undefined) return;
-  const parameters = new URLSearchParams({
-    standaloneFile: '1',
-    source: 'conversation',
-    ...(webPage && isHtmlFile(file.relativePath) ? { htmlPreview: '1' } : {}),
-    ...(line === undefined && column === undefined && isMarkdownFile(file.relativePath)
-      ? { markdownPreview: '1' }
-      : {}),
-    nodeId,
-    workspaceId: conversationId,
-    conversationId,
-    ...(file.logicalPath === undefined ? { fileId: file.id } : { logicalPath: file.logicalPath }),
-    path: projectedFilePath(file),
-    mimeType: file.mimeType,
-    size: String(file.size)
-  });
-  if (line !== undefined) parameters.set('line', String(line));
-  if (column !== undefined) parameters.set('column', String(column));
-  standaloneFileWindow.open(`/console?${parameters.toString()}`);
+  if (!nodeId || file.conversationId !== props.workspace.selectedConversationId.value) return;
+  if (external) {
+    standaloneFileWindow.open(
+      conversationPreviewUrl(
+        nodeId,
+        file,
+        location,
+        webPage && isHtmlFile(file.relativePath) ? 'html' : undefined
+      )
+    );
+    return;
+  }
+  const foreground = order > lastPresented;
+  if (foreground) lastPresented = order;
+  if (webPage && isHtmlFile(file.relativePath)) {
+    if (foreground && html.open(file) && fileWindow.frames.size) fileWindow.suspended.value = true;
+    return;
+  }
+  fileWindow.open(nodeId, file, props.workspace, location, foreground);
 }
 
 async function openLinkedFile(
   path: string,
   line: number | undefined,
   column: number | undefined,
-  external: boolean
+  external: boolean,
+  _attachment?: unknown,
+  heading?: string
 ): Promise<void> {
   const { current } = fileOperation();
-  const sequence = external ? linkSequence : ++linkSequence;
+  const sequence = linkSequence;
+  const order = ++nextOpen;
   const attachmentId = conversationAttachmentId(path);
   const active = () => current() && (external || sequence === linkSequence);
-  const file = await props.workspace
+  const lookup = props.workspace
     .describeFile(attachmentId ?? { path }, relatedFilesController.signal)
     .catch((error: unknown) => {
       if (active())
@@ -1677,14 +1665,21 @@ async function openLinkedFile(
         );
       return undefined;
     });
-  if (!file || !active()) return;
-  const preview = line === undefined && column === undefined;
-  if (external) return openConversationFileWindow(file, preview, line, column);
-  if (preview && html.open(file)) {
-    if (filePreview.visible.value) void dismissFilePreview();
-    return;
-  }
-  void filePreview.openFile(file, line, column);
+  const present = async () => {
+    const file = await lookup;
+    if (file && active())
+      openProjectedFile(
+        file,
+        external,
+        line === undefined && column === undefined,
+        { line, column, heading },
+        order
+      );
+  };
+  if (!external) return present();
+  // Resolve metadata concurrently, but hand off popup intents in click order.
+  externalHandoff = externalHandoff.then(present, present);
+  return externalHandoff;
 }
 
 function markdownResourceUrl(path: string): string {
@@ -1702,20 +1697,10 @@ function closeHtmlPreview(): void {
 
 function closeTransientPreviews(): void {
   linkSequence++;
-  filePreview.close();
+  externalHandoff = Promise.resolve();
+  fileWindow.clear();
   conversationImages.previewOpen.value = false;
   conversationImages.preview.value = undefined;
-}
-
-async function dismissFilePreview(): Promise<void> {
-  const surface = fileSurface.value;
-  if (!surface || closingFileSurface) return;
-  closingFileSurface = true;
-  try {
-    if ((await surface.close()) && fileSurface.value === surface) filePreview.close();
-  } finally {
-    closingFileSurface = false;
-  }
 }
 
 function conversationErrorMessage(error: unknown): string {
@@ -1964,7 +1949,7 @@ onBeforeUnmount(() => {
   directorySequence++;
   relatedFilesController.abort();
   conversationResizeObserver?.disconnect();
-  filePreview.dispose();
+  fileWindow.clear();
 });
 const history = computed<WindowHistory>(() => {
   const { workspace } = props;
@@ -2663,6 +2648,16 @@ const timeline = computed<WindowTimeline | undefined>(() => {
           </span>
         </div>
         <button
+          v-if="fileWindow.suspended.value"
+          class="mar-icon-button mar-icon-action conversation-header-tool"
+          type="button"
+          :aria-label="translate('filePreviewDialog.restoreWindow')"
+          v-tooltip="translate('filePreviewDialog.restoreWindow')"
+          @click="fileWindow.suspended.value = false"
+        >
+          <MarIcon name="folder" />
+        </button>
+        <button
           ref="asideToggle"
           type="button"
           class="mar-icon-button mar-icon-action mar-icon-action--panel-toggle conversation-header-tool"
@@ -2940,69 +2935,13 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         @update:conversation-open="conversationImages.previewOpen.value = $event"
         @clear-conversation="conversationImages.preview.value = undefined"
       />
-      <FilePreviewSurface
-        v-if="filePreview.visible.value && filePreview.content.value"
-        ref="fileSurface"
-        dialog-close
-        :overlay="true"
-        :label="
-          translate('generated.filePreviewDialog.filePreview', {
-            value0: filePreview.content.value.path
-          })
-        "
-        @focus="filePage?.focus()"
-        :request-dismiss="dismissFilePreview"
-      >
-        <WorkspaceTextFilePage
-          :quote-target="composer?.quoteTarget"
-          ref="filePage"
-          v-if="
-            filePreview.visible.value &&
-            filePreview.content.value &&
-            filePreview.kind.value === 'text'
-          "
-          :downloading="filePreview.downloading.value"
-          :file="filePreview.content.value"
-          :loading="filePreview.loading.value"
-          :load-error="filePreviewError"
-          @reload="filePreview.retry"
-          :fullscreen="true"
-          :contained="true"
-          :kind="filePreview.kind.value"
-          :html="isHtmlFile(filePreview.content.value.path)"
-          @open-html-preview="previewHtmlSource"
-          :render-markdown="
-            filePreview.content.value.encoding === 'utf-8' &&
-            isMarkdownFile(filePreview.content.value.path)
-          "
-          :markdown-resource-url="markdownResourceUrl"
-          :markdown-resolve-path="resolveConversationMarkdownPath"
-          :target-line="filePreview.targetLine.value"
-          :target-column="filePreview.targetColumn.value"
-          :write-enabled="false"
-          @close="dismissFilePreview"
-          @quoted="dismissFilePreview"
-          @download="filePreview.download"
-          @open-markdown-file="
-            (path, external) => openLinkedFile(path, undefined, undefined, external)
-          "
-        />
-        <WorkspaceFormatFilePage
-          ref="filePage"
-          v-else-if="filePreview.visible.value && filePreview.content.value"
-          :content-url="filePreview.contentUrl.value"
-          :downloading="filePreview.downloading.value"
-          :file="filePreview.content.value"
-          :loading="filePreview.loading.value"
-          :load-error="filePreviewError"
-          @reload="filePreview.retry"
-          :fullscreen="true"
-          :contained="true"
-          :kind="filePreview.kind.value"
-          @close="dismissFilePreview"
-          @download="filePreview.download"
-        />
-      </FilePreviewSurface>
+      <ConversationFileWindow
+        :owner="fileWindow"
+        :quote-target="composer?.quoteTarget"
+        @html="previewHtmlSource"
+        @closed="linkSequence++"
+        @link="(_, path, external) => openLinkedFile(path, undefined, undefined, external)"
+      />
     </Teleport>
   </section>
 </template>

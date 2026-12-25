@@ -342,10 +342,23 @@ export function createWorkspaceFileWorkbenchController(options: {
     void restoreContents(generation);
   }
   async function restoreContents(generation: number): Promise<void> {
-    if (options.target() === undefined) {
+    const currentTarget = options.target();
+    if (currentTarget === undefined) {
       restorationPending = true;
       return;
     }
+    // An asynchronously restored snapshot must never address the newly selected Workspace.
+    closeTabs(
+      tabs.tabs.value
+        .filter(
+          (tab) =>
+            tab.conversationFileId !== undefined ||
+            tab.nodeId !== currentTarget.nodeId ||
+            tab.workspaceId !== currentTarget.workspaceId
+        )
+        .map((tab) => tab.id)
+    );
+    if (!tabs.tabs.value.length) setSuspended(false);
     restorationPending = false;
     for (const tab of tabs.tabs.value) {
       if (generation !== restoreGeneration) return;
@@ -656,6 +669,8 @@ export function createWorkspaceFileWorkbenchController(options: {
     const existing = !revalidate
       ? frames.value.find(
           (frame) =>
+            frame.target.value?.nodeId === target.nodeId &&
+            frame.target.value.workspaceId === target.workspaceId &&
             frame.worktreePath.value === undefined &&
             frame.repositoryPath === undefined &&
             frame.historySource === undefined &&

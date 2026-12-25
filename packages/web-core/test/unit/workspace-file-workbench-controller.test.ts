@@ -1762,8 +1762,11 @@ it('keeps full reset semantics for target switches and explicit reset', async ()
     expect(owner.suspendForHtml()).toBe(true);
     expect(owner.hasSuspendedDrafts()).toBe(true);
 
+    const stale = owner.snapshot();
     target.value = { nodeId: 'n', workspaceId: 'b' };
     await nextTick();
+    expect(owner.tabList.value).toEqual([]);
+    owner.restore(stale);
     expect(owner.tabList.value).toEqual([]);
     expect(owner.frames.value).toEqual([]);
     expect(owner.suspended.value).toBe(false);

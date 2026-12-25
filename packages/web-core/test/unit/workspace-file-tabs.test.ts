@@ -130,6 +130,29 @@ function mountTabs(
 }
 
 describe('Workspace file tab service', () => {
+  it('isolates owners, attachment ids and worktrees without treating a location as a resource', () => {
+    const tabs = createWorkspaceFileTabService();
+    const file = worktree('same.txt');
+    const chat = { ...file, conversationFileId: 'first' };
+    const one = tabs.open(chat);
+    tabs.open({ ...chat, conversationFileId: 'second' });
+    tabs.open({ ...chat, workspaceId: 'another-chat' });
+    tabs.open({ ...chat, nodeId: 'another-node' });
+    tabs.open(file);
+    tabs.open({ ...file, nodeId: 'another-node' });
+    tabs.open({ ...file, workspaceId: 'another-workspace' });
+    expect(
+      tabs.open({ ...chat, path: '/workspace/files/same.txt', targetLine: 4, targetColumn: 3 }).id
+    ).toBe(one.id);
+    expect(tabs.tabs.value).toHaveLength(7);
+    const snapshot = tabs.snapshot();
+    tabs.restore({
+      ...snapshot,
+      tabs: snapshot.tabs.map((tab) => ({ ...tab, identity: 'stale' }))
+    });
+    expect(tabs.tabs.value).toHaveLength(7);
+    expect(tabs.activeTab.value?.id).toBe(one.id);
+  });
   it('separates Git current files from same-name Workspace files and preserves their targets', () => {
     const tabs = createWorkspaceFileTabService();
     const ordinary = tabs.open(worktree('same.txt'));
@@ -160,6 +183,16 @@ describe('Workspace file tab service', () => {
     expect(service.tabs.value).toHaveLength(2);
     expect(service.tabs.value[0]).toMatchObject({ targetLine: 9, targetColumn: 4 });
     expect(diff.identity).not.toBe(first.identity);
+  });
+
+  it('does not move a newer cursor or change selection on a late background open', () => {
+    const tabs = createWorkspaceFileTabService();
+    const first = tabs.open({ ...worktree('first.ts'), targetLine: 7, targetColumn: 2 });
+    const second = tabs.open(worktree('second.ts'));
+    expect(tabs.open({ ...worktree('first.ts'), targetLine: 1 }, false)).toEqual(first);
+    expect(tabs.tabs.value).toHaveLength(2);
+    expect(tabs.activeTab.value?.id).toBe(second.id);
+    expect(tabs.tabs.value[0]).toMatchObject({ targetLine: 7, targetColumn: 2 });
   });
 
   it('updates quote pane on the matching reopened tab without leaking across tabs', () => {

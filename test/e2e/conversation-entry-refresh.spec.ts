@@ -1105,7 +1105,7 @@ test('Hosted messages render video and image attachments in live and restored tu
     await chip.click();
     const dialog = page.getByRole('dialog', { name: 'clip.mp4 file preview' });
     await expect(dialog.locator('video')).toHaveAttribute('src', /files\/clip\/content/);
-    const close = dialog.getByRole('button', { name: 'Close this dialog', exact: true });
+    const close = dialog.getByRole('button', { name: 'Close file window', exact: true });
     await expect(close).toBeFocused();
     await expect(close).toHaveText('');
     await expect(dialog.getByRole('button', { name: 'Close preview' })).toHaveCount(0);
@@ -3246,6 +3246,212 @@ test('Detached Chat HTML executes the authorized file in the sandbox instead of 
   ).toBeVisible();
 });
 
+test('Hosted independent file window retains same-name attachments and isolates account restoration', async ({
+  page,
+  context
+}) => {
+  const turn = conversationHistoryTurn(
+    'session-1',
+    'Files\n<mar_attachments>\n  <file name="same.mp4" mime="video/mp4" path="mar-attachment://conversation/first" />\n  <file name="same.mp4" mime="video/mp4" path="mar-attachment://conversation/second" />\n</mar_attachments>'
+  );
+  let userId = 1;
+  let denied = false;
+  await context.route('**/api/auth/me', (route) =>
+    route.fulfill({ json: { authenticated: true, userId } })
+  );
+  await context.route('**/console?standaloneFile=1**', async (route) =>
+    route.fulfill({ response: await route.fetch({ url: fixture.url + 'standalone-preview.html' }) })
+  );
+  await context.route('**/conversations/*/files/*/metadata', (route) => {
+    const parts = new URL(route.request().url()).pathname.split('/');
+    const id = parts.at(-2)!;
+    if (denied && parts.at(-4) === 'conversation-1' && id === 'first')
+      return route.fulfill({ status: 403, json: { code: 'FORBIDDEN' } });
+    return route.fulfill({
+      json: {
+        id,
+        category: 'ATTACHMENT',
+        conversationId: parts.at(-4),
+        relativePath: id + '/same.mp4',
+        displayName: 'same.mp4',
+        mimeType: 'video/mp4',
+        size: 100,
+        createdAt: 1,
+        updatedAt: 1
+      }
+    });
+  });
+  const release = Promise.withResolvers<void>();
+  await context.route('**/conversations/*/files/*/content*', async (route) => {
+    await release.promise;
+    await route.abort();
+  });
+  try {
+    await openHostedSend(page, { historyTurns: [turn] });
+    const chips = page.locator('.conversation-file-chip');
+    await expect(chips).toHaveCount(2);
+    await chips.first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.locator('video')).toHaveAttribute('src', /first\/content/);
+    await dialog.getByRole('button', { name: 'Minimize file window' }).click();
+    const popup = page.waitForEvent('popup');
+    await chips.first().click({ modifiers: ['Control'] });
+    const external = await popup;
+    const video = external.locator('video:visible');
+    await chips.last().click({ modifiers: ['Meta'] });
+    await expect(external.getByRole('tab')).toHaveCount(2);
+    await expect(video).toHaveAttribute('src', /second\/content/);
+    await chips.first().click({ modifiers: ['Control'] });
+    await expect(video).toHaveAttribute('src', /first\/content/);
+    await expect(external.getByRole('tab')).toHaveCount(2);
+    await external.reload();
+    await expect(external.getByRole('tab')).toHaveCount(2);
+    await expect(video).toHaveAttribute('src', /first\/content/);
+    await external.getByRole('tab').last().click();
+    await expect(video).toHaveAttribute('src', /second\/content/);
+    await chips.last().click();
+    await expect(dialog.getByRole('tab')).toHaveCount(2);
+    await dialog.getByRole('tab').first().click();
+    await expect(dialog.locator('video:visible')).toHaveAttribute('src', /first\/content/);
+    await expect(video).toHaveAttribute('src', /second\/content/);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(external.getByRole('tab')).toHaveCount(2);
+    // A different chat may deliver an attachment with the same id and display path.
+    await external.evaluate(() => {
+      const url = new URL(location.href);
+      url.searchParams.set('nodeId', 'node-2');
+      url.searchParams.set('workspaceId', 'another-chat');
+      url.searchParams.set('conversationId', 'another-chat');
+      window.dispatchEvent(
+        new CustomEvent('mar-open-standalone-file', { cancelable: true, detail: { url: url.href } })
+      );
+    });
+    await expect(external.getByRole('tab')).toHaveCount(3);
+    await expect(video).toHaveAttribute(
+      'src',
+      /nodes\/node-2\/conversations\/another-chat\/files\/second\/content/
+    );
+    await external.reload();
+    await expect(external.getByRole('tab')).toHaveCount(3);
+    await expect(video).toHaveAttribute('src', /another-chat\/files\/second\/content/);
+    await external.getByRole('tab').first().click();
+    await expect(video).toHaveAttribute('src', /conversation-1\/files\/first\/content/);
+    denied = true;
+    await external.reload();
+    await expect(external.getByRole('tab')).toHaveCount(2);
+    await expect(video).toHaveAttribute('src', /another-chat\/files\/second\/content/);
+    await expect(external.locator('video[src*="first"]')).toHaveCount(0);
+    userId = 2;
+    await external.reload();
+    await expect(external.getByRole('tab')).toHaveCount(0);
+    await expect(external.locator('video')).toHaveCount(0);
+    await expect(external.locator('.file-preview-state')).toBeVisible();
+    // A fresh, explicitly opened target belongs to the new account, never to the snapshot.
+    await chips.last().click({ modifiers: ['Control'] });
+    await expect(video).toHaveAttribute('src', /conversation-1\/files\/second\/content/);
+    await expect(external.getByRole('tab')).toHaveCount(0);
+    userId = 3;
+    denied = false;
+    await external.route(
+      '**/conversations/conversation-1/files/first/metadata',
+      (route) => route.fulfill({ status: 503, json: { code: 'NODE_UNAVAILABLE' } }),
+      { times: 1 }
+    );
+    await chips.first().click({ modifiers: ['Control'] });
+    await expect(external.locator('.file-preview-state')).toBeVisible();
+    await expect(external.locator('video')).toHaveCount(0);
+    await page.bringToFront();
+    await external.bringToFront();
+    await external.locator('.file-preview-state button').click();
+    await expect(video).toHaveAttribute('src', /conversation-1\/files\/first\/content/);
+    await expect(external.locator('video')).toHaveCount(1);
+    await external.reload();
+    await expect(video).toHaveAttribute('src', /conversation-1\/files\/first\/content/);
+    await expect(external.locator('video')).toHaveCount(1);
+    await external.close();
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const webpage of [false, true]) {
+  test(`Hosted late file does not interrupt the newer ${webpage ? 'webpage' : 'file tab'}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 850 });
+    if (webpage) await previewFiles(page);
+    const turn = conversationHistoryTurn('session-1', 'Files');
+    const next = webpage ? '/workspace/files/two.htm' : '/tmp/fast.png';
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'file-links',
+      kind: 'assistant_message',
+      payload: { text: `[Slow](/tmp/slow.png) [Next](${next})`, format: 'markdown', model: null }
+    });
+    const pending = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route('**/conversations/conversation-1/files/metadata?*', async (route) => {
+      const path = new URL(route.request().url()).searchParams.get('path')!;
+      if (!path.endsWith('.png')) return route.fallback();
+      const name = path.split('/').at(-1)!;
+      if (name === 'slow.png') {
+        pending.resolve();
+        await release.promise;
+      }
+      await route.fulfill({
+        json: {
+          id: name,
+          conversationId: 'conversation-1',
+          category: 'FILE',
+          logicalPath: path,
+          relativePath: name,
+          displayName: name,
+          mimeType: 'image/png',
+          size: 100,
+          createdAt: 1,
+          updatedAt: 2
+        }
+      });
+    });
+    await page.route('**/conversations/conversation-1/files/content?*', (route) =>
+      route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="20"/>'
+      })
+    );
+    await openHostedSend(page, { historyTurns: [turn] });
+    const dialog = page.getByRole('dialog');
+    const heading = dialog.locator('.file-preview-header:visible h2');
+    try {
+      await page.getByRole('link', { name: 'Slow' }).click();
+      await pending.promise;
+      await page.getByRole('link', { name: 'Next', exact: true }).click();
+      if (webpage)
+        await expect(
+          page.locator('#conversation-aside').getByRole('tab', { name: /Ready: two.htm/ })
+        ).toBeVisible();
+      else await expect(heading).toHaveText('fast.png');
+    } finally {
+      release.resolve();
+    }
+    if (webpage) {
+      const restore = page.getByRole('button', { name: 'Restore file window' });
+      await expect(restore).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await restore.click();
+    } else {
+      await expect(dialog.getByRole('tab')).toHaveCount(2);
+      await expect(dialog.getByRole('tab', { name: 'fast.png' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      await dialog.getByRole('tab', { name: 'slow.png' }).click();
+    }
+    await expect(heading).toHaveText('slow.png');
+  });
+}
+
 test('Hosted image links request bounded previews and expose only resized originals', async ({
   page
 }) => {
@@ -3267,7 +3473,7 @@ test('Hosted image links request bounded previews and expose only resized origin
     const name = path.split('/').at(-1)!;
     return route.fulfill({
       json: {
-        id: 'picture',
+        id: name,
         conversationId: 'conversation-1',
         category: 'FILE',
         logicalPath: path,
@@ -3293,6 +3499,7 @@ test('Hosted image links request bounded previews and expose only resized origin
       body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="20"/>`
     });
   });
+  await page.setViewportSize({ width: 390, height: 844 });
   await openHostedSend(page, { paged: true, historyTurns: [turn] });
   const dialog = page.getByRole('dialog');
   const original = dialog.getByRole('button', { name: 'View original' });
@@ -3301,11 +3508,32 @@ test('Hosted image links request bounded previews and expose only resized origin
   await original.click();
   await expect(original).toHaveCount(0);
   await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
-  await dialog.getByRole('button', { name: 'Close this dialog' }).click();
+  await expect(dialog.getByRole('tab')).toHaveCount(0);
+  const minimize = dialog.getByRole('button', { name: 'Minimize file window' });
+  await minimize.click();
   await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: 'Restore file window' }).click();
+  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  await minimize.click();
   await page.getByRole('link', { name: 'Small' }).click();
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
+  await dialog.getByRole('tab', { name: 'big.png' }).click();
+  await expect(dialog.locator('img:visible')).toHaveJSProperty('naturalWidth', 48);
+  await minimize.click();
+  await page.getByRole('link', { name: 'Small' }).click();
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
+  await expect(dialog.getByRole('tab', { name: 'small.png' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await page.keyboard.press('Alt+w');
+  await expect(dialog.getByRole('tab')).toHaveCount(0);
+  await expect(dialog.locator('.file-preview-header h2')).toHaveText('big.png');
   await expect(original).toHaveCount(0);
   await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  await page.goBack();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('link', { name: 'Small' })).toBeVisible();
   expect(requests).toEqual([
     '/workspace/scratch/big.png?maxWidth=2560&maxHeight=2560',
     '/workspace/scratch/big.png?',
@@ -3375,7 +3603,7 @@ async function openConversationFileThroughRelay(page: Page, format: 'text' | 'ma
     : preview.locator('.cm-content');
   await expect(source).toHaveText('second body');
   await expect(
-    preview.getByRole('button', { name: 'Close this dialog', exact: true })
+    preview.getByRole('button', { name: 'Close file window', exact: true })
   ).toBeFocused();
   await expect(preview.locator('.file-preview-header [data-mar-icon="close"]')).toHaveCount(0);
 

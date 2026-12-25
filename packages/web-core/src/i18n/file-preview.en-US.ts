@@ -160,6 +160,8 @@ export const filePreviewEnUS = {
       more: 'More',
       close: 'Close'
     },
+    collapseWindow: 'Minimize file window',
+    restoreWindow: 'Restore file window',
     closeFileWindow: 'Close file window',
     moreActions: 'More file actions',
     collapseToolbar: 'Collapse file toolbar',
