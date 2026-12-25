@@ -349,13 +349,13 @@ test('restored unmounted drafts reject close until the user confirms', async ({ 
     holdReads = true;
     await page.locator('#remount-html-source').click();
     await page.locator('#resume-html-source').click();
-    await expect(page.locator('.workspace-file-tab')).toHaveCount(1);
-    await page.locator('.workspace-file-tab-close').click();
+    await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
+    await page.locator('.workspace-file-window-close').click();
     const dialog = page.getByRole('dialog', { name: 'Unsaved changes' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.locator('.workspace-file-tab')).toHaveCount(1);
+    await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
     releaseRead();
     await expect(editor).toContainText('unsaved draft');
   } finally {
@@ -423,7 +423,7 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('button', { name: 'Open source' })).toHaveCount(0);
       await page.locator('#open-html-source').click();
       await expect(editor).toContainText('draft');
-      await expect(page.getByRole('tab', { name: /index\.html/ })).toHaveCount(1);
+      await expect(page.locator('.file-preview-header h2')).toHaveText('index.html');
     } finally {
       await fixture.close();
     }
@@ -1342,8 +1342,9 @@ test('closing a background file tab preserves the pending foreground code naviga
     expect((await request).postDataJSON()).toMatchObject({ path: 'source.ts' });
 
     await tab('background.ts').locator('..').locator('.workspace-file-tab-close').click();
-    await expect(tab('background.ts')).toHaveCount(0);
-    await expect(tab('source.ts')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tablist')).toHaveCount(0);
+    await expect(page.locator('.file-preview-header h2')).toHaveText('source.ts');
+    await expect(page.locator('.workspace-file-tabs:focus-within')).toBeVisible();
     reply.resolve();
     await expect(tab('target.ts')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('.workspace-file-page-frame:visible .cm-line')).toHaveText(
@@ -1435,7 +1436,7 @@ for (const [entry, input] of [
       await expect(overlay).toHaveCSS('animation-play-state', 'paused');
       await expect(dialog).toHaveCSS('outline-style', 'none');
       await expect(dialog.locator('.workspace-file-page-frame')).toBeFocused();
-      const tab = dialog.getByRole('tab', { selected: true });
+      const tab = dialog.getByRole('button', { name: 'Close file window', exact: true });
       await tab.focus();
       if (input === 'keyboard') {
         await page.keyboard.press('Tab');
@@ -1501,7 +1502,8 @@ for (const kind of ['worktree', 'history']) {
         .poll(() => frame.locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth))
         .toBe(1200);
       const originalFrame = await frame.elementHandle();
-      const tabs = popup.getByRole('tablist', { name: 'File preview tabs' }).getByRole('tab');
+      await expect(popup.getByRole('tablist')).toHaveCount(0);
+      const tabs = popup.locator('.workspace-file-tab-panel');
       await expect(tabs).toHaveCount(1);
       const originalTab = await tabs.first().elementHandle();
       await source.focus();
@@ -1510,7 +1512,7 @@ for (const kind of ['worktree', 'history']) {
       await expect(source).toHaveAttribute('data-completed-opens', '2');
       await expect(frame).toBeFocused();
       await expect(tabs).toHaveCount(1);
-      await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+      await expect(tabs.first()).toBeVisible();
       expect(
         await tabs.first().evaluate((element, original) => element === original, originalTab)
       ).toBe(true);
@@ -1709,7 +1711,10 @@ for (const [width, action] of [
         for (let index = 0; index < 11; index += 1) {
           await page.locator('.workspace-file-tab-close').first().click();
         }
-        await expect(page.getByRole('tab')).toHaveCount(1);
+        await expect(page.getByRole('tab')).toHaveCount(0);
+        await expect(
+          page.locator('.workspace-file-single-close .workspace-file-window-close')
+        ).toBeVisible();
       }
       await expect
         .poll(() => overlay.evaluate((element) => element.getAnimations().length))
@@ -1738,7 +1743,9 @@ for (const [width, action] of [
         element.addEventListener('animationstart', (event) => {
           if (!(event instanceof AnimationEvent) || event.target !== element) return;
           const state = document.documentElement.dataset;
-          state.fileTabsExitCount = String(element.querySelectorAll('[role="tab"]').length);
+          state.fileTabsExitCount = String(
+            element.querySelectorAll('.workspace-file-tab-panel').length
+          );
           state.fileTabsExitInert = String(
             element.querySelector('.workspace-file-tabs')?.hasAttribute('inert')
           );
@@ -1805,7 +1812,7 @@ for (const [width, action] of [
         await page.locator('.mar-ui-dialog-overlay[open]').click({ position: { x: 4, y: 4 } });
       } else if (action === 'Escape') await page.keyboard.press('Escape');
       else if (action === 'back') await page.evaluate(() => window.history.back());
-      else if (action === 'last-tab') await page.locator('.workspace-file-tab-close').click();
+      else if (action === 'last-tab') await page.keyboard.press('Alt+w');
       else await page.locator('.workspace-file-window-close').click();
       await expect(page.getByText('Files closed')).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute(

@@ -947,6 +947,23 @@ function createQuotePaneWorkbench(
   });
 }
 
+it('keeps one tab per file across media and source opens and releases them on reset', async () => {
+  const owner = createQuotePaneWorkbench();
+  try {
+    await owner.openFile('notes.ts');
+    const first = owner.activeTab.value;
+    await owner.openFile('chart.png');
+    await owner.openFile('movie.mp4');
+    await owner.openFile('notes.ts');
+    expect(owner.tabList.value).toHaveLength(3);
+    expect(owner.activeTab.value?.id).toBe(first?.id);
+    owner.reset();
+    expect(owner.tabList.value).toHaveLength(0);
+  } finally {
+    owner.dispose();
+  }
+});
+
 it('defaults ordinary opens to main and updates the same tab from Aside without pane leakage', async () => {
   const owner = createQuotePaneWorkbench();
   try {

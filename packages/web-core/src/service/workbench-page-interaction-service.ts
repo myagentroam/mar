@@ -68,12 +68,6 @@ export interface WorkbenchPageInteractionOptions {
       column?: number,
       quotePane?: 'main' | 'aside'
     ): Promise<void>;
-    openComparison(
-      path: string,
-      line?: number,
-      column?: number,
-      quotePane?: 'main' | 'aside'
-    ): Promise<void>;
   };
   readonly showAsideTool: (
     tool: 'search' | 'changes',
@@ -150,7 +144,7 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     line: number | undefined,
     column: number | undefined,
     external: boolean,
-    preferGitChanges = false,
+    fromMessage = false,
     quotePane: 'main' | 'aside' = 'main',
     heading?: string
   ): void {
@@ -167,8 +161,10 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
       comparablePath.startsWith(`${comparableRoot}/`)
         ? normalizedPath.slice(workspaceRoot.length + 1)
         : normalizedPath;
+    const preview =
+      fromMessage && line === undefined && column === undefined && heading === undefined;
     if (
-      preferGitChanges &&
+      preview &&
       isHtmlFile(workspacePath) &&
       (external || !needsReadablePreviewCheck(workspacePath)) &&
       !workspacePath.startsWith('/') &&
@@ -194,9 +190,7 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
       options.openWorkspaceFileExternal(workspacePath, line, column);
       return;
     }
-    void (preferGitChanges
-      ? options.fileWorkbench.openComparison(workspacePath, line, column, quotePane)
-      : options.fileWorkbench.openFile(workspacePath, line, column, quotePane));
+    void options.fileWorkbench.openFile(workspacePath, line, column, quotePane);
   }
 
   function showQuickOpen(): void {

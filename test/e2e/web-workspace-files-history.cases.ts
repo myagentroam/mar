@@ -9,12 +9,7 @@ import {
   recordWebm,
   silentWave
 } from './support/file-preview-media.js';
-import {
-  fulfillMockWorkspaceWatch,
-  json,
-  mockConsoleApi,
-  write
-} from './support/web-console-api.js';
+import { json, mockConsoleApi, write } from './support/web-console-api.js';
 
 // Git history, binary previews, uploads, notifications, and the resource tree
 
@@ -861,7 +856,7 @@ test('Long-diff minimaps aggregate all changes while content line spacing stays 
     true,
     undefined,
     undefined,
-    '0.9.6',
+    '0.9.95',
     true
   );
   const afterLines = Array.from({ length: 1_200 }, (_, index) =>
@@ -900,40 +895,6 @@ test('Long-diff minimaps aggregate all changes while content line spacing stays 
       ]
     })
   );
-  await page.route(/\/api\/workspaces\/workspace-1\/watch$/, (route) =>
-    fulfillMockWorkspaceWatch(
-      page,
-      route,
-      { id: 'session-1', workspaceId: 'workspace-1' },
-      'GIT_WORKSPACE',
-      [
-        { path: 'alpha.ts', name: 'alpha.ts', kind: 'FILE', size: 16 },
-        { path: 'beta.ts', name: 'beta.ts', kind: 'FILE', size: 15 }
-      ],
-      {
-        branch: 'feature/minimap',
-        changes: [
-          { path: 'src/long.ts', state: 'UNSTAGED', change: 'MODIFIED', diffAvailable: true }
-        ],
-        repositories: [
-          {
-            repositoryPath: '',
-            repositoryName: '根仓库',
-            source: 'ROOT',
-            branch: 'feature/minimap',
-            changes: [
-              {
-                path: 'src/long.ts',
-                state: 'UNSTAGED',
-                change: 'MODIFIED',
-                diffAvailable: true
-              }
-            ]
-          }
-        ]
-      }
-    )
-  );
   await page.route(/\/api\/workspaces\/workspace-1\/changes\/diff(?:\?.*)?$/, (route) =>
     json(route, {
       diff: {
@@ -948,19 +909,33 @@ test('Long-diff minimaps aggregate all changes while content line spacing stays 
       }
     })
   );
-  await page.context().route(/\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/, (route) => {
-    const path = new URL(route.request().url()).searchParams.get('path') ?? '';
+  await page.route('**/api/workspaces/workspace-1/git/fetch?**', (route) =>
+    json(route, { fetchFailed: false, updated: false })
+  );
+  const contentFor = (path: string) => `export const file = '${path}';\n`;
+  await mockWorkspaceFileRelay(page.context(), 'node-1', 'workspace-1', (path) =>
+    Buffer.from(contentFor(path))
+  );
+  await page.context().route('**/api/workspaces/workspace-1/files/read?**', (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')!;
+    const content = contentFor(path);
     return json(route, {
       file: {
         path,
         encoding: 'utf-8',
-        content: `export const file = '${path}';\n`,
+        size: content.length,
+        content,
         truncated: false,
-        nextOffset: null
+        nextOffset: null,
+        revision: 'a'.repeat(64)
       }
     });
   });
-
+  await page
+    .context()
+    .route('**/api/workspaces/*/symbols/prepare?**', (route) =>
+      json(route, { preparation: { state: 'UNAVAILABLE' } })
+    );
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '工作', exact: true }).click();
@@ -969,26 +944,32 @@ test('Long-diff minimaps aggregate all changes while content line spacing stays 
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   const firstPopupPromise = page.waitForEvent('popup');
   await page
     .getByRole('tree', { name: '文件树' })
     .getByRole('treeitem', { name: /alpha\.ts/ })
     .click({ modifiers: ['Control'] });
   const changesPopup = await firstPopupPromise;
-  await expect(changesPopup.getByRole('dialog', { name: 'alpha.ts 文件预览' })).toBeVisible();
+  await expect(changesPopup.getByRole('region', { name: 'alpha.ts 文件预览' })).toBeVisible();
+  await expect(changesPopup.locator('.cm-content:visible')).toContainText('alpha.ts');
   await page
     .getByRole('tree', { name: '文件树' })
     .getByRole('treeitem', { name: /beta\.ts/ })
     .click({ modifiers: ['Control'] });
   const popupTabs = changesPopup.getByRole('tablist', { name: '文件预览标签' }).getByRole('tab');
   await expect(popupTabs).toHaveCount(2);
-  await expect(changesPopup.getByRole('dialog', { name: 'beta.ts 文件预览' })).toBeVisible();
+  await expect(changesPopup.getByRole('region', { name: 'beta.ts 文件预览' })).toBeVisible();
+  await expect(changesPopup.locator('.cm-content:visible')).toContainText('beta.ts');
+  await expect(changesPopup).toHaveURL(/path=beta\.ts/);
+  await changesPopup.route(/\/api\/workspaces\/workspace-1\/changes\/diff(?:\?.*)?$/, (route) =>
+    json(route, { diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+changes-popup' } })
+  );
   await page.getByRole('tab', { name: 'Git 变更' }).click();
-  await page
-    .context()
-    .route(/\/api\/workspaces\/workspace-1\/changes\/diff(?:\?.*)?$/, (route) =>
-      json(route, { diff: { binary: false, text: '@@ -1 +1 @@\n-before\n+changes-popup' } })
-    );
+  await expect(page.getByRole('tab', { name: 'Git 变更' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
   await page
     .getByRole('button', { name: '查看 src/long.ts 的 Diff' })
     .click({ modifiers: ['Control'] });
@@ -1230,7 +1211,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
   const archivePreview = page.getByRole('dialog', { name: 'archive.bin 文件预览' });
   await expect(archivePreview).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.getByRole('treeitem', { name: 'photo.png' }).click();
   const photoPreview = page.getByRole('dialog', { name: 'photo.png 文件预览' });
   const photo = photoPreview.locator('img.file-binary-preview');
@@ -1251,7 +1232,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   await page.getByRole('treeitem', { name: 'archive.bin' }).click();
   await expect(archivePreview.getByRole('status')).toHaveText('此文件类型不支持预览');
   await expect(archivePreview.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.getByRole('treeitem', { name: 'manual.pdf' }).click();
   const pdfPreview = page.getByRole('dialog', { name: 'manual.pdf 文件预览' });
   await expect(pdfPreview).toBeVisible();
@@ -1271,12 +1252,12 @@ test('Supported binary files render in bounded preview windows and unknown types
     )
     .toBe(true);
   await expect(pdfPreview.locator('iframe')).toHaveCount(0);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.setViewportSize(originalViewport);
   await page.getByRole('treeitem', { name: 'broken.pdf' }).click();
   const brokenPreview = page.getByRole('dialog', { name: 'broken.pdf 文件预览' });
   await expect(brokenPreview.getByText('无法预览此文件', { exact: true })).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.getByRole('treeitem', { name: 'letter.docx' }).click();
   const word = page.frameLocator('.file-document-renderer');
   await expect(word.getByText('MAR Word preview fixture')).toBeVisible();
@@ -1293,7 +1274,7 @@ test('Supported binary files render in bounded preview windows and unknown types
     const badWorkbook = page.getByRole('dialog', { name: `${filename} 文件预览` });
     await expect(badWorkbook.getByText('无法预览此文件', { exact: true })).toBeVisible();
     await expect(badWorkbook.getByRole('button', { name: '下载文件' }).first()).toBeVisible();
-    await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+    await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   }
   await page.getByRole('treeitem', { name: 'image.xlsx' }).click();
   const workbookWithImage = page.getByRole('dialog', { name: 'image.xlsx 文件预览' });
@@ -1365,7 +1346,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   const spreadsheetLayout = { contentHeight, officeHeight, excelHeight };
   expect(spreadsheetLayout.officeHeight).toBeGreaterThan(spreadsheetLayout.contentHeight - 40);
   expect(spreadsheetLayout.excelHeight).toBeGreaterThan(spreadsheetLayout.officeHeight - 4);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.setViewportSize({ width: 1600, height: 600 });
   await page.getByRole('treeitem', { name: 'deck.pptx' }).click();
   const presentationPreview = page.getByRole('dialog', { name: 'deck.pptx 文件预览' });
@@ -1395,7 +1376,7 @@ test('Supported binary files render in bounded preview windows and unknown types
     presentationPreview.getByText('MAR preview fixture', { exact: true })
   ).toBeInViewport();
   await expect(presentationPreview.locator('.bb-bar')).toHaveCount(0);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.getByRole('treeitem', { name: 'chart.pptx' }).click();
   const chartPreview = page.getByRole('dialog', { name: 'chart.pptx 文件预览' });
   await expect(chartPreview.getByText('Revenue by region', { exact: true })).toBeVisible();
@@ -1404,7 +1385,7 @@ test('Supported binary files render in bounded preview windows and unknown types
   // Preview does not create an HTML tooltip from document-provided labels.
   await chartPreview.locator('.bb-bar').first().hover({ force: true });
   await expect(chartPreview.locator('.bb-tooltip')).toHaveCount(0);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await page.getByRole('treeitem', { name: 'legacy.ppt' }).click();
   const legacyPreview = page.getByRole('dialog', { name: 'legacy.ppt 文件预览' });
   await expect(legacyPreview.getByRole('status')).toHaveText('此文件类型不支持预览');
@@ -1470,6 +1451,7 @@ test('Audio and video previews use HTTP Range and support playback and audio see
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   for (const [path, tag] of [
     ['sound.wav', 'audio'],
     ['clip.webm', 'video']
@@ -1517,7 +1499,7 @@ test('Audio and video previews use HTTP Range and support playback and audio see
       );
     }
     expect(await player.evaluate((element: HTMLMediaElement) => element.error)).toBeNull();
-    await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+    await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   }
 });
 

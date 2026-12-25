@@ -236,7 +236,7 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   await expect(added.locator('.unified-history-diff')).toBeVisible();
   await expect(added.locator('.cm-content')).toHaveCount(0);
   await expect(added.getByRole('button', { name: /编辑|恢复/ })).toHaveCount(0);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await entries.nth(1).getByRole('button').click();
   await expect(page.getByRole('dialog', { name: 'deleted.txt 本次修改' })).toContainText(
     '-removed'
@@ -249,7 +249,7 @@ test('immutable tool changes show colored statistics, isolated tabs and retry wi
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
   await expect(deleted).toBeVisible();
   await expect(deleted).toContainText('-removed');
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await entries.nth(2).getByRole('button').click();
   await expect(page.getByRole('dialog', { name: 'same.txt 本次修改' })).toContainText('+second');
   const modified = page.getByRole('dialog', { name: 'same.txt 本次修改' });

@@ -1255,6 +1255,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await expect(page.locator('.file-explorer .workspace-upload-input')).toBeHidden();
   const toolbarItemRows = await page
     .locator('.file-explorer > .explorer-toolbar')
@@ -1390,7 +1391,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     tree.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: document.body }))
   );
   await expect(fileTreeViewport).not.toHaveClass(/is-root-drop-target/);
-  await page.locator('.workspace-file-tabs .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   const changeReadsBeforeOpen = changeReads;
   await page.getByRole('tab', { name: 'Git 变更' }).click();
@@ -1541,7 +1542,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect(previewFind.getByPlaceholder('查找')).toHaveValue('文件');
   await page.keyboard.press('Escape');
   await expect(previewFind).toBeHidden();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(page.getByRole('button', { name: '删除未跟踪文件 scratch.txt' })).toBeVisible();
   await page.getByRole('button', { name: '查看 src/main.ts 的 Diff' }).click();
   const diff = page.getByRole('dialog');
@@ -1620,7 +1621,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await diff.getByRole('menuitem', { name: '上一个文件' }).click();
   await expect(diff).toHaveAccessibleName('src/main.ts Git 差异');
   await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
-  await page.locator('.workspace-file-tabs .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
 
   await page.getByRole('button', { name: '预览 assets/logo.png' }).click();
@@ -1630,7 +1631,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   await expect
     .poll(() => binaryImage.evaluate((image) => (image as HTMLImageElement).naturalWidth))
     .toBeGreaterThan(0);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
 
   await page.getByRole('button', { name: '将 src/main.ts 还原到 HEAD' }).click();
@@ -1648,7 +1649,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   });
   await expect(childDiff).toBeVisible();
   expect(childDiffRepositoryPath).toBe('packages/child');
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
 
   await page
     .getByRole('button', {
@@ -1660,7 +1661,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
   });
   await expect(linkedDiff).toBeVisible();
   expect(linkedDiffWorktreePath).toBe('/srv/worktrees/linked-review');
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
 
   await page
     .getByRole('button', {
@@ -1679,7 +1680,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
       })
     })
   );
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
 
   await page
     .getByRole('button', {
@@ -1696,7 +1697,7 @@ test('Git Changes shows branches, file diffs, and confirmed restoration', async 
     .toBeGreaterThan(0);
   expect(linkedImageWorktreePath).toBe('/srv/worktrees/linked-review');
   expect(binaryDiffRequests).toEqual([]);
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
 
   await page

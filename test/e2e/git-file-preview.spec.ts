@@ -12,6 +12,82 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('File windows hide the single tab and preserve Markdown when an image opens and retries', async ({
+  page
+}) => {
+  const requests: string[] = [];
+  let imageAttempts = 0;
+  await page.route('**/api/workspaces/workspace/**', (route) => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname);
+    if (url.pathname.endsWith('/content') && ++imageAttempts === 1)
+      return route.fulfill({ status: 503 });
+    if (url.pathname.endsWith('/content'))
+      return route.fulfill({
+        headers: { 'x-mar-image-resized': '0' },
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="20"/></svg>'
+      });
+    return route.fulfill({
+      json: {
+        file: {
+          encoding: 'utf-8',
+          size: 8,
+          content: '# Report\n\n[Chart](chart.png)',
+          nextOffset: null,
+          revision: 'r1'
+        }
+      }
+    });
+  });
+  await page.goto(`${fixture.url}file-tabs.html?preview-preflight`);
+  await page.getByRole('button', { name: 'Preview report' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { name: 'Report', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('tablist')).toHaveCount(0);
+  const close = dialog.getByRole('button', { name: 'Close file window', exact: true });
+  const heading = dialog.getByRole('heading', { name: 'Report', exact: true });
+  const original = await heading.elementHandle();
+  await expect(close).toHaveCount(1);
+  const closeBounds = await close.boundingBox();
+  const titleBounds = await dialog.locator('.file-preview-header').boundingBox();
+  expect(closeBounds!.y).toBeGreaterThanOrEqual(titleBounds!.y);
+  expect(closeBounds!.y + closeBounds!.height).toBeLessThanOrEqual(
+    titleBounds!.y + titleBounds!.height + 1
+  );
+  await expect(dialog.locator('.workspace-file-tab-close')).toHaveCount(0);
+  await dialog.getByText('Chart', { exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('tab')).toHaveCount(2);
+  await expect(
+    dialog.locator('.workspace-file-tab-header .workspace-file-window-close')
+  ).toBeVisible();
+  await expect(
+    dialog.locator('.workspace-file-tab-content .workspace-file-window-close')
+  ).toHaveCount(0);
+  await expect(dialog.locator('.workspace-file-tab-close')).toHaveCount(2);
+  await expect(close).toHaveCount(1);
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await expect(dialog.locator('.file-binary-preview')).toHaveJSProperty('naturalWidth', 40);
+  await dialog.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await expect(dialog.getByRole('tablist')).toHaveCount(0);
+  await expect(heading).toBeVisible();
+  await expect(dialog.locator('.workspace-file-tabs:focus-within')).toBeVisible();
+  await page.keyboard.press('Control+f');
+  await expect(dialog.getByRole('search')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('search')).toHaveCount(0);
+  expect(await heading.evaluate((el, old) => el === old, original)).toBe(true);
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Preview chart' }).click();
+  await expect(dialog.locator('.file-binary-preview')).toHaveJSProperty('naturalWidth', 40);
+  await expect(dialog.getByRole('tablist')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  expect(requests.some((path) => path.endsWith('/changes'))).toBe(false);
+});
+
 for (const changed of [false, true]) {
   test(`opens one file dialog before Changes resolves (${changed ? 'Diff' : 'source'})`, async ({
     page
@@ -83,7 +159,9 @@ for (const changed of [false, true]) {
     await trigger.press('Enter');
     try {
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByRole('tab', { name: 'comparison.ts' })).toBeVisible();
+      await expect(
+        dialog.getByRole('heading', { name: 'comparison.ts', exact: true })
+      ).toBeVisible();
       await expect(dialog.locator('.file-preview-loading')).toBeVisible();
       await expect.poll(() => reached.length).toBe(1);
       await expect(close).toBeFocused();
@@ -194,7 +272,7 @@ test('resumes Changes when a background preview changes renderer during window c
   try {
     await page.getByRole('button', { name: 'Load both files' }).click();
     await expect(dialog.getByRole('tab')).toHaveCount(2);
-    await expect(dialog.locator('.workspace-file-page-frame')).toHaveCount(1);
+    await expect(dialog.locator('.workspace-file-page-frame')).toHaveCount(2);
     await expect(dialog.locator('.workspace-comparison-loading')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveAttribute('data-closing', 'true');
@@ -245,7 +323,7 @@ test('opens a temporary file before validation and never shows unvalidated conte
     .filter({ has: page.locator('.file-preview-surface') });
   await page.getByRole('button', { name: 'Open temporary file' }).click();
   try {
-    await expect(dialog.getByRole('tab', { name: 'temp.ts' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'temp.ts', exact: true })).toBeVisible();
     await expect(dialog.locator('.file-preview-loading')).toBeVisible();
     await expect.poll(() => limits).toEqual(['1']);
     await expect(dialog.locator('.cm-content')).toHaveCount(0);
@@ -705,7 +783,7 @@ for (const width of [1280, 390]) {
         .poll(() => preview.evaluate((element) => (element as HTMLImageElement).naturalWidth))
         .toBe(80);
       expect(requests.some((url) => url.pathname.endsWith('/changes/diff'))).toBe(false);
-      await expect(page.locator('.workspace-file-tab')).toHaveCount(1);
+      await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
       await page.getByRole('button', { name: 'Close file window', exact: true }).click();
 
       await inspector
@@ -726,7 +804,7 @@ for (const width of [1280, 390]) {
         requests.some((url) => url.pathname.endsWith(`/git/commits/${hash}/files/content`))
       ).toBe(true);
       expect(requests.some((url) => url.pathname.endsWith('/diff'))).toBe(false);
-      await expect(page.locator('.workspace-file-tab')).toHaveCount(1);
+      await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
       await page
         .getByRole('dialog')
         .screenshot({ path: testInfo.outputPath('git-history-preview.png') });

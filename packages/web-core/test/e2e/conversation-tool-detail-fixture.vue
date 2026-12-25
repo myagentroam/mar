@@ -22,7 +22,7 @@ const single = scene === 'single';
 const mixed = scene === 'mixed';
 const running = scene === 'running';
 const reports = [
-  ['sales.html', '销售看板'],
+  scene === 'gif' ? ['demo.GIF', 'Demo'] : ['sales.html', '销售看板'],
   ['budget.xlsx', '渠道预算明细'],
   ['review.pptx', '季度复盘汇报']
 ];
@@ -1400,6 +1400,7 @@ function finish() {
             : []
       "
       :workspace-root="undefined"
+      :image-resource-url="deliveryProbe ? (path) => '/api/delivery/' + path : undefined"
       :loading="false"
       :initializing="false"
       :initial-render-version="0"

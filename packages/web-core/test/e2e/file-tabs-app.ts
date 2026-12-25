@@ -269,6 +269,8 @@ createTooltipApp({
       ]);
     if (query.has('preview-preflight'))
       return h('div', [
+        h('button', { onClick: () => void fileWorkbench.openFile('report.md') }, 'Preview report'),
+        h('button', { onClick: () => void fileWorkbench.openFile('chart.png') }, 'Preview chart'),
         h(
           'button',
           { onClick: () => void fileWorkbench.openComparison('comparison.ts', 2) },

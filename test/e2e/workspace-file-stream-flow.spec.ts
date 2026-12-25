@@ -131,6 +131,7 @@ test('Media previews play through real Web, Server, and Node while preserving Gi
     const tree = page.locator('.workspace-tree');
     await tree.getByRole('button', { name: 'File stream fixture', exact: true }).click();
     await tree.getByRole('button', { name: 'project', exact: true }).click();
+    await page.getByRole('tab', { name: '文件', exact: true }).click();
     for (const [path, tag] of [
       ['sound.wav', 'audio'],
       ['clip.webm', 'video']
@@ -168,7 +169,7 @@ test('Media previews play through real Web, Server, and Node while preserving Gi
         ).toBeCloseTo(120);
       }
       expect(await player.evaluate((element: HTMLMediaElement) => element.error)).toBeNull();
-      await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+      await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
       await expect(preview).toHaveCount(0);
     }
     const historyUrl = `/api/workspaces/${workspaceId}/git/commits/${commit}/files/content?nodeId=${nodeId}&path=sound.wav`;

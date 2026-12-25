@@ -2237,6 +2237,27 @@ for (const width of [1280, 390]) {
   }
 }
 
+test('File deliveries preserve animated GIFs with the bounded thumbnail loader', async ({
+  page
+}) => {
+  const requests: string[] = [];
+  await page.route('**/api/delivery/demo.GIF*', (route) => {
+    requests.push(new URL(route.request().url()).search);
+    return route.fulfill({
+      contentType: 'image/gif',
+      body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+    });
+  });
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&delivery-scene=gif`
+  );
+  const image = page.locator('.file-delivery img');
+  await expect(image).toHaveJSProperty('naturalWidth', 1);
+  expect(requests).toEqual(['?originalGif=1']);
+  await image.click();
+  await expect(page.getByTestId('opened-file')).toHaveText(JSON.stringify(['demo.GIF', false]));
+});
+
 test('File deliveries appear after the final reply only on success', async ({ page }, testInfo) => {
   for (const scene of ['running', 'failed', 'single', 'multiple', 'mixed', 'mobile']) {
     await page.setViewportSize({ width: scene === 'mobile' ? 390 : 850, height: 930 });
@@ -2286,10 +2307,24 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   page
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 840 });
+  let failedImages = 0;
+  await page.route('**/api/delivery/**', (route) => {
+    if (route.request().url().includes('/charts/'))
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"><rect width="800" height="400" fill="teal"/></svg>'
+      });
+    failedImages++;
+    return route.fulfill({ status: 404 });
+  });
   await page.goto(
     `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&mini-app-artifact=draft&locale=zh-CN&theme=dark`
   );
   const files = page.locator('.file-delivery');
+  const chart = files.nth(1).getByRole('img');
+  await expect(chart).toBeVisible();
+  await expect(chart).toHaveAttribute('src', /maxWidth=/);
+  await expect(files.nth(2).locator('.file-type-icon')).toBeVisible();
   await expect(files.locator('strong')).toHaveText([
     'Dashboard',
     'Chart',
@@ -2317,8 +2352,21 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await page.setViewportSize({ width: 390, height: 840 });
   await expect.poll(columns).toBe(1);
   const result = page.getByTestId('opened-file');
-  await files.first().getByText('Dashboard', { exact: true }).click();
-  await expect(result).toBeEmpty();
+  const title = files.first().getByRole('button', { name: 'Dashboard' });
+  const initial = await title.evaluate((el) => getComputedStyle(el).color);
+  await title.hover();
+  await expect(title).toHaveCSS('cursor', 'pointer');
+  await expect(title).toHaveCSS('text-decoration-line', 'none');
+  await expect(title).not.toHaveCSS('color', initial);
+  await title.press('Enter');
+  await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', false]));
+  await chart.click();
+  await expect(result).toHaveText(JSON.stringify(['charts/one.png', false]));
+  await files
+    .nth(2)
+    .locator('.file-type-icon')
+    .click({ modifiers: ['Control'] });
+  await expect(result).toHaveText(JSON.stringify(['other/one.png', true]));
   const preview = files.first().getByRole('button', { name: '预览', exact: true });
   await preview.click();
   await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', false]));
@@ -2329,7 +2377,8 @@ test('File deliveries stay separate from the app and keep the latest eligible re
     .getByRole('button', { name: '预览' })
     .click({ modifiers: ['Meta'] });
   await expect(result).toHaveText(JSON.stringify(['charts/one.png', true]));
-  await expect(files.getByRole('button')).toHaveCount(4);
+  await expect(files.getByRole('button', { name: '预览', exact: true })).toHaveCount(4);
+  expect(failedImages).toBe(1);
   expect(await files.first().evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
 
@@ -2358,14 +2407,19 @@ test('Mini App artifact starts extension confirmation only from its preview acti
   await expect(confirm).toBeVisible();
 });
 
-test('Mini App artifact offers widget-only preview without a title link', async ({ page }) => {
+test('Mini App artifact previews its widget from the title or the preview action', async ({
+  page
+}) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(
     `${fixture.url}conversation-tool-detail.html?timeline&mini-app-artifact=widget&locale=en-US`
   );
   const card = page.locator('.artifact');
   await expect(card.getByRole('link')).toHaveCount(0);
-  await card.getByText('Delivery probe', { exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Delivery probe', exact: true }).press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const preview = card.getByRole('button', { name: 'Preview widget' });
   await expect(preview.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
@@ -2388,9 +2442,9 @@ test('Mini App artifact uses theme links and matching preview and publish contro
     await expect(publish).toBeVisible();
     const color = await title.evaluate((el) => getComputedStyle(el).color);
     await title.hover();
-    await expect(title).toHaveCSS('color', color);
+    await expect(title).not.toHaveCSS('color', color);
+    await expect(title).toHaveCSS('cursor', 'pointer');
     await expect(title).toHaveCSS('text-decoration-line', 'none');
-    await title.click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(preview).toHaveAttribute('target', '_blank');
     await page.mouse.move(1, 1);
@@ -2403,7 +2457,7 @@ test('Mini App artifact uses theme links and matching preview and publish contro
       await expect(action).toBeFocused();
       await expect(action).not.toHaveCSS('outline-style', 'none');
     }
-    await title.click();
+    await page.mouse.move(1, 1);
     for (const action of [embedded, preview, publish]) {
       const idle = await action.evaluate((el) => getComputedStyle(el).color);
       await action.hover();
@@ -2416,6 +2470,8 @@ test('Mini App artifact uses theme links and matching preview and publish contro
       await expect(action).toHaveCSS('color', idle);
     }
     expect((await preview.boundingBox())!.height).toBe((await publish.boundingBox())!.height);
+    await title.click();
+    await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
   }
 });
 

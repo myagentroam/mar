@@ -59,6 +59,8 @@ const surface = ref<InstanceType<typeof FilePreviewSurface>>();
 const pageHandles = new Map<number, WorkspaceFilePageHandle>();
 const closing = ref(false);
 const leaving = ref(false);
+// Tab count changes chrome only. The panel and the single window-close control keep their identity.
+const multiple = computed(() => props.tabs.length > 1);
 const activeTab = computed(
   () => props.tabs.find((tab) => tab.id === props.activeTabId) ?? props.tabs.at(-1)
 );
@@ -150,6 +152,12 @@ async function requestCloseTabs(ids: readonly number[], all: boolean): Promise<b
     if (all) emit('closeAll', ids);
     else emit('close', ids[0]!);
     if (closesLastTab) emit('closeLast');
+    else {
+      // The focused close control can disappear with the entire strip at two → one.
+      void nextTick(() => {
+        if (root.value && document.activeElement === document.body) focusActivePage();
+      });
+    }
     return true;
   } finally {
     leaving.value = false;
@@ -306,15 +314,20 @@ defineExpose({
     <section
       ref="root"
       class="workspace-file-tabs"
-      :class="{ 'is-window': props.presentation === 'window' }"
+      :class="{ 'is-window': props.presentation === 'window', 'is-single': !multiple }"
       :inert="leaving"
       tabindex="-1"
-      :role="props.presentation === 'window' ? 'region' : undefined"
-      :aria-label="translate('generated.filePreviewDialog.filePreviewTabs')"
+      :role="props.presentation === 'window' && multiple ? 'region' : undefined"
+      :aria-label="multiple ? translate('generated.filePreviewDialog.filePreviewTabs') : undefined"
     >
-      <header class="workspace-file-tab-header mar-tab-header">
+      <header
+        :class="
+          multiple ? 'workspace-file-tab-header mar-tab-header' : 'workspace-file-single-close'
+        "
+      >
         <!-- @vue-generic {number} -->
         <MarTabs
+          v-if="multiple"
           mode="strip"
           appearance="workbench"
           class="workspace-file-tab-list"
@@ -365,8 +378,8 @@ defineExpose({
           :id="tabStripIdentity(tabPrefix, tab.id).panel"
           :key="tab.id"
           class="workspace-file-tab-panel"
-          role="tabpanel"
-          :aria-labelledby="tabStripIdentity(tabPrefix, tab.id).tab"
+          :role="multiple ? 'tabpanel' : undefined"
+          :aria-labelledby="multiple ? tabStripIdentity(tabPrefix, tab.id).tab : undefined"
         >
           <slot
             :tab="tab"
@@ -391,6 +404,23 @@ defineExpose({
   overflow: hidden;
   background: var(--mar-bg-page);
   color: var(--mar-text-primary);
+}
+
+.workspace-file-tabs.is-single {
+  position: relative;
+}
+.workspace-file-single-close {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 0;
+  inset-inline-end: 8px;
+  display: flex;
+  block-size: calc(var(--mar-workbench-header-height) - 1px);
+}
+.workspace-file-tabs.is-single :deep(.file-preview-header) {
+  padding-inline-end: 50px;
+  min-block-size: var(--mar-workbench-header-height);
+  box-sizing: border-box;
 }
 
 .workspace-file-tabs.is-window {

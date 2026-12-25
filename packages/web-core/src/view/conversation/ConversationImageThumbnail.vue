@@ -3,16 +3,28 @@ import { contentRevealStyle } from '@myagentroam/markdown-preview/reveal';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, ref, watch } from 'vue';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
-import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
+import {
+  conversationPreviewUrl,
+  conversationThumbnailUrl
+} from '../../util/conversation-image-url.js';
 import './conversation-thumbnail.css';
 
-const props = defineProps<{ source: string; name: string; direct?: boolean | undefined }>();
+const props = defineProps<{
+  source: string;
+  name: string;
+  delivery?: boolean;
+  direct?: boolean | undefined;
+}>();
 const emit = defineEmits<{
   click: [event: MouseEvent];
   unavailable: [source: string];
 }>();
 const status = ref<'ready' | 'failed'>();
-const thumbnail = computed(() => conversationThumbnailUrl(props.source, props.direct));
+const thumbnail = computed(() =>
+  props.delivery
+    ? conversationPreviewUrl(props.source, { maxWidth: 960, maxHeight: 640 })
+    : conversationThumbnailUrl(props.source, props.direct)
+);
 const imageElement = ref<HTMLImageElement>();
 const gifSource = computed(() =>
   props.direct && props.source.startsWith('/api/') ? props.source : undefined
@@ -52,7 +64,7 @@ function onImageEvent(event: Event): void {
     type="button"
     class="conversation-user-image-button"
     :style="contentRevealStyle"
-    :class="{ 'is-unavailable': status === 'failed' || !source }"
+    :class="{ 'is-delivery': delivery, 'is-unavailable': status === 'failed' || !source }"
     @click="open"
   >
     <img
@@ -88,6 +100,16 @@ function onImageEvent(event: Event): void {
   max-width: 160px;
   max-height: 120px;
   border-radius: 6px;
+}
+.conversation-user-image-button.is-delivery {
+  max-width: 100%;
+  max-height: 320px;
+  justify-self: center;
+  align-self: center;
+}
+.is-delivery .conversation-user-image {
+  max-width: 100%;
+  max-height: 320px;
 }
 .conversation-user-image-button.is-unavailable {
   min-width: 2.5rem;

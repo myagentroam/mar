@@ -146,7 +146,7 @@ test('Parent Git repositories preserve child Workspace files and support disabli
     await expect(preview).toContainText('parent after');
     await expect(preview).not.toContainText('child unchanged');
     await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
-    await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+    await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
     await tree.getByRole('button', { name: 'child', exact: true }).click({ button: 'right' });
     await page.getByRole('menuitem', { name: '工作区详情', exact: true }).click();
     const details = page.getByRole('dialog', { name: '工作区详情', exact: true });

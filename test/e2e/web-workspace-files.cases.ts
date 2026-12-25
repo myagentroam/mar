@@ -346,6 +346,7 @@ async function openDirtyFileWindow(page: Page) {
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.locator('.file-tree-row[data-file-path="src/main.ts"]').click();
   const editor = page.locator('.workspace-file-tabs .cm-content');
   await editor.fill('unsaved aside content');
@@ -1270,7 +1271,7 @@ test('Quick Open and Agent output locations share file, line, and column navigat
   await page.keyboard.press('Control+Shift+O');
   const preview = page.getByRole('region', { name: 'src/a.ts 文件预览', exact: true });
   const closePreview = () =>
-    page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+    page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await quickOpenInput.fill('src/a.ts:2:3');
   await expect.poll(() => searchQueries).toEqual(['src/a.ts']);
   await quickOpen.getByRole('button', { name: /a\.ts/ }).click();
@@ -1406,6 +1407,7 @@ test('Code-navigation Nodes show only the Ctrl-hovered symbol with candidate cod
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.getByRole('treeitem', { name: 'src/main.ts', exact: true }).click();
 
   const filePage = (path: string) =>
@@ -1903,7 +1905,7 @@ test('Text files default to read-only and support editing, saving, replacement, 
   await page.keyboard.press('Control+a');
   await page.keyboard.insertText('export function answer() { return 44; }');
   await expect(preview.getByRole('button', { name: '保存' })).toBeEnabled();
-  await page.getByRole('tab', { name: 'main.ts', exact: true }).focus();
+  await page.getByRole('button', { name: '关闭文件窗口', exact: true }).focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('.mar-message-box')).toContainText('未保存的修改');
   await page.keyboard.press('Escape');
@@ -2371,7 +2373,7 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
   const preview = page.getByRole('dialog', { name: 'src/my-agent-roam.ts 文件预览', exact: true });
   await expect(preview).toBeVisible();
   await expect(preview.locator('.cm-content')).toContainText('export');
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(preview).toBeHidden();
   await page.getByRole('tab', { name: 'project', exact: true }).focus();
   await page.keyboard.press('Control+Shift+O');

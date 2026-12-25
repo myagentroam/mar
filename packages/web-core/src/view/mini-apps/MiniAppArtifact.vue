@@ -58,7 +58,12 @@ async function publish() {
 }
 </script>
 <template>
-  <DeliveryCard :title="title" :description="description">
+  <DeliveryCard
+    :previewable="!!catalog && (main || widget)"
+    @preview="open"
+    :title="title"
+    :description="description"
+  >
     <template #icon>
       <MiniAppIcon
         v-if="current && (published || current.canManage)"

@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { FileDelivery } from '@myagentroam/protocol';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { translate as t } from '../../service/locale-preference-service.js';
+import { binaryFilePreviewKind } from '../../util/file-preview.js';
+import ConversationImageThumbnail from './ConversationImageThumbnail.vue';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import DeliveryCard from './DeliveryCard.vue';
-const props = defineProps<{ files: readonly FileDelivery[] }>();
+const props = defineProps<{
+  files: readonly FileDelivery[];
+  imageResourceUrl?: ((path: string) => string) | undefined;
+}>();
 const emit = defineEmits<{ open: [path: string, external: boolean] }>();
+function open(path: string, event: MouseEvent) {
+  emit('open', path, event.ctrlKey || event.metaKey);
+}
+// An inline URL resolver may be recreated on every timeline render. Only the URL identifies a failed image.
+const unavailable = ref(new Set<string>());
 const rows = computed(() => {
   const names = props.files.map((file) => file.path.split('/').at(-1)!);
   const seen = new Set<string>();
@@ -19,7 +29,15 @@ const rows = computed(() => {
     const name = names[i]!;
     const title = file.title || name;
     const detail = duplicates.has(name) ? file.path : name;
-    return { path: file.path, name, title, detail: title !== detail ? detail : undefined };
+    const source =
+      binaryFilePreviewKind(name) === 'image' ? props.imageResourceUrl?.(file.path) : undefined;
+    return {
+      path: file.path,
+      name,
+      title,
+      image: source && !unavailable.value.has(source) ? source : undefined,
+      detail: title !== detail ? detail : undefined
+    };
   });
 });
 </script>
@@ -28,17 +46,33 @@ const rows = computed(() => {
     <template #rows>
       <ul>
         <li v-for="row in rows" :key="row.path" class="file-delivery">
-          <FileTypeIcon :name="row.name" />
-          <span class="file-info" :title="row.path">
-            <strong>{{ row.title }}</strong>
-            <span v-if="row.detail">{{ row.detail }}</span>
-          </span>
-          <MarButton
-            link
-            icon="play"
-            @click="emit('open', row.path, $event.ctrlKey || $event.metaKey)"
-            >{{ t('htmlPreview.preview') }}</MarButton
-          >
+          <ConversationImageThumbnail
+            v-if="row.image"
+            :key="row.image"
+            delivery
+            :source="row.image"
+            :direct="row.name.toLowerCase().endsWith('.gif')"
+            :name="row.title"
+            @click="open(row.path, $event)"
+            @unavailable="unavailable.add($event)"
+          />
+          <div class="file-caption">
+            <div class="file-info" :title="row.path">
+              <MarButton link class="delivery-title" @click="open(row.path, $event)">
+                <span class="file-title"
+                  ><FileTypeIcon v-if="!row.image" :name="row.name" /><strong>{{
+                    row.title
+                  }}</strong></span
+                >
+              </MarButton>
+              <span v-if="row.detail" class="file-detail" :class="{ indented: !row.image }">{{
+                row.detail
+              }}</span>
+            </div>
+            <MarButton link icon="view" @click="open(row.path, $event)">{{
+              t('htmlPreview.preview')
+            }}</MarButton>
+          </div>
         </li>
       </ul>
     </template>
@@ -54,9 +88,17 @@ ul {
   margin: 0;
   padding: 0 14px;
 }
-.file-delivery {
+.file-caption,
+.file-title {
   display: flex;
   align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+.file-delivery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
   gap: 10px;
   padding: 9px 0;
   min-inline-size: 0;
@@ -98,7 +140,10 @@ ul {
 .file-info strong {
   overflow-wrap: anywhere;
 }
-.file-info span {
+.file-detail.indented {
+  margin-inline-start: calc(1rem + 10px);
+}
+.file-detail {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-detail);
   white-space: nowrap;

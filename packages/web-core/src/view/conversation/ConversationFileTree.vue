@@ -21,7 +21,7 @@ const props = withDefaults(
     directoryExpanded: (path: string) => boolean;
     directoryLabel: (path: string) => string;
     toggleDirectory: (path: string) => void;
-    openFile: (file: ConversationFileProjection) => void;
+    openFile: (file: ConversationFileProjection, external: boolean) => void;
     deleteBranch: (node: ConversationFileTreeNode) => void;
     deleteDisabled: boolean;
   }>(),
@@ -59,7 +59,7 @@ function deleteLabel(node: ConversationFileTreeNode): string {
         :aria-label="node.file.relativePath"
         class="file-open"
         type="button"
-        @click="openFile(node.file)"
+        @click="openFile(node.file, $event.ctrlKey || $event.metaKey)"
       >
         <FileTypeIcon class="tree-kind" :name="node.name" :kind="node.kind" />
         <span class="file-name">{{ node.file.displayName }}</span>

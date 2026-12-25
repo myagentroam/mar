@@ -45,6 +45,7 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 import { conversationAttachmentId } from '@myagentroam/protocol';
 import type {
   Conversation,
+  ConversationFileProjection,
   ConversationProject,
   ConversationSnapshot,
   ConversationSummary
@@ -1618,6 +1619,41 @@ async function previewHtmlSource() {
   await dismissFilePreview();
   if (sequence === linkSequence && !filePreview.visible.value) html.open(file);
 }
+function openRelatedFile(file: ConversationFileProjection, external: boolean): void {
+  if (external) return openConversationFileWindow(file, false);
+  linkSequence++;
+  void filePreview.openFile(file);
+}
+
+function openConversationFileWindow(
+  file: ConversationFileProjection,
+  webPage: boolean,
+  line?: number,
+  column?: number
+): void {
+  const nodeId = props.workspace.selectedNodeId.value;
+  const conversationId = props.workspace.selectedConversationId.value;
+  if (nodeId === undefined || conversationId === undefined) return;
+  const parameters = new URLSearchParams({
+    standaloneFile: '1',
+    source: 'conversation',
+    ...(webPage && isHtmlFile(file.relativePath) ? { htmlPreview: '1' } : {}),
+    ...(line === undefined && column === undefined && isMarkdownFile(file.relativePath)
+      ? { markdownPreview: '1' }
+      : {}),
+    nodeId,
+    workspaceId: conversationId,
+    conversationId,
+    ...(file.logicalPath === undefined ? { fileId: file.id } : { logicalPath: file.logicalPath }),
+    path: projectedFilePath(file),
+    mimeType: file.mimeType,
+    size: String(file.size)
+  });
+  if (line !== undefined) parameters.set('line', String(line));
+  if (column !== undefined) parameters.set('column', String(column));
+  standaloneFileWindow.open(`/console?${parameters.toString()}`);
+}
+
 async function openLinkedFile(
   path: string,
   line: number | undefined,
@@ -1642,28 +1678,9 @@ async function openLinkedFile(
       return undefined;
     });
   if (!file || !active()) return;
-  if (external) {
-    const nodeId = props.workspace.selectedNodeId.value;
-    const conversationId = props.workspace.selectedConversationId.value;
-    if (nodeId === undefined || conversationId === undefined) return;
-    const parameters = new URLSearchParams({
-      standaloneFile: '1',
-      source: 'conversation',
-      ...(isHtmlFile(file.relativePath) ? { htmlPreview: '1' } : {}),
-      nodeId,
-      workspaceId: conversationId,
-      conversationId,
-      ...(file.logicalPath === undefined ? { fileId: file.id } : { logicalPath: file.logicalPath }),
-      path: projectedFilePath(file),
-      mimeType: file.mimeType,
-      size: String(file.size)
-    });
-    if (line !== undefined) parameters.set('line', String(line));
-    if (column !== undefined) parameters.set('column', String(column));
-    standaloneFileWindow.open(`/console?${parameters.toString()}`);
-    return;
-  }
-  if (html.open(file)) {
+  const preview = line === undefined && column === undefined;
+  if (external) return openConversationFileWindow(file, preview, line, column);
+  if (preview && html.open(file)) {
     if (filePreview.visible.value) void dismissFilePreview();
     return;
   }
@@ -2886,7 +2903,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                   :directory-expanded="fileDirectoryExpanded"
                   :directory-label="fileDirectoryActionLabel"
                   :toggle-directory="toggleFileDirectory"
-                  :open-file="filePreview.openFile"
+                  :open-file="openRelatedFile"
                   :delete-branch="deleteBranch"
                   :delete-disabled="!filesWritable || deletingFiles"
                 />

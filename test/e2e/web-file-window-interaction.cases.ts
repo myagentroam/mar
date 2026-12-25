@@ -86,6 +86,7 @@ async function prepareFiles(
     .locator('.workspace-tree')
     .getByRole('button', { name: 'project', exact: true })
     .click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   return reads;
 }
 
@@ -388,9 +389,8 @@ test('Workspace HTML source drafts and previews stay isolated across real Worksp
     await page.locator('.file-tree-row[data-file-path="index.html"]').click();
     await expect(editor).toContainText(draft);
     await expect(editor).not.toContainText(otherDraft);
-    await expect(page.getByRole('tablist', { name: '文件预览标签' }).getByRole('tab')).toHaveCount(
-      1
-    );
+    await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
+    await expect(page.getByRole('tablist', { name: '文件预览标签' })).toHaveCount(0);
     await page.getByRole('button', { name: '运行 HTML 预览', exact: true }).click();
     await page
       .locator('.workbench-aside')
@@ -414,10 +414,10 @@ async function openFile(page: Page, path: string): Promise<void> {
   await page
     .locator(`.file-tree-row[data-file-path="${path}"]`)
     .evaluate((element: HTMLElement) => element.click());
-  await expect(page.locator('.workspace-file-tab.is-active')).toContainText(path);
+  await expect(page.locator('.file-preview-header:visible h2')).toHaveText(path);
   await expect(
     page
-      .getByRole('tabpanel', { name: path, exact: true })
+      .locator('.workspace-file-tab-panel:visible')
       .locator(path.endsWith('.md') ? '.markdown-file-preview' : '.cm-content')
   ).toBeVisible();
 }
@@ -429,7 +429,9 @@ test('Markdown Find keeps the selected match across file tabs and releases inact
     path === 'README.md' ? 'First result\n\nSecond result' : 'export const value = 1;'
   );
   await openFile(page, 'README.md');
-  const panel = page.getByRole('tabpanel', { name: 'README.md', exact: true });
+  const panel = page
+    .locator('.workspace-file-tab-panel')
+    .filter({ has: page.getByRole('heading', { name: 'README.md', exact: true }) });
   await panel.locator('.markdown-file-preview').click();
   await page.keyboard.press('ControlOrMeta+f');
   const query = panel.locator('.inline-find-bar input');
@@ -480,7 +482,7 @@ test('Workspace Markdown resolves local images and opens linked files in tabs or
   await article.getByRole('link', { name: 'Second' }).click({ modifiers: ['ControlOrMeta'] });
   const companion = await popup;
   try {
-    await expect(companion.locator('.workspace-file-tab.is-active')).toContainText('second.ts');
+    await expect(companion.locator('.file-preview-header h2')).toContainText('second.ts');
   } finally {
     await companion.close();
   }
@@ -667,8 +669,8 @@ for (const shortcut of ['Escape', 'Alt+Shift+w']) {
       .locator('.cm-content');
     await editor.click();
     await page.keyboard.press('Alt+w');
-    await expect(tabs.getByRole('tab')).toHaveCount(1);
-    await expect(tabs.getByRole('tab', { name: 'first.ts' })).toBeVisible();
+    await expect(tabs).toHaveCount(0);
+    await expect(page.locator('.file-preview-header h2')).toHaveText('first.ts');
     await expect(page.locator('.workspace-tab')).toHaveCount(1);
 
     await openFile(page, 'second.ts');
@@ -773,7 +775,7 @@ test('Mobile Back confirms all files, preserves cancelled windows, and can close
   await expect.poll(() => page.evaluate(() => history.state)).toEqual(previewState);
   await page.evaluate(() => history.back());
   await expect(confirm).toContainText('未保存的修改');
-  await confirm.locator('.mar-ui-button--primary').click();
+  await confirm.getByRole('button', { name: '放弃修改', exact: true }).click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   await expect(page.locator('.mar-ui-dialog-overlay[open]')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => history.state)).toEqual(initialState);
@@ -804,9 +806,9 @@ test('Reopening a mobile file window ignores stale Back cleanup from its predece
       .querySelector<HTMLButtonElement>('.file-tree-row[data-file-path="second.ts"]')!
       .click();
   });
-  await expect(page.locator('.workspace-file-tab.is-active')).toContainText('second.ts');
+  await expect(page.locator('.file-preview-header:visible h2')).toHaveText('second.ts');
   await expect(
-    page.getByRole('tabpanel', { name: 'second.ts', exact: true }).locator('.cm-content')
+    page.getByRole('region', { name: 'second.ts 文件预览', exact: true }).locator('.cm-content')
   ).toBeVisible();
   expect(await page.evaluate(() => history.length)).toBe(initialHistoryLength + 1);
   await page.goBack();
@@ -833,9 +835,7 @@ for (const rendered of [false, true]) {
         if (shortcut === 'Alt+w') {
           await popup.locator('.workspace-file-tab.is-active').click();
           await popup.keyboard.press(shortcut);
-          await expect(
-            popup.getByRole('tablist', { name: '文件预览标签' }).getByRole('tab')
-          ).toHaveCount(1);
+          await expect(popup.locator('.workspace-file-tab-panel')).toHaveCount(1);
           expect(popup.isClosed()).toBe(false);
         }
       }

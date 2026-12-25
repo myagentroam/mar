@@ -49,7 +49,6 @@ function fixture(canQuickOpen = true) {
   const closeUnpinnedWorkspaceTabs = vi.fn();
   const openNewSessionComposer = vi.fn();
   const openFile = vi.fn(async () => undefined);
-  const openWorkspaceFileComparison = vi.fn(async () => undefined);
   const openWorkspaceFileExternal = vi.fn();
   const openAttachmentImage = vi.fn(async () => undefined);
   const openHtml = vi.fn();
@@ -92,7 +91,6 @@ function fixture(canQuickOpen = true) {
     fileWorkbench: {
       openFile,
       openMarkdownHeading: vi.fn(),
-      openComparison: openWorkspaceFileComparison,
       openTab: vi.fn(async () => {})
     },
     showAsideTool,
@@ -120,7 +118,6 @@ function fixture(canQuickOpen = true) {
     workspaceFileWorkbench,
     notice,
     openFile,
-    openWorkspaceFileComparison,
     openWorkspaceFileExternal,
     openAttachmentImage,
     openHtml,
@@ -144,19 +141,41 @@ describe('Workbench page file interaction', () => {
     expect(f.showAsideTool).not.toHaveBeenCalled();
   });
 
+  it.each([
+    'report.pdf',
+    'a.md',
+    'song.mp3',
+    'sheet.xlsx',
+    'picture.png',
+    'slides.pptx',
+    'index.ts'
+  ])('opens %s in the same file surface locally or in its companion window', (path) => {
+    const state = fixture();
+    state.service.openAgentWorkspaceFile('/workspace/' + path);
+    expect(state.openFile).toHaveBeenCalledWith(path, undefined, undefined, 'main');
+    expect(state.openWorkspaceFileExternal).not.toHaveBeenCalled();
+    state.service.openAgentWorkspaceFile('/workspace/' + path, undefined, undefined, true);
+    expect(state.openWorkspaceFileExternal).toHaveBeenCalledWith(path, undefined, undefined);
+    expect(state.openFile).toHaveBeenCalledTimes(1);
+  });
+  it.each(['src/index.ts', 'notes.txt', 'data.json', 'bundle.zip', 'page.html', 'readme.md'])(
+    'keeps source navigation for %s',
+    (path) => {
+      const state = fixture();
+      const line = path.endsWith('.html') || path.endsWith('.md') ? 4 : undefined;
+      state.service.openAgentWorkspaceFile(path, line);
+      expect(state.openFile).toHaveBeenCalledWith(path, line, undefined, 'main');
+      expect(state.openHtml).not.toHaveBeenCalled();
+    }
+  );
   it('routes only current-workspace conversation HTML to rendered preview', () => {
     const state = fixture();
-    state.service.openAgentWorkspaceFile('/workspace/site/index.HTML', 3);
+    state.service.openAgentWorkspaceFile('/workspace/site/index.HTML');
     state.service.openAgentWorkspaceFile('site/next.htm', undefined, undefined, true);
     expect(state.openHtml).toHaveBeenCalledWith('site/index.HTML');
     expect(state.openHtmlExternal).toHaveBeenCalledWith('site/next.htm');
     state.service.openAgentWorkspaceFile('/outside/file.html');
-    expect(state.openWorkspaceFileComparison).toHaveBeenCalledWith(
-      '/outside/file.html',
-      undefined,
-      undefined,
-      'main'
-    );
+    expect(state.openFile).toHaveBeenCalledWith('/outside/file.html', undefined, undefined, 'main');
     state.service.openQuickWorkspaceFile('site/index.html');
     expect(state.openFile).toHaveBeenCalledWith('site/index.html', undefined, undefined, 'main');
   });
@@ -174,12 +193,7 @@ describe('Workbench page file interaction', () => {
     expect(state.openWorkspaceFileExternal).toHaveBeenCalled();
     expect(state.openAttachmentImage).toHaveBeenCalledTimes(1);
     state.service.openAgentWorkspaceFile('src/main.ts');
-    expect(state.openWorkspaceFileComparison).toHaveBeenCalledWith(
-      'src/main.ts',
-      undefined,
-      undefined,
-      'main'
-    );
+    expect(state.openFile).toHaveBeenCalledWith('src/main.ts', undefined, undefined, 'main');
   });
   it.each([
     '.mar/temp-files/run/report.html',
@@ -188,12 +202,7 @@ describe('Workbench page file interaction', () => {
     const state = fixture();
     state.service.openAgentWorkspaceFile(path);
     expect(state.openHtml).not.toHaveBeenCalled();
-    expect(state.openWorkspaceFileComparison).toHaveBeenCalledWith(
-      path,
-      undefined,
-      undefined,
-      'main'
-    );
+    expect(state.openFile).toHaveBeenCalledWith(path, undefined, undefined, 'main');
   });
   beforeEach(() => {
     vi.stubGlobal('Element', class {});
@@ -922,22 +931,20 @@ describe('Workbench page file interaction', () => {
     }
     expect(f.activateWorkspaceTab).not.toHaveBeenCalled();
   });
-  it('prefers Git Changes for Agent file targets and preserves the file fallback arguments', () => {
-    const { service, openFile, openWorkspaceFileComparison } = fixture();
+  it('opens source locations directly without consulting Git Changes', () => {
+    const { service, openFile } = fixture();
 
     service.openAgentWorkspaceFile('/workspace/src/changed.ts', 12, 4);
 
-    expect(openWorkspaceFileComparison).toHaveBeenCalledWith('src/changed.ts', 12, 4, 'main');
-    expect(openFile).not.toHaveBeenCalled();
+    expect(openFile).toHaveBeenCalledWith('src/changed.ts', 12, 4, 'main');
   });
 
   it('keeps Quick Open on the ordinary file preview path', () => {
-    const { service, openFile, openWorkspaceFileComparison } = fixture();
+    const { service, openFile } = fixture();
 
     service.openQuickWorkspaceFile('src/file.ts', 8, 2);
 
     expect(openFile).toHaveBeenCalledWith('src/file.ts', 8, 2, 'main');
-    expect(openWorkspaceFileComparison).not.toHaveBeenCalled();
   });
 
   it('opens through the file owner even when its view ref is null', () => {
@@ -950,11 +957,10 @@ describe('Workbench page file interaction', () => {
   });
 
   it('keeps external Agent targets out of the Git Changes path', () => {
-    const { service, openWorkspaceFileComparison, openWorkspaceFileExternal } = fixture();
+    const { service, openWorkspaceFileExternal } = fixture();
 
     service.openAgentWorkspaceFile('/workspace/src/file.md', 3, undefined, true);
 
     expect(openWorkspaceFileExternal).toHaveBeenCalledWith('src/file.md', 3, undefined);
-    expect(openWorkspaceFileComparison).not.toHaveBeenCalled();
   });
 });

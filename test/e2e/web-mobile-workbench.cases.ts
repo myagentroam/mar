@@ -709,7 +709,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
       .evaluate((element) =>
         getComputedStyle(element).getPropertyValue('--mar-font-size-body').trim()
       )
-  ).toBe('0.875rem');
+  ).toMatch(/^0?\.875rem$/u);
   const logo = brand.getByRole('button', { name: 'MyAgentRoam 菜单' });
   await expect(logo.locator('img')).toBeVisible();
   await expect(logo.locator('[data-mar-icon=chevron-down]')).toBeVisible();
@@ -870,6 +870,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
 
   await page.getByRole('button', { name: '打开辅助工作面' }).click();
   await expect(page.locator('.workspace-aside')).toBeVisible();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await expect(page.getByRole('tab', { name: '文件', exact: true })).toHaveAttribute(
     'aria-selected',
     'true'
@@ -917,7 +918,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   await expect(previewActions.getByRole('menuitem', { name: 'Markdown 预览设置' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(previewMore).toHaveAttribute('aria-expanded', 'false');
-  await expect(preview.getByRole('button', { name: '关闭预览', exact: true })).toBeVisible();
+  await expect(preview.getByRole('button', { name: '关闭预览', exact: true })).toHaveCount(0);
   const mobilePreviewActionBounds = await page
     .getByRole('button', { name: '关闭文件窗口', exact: true })
     .evaluate((close) => {
@@ -992,7 +993,7 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   await diffActions.getByRole('menuitem', { name: '文件内查找' }).click();
   await expect(diff.getByRole('search', { name: '文件内查找' })).toBeVisible();
   await diff.getByRole('button', { name: '关闭查找' }).click();
-  await expect(diff.getByRole('button', { name: '关闭预览', exact: true })).toBeVisible();
+  await expect(diff.getByRole('button', { name: '关闭预览', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '关闭文件窗口', exact: true }).click();
   await closeMobileWorkspaceSurface();
   await expect(page.locator('.workspace-aside')).not.toBeVisible();

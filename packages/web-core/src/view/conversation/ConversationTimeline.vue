@@ -1283,6 +1283,7 @@ function openLinkedFile(
           <FileDelivery
             v-else-if="displayItem.type === 'item' && displayItem.files"
             :files="displayItem.files"
+            :image-resource-url="imageResourceUrl"
             @open="(path, external) => openLinkedFile(path, undefined, undefined, external)"
           />
           <MiniAppArtifact

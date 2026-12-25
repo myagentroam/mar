@@ -16,6 +16,7 @@ import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import WorkspaceGitDiffPage from './WorkspaceGitDiffPage.vue';
+import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import FilePreviewLoading from './FilePreviewLoading.vue';
 import FilePreviewState from './FilePreviewState.vue';
 import { needsReadablePreviewCheck } from '../../service/workspace-file-preview-service.js';
@@ -467,7 +468,13 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
       @close-last="closeStandaloneFileWindow"
       v-slot="{ tab, active, registerPageHandle, requestClose, requestCloseAll }"
     >
-      <template v-if="pendingComparison?.tab.id === tab.id">
+      <WorkspaceFilePageFrame
+        v-if="pendingComparison?.tab.id === tab.id"
+        contained
+        fullscreen
+        :path="tab.path"
+        :file-name="tab.fileName"
+      >
         <FilePreviewState
           v-if="pendingComparison.error"
           ref="comparisonFailure"
@@ -477,7 +484,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           @retry="pendingComparison?.error?.retry()"
         />
         <FilePreviewLoading v-else class="workspace-comparison-loading" />
-      </template>
+      </WorkspaceFilePageFrame>
       <template v-for="preview in filePageFrames" :key="preview.id">
         <WorkspaceTextFilePage
           :quote-target="props.quoteTargetFor?.(tab)"

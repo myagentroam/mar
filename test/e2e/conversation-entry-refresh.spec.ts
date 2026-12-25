@@ -5409,7 +5409,17 @@ for (const width of [1280, 800, 390])
     await expect(aside.locator('iframe')).toHaveCount(0);
 
     if (width === 1280) {
-      await aside.locator('.file-open').filter({ hasText: 'one.html' }).click();
+      const related = aside.locator('.file-open').filter({ hasText: 'one.html' });
+      const sourcePopup = page.waitForEvent('popup');
+      await related.click({ modifiers: ['Meta'] });
+      const sourcePage = await sourcePopup;
+      await expect(sourcePage).toHaveURL(/standaloneFile=1.*source=conversation/);
+      const sourceParams = new URL(sourcePage.url()).searchParams;
+      expect(sourceParams.get('fileId')).toBe('one.html');
+      expect(sourceParams.has('htmlPreview')).toBe(false);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await sourcePage.close();
+      await related.click();
       await expect(page.getByRole('dialog').locator('.cm-content')).toContainText('Preview source');
       await page.getByRole('dialog').getByRole('button', { name: 'Run HTML preview' }).click();
       await expect(aside.getByRole('tab', { name: /Ready: one.html/ })).toBeVisible();

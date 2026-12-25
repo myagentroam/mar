@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /** Presentation only. The owner of each resource supplies its identity and authorized actions. */
-defineProps<{ title?: string; description?: string | undefined }>();
+import { MarButton } from '@myagentroam/mar-ui/button';
+defineEmits<{ preview: [] }>();
+defineProps<{ previewable?: boolean; title?: string; description?: string | undefined }>();
 </script>
 <template>
   <section class="artifact">
@@ -10,7 +12,10 @@ defineProps<{ title?: string; description?: string | undefined }>();
           <slot name="icon" />
           <span class="summary">
             <span class="kind"><slot name="kind" /></span>
-            <strong>{{ title }}</strong>
+            <MarButton v-if="previewable" link class="delivery-title" @click="$emit('preview')"
+              ><strong>{{ title }}</strong></MarButton
+            >
+            <strong v-else>{{ title }}</strong>
             <span v-if="description" class="description" :title="description">{{
               description
             }}</span>
@@ -21,6 +26,21 @@ defineProps<{ title?: string; description?: string | undefined }>();
   </section>
 </template>
 <style scoped>
+.artifact :deep(.delivery-title) {
+  --mar-ui-button-fg: var(--mar-text-primary);
+  --mar-ui-button-hover-fg: var(--mar-link-text);
+  --mar-ui-button-active-fg: var(--mar-link-hover);
+  justify-self: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  text-decoration: none;
+}
+.artifact :deep(.delivery-title:focus-visible) {
+  color: var(--mar-link-text);
+}
 .single,
 .delivery-actions {
   display: flex;

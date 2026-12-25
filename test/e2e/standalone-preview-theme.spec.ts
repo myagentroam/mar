@@ -103,6 +103,29 @@ downloadTest(
   }
 );
 
+test('Standalone file keeps its title and close action through a failed read and retry', async ({
+  page
+}) => {
+  const snapshot = await mockWorkspaceFileStream(page, 'notes/file.txt', Buffer.from('Recovered'));
+  await page.route(
+    '**/api/workspaces/workspace/file-stream-ticket',
+    (route) => route.fulfill({ status: 503, json: { code: 'NODE_UNAVAILABLE' } }),
+    { times: 1 }
+  );
+  await page.goto(
+    `${fixture.url}standalone-preview.html?standaloneFile=1&nodeId=node&workspaceId=workspace&path=notes/file.txt`
+  );
+  await expect(page.locator('.file-preview-state [role=status]')).toBeVisible();
+  const header = page.locator('.file-preview-header h2');
+  await expect(header).toHaveText('file.txt');
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.locator('.workspace-file-window-close')).toBeVisible();
+  await page.getByRole('button', { name: /^(Retry|重试)$/ }).click();
+  await expect(page.locator('.cm-content')).toHaveText('Recovered');
+  await expect(header).toHaveText('file.txt');
+  expect(snapshot().oldBodyRequests).toBe(0);
+});
+
 test('Standalone Workspace surfaces a stream grant failure without retrying the HTTP body', async ({
   page
 }) => {

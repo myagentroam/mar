@@ -3,7 +3,10 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
-  fixture = await startCustomThemeFixture();
+  fixture = await startCustomThemeFixture([
+    'test/e2e/support/mobile-preview-return.html',
+    'test/e2e/support/file-tabs.html'
+  ]);
 });
 test.afterAll(async () => {
   await fixture?.close();
@@ -76,6 +79,7 @@ test('A mobile file window traps focus and Back closes the whole window rather t
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${fixture.url}file-tabs.html?start-closed`);
   const opener = page.getByRole('button', { name: 'Reopen file previews' });
+  await expect(opener).toBeVisible();
   await page.evaluate(() => {
     const button = document.createElement('button');
     button.textContent = 'Background action';

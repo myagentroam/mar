@@ -4330,18 +4330,16 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
     );
   await expect(assistantMarkdown.locator('[src^="sandbox:"]')).toHaveCount(0);
   await lineFileLink.click();
-  await expect(page.getByRole('dialog', { name: 'src/main.ts Git 差异' })).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await expect(page.getByRole('dialog', { name: 'src/main.ts 文件预览' })).toBeVisible();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   const popupPromise = page.waitForEvent('popup');
   await fileLink.first().click({ modifiers: ['Control'] });
   const filePopup = await popupPromise;
   await filePopup.waitForURL(/standaloneFile=1/);
-  await expect(filePopup.getByRole('tab', { name: 'main.ts', exact: true })).toBeVisible();
-  await expect(filePopup.getByRole('tabpanel', { name: 'main.ts', exact: true })).toContainText(
-    '第一行'
-  );
+  await expect(filePopup.getByRole('heading', { name: 'main.ts', exact: true })).toBeVisible();
+  await expect(filePopup.locator('.workspace-file-tab-panel')).toContainText('第一行');
   expect(relay().descriptors.map(({ resource }) => resource.path)).toContain('src/main.ts');
-  await expect(filePopup.getByRole('button', { name: '关闭预览' })).toHaveCount(1);
+  await expect(filePopup.getByRole('button', { name: '关闭预览' })).toHaveCount(0);
   const filePopupClosed = filePopup.waitForEvent('close');
   await filePopup
     .getByRole('button', { name: '关闭文件窗口', exact: true })
@@ -4352,8 +4350,8 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
   await filePopupClosed;
   await page.locator('.conversation-file-change-details > summary').click();
   await page.getByRole('button', { name: '打开当前文件：/project/src/main.ts' }).click();
-  await expect(page.getByRole('dialog', { name: 'src/main.ts Git 差异' })).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await expect(page.getByRole('dialog', { name: 'src/main.ts 文件预览' })).toBeVisible();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await externalFileLink.click();
   await expect.poll(() => previewPaths).toContain(syntheticAbsoluteFile);
   await expect(
@@ -4361,7 +4359,7 @@ test('Admin workspaces render replies, plans, and streaming updates as safe Mark
       name: `${syntheticAbsoluteFile} 文件预览`
     })
   ).toBeVisible();
-  await page.locator('.workspace-file-tab.is-active .workspace-file-tab-close').click();
+  await page.locator('.workspace-file-single-close .workspace-file-window-close').click();
   await expect(assistantMarkdown.locator('[onerror]')).toHaveCount(0);
   await expect(assistantMarkdown.locator('a[href^="javascript:"]')).toHaveCount(0);
   await expect(page.locator('.agent-markdown h2')).toHaveText('实施计划');

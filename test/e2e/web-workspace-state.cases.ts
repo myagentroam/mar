@@ -5548,10 +5548,7 @@ test('Returning to a Workspace Tab restores its Inspector without leaking anothe
   await expect.poll(() => diffStarted).toBe(true);
   await expect(diffButton).toBeEnabled();
   await expect(composer).toHaveValue('工作区一的草稿');
-  await page
-    .getByRole('tablist', { name: '文件预览标签' })
-    .getByRole('button', { name: '关闭预览' })
-    .click();
+  await page.getByRole('button', { name: '关闭文件窗口', exact: true }).click();
 
   await tree.getByRole('button', { name: 'project-2' }).click();
   await expect(page.getByText('README.md', { exact: true })).toBeVisible();

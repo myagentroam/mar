@@ -223,7 +223,7 @@ for (const theme of ['vscode-light-2026', 'dark']) {
         await expect(page.locator('.cm-content')).toContainText('Recovered');
         await expect(page.locator('.workspace-file-page-frame')).toBeFocused();
         expect(await page.locator('html').getAttribute('data-file-notice')).toBeNull();
-        await expect(page.locator('.workspace-file-tabs [role="tab"]')).toHaveCount(1);
+        await expect(page.locator('.workspace-file-tab-panel')).toHaveCount(1);
       }
       expect(reads).toBe(4);
     } finally {

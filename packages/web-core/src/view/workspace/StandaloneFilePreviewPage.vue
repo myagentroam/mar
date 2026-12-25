@@ -116,6 +116,7 @@ const standaloneFileTabs = ref<{ captureDirtyDrafts(): readonly unknown[] }>();
 const dirtyDrafts = ref<readonly DirtyTextDraft[]>(restoreDirtyDrafts());
 const file = ref<FileRead>();
 const standaloneRoot = ref<HTMLElement>();
+const readFailureKey = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
 const errorKey = ref('');
 const downloadFailure = ref<unknown>();
 const contentUrl = ref<string>();
@@ -433,7 +434,7 @@ async function loadFile(): Promise<void> {
       };
     }
   } catch {
-    errorKey.value = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
+    errorKey.value = readFailureKey;
   } finally {
     loading.value = false;
   }
@@ -530,7 +531,7 @@ async function loadConversationFile(nodeId: string, path: string): Promise<void>
       'live'
     );
   } catch {
-    errorKey.value = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
+    errorKey.value = readFailureKey;
   } finally {
     loading.value = false;
   }
@@ -802,7 +803,9 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
     <p v-if="active && downloadFailure" class="standalone-error" role="alert">
       {{ filePreviewErrorMessage(downloadFailure, file?.path ?? '') }}
     </p>
-    <p v-if="active && error" class="standalone-error">{{ error }}</p>
+    <p v-if="active && error && errorKey !== readFailureKey" class="standalone-error">
+      {{ error }}
+    </p>
     <WorkspaceTextFilePage
       :quote-target="props.quoteTarget"
       v-else-if="active && file && kind === 'text'"
@@ -811,6 +814,8 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
       :file="file"
       :kind="kind"
       :loading="loading"
+      :load-error="error || undefined"
+      @reload="loadFile"
       :downloading="downloading"
       :target-line="line"
       :target-column="column"
@@ -837,6 +842,8 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
       :content-url="contentUrl"
       :kind="kind"
       :loading="loading"
+      :load-error="error || undefined"
+      @reload="loadFile"
       :downloading="downloading"
       @close="requestClose"
       @download="download"
