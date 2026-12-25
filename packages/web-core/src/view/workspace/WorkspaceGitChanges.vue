@@ -1444,7 +1444,8 @@ button.repository-sync-tag:enabled:active > .mar-ui-tag {
   background: transparent;
   color: inherit;
   padding: 1px 2px;
-  line-height: 1.1;
+  /* Match the icon box so ellipsis clipping leaves room for descenders. */
+  line-height: 1rem;
   font-size: var(--mar-font-size-meta);
   text-align: left;
   cursor: pointer;

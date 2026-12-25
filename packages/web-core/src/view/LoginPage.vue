@@ -41,7 +41,11 @@ function submit(event: SubmitEvent): void {
     <form method="post" class="auth-form mar-ui-form" @submit.prevent="submit">
       <label
         >{{ t('auth.username')
-        }}<MarInput v-model="username" name="username" autocomplete="username"
+        }}<MarInput
+          v-model="username"
+          name="username"
+          :placeholder="t('auth.usernamePlaceholder')"
+          autocomplete="username"
       /></label>
       <label
         >{{ t('auth.password')
@@ -49,6 +53,7 @@ function submit(event: SubmitEvent): void {
           v-model="password"
           name="password"
           type="password"
+          :placeholder="t('auth.passwordPlaceholder')"
           autocomplete="current-password"
       /></label>
       <MarButton type="primary" native-type="submit" :loading="loading">

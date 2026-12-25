@@ -35,7 +35,16 @@ describe('independently composed public pages', () => {
       );
       try {
         await flushComponent();
-        const fields = view.findAll('MarInput').map((field) => field.props['autocomplete']);
+        const inputs = view.findAll('MarInput');
+        const placeholder = (name: string) =>
+          inputs.find((field) => field.props['name'] === name)?.props['placeholder'];
+        expect(placeholder('username')).toBe(
+          locale === 'zh-CN' ? '请输入账户' : 'Enter your account'
+        );
+        expect(placeholder('password')).toBe(
+          locale === 'zh-CN' ? '请输入密码' : 'Enter your password'
+        );
+        const fields = inputs.map((field) => field.props['autocomplete']);
         expect(fields).toEqual(
           expect.arrayContaining(['username', 'current-password', 'new-password'])
         );

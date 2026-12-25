@@ -4,7 +4,9 @@ export const authenticationZhCN = {
     title: '继续你的 Agent 工作。',
     summary: '登录后查看节点、工作区与会话。',
     username: '账户',
+    usernamePlaceholder: '请输入账户',
     password: '密码',
+    passwordPlaceholder: '请输入密码',
     login: '进入控制台',
     unavailableTitle: '无法确认登录状态',
     unavailableSummary:

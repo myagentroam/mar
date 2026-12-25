@@ -142,11 +142,14 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   const treeLayout = (path: Locator) =>
     path.evaluate((element) => {
       const icon = element.querySelector('.file-type-icon')!.getBoundingClientRect();
-      const name = element.querySelector('.change-tree-name, .change-file-name')!;
+      const name = element
+        .querySelector('.change-tree-name, .change-file-name')!
+        .getBoundingClientRect();
       const arrow = element.querySelector('.mar-icon')?.getBoundingClientRect();
       return {
         iconX: icon.left,
-        nameX: name.getBoundingClientRect().left,
+        nameX: name.left,
+        labelHeightDelta: name.height - icon.height,
         arrowGap: arrow ? icon.left - arrow.right : null
       };
     });
@@ -164,6 +167,9 @@ test('Git Changes combines file states and confirms restore to HEAD', async ({
   ] as const) {
     expect(folder.iconX).toBeCloseTo(file.iconX, 1);
     expect(folder.nameX).toBeCloseTo(file.nameX, 1);
+    // Use the icon's existing height for descenders without expanding compact rows.
+    expect(folder.labelHeightDelta).toBeCloseTo(0, 1);
+    expect(file.labelHeightDelta).toBeCloseTo(0, 1);
     expect(folder.arrowGap).toBeGreaterThan(0);
     expect(folder.arrowGap).toBeLessThanOrEqual(4);
   }

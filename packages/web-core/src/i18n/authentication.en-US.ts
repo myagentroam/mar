@@ -4,7 +4,9 @@ export const authenticationEnUS = {
     title: 'Continue working with your Agent.',
     summary: 'Sign in to access nodes, workspaces, and sessions.',
     username: 'Account',
+    usernamePlaceholder: 'Enter your account',
     password: 'Password',
+    passwordPlaceholder: 'Enter your password',
     login: 'Open console',
     unavailableTitle: 'Sign-in status unavailable',
     unavailableSummary:
