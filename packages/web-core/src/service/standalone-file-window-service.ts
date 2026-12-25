@@ -94,33 +94,69 @@ export function createStandaloneFileWindowService(
 ): StandaloneFileWindowService {
   let fileWindow: Window | undefined;
   let chatWindow: Window | undefined;
-  const pendingChat: string[] = [];
+  type Startup = { popup: Window; pending: string[] };
+  let chatStartup: Startup | undefined;
   function deliver(popup: Window, url: string) {
     return !popup.dispatchEvent(
       new CustomEvent(STANDALONE_FILE_OPEN_EVENT, { cancelable: true, detail: { url } })
     );
   }
-  function deliverOrQueue(popup: Window, url: string, waitForChat: boolean) {
+  function isChatPage(popup: Window) {
+    const { origin, pathname, search } = popup.location;
+    return (
+      origin === window.location.origin &&
+      pathname === '/console' &&
+      new URLSearchParams(search).get('source') === 'conversation'
+    );
+  }
+  function flushChat(startup: Startup) {
+    if (chatStartup !== startup) return;
+    const { popup, pending } = startup;
     try {
-      if (deliver(popup, url)) return true;
+      // A listener installed on the initial document would disappear at commit.
+      // Only bridge that gap when there are clicks waiting for the new document.
+      if (!popup.closed && popup.location.href === 'about:blank') {
+        window.setTimeout(() => flushChat(startup), 50);
+        return;
+      }
+      if (!popup.closed && isChatPage(popup)) {
+        while (pending.length) {
+          if (!deliver(popup, pending[0]!)) {
+            // A reload keeps the WindowProxy but replaces the document and its listeners.
+            const cancel = () => {
+              if (chatStartup === startup) chatStartup = undefined;
+            };
+            popup.addEventListener('pagehide', cancel, { once: true });
+            popup.addEventListener(
+              CHAT_FILES_READY,
+              () => {
+                popup.removeEventListener('pagehide', cancel);
+                flushChat(startup);
+              },
+              { once: true }
+            );
+            return;
+          }
+          pending.shift();
+        }
+      }
+    } catch {
+      // The original window navigated away from this origin. Drop its intents.
+    }
+    chatStartup = undefined;
+  }
+  function deliverOrQueue(popup: Window, url: string, chat: boolean) {
+    try {
       if (
-        !waitForChat ||
-        popup.location.origin !== window.location.origin ||
-        popup.location.pathname !== '/console' ||
-        new URLSearchParams(popup.location.search).get('source') !== 'conversation'
-      )
-        return false;
-      // The preview bundle may still be loading. Replacing the URL now would lose the first file.
-      if (!pendingChat.length)
-        popup.addEventListener(
-          CHAT_FILES_READY,
-          () => {
-            for (const target of pendingChat.splice(0)) deliver(popup, target);
-          },
-          { once: true }
-        );
-      pendingChat.push(url);
-      return true;
+        chat &&
+        (isChatPage(popup) ||
+          (chatStartup?.popup === popup && popup.location.href === 'about:blank'))
+      ) {
+        const startup = (chatStartup ??= { popup, pending: [] });
+        if (startup.pending.push(url) === 1) flushChat(startup);
+        return true;
+      }
+      return deliver(popup, url);
     } catch {
       // A previously reused named window may currently be cross-origin.
       return false;
@@ -147,7 +183,11 @@ export function createStandaloneFileWindowService(
       const query = new URL(url, 'http://localhost').searchParams;
       const markdownPreview = query.get('markdownPreview') === '1';
       const htmlPreview = query.get('htmlPreview') === '1';
-      const chat = context === 'workbench' && query.get('source') === 'conversation';
+      const chat =
+        context === 'workbench' &&
+        query.get('source') === 'conversation' &&
+        !htmlPreview &&
+        !markdownPreview;
       const existing = htmlPreview
         ? htmlWindow
         : markdownPreview
@@ -156,6 +196,7 @@ export function createStandaloneFileWindowService(
             ? chatWindow
             : fileWindow;
       const isNew = existing === undefined || existing.closed;
+      if (chat && isNew) chatStartup = undefined;
       const standalone =
         isNew &&
         typeof window !== 'undefined' &&
@@ -178,19 +219,18 @@ export function createStandaloneFileWindowService(
       else if (markdownPreview) markdownWindow = popup;
       else if (chat) chatWindow = popup;
       else fileWindow = popup;
-      if (chat && !htmlPreview && !markdownPreview && isNew) pendingChat.length = 0;
       if (standalone) {
+        if (chat) chatStartup = { popup, pending: [] };
         popup.opener = null;
         popup.focus();
         return popup;
       }
-      const handled = deliverOrQueue(
-        popup,
-        url,
-        chat && !htmlPreview && !markdownPreview && !isNew
-      );
+      const handled = deliverOrQueue(popup, url, chat && !isNew);
       popup.opener = null;
-      if (!handled) popup.location.replace(url);
+      if (!handled) {
+        if (chat) chatStartup = { popup, pending: [] };
+        popup.location.replace(url);
+      }
       popup.focus();
       return popup;
     }

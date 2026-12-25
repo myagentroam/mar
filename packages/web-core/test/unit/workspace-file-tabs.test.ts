@@ -12,6 +12,8 @@ import { renderToString } from 'vue/server-renderer';
 import { createConsoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import { createFilePreviewWindowInteractionService } from '../../src/service/file-preview-window-interaction-service.js';
 import {
+  CHAT_FILES_READY,
+  STANDALONE_FILE_OPEN_EVENT,
   createStandaloneFileWindowService,
   standaloneFileOpenIntent
 } from '../../src/service/standalone-file-window-service.js';
@@ -1104,6 +1106,61 @@ describe('Standalone file window service', () => {
       expect(popup.focus).toHaveBeenCalledTimes(2);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('discards a closed Chat popup queue and delivers only the replacement window clicks in order', () => {
+    vi.useFakeTimers();
+    const origin = 'https://example.invalid';
+    vi.stubGlobal('window', { location: { origin }, setTimeout });
+    try {
+      const makePopup = () =>
+        Object.assign(new EventTarget(), {
+          closed: false,
+          opener: null,
+          focus: vi.fn(),
+          location: {
+            href: 'about:blank',
+            origin: 'null',
+            pathname: 'blank',
+            search: '',
+            replace: vi.fn()
+          }
+        });
+      const first = makePopup(),
+        second = makePopup();
+      const service = createStandaloneFileWindowService(
+        vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+      );
+      const url = (id: string) => '/console?standaloneFile=1&source=conversation&fileId=' + id;
+      service.open(url('old'));
+      service.open(url('discard'));
+      first.closed = true;
+      service.open(url('a'));
+      service.open(url('b'));
+      service.open(url('c'));
+      expect(second.location.replace.mock.calls).toEqual([[url('a')]]);
+      Object.assign(second.location, {
+        origin,
+        pathname: '/console',
+        href: origin + url('a'),
+        search: '?source=conversation'
+      });
+      vi.runOnlyPendingTimers();
+      const received: string[] = [];
+      second.addEventListener(STANDALONE_FILE_OPEN_EVENT, (event) => {
+        event.preventDefault();
+        received.push((event as CustomEvent).detail.url);
+      });
+      first.dispatchEvent(new Event(CHAT_FILES_READY));
+      expect(received).toEqual([]);
+      second.dispatchEvent(new Event(CHAT_FILES_READY));
+      service.open(url('d'));
+      expect(received).toEqual([url('b'), url('c'), url('d')]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
   });
 

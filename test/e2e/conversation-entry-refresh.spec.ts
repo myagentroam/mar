@@ -3246,6 +3246,105 @@ test('Detached Chat HTML executes the authorized file in the sandbox instead of 
   ).toBeVisible();
 });
 
+for (const stage of ['document', 'bundle', 'reload'] as const) {
+  test(`Hosted Chat preserves Ctrl-clicks while the first popup ${stage} is pending`, async ({
+    page,
+    context
+  }) => {
+    const names = stage === 'reload' ? ['first', 'second', 'third'] : ['first', 'second'];
+    const turn = conversationHistoryTurn(
+      'session-1',
+      [
+        'Files',
+        '<mar_attachments>',
+        ...names.map(
+          (id) =>
+            `  <file name="${id}.mp4" mime="video/mp4" path="mar-attachment://conversation/${id}" />`
+        ),
+        '</mar_attachments>'
+      ].join('\n')
+    );
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const navigations: string[] = [];
+    await context.route('**/api/auth/me', (route) =>
+      route.fulfill({ json: { authenticated: true, userId: 1 } })
+    );
+    await context.route('**/console?standaloneFile=1**', async (route) => {
+      navigations.push(new URL(route.request().url()).searchParams.get('fileId')!);
+      if (stage === 'document' && navigations.length === 1) {
+        started.resolve();
+        await release.promise;
+      }
+      return route.fulfill({
+        response: await route.fetch({ url: fixture.url + 'standalone-preview.html' })
+      });
+    });
+    if (stage !== 'document')
+      await context.route('**/standalone-preview-app.ts*', async (route) => {
+        if (navigations.length > 1) return route.continue();
+        started.resolve();
+        await release.promise;
+        await route.continue();
+      });
+    await context.route('**/conversations/*/files/*/metadata', (route) => {
+      const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+      return route.fulfill({
+        json: {
+          id,
+          category: 'ATTACHMENT',
+          conversationId: 'conversation-1',
+          relativePath: id + '.mp4',
+          displayName: id + '.mp4',
+          mimeType: 'video/mp4',
+          size: 100,
+          createdAt: 1,
+          updatedAt: 1
+        }
+      });
+    });
+    await context.route('**/conversations/*/files/*/content*', (route) => route.abort());
+    await openHostedSend(page, { historyTurns: [turn] });
+    // Keep the WindowProxy, not a listener on the short-lived initial document.
+    await page.evaluate(() => {
+      const open = window.open.bind(window);
+      window.open = (...args) => Object.assign(window, { chatPopup: open(...args) }).chatPopup;
+    });
+    const chips = page.locator('.conversation-file-chip');
+    const popup = page.waitForEvent('popup');
+    try {
+      await chips.first().click({ modifiers: ['Control'] });
+      await started.promise;
+      await page.evaluate(() => {
+        const child = (window as Window & { chatPopup: Window }).chatPopup;
+        const focus = child.focus.bind(child);
+        child.focus = () => {
+          document.body.dataset.popupFocus = 'yes';
+          focus();
+        };
+      });
+      await chips.nth(1).click({ modifiers: ['Meta'] });
+      await expect(page.locator('body')).toHaveAttribute('data-popup-focus', 'yes');
+      if (stage === 'reload') {
+        const external = await popup;
+        await external.reload({ waitUntil: 'commit' });
+        await expect(external.getByRole('heading', { name: 'first.mp4' })).toBeVisible();
+        await chips.last().click({ modifiers: ['Control'] });
+      }
+    } finally {
+      release.resolve();
+    }
+    const external = await popup;
+    await expect(external.getByRole('tab')).toHaveText([
+      'first.mp4',
+      stage === 'reload' ? 'third.mp4' : 'second.mp4'
+    ]);
+    await expect(external.getByRole('tab').last()).toHaveAttribute('aria-selected', 'true');
+    expect(navigations).toEqual(stage === 'reload' ? ['first', 'first'] : ['first']);
+    await external.close();
+  });
+}
+
 test('Hosted independent file window retains same-name attachments and isolates account restoration', async ({
   page,
   context
