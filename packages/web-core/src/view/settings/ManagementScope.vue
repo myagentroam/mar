@@ -36,8 +36,16 @@ const options = computed(() =>
 </template>
 <style scoped>
 .management-scope {
+  container: management-scope / inline-size;
+  display: flex;
   flex: none;
+  margin-block-end: calc(16px - var(--management-scope-parent-gap, 0px));
   max-width: 100%;
   overflow-x: auto;
+}
+@container management-scope (width < 320px) {
+  .management-scope > * {
+    --mar-ui-compact-option-padding-inline: 4px;
+  }
 }
 </style>

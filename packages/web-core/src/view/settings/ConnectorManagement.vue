@@ -963,9 +963,10 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .connector-management {
+  --management-scope-parent-gap: 0.75rem;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
+  gap: var(--management-scope-parent-gap);
   min-width: 0;
 }
 .connector-name {
