@@ -3,10 +3,7 @@ import { contentRevealStyle } from '@myagentroam/markdown-preview/reveal';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, ref, watch } from 'vue';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
-import {
-  conversationPreviewUrl,
-  conversationThumbnailUrl
-} from '../../util/conversation-image-url.js';
+import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
 import './conversation-thumbnail.css';
 
 const props = defineProps<{
@@ -20,11 +17,7 @@ const emit = defineEmits<{
   unavailable: [source: string];
 }>();
 const status = ref<'ready' | 'failed'>();
-const thumbnail = computed(() =>
-  props.delivery
-    ? conversationPreviewUrl(props.source, { maxWidth: 960, maxHeight: 640 })
-    : conversationThumbnailUrl(props.source, props.direct)
-);
+const thumbnail = computed(() => conversationThumbnailUrl(props.source, props.direct));
 const imageElement = ref<HTMLImageElement>();
 const gifSource = computed(() =>
   props.direct && props.source.startsWith('/api/') ? props.source : undefined
@@ -104,7 +97,7 @@ function onImageEvent(event: Event): void {
 .conversation-user-image-button.is-delivery {
   max-width: 100%;
   max-height: 320px;
-  justify-self: center;
+  justify-self: start;
   align-self: center;
 }
 .is-delivery .conversation-user-image {

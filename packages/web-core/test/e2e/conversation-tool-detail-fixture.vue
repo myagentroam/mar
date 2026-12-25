@@ -26,6 +26,11 @@ const reports = [
   ['budget.xlsx', '渠道预算明细'],
   ['review.pptx', '季度复盘汇报']
 ];
+if (scene === 'odd') {
+  reports.splice(1, 0, ['revenue.png', '月度收入']);
+  reports.splice(3, 0, ['orders.png', '月度订单']);
+  reports.push(['growth.png', '用户增长']);
+}
 const deliveryProbe = new URL(location.href).searchParams.has('file-delivery');
 const artifactMode = new URL(location.href).searchParams.get('mini-app-artifact');
 const artifactProbe = artifactMode !== null;
@@ -1065,7 +1070,9 @@ const regularTurns = computed<ConversationTurn[]>(() => [
         : []),
       ...(deliveryProbe
         ? (scene
-            ? reports.slice(0, single ? 1 : 3)
+            ? single
+              ? reports.slice(0, 1)
+              : reports
             : [
                 ['reports/dashboard.html', 'Old dashboard'],
                 ['notes.md', 'Notes'],

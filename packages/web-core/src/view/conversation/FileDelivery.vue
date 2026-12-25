@@ -17,7 +17,7 @@ function open(path: string, event: MouseEvent) {
 }
 // An inline URL resolver may be recreated on every timeline render. Only the URL identifies a failed image.
 const unavailable = ref(new Set<string>());
-const rows = computed(() => {
+const groups = computed(() => {
   const names = props.files.map((file) => file.path.split('/').at(-1)!);
   const seen = new Set<string>();
   const duplicates = new Set<string>();
@@ -25,27 +25,33 @@ const rows = computed(() => {
     if (seen.has(name)) duplicates.add(name);
     seen.add(name);
   }
-  return props.files.map((file, i) => {
+  const rows = props.files.map((file, i) => {
     const name = names[i]!;
     const title = file.title || name;
     const detail = duplicates.has(name) ? file.path : name;
-    const source =
-      binaryFilePreviewKind(name) === 'image' ? props.imageResourceUrl?.(file.path) : undefined;
+    const isImage = binaryFilePreviewKind(name) === 'image';
+    const source = isImage ? props.imageResourceUrl?.(file.path) : undefined;
     return {
       path: file.path,
       name,
+      isImage,
       title,
       image: source && !unavailable.value.has(source) ? source : undefined,
       detail: title !== detail ? detail : undefined
     };
   });
+  // Keep failed thumbnails in their original gallery positions.
+  return [
+    { kind: 'files', rows: rows.filter((row) => !row.isImage) },
+    { kind: 'images', rows: rows.filter((row) => row.isImage) }
+  ].filter((group) => group.rows.length);
 });
 </script>
 <template>
   <DeliveryCard class="file-list">
     <template #rows>
-      <ul>
-        <li v-for="row in rows" :key="row.path" class="file-delivery">
+      <ul v-for="group in groups" :key="group.kind" :class="group.kind">
+        <li v-for="row in group.rows" :key="row.path" class="file-delivery">
           <ConversationImageThumbnail
             v-if="row.image"
             :key="row.image"
@@ -85,8 +91,15 @@ const rows = computed(() => {
 
 ul {
   list-style: none;
-  margin: 0;
-  padding: 0 14px;
+  margin: 0 14px;
+  padding: 0;
+}
+ul + ul {
+  border-block-start: 1px solid var(--mar-conversation-border);
+}
+.images .file-caption {
+  inline-size: min(100%, 320px);
+  justify-self: start;
 }
 .file-caption,
 .file-title {

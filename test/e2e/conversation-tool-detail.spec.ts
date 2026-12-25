@@ -2303,6 +2303,57 @@ test('File deliveries appear after the final reply only on success', async ({ pa
   }
 });
 
+test('File deliveries lay out odd file and image groups independently', async ({ page }) => {
+  await page.setViewportSize({ width: 960, height: 1100 });
+  await page.route('**/api/delivery/**', (route) =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"/>'
+    })
+  );
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&delivery-scene=odd&locale=zh-CN`
+  );
+  const rows = page.locator('.file-delivery');
+  await expect(rows.locator('strong')).toHaveText([
+    '销售看板',
+    '渠道预算明细',
+    '季度复盘汇报',
+    '月度收入',
+    '月度订单',
+    '用户增长'
+  ]);
+  await expect(rows.locator('img[data-image-state=ready]')).toHaveCount(3);
+  const [first, second, last, chart, other, single] = await rows.evaluateAll((items) =>
+    items.map((item) => item.getBoundingClientRect().toJSON())
+  );
+  expect(first.y).toBe(second.y);
+  expect(last.width).toBeGreaterThan(first.width * 2);
+  expect(chart.y).toBeGreaterThanOrEqual(last.bottom);
+  expect(chart.y).toBe(other.y);
+  expect(single.width).toBe(last.width);
+  const checkAlignment = async () => {
+    const offsets = await rows
+      .locator('img, .file-caption')
+      .evaluateAll((items) =>
+        items.map(
+          (item) =>
+            item.getBoundingClientRect().left - item.closest('li')!.getBoundingClientRect().left
+        )
+      );
+    expect(offsets.every((offset) => Math.abs(offset) < 1)).toBe(true);
+  };
+  await checkAlignment();
+  expect(first.height).toBeLessThan(chart.height);
+  await page.setViewportSize({ width: 390, height: 1200 });
+  await expect
+    .poll(() =>
+      rows.evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().x)).size)
+    )
+    .toBe(1);
+  await checkAlignment();
+});
+
 test('File deliveries stay separate from the app and keep the latest eligible result for each path', async ({
   page
 }, testInfo) => {
@@ -2321,23 +2372,26 @@ test('File deliveries stay separate from the app and keep the latest eligible re
     `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&mini-app-artifact=draft&locale=zh-CN&theme=dark`
   );
   const files = page.locator('.file-delivery');
-  const chart = files.nth(1).getByRole('img');
+  const chart = files.nth(2).getByRole('img');
   await expect(chart).toBeVisible();
-  await expect(chart).toHaveAttribute('src', /maxWidth=/);
-  await expect(files.nth(2).locator('.file-type-icon')).toBeVisible();
+  await expect(chart).toHaveAttribute(
+    'src',
+    '/api/delivery/charts/one.png?maxWidth=320&maxHeight=240'
+  );
+  await expect(files.nth(3).locator('.file-type-icon')).toBeVisible();
   await expect(files.locator('strong')).toHaveText([
     'Dashboard',
+    'Slides',
     'Chart',
-    'Second chart',
-    'Slides'
+    'Second chart'
   ]);
   await expect(page.locator('.artifact')).toHaveCount(2);
   const app = page.locator('.artifact').filter({ hasText: 'Delivery probe' });
   await expect(app).toHaveCount(1);
   await expect(app.locator('.file-delivery')).toHaveCount(0);
   await expect(page.locator('.artifact').filter({ has: files })).toHaveCount(1);
-  await expect(files.nth(1)).toContainText('charts/one.png');
-  await expect(files.nth(2)).toContainText('other/one.png');
+  await expect(files.nth(2)).toContainText('charts/one.png');
+  await expect(files.nth(3)).toContainText('other/one.png');
   const columns = () =>
     files.evaluateAll((rows) => new Set(rows.map((row) => row.getBoundingClientRect().x)).size);
   expect(await columns()).toBe(1);
@@ -2363,7 +2417,7 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await chart.click();
   await expect(result).toHaveText(JSON.stringify(['charts/one.png', false]));
   await files
-    .nth(2)
+    .nth(3)
     .locator('.file-type-icon')
     .click({ modifiers: ['Control'] });
   await expect(result).toHaveText(JSON.stringify(['other/one.png', true]));
@@ -2373,7 +2427,7 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await preview.click({ modifiers: ['Control'] });
   await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', true]));
   await files
-    .nth(1)
+    .nth(2)
     .getByRole('button', { name: '预览' })
     .click({ modifiers: ['Meta'] });
   await expect(result).toHaveText(JSON.stringify(['charts/one.png', true]));
