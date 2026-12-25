@@ -1838,8 +1838,8 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
   'settingsContent.oAuthBindingRemoved': 'OAuth binding removed',
   'settingsContent.unableToRemoveOAuthBinding': 'Unable to remove OAuth binding',
   'settingsContent.accountSecurity': personalSettingsEnUS.generated.settingsContent.accountSecurity,
-  'settingsContent.currentAccountAdminUpTo5Devices':
-    personalSettingsEnUS.generated.settingsContent.currentAccountAdminUpTo5Devices,
+  'settingsContent.currentAccountUpTo5Devices':
+    personalSettingsEnUS.generated.settingsContent.currentAccountUpTo5Devices,
   'settingsContent.signInSessions': personalSettingsEnUS.generated.settingsContent.signInSessions,
   'settingsContent.signInSessions5': personalSettingsEnUS.generated.settingsContent.signInSessions5,
   'settingsContent.refreshSignInSessions':

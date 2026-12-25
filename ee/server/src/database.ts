@@ -1,4 +1,8 @@
-import type { UserSession, UserSessionSummary } from '@myagentroam/server-core/auth-contracts';
+import type {
+  PasswordLoginIdentity,
+  UserSession,
+  UserSessionSummary
+} from '@myagentroam/server-core/auth-contracts';
 export type { UserSession, UserSessionSummary } from '@myagentroam/server-core/auth-contracts';
 import { hashOpaque } from '@myagentroam/server-core/session-token';
 import type { CurrentUserSession } from '@myagentroam/server-core/session';
@@ -87,23 +91,17 @@ export class ServerDatabase {
     };
   }
 
-  findUserForLogin(username: string):
-    | {
-        readonly id: number;
-        readonly passwordHash: string;
-        readonly mustChangePassword: boolean;
-        readonly isAdmin: boolean;
-      }
-    | undefined {
+  findUserForLogin(username: string): PasswordLoginIdentity | undefined {
     const row = this.raw
       .prepare(
-        'SELECT id, password_hash, must_change_password, is_admin FROM users WHERE username = ?'
+        'SELECT id, username, password_hash, must_change_password, is_admin FROM users WHERE username = ?'
       )
       .get(username) as SqlRow | undefined;
     return row === undefined
       ? undefined
       : {
           id: numberValue(row, 'id'),
+          username: stringValue(row, 'username'),
           passwordHash: stringValue(row, 'password_hash'),
           mustChangePassword: numberValue(row, 'must_change_password') === 1,
           isAdmin: numberValue(row, 'is_admin') === 1

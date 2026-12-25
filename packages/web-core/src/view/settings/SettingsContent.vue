@@ -80,6 +80,7 @@ const notificationTitleId = useId();
 const props = defineProps<{
   readonly section: SettingsSection;
   readonly managementWritable?: boolean | undefined;
+  readonly username?: string | undefined;
   readonly webVersion: string;
   readonly pwaState?: PwaApplicationState;
   readonly checkingForUpdates?: boolean;
@@ -274,7 +275,11 @@ async function confirmLogout(): Promise<void> {
         </h2>
       </header>
       <p class="account-summary">
-        {{ translate('generated.settingsContent.currentAccountAdminUpTo5Devices') }}
+        {{
+          translate('generated.settingsContent.currentAccountUpTo5Devices', {
+            username: props.username || translate('generated.settingsContent.unknown')
+          })
+        }}
       </p>
       <section
         class="admin-sessions"
@@ -1064,6 +1069,7 @@ async function confirmLogout(): Promise<void> {
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-body);
   line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .admin-sessions {

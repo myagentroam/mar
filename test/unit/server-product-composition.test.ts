@@ -230,6 +230,7 @@ function authDatabaseFixture() {
       username === 'member'
         ? {
             id: 2,
+            username,
             passwordHash,
             mustChangePassword: false,
             isAdmin: false

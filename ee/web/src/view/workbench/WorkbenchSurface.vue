@@ -61,6 +61,7 @@ defineProps<{ page: CoreSurfaceProps['page']; schedules?: CoreSurfaceProps['sche
       <SettingsContent
         v-model:new-password="page.identity.newPassword"
         :section="page.application.settingsSection"
+        :username="page.identity.admin.username"
         :sessions="page.identity.adminSessions"
         :sessions-refreshing="page.identity.adminSessionsRefreshing"
         :sessions-manual-refresh="page.identity.adminSessionsManualRefresh"

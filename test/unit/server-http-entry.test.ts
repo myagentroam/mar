@@ -12,6 +12,7 @@ vi.mock('../../ee/server/src/mysql/connection.js', () => ({
   createMysqlPool: () => {
     const connection = {
       execute: async () => [[], []],
+      query: async () => [[], []],
       beginTransaction: async () => {},
       commit: async () => {},
       rollback: async () => {},
@@ -47,6 +48,7 @@ describe('HTTP product entry', () => {
       vi.spyOn(MysqlServerDatabase.prototype, 'initialize').mockResolvedValue();
       vi.spyOn(MysqlServerDatabase.prototype, 'findUserForLogin').mockResolvedValue({
         id: 1,
+        username: 'fixture',
         passwordHash: hashPassword('fixture-password'),
         isAdmin: true,
         mustChangePassword: false
@@ -83,6 +85,7 @@ describe('HTTP product entry', () => {
           payload: { username: 'fixture', password: 'fixture-password' }
         });
         expect(login.statusCode).toBe(200);
+        expect(login.json().username).toBe('fixture');
         const cookie = String(login.headers['set-cookie']);
         expect(cookie.includes('; Secure')).toBe(secure);
         expect(cookie).toContain('HttpOnly');

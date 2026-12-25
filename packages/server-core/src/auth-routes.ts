@@ -128,7 +128,7 @@ export function registerAuthenticationRoutes(input: AuthenticationRoutesOptions)
       authenticated: true,
       userId: user.id,
       mustChangePassword: user.mustChangePassword,
-      username: username,
+      username: user.username,
       isAdmin: user.isAdmin,
       locale,
       csrfToken: session.csrfToken,

@@ -39,7 +39,11 @@ import {
 } from '@myagentroam/server-core/password';
 import type { AuditEvent } from '@myagentroam/server-core/audit';
 import type { CurrentUserSession } from '@myagentroam/server-core/session';
-import type { UserSession, UserSessionSummary } from '@myagentroam/server-core/auth-contracts';
+import type {
+  PasswordLoginIdentity,
+  UserSession,
+  UserSessionSummary
+} from '@myagentroam/server-core/auth-contracts';
 import type { SharedConversationAuditInput } from '../audit/audit-contracts.js';
 import type { ResourceOwnership } from '@myagentroam/protocol';
 
@@ -168,13 +172,9 @@ export class MysqlServerDatabase {
     };
   }
 
-  async findUserForLogin(
-    username: string
-  ): Promise<
-    { id: number; passwordHash: string; mustChangePassword: boolean; isAdmin: boolean } | undefined
-  > {
+  async findUserForLogin(username: string): Promise<PasswordLoginIdentity | undefined> {
     const [rows] = await this.raw.execute<RowDataPacket[]>(
-      `SELECT id, password_hash, must_change_password, is_fixed_admin, role
+      `SELECT id, username, password_hash, must_change_password, is_fixed_admin, role
        FROM users WHERE username=? AND enabled=TRUE
        AND (is_fixed_admin=TRUE OR EXISTS (
          SELECT 1 FROM license_state WHERE singleton_id=1 AND ever_activated=TRUE
@@ -185,6 +185,7 @@ export class MysqlServerDatabase {
     if (!row || typeof row['password_hash'] !== 'string') return undefined;
     return {
       id: Number(row['id']),
+      username: String(row['username']),
       passwordHash: row['password_hash'],
       mustChangePassword: Boolean(row['must_change_password']),
       isAdmin: Boolean(row['is_fixed_admin']) || row['role'] === 'ADMIN'

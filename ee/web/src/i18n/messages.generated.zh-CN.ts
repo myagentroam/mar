@@ -1823,8 +1823,8 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
   'settingsContent.oAuthBindingRemoved': '已解除 OAuth 绑定',
   'settingsContent.unableToRemoveOAuthBinding': '解除 OAuth 绑定失败',
   'settingsContent.accountSecurity': personalSettingsZhCN.generated.settingsContent.accountSecurity,
-  'settingsContent.currentAccountAdminUpTo5Devices':
-    personalSettingsZhCN.generated.settingsContent.currentAccountAdminUpTo5Devices,
+  'settingsContent.currentAccountUpTo5Devices':
+    personalSettingsZhCN.generated.settingsContent.currentAccountUpTo5Devices,
   'settingsContent.signInSessions': personalSettingsZhCN.generated.settingsContent.signInSessions,
   'settingsContent.signInSessions5': personalSettingsZhCN.generated.settingsContent.signInSessions5,
   'settingsContent.refreshSignInSessions':

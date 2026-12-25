@@ -1,6 +1,6 @@
 import { operatorPermissions } from '../../src/service/operator/operator-permissions.js';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
-import { createSSRApp, h, ref, defineComponent } from 'vue';
+import { createSSRApp, h, reactive, ref, defineComponent } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsContent from '../../src/view/settings/SettingsContent.vue';
@@ -313,6 +313,46 @@ describe('Shared personal settings components', () => {
       expect(account.html).toContain('mar-icon-action');
       expect(account.html).toContain('account-actions');
       expect(account.request).not.toHaveBeenCalled();
+      expect(account.html).toContain(
+        locale === 'zh-CN' ? '当前账号：未知。' : 'Current account: Unknown.'
+      );
+    }
+  );
+
+  it.each([
+    ['en-US', 'Current account: admin.', 'Current account: bob.'],
+    ['zh-CN', '当前账号：admin。', '当前账号：bob。']
+  ] as const)(
+    'updates the signed-in username in account security: %s',
+    async (locale, before, after) => {
+      localePreferenceService().setLocale(locale);
+      const props = reactive({
+        section: 'account' as SettingsSection,
+        username: 'admin',
+        webVersion: 'test-version',
+        sessions: [],
+        newPassword: '',
+        changePassword: async () => false,
+        passwordValidationError: '',
+        loading: false,
+        formatSessionTime: String,
+        request: vi.fn(),
+        quickPrompts: [],
+        quickPromptsLoading: false,
+        quickPromptsFailed: false,
+        refreshQuickPrompts: async () => undefined
+      });
+      const view = renderComponent(InteractiveSettingsContent, props);
+      try {
+        await flushComponent();
+        expect(textContent(view.root)).toContain(before);
+        props.username = 'bob';
+        await flushComponent();
+        expect(textContent(view.root)).toContain(after);
+        expect(textContent(view.root)).not.toContain(before);
+      } finally {
+        view.unmount();
+      }
     }
   );
 

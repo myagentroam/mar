@@ -286,8 +286,8 @@ export const personalSettingsZhCN = {
   generated: {
     settingsContent: {
       accountSecurity: '账户安全',
-      currentAccountAdminUpTo5Devices:
-        '当前账号：admin。最多允许 5 个终端同时登录；密码修改会撤销既有登录状态。',
+      currentAccountUpTo5Devices:
+        '当前账号：{username}。最多允许 5 个终端同时登录；密码修改会撤销既有登录状态。',
       signInSessions: '登录会话',
       signInSessions5: '登录会话（{value0}/5）',
       refreshSignInSessions: '刷新登录会话',

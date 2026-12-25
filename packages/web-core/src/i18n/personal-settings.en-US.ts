@@ -289,8 +289,8 @@ export const personalSettingsEnUS = {
   generated: {
     settingsContent: {
       accountSecurity: 'Account Security',
-      currentAccountAdminUpTo5Devices:
-        'Current account: admin. Up to 5 devices can be signed in at once. Changing the password revokes existing sessions.',
+      currentAccountUpTo5Devices:
+        'Current account: {username}. Up to 5 devices can be signed in at once. Changing the password revokes existing sessions.',
       signInSessions: 'Sign-in sessions',
       signInSessions5: 'Sign-in Sessions ({value0}/5)',
       refreshSignInSessions: 'Refresh sign-in sessions',

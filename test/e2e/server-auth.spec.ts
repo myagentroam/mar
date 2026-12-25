@@ -188,9 +188,10 @@ test('Linux Quick Start activates through administrator URLs and retains authori
       method: 'POST',
       url: '/api/auth/login',
       headers: { origin: 'http://localhost' },
-      payload: { username: 'admin', password: initialPassword }
+      payload: { username: 'ADMIN', password: initialPassword }
     });
     expect(login.statusCode).toBe(200);
+    expect(login.json().username).toBe('admin');
     const changed = await app!.inject({
       method: 'POST',
       url: '/api/auth/change-password',

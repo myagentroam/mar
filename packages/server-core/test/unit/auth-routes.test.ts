@@ -138,7 +138,7 @@ describe('portable authentication HTTP flow', () => {
     expect(response.json()).toMatchObject({
       authenticated: true,
       mustChangePassword: true,
-      username: 'admin',
+      username: 'Admin',
       locale: 'en-US',
       edition: 'COMMUNITY',
       csrfToken: 'csrf-1'
@@ -153,7 +153,11 @@ describe('portable authentication HTTP flow', () => {
     });
     const me = await app.inject({ url: '/api/auth/me', headers: credentials(response) });
     expect(me.statusCode).toBe(200);
-    expect(me.json()).toMatchObject({ locale: 'en-US', mustChangePassword: true });
+    expect(me.json()).toMatchObject({
+      username: 'Admin',
+      locale: 'en-US',
+      mustChangePassword: true
+    });
     expect(me.json()).not.toHaveProperty('csrfToken');
     expect(productCapabilities.capability).toHaveBeenNthCalledWith(2, 1);
   });

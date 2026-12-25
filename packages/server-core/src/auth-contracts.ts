@@ -5,6 +5,7 @@ type Awaitable<T> = T | Promise<T>;
 export type UserLocale = 'zh-CN' | 'en-US';
 
 export interface PasswordLoginIdentity {
+  readonly username: string;
   readonly id: number;
   readonly passwordHash: string;
   readonly mustChangePassword: boolean;

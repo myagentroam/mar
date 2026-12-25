@@ -59,9 +59,12 @@ export function createAuthFixture() {
       managementWritable: true
     }))
   };
+  const storedUsername = 'Admin';
   const store = {
     findUserForLogin: vi.fn(async (username: string) =>
-      username === 'admin' ? { id: 1, passwordHash, mustChangePassword, isAdmin: true } : undefined
+      username.toLowerCase() === storedUsername.toLowerCase()
+        ? { id: 1, username: storedUsername, passwordHash, mustChangePassword, isAdmin: true }
+        : undefined
     ),
     verifyUserPassword: vi.fn(async (_userId: number, password: string) =>
       verifyPassword(password, passwordHash)
@@ -74,7 +77,7 @@ export function createAuthFixture() {
       sessions.set(sessionId, {
         current: {
           userId,
-          username: 'admin',
+          username: storedUsername,
           isAdmin: true,
           sessionHash: hashOpaque(sessionId),
           csrfTokenHash: hashOpaque(csrfToken),

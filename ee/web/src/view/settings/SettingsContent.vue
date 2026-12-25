@@ -15,6 +15,7 @@ import SharedSettingsContent from '@myagentroam/web-core/SettingsContent.vue';
 defineOptions({ inheritAttrs: false });
 const props = defineProps<{
   readonly section: SettingsSection;
+  readonly username?: string | undefined;
   readonly sessions: readonly UserSessionSummary[];
   readonly newPassword: string;
   readonly passwordValidationError: string;
@@ -38,6 +39,7 @@ const webVersion = __MAR_WEB_VERSION__;
 const sharedProps = computed(() => ({
   section: props.section,
   managementWritable: props.managementWritable,
+  username: props.username,
   sessions: props.sessions,
   newPassword: props.newPassword,
   passwordValidationError: props.passwordValidationError,

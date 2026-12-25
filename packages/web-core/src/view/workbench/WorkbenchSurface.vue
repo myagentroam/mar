@@ -1535,6 +1535,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       <slot v-else name="settings">
         <SettingsContent
           :management-writable="page.identity.admin.managementWritable === true"
+          :username="page.identity.admin.username"
           :web-version="page.application.webVersion"
           :pwa-state="page.application.pwaState"
           :checking-for-updates="page.application.checkingForUpdates"
