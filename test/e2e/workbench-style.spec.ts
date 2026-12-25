@@ -1798,7 +1798,7 @@ for (const { sourceId, targetId, after, expected } of [
         side
       );
     expect(await marker(after ? 'bottom' : 'top')).toBe(
-      after ? '2px solid rgb(117, 183, 255)' : '2px solid rgb(23, 78, 158)'
+      after ? '1px solid rgb(117, 183, 255)' : '1px solid rgb(23, 78, 158)'
     );
     expect(await marker(after ? 'top' : 'bottom')).toMatch(/^0px none /u);
     expect(await target.evaluate((row) => row.classList.contains('drag-over-pinned-after'))).toBe(

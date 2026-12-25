@@ -142,6 +142,31 @@ async function openRowMenu(page: Page, row: Locator, contextMenu = true): Promis
   return menu;
 }
 
+async function expectDropMarker(row: Locator, position: 'before' | 'after' | 'inside') {
+  const marker = await row.evaluate((element) => {
+    const style = getComputedStyle(element, '::after');
+    return {
+      radius: style.borderRadius,
+      rowRadius: getComputedStyle(element).borderRadius,
+      widths: [
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth
+      ]
+    };
+  });
+  if (position === 'inside') {
+    expect(marker.widths).toEqual(['1px', '1px', '1px', '1px']);
+    expect(marker.radius).toBe(marker.rowRadius);
+    return;
+  }
+  expect(marker.radius).toBe('0px');
+  expect(marker.widths).toEqual(
+    position === 'before' ? ['1px', '0px', '0px', '0px'] : ['0px', '0px', '1px', '0px']
+  );
+}
+
 async function dragOverRow(
   page: Page,
   source: Locator,
@@ -549,7 +574,7 @@ test('Node dragging ignores Workspace and group targets, cancellation preserves 
   const tree = page.locator('aside.workspace-tree');
   const node = (name: string) => tree.getByRole('button', { name, exact: true });
   await node('Node 1').click();
-  const group = tree.locator('.workspace-group-toggle[title="Team"]').locator('..');
+  const group = tree.getByRole('button', { name: /工作区分组 Team$/u }).locator('..');
   const source = node('Workspace U');
   const target = node('Workspace V');
   const transfer = await page.evaluateHandle(() => new DataTransfer());
@@ -575,10 +600,12 @@ test('Node dragging ignores Workspace and group targets, cancellation preserves 
     await source.dispatchEvent('dragstart', { dataTransfer: transfer });
     await target.dispatchEvent('dragenter', { dataTransfer: transfer });
     await expect(target.locator('..')).toHaveClass(/drop-before/u);
+    await expectDropMarker(target.locator('..'), 'before');
     await group
       .locator('.workspace-group-toggle')
       .dispatchEvent('dragenter', { dataTransfer: transfer });
     await expect(group).toHaveClass(/drop-target/u);
+    await expectDropMarker(group.locator('.workspace-group-toggle'), 'inside');
     const targetBounds = await target.boundingBox();
     await target.dispatchEvent('drop', {
       dataTransfer: transfer,
@@ -620,7 +647,7 @@ test('Workspaces support real local drag ordering without group-management permi
       .first()
       .locator(':scope > .workspace-branches > li > .workspace-branch-button')
   ).toHaveText(['Workspace V', 'Workspace U']);
-  const teamHeading = tree.locator('.workspace-group-toggle[title="Team"]');
+  const teamHeading = tree.getByRole('button', { name: /工作区分组 Team$/u });
   await workspace('Workspace U').dragTo(teamHeading);
   await teamHeading.click();
   await workspace('Workspace A').dragTo(workspace('Workspace V'));
@@ -644,10 +671,11 @@ test('Real Workspace dragging supports within-group sorting, grouping, and movin
   const tree = page.locator('aside.workspace-tree');
   const workspace = (name: string) => tree.getByRole('button', { name, exact: true });
   await workspace('Node 1').click();
-  const teamHeading = tree.locator('.workspace-group-toggle[title="Team"]');
+  const teamHeading = tree.getByRole('button', { name: /工作区分组 Team$/u });
   await teamHeading.click();
   await dragOverRow(page, workspace('Workspace A'), workspace('Workspace B'), 'after');
   await expect(workspace('Workspace B').locator('..')).toHaveClass(/drop-after/u);
+  await expectDropMarker(workspace('Workspace B').locator('..'), 'after');
   await expect(teamHeading.locator('..')).not.toHaveClass(/drop-target/u);
   await page.mouse.up();
   await expect(teamHeading.locator('..').locator('.workspace-branch-button')).toHaveText([
@@ -662,7 +690,7 @@ test('Real Workspace dragging supports within-group sorting, grouping, and movin
   ]);
   await workspace('Workspace V').dragTo(teamHeading);
   await expect(teamHeading.locator('..').locator('.workspace-branch-button')).toHaveCount(4);
-  await tree.locator('.workspace-group-toggle[title="Solo"]').click();
+  await tree.getByRole('button', { name: /工作区分组 Solo$/u }).click();
   await workspace('Workspace C').dragTo(teamHeading);
   await expect(teamHeading.locator('..').locator('.workspace-branch-button')).toHaveCount(5);
   await expect(
@@ -681,6 +709,7 @@ test('Real Workspace dragging supports within-group sorting, grouping, and movin
   );
   await dragOverRow(page, workspace('Workspace A'), workspace('Node 1'), 'before');
   await expect(workspace('Node 1').locator('..')).toHaveClass(/drop-target/u);
+  await expectDropMarker(workspace('Node 1').locator('..'), 'inside');
   await expect(tree.locator('.tree-node-row.drop-before, .tree-node-row.drop-after')).toHaveCount(
     0
   );
@@ -718,11 +747,13 @@ test('Real Node dragging shows upper and lower insertion borders and inserts on 
   const node = (name: string) => tree.getByRole('button', { name, exact: true });
   await dragOverRow(page, node('Node 1'), node('Node 2'), 'before');
   await expect(node('Node 2').locator('..')).toHaveClass(/drop-before/u);
+  await expectDropMarker(node('Node 2').locator('..'), 'before');
   await expect(node('Node 2').locator('..')).not.toHaveClass(/drop-after/u);
   await page.mouse.up();
   await expect(tree.locator('.tree-node')).toHaveText(['Node 1', 'Node 2', 'Node 3']);
   await dragOverRow(page, node('Node 1'), node('Node 2'), 'after');
   await expect(node('Node 2').locator('..')).toHaveClass(/drop-after/u);
+  await expectDropMarker(node('Node 2').locator('..'), 'after');
   await expect(node('Node 2').locator('..')).not.toHaveClass(/drop-before/u);
   await page.mouse.up();
   await expect(tree.locator('.tree-node')).toHaveText(['Node 2', 'Node 1', 'Node 3']);

@@ -1261,21 +1261,21 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: inherit;
   pointer-events: none;
 }
 
 :is(.tree-node-row, .workspace-branches > li:not(.workspace-group)).drop-target::after,
 .workspace-group.drop-target > .workspace-group-toggle::after {
   border: 1px solid var(--mar-drop-indicator);
+  border-radius: inherit;
 }
 
 :is(.tree-node-row, .workspace-branches > li:not(.workspace-group)).drop-before::after {
-  border-top: 2px solid var(--mar-drop-indicator);
+  border-top: 1px solid var(--mar-drop-indicator);
 }
 
 :is(.tree-node-row, .workspace-branches > li:not(.workspace-group)).drop-after::after {
-  border-bottom: 2px solid var(--mar-drop-indicator);
+  border-bottom: 1px solid var(--mar-drop-indicator);
 }
 
 .tree-node-row:hover {
