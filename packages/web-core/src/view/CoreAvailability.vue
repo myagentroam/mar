@@ -7,6 +7,7 @@ import {
   type StatusCheck,
   type StatusSummary,
   type AvailabilityKey,
+  type AvailabilityDay,
   type Health
 } from '@myagentroam/protocol';
 import { msg, healthLabel, healthTag, elapsed, statusDate } from './system-status-format.js';
@@ -38,18 +39,18 @@ const selectedDay = computed(() => {
   const entry = selected.value;
   if (!entry) return;
   const row = props.summary.availability?.[entry.key].days[entry.index];
-  if (!row) return;
-  return (
-    dayName(entry.key, row.state, entry.index, row.gap) +
-    (row.observedMs
-      ? ' · ' +
-        msg('measured', {
-          time: elapsed(row.observedMs),
-          rate: percent(row.healthyMs, row.observedMs)
-        })
-      : '')
-  );
+  if (row) return dayName(entry.key, row, entry.index);
 });
+// Classify measured time before rounding; the worst observation stays in the day label.
+function availabilityBand({ healthyMs, observedMs }: AvailabilityDay) {
+  if (!observedMs) return 'unknown';
+  if (healthyMs === observedMs) return 'full';
+  const rate = healthyMs / observedMs;
+  if (rate >= 0.99) return 'high';
+  if (rate >= 0.95) return 'reduced';
+  if (rate >= 0.9) return 'low';
+  return 'critical';
+}
 const mobileOffset = ref(0);
 const narrow = ref(false);
 let viewportQuery: MediaQueryList | undefined;
@@ -61,25 +62,35 @@ function checkLabel(state: Health) {
 function dayFor(index: number) {
   return statusDate(props.summary.startDay, index);
 }
-function dayName(key: AvailabilityKey, state: string, index: number, gap: boolean): string {
+function dayName(
+  key: AvailabilityKey,
+  { state, gap, healthyMs, observedMs }: AvailabilityDay,
+  index: number
+): string {
   const label = msg('dayAccessibleName', {
     row: name(key),
     date: props.formatDay(dayFor(index)),
     state: state === 'failed' ? msg('unavailable') : healthLabel(state)
   });
-  return gap ? `${label} · ${msg('gap')}` : label;
+  const status = gap ? `${label} · ${msg('gap')}` : label;
+  if (!observedMs) return status;
+  // Truncate daily rates so a value just below a cutoff never displays as the next band.
+  const rate = (Math.floor((healthyMs * 10000) / observedMs) / 100).toFixed(2) + '%';
+  return (
+    status +
+    ' · ' +
+    msg('measured', { time: elapsed(observedMs), rate: healthyMs === observedMs ? '100%' : rate })
+  );
 }
-function visibleDays(
-  key: AvailabilityKey
-): readonly { state: string; index: number; gap: boolean }[] {
+function visibleDays(key: AvailabilityKey) {
   const row = props.summary.availability?.[key];
   if (!row) return [];
   const start = narrow.value ? mobileOffset.value : 0;
   const end = narrow.value ? Math.min(row.days.length, start + 30) : row.days.length;
-  return row.days.slice(start, end).map((state, offset) => ({
-    state: state.state,
+  return row.days.slice(start, end).map((day, offset) => ({
+    band: availabilityBand(day),
     index: start + offset,
-    gap: state.gap
+    label: dayName(key, day, start + offset)
   }));
 }
 function dayTabIndex(key: AvailabilityKey, index: number): number {
@@ -211,11 +222,11 @@ onBeforeUnmount(() => {
             :key="day.index"
             type="button"
             class="system-status__day"
-            :class="`system-status__day--${day.state}`"
+            :class="`system-status__day--${day.band}`"
             :data-day-index="day.index"
             :tabindex="dayTabIndex(key, day.index)"
-            :aria-label="dayName(key, day.state, day.index, day.gap)"
-            :title="dayName(key, day.state, day.index, day.gap)"
+            :aria-label="day.label"
+            :title="day.label"
             :aria-pressed="selected?.key === key && selected.index === day.index"
             @focus="focusedDay = { key, index: day.index }"
             @keydown="onDayKeydown($event, key, day.index)"
@@ -421,21 +432,32 @@ onBeforeUnmount(() => {
   border-radius: 2px;
   background: var(--mar-bg-subtle);
 }
-.system-status__day--normal::before {
-  background: color-mix(in srgb, var(--mar-color-success-text) 60%, var(--mar-color-success-bg));
+.system-status__day--full::before {
+  background: var(--mar-color-success-text);
 }
-.system-status__day--limited::before {
-  background: var(--mar-border-medium);
+.system-status__day--high::before {
+  background: color-mix(in oklab, var(--mar-color-success-text) 65%, var(--mar-color-success-bg));
 }
-.system-status__day--degraded::before,
-.system-status__day--partial::before {
+[data-theme='dark'] .system-status__day--full::before {
+  background: color-mix(in oklab, var(--mar-color-success-text) 65%, var(--mar-color-success-bg));
+}
+[data-theme='dark'] .system-status__day--high::before {
+  background: var(--mar-color-success-text);
+}
+.system-status__day--reduced::before {
   background: var(--mar-color-warning-accent);
 }
-.system-status__day--failed::before {
+.system-status__day--low::before {
+  background: color-mix(
+    in oklab,
+    var(--mar-color-warning-accent) 52%,
+    var(--mar-color-danger-text)
+  );
+}
+.system-status__day--critical::before {
   background: var(--mar-color-danger-text);
 }
-.system-status__day--unknown::before,
-.system-status__day--disabled::before {
+.system-status__day--unknown::before {
   background: var(--mar-border-default);
 }
 .system-status__day:hover::before {
@@ -494,20 +516,21 @@ onBeforeUnmount(() => {
     border: 1px solid ButtonText;
     border-radius: 0;
   }
-  .system-status__day--unknown::before,
-  .system-status__day--disabled::before {
+  .system-status__day--unknown::before {
     border-style: dotted;
     border-color: GrayText;
   }
-  .system-status__day--limited::before {
+  .system-status__day--high::before {
     border-style: dashed;
   }
-  .system-status__day--degraded::before,
-  .system-status__day--partial::before {
+  .system-status__day--reduced::before {
+    border: 3px double ButtonText;
+  }
+  .system-status__day--low::before {
     border-block: 4px solid ButtonText;
     border-inline: none;
   }
-  .system-status__day--failed::before {
+  .system-status__day--critical::before {
     border-block: 7px solid ButtonText;
     border-inline: none;
   }

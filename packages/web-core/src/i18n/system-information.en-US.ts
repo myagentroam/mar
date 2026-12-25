@@ -53,7 +53,7 @@ export const systemInformationEnUS = {
     historyFor: '{row} daily history',
     handshakeDay: '{row}, {date}',
     lastHandshake: 'Last handshake in window: {time}',
-    dayAccessibleName: '{row}, {date}: {state}',
+    dayAccessibleName: '{row}, {date} · Worst status: {state}',
     detailFor: '{row} details',
     selectedDay: 'Selected day: {date}',
     recentIncidents: 'Recent issues',

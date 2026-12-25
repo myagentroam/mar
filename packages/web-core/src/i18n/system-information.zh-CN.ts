@@ -52,7 +52,7 @@ export const systemInformationZhCN = {
     historyFor: '{row} 每日历史',
     handshakeDay: '{row}，{date}',
     lastHandshake: '窗口内最近握手：{time}',
-    dayAccessibleName: '{row}，{date}：{state}',
+    dayAccessibleName: '{row}，{date} · 当天最差状态：{state}',
     detailFor: '{row} 详情',
     selectedDay: '所选日期：{date}',
     recentIncidents: '近期异常',

@@ -1681,6 +1681,19 @@ test('System status reads a window once and loads daily evidence only on activat
           reasons: { http5xx: 1 }
         }))
       });
+    // Include exact cutoffs and one millisecond below each, all with the same worst state.
+    const measured = [240000, 300000, 297000, 285000, 270000, 0, 299070, 296999, 284999, 269999];
+    const history = dates.map((_, i) => {
+      const healthyMs = measured[i] ?? 300000;
+      const observedMs = i === 5 ? 0 : 300000;
+      const state = healthyMs === observedMs ? 'normal' : 'failed';
+      return {
+        state: !observedMs ? 'disabled' : i === 0 ? 'degraded' : state,
+        observedMs,
+        healthyMs,
+        gap: true
+      };
+    });
     return json(route, {
       asOf,
       days,
@@ -1698,12 +1711,7 @@ test('System status reads a window once and loads daily evidence only on activat
             healthySince: asOf - 2 * 86400000,
             observedMs: 300000,
             healthyMs: 240000,
-            days: dates.map((_, i) => ({
-              state: i === 0 ? 'degraded' : 'normal',
-              observedMs: 300000,
-              healthyMs: i === 0 ? 240000 : 300000,
-              gap: true
-            }))
+            days: history
           }
         ])
       ),
@@ -1809,9 +1817,40 @@ test('System status reads a window once and loads daily evidence only on activat
   await bars.first().focus();
   await expect(bars.first()).toBeFocused();
   const colors = await bars.evaluateAll((items) =>
-    items.slice(0, 2).map((item) => getComputedStyle(item, '::before').backgroundColor)
+    items.slice(0, 10).map((item) => getComputedStyle(item, '::before').backgroundColor)
   );
-  expect(colors[0]).not.toEqual(colors[1]);
+  expect(new Set(colors.slice(0, 6)).size).toBe(6);
+  expect(colors.slice(6)).toEqual([colors[2], colors[3], colors[4], colors[0]]);
+  for (const [offset, rate] of ['98.99%', '94.99%', '89.99%'].entries()) {
+    await expect(bars.nth(7 + offset)).toHaveAttribute(
+      'title',
+      new RegExp(rate.replace('.', '[.]') + '$')
+    );
+  }
+  const greens = await bars.evaluateAll((items) => {
+    const root = document.documentElement;
+    const original = root.dataset.theme;
+    const context = document.createElement('canvas').getContext('2d')!;
+    try {
+      return ['light', 'dark'].map((theme) => {
+        root.dataset.theme = theme;
+        return items.slice(1, 3).map((el) => {
+          context.fillStyle = getComputedStyle(el, '::before').backgroundColor;
+          context.fillRect(0, 0, 1, 1);
+          return context.getImageData(0, 0, 1, 1).data[1]!;
+        });
+      });
+    } finally {
+      if (original === undefined) delete root.dataset.theme;
+      else root.dataset.theme = original;
+    }
+  });
+  for (const [full, high] of greens) expect(high).toBeGreaterThan(full!);
+  const briefOutage = page.locator('[data-status-row=hosting] button').nth(6);
+  await expect(briefOutage).toHaveAccessibleName(/当天最差状态：不可用.*99\.69%/);
+  expect(await briefOutage.evaluate((el) => getComputedStyle(el, '::before').backgroundColor)).toBe(
+    colors[2]
+  );
   await bars.first().press('ArrowRight');
   await expect(bars.nth(1)).toBeFocused();
   await bars.nth(1).press('Home');

@@ -1,6 +1,6 @@
 ---
 title: View System Status
-lastUpdated: 2026-12-19
+lastUpdated: 2026-12-25
 ---
 
 # View System Status
@@ -16,6 +16,9 @@ An offline work Node is not a system outage. One host accepting new conversation
 ## Review recent status
 
 1. The default window is 30 days. You can switch to 7 or 90 days. The first timeline covers the core system, followed by one for each of the five core services. Select a day to see its worst status, observed time, and availability. On small screens, browse 30 days at a time.
+
+   Each block shows availability during observed time, not the worst status. Green means 100%, light green means 99% to below 100%, yellow means 95% to below 99%, orange means 90% to below 95%, and red means below 90%. Gray means there was no measurable time, for example when a service was disabled all day.
+
 2. **Healthy for** measures the uninterrupted healthy period, even if it began before the selected window. A fault, a monitoring interruption, or a server restart resets it. **Availability** counts only time with a known status. The system must have all enabled core services healthy at once. Request counts and the number of green days do not determine this percentage. The server cannot verify its own downtime or external reachability. Time confirmed as **Not enabled** is excluded from that service’s availability and is not a monitoring gap. Missing time counts as neither healthy nor failed. **Observation interrupted** does not mean resolved.
 3. Check **Recent core service incidents** for start times and durations. Dates follow the displayed server time zone. Today includes only elapsed time. Expand **Activity statistics** and select a row for counts, failures, timing, and classifications. Use **Previous day** or **Next day** to change dates. Select **Show more** in longer groups. Current issues remain visible when collapsed.
 4. Expand the Node row to view paginated Nodes and their daily online history. Each page contains at most 20 Nodes; online time is measured only within the portion of the day that could be observed.
