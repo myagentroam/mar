@@ -38,16 +38,20 @@ export function registerResourceGrantRoutes(input: {
         return reply.send({
           ...overview,
           nodes: await Promise.all(
-            overview.nodes.map(async (node) => ({
-              ...node,
-              upgradeProgress: node.disabled
-                ? null
-                : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
-              upgradeAvailability: await nodeUpgrades.availability(
-                node.nodeAppVersion,
-                node.metadata?.['supervisedUpgrade'] === true
-              )
-            }))
+            overview.nodes.map(async (node) =>
+              node.registrationOnly
+                ? node
+                : {
+                    ...node,
+                    upgradeProgress: node.disabled
+                      ? null
+                      : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
+                    upgradeAvailability: await nodeUpgrades.availability(
+                      node.nodeAppVersion,
+                      node.metadata?.['supervisedUpgrade'] === true
+                    )
+                  }
+            )
           )
         });
       }
@@ -58,13 +62,17 @@ export function registerResourceGrantRoutes(input: {
       return reply.send({
         ...overview,
         nodes: await Promise.all(
-          overview.nodes.map(async (node) => ({
-            ...node,
-            upgradeProgress: node.disabled
-              ? null
-              : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
-            connected: nodeControl.isNodeConnected(node.id)
-          }))
+          overview.nodes.map(async (node) =>
+            node.registrationOnly
+              ? { ...node, connected: nodeControl.isNodeConnected(node.id) }
+              : {
+                  ...node,
+                  upgradeProgress: node.disabled
+                    ? null
+                    : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
+                  connected: nodeControl.isNodeConnected(node.id)
+                }
+          )
         )
       });
     } catch (error) {

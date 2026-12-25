@@ -47,6 +47,20 @@ describe('Server conversation hosting maintenance routes', () => {
       publicOrigin: undefined
     });
 
+    vi.mocked(fixture.resources.assertCanManageNode).mockRejectedValue(
+      new Error('RBAC_SCOPE_DENIED')
+    );
+    for (const action of ['computer-use/enable', 'upgrade', 'conversation-hosting/disable']) {
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/api/management/nodes/node-1/' + action,
+        headers,
+        payload: { enabled: true }
+      });
+      expect(denied.statusCode).toBe(403);
+    }
+    expect(fixture.nodeControl.requestNode).not.toHaveBeenCalled();
+    vi.mocked(fixture.resources.assertCanManageNode).mockResolvedValue(undefined);
     const enable = await app.inject({
       method: 'POST',
       url: '/api/management/nodes/node-1/computer-use/enable',
@@ -696,6 +710,7 @@ function routeFixture() {
     value: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
   };
   const resources = {
+    assertCanManageNode: vi.fn(async () => undefined),
     nodeOwnership: vi.fn(async () => ownership.value),
     assertCanHostConversationTemplate: vi.fn(async () => {
       if (ownership.value.ownerType !== 'ORGANIZATION')
@@ -703,7 +718,7 @@ function routeFixture() {
     })
   } as unknown as Pick<
     ResourceAccessService,
-    'nodeOwnership' | 'assertCanHostConversationTemplate'
+    'nodeOwnership' | 'assertCanHostConversationTemplate' | 'assertCanManageNode'
   >;
   const nodeUpgrades = {
     availability: vi.fn()

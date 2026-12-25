@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canSelectOrganization as allowsOrganizationScope } from '@/service/management-scopes';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
@@ -21,9 +22,7 @@ const connectorOwnership = createModelCredentialOwnershipService(
   () => props,
   'MODEL'
 );
-const canSelectOrganization = computed(
-  () => props.edition === 'ENTERPRISE' && (props.role === 'ADMIN' || props.role === 'ORG_ADMIN')
-);
+const canSelectOrganization = computed(() => allowsOrganizationScope(props));
 onMounted(() => {
   void connectorOwnership.loadOrganizations();
 });
@@ -32,6 +31,7 @@ const connectorGrants = ref<InstanceType<typeof ConnectorGrantExtension>>();
 <template>
   <section class="mar-management-page">
     <CorePage
+      :organization-scope="canSelectOrganization"
       :request="request"
       :writable="writable"
       :ownership="connectorOwnership.serializeModel"

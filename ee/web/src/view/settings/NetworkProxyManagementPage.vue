@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canSelectOrganization } from '@/service/management-scopes';
 import { onMounted, ref } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -24,6 +25,7 @@ onMounted(loadOrganizations);
 </script>
 <template>
   <CorePage
+    :organization-scope="canSelectOrganization(props)"
     :request="request"
     :user-id="userId"
     :writable="writable"

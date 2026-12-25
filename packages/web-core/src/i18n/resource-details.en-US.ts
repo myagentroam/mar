@@ -192,6 +192,24 @@ export const resourceDetailsEnUS = {
     }
   },
   common: {
+    managementScope: {
+      label: 'Management scope',
+      target: '{name} (owner: {owner})',
+      node: { PERSONAL: 'My nodes', ORGANIZATION: 'Organization nodes', ALL: 'All nodes' },
+      workspace: {
+        PERSONAL: 'My workspaces',
+        ORGANIZATION: 'Organization workspaces',
+        ALL: 'All workspaces'
+      },
+      model: { PERSONAL: 'My models', ORGANIZATION: 'Organization models' },
+      credential: { PERSONAL: 'My credentials', ORGANIZATION: 'Organization credentials' },
+      connector: { PERSONAL: 'My connectors', ORGANIZATION: 'Organization connectors' },
+      proxy: { PERSONAL: 'My proxies', ORGANIZATION: 'Organization proxies' },
+      secret: { PERSONAL: 'My secrets', ORGANIZATION: 'Organization secrets' },
+      app: { PERSONAL: 'My apps', ORGANIZATION: 'Organization apps' },
+      skill: { PERSONAL: 'My skill sources', ORGANIZATION: 'Organization skill sources' },
+      mcp: { PERSONAL: 'My MCP sources', ORGANIZATION: 'Organization MCP sources' }
+    },
     usage: 'Usage',
     nodeId: 'Node ID',
     workspaceId: 'Workspace ID',

@@ -15,6 +15,8 @@ export interface ResourceRow<Owner = unknown> {
   ownership: Owner;
   ownerUsername?: string;
   manageable?: boolean;
+  /** Registry-only rows carry no operational details or management authority. */
+  registrationOnly?: boolean;
   connected?: boolean;
   upgradeProgress?: NodeUpgradeProgress | null;
   disabled?: boolean;

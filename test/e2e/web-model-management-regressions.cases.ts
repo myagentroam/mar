@@ -253,7 +253,7 @@ test('Connector creation validates organization scope in the dialog and resets t
   const strings = locale(true);
   await openModels(page, strings);
   await page.getByRole('button', { name: strings.connectorsTab, exact: true }).click();
-  const add = page.getByRole('button', { name: 'New', exact: true });
+  const add = page.getByRole('button', { name: 'Add connector', exact: true });
   await add.click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('combobox', { name: 'Connector type' }).click();
@@ -587,9 +587,15 @@ for (const english of [false, true]) {
     const organizationRow = page
       .locator('.mar-ui-table__row')
       .filter({ hasText: 'Organization model' });
+    await expect(personalRow).toBeVisible();
+    await expect(organizationRow).toHaveCount(0);
     await expect(
       personalRow.getByRole('button', { name: english ? 'Grant' : '授权', exact: true })
     ).toHaveCount(0);
+    await page
+      .getByRole('radio', { name: english ? 'Organization models' : '组织模型', exact: true })
+      .check();
+    await expect(personalRow).toHaveCount(0);
     await expect(
       organizationRow.getByRole('button', { name: english ? 'Grant' : '授权', exact: true })
     ).toBeVisible();
@@ -1006,6 +1012,9 @@ for (const english of [false, true]) {
     await page.route('**/api/resource-grants**', (route) => json(route, { grants: [] }));
 
     await openModels(page, strings);
+    await page
+      .getByRole('radio', { name: english ? 'Organization models' : '组织模型', exact: true })
+      .check();
     const duplicateLabel = english ? 'Duplicate' : '复制';
     const copyName = english ? 'Shared source model (copy)' : 'Shared source model（副本）';
     const openCopy = async (): Promise<Locator> => {

@@ -487,6 +487,7 @@ function message(error: unknown): string {
         </template>
       </MarTableColumn>
       <MarTableColumn
+        v-if="scopes.length > 1 || targetScoped"
         prop="scope"
         :label="translate('generated.environmentSecretManager.scope')"
         :sortable="columnSortable"

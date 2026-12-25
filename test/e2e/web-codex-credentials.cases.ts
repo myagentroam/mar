@@ -2082,6 +2082,7 @@ test('Enterprise model grants and organization credential ownership reuse shared
   await grantDialog.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await expect(row).toContainText('公共');
   await page.getByRole('tab', { name: 'OAuth 凭据', exact: true }).click();
+  await page.getByRole('radio', { name: '组织凭据' }).check();
   await page
     .locator('.mar-ui-table__row')
     .filter({ hasText: shared.name })
@@ -2154,6 +2155,8 @@ test('organization proxy administration opens scoped access without disclosing t
   await page.setViewportSize({ width: 1440, height: 820 });
   await page.goto('/console?view=management&management=network-proxies');
   await page.getByRole('button', { name: '进入控制台', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '我的代理' })).toBeChecked();
+  await page.getByRole('radio', { name: '组织代理' }).check();
   const row = page.locator('.mar-ui-table__row').filter({ hasText: '研发出口' });
   await expect(row).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('console.png'), animations: 'disabled' });

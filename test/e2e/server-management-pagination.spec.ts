@@ -111,7 +111,9 @@ test('Management lists use real SQL authorization, complete reads, global filter
     const authorization = {
       managedOrganizationIds: async () => [2],
       authorize: async (_id: number, _permission: string, context?: { ownerType?: string }) => ({
-        allowed: context?.ownerType === 'PERSONAL'
+        allowed:
+          context?.ownerType === 'PERSONAL' ||
+          (_id === 1 && _permission === 'NODE_MANAGE' && context?.ownerType === 'SYSTEM')
       })
     } as unknown as AuthorizationProvider;
     const resources = new ResourceManagementDirectory(database, authorization);
@@ -211,6 +213,18 @@ test('Management lists use real SQL authorization, complete reads, global filter
     }
 
     expect((await resources.listManagedResources(2)).nodes).toHaveLength(45);
+    for (const resourceType of ['NODE', 'WORKSPACE']) {
+      const query = { management: 'all', page: '1', resourceType, ownerUserId: '3' };
+      expect(await resources.listManagedResourcePage(2, query, [])).toMatchObject({ total: 0 });
+      const directory = await resources.listManagedResourcePage(1, query, []);
+      expect(directory.total).toBe(1);
+      const row = directory.nodes[0] ?? directory.workspaces[0];
+      expect(row).toMatchObject({ registrationOnly: true, ownerUsername: 'other' });
+      expect(row).not.toHaveProperty('metadata');
+      expect(row).not.toHaveProperty('registeredAddress');
+      expect(row).not.toHaveProperty('capabilities');
+      expect(row).not.toHaveProperty('path');
+    }
     expect(await secrets.list({ userId: 2, isAdmin: false })).toHaveLength(45);
     expect(await skills.list(2)).toHaveLength(45);
     expect(await mcps.listCatalog(2)).toHaveLength(45);

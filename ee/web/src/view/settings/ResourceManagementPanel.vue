@@ -6,6 +6,7 @@ import { MarButton } from '@myagentroam/mar-ui/button';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { computed, ref } from 'vue';
 import type { NodeSummary } from '@myagentroam/web-core/node-model';
+import ManagementScope from '@myagentroam/web-core/ManagementScope.vue';
 import CorePanel from '@myagentroam/web-core/ResourceManagementPanel.vue';
 import NodeDetailsDialogs from './NodeDetailsDialogs.vue';
 import ResourceManagementFilters from './ResourceManagementFilters.vue';
@@ -33,6 +34,9 @@ const emit = defineEmits<{ changed: [] }>();
 const ownership = createResourceOwnershipService(props.request, () => props);
 const hosting = createResourceHostingService(props.request, () => props);
 const {
+  scopes,
+  scope,
+  effectiveType,
   organizations,
   users,
   organizationOptions,
@@ -45,6 +49,11 @@ const {
   editOrganizationId
 } = ownership;
 const enterpriseAdmin = computed(() => props.edition === 'ENTERPRISE' && props.role === 'ADMIN');
+// Keep the predicate stable across table refreshes, but replace it on every scope change.
+const includeInBatch = computed(() => {
+  const selected = scope.value;
+  return (row: EnterpriseResourceRow) => selected === 'ALL' || row.ownership.ownerType === selected;
+});
 const grants = ref<InstanceType<typeof ResourceGrantExtension>>();
 function detailsExtension(
   row: EnterpriseResourceRow | undefined,
@@ -70,10 +79,13 @@ function detailsExtension(
     :license-frozen="licenseFrozen"
     :idle-upgrade-admin="idleUpgradeAdmin === true"
     :resource-type="resourceType"
-    :resource-path="enterpriseAdmin ? '/api/resources?management=all' : '/api/resources'"
+    :resource-path="scope === 'ALL' ? '/api/resources?management=all' : '/api/resources'"
     :node-path="enterpriseAdmin ? '/api/management/nodes' : '/api/nodes'"
     :load-extension="ownership.load"
-    :query-extension="{ ownerType: ownerType || undefined, ownerOrganizationId, ownerUserId }"
+    :query-extension="{ ownerType: effectiveType || undefined, ownerOrganizationId, ownerUserId }"
+    :show-owner-type="scope === 'ALL'"
+    :show-owner="scope !== 'PERSONAL'"
+    :include-in-batch="includeInBatch"
     :ownership-type-label="ownership.typeLabel"
     :ownership-type-tag="ownership.typeTag"
     :owner-label="ownership.label"
@@ -85,7 +97,12 @@ function detailsExtension(
     @changed="emit('changed')"
   >
     <template #filters="{ keyword, status, setKeyword, setStatus }"
-      ><ResourceManagementFilters
+      ><ManagementScope
+        v-model="scope"
+        :resource="resourceType === 'NODE' ? 'node' : 'workspace'"
+        :scopes="scopes" />
+      <ResourceManagementFilters
+        :scope="scope"
         :keyword="keyword"
         :status="status"
         @update:keyword="setKeyword"

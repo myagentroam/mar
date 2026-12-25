@@ -187,6 +187,8 @@ test('Secret and OAuth management show read-only row details and organization se
       reveals += 1;
       return json(route, { value: 'visible-secret' });
     }
+    if (new URL(route.request().url()).searchParams.get('scopes') !== 'ORGANIZATION')
+      return json(route, { secrets: [], page: 1, pageSize: 20, total: 0, hasMore: false });
     return json(route, {
       secrets: [
         {
@@ -243,6 +245,8 @@ test('Secret and OAuth management show read-only row details and organization se
   await expect(managementMenu).toBeVisible();
   await managementMenu.getByRole('button', { name: '环境密钥', exact: true }).click();
 
+  await expect(page.getByRole('radio', { name: '我的密钥' })).toBeChecked();
+  await page.locator('.management-scope label').filter({ hasText: '组织密钥' }).click();
   const secretRow = page
     .locator('.secret-table .mar-ui-table__row')
     .filter({ hasText: 'API_TOKEN' });
@@ -272,8 +276,7 @@ test('Secret and OAuth management show read-only row details and organization se
 
   await page.getByRole('button', { name: '新增环境密钥', exact: true }).click();
   const secretDialog = page.getByRole('dialog', { name: '新增环境密钥' });
-  await secretDialog.getByRole('combobox').first().click();
-  await page.getByRole('option', { name: '组织', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '组织密钥' })).toBeChecked();
   const organization = secretDialog.getByRole('combobox', { name: '所属组织' });
   const nameField = secretDialog.getByPlaceholder('请输入环境变量名');
   await expect(organization).toHaveValue('企业根');

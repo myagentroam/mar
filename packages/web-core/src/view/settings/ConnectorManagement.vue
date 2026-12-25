@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import '../../styles/management-detail.css';
 import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -41,6 +43,7 @@ import { MarMessageBox } from '../../service/message-box-service';
 import { errorMessage } from '../../util/workbench-presentation';
 
 const props = defineProps<{
+  organizationScope?: boolean;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   writable: boolean;
   ownership?: (() => ResourceOwnership | undefined) | undefined;
@@ -49,6 +52,12 @@ const props = defineProps<{
   prepareOwnership?: (() => Promise<void>) | undefined;
   ownershipLabel?: ((ownership: ResourceOwnership) => string) | undefined;
 }>();
+const {
+  scopes: managementScopes,
+  scope: managementScope,
+  matches
+} = createOwnershipFilter(() => props.organizationScope === true);
+
 // The list owns manageable instances. The catalog supplies creation choices and editor schemas only.
 const service = createConnectorManagementService(props.request);
 const credentialService = createCodexCredentialManagementService(props.request);
@@ -494,6 +503,7 @@ async function save(): Promise<void> {
         ...(ownership === undefined ? {} : { ownership })
       };
       await service.create(input);
+      if (active()) managementScope.value = ownership?.ownerType ?? 'PERSONAL';
     } else {
       await service.update(instance.id, {
         expectedRevision: instance.revision,
@@ -574,7 +584,7 @@ function ownerLabel(instance: ConnectorInstance) {
   );
 }
 const rows = computed(() =>
-  instances.value.map((instance) => {
+  instances.value.filter(matches).map((instance) => {
     const template = templateFor(instance);
     return {
       id: instance.id,
@@ -644,6 +654,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="connector-management">
+    <ManagementScope v-model="managementScope" resource="connector" :scopes="managementScopes" />
     <div class="mar-table-actions">
       <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="refresh">{{
         translate('marAgentModels.refresh')

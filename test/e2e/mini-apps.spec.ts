@@ -1678,6 +1678,7 @@ test('Mini App management separates grants from publishing and protects drafts',
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
   const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
   await expect(manager.getByRole('tab')).toHaveCount(0);
+  await manager.getByRole('radio', { name: '组织应用' }).check();
   await expect(manager.getByRole('button', { name: '我的应用', exact: true })).toBeVisible();
   const row = manager
     .getByRole('row')
@@ -1722,6 +1723,7 @@ test('Mini App management separates grants from publishing and protects drafts',
   await row.getByText(draft.description).hover();
   await expect(page.getByRole('tooltip').filter({ hasText: draft.description })).toBeVisible();
   await page.locator('.activity-rail').getByRole('button', { name: '管理', exact: true }).click();
+  await manager.getByRole('radio', { name: '组织应用' }).check();
   await expect(row).toBeVisible();
   expect(await layout()).toEqual(managedLayout);
   await page.setViewportSize(viewport);
@@ -1973,7 +1975,7 @@ test('Mini App settings preserve linked chat labels across paging and scope chan
   await page.route('**' + root + '/organizations', (route) =>
     route.fulfill({
       json: {
-        managed: [],
+        managed: member ? [1] : [],
         member: member ? 1 : null,
         directory: member ? [{ id: 1, name: 'Team', parentOrganizationId: null }] : []
       }
@@ -1983,9 +1985,8 @@ test('Mini App settings preserve linked chat labels across paging and scope chan
   const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
   await expect(manager).toBeVisible();
   const row = manager.getByRole('row').filter({ hasText: 'Reports' });
-  const scope = manager.getByRole('combobox', { name: '归属' });
-  await scope.click();
-  await page.getByRole('option', { name: '组织', exact: true }).click();
+  const scope = manager.getByRole('radio', { name: '组织应用' });
+  await scope.check();
   await expect(row).toHaveCount(0);
   member = false;
   await manager.getByRole('button', { name: '刷新' }).click();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canSelectOrganization as allowsOrganizationScope } from '@/service/management-scopes';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -26,9 +27,7 @@ const canManageModels = computed(() => props.edition === 'COMMUNITY' || props.ro
 const ownership = createModelCredentialOwnershipService(props.request, () => props);
 const modelOwnership = createModelCredentialOwnershipService(props.request, () => props, 'MODEL');
 const catalogOwnership = createModelCredentialOwnershipService(props.request, () => props, 'MODEL');
-const canSelectOrganization = computed(
-  () => props.edition === 'ENTERPRISE' && (props.role === 'ADMIN' || props.role === 'ORG_ADMIN')
-);
+const canSelectOrganization = computed(() => allowsOrganizationScope(props));
 async function prepareCatalog(): Promise<void> {
   await catalogOwnership.prepare();
 }
@@ -43,6 +42,7 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
 </script>
 <template>
   <CorePage
+    :organization-scope="canSelectOrganization"
     :request="request"
     :writable="writable"
     :nodes="nodes"
@@ -148,7 +148,7 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
             value="PERSONAL"
           />
           <MarOption
-            v-if="edition === 'ENTERPRISE' && (role === 'ADMIN' || role === 'ORG_ADMIN')"
+            v-if="canSelectOrganization"
             :label="translate('marAgentModels.codexCredentialScopeOrganizationOption')"
             value="ORGANIZATION"
           />

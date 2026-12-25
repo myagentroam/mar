@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import '../../styles/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
@@ -148,6 +150,7 @@ interface CatalogRow extends MutableCodexImportDraft {
 const DEFAULT_CONTEXT_WINDOW_TOKENS = 256_000;
 const DEFAULT_MAX_OUTPUT_TOKENS = 32_000;
 const props = defineProps<{
+  organizationScope?: boolean;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
   readonly nodes: readonly NodeSummary[];
@@ -170,6 +173,12 @@ const props = defineProps<{
     CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly credentialScopeLabel?: (ownership: CodexCredentialOwnership) => string;
 }>();
+const {
+  scopes: managementScopes,
+  scope: managementScope,
+  matches
+} = createOwnershipFilter(() => props.organizationScope === true);
+
 const credentialService = createCodexCredentialManagementService(props.request);
 const canManageModels = computed(() => props.canManageModels !== false);
 const credentialOwnershipValue = ref<CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' }>(
@@ -1561,6 +1570,12 @@ onBeforeUnmount(() => {
         :label="translate('marAgentModels.modelsTab')"
         name="models"
       >
+        <ManagementScope
+          v-if="!sorting"
+          v-model="managementScope"
+          resource="model"
+          :scopes="managementScopes"
+        />
         <div class="mar-table-actions">
           <MarButton :icon="marIcon('refresh')" :disabled="loading || sorting" @click="load()">{{
             translate('marAgentModels.refresh')
@@ -1600,7 +1615,7 @@ onBeforeUnmount(() => {
         </div>
         <MarTable
           :class="{ 'clickable-rows': !sorting }"
-          :data="models"
+          :data="sorting ? models : models.filter(matches)"
           :aria-busy="loading"
           @row-click="openModelDetails"
         >
@@ -1716,6 +1731,11 @@ onBeforeUnmount(() => {
         </MarTable>
       </MarTabPane>
       <MarTabPane :label="translate('marAgentModels.codexCredentialsTab')" name="codexCredentials">
+        <ManagementScope
+          v-model="managementScope"
+          resource="credential"
+          :scopes="managementScopes"
+        />
         <div class="mar-table-actions">
           <MarButton
             :icon="marIcon('refresh')"
@@ -1740,7 +1760,7 @@ onBeforeUnmount(() => {
         </div>
         <MarTable
           class="clickable-rows"
-          :data="credentials"
+          :data="credentials.filter(matches)"
           :aria-busy="credentialLoading"
           @row-click="openCredentialDetails"
         >

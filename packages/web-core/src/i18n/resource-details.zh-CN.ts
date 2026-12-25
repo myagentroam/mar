@@ -189,6 +189,20 @@ export const resourceDetailsZhCN = {
     }
   },
   common: {
+    managementScope: {
+      label: '管理范围',
+      target: '{name}（归属：{owner}）',
+      node: { PERSONAL: '我的节点', ORGANIZATION: '组织节点', ALL: '全部节点' },
+      workspace: { PERSONAL: '我的工作区', ORGANIZATION: '组织工作区', ALL: '全部工作区' },
+      model: { PERSONAL: '我的模型', ORGANIZATION: '组织模型' },
+      credential: { PERSONAL: '我的凭据', ORGANIZATION: '组织凭据' },
+      connector: { PERSONAL: '我的连接器', ORGANIZATION: '组织连接器' },
+      proxy: { PERSONAL: '我的代理', ORGANIZATION: '组织代理' },
+      secret: { PERSONAL: '我的密钥', ORGANIZATION: '组织密钥' },
+      app: { PERSONAL: '我的应用', ORGANIZATION: '组织应用' },
+      skill: { PERSONAL: '我的技能源', ORGANIZATION: '组织技能源' },
+      mcp: { PERSONAL: '我的MCP 源', ORGANIZATION: '组织MCP 源' }
+    },
     usage: '用量',
     nodeId: '节点 ID',
     workspaceId: '工作区 ID',

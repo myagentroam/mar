@@ -77,6 +77,10 @@ const props = defineProps<{
   /** ADMIN-only administrative idle-upgrade context; ordinary workbench passes false. */
   readonly idleUpgradeAdmin?: boolean | undefined;
   readonly resourceType: 'NODE' | 'WORKSPACE';
+  readonly showOwnerType?: boolean;
+  readonly showOwner?: boolean;
+  /** Replacing this predicate invalidates an unconfirmed batch, not a running one. */
+  readonly includeInBatch?: (row: Row) => boolean;
   readonly resourcePath?: string;
   readonly nodePath?: string;
   readonly loadExtension?: () => Promise<void>;
@@ -487,7 +491,7 @@ function upgradeStatusLabel(row: Row): string {
   }[row.upgradeAvailability.state];
 }
 function upgradeBlockReason(row: Row) {
-  if (!props.writable || row.manageable === false)
+  if (!props.writable || row.registrationOnly || row.manageable === false)
     return 'generated.resourceSharingPage.upgradeNotPermitted';
   if (!row.connected || row.disabled || row.upgradeAvailability?.state !== 'AVAILABLE')
     return 'generated.resourceSharingPage.upgradeTargetChanged';
@@ -512,18 +516,24 @@ async function pushAllUpgrades(): Promise<void> {
   if (pushingAllUpgrades.value || pushingNodes.value.size || !props.writable) return;
   // The panel owns confirmation and table updates. The confirming identity owns the batch.
   const identity = http?.authenticationSignal;
+  const scope = props.includeInBatch;
+  const current = () =>
+    !identity?.aborted &&
+    !lifetime.signal.aborted &&
+    props.writable &&
+    scope === props.includeInBatch;
   pushingAllUpgrades.value = true;
   let candidates: readonly Row[];
   try {
     candidates = (await readResources(1, true)).items.filter(
-      (row) => row.resourceType === 'NODE' && !upgradeBlockReason(row)
+      (row) => row.resourceType === 'NODE' && (scope?.(row) ?? true) && !upgradeBlockReason(row)
     );
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    if (current()) showMessage(errorMessage(error), 'error', error);
     pushingAllUpgrades.value = false;
     return;
   }
-  if (identity?.aborted || lifetime.signal.aborted || !candidates.length) {
+  if (!current() || !candidates.length) {
     pushingAllUpgrades.value = false;
     return;
   }
@@ -547,7 +557,7 @@ async function pushAllUpgrades(): Promise<void> {
   const failures: string[] = [];
   const unconfirmed: string[] = [];
   try {
-    if (lifetime.signal.aborted || !props.writable) return;
+    if (!current()) return;
     for (const row of candidates) {
       if (identity?.aborted) return;
       try {
@@ -709,6 +719,7 @@ function closeDetails(): void {
   usageLoading.value = undefined;
 }
 async function openDetails(row: Row): Promise<void> {
+  if (row.registrationOnly) return;
   closeDetails();
   const generation = detailsGeneration;
   details.value = row;
@@ -851,28 +862,31 @@ async function removeResource(row: Row): Promise<void> {
       error: errorMessage(error)
     });
   const isNode = row.resourceType === 'NODE';
+  const name = row.registrationOnly
+    ? translate('common.managementScope.target', { name: row.label, owner: ownerLabel(row) })
+    : row.label;
   try {
     await MarMessageBox.confirm(
       isNode
         ? translate('generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew', {
-            name: row.label
+            name
           })
         : translate(
             'generated.resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration',
-            { name: row.label }
+            { name }
           ),
       isNode
         ? translate('generated.resourceSharingPage.deleteNode')
         : translate('generated.resourceSharingPage.unregisterWorkspace'),
       {
         signal: lifetime.signal,
-        ...(isNode && { type: 'danger' as const }),
+        type: 'danger',
         submit: async () => {
           if (!props.writable) throw 'cancel';
           try {
             await props.request(
               isNode
-                ? `/api/nodes/${encodeURIComponent(row.nodeId)}`
+                ? `/api/${row.registrationOnly ? 'management/' : ''}nodes/${encodeURIComponent(row.nodeId)}`
                 : `/api/workspaces/${encodeURIComponent(row.workspaceId!)}?nodeId=${encodeURIComponent(row.nodeId)}`,
               { method: 'DELETE' }
             );
@@ -1005,7 +1019,10 @@ onBeforeUnmount(() => {
         min-width="180"
       >
         <template #default="{ row }">
-          <ManagementDetailButton @open="openDetails(row)">{{ row.label }}</ManagementDetailButton>
+          <span v-if="row.registrationOnly">{{ row.label }}</span
+          ><ManagementDetailButton v-else @open="openDetails(row)">{{
+            row.label
+          }}</ManagementDetailButton>
         </template>
       </MarTableColumn>
       <MarTableColumn
@@ -1027,6 +1044,7 @@ onBeforeUnmount(() => {
         ></MarTableColumn
       >
       <MarTableColumn
+        v-if="showOwnerType"
         :label="translate('generated.resourceSharingPage.ownershipType')"
         min-width="120"
         ><template #default="{ row }"
@@ -1035,7 +1053,10 @@ onBeforeUnmount(() => {
           }}</MarTag></template
         ></MarTableColumn
       >
-      <MarTableColumn :label="translate('generated.resourceSharingPage.owner')" min-width="160"
+      <MarTableColumn
+        v-if="showOwner"
+        :label="translate('generated.resourceSharingPage.owner')"
+        min-width="160"
         ><template #default="{ row }">{{ ownerLabel(row) }}</template></MarTableColumn
       >
       <MarTableColumn
@@ -1059,7 +1080,10 @@ onBeforeUnmount(() => {
             }}</span>
             <MarButton
               v-if="
-                row.connected && !row.disabled && row.upgradeAvailability?.state === 'AVAILABLE'
+                !row.registrationOnly &&
+                row.connected &&
+                !row.disabled &&
+                row.upgradeAvailability?.state === 'AVAILABLE'
               "
               link
               class="node-upgrade"
@@ -1079,7 +1103,9 @@ onBeforeUnmount(() => {
         v-if="resourceType === 'NODE'"
         :label="translate('generated.resourceSharingPage.upgradeStatus')"
         min-width="210"
-        ><template #default="{ row }">{{ upgradeLabel(row) }}</template></MarTableColumn
+        ><template #default="{ row }">{{
+          row.registrationOnly ? '-' : upgradeLabel(row)
+        }}</template></MarTableColumn
       >
       <MarTableColumn
         :label="translate('generated.resourceSharingPage.actions')"
@@ -1087,10 +1113,15 @@ onBeforeUnmount(() => {
         :min-width="pagination.mobileViewport.value ? 224 : undefined"
         ><template #default="{ row }"
           ><div class="mar-row-actions" @click.stop>
-            <MarButton link :icon="marIcon('edit')" :disabled="!writable" @click="openEdit(row)">{{
-              translate('generated.resourceSharingPage.edit')
-            }}</MarButton>
-            <slot name="resource-actions" :resource="row" />
+            <MarButton
+              v-if="!row.registrationOnly"
+              link
+              :icon="marIcon('edit')"
+              :disabled="!writable"
+              @click="openEdit(row)"
+              >{{ translate('generated.resourceSharingPage.edit') }}</MarButton
+            >
+            <slot v-if="!row.registrationOnly" name="resource-actions" :resource="row" />
             <MarButton
               link
               type="danger"

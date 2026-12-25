@@ -101,6 +101,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       await page.getByRole('button', { name: text.register, exact: true }).click();
       const form = page.getByRole('dialog', { name: text.register, exact: true });
       await expect(form).toBeVisible();
+      await expect(page.locator('.resource-management-panel .management-scope')).toHaveCount(0);
       const owner = form.getByRole('combobox');
       const personal = locale === 'zh-CN' ? '个人' : 'Personal';
       await expect(owner).toHaveValue(personal);

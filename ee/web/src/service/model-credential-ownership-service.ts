@@ -1,3 +1,4 @@
+import { canSelectOrganization } from './management-scopes.js';
 import { computed, reactive, ref } from 'vue';
 import type { ComputedRef } from 'vue';
 import type { FormRules } from '@myagentroam/mar-ui/form';
@@ -69,12 +70,7 @@ export function createModelCredentialOwnershipService(
   }
 
   async function ensureCredentialOrganizations(): Promise<void> {
-    if (
-      context().edition !== 'ENTERPRISE' ||
-      (context().role !== 'ADMIN' && context().role !== 'ORG_ADMIN') ||
-      organizations.value.length > 0
-    )
-      return;
+    if (!canSelectOrganization(context()) || organizations.value.length > 0) return;
     if (organizationsRequest !== undefined) return organizationsRequest;
     organizationsRequest = request<{ organizations: readonly OrganizationSummary[] }>(
       '/api/organizations'

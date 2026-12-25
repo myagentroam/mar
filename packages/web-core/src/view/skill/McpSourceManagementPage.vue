@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import './skill-management-filters.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -64,6 +66,7 @@ const displaySourceName = (source: Source) =>
   source.builtIn ? translate('common.officialMcpRegistry') : source.name;
 
 const props = defineProps<{
+  organizationScope?: boolean;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   writable: boolean;
   scopeLabel?: (scope: string) => string;
@@ -79,10 +82,19 @@ const props = defineProps<{
     readonly tags: readonly string[];
   }) => Promise<unknown>;
 }>();
+const { scopes: managementScopes, scope: managementScope } = createOwnershipFilter(
+  () => props.organizationScope === true
+);
+
 const emit = defineEmits<{ openSource: []; openCatalog: [] }>();
 const sources = ref<readonly Source[]>([]);
 // Source definitions form a full configuration snapshot, not a directory page.
-const displayedSources = sources;
+// Deployment presets are shared, not owned by either selectable scope.
+const displayedSources = computed(() =>
+  sources.value.filter(
+    (source) => source.scope === 'ENTERPRISE' || source.scope === managementScope.value
+  )
+);
 const pagination = createCatalogPageService<CatalogEntry>(
   props.request,
   '/api/mcp-catalog',
@@ -283,6 +295,8 @@ async function createSource(): Promise<void> {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ ...input, scope: 'PERSONAL' })
         });
+      managementScope.value =
+        props.sourceContext?.['scope'] === 'ORGANIZATION' ? 'ORGANIZATION' : 'PERSONAL';
       close();
       await loadSources();
     }, translate('generated.mcpSourceManagementPage.mCPSourceAdded'));
@@ -519,6 +533,7 @@ function scopeLabel(scope: string): string {
 
 <template>
   <main class="mar-management-page mcp-source-page">
+    <ManagementScope v-model="managementScope" resource="mcp" :scopes="managementScopes" />
     <div class="mar-table-actions">
       <MarButton
         type="primary"

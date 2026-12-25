@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import './skill-management-filters.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -39,6 +41,7 @@ import ManagementPagination from '../settings/ManagementPagination.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 
 const props = defineProps<{
+  organizationScope?: boolean;
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
   writable: boolean;
   scopeLabel?: (scope: string) => string;
@@ -49,13 +52,22 @@ const props = defineProps<{
   submitSource?: (input: SkillSourceInput) => Promise<unknown>;
   submitFavorite?: (input: SkillFavoriteInput) => Promise<unknown>;
 }>();
+const { scopes: managementScopes, scope: managementScope } = createOwnershipFilter(
+  () => props.organizationScope === true
+);
+
 const emit = defineEmits<{ openSource: []; openCatalog: [] }>();
 const service = createSkillCenterService(props.request, {
   ...(props.submitSource === undefined ? {} : { submitSource: props.submitSource }),
   ...(props.submitFavorite === undefined ? {} : { submitFavorite: props.submitFavorite })
 });
 // Source definitions are a complete configuration snapshot, unlike directory entries.
-const displayedSources = service.sources;
+// Deployment presets are shared, not owned by either selectable scope.
+const displayedSources = computed(() =>
+  service.sources.value.filter(
+    (source) => source.scope === 'ENTERPRISE' || source.scope === managementScope.value
+  )
+);
 const pagination = service.catalogPage;
 watchManagementPageFailure(pagination);
 const sourceDialog = ref(false);
@@ -221,7 +233,11 @@ async function addSource(): Promise<void> {
             locator: sourceDraft.locator.trim()
           },
           undefined,
-          close
+          () => {
+            managementScope.value =
+              props.sourceContext?.['scope'] === 'ORGANIZATION' ? 'ORGANIZATION' : 'PERSONAL';
+            close();
+          }
         )
       );
     }, translate('generated.skillSourceManagementPage.skillSourceAdded'));
@@ -501,6 +517,7 @@ function scopeLabel(scope: string): string {
 
 <template>
   <section class="mar-management-page">
+    <ManagementScope v-model="managementScope" resource="skill" :scopes="managementScopes" />
     <div class="mar-table-actions">
       <MarButton
         type="primary"

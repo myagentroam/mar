@@ -1,6 +1,7 @@
 export interface StoredNode {
   readonly id: string;
   readonly ownerUserId: number;
+  readonly ownerType?: 'PERSONAL' | 'ORGANIZATION';
   readonly displayName: string | null;
   /** Address observed on the initial Node control socket. */
   readonly registeredAddress: string;

@@ -18,7 +18,6 @@ import { conversationAutomationScope, type ResourceOwnership } from '@myagentroa
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { AuthorizationProvider } from '../product/product-policy.js';
 import { storedOwnership, ResourceOwnershipStore } from './resource-ownership-store.js';
-import type { ResourceOwnershipSnapshot } from './resource-ownership-contracts.js';
 
 const NODE_MANAGEMENT_OPERATIONS = new Set([
   'node.upgrade.request',
@@ -400,7 +399,8 @@ export class ResourceAccessService {
   async assertCanManageNode(actorUserId: number, nodeId: string): Promise<void> {
     const resource = await this.ownership.node(nodeId, true);
     if (resource === undefined) throw new Error('NODE_NOT_FOUND');
-    await this.requireNodeManagement(actorUserId, resource);
+    // Registration governance is not configuration, relay or secret access.
+    await requireOwnershipManagement(this.authorization, actorUserId, resource);
   }
 
   async canManageNode(
@@ -413,7 +413,13 @@ export class ResourceAccessService {
       else {
         const node = await this.ownership.node(nodeId, true, connection, true);
         if (node === undefined) return false;
-        await this.requireNodeManagement(actorUserId, node, connection);
+        await requireOwnershipManagement(
+          this.authorization,
+          actorUserId,
+          node,
+          'RESOURCE_MANAGE',
+          connection
+        );
       }
       return true;
     } catch {
@@ -580,18 +586,15 @@ export class ResourceAccessService {
       connection !== undefined
     );
     if (workspace === undefined) throw new Error('WORKSPACE_NOT_FOUND');
-    if (
-      (workspace.ownerType === 'PERSONAL' && workspace.ownerUserId !== actorUserId) ||
-      !(
-        await this.authorization.authorize(
-          actorUserId,
-          'RESOURCE_MANAGE',
-          authorizationOwnership(workspace),
-          connection
-        )
-      ).allowed
-    )
-      throw new Error('WORKSPACE_FORBIDDEN');
+    // Only deregistration extends to other personal registrations, never Workspace use.
+    const foreign = workspace.ownerType === 'PERSONAL' && workspace.ownerUserId !== actorUserId;
+    const decision = await this.authorization.authorize(
+      actorUserId,
+      foreign ? 'NODE_MANAGE' : 'RESOURCE_MANAGE',
+      foreign ? { ownerType: 'SYSTEM' } : authorizationOwnership(workspace),
+      connection
+    );
+    if (!decision.allowed) throw new Error('WORKSPACE_FORBIDDEN');
   }
 
   async assertOwnershipSelection(
@@ -600,27 +603,6 @@ export class ResourceAccessService {
     connection?: Pick<PoolConnection, 'execute'>
   ): Promise<void> {
     await assertResourceOwnershipSelection(this.authorization, actorUserId, ownership, connection);
-  }
-
-  private async requireNodeManagement(
-    actorUserId: number,
-    resource: ResourceOwnershipSnapshot,
-    connection?: Pick<PoolConnection, 'execute'>
-  ): Promise<void> {
-    const system = await this.authorization.authorize(
-      actorUserId,
-      'NODE_MANAGE',
-      { ownerType: 'SYSTEM' },
-      connection
-    );
-    if (system.allowed) return;
-    await requireOwnershipManagement(
-      this.authorization,
-      actorUserId,
-      resource,
-      'RESOURCE_MANAGE',
-      connection
-    );
   }
 
   private async organizationExists(organizationId: number): Promise<boolean> {

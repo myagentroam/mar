@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { type Component, computed, onMounted, ref, shallowRef, watch } from 'vue';
 import '../../styles/management-detail.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -66,7 +68,6 @@ async function preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
 }
 const { apps, error, loading } = catalog;
 const query = ref(''),
-  scope = ref(''),
   status = ref('');
 const { managed, destinationsReady, enterprise, refreshManagement: refresh } = catalog;
 const operation = shallowRef<{
@@ -76,16 +77,16 @@ const operation = shallowRef<{
 onMounted(() => {
   void refresh();
 });
-watch(enterprise, (visible) => {
-  if (!visible) scope.value = '';
-});
+const { scopes: managementScopes, scope: managementScope } = createOwnershipFilter(
+  () => managed.value.length > 0
+);
 const term = computed(() => query.value.trim().toLowerCase());
 const list = computed(() =>
   apps.value
     .filter(
       (a) =>
         a.canManage &&
-        (!scope.value || (scope.value === 'personal') === !a.organizationId) &&
+        (managementScope.value === 'PERSONAL') === !a.organizationId &&
         (!status.value || (status.value === 'published') === !!a.published) &&
         `${a.draft.name ?? ''} ${a.draft.shortName ?? ''} ${a.appId}`
           .toLowerCase()
@@ -159,6 +160,7 @@ function canPublish(app: MiniAppSummary) {
 </script>
 <template>
   <section class="mar-management-page" data-testid="mini-app-management">
+    <ManagementScope v-model="managementScope" resource="app" :scopes="managementScopes" />
     <div class="mar-management-list app-list">
       <div class="mar-resource-filters">
         <label class="mar-filter-field"
@@ -170,19 +172,6 @@ function canPublish(app: MiniAppSummary) {
             :placeholder="t('miniApps.search')"
             :aria-label="t('miniApps.search')"
         /></label>
-        <label v-if="enterprise" class="mar-filter-field"
-          ><span>{{ t('common.filterLabel', { label: t('miniApps.scope') }) }}</span
-          ><MarSelect
-            clearable
-            v-model="scope"
-            :placeholder="t('miniApps.chooseScope')"
-            :aria-label="t('miniApps.scope')"
-            ><MarOption
-              v-for="key in ['personal', 'organization']"
-              :key="key"
-              :value="key"
-              :label="t('miniApps.' + key)" /></MarSelect
-        ></label>
         <label class="mar-filter-field"
           ><span>{{ t('common.filterLabel', { label: t('miniApps.status') }) }}</span
           ><MarSelect
@@ -228,7 +217,7 @@ function canPublish(app: MiniAppSummary) {
         ></template>
         <template #empty
           ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
-            t(term || scope || status ? 'miniApps.noResults' : 'miniApps.empty')
+            t(term || status ? 'miniApps.noResults' : 'miniApps.empty')
           }}</MarRegionStatus></template
         >
         <MarTableColumn prop="name" sortable min-width="190" :label="t('miniApps.appEntry')"
@@ -250,7 +239,13 @@ function canPublish(app: MiniAppSummary) {
             </div>
           </template></MarTableColumn
         >
-        <MarTableColumn prop="owner" sortable min-width="146" :label="t('miniApps.scope')" />
+        <MarTableColumn
+          v-if="managementScope === 'ORGANIZATION'"
+          prop="owner"
+          sortable
+          min-width="146"
+          :label="t('miniApps.scope')"
+        />
         <MarTableColumn min-width="150" :label="t('miniApps.version')">
           <template #default="{ row }">
             <div class="release" v-if="row.app.published">{{ row.publishedVersion }}</div>

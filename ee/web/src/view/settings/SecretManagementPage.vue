@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
-import { onMounted, ref } from 'vue';
+import ManagementScope from '@myagentroam/web-core/ManagementScope.vue';
+import { managementScopes } from '@/service/management-scopes';
+import { computed, onMounted, ref } from 'vue';
 
 import type { OrganizationSummary } from '@/service/enterprise-management-service';
 import EnvironmentSecretManager from './EnvironmentSecretManager.vue';
@@ -15,10 +17,15 @@ const props = defineProps<{
   readonly edition: 'COMMUNITY' | 'ENTERPRISE';
   readonly role: 'ADMIN' | 'ORG_ADMIN' | 'MEMBER' | null;
 }>();
+const scopes = computed(() => managementScopes(props));
+const selection = ref<'PERSONAL' | 'ORGANIZATION'>('PERSONAL');
+const activeScopes = computed(
+  () => [scopes.value.length > 1 ? selection.value : 'PERSONAL'] as const
+);
 const organizations = ref<readonly OrganizationSummary[]>([]);
 
 onMounted(async () => {
-  if (props.edition !== 'ENTERPRISE' || props.role === 'MEMBER') return;
+  if (scopes.value.length === 1) return;
   try {
     organizations.value = (
       await props.request<{ organizations: readonly OrganizationSummary[] }>('/api/organizations')
@@ -37,11 +44,10 @@ onMounted(async () => {
 
 <template>
   <CorePage :request="request" :writable="writable">
+    <ManagementScope resource="secret" v-model="selection" :scopes="scopes" />
     <EnvironmentSecretManager
       :request="request"
-      :scopes="
-        edition === 'ENTERPRISE' && role !== 'MEMBER' ? ['PERSONAL', 'ORGANIZATION'] : ['PERSONAL']
-      "
+      :scopes="activeScopes"
       :organizations="organizations"
       :writable="writable"
       :active="true"

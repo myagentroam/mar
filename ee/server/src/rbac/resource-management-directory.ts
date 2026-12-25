@@ -29,20 +29,23 @@ export class ResourceManagementDirectory {
       readonly disabled: boolean;
       readonly ownership: ResourceOwnership;
       readonly ownerUsername?: string;
+      readonly registrationOnly?: boolean;
     }[];
     readonly workspaces: readonly object[];
   }> {
     const organizationIds = await this.authorization.managedOrganizationIds(actorUserId);
     const scopedOrganizationIds = organizationIds.length === 0 ? [-1] : organizationIds;
-    const allNodes =
+    const allRegistrations =
       includeAllResources &&
       (await this.authorization.authorize(actorUserId, 'NODE_MANAGE', { ownerType: 'SYSTEM' }))
         .allowed;
-    const nodeScopeClause = allNodes
+    const nodeScopeClause = allRegistrations
       ? 'TRUE'
       : `((owner_type='PERSONAL' AND owner_user_id=?)
       OR (owner_type='ORGANIZATION' AND owner_organization_id IN (?)))`;
-    const workspaceScopeClause = `((w.owner_type='PERSONAL' AND w.owner_user_id=?)
+    const workspaceScopeClause = allRegistrations
+      ? 'TRUE'
+      : `((w.owner_type='PERSONAL' AND w.owner_user_id=?)
       OR (w.owner_type='ORGANIZATION' AND w.owner_organization_id IN (?)))`;
     const scopeParams = [actorUserId, scopedOrganizationIds];
     const [nodeRows] = await this.database.raw.query<RowDataPacket[]>(
@@ -52,7 +55,7 @@ export class ResourceManagementDirectory {
        LEFT JOIN users owner ON owner.id=node.owner_user_id
        WHERE ${nodeScopeClause}
        ORDER BY node.created_at,node.id`,
-      allNodes ? [] : scopeParams
+      allRegistrations ? [] : scopeParams
     );
     const [workspaceRows] = await this.database.raw.query<RowDataPacket[]>(
       `SELECT w.node_id,w.workspace_id,w.display_name,w.owner_type,w.owner_user_id,
@@ -63,7 +66,7 @@ export class ResourceManagementDirectory {
        LEFT JOIN users owner ON owner.id=w.owner_user_id
        WHERE ${workspaceScopeClause}
        ORDER BY w.node_id,w.workspace_id`,
-      scopeParams
+      allRegistrations ? [] : scopeParams
     );
     const ownership = (row: RowDataPacket) =>
       row['owner_type'] === 'PERSONAL'
@@ -77,6 +80,7 @@ export class ResourceManagementDirectory {
         id: String(row['id']),
         displayName: row['display_name'] === null ? null : String(row['display_name']),
         disabled: Boolean(row['disabled']),
+        ...registrationAccess(row, actorUserId),
         ownership: ownership(row),
         ...(row['owner_username'] === null || row['owner_username'] === undefined
           ? {}
@@ -90,6 +94,7 @@ export class ResourceManagementDirectory {
             : String(row['node_display_name']),
         workspaceId: String(row['workspace_id']),
         displayName: String(row['display_name'] ?? row['workspace_id']),
+        ...registrationAccess(row, actorUserId),
         ownership: ownership(row),
         ...(row['owner_username'] === null || row['owner_username'] === undefined
           ? {}
@@ -110,17 +115,16 @@ export class ResourceManagementDirectory {
     const isNode = type === 'NODE';
     const alias = isNode ? 'node' : 'w';
     const organizations = await this.authorization.managedOrganizationIds(actorUserId);
-    const allNodes =
-      isNode &&
+    const allRegistrations =
       query['management'] === 'all' &&
       (await this.authorization.authorize(actorUserId, 'NODE_MANAGE', { ownerType: 'SYSTEM' }))
         .allowed;
-    const predicates = allNodes
+    const predicates = allRegistrations
       ? ['TRUE']
       : [
           `((${alias}.owner_type='PERSONAL' AND ${alias}.owner_user_id=?) OR (${alias}.owner_type='ORGANIZATION' AND ${alias}.owner_organization_id IN (?)))`
         ];
-    const params: unknown[] = allNodes
+    const params: unknown[] = allRegistrations
       ? []
       : [actorUserId, organizations.length ? organizations : [-1]];
     for (const [key, column] of [
@@ -185,24 +189,35 @@ export class ResourceManagementDirectory {
       ...metadata,
       nodes: isNode
         ? rows.map((row) => ({
-            ...publicNode({
-              id: String(row['id']),
-              ownerUserId: Number(row['owner_user_id'] ?? row['registered_by_user_id']),
-              displayName: row['display_name'] == null ? null : String(row['display_name']),
-              registeredAddress: String(row['registered_address']),
-              metadata:
-                typeof row['metadata'] === 'string'
-                  ? row['metadata']
-                  : JSON.stringify(row['metadata']),
-              disabled: Boolean(row['disabled']),
-              lastHeartbeatAt:
-                row['last_heartbeat_at'] == null ? null : Number(row['last_heartbeat_at']),
-              idleUpgradeEnabled:
-                row['idle_upgrade_enabled'] === undefined
-                  ? true
-                  : Boolean(row['idle_upgrade_enabled']),
-              connected: onlineIds.includes(String(row['id']))
-            }),
+            ...(isForeignRegistration(row, actorUserId)
+              ? {
+                  registrationOnly: true as const,
+                  id: String(row['id']),
+                  displayName: row['display_name'] == null ? null : String(row['display_name']),
+                  disabled: Boolean(row['disabled']),
+                  connected: onlineIds.includes(String(row['id']))
+                }
+              : {
+                  registrationOnly: false as const,
+                  ...publicNode({
+                    id: String(row['id']),
+                    ownerUserId: Number(row['owner_user_id'] ?? row['registered_by_user_id']),
+                    displayName: row['display_name'] == null ? null : String(row['display_name']),
+                    registeredAddress: String(row['registered_address']),
+                    metadata:
+                      typeof row['metadata'] === 'string'
+                        ? row['metadata']
+                        : JSON.stringify(row['metadata']),
+                    disabled: Boolean(row['disabled']),
+                    lastHeartbeatAt:
+                      row['last_heartbeat_at'] == null ? null : Number(row['last_heartbeat_at']),
+                    idleUpgradeEnabled:
+                      row['idle_upgrade_enabled'] === undefined
+                        ? true
+                        : Boolean(row['idle_upgrade_enabled']),
+                    connected: onlineIds.includes(String(row['id']))
+                  })
+                }),
             ownership: ownership(row),
             ownerUsername: row['owner_username'] == null ? undefined : String(row['owner_username'])
           }))
@@ -215,9 +230,18 @@ export class ResourceManagementDirectory {
             displayName: String(row['display_name'] ?? row['workspace_id']),
             nodeDisplayName:
               row['node_display_name'] == null ? null : String(row['node_display_name']),
+            ...registrationAccess(row, actorUserId),
             ownership: ownership(row),
             ownerUsername: row['owner_username'] == null ? undefined : String(row['owner_username'])
           }))
     };
   }
+}
+
+// Foreign registrations are deletion-only. Never include machine metadata or upgrade state.
+function isForeignRegistration(row: RowDataPacket, actor: number) {
+  return row['owner_type'] === 'PERSONAL' && Number(row['owner_user_id']) !== actor;
+}
+function registrationAccess(row: RowDataPacket, actor: number) {
+  return isForeignRegistration(row, actor) ? { registrationOnly: true as const } : {};
 }

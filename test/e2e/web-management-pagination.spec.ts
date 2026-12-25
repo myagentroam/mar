@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
-async function setupNodes(page: Page, failSecond = false) {
+async function setupNodes(page: Page, failSecond = false, role = 'ADMIN') {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
   await page.route('**/api/auth/me', (route) =>
     json(route, {
@@ -12,7 +12,7 @@ async function setupNodes(page: Page, failSecond = false) {
       isAdmin: true,
       edition: 'ENTERPRISE',
       licenseState: 'ENTERPRISE_VALID',
-      role: 'ADMIN',
+      role,
       organizationId: 1,
       managementWritable: true
     })
@@ -32,7 +32,19 @@ async function setupNodes(page: Page, failSecond = false) {
   await page.route('**/api/resources*', (route) => {
     const query = new URL(route.request().url()).searchParams;
     queries.push(query);
-    if (!query.has('page')) return json(route, { nodes, workspaces: [] });
+    if (!query.has('page'))
+      return json(route, {
+        nodes: [
+          ...nodes,
+          {
+            ...nodes[0],
+            id: 'private',
+            registrationOnly: true,
+            ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+          }
+        ],
+        workspaces: []
+      });
     const requested = Number(query.get('page'));
     if (requested === 2 && fail) {
       fail = false;
@@ -157,4 +169,86 @@ test('Mobile append pauses on a failed backend page and retries the same page ma
   // A new boundary entry, not a retry or observer recreation, advances the page.
   await boundary.scrollIntoViewIfNeeded();
   await expect(table.locator('tbody tr.mar-ui-table__row')).toHaveCount(45);
+});
+
+test('Registry scope separates personal, organization and foreign deletion-only rows', async ({
+  page
+}) => {
+  const queries = await setupNodes(page);
+  const panel = page.locator('.resource-management-panel');
+  await expect(panel.getByRole('radio', { name: '全部节点' })).toBeChecked();
+  await panel.locator('label').filter({ hasText: '我的节点' }).click();
+  await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('PERSONAL');
+  expect(queries.at(-1)?.has('management')).toBe(false);
+  await expect(panel.getByRole('columnheader', { name: '归属' })).toHaveCount(0);
+  await panel.locator('label').filter({ hasText: '组织节点' }).click();
+  await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('ORGANIZATION');
+  const deleted: string[] = [];
+  await page.route('**/api/management/nodes/private', (route) => {
+    deleted.push(route.request().method());
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/resources*', (route) =>
+    json(route, {
+      nodes: [
+        {
+          id: 'private',
+          displayName: 'Other machine',
+          ownerUsername: 'pat',
+          registrationOnly: true,
+          ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
+        }
+      ],
+      workspaces: [],
+      page: 1,
+      pageSize: 20,
+      total: 1,
+      hasMore: false
+    })
+  );
+  await panel.locator('label').filter({ hasText: '全部节点' }).click();
+  const row = panel.getByRole('row').filter({ hasText: 'Other machine' });
+  await expect(row).toBeVisible();
+  await expect(row.getByRole('button')).toHaveCount(1);
+  await row.getByText('Other machine').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await row.getByText('删除').click();
+  const box = page.locator('.mar-message-box');
+  await expect(box).toContainText('pat');
+  await box.getByRole('button', { name: /删除/ }).click();
+  await expect.poll(() => deleted).toEqual(['DELETE']);
+});
+test('Switching ownership scope discards a pending push-all preview', async ({ page }) => {
+  await setupNodes(page);
+  const panel = page.locator('.resource-management-panel');
+  await expect(panel.getByText('Fixture Node 00', { exact: true })).toBeVisible();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/management/nodes', async (route) => {
+    started.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  const push = panel.getByRole('button', { name: '推送全部', exact: true });
+  await push.click();
+  await started.promise;
+  await panel.getByRole('radio', { name: '我的节点' }).check();
+  release.resolve();
+  await expect(push).toBeEnabled();
+  await expect(page.locator('.mar-message-box')).toHaveCount(0);
+  await push.click();
+  const preview = page.locator('.mar-message-box');
+  await expect(preview).toContainText('45');
+  await preview.getByRole('button', { name: '取消' }).click();
+});
+
+test('Organization managers default to their subtree without a global registry', async ({
+  page
+}) => {
+  const queries = await setupNodes(page, false, 'ORG_ADMIN');
+  const panel = page.locator('.resource-management-panel');
+  await expect(panel.getByRole('radio', { name: '组织节点' })).toBeChecked();
+  await expect(panel.getByRole('radio')).toHaveCount(2);
+  await expect.poll(() => queries.at(-1)?.get('ownerType')).toBe('ORGANIZATION');
+  expect(queries.at(-1)?.has('management')).toBe(false);
 });

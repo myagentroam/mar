@@ -146,6 +146,7 @@ export function domainErrorStatus(code: string): number {
             code === 'NODE_FORBIDDEN' ||
             code === 'WORKSPACE_FORBIDDEN' ||
             code === 'RBAC_DENIED' ||
+            code === 'RBAC_SCOPE_DENIED' ||
             code === 'ADMIN_REQUIRED' ||
             code === 'MODEL_RESOURCE_ADMIN_REQUIRED' ||
             code === 'CONNECTOR_TARGET_FORBIDDEN' ||

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ManagementScope from '../settings/ManagementScope.vue';
+import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import '../../styles/management-detail.css';
 import ManagementDetailButton from './ManagementDetailButton.vue';
@@ -58,12 +60,18 @@ interface OrganizationOption {
   children?: readonly OrganizationOption[];
 }
 const props = defineProps<{
+  organizationScope?: boolean;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
   readonly userId?: number | undefined;
   readonly organizationOptions?: readonly OrganizationOption[];
   readonly ownershipLabel?: (ownership: ResourceOwnership) => string;
 }>();
+const {
+  scopes: managementScopes,
+  scope: managementScope,
+  matches
+} = createOwnershipFilter(() => props.organizationScope === true);
 
 const proxies = ref<readonly NetworkProxySummary[]>([]);
 const pagination = createManagementPaginationService();
@@ -75,12 +83,13 @@ const status = ref(
 const filtered = computed(() =>
   proxies.value.filter(
     (item) =>
+      matches(item) &&
       (!status.value || item.enabled === (status.value === 'enabled')) &&
       item.name.toLowerCase().includes(search.value.trim().toLowerCase())
   )
 );
 const visible = computed(() => managementPageItems(filtered.value, pagination));
-watch([search, status], () => {
+watch([search, status, managementScope], () => {
   pagination.reset();
   replaceManagementUrlValues('network-proxies', { keyword: search.value, status: status.value });
 });
@@ -181,7 +190,7 @@ function clearDraft(): void {
   form.name = '';
   form.socks5Url = '';
   form.enabled = true;
-  form.ownerType = 'PERSONAL';
+  form.ownerType = managementScope.value;
   form.ownerOrganizationId = undefined;
   editing.value = undefined;
 }
@@ -240,6 +249,7 @@ async function save(): Promise<void> {
         socks5Url: form.socks5Url.trim(),
         enabled: form.enabled
       });
+      managementScope.value = selectedOwnership.ownerType;
     } else {
       const socks5Url = form.socks5Url.trim();
       await updateNetworkProxy(props.request, current.id, {
@@ -365,6 +375,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="mar-management-page mar-management-list">
+    <ManagementScope v-model="managementScope" resource="proxy" :scopes="managementScopes" />
     <div class="mar-filter-row">
       <label class="mar-filter-field">
         <span>{{

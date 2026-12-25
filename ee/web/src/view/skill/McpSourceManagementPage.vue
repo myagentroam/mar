@@ -56,6 +56,7 @@ async function submitCatalog(input: {
 </script>
 <template>
   <CorePage
+    :organization-scope="canUseOrganizationScope"
     :request="request"
     :writable="writable"
     :scope-label="scopeLabel"

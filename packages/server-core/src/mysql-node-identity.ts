@@ -428,7 +428,7 @@ export class MysqlNodeIdentityStorage {
     const [rows] = await this.raw.execute<RowDataPacket[]>(
       'SELECT * FROM nodes ORDER BY created_at,id'
     );
-    return rows.map(mysqlStoredNode);
+    return rows.map((row) => ({ ...mysqlStoredNode(row), ownerType: row['owner_type'] }));
   }
 
   /** Narrow per-ID registry read for policy evaluation; no lock, no list scan. */

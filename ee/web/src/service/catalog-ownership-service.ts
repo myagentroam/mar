@@ -1,3 +1,4 @@
+import { canSelectOrganization } from './management-scopes.js';
 import { computed, reactive, ref } from 'vue';
 import {
   organizationCascaderOptions,
@@ -20,12 +21,7 @@ export function createCatalogOwnershipService(
   const organizations = ref<readonly OrganizationSummary[]>([]);
   const sourceDraft = reactive<OwnershipDraft>({ scope: 'PERSONAL', organizationId: undefined });
   const catalogDraft = reactive<OwnershipDraft>({ scope: 'PERSONAL', organizationId: undefined });
-  const canManageOrganizations = computed(() => {
-    const current = context();
-    return (
-      current.edition === 'ENTERPRISE' && (current.role === 'ADMIN' || current.role === 'ORG_ADMIN')
-    );
-  });
+  const canManageOrganizations = computed(() => canSelectOrganization(context()));
   const canUseOrganizationScope = computed(
     () => canManageOrganizations.value && organizations.value.length > 0
   );

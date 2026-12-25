@@ -27,7 +27,7 @@ afterEach(() => {
 
 describe('Public environment secret management', () => {
   it.each([
-    { scope: 'PERSONAL', nodeId: undefined, workspaceId: undefined, sortable: 2 },
+    { scope: 'PERSONAL', nodeId: undefined, workspaceId: undefined, sortable: 1 },
     { scope: 'NODE', nodeId: 'node-fixture', workspaceId: undefined, sortable: 0 },
     { scope: 'WORKSPACE', nodeId: 'node-fixture', workspaceId: 'workspace-fixture', sortable: 0 }
   ])(

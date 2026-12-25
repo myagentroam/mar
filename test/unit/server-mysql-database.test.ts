@@ -148,7 +148,7 @@ describe.skipIf(process.env['MAR_TEST_DATABASE_ADMIN_URL'] === undefined)(
           database,
           nodeControl: { invalidateLoginSession, closeUserSessions } as unknown as NodeControl,
           nodeUpgrades: { availability: vi.fn() },
-          resources: { assertCanHostConversationTemplate: vi.fn() },
+          resources: { assertCanManageNode: vi.fn(), assertCanHostConversationTemplate: vi.fn() },
           directory: { listManagedResourcePage: vi.fn() },
           users: { list: vi.fn(), deletionSummary: vi.fn() },
           traffic,

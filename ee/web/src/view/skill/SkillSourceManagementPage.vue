@@ -40,6 +40,7 @@ const submitFavorite = (input: Parameters<typeof submissions.submitFavorite>[0])
 </script>
 <template>
   <CorePage
+    :organization-scope="canUseOrganizationScope"
     :request="request"
     :writable="writable"
     :scope-label="scopeLabel"

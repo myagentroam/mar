@@ -350,6 +350,7 @@ export const enUS = {
     deletedUser: 'Deleted user',
     officialMcpRegistry: catalogSourcesEnUS.common.officialMcpRegistry,
     metadata: 'Metadata',
+    managementScope: resourceDetailsEnUS.common.managementScope,
     usage: resourceDetailsEnUS.common.usage,
     license: 'License',
     licenseId: 'License ID',

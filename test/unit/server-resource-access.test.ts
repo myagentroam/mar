@@ -25,7 +25,7 @@ const unrestrictedCredentialScope = {
 };
 
 describe('Server Node/Workspace ownership and grants', () => {
-  it('delivers upgrade progress to a manager without granting Node use or ordinary events', async () => {
+  it('isolates private upgrade events but keeps them available to organization managers', async () => {
     const fixture = resourceFixture();
     fixture.node = { owner_type: 'PERSONAL', owner_user_id: 1, owner_organization_id: null };
     fixture.authorization.authorize = vi.fn(async (_userId, permission, context) => ({
@@ -33,6 +33,11 @@ describe('Server Node/Workspace ownership and grants', () => {
     }));
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
     expect(await service.canRelay(8, 'node-1', 'workbench.node.receive', {})).toBe(false);
+    expect(await service.canRelay(8, 'node-1', 'workbench.node.upgrade.receive', {})).toBe(false);
+    fixture.node = { owner_type: 'ORGANIZATION', owner_user_id: null, owner_organization_id: 2 };
+    fixture.authorization.authorize = vi.fn(async (_actor, permission) => ({
+      allowed: permission === 'RESOURCE_MANAGE'
+    }));
     expect(await service.canRelay(8, 'node-1', 'workbench.node.upgrade.receive', {})).toBe(true);
     fixture.authorization.authorize = vi.fn(async () => ({ allowed: false }));
     expect(await service.canRelay(8, 'node-1', 'workbench.node.upgrade.receive', {})).toBe(false);
@@ -1152,8 +1157,9 @@ describe('Server Node/Workspace ownership and grants', () => {
     expect(fixture.connection.beginTransaction).not.toHaveBeenCalled();
   });
 
-  it('does not let an administrator remove another user personal Workspace', async () => {
+  it('denies cross-owner removal without system registry access', async () => {
     const fixture = resourceFixture();
+    fixture.authorization.authorize = vi.fn(async () => ({ allowed: false }));
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
     await expect(service.assertCanUnregisterWorkspace(8, 'node-1', 'workspace-1')).rejects.toThrow(
       'WORKSPACE_FORBIDDEN'
@@ -1500,7 +1506,7 @@ describe('Server Node/Workspace ownership and grants', () => {
     expect(fixture.authorization.managedOrganizationIds).toHaveBeenCalledWith(8);
   });
 
-  it('ADMIN visibility of all Nodes does not extend to Workspace lists', async () => {
+  it('system registry visibility includes both Nodes and Workspaces', async () => {
     const fixture = resourceFixture();
     await new ResourceManagementDirectory(
       fixture.database,
@@ -1514,8 +1520,8 @@ describe('Server Node/Workspace ownership and grants', () => {
     );
     expect(fixture.database.raw.query).toHaveBeenNthCalledWith(
       2,
-      expect.stringContaining("owner_type='PERSONAL'"),
-      [8, [1, 2, 4]]
+      expect.stringContaining('WHERE TRUE'),
+      []
     );
   });
 
@@ -1559,7 +1565,7 @@ describe('Server Node/Workspace ownership and grants', () => {
     expect(fixture.database.raw.query).toHaveBeenNthCalledWith(
       2,
       expect.stringContaining('LEFT JOIN users owner ON owner.id=w.owner_user_id'),
-      [8, [1, 2, 4]]
+      []
     );
   });
 
@@ -1572,7 +1578,8 @@ describe('Server Node/Workspace ownership and grants', () => {
       owner_organization_id: null
     };
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
-    await expect(service.assertCanManageNode(8, 'node-1')).resolves.toBeUndefined();
+    await expect(service.assertCanManageNode(8, 'node-1')).rejects.toThrow('RBAC_SCOPE_DENIED');
+    expect(await service.canManageNodeSecrets(8, 'node-1')).toBe(false);
     await expect(service.assertCanManageWorkspace(8, 'node-1', 'workspace-1')).rejects.toThrow(
       'RBAC_SCOPE_DENIED'
     );
@@ -1584,10 +1591,10 @@ describe('Server Node/Workspace ownership and grants', () => {
     await expect(
       service.canRelay(8, 'node-1', 'workspace.git.settings.update', {}, 'workspace-1')
     ).resolves.toBe(false);
-    await expect(service.canRelay(8, 'node-1', 'node.skills.install', {})).resolves.toBe(true);
+    await expect(service.canRelay(8, 'node-1', 'node.skills.install', {})).resolves.toBe(false);
     await expect(
       service.canRelay(8, 'node-1', 'workspace.remove', {}, 'workspace-1')
-    ).resolves.toBe(false);
+    ).resolves.toBe(true);
     await expect(
       service.canRelay(8, 'node-1', 'workspace.mcps.install', {}, 'workspace-1')
     ).resolves.toBe(false);
@@ -1600,11 +1607,12 @@ describe('Server Node/Workspace ownership and grants', () => {
     );
   });
 
-  it('allows only fixed management relay operations for ADMIN personal Node governance', async () => {
+  it('denies configuration and upgrade relays for other personal Nodes', async () => {
     const fixture = resourceFixture();
     fixture.node = { owner_type: 'PERSONAL', owner_user_id: 7, owner_organization_id: null };
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
-    await expect(service.canRelay(8, 'node-1', 'node.skills.inspect', {})).resolves.toBe(true);
+    await expect(service.canRelay(8, 'node-1', 'node.skills.inspect', {})).resolves.toBe(false);
+    expect(await service.canRelay(8, 'node-1', 'node.upgrade.request', {})).toBe(false);
     await expect(service.canRelay(8, 'node-1', 'node.metrics', {})).resolves.toBe(false);
     await expect(service.canUseNode(8, 'node-1')).resolves.toBe(false);
   });

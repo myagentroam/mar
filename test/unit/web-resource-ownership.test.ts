@@ -70,6 +70,22 @@ describe('Enterprise resource ownership extension', () => {
       });
     }
   );
+  it('drops previous owner filters when switching scopes and ignores unauthorized URL scope', async () => {
+    const service = create();
+    expect(service.scope.value).toBe('ALL');
+    service.ownerType.value = 'PERSONAL';
+    service.ownerUserId.value = 9;
+    await nextTick();
+    service.scope.value = 'ORGANIZATION';
+    await nextTick();
+    expect(service.ownerUserId.value).toBeUndefined();
+    expect(service.effectiveType.value).toBe('ORGANIZATION');
+    expect(service.matches(personal)).toBe(false);
+    window.location.search = '?nodes.scope=ALL&nodes.ownerUser=9&nodes.ownerType=PERSONAL';
+    const member = create(vi.fn(), 'ENTERPRISE', 'MEMBER');
+    expect(member.scope.value).toBe('PERSONAL');
+    expect(member.ownerUserId.value).toBeUndefined();
+  });
   it('loads organization and user directories and tolerates unavailable directories', async () => {
     const request = vi.fn(async (path: string) => {
       if (path === '/api/organizations')
@@ -126,6 +142,22 @@ describe('Enterprise resource ownership extension', () => {
     expect(service.editOrganizationId.value).toBeUndefined();
     expect(service.editBody(personal, ' Renamed ')).toEqual({ displayName: 'Renamed' });
   });
+  it('restores valid IDs only for the selected scope', () => {
+    window.location.search =
+      '?nodes.ownerType=PERSONAL&nodes.ownerUser=2&workspaces.scope=ORGANIZATION&workspaces.organization=7';
+    expect(create().ownerUserId.value).toBe(2);
+    expect(create(vi.fn(), 'ENTERPRISE', 'ADMIN', 'WORKSPACE').ownerOrganizationId.value).toBe(7);
+  });
+  it.each(['abc', '1e3', '0', '-2', '1.5', '9007199254740992'])(
+    'ignores invalid owner IDs in scope links: %s',
+    (id) => {
+      window.location.search = `?nodes.scope=ALL&nodes.ownerType=PERSONAL&nodes.ownerUser=${id}&workspaces.scope=ORGANIZATION&workspaces.organization=${id}`;
+      expect(create().ownerUserId.value).toBeUndefined();
+      expect(
+        create(vi.fn(), 'ENTERPRISE', 'ORG_ADMIN', 'WORKSPACE').ownerOrganizationId.value
+      ).toBeUndefined();
+    }
+  );
   it('filters ownership independently while retaining common URL filter keys', async () => {
     const service = create();
     service.ownerType.value = 'PERSONAL';

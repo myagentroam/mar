@@ -82,6 +82,11 @@ export function createTestServerApp(
     now,
     loginRate: new Map<string, LoginRateRecord>()
   });
+  const canManageNode = async (userId: number, nodeId: string) =>
+    database.userOwnsNode(userId, nodeId);
+  const assertCanManageNode = async (userId: number, nodeId: string) => {
+    if (!(await canManageNode(userId, nodeId))) throw new Error('NODE_ACCESS_DENIED');
+  };
   registerManagementRoutes({
     ...upgradeOptions,
     app,
@@ -91,6 +96,7 @@ export function createTestServerApp(
     traffic,
     publicOrigin,
     resources: {
+      assertCanManageNode,
       assertCanHostConversationTemplate: async () => {
         throw new Error('NODE_ACCESS_DENIED');
       }
@@ -114,11 +120,6 @@ export function createTestServerApp(
     endpoint: options.webSearchEndpoint ?? process.env['MAR_SEARXNG_URL'] ?? 'http://searxng:8080',
     ...(options.webSearchFetch ? { request: options.webSearchFetch } : {})
   });
-  const canManageNode = async (userId: number, nodeId: string) =>
-    database.userOwnsNode(userId, nodeId);
-  const assertCanManageNode = async (userId: number, nodeId: string) => {
-    if (!(await canManageNode(userId, nodeId))) throw new Error('NODE_ACCESS_DENIED');
-  };
   registerNodeRegistrationRoute({
     app,
     sessions: database,

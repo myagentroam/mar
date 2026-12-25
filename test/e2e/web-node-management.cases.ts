@@ -1007,6 +1007,8 @@ test('ADMIN can inspect other users personal resources in management while busin
         displayName: '其他用户节点',
         connected: false,
         disabled: false,
+        registrationOnly: true,
+        ownerUsername: 'member',
         ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
       }
     ],
@@ -1016,6 +1018,8 @@ test('ADMIN can inspect other users personal resources in management while busin
         nodeDisplayName: '其他用户节点',
         workspaceId: 'other-workspace',
         displayName: '其他用户工作区',
+        registrationOnly: true,
+        ownerUsername: 'member',
         ownership: { ownerType: 'PERSONAL', ownerUserId: 2 }
       }
     ]
@@ -1046,9 +1050,11 @@ test('ADMIN can inspect other users personal resources in management while busin
         : { users: [] }
     )
   );
-  await page.route('**/api/workspaces?nodeId=other-node', (route) =>
-    json(route, { workspaces: [{ id: 'other-workspace', path: '/workspace' }] })
-  );
+  let pathReads = 0;
+  await page.route('**/api/workspaces?nodeId=other-node', (route) => {
+    pathReads++;
+    return json(route, { workspaces: [{ id: 'other-workspace', path: '/workspace' }] });
+  });
   await page.route('**/api/environment-secrets**', (route) => json(route, { secrets: [] }));
 
   await page.route(
@@ -1070,9 +1076,12 @@ test('ADMIN can inspect other users personal resources in management while busin
   await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('工作区');
   await expect(page.getByRole('cell', { name: '其他用户工作区', exact: true })).toBeVisible();
   await page.locator('.resource-management-panel .mar-ui-table__row').first().click();
-  await expect(
-    page.getByRole('dialog', { name: '工作区详情' }).getByRole('button', { name: '新增环境密钥' })
-  ).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(pathReads).toBe(0);
+  await expect(page.locator('.resource-management-panel .mar-row-actions button')).toHaveText([
+    '删除'
+  ]);
+  await expect(page.getByRole('radio', { name: '全部工作区' })).toBeChecked();
 });
 
 test('ADMIN enables hosting only on organization Nodes and can disable existing hosting', async ({

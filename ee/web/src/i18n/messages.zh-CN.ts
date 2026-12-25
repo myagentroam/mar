@@ -344,6 +344,7 @@ export const zhCN = {
     deletedUser: '已删除用户',
     officialMcpRegistry: catalogSourcesZhCN.common.officialMcpRegistry,
     metadata: '元数据',
+    managementScope: resourceDetailsZhCN.common.managementScope,
     usage: resourceDetailsZhCN.common.usage,
     license: '许可证',
     licenseId: '许可证 ID',

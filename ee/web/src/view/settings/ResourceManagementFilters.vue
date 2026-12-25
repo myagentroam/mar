@@ -7,6 +7,7 @@ import type { OrganizationCascaderOption } from '@/service/enterprise-management
 import { translate } from '@/service/locale-preference-service';
 
 defineProps<{
+  scope: 'PERSONAL' | 'ORGANIZATION' | 'ALL';
   resourceType: 'NODE' | 'WORKSPACE';
   organizationOptions: readonly OrganizationCascaderOption[];
   userOptions: readonly { readonly value: number; readonly label: string }[];
@@ -35,7 +36,7 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
         :clear-icon="marIcon('clear-input')"
       />
     </label>
-    <label class="mar-filter-field">
+    <label v-if="scope === 'ALL'" class="mar-filter-field">
       <span>{{ translate('generated.resourceSharingPage.ownerType') }}</span>
       <MarSelect
         v-model="ownerType"
@@ -50,7 +51,10 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
         />
       </MarSelect>
     </label>
-    <label v-if="ownerType === 'ORGANIZATION'" class="mar-filter-field">
+    <label
+      v-if="scope === 'ORGANIZATION' || (scope === 'ALL' && ownerType === 'ORGANIZATION')"
+      class="mar-filter-field"
+    >
       <span>{{ translate('generated.resourceSharingPage.organization2') }}</span>
       <MarCascader
         v-model="ownerOrganizationId"
@@ -63,7 +67,7 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
         :clear-icon="marIcon('clear-input')"
       />
     </label>
-    <label v-if="ownerType === 'PERSONAL'" class="mar-filter-field">
+    <label v-if="scope === 'ALL' && ownerType === 'PERSONAL'" class="mar-filter-field">
       <span>{{
         translate('common.filterLabel', { label: translate('generated.resourceSharingPage.user') })
       }}</span>

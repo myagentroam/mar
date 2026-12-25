@@ -54,7 +54,10 @@ export function registerManagementRoutes(input: {
   readonly nodeControl: NodeControl;
   readonly nodeUpgrades: Pick<NodeUpgradeService, 'availability'>;
   readonly nodeUpgradeProgress?: NodeUpgradeProgress;
-  readonly resources: Pick<ResourceAccessService, 'assertCanHostConversationTemplate'>;
+  readonly resources: Pick<
+    ResourceAccessService,
+    'assertCanHostConversationTemplate' | 'assertCanManageNode'
+  >;
   readonly directory: Pick<ResourceManagementDirectory, 'listManagedResourcePage'>;
   readonly users: {
     list(query: Record<string, unknown>): Promise<{
@@ -233,16 +236,20 @@ export function registerManagementRoutes(input: {
             ...overview,
             workspaces: undefined,
             nodes: await Promise.all(
-              overview.nodes.map(async (node) => ({
-                ...node,
-                upgradeProgress: node.disabled
-                  ? null
-                  : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
-                upgradeAvailability: await nodeUpgrades.availability(
-                  node.nodeAppVersion,
-                  node.metadata['supervisedUpgrade'] === true
-                )
-              }))
+              overview.nodes.map(async (node) =>
+                node.registrationOnly
+                  ? node
+                  : {
+                      ...node,
+                      upgradeProgress: node.disabled
+                        ? null
+                        : ((await input.nodeUpgradeProgress?.snapshot(node.id)) ?? null),
+                      upgradeAvailability: await nodeUpgrades.availability(
+                        node.nodeAppVersion,
+                        node.metadata['supervisedUpgrade'] === true
+                      )
+                    }
+              )
             )
           });
         }
@@ -265,6 +272,16 @@ export function registerManagementRoutes(input: {
       const nodes = await Promise.all(
         filterManagementNodes(await nodeControl.listNodes(), ownerUserId, status).map(
           async (node) => {
+            if (node.ownerType !== 'ORGANIZATION' && node.ownerUserId !== admin.userId)
+              return {
+                id: node.id,
+                displayName: node.displayName,
+                connected: node.connected,
+                disabled: node.disabled,
+                ownerUserId: node.ownerUserId,
+                ownerUsername: users.get(node.ownerUserId) ?? null,
+                registrationOnly: true
+              };
             const projection = publicNode(node) as {
               readonly nodeAppVersion: string;
               readonly metadata?: { readonly supervisedUpgrade?: boolean };
@@ -292,7 +309,7 @@ export function registerManagementRoutes(input: {
     database,
     nodeControl,
     publicOrigin,
-    authorizeNode: async () => undefined,
+    authorizeNode: resources.assertCanManageNode.bind(resources),
     canEnableNode: async (_userId, nodeId) => {
       try {
         await resources.assertCanHostConversationTemplate(nodeId);
@@ -308,7 +325,7 @@ export function registerManagementRoutes(input: {
     database,
     nodeControl,
     publicOrigin,
-    authorizeNode: async () => undefined
+    authorizeNode: resources.assertCanManageNode.bind(resources)
   });
   app.delete<{ Params: { nodeId: string } }>(
     '/api/management/nodes/:nodeId',
@@ -332,6 +349,7 @@ export function registerManagementRoutes(input: {
       if (admin === undefined) return;
       if (!validCsrf(request, admin)) return sendError(reply, 403, 'CSRF_INVALID');
       try {
+        await resources.assertCanManageNode(admin.userId, request.params.nodeId);
         const node = (await nodeControl.listNodes()).find(
           (candidate) => candidate.id === request.params.nodeId
         );

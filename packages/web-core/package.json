@@ -237,6 +237,7 @@
     "./NodeDetailsDialogs.vue": "./src/view/settings/NodeDetailsDialogs.vue",
     "./NodeRuntimeEnvironment.vue": "./src/view/settings/NodeRuntimeEnvironment.vue",
     "./resource-details-messages": "./src/i18n/resource-details.ts",
+    "./ManagementScope.vue": "./src/view/settings/ManagementScope.vue",
     "./ResourceManagementPanel.vue": "./src/view/settings/ResourceManagementPanel.vue",
     "./NodeManagementPage.vue": "./src/view/settings/NodeManagementPage.vue",
     "./WorkspaceManagementPage.vue": "./src/view/settings/WorkspaceManagementPage.vue",

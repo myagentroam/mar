@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue';
+import { managementScopes } from './management-scopes.js';
 import {
   organizationCascaderOptions,
   organizationDisplayLabel,
@@ -51,6 +52,12 @@ export function grantUserOptions(
         .join(' · ')
     }));
 }
+// Restore only IDs accepted by the paged directory; invalid links must not break refresh.
+function ownerFilterId(value: string | undefined): number | undefined {
+  if (!value || !/^[1-9]\d*$/u.test(value)) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
 export function createResourceOwnershipService(
   request: <T>(path: string, init?: RequestInit) => Promise<T>,
   context: () => {
@@ -77,18 +84,37 @@ export function createResourceOwnershipService(
   const ownerOrganizationId = ref<number>();
   const ownerUserId = ref<number>();
   const urlNamespace = context().resourceType === 'NODE' ? 'nodes' : 'workspaces';
+  const scopes = computed(() => managementScopes(context(), true));
   const initialFilters = managementUrlValues(urlNamespace, [
+    'scope',
     'ownerType',
     'organization',
     'ownerUser'
   ]);
-  ownerType.value = (initialFilters.ownerType as typeof ownerType.value) ?? '';
-  ownerOrganizationId.value = initialFilters.organization
-    ? Number(initialFilters.organization)
-    : undefined;
-  ownerUserId.value = initialFilters.ownerUser ? Number(initialFilters.ownerUser) : undefined;
-  watch([ownerType, ownerOrganizationId, ownerUserId], () =>
+  const scope = ref(
+    scopes.value.find((item) => item === initialFilters.scope) ?? scopes.value.at(-1)!
+  );
+  watch(scopes, (options) => {
+    if (!options.some((item) => item === scope.value)) scope.value = options.at(-1)!;
+  });
+  const effectiveType = computed(() => (scope.value === 'ALL' ? ownerType.value : scope.value));
+  watch(scope, () => {
+    ownerType.value = '';
+    ownerOrganizationId.value = undefined;
+    ownerUserId.value = undefined;
+  });
+  if (
+    scope.value === 'ALL' &&
+    (initialFilters.ownerType === 'PERSONAL' || initialFilters.ownerType === 'ORGANIZATION')
+  )
+    ownerType.value = initialFilters.ownerType;
+  if (effectiveType.value === 'ORGANIZATION')
+    ownerOrganizationId.value = ownerFilterId(initialFilters.organization);
+  if (scope.value === 'ALL' && effectiveType.value === 'PERSONAL')
+    ownerUserId.value = ownerFilterId(initialFilters.ownerUser);
+  watch([scope, ownerType, ownerOrganizationId, ownerUserId], () =>
     replaceManagementUrlValues(urlNamespace, {
+      scope: scope.value === scopes.value.at(-1) ? undefined : scope.value,
       ownerType: ownerType.value || undefined,
       organization: ownerOrganizationId.value,
       ownerUser: ownerUserId.value
@@ -120,8 +146,7 @@ export function createResourceOwnershipService(
   }
 
   async function load() {
-    const { edition, role } = context();
-    if (edition !== 'ENTERPRISE' || (role !== 'ADMIN' && role !== 'ORG_ADMIN')) {
+    if (scopes.value.length === 1) {
       organizations.value = [];
       users.value = [];
       return;
@@ -138,7 +163,7 @@ export function createResourceOwnershipService(
     users.value = userResult.users;
   }
   function matches(row: EnterpriseResourceRow): boolean {
-    if (ownerType.value && row.ownership.ownerType !== ownerType.value) return false;
+    if (effectiveType.value && row.ownership.ownerType !== effectiveType.value) return false;
     if (
       ownerType.value !== 'PERSONAL' &&
       ownerOrganizationId.value !== undefined &&
@@ -177,6 +202,9 @@ export function createResourceOwnershipService(
       : { displayName };
   }
   return {
+    scopes,
+    scope,
+    effectiveType,
     organizations,
     users,
     organizationOptions,
