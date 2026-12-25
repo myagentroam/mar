@@ -518,6 +518,27 @@ describe('Grok subscription credential lifecycle', () => {
     }
   });
 
+  it('does not report a manual refresh across owners but preserves the rotated token', async () => {
+    const f = fixture(true, true);
+    const id = await f.login();
+    const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 };
+    f.routes.set('https://auth.x.ai/oauth2/token', async () => {
+      await f.service.update(1, id, { ownership });
+      return Response.json({
+        ...f.tokens,
+        access_token: 'new-access',
+        refresh_token: 'new-refresh'
+      });
+    });
+    await expect(f.service.refresh(1, id)).rejects.toThrow('CODEX_CREDENTIAL_UNAVAILABLE');
+    expect(f.document().credentials[0]).toMatchObject({ ownership, refreshToken: 'new-refresh' });
+    await expect(f.service.resolve(id, 'RUNTIME', 2)).resolves.toMatchObject({
+      bearer: 'new-access',
+      socks5Url: f.url
+    });
+    expect(f.networkProxies.resolveForOwner).toHaveBeenLastCalledWith(ownership, 'proxy');
+  });
+
   it('preserves a rotated token pair while retaining concurrent proxy and name edits', async () => {
     const f = fixture();
     const id = await f.login();

@@ -824,10 +824,10 @@ export class CodexCredentialService {
   async refresh(actorUserId: number, credentialId: string): Promise<CodexCredentialSummary> {
     const managed = await this.#requireManagedCredential(actorUserId, credentialId);
     await this.#refresh.resolve(credentialId, 'ADMIN', true, await this.#requestContext(managed));
-    const value = (await this.list(actorUserId)).find(
-      (credential) => credential.id === credentialId
-    );
-    if (!value) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+    const current = await this.#requireManagedCredential(actorUserId, credentialId);
+    if (!sameOwnership(current.ownership, managed.ownership))
+      throw new Error('CODEX_CREDENTIAL_UNAVAILABLE');
+    const value = codexCredentialSummarySchema.parse(summary(current));
     this.#recordAudit(actorUserId, value, 'credential.refreshed');
     return value;
   }
