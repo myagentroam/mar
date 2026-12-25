@@ -145,11 +145,9 @@ const pagination = createManagementPageService<Secret>({
     ])
 });
 watchManagementPageFailure(pagination);
+const writing = computed(() => saving.value || operationLoading.value);
 const loading = computed(
-  () =>
-    saving.value ||
-    operationLoading.value ||
-    (targetScoped.value ? targetLoading.value : pagination.loading.value)
+  () => writing.value || (targetScoped.value ? targetLoading.value : pagination.loading.value)
 );
 const tableLoading = computed(() =>
   targetScoped.value
@@ -273,7 +271,7 @@ async function save(): Promise<void> {
   const { signal } = writeContext;
   if (
     !form ||
-    loading.value ||
+    writing.value ||
     props.active === false ||
     props.writable === false ||
     !dialogOpen.value
@@ -430,6 +428,7 @@ function message(error: unknown): string {
       v-model="keyword"
       :writable="writable !== false"
       :loading="loading"
+      :writing="writing"
       @refresh="load"
       @create="openCreate"
     />
@@ -452,7 +451,7 @@ function message(error: unknown): string {
           v-if="writable !== false"
           type="primary"
           :icon="marIcon('plus')"
-          :disabled="loading"
+          :disabled="writing"
           @click="openCreate"
           >{{ translate('generated.environmentSecretManager.addSecret') }}</MarButton
         >

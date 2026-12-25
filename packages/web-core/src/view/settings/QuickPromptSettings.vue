@@ -174,7 +174,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
       :title="translate('quickPrompts.title')"
       :summary="translate('quickPrompts.summary')"
       :create-label="translate('quickPrompts.add')"
-      :disabled="loading || busy"
+      :disabled="busy || (loading && (!ready || retrying))"
       :refreshing="loading && ready && !retrying && !busy"
       :count="prompts.length"
       :empty-text="ready && !failed && !loading ? translate('quickPrompts.empty') : ''"

@@ -65,13 +65,13 @@ const emit = defineEmits<{
     <WorkbenchSidebarToggle :expanded="!sidebarCollapsed" @toggle="emit('toggleSidebar')" />
     <MarButton
       v-if="canReturn"
-      link
       icon="chevron-left"
       class="context-back"
       :aria-label="$t('navigation.returnContext')"
       :title="$t('navigation.returnContext')"
       @click="emit('returnContext')"
-    />
+      >{{ $t('navigation.back') }}</MarButton
+    >
     <div v-if="workspaceTabsActive" class="workspace-tabs-slot">
       <slot name="workspace-tabs"></slot>
     </div>
@@ -105,8 +105,7 @@ const emit = defineEmits<{
 
 .context-back {
   flex: none;
-  min-inline-size: 32px;
-  min-block-size: 32px;
+  margin-inline-end: 0.375rem;
 }
 .workbench-header.workspace-tabs-active {
   gap: 0;

@@ -489,7 +489,7 @@ watch(
           :class="{ 'schedule-create--pending': nodes === undefined }"
           type="primary"
           :icon="marIcon('plus')"
-          :disabled="!canCreate || loading"
+          :disabled="!canCreate"
           @click="editor = 'new'"
           >{{ msg('create') }}</MarButton
         >

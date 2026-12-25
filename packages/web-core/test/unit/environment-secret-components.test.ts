@@ -44,6 +44,7 @@ describe('Public environment secret management', () => {
       const request = vi.fn().mockReturnValueOnce(first.promise).mockReturnValue(next.promise);
       const view = renderComponent(SecretManager, {
         request,
+        writable: true,
         scopes: [scope],
         nodeId,
         workspaceId
@@ -74,6 +75,14 @@ describe('Public environment secret management', () => {
         await flushComponent();
         expect(request).toHaveBeenCalledTimes(2);
         expect(refresh().props['disabled']).toBe(true);
+        const create = view
+          .findAll('MarButton')
+          .find(
+            (node) =>
+              textContent(node).trim() ===
+              i18n.global.t('generated.environmentSecretManager.addSecret')
+          )!;
+        expect(create.props['disabled']).not.toBe(true);
         expect(refresh().props['loading']).not.toBe(true);
         expect(table()['aria-busy']).toBe(true);
         expect(

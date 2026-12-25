@@ -12,6 +12,7 @@ export const workbenchPageEnUS = {
     webReady: 'Web Console ready'
   },
   navigation: {
+    back: 'Back',
     returnContext: 'Back to source',
     connectors: 'Connectors',
     personalKey: 'Personal API keys',

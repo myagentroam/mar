@@ -523,7 +523,7 @@ function scopeLabel(scope: string): string {
       <MarButton
         type="primary"
         :icon="marIcon('plus')"
-        :disabled="!writable || loading"
+        :disabled="!writable || saving"
         @click="openSourceDialog"
         >{{ translate('generated.mcpSourceManagementPage.addMCPSource') }}</MarButton
       >

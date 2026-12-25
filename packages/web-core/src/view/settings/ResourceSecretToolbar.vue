@@ -5,7 +5,7 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 import { translate } from '../../service/locale-preference-service';
 
 const keyword = defineModel<string>({ required: true });
-defineProps<{ readonly writable: boolean; readonly loading: boolean }>();
+defineProps<{ readonly writable: boolean; readonly loading: boolean; readonly writing: boolean }>();
 const emit = defineEmits<{ refresh: []; create: [] }>();
 </script>
 <template>
@@ -27,7 +27,7 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
       v-if="writable"
       type="primary"
       :icon="marIcon('plus')"
-      :disabled="loading"
+      :disabled="writing"
       @click="emit('create')"
       >{{ translate('generated.environmentSecretManager.addSecret') }}</MarButton
     >

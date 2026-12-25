@@ -28,7 +28,7 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
     <div class="mar-settings-list-toolbar mar-settings-actions">
       <MarButton
         :icon="marIcon('refresh')"
-        :disabled="disabled"
+        :disabled="disabled || refreshing"
         :loading="refreshing"
         @click="emit('refresh')"
       >

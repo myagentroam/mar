@@ -505,7 +505,7 @@ function scopeLabel(scope: string): string {
       <MarButton
         type="primary"
         :icon="marIcon('plus')"
-        :disabled="!writable || service.loading.value"
+        :disabled="!writable || saving"
         @click="openSourceDialog"
         >{{ translate('generated.skillSourceManagementPage.addSkillSource') }}</MarButton
       >

@@ -122,6 +122,12 @@ describe('Public source discovery and catalog management', () => {
       });
       const view = renderComponent(component, { request, writable: true, loadExtension });
       try {
+        const addLabel =
+          name === 'Skill'
+            ? i18n.global.t('generated.skillSourceManagementPage.addSkillSource')
+            : i18n.global.t('generated.mcpSourceManagementPage.addMCPSource');
+        const add = view.findAll('MarButton').find((node) => textContent(node).trim() === addLabel);
+        expect(add?.props.disabled).toBe(false);
         await flushComponent();
         expect(loadExtension).toHaveBeenCalledOnce();
         if (name === 'Skill') expect(request).toHaveBeenCalledWith(`${sourcePath}/source/skills`);

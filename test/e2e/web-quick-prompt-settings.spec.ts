@@ -176,6 +176,34 @@ test('Quick prompt settings create, edit, and retain failed drafts for retry', a
   });
 });
 
+test('List refresh keeps prompt creation available and preserves the open draft', async ({
+  page
+}) => {
+  await prepare(page);
+  await page.route('**/api/quick-prompts**', (route) => json(route, { prompts: [] }));
+  await openSettings(page);
+  const panel = page.locator('.quick-prompts');
+  const refresh = panel.getByRole('button', { name: 'Refresh', exact: true });
+  const add = panel.getByRole('button', { name: 'Add prompt', exact: true });
+  const pending = gate();
+  await page.route('**/api/quick-prompts**', async (route) => {
+    await pending.promise;
+    return json(route, { prompts: [] });
+  });
+  const phrase = page.getByRole('dialog').getByRole('textbox', { name: /Phrase$/ });
+  try {
+    await refresh.click();
+    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await expect(add).toBeEnabled();
+    await add.click();
+    await phrase.fill('draft');
+  } finally {
+    pending.release();
+  }
+  await expect(refresh).toBeEnabled();
+  await expect(phrase).toHaveValue('draft');
+});
+
 test('Quick prompt deletion blocks stale refresh and other writes until the list is current', async ({
   page
 }) => {

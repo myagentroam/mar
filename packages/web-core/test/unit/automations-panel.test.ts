@@ -343,6 +343,16 @@ describe('Automations workbench', () => {
       second.resolve(taskPage([]));
       await refresh;
       expect(button(view, 'New automation').props.disabled).toBe(false);
+
+      const pending = deferred<ReturnType<typeof taskPage>>();
+      request.mockReturnValueOnce(pending.promise);
+      const reloading = trigger(button(view, 'Refresh'), 'onClick');
+      await flushComponent();
+      expect(button(view, 'Refresh').props.disabled).toBe(true);
+      expect(button(view, 'New automation').props.disabled).toBe(false);
+      pending.resolve({ ...taskPage([]), nodes: [] });
+      await reloading;
+      expect(button(view, 'New automation').props.disabled).toBe(true);
     } finally {
       view.unmount();
     }

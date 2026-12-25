@@ -651,7 +651,7 @@ onBeforeUnmount(() => {
       <MarButton
         v-if="writable"
         type="primary"
-        :disabled="!ready || loading"
+        :disabled="!ready"
         :icon="marIcon('plus')"
         @click="startCreate"
         >{{ translate('marAgentModels.connectorNew') }}</MarButton

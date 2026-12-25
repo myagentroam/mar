@@ -1,5 +1,5 @@
 import { playwrightAdminPassword } from '../support/initial-admin-password.js';
-import { expect, test, type Page, type Response } from '@playwright/test';
+import { expect, test, type Page, type Response, type Route } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import { resolvePlaywrightTestDatabase } from './support/playwright-test-database.js';
 
@@ -69,6 +69,14 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
+  const pendingRead = Promise.withResolvers<Route>();
+  await page.route('**/api/personal-git', (route) => pendingRead.resolve(route), { times: 1 });
+  const refreshButton = settings.getByRole('button', { name: '刷新', exact: true });
+  await refreshButton.click();
+  const staleRead = await pendingRead.promise;
+  await expect(refreshButton).toBeDisabled();
+  await expect(settings.getByRole('button', { name: '新增凭据', exact: true })).toBeEnabled();
+
   const credentialDialog = page.getByRole('dialog', { name: '新增凭据' });
   await settings.getByRole('button', { name: '新增凭据', exact: true }).click();
   expect(pageErrors).toEqual([]);
@@ -128,6 +136,11 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   const detailDialog = page.getByRole('dialog', { name: '凭据详情' });
   const editDialog = page.getByRole('dialog', { name: '编辑凭据' });
   const credentialRow = settings.getByRole('listitem').filter({ hasText: credentialName });
+  await expect(refreshButton).toBeEnabled();
+  await expect(credentialRow.getByRole('button', { name: '编辑', exact: true })).toBeEnabled();
+  const lateResponse = page.waitForResponse(isPersonalGitResponse('GET', '/api/personal-git'));
+  await staleRead.fulfill({ json: { configuration: { credentials: [] } } });
+  await (await lateResponse).finished();
   await expect(credentialRow).toHaveCSS('cursor', 'pointer');
   await credentialRow.click();
   await expect(detailDialog).toBeVisible();

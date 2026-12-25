@@ -90,7 +90,10 @@ onUnmounted(() => {
 
 function apply(value: PersonalGitSummary): void {
   if (!alive) return;
+  // A write returns the full snapshot and supersedes any outstanding refresh.
   summary.value = value;
+  loading.value = false;
+  retrying.value = false;
   failed.value = false;
   ready.value = true;
 }
@@ -99,12 +102,13 @@ async function load(retry = false): Promise<void> {
   retrying.value = retry;
   loading.value = true;
   failed.value = false;
+  const previous = summary.value;
   try {
-    apply(await service.read());
+    const result = await service.read();
+    if (summary.value === previous) apply(result);
   } catch {
-    if (alive) failed.value = true;
-  } finally {
-    if (alive) {
+    if (alive && summary.value === previous) {
+      failed.value = true;
       loading.value = false;
       retrying.value = false;
     }
@@ -277,7 +281,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
       :title="t('personalGit.title')"
       :summary="t('personalGit.summary')"
       :create-label="t('personalGit.add')"
-      :disabled="loading || saving || removingId !== undefined"
+      :disabled="saving || removingId !== undefined || (loading && (!ready || retrying))"
       :refreshing="loading && ready && !retrying"
       :count="summary.credentials.length"
       :empty-text="ready && !failed && !loading ? t('personalGit.empty') : ''"

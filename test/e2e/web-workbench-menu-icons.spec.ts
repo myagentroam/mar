@@ -507,8 +507,16 @@ for (const mobile of [false, true])
       await expect(editor).toBeVisible();
       await editor.getByRole('button', { name: '调整我的顺序' }).click();
       await editor.locator('li').nth(1).getByRole('button').first().click();
+      await expect(back).toHaveText('返回');
+      await expect(back).toHaveCSS('height', mobile ? '32px' : '26px');
+      await expect(back.locator('[data-mar-icon="chevron-left"]')).toBeVisible();
       if (mobile) await page.goBack();
-      else await back.click();
+      else {
+        const background = await back.evaluate((el) => getComputedStyle(el).backgroundColor);
+        await back.hover();
+        await expect(back).not.toHaveCSS('background-color', background);
+        await back.click();
+      }
       await page
         .locator('.mar-message-box')
         .getByRole('button', { name: '取消', exact: true })
@@ -545,6 +553,23 @@ for (const mobile of [false, true])
       await openMyApps.click();
       await expect(list).toBeVisible();
       await expect(back).toBeVisible();
+      const refreshButton = list.getByRole('button', { name: '刷新', exact: true });
+      const padding = await refreshButton.evaluate((el) => getComputedStyle(el).paddingInline);
+      await expect(back).toHaveCSS('padding-inline', padding);
+      await capture('apps-back');
+      if (mobile) {
+        await page.setViewportSize({ width: 280, height: 720 });
+        const header = page.locator('.workbench-header');
+        await expect(back).toBeInViewport();
+        expect(await header.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        await page.setViewportSize({ width: 390, height: 844 });
+      } else {
+        await back.hover();
+        await page.screenshot({
+          path: info.outputPath('desktop-apps-back-hover.png'),
+          animations: 'disabled'
+        });
+      }
       await choose('外观');
       await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
       await expect(back).toBeVisible();
