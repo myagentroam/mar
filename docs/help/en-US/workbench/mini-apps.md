@@ -31,7 +31,7 @@ Use **Preview extension** on the Chat card to try a draft you can manage in this
 
 In **My apps**, enabled extensions keep their current version when a new one is published. Review the source before selecting **Update** next to the version or **Update extension** in the details. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
 
-**MAR Bot** shows the unread count in a bubble above its head. Select the bubble or the robot to see unread notifications. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides the count. The robot still opens unread notifications, or shows usage when none remain.
+A red exclamation mark above **MAR Bot** means you have unread notifications. The blue number shows how many tasks are running. Select the exclamation mark or the robot to see the unread count and notification list. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides both indicators. The robot still opens unread notifications, or shows usage when none remain.
 
 ## Create and update an app
 
