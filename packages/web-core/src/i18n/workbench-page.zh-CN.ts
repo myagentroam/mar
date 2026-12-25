@@ -8,6 +8,7 @@ export const workbenchPageZhCN = {
     filterLabel: '{label}：',
     loading: '加载中…',
     retry: '重试',
+    nodeOfflineRetry: '节点离线，点击重试',
     loadFailedRetry: '加载失败，点击重试',
     webReady: 'Web Console 已就绪'
   },
@@ -83,8 +84,7 @@ export const workbenchPageZhCN = {
       nodeListUnavailable: '暂时无法加载节点列表，已打开的工作区标签仍会保留。',
       workspaceMetadataUnavailable: '工作区信息暂不可用',
       retryWorkspace: '重试加载',
-      offlineWorkspace: '节点离线，等待重新连接。',
-      connectionOffline: '网络已离线，等待重新连接。',
+      connectionOffline: '连接已中断',
       selectAWorkspace: '选择一个工作区',
       selectANodeInTheResourceExplorer: '从左侧资源管理器直接打开一个已登记的工作区。',
       noNodeConnectedYetCreateARegistration:

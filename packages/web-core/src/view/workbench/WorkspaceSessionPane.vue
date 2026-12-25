@@ -13,6 +13,7 @@ import { translate } from '../../service/locale-preference-service.js';
 import { runnerLabel } from '../../util/workbench-presentation.js';
 import { userInputQuestions } from '../../util/conversation-presentation.js';
 import { sessionTitle } from '../../util/session-presentation.js';
+import { errorCode } from '../../util/api-error.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import WorkspaceCollaborationButton from '../workspace/WorkspaceCollaborationButton.vue';
 import ConversationHeader from '../conversation/ConversationHeader.vue';
@@ -165,6 +166,7 @@ const history = computed<WindowHistory>(() => ({
   loadingNewer: anchoredHistory.loadingNewer.value,
   newerError: anchoredHistory.newerError.value,
   initialLoadFailed: initialLoadFailed.value,
+  initialNodeOffline: errorCode(state.conversation.initialFailureCause.value) === 'NODE_OFFLINE',
   allowPagingOnReadError: true,
   initialError: initialLoadFailed.value
     ? errorMessage(state.conversation.initialFailureCause.value)

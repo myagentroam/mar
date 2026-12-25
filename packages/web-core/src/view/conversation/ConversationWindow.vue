@@ -6,7 +6,7 @@ import ConversationComposer from '../composer/ConversationComposer.vue';
 // Adapters supply domain actions. The window owns first paint, activity and editor placement.
 export type WindowHistory = Omit<
   InstanceType<typeof ConversationScroll>['$props'],
-  'loadingInitial' | 'initialLoadingLabel' | 'fadeEdges'
+  'loadingInitial' | 'interrupted' | 'fadeEdges'
 >;
 export type WindowTimeline = Omit<
   InstanceType<typeof ConversationTimeline>['$props'],
@@ -51,9 +51,7 @@ defineExpose({ editor });
     fade-edges
     :class="{ 'conversation-timeline-scroll': hosted }"
     :loading-initial="loading"
-    :initial-loading-label="
-      reconnectingHistory ? translate('conversationActivity.reconnecting') : undefined
-    "
+    :interrupted="reconnectingHistory"
   >
     <template v-if="$slots['empty-description']" #empty-description
       ><slot name="empty-description"

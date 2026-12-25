@@ -4340,6 +4340,36 @@ for (const theme of ['daylight', 'dark']) {
   });
 }
 
+test('Hosted retry follows the Watch error even when inventory still reports an offline Node', async ({
+  page
+}) => {
+  await page.route('**/api/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/hosted-template-fixture/current')
+      return route.fulfill({ json: { conversation: { id: 'conversation-1', nodeId: 'node-1' } } });
+    if (path.endsWith('/watch') && route.request().method() === 'POST')
+      return route.fulfill({
+        status: 503,
+        json: {
+          error: {
+            code: 'CONVERSATION_WATCH_FAILED',
+            message: 'Watch failed.',
+            requestId: 'watch-failure'
+          }
+        }
+      });
+    if (path === '/api/conversations')
+      return route.fulfill({ json: makeConversationDirectoryPage([]) });
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.goto(
+    `${fixture.url}conversation-entry.html?existing=1&workspace-page=1&watch-pending=1&initial-empty=1&node-offline=1`
+  );
+  const retry = page.locator('.conversation-reload');
+  await expect(retry).toHaveAttribute('aria-description', /watch-failure/);
+  await expect(retry).toHaveText('Failed to load. Retry');
+});
+
 for (const [width, theme, cached, failure] of [
   [1280, 'daylight', false, 'NODE_OFFLINE'],
   [390, 'dark', true, 'NODE_OFFLINE'],
@@ -4478,7 +4508,8 @@ for (const [width, theme, cached, failure] of [
       releaseInitial();
     }
     const retry = page.locator('.conversation-reload');
-    await expect(retry).toHaveText('Failed to load. Retry');
+    const retryLabel = failure === 'NODE_OFFLINE' ? 'Node offline. Retry' : 'Failed to load. Retry';
+    await expect(retry).toHaveText(retryLabel);
     if (initialBounds) expect(await asideBounds()).toEqual(initialBounds);
     await expect(retry).toHaveAttribute('aria-description', /hosted-watch-request/);
     await expect(page.locator('.readonly-alert')).toHaveCount(0);
@@ -4519,8 +4550,9 @@ for (const [width, theme, cached, failure] of [
     if (!cached) {
       await page.evaluate(() => window.dispatchEvent(new Event('offline')));
       await expect(retry).toHaveCount(0);
-      const progress = scroll.getByRole('status', { name: 'Reconnecting' });
-      await expect(progress.locator('.mar-busy-indicator')).toBeInViewport();
+      const progress = scroll.getByRole('status').filter({ hasText: 'Connection interrupted' });
+      await expect(progress).toBeInViewport();
+      await expect(scroll.locator('.mar-busy-indicator')).toHaveCount(0);
       await expect(status).toHaveCount(0);
       await page.evaluate(() => window.dispatchEvent(new Event('online')));
       await expect(progress).toHaveCount(0);
@@ -4534,7 +4566,10 @@ for (const [width, theme, cached, failure] of [
       await retry.click();
       await expect(retry).toHaveAttribute('aria-busy', 'true');
       await expect(retry).toBeDisabled();
-      await expectHostedReadRing(retry.locator('.mar-busy-indicator'));
+      if (failure === 'NODE_OFFLINE') {
+        await expect(retry).toHaveText(retryLabel);
+        await expect(retry.locator('.mar-busy-indicator')).toHaveCount(0);
+      } else await expectHostedReadRing(retry.locator('.mar-busy-indicator'));
       await expect(status).toHaveCount(0);
       await expectRetryCentered();
       await page.screenshot({

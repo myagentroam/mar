@@ -356,22 +356,16 @@ const selectedConversationKey = computed(() =>
     id: props.workspace.selectedConversationId.value ?? ''
   })
 );
-const conversationLoadFailed = computed(
-  () =>
-    props.workspace.watchFailureCode.value !== undefined ||
-    (!props.workspace.watchReady.value &&
-      openingFailure.value?.key === selectedConversationKey.value)
-);
-const conversationLoadError = computed(() => {
-  const failure =
-    props.workspace.watchFailure.value ??
-    (openingFailure.value?.key === selectedConversationKey.value
-      ? openingFailure.value.error
-      : undefined);
-  if (failure !== undefined) return conversationErrorMessage(failure);
+const conversationLoadFailure = computed(() => {
   const code = props.workspace.watchFailureCode.value;
-  return code === undefined ? undefined : conversationErrorMessage(new Error(code));
+  if (code !== undefined)
+    return { code, error: props.workspace.watchFailure.value ?? new Error(code) };
+  const opening = openingFailure.value;
+  if (!props.workspace.watchReady.value && opening?.key === selectedConversationKey.value)
+    return { code: errorCode(opening.error), error: opening.error };
+  return undefined;
 });
+const conversationLoadFailed = computed(() => conversationLoadFailure.value !== undefined);
 const mutatingConversationKey = ref<string>();
 let deletingConversationKey: string | undefined;
 const actionConversationKey = ref<string>();
@@ -1959,7 +1953,10 @@ const history = computed<WindowHistory>(() => {
     hasOlder: workspace.historyNextCursor.value !== null,
     pagingBlocked: !canPageHistory.value,
     initialLoadFailed: props.connected !== false && conversationLoadFailed.value,
-    initialError: conversationLoadError.value,
+    initialNodeOffline: conversationLoadFailure.value?.code === 'NODE_OFFLINE',
+    initialError: conversationLoadFailure.value
+      ? conversationErrorMessage(conversationLoadFailure.value.error)
+      : undefined,
     loadingOlder: workspace.loadingOlderHistory.value,
     olderError:
       workspace.olderHistoryError.value === undefined

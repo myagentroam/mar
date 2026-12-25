@@ -1161,7 +1161,7 @@ test('History loading failures keep multiline errors readable with diagnostics',
   await page.locator('.session-list .session-link').first().click();
 
   // History errors belong to the retry control rather than a transient notification.
-  const retry = page.getByRole('button', { name: '加载失败，点击重试', exact: true });
+  const retry = page.getByRole('button', { name: '节点离线，点击重试', exact: true });
   await expect(retry).toHaveAttribute(
     'aria-description',
     /NODE_OFFLINE[\s\S]*req-multiline-message/

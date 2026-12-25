@@ -723,11 +723,14 @@ describe('Hosted history selection during initial opening', () => {
         f.connected.value = false;
         await flushComponent();
         expect(retry()).toBeUndefined();
-        expect(f.busy()).toBe(!cached);
-        const reconnecting = translate('conversationActivity.reconnecting');
+        expect(f.busy()).toBe(false);
+        const interrupted = translate('generated.workbenchSurface.connectionOffline');
         expect(
-          f.view.findAll('div').some((node) => node.props['aria-label'] === reconnecting)
+          f.view
+            .findAll('div')
+            .some((node) => node.props.role === 'status' && textContent(node).includes(interrupted))
         ).toBe(!cached);
+        const reconnecting = translate('conversationActivity.reconnecting');
         expect(
           f.view
             .findAll('span')

@@ -2780,7 +2780,7 @@ for (const theme of ['daylight', 'dark']) {
       );
       const offline = page.locator('.workspace-offline-placeholder');
       await expect(offline).toBeVisible();
-      await expect(offline).toContainText('Offline. Waiting for reconnection.');
+      await expect(offline).toContainText('Connection interrupted');
       const tab = page.locator('.workspace-tab[data-tab-id="node:offline"]');
       await expect(tab).toBeVisible();
       await expect(tab.locator('.workspace-tab-unread')).toHaveCount(0);
@@ -2860,7 +2860,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(retry).not.toHaveAttribute('aria-busy', 'true');
     });
 
-    test(`Offline Workspace uses a static disconnected icon in ${theme} at ${width}px`, async ({
+    test(`Offline Workspace retries with centered text in ${theme} at ${width}px`, async ({
       page
     }, testInfo) => {
       await page.setViewportSize({ width, height: 900 });
@@ -2872,44 +2872,33 @@ for (const theme of ['daylight', 'dark']) {
       await expect(tab).toBeVisible();
       await expect(tab.locator('.workspace-tab-unread')).toHaveCount(0);
       await expect(offline).toHaveAttribute('role', 'status');
-      const offlineIcon = offline.locator('[data-mar-icon="connection-off"]');
-      await expect(offlineIcon).toBeVisible();
-      await expect(offlineIcon).toBeInViewport({ ratio: 1 });
-      await expect(offline.locator('svg')).toHaveCount(1);
-      await expect(offlineIcon).toHaveAttribute('aria-hidden', 'true');
-      await expect(offlineIcon).toHaveCSS('animation-name', 'none');
-      const geometry = await offlineIcon.evaluate((element) => {
-        const bounds = (element as SVGSVGElement).getBBox();
-        const viewportBounds = element.getBoundingClientRect();
-        const hitTarget = document.elementFromPoint(
-          viewportBounds.x + viewportBounds.width / 2,
-          viewportBounds.y + viewportBounds.height / 2
-        );
-        const style = getComputedStyle(element);
-        const stroke = parseFloat(style.strokeWidth);
-        return {
-          color: style.color,
-          stroke: style.stroke,
-          width: parseFloat(style.width),
-          height: parseFloat(style.height),
-          rootFontSize: parseFloat(getComputedStyle(document.documentElement).fontSize),
-          min: Math.min(bounds.x, bounds.y) - stroke / 2,
-          max: Math.max(bounds.x + bounds.width, bounds.y + bounds.height) + stroke / 2,
-          unobscured: hitTarget === element || element.contains(hitTarget),
-          pseudoContent: getComputedStyle(element, '::after').content
-        };
+      const retry = offline.getByRole('button', { name: 'Node offline. Retry' });
+      await expect(retry).toBeInViewport({ ratio: 1 });
+      await expect(offline.locator('svg')).toHaveCount(0);
+      let reads = 0;
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      const expectedSize = geometry.rootFontSize * (width < 768 ? 1.5 : 1.75);
-      expect(geometry.width).toBeCloseTo(expectedSize, 1);
-      expect(geometry.height).toBeCloseTo(expectedSize, 1);
-      expect(geometry.stroke).toBe(geometry.color);
-      expect(geometry.min).toBeGreaterThan(0);
-      expect(geometry.max).toBeLessThan(24);
-      expect(geometry.unobscured).toBe(true);
-      expect(['none', 'normal']).toContain(geometry.pseudoContent);
-      await offline.screenshot({ path: testInfo.outputPath('offline-connection-icon.png') });
-      await setFixtureWorkspaceConnection(page, true);
+      await page.route('**/api/nodes', async (route) => {
+        reads++;
+        await pending;
+        await route.fulfill({ json: { nodes: [{ connected: true }] } });
+      });
+      try {
+        await retry.focus();
+        await retry.press('Enter');
+        await expect(retry).toHaveAttribute('aria-busy', 'true');
+        await expect(retry).toBeDisabled();
+        await expect(retry).toHaveText('Node offline. Retry');
+        await expect(offline.locator('svg, .mar-busy-indicator')).toHaveCount(0);
+        await retry.press('Enter');
+        await offline.screenshot({ path: testInfo.outputPath('offline-retry.png') });
+      } finally {
+        release();
+      }
       await expect(offline).toHaveCount(0);
+      expect(reads).toBe(1);
       await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
     });
 

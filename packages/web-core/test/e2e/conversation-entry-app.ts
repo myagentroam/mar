@@ -178,6 +178,7 @@ createTooltipApp({
               workspace,
               request,
               connected: connected.value,
+              nodeOffline: new URL(location.href).searchParams.has('node-offline'),
               mobileViewport: matchMedia('(max-width: 767px)').matches,
               mobileFilesOpen: new URL(location.href).searchParams.has('files-open'),
               mobileHistoryOpen: new URL(location.href).searchParams.has('history-open'),

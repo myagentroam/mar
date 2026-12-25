@@ -551,7 +551,7 @@ describe('Workbench surface composition behavior', () => {
           return renderToString(app);
         }
         const offline = await renderUnavailable();
-        expect(offline).toContain(translate('generated.workbenchSurface.offlineWorkspace'));
+        expect(offline).toContain(translate('common.nodeOfflineRetry'));
         expect(offline).not.toContain('workspace-tool-unavailable');
         // Keep the disconnected tree behind the inert Aside without issuing reads.
         expect(offline).toContain('role="tree"');
@@ -608,13 +608,13 @@ describe('Workbench surface composition behavior', () => {
       }
       const view = renderComponent(Surface, { page });
       try {
-        expect(textContent(view.root)).toContain(
-          translate('generated.workbenchSurface.offlineWorkspace')
-        );
+        expect(textContent(view.root)).toContain(translate('common.nodeOfflineRetry'));
         page.resources.workspaceHost = { connected: true };
         page.resources.nodeManifestLoading = true;
         await nextTick();
-        expect(textContent(view.root)).toContain(translate('conversationActivity.reconnecting'));
+        expect(textContent(view.root)).toContain(
+          translate('generated.workbenchSurface.connectionOffline')
+        );
         page.resources.nodeManifestLoading = false;
         page.resources.nodeManifest = {
           files: { available: false, reasonCode: 'FILES_UNSUPPORTED' }

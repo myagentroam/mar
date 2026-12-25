@@ -488,6 +488,10 @@ const surfacePage = shallowReactive({
   },
   workspaceTarget: surfaceTarget,
   workspaceHost: surfaceNode,
+  async refreshNodes() {
+    const response = await fetch('/api/nodes');
+    surfaceNode.connected = (await response.json()).nodes[0].connected;
+  },
   networkUnavailable: networkOfflineFixture,
   nodeReady: false,
   nodeManifestLoading: false,

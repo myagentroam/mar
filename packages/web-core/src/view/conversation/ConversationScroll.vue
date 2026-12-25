@@ -34,7 +34,8 @@ const props = defineProps<{
   readonly loadingNewer?: boolean;
   readonly newerError?: string;
   readonly loadingInitial: boolean;
-  readonly initialLoadingLabel?: string | undefined;
+  readonly interrupted?: boolean;
+  readonly initialNodeOffline?: boolean;
   readonly initialLoadFailed: boolean;
   readonly allowPagingOnReadError?: boolean;
   readonly initialError?: string | undefined;
@@ -76,7 +77,8 @@ let renderedEmpty = false;
 let previousComposerRect: DOMRect | undefined;
 let composerAnimation: Animation | undefined;
 let motionPreference: MediaQueryList | undefined;
-const reloading = ref(false);
+const reloading = ref<'offline' | 'load'>();
+const offlineRetry = computed(() => props.initialNodeOffline || reloading.value === 'offline');
 const olderAction = ref<'retry' | 'load'>();
 let touchY: number | undefined;
 let scrollbarPointerY: number | undefined;
@@ -352,6 +354,7 @@ const showEmptyPrompt = computed(
 watch(
   () => props.contextKey,
   () => {
+    reloading.value = undefined;
     collapseRevision++;
     clearScrollbar();
     initialLayoutChecked = false;
@@ -365,7 +368,7 @@ watch(
       const button = element.value?.querySelector('.conversation-reload');
       if (reloading.value && !props.initialLoadFailed && button === document.activeElement)
         element.value?.focus({ preventScroll: true });
-      reloading.value = false;
+      reloading.value = undefined;
     }
   }
 );
@@ -384,10 +387,10 @@ watch(
 
 async function reload(): Promise<void> {
   if (props.loadingInitial || reloading.value) return;
-  reloading.value = true;
+  reloading.value = props.initialNodeOffline ? 'offline' : 'load';
   emit('reload');
   await nextTick();
-  if (!props.loadingInitial) reloading.value = false;
+  if (!props.loadingInitial) reloading.value = undefined;
 }
 
 async function loadOlder(): Promise<void> {
@@ -538,15 +541,19 @@ onBeforeUnmount(() => {
           {{ translate('generated.conversationComposer.historyWasPruned') }}
         </div>
         <div
-          v-if="loadingInitial && !initialLoadFailed && !reloading"
+          v-if="interrupted"
+          role="status"
+          class="conversation-load-older conversation-interrupted is-centered"
+        >
+          {{ translate('generated.workbenchSurface.connectionOffline') }}
+        </div>
+        <div
+          v-else-if="loadingInitial && !initialLoadFailed && !reloading"
           class="conversation-load-older conversation-loading-initial"
           :class="{ 'is-centered': !hasTurns, 'mar-page-loading-state': !hasTurns }"
           role="status"
           aria-live="polite"
-          :aria-label="
-            initialLoadingLabel ??
-            translate('generated.conversationScroll.loadingConversationHistory')
-          "
+          :aria-label="translate('generated.conversationScroll.loadingConversationHistory')"
         >
           <MarBusyIndicator
             class="history-busy-indicator"
@@ -554,24 +561,25 @@ onBeforeUnmount(() => {
           />
         </div>
         <MarButton
-          v-if="initialLoadFailed || reloading"
+          v-else-if="initialLoadFailed || reloading"
           class="conversation-load-older conversation-reload"
           :class="{ 'is-centered': !hasTurns }"
           v-tooltip="!loadingInitial && !reloading ? initialError : ''"
           :aria-description="!loadingInitial && !reloading ? initialError : undefined"
           link
           native-type="button"
-          :aria-disabled="loadingInitial || reloading"
-          :aria-busy="loadingInitial || reloading"
+          :aria-disabled="loadingInitial || !!reloading"
+          :aria-busy="loadingInitial || !!reloading"
           :aria-label="
-            loadingInitial || reloading
+            !offlineRetry && (loadingInitial || reloading)
               ? translate('generated.conversationScroll.loadingConversationHistory')
               : undefined
           "
           @click="reload"
         >
+          <template v-if="offlineRetry">{{ translate('common.nodeOfflineRetry') }}</template>
           <MarBusyIndicator
-            v-if="loadingInitial || reloading"
+            v-else-if="loadingInitial || !!reloading"
             class="history-busy-indicator mar-read-loading-indicator"
           />
           <template v-else>{{ translate('common.loadFailedRetry') }}</template>
@@ -923,6 +931,7 @@ onBeforeUnmount(() => {
 }
 
 .conversation-loading-initial.is-centered,
+.conversation-interrupted.is-centered,
 .conversation-reload.is-centered {
   position: absolute;
   inset: 50% auto auto 50%;

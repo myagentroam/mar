@@ -106,10 +106,10 @@ describe('Shared workbench shell', () => {
   });
 
   it.each([
-    ['en-US', 'Node offline. Waiting for reconnection.'],
-    ['zh-CN', '节点离线，等待重新连接。']
+    ['en-US', 'Node offline. Retry'],
+    ['zh-CN', '节点离线，点击重试']
   ] as const)('owns the offline Workspace placeholder message: %s', async (locale, message) => {
-    expect(commonMessages[locale].generated.workbenchSurface.offlineWorkspace).toBe(message);
+    expect(commonMessages[locale].common.nodeOfflineRetry).toBe(message);
     localePreferenceService().setLocale(locale);
     const html = await renderOfflineSurface();
     const placeholder =
@@ -118,9 +118,8 @@ describe('Shared workbench shell', () => {
       );
     expect(placeholder).toBeDefined();
     expect(placeholder?.[1]).toContain(message);
-    expect(placeholder?.[1]).toMatch(/<svg\b(?=[^>]*aria-hidden="true")/u);
-    expect(placeholder?.[1]).toContain('data-mar-icon="connection-off"');
-    expect(placeholder?.[1]).not.toContain('data-mar-icon="connection"');
+    expect(placeholder?.[1]).toContain('<button');
+    expect(placeholder?.[1]).not.toContain('<svg');
   });
 
   it.each(['en-US', 'zh-CN'] as const)('owns every static shell message: %s', (locale) => {

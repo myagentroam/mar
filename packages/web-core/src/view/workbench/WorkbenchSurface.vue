@@ -362,6 +362,17 @@ const retainedSession = computed(() => {
     page.mainPaneController.status.hasReadableSession()
   );
 });
+const checkingNodes = ref(false);
+async function retryOfflineNode(): Promise<void> {
+  if (checkingNodes.value || connection.value !== 'offline') return;
+  checkingNodes.value = true;
+  try {
+    // Inventory and live events share the same Node recovery path.
+    await props.page.resources.refreshNodes();
+  } finally {
+    checkingNodes.value = false;
+  }
+}
 const workspaceRecoveryRetrying = ref(false);
 watch(
   [
@@ -1079,20 +1090,18 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             class="workspace-offline-placeholder"
             role="status"
           >
-            <div class="workspace-offline-message">
-              <MarIcon name="connection-off" class="workspace-offline-icon" aria-hidden="true" />
-              <p>
-                {{
-                  translate(
-                    page.application.networkUnavailable
-                      ? 'generated.workbenchSurface.connectionOffline'
-                      : connection === 'reconnecting'
-                        ? 'conversationActivity.reconnecting'
-                        : 'generated.workbenchSurface.offlineWorkspace'
-                  )
-                }}
-              </p>
-            </div>
+            <MarButton
+              v-if="connection === 'offline'"
+              class="workspace-offline-message"
+              link
+              :aria-disabled="checkingNodes"
+              :aria-busy="checkingNodes"
+              @click="retryOfflineNode"
+              >{{ translate('common.nodeOfflineRetry') }}</MarButton
+            >
+            <span v-else class="workspace-offline-message">{{
+              translate('generated.workbenchSurface.connectionOffline')
+            }}</span>
           </section>
           <WorkspaceSessionPane
             v-if="page.resources.selectedWorkspace !== undefined"
@@ -1740,32 +1749,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 }
 
 .workspace-offline-message {
-  display: grid;
-  max-width: 28rem;
-  justify-items: center;
-  gap: 0.5rem;
-}
-
-.workspace-offline-icon {
-  color: var(--mar-text-secondary);
-  font-size: 1.75rem;
-}
-
-.workspace-offline-message p {
-  margin: 0;
+  max-width: 100%;
   font-size: var(--mar-font-size-meta);
-  line-height: 1.5;
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 767px) {
-  .workspace-offline-icon {
-    font-size: 1.5rem;
-  }
-
-  .workspace-offline-message p {
-    font-size: var(--mar-font-size-body);
-  }
 }
 
 .workspace-columns {

@@ -4262,7 +4262,7 @@ test('Offline Nodes preserve their offline state and consistently degrade to rea
   await expect(page.locator('.workspace-tree .state-dot.offline')).toBeVisible();
   const placeholder = page.locator('.workspace-offline-placeholder');
   await expect(placeholder).toBeVisible();
-  await expect(placeholder).toHaveText('节点离线，等待重新连接。');
+  await expect(placeholder).toHaveText('节点离线，点击重试');
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await expect(page.locator('.workspace-selection-panel')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '登记工作区', exact: true })).toHaveCount(0);
@@ -4274,7 +4274,7 @@ test('Offline Nodes preserve their offline state and consistently degrade to rea
     .locator('.workspace-tree')
     .getByRole('button', { name: /node-1/ })
     .click();
-  await expect(placeholder).toHaveText('Node offline. Waiting for reconnection.');
+  await expect(placeholder).toHaveText('Node offline. Retry');
   await expect(page.locator('.mar-message')).toHaveCount(0);
   await page.screenshot({
     path: test.info().outputPath('offline-node-desktop.png'),
@@ -4434,7 +4434,7 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   const offlineMainBounds = await placeholder.boundingBox();
   expect(offlineMainBounds?.x).toEqual(mainBounds!.x);
   expect(offlineMainBounds?.width).toEqual(mainBounds!.width);
-  await expect(placeholder).toHaveText('节点离线，等待重新连接。');
+  await expect(placeholder).toHaveText('节点离线，点击重试');
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await expect(page.locator('.workspace-grid')).toHaveCount(1);
   await expect(grid.locator('> .conversation-panel')).toBeHidden();
@@ -4495,7 +4495,7 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   await page.reload();
   await page.getByRole('tab', { name: 'project', exact: true }).click();
   await expect(placeholder).toBeVisible();
-  await expect(placeholder).toHaveText('节点离线，等待重新连接。');
+  await expect(placeholder).toHaveText('节点离线，点击重试');
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await expect(terminalDock).toBeHidden();
   await expect(page.locator('.workspace-selection-panel')).toHaveCount(0);
@@ -4503,7 +4503,7 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
   await page.reload();
   await page.getByRole('tab', { name: 'project', exact: true }).click();
-  await expect(placeholder).toHaveText('Node offline. Waiting for reconnection.');
+  await expect(placeholder).toHaveText('Node offline. Retry');
   await expect(page.locator('.readonly-banner')).toHaveCount(0);
   await page.screenshot({
     path: test.info().outputPath('offline-workspace-desktop.png'),
@@ -4513,12 +4513,19 @@ test('Node reconnection and page realtime recovery resynchronize Node facts and 
   await expect(placeholder).toBeVisible();
   const placeholderBounds = await placeholder.boundingBox();
   expect(placeholderBounds!.width).toBeLessThanOrEqual(390);
-  const messageBounds = await placeholder.locator('p').boundingBox();
+  const retry = placeholder.getByRole('button', { name: 'Node offline. Retry' });
+  const messageBounds = await retry.boundingBox();
   expect(messageBounds!.width).toBeLessThanOrEqual(placeholderBounds!.width);
   await page.screenshot({
     path: test.info().outputPath('offline-workspace-mobile.png'),
     animations: 'disabled'
   });
+
+  const inventory = page.waitForResponse('**/api/nodes');
+  await retry.click();
+  await inventory;
+  await expect(retry).toBeEnabled();
+  await expect(placeholder).toHaveText('Node offline. Retry');
 
   nodeConnected = true;
   await page.evaluate(() => {

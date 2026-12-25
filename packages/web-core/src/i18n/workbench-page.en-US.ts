@@ -8,6 +8,7 @@ export const workbenchPageEnUS = {
     filterLabel: '{label}:',
     loading: 'Loading…',
     retry: 'Retry',
+    nodeOfflineRetry: 'Node offline. Retry',
     loadFailedRetry: 'Failed to load. Retry',
     webReady: 'Web Console ready'
   },
@@ -83,8 +84,7 @@ export const workbenchPageEnUS = {
       nodeListUnavailable: 'The Node list could not be loaded. Your open Workspace tabs are saved.',
       workspaceMetadataUnavailable: 'Workspace information is currently unavailable',
       retryWorkspace: 'Retry loading',
-      offlineWorkspace: 'Node offline. Waiting for reconnection.',
-      connectionOffline: 'Offline. Waiting for reconnection.',
+      connectionOffline: 'Connection interrupted',
       selectAWorkspace: 'Select a Workspace',
       selectANodeInTheResourceExplorer:
         'Open a registered workspace directly from the resource explorer.',

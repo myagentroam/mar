@@ -535,12 +535,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
         const reconnecting = page.locator('.workspace-offline-placeholder[role="status"]');
         await tab.getByRole('tab').click();
-        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
+        await expect(reconnecting).toHaveText(english ? 'Connection interrupted' : '连接已中断');
         expect(watchPosts).toBe(0);
         expect(readPosts).toEqual([]);
         await expect(page.getByText('Gap recovery history', { exact: true })).toHaveCount(0);
         await tab.getByRole('tab').click();
-        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
+        await expect(reconnecting).toHaveText(english ? 'Connection interrupted' : '连接已中断');
         expect(watchPosts).toBe(0);
         expect(readPosts).toEqual([]);
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
@@ -564,7 +564,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
           gap.ready.socket.dispatchEvent(gap.ready.event);
         });
         await expect.poll(() => watchPosts).toBe(1);
-        await expect(reconnecting).toHaveText(english ? 'Reconnecting' : '正在重新连接');
+        await expect(reconnecting).toHaveText(english ? 'Connection interrupted' : '连接已中断');
         expect(readPosts).toEqual([]);
         await expect(tab.locator('.workspace-tab-unread')).toBeVisible();
         release();

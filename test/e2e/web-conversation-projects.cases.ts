@@ -904,16 +904,10 @@ test.describe('Conversation project directory', () => {
       exact: true
     });
     await expect(conversationRow).toBeVisible();
-    const alert = page.getByRole('alert');
-    await expect(alert).toContainText('对话加载失败：承载 Node 当前离线。');
-    const insets = await alert.evaluate((element) => {
-      const pane = element.closest('main')!.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      return [box.left - pane.left, pane.right - box.right];
-    });
-    expect(insets).toEqual([14, 14]);
-    const retryButton = page.getByRole('button', { name: '加载失败，点击重试', exact: true });
+    const retryButton = page.getByRole('button', { name: '节点离线，点击重试', exact: true });
     await expect(retryButton).toBeVisible();
+    await expect(retryButton).toHaveAttribute('aria-description', /NODE_OFFLINE/);
+    await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(conversationRow).toBeVisible();
     await expect(projectRow).toBeVisible();
     expect(nodeCollectionReads).toEqual([]);
