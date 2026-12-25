@@ -18,7 +18,6 @@ export interface MiniAppSummary {
   organizationId: number | null;
   canManage: boolean;
   canShare: boolean;
-  members: boolean;
   personalEnabled: boolean | null;
   draftSnapshotId: string;
   publishedSnapshotId: string | null;
@@ -116,6 +115,22 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       // Revoke removed entries before waiting on historical metadata. Keep previously
       // verified targets mounted during refresh; a partial directory never grants access.
       const visible = new Map(response.items.map((app) => [app.appId, app]));
+      // The app can stay visible through a use grant after management is lost.
+      // Invalidate destinations before waiting for retained extension metadata.
+      if (
+        destinations.value &&
+        (records.value.some(
+          (app) => app.organizationId != null && app.canManage && !visible.get(app.appId)?.canManage
+        ) ||
+          response.items.some(
+            (app) =>
+              app.organizationId != null &&
+              app.canManage !== managed.value.includes(app.organizationId)
+          ))
+      ) {
+        destinations.value = undefined;
+        needsDirectory = true;
+      }
       records.value = response.items;
       synced.value = true;
       extensions.restrict(visible);
@@ -234,23 +249,12 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
         { method: 'POST', headers: { 'content-type': 'application/zip' }, body: file }
       );
     },
-    release(
-      app: MiniAppSummary,
-      action: 'publish' | 'unpublish' | 'discard-draft',
-      audience?: 'members' | 'managers'
-    ) {
+    release(app: MiniAppSummary, action: 'publish' | 'unpublish' | 'discard-draft') {
       return change(`/${app.appId}/${action}`, {
         method: 'POST',
         body: JSON.stringify({
           snapshotId: app.draftSnapshotId,
-          expectedPublishedSnapshotId: app.publishedSnapshotId,
-          audience,
-          expectedAudience:
-            audience && app.organizationId && app.publishedSnapshotId
-              ? app.members
-                ? 'members'
-                : 'managers'
-              : undefined
+          expectedPublishedSnapshotId: app.publishedSnapshotId
         })
       });
     },

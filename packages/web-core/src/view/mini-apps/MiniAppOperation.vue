@@ -2,7 +2,6 @@
 import { computed, ref, shallowRef } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
-import { MarRadio, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
@@ -26,19 +25,15 @@ const emit = defineEmits<{ close: [] }>();
 const catalog = useMiniAppCatalog();
 const app = props.app;
 const name = app?.draft.name || app?.draft.shortName || app?.appId || '';
-const rangeOnly =
-  props.kind === 'publish' && app && app.publishedSnapshotId === app.draftSnapshotId;
 const replace = props.kind === 'update' && app && app.publishedSnapshotId !== app.draftSnapshotId;
 const title = computed(() =>
   t(
     'miniApps.' +
-      (rangeOnly
-        ? 'adjustRange'
-        : props.kind === 'publish' && app?.published
-          ? 'publishUpdate'
-          : props.kind === 'copy'
-            ? 'copyOrganization'
-            : props.kind)
+      (props.kind === 'publish' && app?.published
+        ? 'publishUpdate'
+        : props.kind === 'copy'
+          ? 'copyOrganization'
+          : props.kind)
   )
 );
 const owner = ref(props.kind === 'copy' ? props.managed[0] : 0);
@@ -47,7 +42,7 @@ const invalidOwner = computed(() => {
   const id = retry.value?.owner ?? owner.value;
   return id === undefined || (id !== 0 && !props.managed.includes(id));
 });
-const audience = ref<'members' | 'managers'>(app?.members ? 'members' : 'managers');
+
 const file = shallowRef<File>(),
   input = ref<HTMLInputElement>();
 const saving = ref(false),
@@ -64,8 +59,7 @@ async function submit(asNew = false) {
   saving.value = true;
   failure.value = '';
   try {
-    if (props.kind === 'publish' && app)
-      await catalog.release(app, 'publish', app.organizationId ? audience.value : undefined);
+    if (props.kind === 'publish' && app) await catalog.release(app, 'publish');
     else if (props.kind === 'update' && !asNew && !retry.value && app && file.value)
       await catalog.importZip(file.value, app);
     else {
@@ -119,7 +113,7 @@ async function submit(asNew = false) {
         {{ name
         }}<template v-if="app.draft.version">
           ·
-          <template v-if="kind === 'publish' && app.published?.version && !rangeOnly"
+          <template v-if="kind === 'publish' && app.published?.version"
             >{{ app.published.version }} → </template
           >{{ app.draft.version }}</template
         >
@@ -143,14 +137,9 @@ async function submit(asNew = false) {
             :label="catalog.ownerLabel(id)" /></MarSelect
       ></MarFormItem>
       <template v-if="kind === 'publish' && app">
-        <MarFormItem v-if="app.organizationId" :label="t('miniApps.range')"
-          ><MarRadioGroup :disabled="saving" v-model="audience" :aria-label="t('miniApps.range')"
-            ><MarRadio value="managers">{{ t('miniApps.managers') }}</MarRadio
-            ><MarRadio value="members">{{ t('miniApps.members') }}</MarRadio></MarRadioGroup
-          ></MarFormItem
-        >
+        <p v-if="app.organizationId">{{ t('miniApps.grantHint') }}</p>
         <p v-if="!app.published">{{ t('miniApps.publishHint') }}</p>
-        <p v-if="app.activeShares && !rangeOnly">
+        <p v-if="app.activeShares">
           {{ t('miniApps.releaseImpact', { count: app.activeShares }) }}
         </p>
       </template>
@@ -187,12 +176,7 @@ async function submit(asNew = false) {
       >
       <MarButton
         :type="replace && !retry ? 'danger' : 'primary'"
-        :disabled="
-          !writable ||
-          invalidOwner ||
-          ((kind === 'import' || kind === 'update') && !file) ||
-          !!(rangeOnly && app?.members === (audience === 'members'))
-        "
+        :disabled="!writable || invalidOwner || ((kind === 'import' || kind === 'update') && !file)"
         :loading="saving"
         @click="submit()"
         >{{

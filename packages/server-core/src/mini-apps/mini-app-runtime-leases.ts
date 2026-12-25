@@ -119,6 +119,12 @@ export function createMiniAppRuntimeLeases(options: {
   return {
     open,
     sweep,
+    activeUsers(appId?: string) {
+      const users = new Set<number>();
+      for (const { target } of byRuntime.values())
+        if (!appId || target.appId === appId) users.add(target.userId);
+      return users;
+    },
     async recheck(appId: string) {
       for (const run of [...byRuntime.values()]) if (run.target.appId === appId) await checked(run);
     },

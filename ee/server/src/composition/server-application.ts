@@ -64,6 +64,7 @@ import { registerOrganizationRoutes } from '../route/organization-routes.js';
 import { EnterpriseUserService } from '../rbac/enterprise-user-service.js';
 import { registerEnterpriseUserRoutes } from '../route/enterprise-user-routes.js';
 import { ResourceGrantService } from '../rbac/resource-grant-service.js';
+import { grantedMiniAppIds, miniAppEntitlements } from '../rbac/resource-grant-query.js';
 import { registerResourceGrantRoutes } from '../route/resource-grant-routes.js';
 import { OAuthService } from '../oauth/oauth-service.js';
 import { registerOAuthRoutes } from '../route/oauth-routes.js';
@@ -935,6 +936,20 @@ export async function composeServerApplication(
       },
       webRoot: options.webRoot,
       lockOrganizationTree: (db) => lockOrganizationReference(db, 1),
+      entitlements: miniAppEntitlements,
+      membersInSubtree: async (db, organization, users) => {
+        const [rows] = await db.query<RowDataPacket[]>(
+          `WITH RECURSIVE subtree AS (
+          SELECT id FROM organizations WHERE id=? UNION ALL
+          SELECT child.id FROM organizations child JOIN subtree parent ON child.parent_organization_id=parent.id
+        ) SELECT id FROM users WHERE id IN (?) AND organization_id IN (SELECT id FROM subtree)`,
+          [organization, users]
+        );
+        return rows.map((row) => Number(row.id));
+      },
+      removeGrants: async (db, id) => {
+        await db.execute('DELETE FROM resource_grants WHERE mini_app_id=?', [id]);
+      },
       organizationDirectory: async (ids) => {
         const [rows] = await mysqlPool.query<RowDataPacket[]>(
           'SELECT id,name,parent_organization_id FROM organizations WHERE id IN (?) ORDER BY id',
@@ -956,6 +971,7 @@ export async function composeServerApplication(
         const actor = await authorization.actorContext(user, db);
         return {
           member: actor?.organizationId ?? null,
+          granted: actor ? await grantedMiniAppIds(db ?? mysqlPool, user) : [],
           managed:
             actor && actor.role !== 'MEMBER'
               ? await authorization.managedOrganizationIds(user, db)
@@ -1260,7 +1276,7 @@ export async function composeServerApplication(
       registerOrganizationRoutes({
         app,
         database,
-        organizations: new OrganizationService(database, authorization, now),
+        organizations: new OrganizationService(database, authorization, now, miniApps.membership),
         publicOrigin,
         nodeControl
       });
@@ -1277,7 +1293,13 @@ export async function composeServerApplication(
         app,
         database,
         directory,
-        grants: new ResourceGrantService(database, authorization, codexCredentials, now),
+        grants: new ResourceGrantService(
+          database,
+          authorization,
+          codexCredentials,
+          now,
+          miniApps.membership
+        ),
         nodeControl,
         nodeUpgrades,
         nodeUpgradeProgress,

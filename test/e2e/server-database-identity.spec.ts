@@ -643,3 +643,55 @@ test('Enterprise v10 upgrades proxy grants and retries committed v11 DDL without
     }
   });
 });
+
+test('Enterprise v12 migrates legacy member releases once without restoring revoked grants', async () => {
+  await withDatabase('mini-app-grants', async (pool) => {
+    const connection = await pool.getConnection();
+    try {
+      for (const migration of CORE_MYSQL_MIGRATIONS) await migration.up(connection);
+      const [baseline, proxies, apps] = ENTERPRISE_MYSQL_MIGRATIONS;
+      await baseline.up(connection);
+      await proxies.up(connection);
+      const member = randomUUID(),
+        managers = randomUUID();
+      for (const id of [member, managers]) {
+        await connection.execute(
+          `INSERT INTO mini_apps (id,organization_id,creation_id,creator_id,creation_digest,initial_id,draft_id,published_id,created_at,updated_at)
+          VALUES (?,1,?,1,'digest',?,?,?,1,1)`,
+          [id, id, id, id, id]
+        );
+        await connection.execute('INSERT INTO mini_app_policies(app_id,members) VALUES (?,?)', [
+          id,
+          id === member
+        ]);
+      }
+      await expect(apps.up(connection)).rejects.toMatchObject({ code: 'ER_BAD_NULL_ERROR' });
+      expect(
+        (await connection.query('SELECT app_id FROM mini_app_policies WHERE members=1'))[0]
+      ).toEqual([{ app_id: member }]);
+      await connection.query(
+        "INSERT INTO users(id,username,is_fixed_admin,role,organization_id,created_at,updated_at) VALUES(1,'admin',TRUE,'ADMIN',1,1,1)"
+      );
+      await apps.up(connection);
+      await apps.up(connection);
+      const grants = async () =>
+        (
+          await connection.query(
+            'SELECT resource_key,target_key,grant_scope_organization_id FROM resource_grants'
+          )
+        )[0];
+      expect(await grants()).toEqual([
+        {
+          resource_key: 'MINI_APP:' + member,
+          target_key: 'ORGANIZATION:1',
+          grant_scope_organization_id: 1
+        }
+      ]);
+      await connection.execute('DELETE FROM resource_grants WHERE mini_app_id=?', [member]);
+      await apps.up(connection);
+      expect(await grants()).toEqual([]);
+    } finally {
+      connection.release();
+    }
+  });
+});

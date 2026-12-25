@@ -39,7 +39,7 @@ interface User {
   username: string;
   organizationId: number;
 }
-type SharedResource = ConnectorInstance | NetworkProxySummary;
+type SharedResource = ConnectorInstance | NetworkProxySummary | { miniAppId: string; name: string };
 interface Opening {
   refreshSequence: number;
   revokingGrantIds: Set<string>;
@@ -94,6 +94,7 @@ const rules: FormRules = {
   ]
 };
 function grantSubject(instance: SharedResource): Record<string, string> {
+  if ('miniAppId' in instance) return { resourceType: 'MINI_APP', miniAppId: instance.miniAppId };
   return 'packageId' in instance
     ? { resourceType: 'CONNECTOR', connectorId: instance.id }
     : { resourceType: 'NETWORK_PROXY', networkProxyId: instance.id };
@@ -177,7 +178,14 @@ async function create(): Promise<void> {
     if (opening.value !== state) return;
     await refresh(state);
     if (opening.value === state)
-      showMessage(translate('marAgentModels.connectorGrantCreated'), 'success');
+      showMessage(
+        translate(
+          'miniAppId' in state.instance
+            ? 'miniApps.granted'
+            : 'marAgentModels.connectorGrantCreated'
+        ),
+        'success'
+      );
   } catch (error) {
     if (opening.value === state) showMessage(errorMessage(error), 'error', error);
   } finally {
@@ -190,13 +198,18 @@ async function revoke(grant: Grant): Promise<void> {
   state.revokingGrantIds.add(grant.id);
   try {
     await confirmGrantRevocation(
-      translate('generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect', {
-        resource: 'packageId' in state.instance ? state.instance.packageId : state.instance.name,
-        target:
-          grant.targetType === 'USER'
-            ? userLabel(grant.targetUserId)
-            : organizationLabel(grant.targetOrganizationId)
-      }),
+      translate(
+        'miniAppId' in state.instance
+          ? 'miniApps.revokeGrantPrompt'
+          : 'generated.resourceSharingPage.afterRevocationTheTargetImmediatelyLosesDirect',
+        {
+          resource: 'packageId' in state.instance ? state.instance.packageId : state.instance.name,
+          target:
+            grant.targetType === 'USER'
+              ? userLabel(grant.targetUserId)
+              : organizationLabel(grant.targetOrganizationId)
+        }
+      ),
       translate('generated.resourceSharingPage.revokeGrant'),
       {
         signal: lifetime.signal,
@@ -243,13 +256,18 @@ defineExpose({ open });
       translate(
         'packageId' in opening.instance
           ? 'marAgentModels.connectorGrants'
-          : 'networkProxyManagement.grants'
+          : 'miniAppId' in opening.instance
+            ? 'miniApps.grants'
+            : 'networkProxyManagement.grants'
       )
     "
     width="min(640px, calc(100vw - 32px))"
   >
     <p>
       {{ 'packageId' in opening.instance ? opening.instance.packageId : opening.instance.name }}
+    </p>
+    <p v-if="'miniAppId' in opening.instance" class="mar-form-hint">
+      {{ translate('miniApps.grantScope') }}
     </p>
     <p v-if="opening.scriptCapability" class="mar-form-hint">
       {{ translate('marAgentModels.connectorScriptCredentialRisk') }}

@@ -1,3 +1,4 @@
+import type { MiniAppAccessChanges } from '@myagentroam/server-core/mini-apps';
 import {
   emitAuditAfterCommit,
   emitAudit,
@@ -15,7 +16,8 @@ export class OrganizationService {
   constructor(
     private readonly database: MysqlServerDatabase,
     private readonly authorization: AuthorizationProvider,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly miniApps?: MiniAppAccessChanges
   ) {}
 
   async list(actorUserId: number): Promise<readonly object[]> {
@@ -143,6 +145,7 @@ export class OrganizationService {
         [organizationId, parentOrganizationId]
       );
       if (cycleRows.length > 0) throw new Error('ORGANIZATION_CYCLE');
+      const reconcile = await this.miniApps?.(connection, {});
       const [result] = await connection.execute<ResultSetHeader>(
         `UPDATE organizations SET parent_organization_id=?,updated_at=?
          WHERE id=? AND parent_organization_id IS NOT NULL`,
@@ -163,8 +166,10 @@ export class OrganizationService {
       });
       await validateAllWorkspacePlacements(connection);
       await revokeOutOfScopeResourceGrants(connection);
+      const notify = await reconcile?.();
       await connection.commit();
       commitMysqlAudits(connection);
+      notify?.();
     } catch (error) {
       discardMysqlAudits(connection);
       await connection.rollback();

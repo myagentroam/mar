@@ -178,7 +178,6 @@ export class MiniAppSnapshotRepository {
         indicator: badges.get(row.id) ?? null,
         ...miniAppPointers(row),
         organizationId: row.organization_id,
-        members: !!row.members,
         canManage: row.canManage,
         canShare: row.canShare,
         releaseGeneration: row.release_generation,
@@ -258,16 +257,13 @@ export class MiniAppSnapshotRepository {
     action: 'publish' | 'unpublish' | 'discard',
     draft: string,
     published: string | null,
-    audience?: 'members' | 'managers',
-    expectedAudience?: 'members' | 'managers'
+    source: 'management' | 'agent' = 'management'
   ) {
     return withMysqlTransaction(this.pool, async (db) => {
       const row = await this.access.require(db, user, id, 'manage', true);
       const previous = row.published_id;
-      const repeated =
-        action === 'publish' &&
-        row.published_id === draft &&
-        (row.organization_id === null || audience === (row.members ? 'members' : 'managers'));
+      if (source === 'agent' && row.organization_id !== null) throw Error('APP_REQUEST_INVALID');
+      const repeated = action === 'publish' && row.published_id === draft;
       if (row.draft_id !== draft || (!repeated && row.published_id !== published))
         throw new MiniAppSnapshotConflict(miniAppPointers(row));
       const manifest = await readMiniAppManifest(
@@ -277,18 +273,6 @@ export class MiniAppSnapshotRepository {
       );
       if (action === 'publish') {
         compatible(manifest);
-        if (row.organization_id !== null) {
-          if (!audience) throw Error('APP_REQUEST_INVALID');
-          // Snapshot pointers do not change on audience-only edits. Fence the reviewed
-          // audience under the same lock; older clients may only preserve the live scope.
-          const current = row.members ? 'members' : 'managers';
-          if (row.published_id && !repeated && (expectedAudience ?? audience) !== current)
-            throw new MiniAppSnapshotConflict(miniAppPointers(row));
-          await db.execute('UPDATE mini_app_policies SET members=? WHERE app_id=?', [
-            audience === 'members',
-            id
-          ]);
-        }
         row.published_id = draft;
       } else {
         if (!published) throw Error('APP_NOT_PUBLISHED');
@@ -358,6 +342,7 @@ export class MiniAppSnapshotRepository {
   async remove(user: number, id: string) {
     return withMysqlTransaction(this.pool, async (db) => {
       await this.access.require(db, user, id, 'manage', true);
+      await this.access.removeGrants?.(db, id);
       await db.execute('UPDATE mini_apps SET deleted_at=? WHERE id=?', [this.now(), id]);
       await db.execute('DELETE FROM mini_app_retention WHERE app_id=?', [id]);
       await db.execute('DELETE FROM mini_app_policies WHERE app_id=?', [id]);

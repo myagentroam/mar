@@ -93,12 +93,9 @@ export const miniAppsEnUS = {
   unpublish: 'Unpublish',
   unpublishPrompt:
     'Unpublishing {name} ends live access for everyone and permanently revokes existing share links. The draft, settings and data are kept.',
-  releaseConflict:
-    'The version or audience changed. Close this dialog, refresh, and review the release again.',
+  releaseConflict: 'The version changed. Close this dialog, refresh, and review the release again.',
   publishUpdate: 'Publish update',
   actions: 'Actions',
-  range: 'Audience',
-  adjustRange: 'Change audience',
   publishHint: 'Anyone with the app address can see its name and icon.',
   archiveInvalid: 'Cannot import this archive. Check the entry file and manifest at the ZIP root.',
   archiveLimit: 'The app exceeds a package or storage limit. Reduce the file size and try again.',
@@ -121,10 +118,16 @@ export const miniAppsEnUS = {
   status: 'Release status',
   importOwner: 'Import into',
   defaults: 'Organization defaults',
-  audience: 'Publish to',
-  managers: 'Managers only',
-  members: 'Organization members',
   defaultEnabled: 'Enabled by default',
+  grant: 'Grant access',
+  grants: 'App access',
+  granted: 'App access granted.',
+  revokeGrantPrompt:
+    'Revoke access to “{resource}” for “{target}”? Users who lose their last access right immediately lose access, and their share links, linked chats, and personal keys are cleared.',
+  grantScope:
+    'Organization grants include all members of that organization and its suborganizations. Grants allow use of published versions only.',
+  grantHint:
+    'Publishing does not change access. Only managers and users with a grant can use this app.',
   externalSharing: 'Allow members to share externally',
   externalRisk: 'Turning this off revokes all links that members created for this app.',
   historical: 'Earlier snapshot',

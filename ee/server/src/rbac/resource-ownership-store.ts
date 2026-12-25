@@ -37,6 +37,22 @@ export class ResourceOwnershipStore {
     return storedOwnership(rows[0]);
   }
 
+  async miniApp(
+    id: string,
+    query: Pick<PoolConnection, 'execute'> = this.database.raw,
+    lock = false
+  ) {
+    const [rows] = await query.execute<RowDataPacket[]>(
+      `SELECT COALESCE(s.manifest->>'$.name',s.manifest->>'$.shortName',a.id) AS display_name,
+        IF(a.organization_id IS NULL,'PERSONAL','ORGANIZATION') AS owner_type,
+        a.owner_user_id,a.organization_id AS owner_organization_id FROM mini_apps a
+        JOIN mini_app_snapshots s ON s.id=a.draft_id AND s.app_id=a.id
+       WHERE a.id=? AND a.deleted_at IS NULL${lock ? ' FOR UPDATE OF a' : ''}`,
+      [id]
+    );
+    return storedOwnership(rows[0]);
+  }
+
   async model(
     modelId: string,
     query: Pick<PoolConnection, 'execute'> = this.database.raw,

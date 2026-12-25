@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { type Component, computed, onMounted, ref, shallowRef, watch } from 'vue';
 import '../../styles/management-detail.css';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
@@ -30,7 +30,18 @@ import MiniAppIcon from './MiniAppIcon.vue';
 import MiniAppShares from './MiniAppShares.vue';
 const sharing = shallowRef<MiniAppSummary>();
 const settings = shallowRef<{ app: MiniAppSummary; draft: boolean; defaults?: boolean }>();
-const props = defineProps<{ writable?: boolean }>();
+const props = defineProps<{
+  writable?: boolean;
+  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+  grantDialog?: Component;
+}>();
+const grants = ref<{ open(app: { miniAppId: string; name: string }): Promise<void> }>();
+function openGrants(app: MiniAppSummary) {
+  return grants.value?.open({
+    miniAppId: app.appId,
+    name: app.draft.name || app.draft.shortName || app.appId
+  });
+}
 const catalog = useMiniAppCatalog();
 const navigation = inject(settingsNavigationKey, undefined);
 function download(app: MiniAppSummary) {
@@ -93,11 +104,7 @@ const list = computed(() =>
         ? 'unpublished'
         : app.publishedSnapshotId === app.draftSnapshotId
           ? 'published'
-          : 'changed',
-      audience:
-        app.organizationId && app.published
-          ? t(app.members ? 'miniApps.members' : 'miniApps.managers')
-          : '—'
+          : 'changed'
     }))
 );
 const selectedId = ref<string>();
@@ -267,13 +274,7 @@ function canPublish(app: MiniAppSummary) {
             ></template
           ></MarTableColumn
         >
-        <MarTableColumn
-          v-if="enterprise"
-          prop="audience"
-          min-width="105"
-          :label="t('miniApps.range')"
-        />
-        <MarTableColumn min-width="286" :label="t('miniApps.actions')"
+        <MarTableColumn :min-width="enterprise ? 354 : 286" :label="t('miniApps.actions')"
           ><template #default="{ row: { app } }">
             <div @click.stop class="mar-row-actions" :aria-busy="pending.has(app.appId)">
               <MarButton
@@ -286,6 +287,14 @@ function canPublish(app: MiniAppSummary) {
               <MarButton link icon="settings" @click="settings = { app, draft: false }">{{
                 t('miniApps.settings')
               }}</MarButton>
+              <MarButton
+                v-if="grantDialog && app.organizationId && app.canManage"
+                link
+                icon="share"
+                :disabled="!writable || !grants || pending.has(app.appId)"
+                @click="openGrants(app)"
+                >{{ t('miniApps.grant') }}</MarButton
+              >
               <MarButton
                 v-if="app.canManage"
                 link
@@ -351,11 +360,6 @@ function canPublish(app: MiniAppSummary) {
             >{{ t('miniApps.' + detail.state) }}</MarTag
           ></MarDescriptionsItem
         >
-        <MarDescriptionsItem
-          v-if="detail.app.organizationId && detail.app.published"
-          :label="t('miniApps.range')"
-          >{{ detail.audience }}</MarDescriptionsItem
-        >
       </MarDescriptions>
       <template #footer>
         <div class="detail-actions">
@@ -390,11 +394,11 @@ function canPublish(app: MiniAppSummary) {
           >
           <template v-if="detail.app.canManage">
             <MarButton
-              v-if="detail.app.organizationId && detail.app.published && !canPublish(detail.app)"
-              icon="send"
-              :disabled="!writable"
-              @click="operation = { kind: 'publish', app: detail.app }"
-              >{{ t('miniApps.adjustRange') }}</MarButton
+              v-if="grantDialog && detail.app.organizationId"
+              icon="share"
+              :disabled="!writable || !grants"
+              @click="openGrants(detail.app)"
+              >{{ t('miniApps.grant') }}</MarButton
             >
             <MarButton
               v-if="detail.app.published && canPublish(detail.app)"
@@ -437,6 +441,13 @@ function canPublish(app: MiniAppSummary) {
         <MarButton @click="selectedId = undefined">{{ t('miniApps.close') }}</MarButton></template
       ></MarDialog
     >
+    <component
+      v-if="grantDialog && enterprise"
+      :is="grantDialog"
+      ref="grants"
+      :request="request"
+      :writable="writable"
+    />
     <MiniAppOperation
       v-if="operation"
       v-bind="operation"

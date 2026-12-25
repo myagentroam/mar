@@ -1,6 +1,7 @@
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { AuthorizationProvider } from '../product/product-policy.js';
+import { loadPermissionMatrix } from './permission-matrix.js';
 import type { GrantResourceType } from './resource-grant-contracts.js';
 
 export function resourceGrantAccessPredicate(
@@ -12,10 +13,64 @@ export function resourceGrantAccessPredicate(
   return `EXISTS (
     SELECT 1 FROM resource_grants grant_record
     WHERE grant_record.resource_type='${resourceType}' AND ${resourceMatch}
-      AND ((grant_record.target_type='USER' AND grant_record.target_user_id=${actorUserExpression})
-        OR (grant_record.target_type='ORGANIZATION'
-          AND grant_record.target_organization_id IN (${actorOrganizationIds})))
+      AND ${grantTargetPredicate(actorUserExpression, actorOrganizationIds)}
   )`;
+}
+
+function grantTargetPredicate(actor: string, organizations: string) {
+  return `((grant_record.target_type='USER' AND grant_record.target_user_id=${actor})
+        OR (grant_record.target_type='ORGANIZATION'
+          AND grant_record.target_organization_id IN (${organizations})))`;
+}
+
+const actorOrganizations = `WITH RECURSIVE actor_organizations AS (
+       SELECT organization.id,organization.parent_organization_id
+       FROM users account JOIN organizations organization ON organization.id=account.organization_id
+       WHERE account.id=? AND account.enabled=TRUE
+       UNION ALL
+       SELECT parent.id,parent.parent_organization_id FROM organizations parent
+       JOIN actor_organizations child ON child.parent_organization_id=parent.id
+     )`;
+
+/** Match all app grants in one query, including grants on ancestor organizations. */
+export async function grantedMiniAppIds(db: Pick<PoolConnection, 'execute'>, user: number) {
+  const [rows] = await db.execute<RowDataPacket[]>(
+    `${actorOrganizations} SELECT DISTINCT mini_app_id FROM resource_grants grant_record
+     WHERE grant_record.resource_type='MINI_APP' AND ${grantTargetPredicate('?', 'SELECT id FROM actor_organizations')}`,
+    [user, user]
+  );
+  return rows.map((row) => String(row.mini_app_id));
+}
+
+const appManagerRoles = [...loadPermissionMatrix().grants]
+  .filter(([, permissions]) => permissions.get('ORG_MANAGE')?.has('ORG_SUBTREE'))
+  .map(([role]) => role);
+
+/** A lifecycle snapshot, never an admission check. Suspended accounts still own
+ * delegated state, so include them when comparing durable grants and roles. */
+export async function miniAppEntitlements(db: PoolConnection, users: number[], apps: string[]) {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `WITH RECURSIVE lineage AS (
+      SELECT id AS org,id AS ancestor FROM organizations
+      UNION ALL SELECT l.org,o.parent_organization_id FROM lineage l
+        JOIN organizations o ON o.id=l.ancestor WHERE o.parent_organization_id IS NOT NULL
+    ), actors AS (SELECT id,role,organization_id FROM users WHERE id IN (?))
+    SELECT actor.id,app.id AS app_id,1 AS manages FROM actors actor
+      JOIN lineage l ON l.ancestor=actor.organization_id
+      JOIN mini_apps app ON app.organization_id=l.org
+      WHERE actor.role IN (?) AND app.id IN (?)
+    UNION SELECT actor.id,grant_record.mini_app_id,0 AS manages FROM actors actor
+      JOIN resource_grants grant_record ON grant_record.resource_type='MINI_APP'
+      AND ${grantTargetPredicate('actor.id', 'SELECT ancestor FROM lineage WHERE org=actor.organization_id')}
+      WHERE grant_record.mini_app_id IN (?)`,
+    [users, appManagerRoles, apps, apps]
+  );
+  const result = new Map(users.map((user) => [user, new Map<string, boolean>()]));
+  for (const row of rows) {
+    const rights = result.get(Number(row.id))!;
+    if (row.manages || !rights.has(row.app_id)) rights.set(row.app_id, Boolean(row.manages));
+  }
+  return result;
 }
 
 /** Shared resource-grant lookup for single-resource and proxy access checks. */
@@ -52,14 +107,7 @@ export async function hasResourceGrant(
     `grant_record.resource_key=? ${ownershipPredicate}`
   );
   const [rows] = await (connection ?? database.raw).execute<RowDataPacket[]>(
-    `WITH RECURSIVE actor_organizations AS (
-       SELECT organization.id,organization.parent_organization_id
-       FROM users account JOIN organizations organization ON organization.id=account.organization_id
-       WHERE account.id=? AND account.enabled=TRUE
-       UNION ALL
-       SELECT parent.id,parent.parent_organization_id FROM organizations parent
-       JOIN actor_organizations child ON child.parent_organization_id=parent.id
-     ) SELECT 1 WHERE ${grantPredicate} LIMIT 1`,
+    `${actorOrganizations} SELECT 1 WHERE ${grantPredicate} LIMIT 1`,
     [
       actorUserId,
       key,

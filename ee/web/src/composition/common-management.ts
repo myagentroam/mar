@@ -207,5 +207,12 @@ export function createCommonManagementPages(
       })
     }
   };
-  return createSharedPages().map((page) => ({ ...page, ...extensions[page.id] }));
+  const grantDialog = defineAsyncComponent(
+    () => import('../view/settings/ConnectorGrantExtension.vue')
+  );
+  return createSharedPages().map((page) => {
+    if (page.id === 'mini-apps')
+      return { ...page, props: (context) => ({ ...page.props(context), grantDialog }) };
+    return { ...page, ...extensions[page.id] };
+  });
 }

@@ -15,7 +15,6 @@ export interface MiniAppRow extends RowDataPacket {
   personal_enabled: number | null;
   default_enabled: number;
   external_sharing: number;
-  members: number;
   defaults_json: ReturnType<typeof applyMiniAppSettings> | null;
   policy_revision: number;
   pin_order: number | null;
@@ -33,30 +32,39 @@ export class MiniAppSnapshotConflict extends Error {
 export class MiniAppAccess {
   constructor(
     readonly organizations: MiniAppOrganizations = async () => ({ member: null, managed: [] }),
-    readonly lockOrganizationTree?: (db: PoolConnection) => Promise<void>
+    readonly lockOrganizationTree?: (db: PoolConnection) => Promise<void>,
+    readonly removeGrants?: (db: PoolConnection, id: string) => Promise<void>
   ) {}
   async visible(db: Db, user: number, id?: string, lock = false) {
-    const { member, managed } = await this.organizations(user, 'release' in db ? db : undefined);
-    const scope = [...new Set([...managed, ...(member === null ? [] : [member])])];
+    const { managed, granted = [] } = await this.organizations(
+      user,
+      'release' in db ? db : undefined
+    );
+    const scope = ['a.owner_user_id=?'];
+    if (managed.length) scope.push(`a.organization_id IN (${managed.map(() => '?').join(',')})`);
+    if (granted.length)
+      scope.push(
+        `(a.organization_id IS NOT NULL AND a.published_id IS NOT NULL AND a.id IN (${granted.map(() => '?').join(',')}))`
+      );
     const [rows] = await db.execute<MiniAppRow[]>(
       `SELECT a.id,a.organization_id,a.draft_id,a.published_id,u.enabled AS personal_enabled,a.release_generation,
-    COALESCE(u.enabled,p.default_enabled,1) AS enabled,u.pin_order,p.members,p.default_enabled,
+    COALESCE(u.enabled,p.default_enabled,1) AS enabled,u.pin_order,p.default_enabled,
     p.external_sharing,p.defaults_json,p.revision AS policy_revision
     FROM mini_apps a JOIN users actor ON actor.id=? AND actor.enabled=1 LEFT JOIN mini_app_users u ON u.app_id=a.id AND u.user_id=actor.id
     LEFT JOIN mini_app_policies p ON p.app_id=a.id
-    WHERE a.deleted_at IS NULL AND (a.owner_user_id=?${scope.length ? ' OR a.organization_id IN (' + scope.map(() => '?').join(',') + ')' : ''})` +
+    WHERE a.deleted_at IS NULL AND (${scope.join(' OR ')})` +
         (id ? ' AND a.id=?' : ' ORDER BY a.updated_at DESC,a.id') +
         // Account deletion and membership changes take the exclusive actor lock.
         // Never upgrade a shared account lock while competing for the same app.
         (lock ? ' FOR SHARE OF actor FOR UPDATE OF a,u,p' : ''),
-      [user, user, ...scope, ...(id ? [id] : [])]
+      [user, user, ...managed, ...granted, ...(id ? [id] : [])]
     );
     return rows.filter((row) => {
       const personal = row.organization_id === null;
       row.canManage = personal || managed.includes(row.organization_id!);
       row.canShare = personal || !!row.external_sharing;
       if (row.canManage) return true;
-      if (!row.members || !row.published_id || member !== row.organization_id) return false;
+      if (!row.published_id) return false;
       row.draft_id = row.published_id;
       return true;
     });

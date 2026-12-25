@@ -1,3 +1,4 @@
+import type { MiniAppAccessChanges } from '@myagentroam/server-core/mini-apps';
 import type { PoolConnection } from 'mysql2/promise';
 import {
   emitAuditAfterCommit,
@@ -30,10 +31,7 @@ export class EnterpriseUserService {
     private readonly database: MysqlServerDatabase,
     private readonly authorization: AuthorizationProvider,
     private readonly now: () => number = Date.now,
-    private readonly miniApps?: {
-      move(db: PoolConnection, user: number, from: number, to: number): Promise<string[]>;
-      removed(user: number, ids: string[]): void;
-    }
+    private readonly miniApps?: MiniAppAccessChanges
   ) {}
 
   async list(
@@ -187,7 +185,6 @@ export class EnterpriseUserService {
     );
     const connection = await this.database.raw.getConnection();
     let membershipChanged: boolean;
-    let removed: string[] = [];
     try {
       await connection.beginTransaction();
       await lockOrganizationReference(connection, 1, true);
@@ -216,6 +213,9 @@ export class EnterpriseUserService {
       membershipChanged =
         !fixedAdmin &&
         (before[0]?.['role'] !== role || before[0]?.['organization_id'] !== organizationId);
+      const reconcile = membershipChanged
+        ? await this.miniApps?.(connection, { user: targetUserId })
+        : undefined;
       const [result] = await connection.execute<ResultSetHeader>(
         fixedAdmin
           ? `UPDATE users SET email=?,nickname=?,updated_at=? WHERE id=? AND is_fixed_admin=TRUE`
@@ -232,9 +232,7 @@ export class EnterpriseUserService {
       );
       if (result.affectedRows !== 1) throw new Error('USER_NOT_FOUND_OR_PROTECTED');
       if (membershipChanged) await revokeOutOfScopeResourceGrants(connection);
-      const previous = Number(before[0]?.['organization_id']);
-      if (this.miniApps && previous !== organizationId)
-        removed = await this.miniApps.move(connection, targetUserId, previous, organizationId);
+      const notify = await reconcile?.();
       emitAuditAfterCommit(this.database, connection, {
         eventType: 'user.updated',
         actorUserId,
@@ -249,6 +247,7 @@ export class EnterpriseUserService {
       });
       await connection.commit();
       commitMysqlAudits(connection);
+      notify?.();
     } catch (error) {
       discardMysqlAudits(connection);
       await connection.rollback();
@@ -256,7 +255,6 @@ export class EnterpriseUserService {
     } finally {
       connection.release();
     }
-    this.miniApps?.removed(targetUserId, removed);
     return { user: await this.get(targetUserId), membershipChanged };
   }
 

@@ -1,3 +1,4 @@
+import type { MiniAppAccessChanges } from '@myagentroam/server-core/mini-apps';
 import { randomUUID } from 'node:crypto';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 import {
@@ -36,7 +37,8 @@ export class ResourceGrantService {
         connection: Pick<PoolConnection, 'execute'>
       ): Promise<void>;
     },
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly miniApps?: MiniAppAccessChanges
   ) {
     this.ownership = new ResourceOwnershipStore(database);
   }
@@ -114,23 +116,30 @@ export class ResourceGrantService {
           );
       }
       const id = randomUUID();
+      const reconcile =
+        resourceType === 'MINI_APP'
+          ? await this.miniApps?.(connection, {
+              appId: resourceId,
+              ...(target.targetType === 'USER'
+                ? { user: target.targetUserId }
+                : { organization: target.targetOrganizationId })
+            })
+          : undefined;
       await this.insertGrant(
         id,
         resourceType,
-        resourceType === 'NODE' || resourceType === 'WORKSPACE' ? resourceId : null,
+        resourceId,
         workspaceId,
-        resourceType === 'MODEL' ? resourceId : null,
-        resourceType === 'CONNECTOR' ? resourceId : null,
-        resourceType === 'NETWORK_PROXY' ? resourceId : null,
-        resourceType === 'TEMPLATE' ? resourceId : null,
         target,
         scope.organizationId,
         actorUserId,
         scope.role,
         connection
       );
+      const notify = await reconcile?.();
       await connection.commit();
       commitMysqlAudits(connection);
+      notify?.();
       emitAudit(
         this.database,
         resourceAuditEvent(
@@ -162,15 +171,17 @@ export class ResourceGrantService {
     type: GrantResourceType,
     id: string,
     workspaceId: string | null,
-    connection: Pick<PoolConnection, 'execute'>
+    connection: Pick<PoolConnection, 'execute'>,
+    lock = true
   ): Promise<ResourceOwnershipSnapshot | TemplateHostingNodeSnapshot | undefined> {
-    if (type === 'NODE') return this.ownership.node(id, true, connection, true);
+    if (type === 'NODE') return this.ownership.node(id, lock, connection, lock);
     if (type === 'WORKSPACE')
-      return this.ownership.workspace(id, workspaceId ?? '', connection, true);
-    if (type === 'MODEL') return this.ownership.model(id, connection, true);
-    if (type === 'CONNECTOR') return this.ownership.connector(id, connection, true);
-    if (type === 'NETWORK_PROXY') return this.ownership.networkProxy(id, connection, true);
-    return this.ownership.templateHostingNode(id, connection, true);
+      return this.ownership.workspace(id, workspaceId ?? '', connection, lock);
+    if (type === 'MINI_APP') return this.ownership.miniApp(id, connection, lock);
+    if (type === 'MODEL') return this.ownership.model(id, connection, lock);
+    if (type === 'CONNECTOR') return this.ownership.connector(id, connection, lock);
+    if (type === 'NETWORK_PROXY') return this.ownership.networkProxy(id, connection, lock);
+    return this.ownership.templateHostingNode(id, connection, lock);
   }
 
   async listGrants(
@@ -179,58 +190,24 @@ export class ResourceGrantService {
     resourceId: string,
     workspaceId: string | null
   ): Promise<readonly object[]> {
-    if (
-      resourceType === 'MODEL' ||
-      resourceType === 'CONNECTOR' ||
-      resourceType === 'NETWORK_PROXY' ||
-      resourceType === 'TEMPLATE'
-    ) {
+    if (resourceType === 'TEMPLATE') {
+      await this.requireTemplateAdmin(actorUserId);
+      if (!(await this.templateExists(resourceId))) throw new Error('RESOURCE_NOT_FOUND');
+    } else {
+      const resource = await this.grantResource(
+        resourceType,
+        resourceId,
+        workspaceId,
+        this.database.raw,
+        false
+      );
+      if (!resource) throw new Error('RESOURCE_NOT_FOUND');
       if (
-        resourceType === 'MODEL' ||
-        resourceType === 'CONNECTOR' ||
-        resourceType === 'NETWORK_PROXY'
-      ) {
-        const resource =
-          resourceType === 'MODEL'
-            ? await this.ownership.model(resourceId)
-            : resourceType === 'CONNECTOR'
-              ? await this.ownership.connector(resourceId)
-              : await this.ownership.networkProxy(resourceId);
-        if (resource === undefined) throw new Error('RESOURCE_NOT_FOUND');
-        if (resource.ownerType === 'PERSONAL') throw new Error('PERSONAL_RESOURCE_NOT_SHAREABLE');
-        await requireOwnershipManagement(
-          this.authorization,
-          actorUserId,
-          resource,
-          'RESOURCE_GRANT_MANAGE'
-        );
-      } else await this.requireTemplateAdmin(actorUserId);
-      const exists =
-        resourceType === 'MODEL'
-          ? await this.modelExists(resourceId)
-          : resourceType === 'CONNECTOR'
-            ? (await this.ownership.connector(resourceId)) !== undefined
-            : resourceType === 'NETWORK_PROXY'
-              ? (await this.ownership.networkProxy(resourceId)) !== undefined
-              : await this.templateExists(resourceId);
-      if (!exists) throw new Error('RESOURCE_NOT_FOUND');
-    }
-    const resource =
-      resourceType === 'MODEL' ||
-      resourceType === 'CONNECTOR' ||
-      resourceType === 'NETWORK_PROXY' ||
-      resourceType === 'TEMPLATE'
-        ? undefined
-        : resourceType === 'NODE'
-          ? await this.ownership.node(resourceId)
-          : await this.ownership.workspace(resourceId, workspaceId ?? '');
-    if (
-      resourceType !== 'MODEL' &&
-      resourceType !== 'CONNECTOR' &&
-      resourceType !== 'NETWORK_PROXY' &&
-      resourceType !== 'TEMPLATE'
-    ) {
-      if (resource === undefined) throw new Error('RESOURCE_NOT_FOUND');
+        resource.ownerType === 'PERSONAL' &&
+        resourceType !== 'NODE' &&
+        resourceType !== 'WORKSPACE'
+      )
+        throw new Error('PERSONAL_RESOURCE_NOT_SHAREABLE');
       await requireOwnershipManagement(
         this.authorization,
         actorUserId,
@@ -252,6 +229,7 @@ export class ResourceGrantService {
       ...(resourceType === 'MODEL' ? { modelId: resourceId } : {}),
       ...(resourceType === 'CONNECTOR' ? { connectorId: resourceId } : {}),
       ...(resourceType === 'NETWORK_PROXY' ? { networkProxyId: resourceId } : {}),
+      ...(resourceType === 'MINI_APP' ? { miniAppId: resourceId } : {}),
       ...(resourceType === 'TEMPLATE' ? { templateId: resourceId } : {}),
       targetType: row['target_type'],
       ...(row['target_user_id'] === null ? {} : { targetUserId: Number(row['target_user_id']) }),
@@ -279,7 +257,7 @@ export class ResourceGrantService {
       await connection.beginTransaction();
       await lockOrganizationReference(connection, 1);
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT resource_type,node_id,workspace_id,model_id,connector_id,network_proxy_id,template_id,target_type,target_user_id,target_organization_id
+        `SELECT resource_type,node_id,workspace_id,model_id,connector_id,network_proxy_id,template_id,mini_app_id,target_type,target_user_id,target_organization_id
          FROM resource_grants WHERE id=? FOR UPDATE`,
         [grantId]
       );
@@ -287,7 +265,8 @@ export class ResourceGrantService {
       if (grant === undefined) throw new Error('RESOURCE_GRANT_NOT_FOUND');
       const type = grant['resource_type'] as GrantResourceType;
       const id = String(
-        grant['template_id'] ??
+        grant['mini_app_id'] ??
+          grant['template_id'] ??
           grant['network_proxy_id'] ??
           grant['connector_id'] ??
           grant['model_id'] ??
@@ -312,13 +291,24 @@ export class ResourceGrantService {
           connection
         );
       }
+      const reconcile =
+        type === 'MINI_APP'
+          ? await this.miniApps?.(connection, {
+              appId: id,
+              ...(grant['target_type'] === 'USER'
+                ? { user: Number(grant['target_user_id']) }
+                : { organization: Number(grant['target_organization_id']) })
+            })
+          : undefined;
       const [result] = await connection.execute<ResultSetHeader>(
         'DELETE FROM resource_grants WHERE id=?',
         [grantId]
       );
       if (result.affectedRows !== 1) throw new Error('RESOURCE_GRANT_NOT_FOUND');
+      const notify = await reconcile?.();
       await connection.commit();
       commitMysqlAudits(connection);
+      notify?.();
       emitAudit(
         this.database,
         resourceAuditEvent(
@@ -365,14 +355,6 @@ export class ResourceGrantService {
     return organizationId;
   }
 
-  private async modelExists(modelId: string): Promise<boolean> {
-    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
-      'SELECT id FROM mar_agent_models WHERE id=?',
-      [modelId]
-    );
-    return rows.length === 1;
-  }
-
   private async templateExists(templateId: string): Promise<boolean> {
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       'SELECT id FROM conversation_templates WHERE id=?',
@@ -394,12 +376,8 @@ export class ResourceGrantService {
   private async insertGrant(
     id: string,
     resourceType: GrantResourceType,
-    nodeId: string | null,
+    resourceId: string,
     workspaceId: string | null,
-    modelId: string | null,
-    connectorId: string | null,
-    networkProxyId: string | null,
-    templateId: string | null,
     target: GrantTarget,
     grantScopeOrganizationId: number,
     actorUserId: number,
@@ -408,19 +386,20 @@ export class ResourceGrantService {
   ): Promise<void> {
     await connection.execute(
       `INSERT INTO resource_grants
-       (id,resource_type,node_id,workspace_id,model_id,connector_id,network_proxy_id,template_id,target_type,target_user_id,
+       (id,resource_type,node_id,workspace_id,model_id,connector_id,network_proxy_id,template_id,mini_app_id,target_type,target_user_id,
         target_organization_id,grant_scope_organization_id,created_by_user_id,
         created_by_role,created_at,resource_key,target_key)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         id,
         resourceType,
-        nodeId,
+        resourceType === 'NODE' || resourceType === 'WORKSPACE' ? resourceId : null,
         workspaceId,
-        modelId,
-        connectorId,
-        networkProxyId,
-        templateId,
+        resourceType === 'MODEL' ? resourceId : null,
+        resourceType === 'CONNECTOR' ? resourceId : null,
+        resourceType === 'NETWORK_PROXY' ? resourceId : null,
+        resourceType === 'TEMPLATE' ? resourceId : null,
+        resourceType === 'MINI_APP' ? resourceId : null,
         target.targetType,
         target.targetType === 'USER' ? target.targetUserId : null,
         target.targetType === 'ORGANIZATION' ? target.targetOrganizationId : null,
@@ -428,11 +407,7 @@ export class ResourceGrantService {
         actorUserId,
         role,
         this.now(),
-        resourceKey(
-          resourceType,
-          templateId ?? networkProxyId ?? connectorId ?? modelId ?? nodeId ?? '',
-          workspaceId
-        ),
+        resourceKey(resourceType, resourceId, workspaceId),
         target.targetType === 'USER'
           ? `USER:${target.targetUserId}`
           : `ORGANIZATION:${target.targetOrganizationId}`

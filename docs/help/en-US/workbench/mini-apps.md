@@ -5,7 +5,7 @@ lastUpdated: 2026-12-25
 
 # MAR Mini Apps
 
-Open **MAR Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager about its audience.
+Open **MAR Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager to check access for you or your organization.
 
 When you reopen a widget in the same tab, you can usually pick up where you left off. The workbench keeps up to three recently used widgets open. A widget may reload after a page refresh, an app update, or a long period of inactivity. Save important changes as you go.
 
@@ -21,7 +21,7 @@ When the versions differ, **App** shows the published version and **Current exte
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
-Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. For example, import Notes, leave it enabled by default, and publish it to organization members so it appears in their launchers. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.
+Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. For example, import Notes, leave it enabled by default, publish it, and grant access to the target organization so it appears in their launchers. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.
 
 ## Enable an extension {#extensions}
 
@@ -39,13 +39,18 @@ A red exclamation mark above **MAR Bot** means you have unread notifications. Th
 
 **Preview only code you trust.** Previews use your real data, configured keys, and linked chat. Discarding a draft does not undo writes or requests.
 
-Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and choose its audience under **Admin → MAR Mini Apps**. Chat data commands access only your own records.
+Apps created in chat are personal. The Agent publishes a personal app only when you explicitly ask. Organization managers can ask the Agent to edit and preview an existing organization draft, but must publish it and manage access manually under **Admin → MAR Mini Apps**. Chat data commands access only your own records.
 
 For a one-off tool, use the draft on the card without publishing. To keep working on it, tell the Agent which app to edit, even in a different chat. If someone else changed the draft, review and merge both sets of changes first.
 
 1. In a supported chat, ask the Agent to create an app. When the reply ends, select **Preview** or **Preview widget** on the card below it. Selecting the app name opens the same preview. For an extension-only app, select **Preview extension** and confirm. For apps with a standalone page, select **Open independently** to preview that snapshot in a new tab. If the Agent updates the same app several times in one turn, only the last delivery appears. The preview shows its own name and icon without changing the installed app. Alternatively, select **Import ZIP** under **Admin → MAR Mini Apps**. Check the owner, choose the archive, then select **Import ZIP**. If the result is uncertain, retry in the same dialog instead of creating another app. Put the entry file at the archive root, not inside another folder.
 2. Open **Settings** and enter the required values. If you see **No setup needed for this app**, close the dialog. Only apps that declare chat access offer a chat selector. Linking a chat lets the app send requests with that chat’s existing permissions without asking each time. Keep API keys out of source files and messages.
-3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Organization managers choose managers only or organization members, then confirm with **Publish**. If the draft matches the release, use **Change audience** in the app details. Each member has separate data. Personal settings override organization defaults. Leaving the organization clears shares, chat links, and personal keys. Rejoin the same organization and regain access within 30 days to recover retained data.
+3. Anyone with the standalone address can see the published name and icon. Keep sensitive information out of both. Preview the app, then select **Publish**. Only you can use your personal apps. Without grants, only managers can use an organization app. Publishing, updating, and unpublishing preserve existing grants.
+4. For an organization app, select **Grant access** in the row or app details. Choose a user or organization and confirm. **An organization grant includes all its suborganizations. Selecting the root organization gives everyone in the enterprise access.** You can grant access before publishing. Recipients can find the release in **Settings → My apps**. A grant does not give them management or source download rights.
+
+On upgrade, apps previously published to **Organization members** become available to the owning organization and all its suborganizations. To narrow access, review and revoke the grant under **Grant access**, then grant access to specific users or organizations as needed. Revoking one grant does not cancel other direct or inherited grants.
+
+Losing your last access right clears your share links, linked chat, and personal keys. Regain access within 30 days to recover retained data and non-sensitive preferences. You must re-enter keys, link the chat again, and create new links.
 
 Under **Admin → MAR Mini Apps**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, swipe horizontally within the table to see more columns and actions. Managers can preview drafts even before publication or with personal access turned off.
 
@@ -56,7 +61,7 @@ If you have unpublished changes, download the draft first or choose **Save as ne
 
 Both options preserve your original. Configure and publish the organization copy separately. It does not inherit your data, shares, or linked chat.
 
-To update an existing app, select **Update ZIP** from that app’s details instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. Select **Publish update** in the details without unpublishing first. New visits and existing share links open the new release. If a conflict occurs, close the dialog, refresh, and check the latest version and audience before retrying.
+To update an existing app, select **Update ZIP** from that app’s details instead of importing a new one. Download any draft changes you need first: the update replaces the entire draft. Select **Publish update** in the details without unpublishing first. New visits and existing share links open the new release. If a conflict occurs, close the dialog, refresh, and check the latest version before retrying.
 
 - **Pause your access**: Disable **App** in the **My apps** list. This hides the app from your launcher and pauses your links without changing other members’ own access. Turning it back on restores unexpired links that have not been revoked.
 - **Take the app offline for everyone**: Select **Unpublish** in the app row and confirm. Live access ends and all share links are permanently revoked. The draft, settings and data remain. Create new links after republishing.

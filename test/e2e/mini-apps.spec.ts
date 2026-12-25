@@ -1625,7 +1625,7 @@ test('Chat preview navigates a fresh browser page directly for each surface with
   }
 });
 
-test('Mini App management separates audience selection from publishing and protects drafts', async ({
+test('Mini App management separates grants from publishing and protects drafts', async ({
   page,
   owner
 }) => {
@@ -1647,14 +1647,13 @@ test('Mini App management separates audience selection from publishing and prote
       enabled: true,
       personalEnabled: null,
       pinOrder: null,
-      members: false,
       draftSnapshotId: 'current',
       publishedSnapshotId: 'prior',
       activeShares: 2
     }
   ];
   let team = '产品组';
-  let audience = '';
+  let publications = 0;
   await page.route('**' + root, (route) => route.fulfill({ json: { items: apps } }));
   await page.route('**' + root + '/organizations', (route) =>
     route.fulfill({
@@ -1669,8 +1668,11 @@ test('Mini App management separates audience selection from publishing and prote
     })
   );
   await page.route('**' + root + '/*/publish', (route) => {
-    expect(route.request().postDataJSON().expectedAudience).toBe('managers');
-    audience = route.request().postDataJSON().audience;
+    expect(route.request().postDataJSON()).toEqual({
+      snapshotId: 'current',
+      expectedPublishedSnapshotId: 'prior'
+    });
+    publications++;
     return route.fulfill({ json: {} });
   });
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
@@ -1681,9 +1683,20 @@ test('Mini App management separates audience selection from publishing and prote
     .getByRole('row')
     .or(manager.getByRole('listitem'))
     .filter({ hasText: '项目周报' });
+  await page.route('**/api/resource-grants?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('resourceType')).toBe('MINI_APP');
+    expect(query.get('miniAppId')).toBe(apps[0]!.appId);
+    return route.fulfill({ json: { grants: [] } });
+  });
+  await row.getByRole('button', { name: '授权', exact: true }).click();
+  const grants = page.getByRole('dialog', { name: '应用授权' });
+  await expect(grants.getByText(/所有下级组织/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(grants).not.toBeVisible();
   const dialog = page.getByRole('dialog', { name: '发布新版' });
   const details = page.getByRole('dialog', { name: '应用详情' });
-  await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '授权', exact: true })).toBeVisible();
   await expect(row.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
   await expect(manager.getByText('版本', { exact: true })).toBeVisible();
   await expect(row.getByText('1.1.0', { exact: true })).toBeVisible();
@@ -1728,8 +1741,8 @@ test('Mini App management separates audience selection from publishing and prote
   await details.getByRole('button', { name: '发布新版' }).click();
   await expect(dialog.getByText(/研发中心 \/ 产品组/)).toBeVisible();
   await expect(dialog.getByText(/2 个有效分享链接/)).toBeVisible();
-  await dialog.getByText('本组织成员', { exact: true }).click();
-  expect(audience).toBe('');
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  expect(publications).toBe(0);
   await page.route(
     '**' + root + '/*/publish',
     (route) => route.fulfill({ status: 400, json: { error: 'APP_REQUEST_INVALID' } }),
@@ -1738,20 +1751,20 @@ test('Mini App management separates audience selection from publishing and prote
   await dialog.getByRole('button', { name: '发布新版', exact: true }).click();
   await expect(dialog.getByRole('alert')).toBeVisible();
   await expect(dialog.getByRole('alert')).not.toContainText('ZIP');
-  await expect(dialog.getByRole('radio', { name: '本组织成员' })).toBeChecked();
+  await expect(dialog.getByText(/发布不会更改授权/)).toBeVisible();
   await page.route(
     '**' + root + '/*/publish',
     (route) => route.fulfill({ status: 409, json: { error: { code: 'APP_CONFLICT' } } }),
     { times: 1 }
   );
   await dialog.getByRole('button', { name: '发布新版', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('版本或发布范围已变化');
+  await expect(dialog.getByRole('alert')).toContainText('版本已变化');
   await page.keyboard.press('Escape');
   await details.getByRole('button', { name: '发布新版' }).click();
-  await dialog.getByText('本组织成员', { exact: true }).click();
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
   await dialog.getByRole('button', { name: '发布新版', exact: true }).click();
   await expect(dialog).not.toBeVisible();
-  expect(audience).toBe('members');
+  expect(publications).toBe(1);
   await details.getByText('关闭', { exact: true }).click();
   const remove = row.getByRole('button', { name: '删除', exact: true });
   await remove.click();
@@ -1820,7 +1833,7 @@ test('Mini App management separates audience selection from publishing and prote
       .toBe(true);
   };
   await expect(row.getByText('研发中心 / 产品组', { exact: true })).toBeVisible();
-  await expect(row.getByText('仅管理者', { exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: '授权', exact: true })).toBeVisible();
   await scrollTable();
   await expect(row.getByRole('button', { name: '预览', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(row.getByRole('button', { name: '撤回' })).toBeInViewport({ ratio: 1 });

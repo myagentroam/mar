@@ -1,3 +1,4 @@
+import { createConnection } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { expect, request, test, type APIRequestContext } from '@playwright/test';
 import { createEnterpriseTestServer } from './support/enterprise-test-server.js';
@@ -155,45 +156,74 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     const { appId, draftSnapshotId: snapshotId } = await manager.call(create(child), 'POST', pack);
     const app = root + '/' + appId;
     await a.call(app, 'GET', undefined, 404);
-    await test.step('organization releases require an audience unavailable to Chat', async () => {
-      await manager.call(
-        app + '/publish',
-        'POST',
-        { snapshotId, expectedPublishedSnapshotId: null },
-        400
-      );
-      expect((await manager.call(app)).publishedSnapshotId).toBeNull();
-    });
-    await manager.call(app + '/publish', 'POST', {
-      snapshotId,
-      expectedPublishedSnapshotId: null,
-      audience: 'members'
-    });
-    await test.step('a stale update cannot reopen an audience narrowed by another manager', async () => {
+    const grants = '/api/resource-grants';
+    const subject = { resourceType: 'MINI_APP', miniAppId: appId };
+    const listGrants = grants + '?resourceType=MINI_APP&miniAppId=' + appId;
+    const release = { snapshotId, expectedPublishedSnapshotId: null };
+    await manager.call(app + '/publish', 'POST', release);
+    await a.call(app, 'GET', undefined, 404);
+    await test.step('publishing never grants access and legacy audience edits fail closed', async () => {
       const reviewed = { snapshotId, expectedPublishedSnapshotId: snapshotId };
-      await manager.call(app + '/publish', 'POST', {
-        ...reviewed,
-        expectedAudience: 'members',
-        audience: 'managers'
-      });
       const update = await manager.call(
         app + '/snapshots?expectedDraftSnapshotId=' + snapshotId,
         'POST',
         pack
       );
       const stale = { ...reviewed, snapshotId: update.draftSnapshotId, audience: 'members' };
-      await manager.call(app + '/publish', 'POST', { ...stale, expectedAudience: 'members' }, 409);
-      await manager.call(app + '/publish', 'POST', stale, 409);
+      await manager.call(app + '/publish', 'POST', { ...stale, expectedAudience: 'members' }, 400);
+      await manager.call(app + '/publish', 'POST', stale, 400);
       await a.call(app, 'GET', undefined, 404);
       await manager.call(app + '/discard-draft', 'POST', {
         ...reviewed,
         snapshotId: update.draftSnapshotId
       });
-      await manager.call(app + '/publish', 'POST', {
-        ...reviewed,
-        expectedAudience: 'managers',
-        audience: 'members'
-      });
+    });
+    await test.step('direct and inherited use grants are independent of management', async () => {
+      const direct = await manager.call(
+        grants,
+        'POST',
+        { ...subject, targetType: 'USER', targetUserId: a.id },
+        201
+      );
+      expect(await a.call(app)).toMatchObject({ canManage: false });
+      await b.call(app, 'GET', undefined, 404);
+      expect(
+        await manager.call(
+          grants,
+          'POST',
+          { ...subject, targetType: 'ORGANIZATION', targetOrganizationId: other },
+          400
+        )
+      ).toMatchObject({ error: { code: 'RBAC_SCOPE_DENIED' } });
+      const leaf = await org('Nested', child);
+      const nested = await user('nested-member', 'MEMBER', leaf);
+      await nested.call(app, 'GET', undefined, 404);
+      const inherited = await manager.call(
+        grants,
+        'POST',
+        { ...subject, targetType: 'ORGANIZATION', targetOrganizationId: parent },
+        201
+      );
+      expect((await manager.call(listGrants)).grants).toHaveLength(2);
+      expect(await nested.call(app)).toMatchObject({ canManage: false });
+      const relocate = (parentOrganizationId: number) =>
+        admin('/api/organizations/' + leaf, 'PATCH', { parentOrganizationId });
+      await relocate(other);
+      await nested.call(app, 'GET', undefined, 404);
+      await relocate(child);
+      expect(await nested.call(app)).toMatchObject({ canManage: false });
+      expect(await b.call(app)).toMatchObject({ canManage: false });
+      await manager.call(grants + '/' + inherited.id, 'DELETE', undefined, 204);
+      await b.call(app, 'GET', undefined, 404);
+      await a.call(app);
+      await manager.call(grants + '/' + direct.id, 'DELETE', undefined, 204);
+      await a.call(app, 'GET', undefined, 404);
+      await manager.call(
+        grants,
+        'POST',
+        { ...subject, targetType: 'ORGANIZATION', targetOrganizationId: child },
+        201
+      );
     });
     expect(await a.call(app)).toMatchObject({ canManage: false, canShare: false });
     await a.call(app + '/snapshots/' + snapshotId + '/source', 'GET', undefined, 404);
@@ -262,11 +292,34 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
         role: 'MEMBER',
         organizationId
       });
-    await move(other);
+    await test.step('an overlapping user grant preserves access across moves until the last grant is revoked', async () => {
+      const direct = await admin(
+        grants,
+        'POST',
+        { ...subject, targetType: 'USER', targetUserId: a.id },
+        201
+      );
+      await move(other);
+      expect((await data(fresh)).status()).toBe(200);
+      expect(await config(fresh, 'secret')).toBe('fixture-value');
+      await test.step('revocation while disabled must not revive shares or secrets on return', async () => {
+        const db = await createConnection(server.databaseUrl);
+        try {
+          await db.execute('UPDATE users SET enabled=0 WHERE id=?', [a.id]);
+          await admin(grants + '/' + direct.id, 'DELETE', undefined, 204);
+          await db.execute('UPDATE users SET enabled=1 WHERE id=?', [a.id]);
+        } finally {
+          await db.end();
+        }
+      });
+    });
     expect((await data(fresh)).status()).toBe(403);
     await open(left.id, 403);
     await a.call(app, 'GET', undefined, 404);
     expect((await data(second)).status()).toBe(200);
+    await move(child);
+    await move(other);
+    await a.call(app, 'GET', undefined, 404);
     await move(child);
     await open(left.id, 403);
     expect((await a.call(app + '/shares')).items).toEqual([]);
@@ -287,7 +340,7 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     await open(right.id, 403);
     await manager.call(app + '/defaults', 'PATCH', { ...defaults, revision: 2 });
     await open(right.id, 403);
-    await test.step('withdrawal closes published runs and grants but preserves drafts and data', async () => {
+    await test.step('withdrawal closes published runs and share links but preserves grants, drafts and data', async () => {
       const grant = await a.call(app + '/shares', 'POST', share);
       const shared = await open(grant.id);
       const ticket = await manager.call(app + '/preview', 'POST', { snapshotId });
@@ -324,8 +377,7 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
       expect((await data(preview)).status()).toBe(200);
       await manager.call(app + '/publish', 'POST', {
         snapshotId,
-        expectedPublishedSnapshotId: null,
-        audience: 'members'
+        expectedPublishedSnapshotId: null
       });
       await open(grant.id, 403);
       expect((await data(run)).status()).toBe(403);
@@ -370,6 +422,27 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
           (await manager.call(app + '/preview', 'POST', { snapshotId, surface: 'standalone' })).url,
           server.baseURL
         ).hash.slice('#preview='.length);
+      const direct = await admin(
+        grants,
+        'POST',
+        { ...subject, targetType: 'USER', targetUserId: manager.id },
+        201
+      );
+      const published = await manager.call(app + '/runtime', 'POST', {});
+      const priorPreview = await manager.call(app + '/runtime', 'POST', { token: await ticket() });
+      const priorTicket = await ticket();
+      const roleChange = (role: string) =>
+        admin('/api/enterprise/users/' + manager.id + '/membership', 'PATCH', {
+          role,
+          organizationId: parent
+        });
+      await roleChange('MEMBER');
+      expect(await manager.call(app)).toMatchObject({ canManage: false });
+      expect((await data(published)).status()).toBe(200);
+      await roleChange('ORG_ADMIN');
+      expect((await data(priorPreview)).status()).toBe(403);
+      await manager.call(app + '/runtime', 'POST', { token: priorTicket }, 403);
+      await admin(grants + '/' + direct.id, 'DELETE', undefined, 204);
       const live = await manager.call(app + '/runtime', 'POST', { token: await ticket() });
       const token = await ticket();
       await admin('/api/enterprise/users/' + manager.id + '/membership', 'PATCH', {
@@ -377,7 +450,9 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
         organizationId: parent
       });
       expect((await data(live)).status()).toBe(403);
-      await manager.call(app + '/runtime', 'POST', { token }, 404);
+      expect(await manager.call(app + '/runtime', 'POST', { token }, 403)).toMatchObject({
+        error: { code: 'APP_PREVIEW_INVALID' }
+      });
       await manager.call(app, 'GET', undefined, 404);
       expect(await b.call(app)).toMatchObject({
         canManage: false,

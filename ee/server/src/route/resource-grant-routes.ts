@@ -7,7 +7,7 @@ import type { MysqlServerDatabase } from '../mysql/server-database.js';
 import type { NodeControl } from '../node-control.js';
 import type { ResourceManagementDirectory } from '../rbac/resource-management-directory.js';
 import type { ResourceGrantService } from '../rbac/resource-grant-service.js';
-import type { GrantTarget } from '../rbac/resource-grant-contracts.js';
+import type { GrantTarget, GrantResourceType } from '../rbac/resource-grant-contracts.js';
 import { databaseError, protectedAdmin, sendError, validCsrf } from '../util/http-request.js';
 
 export function registerResourceGrantRoutes(input: {
@@ -79,6 +79,7 @@ export function registerResourceGrantRoutes(input: {
       networkProxyId?: string;
       connectorId?: string;
       templateId?: string;
+      miniAppId?: string;
     };
   }>('/api/resource-grants', async (request, reply) => {
     const actor = protectedAdmin(database, request, reply);
@@ -107,6 +108,7 @@ export function registerResourceGrantRoutes(input: {
       networkProxyId?: unknown;
       connectorId?: unknown;
       templateId?: unknown;
+      miniAppId?: unknown;
       targetType?: unknown;
       targetUserId?: unknown;
       targetOrganizationId?: unknown;
@@ -168,22 +170,24 @@ function resourceQuery(input: {
   readonly networkProxyId?: unknown;
   readonly connectorId?: unknown;
   readonly templateId?: unknown;
+  readonly miniAppId?: unknown;
 }):
   | {
-      readonly resourceType:
-        'NODE' | 'WORKSPACE' | 'MODEL' | 'CONNECTOR' | 'NETWORK_PROXY' | 'TEMPLATE';
+      readonly resourceType: GrantResourceType;
       readonly resourceId: string;
       readonly workspaceId: string | null;
     }
   | undefined {
   const { resourceType } = input;
   const ids = {
+    MINI_APP: input.miniAppId,
     MODEL: input.modelId,
     TEMPLATE: input.templateId,
     CONNECTOR: input.connectorId,
     NETWORK_PROXY: input.networkProxyId
   };
   if (
+    resourceType === 'MINI_APP' ||
     resourceType === 'MODEL' ||
     resourceType === 'TEMPLATE' ||
     resourceType === 'CONNECTOR' ||
@@ -193,6 +197,8 @@ function resourceQuery(input: {
     if (
       typeof resourceId !== 'string' ||
       !resourceId ||
+      (resourceType === 'MINI_APP' &&
+        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(resourceId)) ||
       input.nodeId !== undefined ||
       input.workspaceId !== undefined ||
       Object.values(ids).filter((id) => id !== undefined).length !== 1

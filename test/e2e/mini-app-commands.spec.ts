@@ -58,6 +58,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     try {
       await migration.up(connection);
       await migration.up(connection);
+      await CORE_MYSQL_MIGRATIONS.find((m) => Number(m.version) === 73)!.up(connection);
     } finally {
       connection.release();
     }
@@ -335,7 +336,9 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     await test.step('organization distribution keeps source, overrides, secrets and grants separate', async () => {
       let time = Date.now();
       const now = () => time;
+      const granted: string[] = [];
       const access = new MiniAppAccess(async (user) => ({
+        granted,
         member: 7,
         managed: user === 1 ? [7] : []
       }));
@@ -362,7 +365,12 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
         7
       );
       await expect(repository.list(2, id)).rejects.toThrow('APP_NOT_FOUND');
-      await repository.changeRelease(1, id, 'publish', version, null, 'members');
+      await expect(
+        repository.changeRelease(1, id, 'publish', version, null, 'agent')
+      ).rejects.toThrow('APP_REQUEST_INVALID');
+      await repository.changeRelease(1, id, 'publish', version, null);
+      await expect(repository.list(2, id)).rejects.toThrow('APP_NOT_FOUND');
+      granted.push(id);
       await repository.save(1, id, version, bundle('hidden'));
       expect((await repository.list(2, id))[0]).toMatchObject({
         canManage: false,
@@ -420,16 +428,16 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       const db = await pool.getConnection();
       try {
         await db.beginTransaction();
-        await membership.move(db, 2, 7, 8);
+        await membership.reconcile(db, 2, [id], []);
         await db.commit();
         expect(await grants.active(ongoing.id)).toBe(false);
         await db.beginTransaction();
-        await membership.move(db, 2, 8, 7);
+        await membership.reconcile(db, 2, [], [id]);
         await db.commit();
         expect(await prefs.config(target, 'key')).toEqual({ value: null });
         expect(await prefs.config(target, 'flag')).toEqual({ value: true });
         await db.beginTransaction();
-        await membership.move(db, 2, 7, 8);
+        await membership.reconcile(db, 2, [id], []);
         await db.commit();
         time += 31 * 86400000;
         await membership.sweep();

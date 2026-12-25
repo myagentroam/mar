@@ -6,6 +6,7 @@ export type MiniAppOrganizations = (
 ) => Promise<{
   member: number | null;
   managed: readonly number[];
+  granted?: readonly string[];
 }>;
 export const miniAppPolicySchema = {
   mini_app_retention: `CREATE TABLE \`mini_app_retention\` (

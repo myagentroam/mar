@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import appSchema from './mini-app-grants-v12.json' with { type: 'json' };
 import proxySchema from './network-proxies-v11.json' with { type: 'json' };
 import {
   CORE_MYSQL_SCHEMA,
@@ -20,10 +21,11 @@ import schema from './enterprise-schema-v10.json' with { type: 'json' };
 import organizationReferences from './core-organization-references.json' with { type: 'json' };
 import releasedHistory from './released-history-v10.json' with { type: 'json' };
 export const ENTERPRISE_MYSQL_SCHEMA_V10: MysqlSchema = schema;
-export const ENTERPRISE_MYSQL_SCHEMA: MysqlSchema = {
+const schemaV11: MysqlSchema = {
   ...ENTERPRISE_MYSQL_SCHEMA_V10,
   ...proxySchema
 };
+export const ENTERPRISE_MYSQL_SCHEMA: MysqlSchema = { ...schemaV11, ...appSchema };
 export const ENTERPRISE_MYSQL_BASELINE_VERSION = 10;
 const enterpriseInstallation = createMysqlBaselineMigration(
   'enterprise_schema_v10',
@@ -71,6 +73,41 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
       }
       await validateMysqlSchema(connection, proxySchema);
     }
+  },
+  {
+    name: 'mini_app_grants',
+    version: 12,
+    minimumCoreVersion: 69,
+    checksum: createHash('sha256').update(JSON.stringify(appSchema)).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [columns] = await connection.query(
+        "SHOW COLUMNS FROM resource_grants LIKE 'mini_app_id'"
+      );
+      if (Array.isArray(columns) && !columns.length) {
+        const constraint = appSchema.resource_grants.split('  CONSTRAINT ')[1]!.split('\n')[0];
+        await connection.query(`ALTER TABLE resource_grants DROP CHECK resource_grants_exact_resource,
+          MODIFY resource_type enum('NODE','WORKSPACE','MODEL','CONNECTOR','TEMPLATE','NETWORK_PROXY','MINI_APP') NOT NULL,
+          ADD mini_app_id char(36) DEFAULT NULL AFTER network_proxy_id,
+          ADD KEY resource_grants_mini_app_idx (mini_app_id), ADD CONSTRAINT ${constraint}`);
+      }
+      await validateMysqlSchema(connection, appSchema);
+      // Consume the legacy flag atomically so retrying cannot resurrect a revoked grant.
+      await connection.query('START TRANSACTION');
+      try {
+        await connection.query(`INSERT INTO resource_grants
+          (id,resource_type,mini_app_id,target_type,target_organization_id,grant_scope_organization_id,
+           created_by_user_id,created_by_role,created_at,resource_key,target_key)
+          SELECT UUID(),'MINI_APP',a.id,'ORGANIZATION',a.organization_id,a.organization_id,
+            (SELECT id FROM users WHERE is_fixed_admin=1),'ADMIN',a.updated_at,CONCAT('MINI_APP:',a.id),CONCAT('ORGANIZATION:',a.organization_id)
+          FROM mini_apps a JOIN mini_app_policies p ON p.app_id=a.id
+          WHERE p.members=1 AND a.organization_id IS NOT NULL AND a.deleted_at IS NULL`);
+        await connection.query('UPDATE mini_app_policies SET members=0 WHERE members=1');
+        await connection.query('COMMIT');
+      } catch (error) {
+        await connection.query('ROLLBACK');
+        throw error;
+      }
+    }
   }
 ] as const;
 
@@ -83,7 +120,11 @@ export async function validateEnterpriseMysqlBaseline(
   if (enterpriseVersion !== undefined)
     await validateMysqlSchema(
       connection,
-      enterpriseVersion === 10 ? ENTERPRISE_MYSQL_SCHEMA_V10 : ENTERPRISE_MYSQL_SCHEMA
+      enterpriseVersion === 10
+        ? ENTERPRISE_MYSQL_SCHEMA_V10
+        : enterpriseVersion === 11
+          ? schemaV11
+          : ENTERPRISE_MYSQL_SCHEMA
     );
 }
 
@@ -97,6 +138,7 @@ export async function validateEnterpriseMysqlDatabase(
     ['organizations', 'parent_organization_id', 'organizations', 'id'],
     ['network_proxies', 'owner_user_id', 'users', 'id'],
     ['network_proxies', 'owner_organization_id', 'organizations', 'id'],
+    ['resource_grants', 'mini_app_id', 'mini_apps', 'id'],
     ['resource_grants', 'network_proxy_id', 'network_proxies', 'id'],
     ['resource_grants', 'connector_id', 'mar_agent_image_models', 'id'],
     ['resource_grants', 'model_id', 'mar_agent_models', 'id'],

@@ -2,7 +2,8 @@ import { createExtensionPreviews, registerExtensionRoutes } from './mini-app-ext
 import type { WorkbenchRelayService } from '../workbench-relay-service.js';
 import { registerMiniAppInstallation } from './mini-app-installation.js';
 import { createMiniAppIcons } from './mini-app-icon.js';
-import { createMiniAppMembership } from './mini-app-membership.js';
+export type { MiniAppAccessChanges } from './mini-app-membership.js';
+import { createMiniAppAccessChanges, createMiniAppMembership } from './mini-app-membership.js';
 import { MiniAppAccess, readMiniAppManifest } from './mini-app-access.js';
 import type { MiniAppOrganizations } from './mini-app-organization-policy.js';
 import { requestIp } from '../auth.js';
@@ -124,6 +125,9 @@ export function registerMiniAppRoutes(
     pool: Pool;
     webRoot?: string | undefined;
     organizations: MiniAppOrganizations;
+    entitlements: Parameters<typeof createMiniAppAccessChanges>[0];
+    membersInSubtree: Parameters<typeof createMiniAppAccessChanges>[2];
+    removeGrants: NonNullable<MiniAppAccess['removeGrants']>;
     organizationDirectory: (
       ids: readonly number[]
     ) => Promise<readonly { id: number; name: string; parentOrganizationId: number | null }[]>;
@@ -145,7 +149,11 @@ export function registerMiniAppRoutes(
   }
 ) {
   const { pool, now, database, publicOrigin } = options;
-  const access = new MiniAppAccess(options.organizations, options.lockOrganizationTree);
+  const access = new MiniAppAccess(
+    options.organizations,
+    options.lockOrganizationTree,
+    options.removeGrants
+  );
   const events = createMiniAppEventHub(options.push);
   const chat = createMiniAppChat(
     pool,
@@ -171,7 +179,7 @@ export function registerMiniAppRoutes(
     const users = new Set([user]);
     for (const id of options.pages.pageUsers()) {
       const scope = await options.organizations(id);
-      if (scope.member === org || scope.managed.includes(org)) users.add(id);
+      if (scope.granted?.includes(appId) || scope.managed.includes(org)) users.add(id);
     }
     return [...users];
   }
@@ -230,9 +238,14 @@ export function registerMiniAppRoutes(
   function write(request: FastifyRequest, reply: FastifyReply) {
     return writableActor(database, request, reply, publicOrigin);
   }
-  function invalidate(user: number | null, appId: string) {
+  function invalidate(user: number | null, appId: string, previewOnly = false) {
     previews.drop((t) => t.appId === appId && (user === null || t.userId === user));
-    runs.revoke((target) => target.appId === appId && (user === null || target.userId === user));
+    runs.revoke(
+      (target) =>
+        (!previewOnly || target.source === 'preview') &&
+        target.appId === appId &&
+        (user === null || target.userId === user)
+    );
     for (const [key, ticket] of tickets)
       if (ticket.app === appId && (user === null || ticket.user === user)) tickets.delete(key);
   }
@@ -369,7 +382,19 @@ export function registerMiniAppRoutes(
       const scope = await access.organizations(actor.userId);
       const ids = new Set(scope.managed);
       if (scope.member !== null) ids.add(scope.member);
-      return { ...scope, directory: ids.size ? await options.organizationDirectory([...ids]) : [] };
+      const { managed, member } = scope;
+      if (scope.granted?.length) {
+        const [owners] = await pool.query<import('mysql2/promise').RowDataPacket[]>(
+          'SELECT DISTINCT organization_id FROM mini_apps WHERE id IN (?) AND published_id IS NOT NULL AND deleted_at IS NULL',
+          [scope.granted]
+        );
+        for (const owner of owners) ids.add(Number(owner.organization_id));
+      }
+      return {
+        managed,
+        member,
+        directory: ids.size ? await options.organizationDirectory([...ids]) : []
+      };
     });
     app.post(root, { bodyLimit: miniAppLimits.compressed }, async (request, reply) => {
       const actor = write(request, reply);
@@ -415,9 +440,7 @@ export function registerMiniAppRoutes(
           const body = z
             .strictObject({
               snapshotId: uuid,
-              expectedPublishedSnapshotId: uuid.nullable(),
-              audience: z.enum(['members', 'managers']).optional(),
-              expectedAudience: z.enum(['members', 'managers']).optional()
+              expectedPublishedSnapshotId: uuid.nullable()
             })
             .parse(request.body);
           const recipients = await audience(actor.userId, id(request));
@@ -426,15 +449,13 @@ export function registerMiniAppRoutes(
             id(request),
             action,
             body.snapshotId,
-            body.expectedPublishedSnapshotId,
-            body.audience,
-            body.expectedAudience
+            body.expectedPublishedSnapshotId
           );
           for (const user of recipients) changed(user, id(request));
           if (action === 'unpublish') {
             const appId = id(request);
             runs.revoke((target) => target.appId === appId && target.source !== 'preview');
-          } else if (body.audience) await runs.recheck(id(request));
+          }
           return result;
         }
       );
@@ -703,15 +724,24 @@ export function registerMiniAppRoutes(
       runs.revoke((t) => t.source !== 'share' && t.sessionHash === hash);
       for (const [key, ticket] of tickets) if (ticket.sessionHash === hash) tickets.delete(key);
     },
-    membership: {
-      move: membership.move,
-      removed: (user: number, ids: string[]) => {
-        for (const id of ids) {
-          invalidate(user, id);
-          changed(user, id);
-        }
+    membership: createMiniAppAccessChanges(
+      options.entitlements,
+      membership,
+      options.membersInSubtree,
+      (appId) => {
+        const users = runs.activeUsers(appId);
+        for (const preview of previews.refs.values())
+          if (!appId || preview.appId === appId) users.add(preview.userId);
+        for (const ticket of tickets.values())
+          if (!appId || ticket.app === appId) users.add(ticket.user);
+        for (const user of options.pages.pageUsers()) users.add(user);
+        return users;
+      },
+      (user, id, loss) => {
+        if (loss) invalidate(user, id, loss === 'management');
+        changed(user, id);
       }
-    },
+    ),
     registerLive: (routes: FastifyInstance) => events.register(routes, runs, publicOrigin)
   };
 }

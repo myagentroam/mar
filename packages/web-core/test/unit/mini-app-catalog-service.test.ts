@@ -285,3 +285,24 @@ it('does not carry a pending preference or its refresh into another account', as
     vi.unstubAllGlobals();
   }
 });
+
+it('updates import destinations when a manager retains a grant through demotion', async () => {
+  let canManage = true;
+  const request = async <T>(url: string) =>
+    (url.endsWith('/organizations')
+      ? {
+          managed: canManage ? [7] : [],
+          directory: [{ id: 7, name: 'Team', parentOrganizationId: null }]
+        }
+      : { items: [{ ...app, organizationId: 7, canManage }] }) as T;
+  const catalog = createMiniAppCatalogService({ request });
+  await catalog.refreshManagement();
+  expect(catalog.managed.value).toEqual([7]);
+  canManage = false;
+  await catalog.refresh();
+  expect(catalog.apps.value[0]?.canManage).toBe(false);
+  expect(catalog.managed.value).toEqual([]);
+  canManage = true;
+  await catalog.refresh();
+  expect(catalog.managed.value).toEqual([7]);
+});
