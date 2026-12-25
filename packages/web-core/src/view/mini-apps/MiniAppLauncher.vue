@@ -34,6 +34,7 @@ const trigger = ref<HTMLButtonElement>();
 const overflowTrigger = ref<HTMLButtonElement>();
 const fromOverflow = ref(false);
 const pinTrigger = shallowRef<HTMLElement>();
+let openingFocus: Element | null = null;
 const props = defineProps<{ mobile: boolean; pinSlots: number; userId: string }>();
 const catalog = useMiniAppCatalog();
 const { launchable, pins, loading, error } = catalog;
@@ -249,6 +250,8 @@ function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
     open.value = false;
     return;
   }
+  // Capture before the outgoing fade and any pending eviction acknowledgement.
+  openingFocus = document.activeElement;
   if (active.value) release();
   pinTrigger.value = pinned ? (event.currentTarget as HTMLElement) : undefined;
   deferPopup.value = !open.value;
@@ -264,6 +267,7 @@ watch(
       release();
       fromOverflow.value = false;
       pinTrigger.value = undefined;
+      openingFocus = null;
       active.value = undefined;
     } else if (!active.value) {
       // Preserve the filtered grid throughout its fade, reset even on a quick reopen.
@@ -279,6 +283,7 @@ watch(
   () => (closing.value ? undefined : active.value),
   async (app) => {
     if (!app) return;
+    const focusFrom = openingFocus;
     resize.reset(app.published?.widget, props.userId, app.appId);
     const cached = widgets.value.find((item) => !item.draining && item.app.appId === app.appId);
     if (cached && matchesRelease(cached) && cached.runtime?.reusable()) {
@@ -286,7 +291,7 @@ watch(
       cached.app = app;
       pending.value = false;
       current.value = cached;
-      cached.runtime.setVisible(true);
+      cached.runtime.setVisible(true, focusFrom);
       return;
     }
     const retiring =
@@ -305,6 +310,7 @@ watch(
     if (!visible() || !widget.element) return;
     try {
       const next = await openMiniAppRuntime(catalog.http, widget.element, {
+        focusFrom,
         appId: app.appId,
         surface: 'widget',
         live: catalog.live,

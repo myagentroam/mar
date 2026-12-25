@@ -693,6 +693,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(running).toBeVisible();
   // The uploaded entry contains only text. It receives the same SDK and theme as scripted apps.
   await expect(running).toHaveText('Widget content');
+  await expect(page.locator('.mini-app-widget iframe')).toBeFocused();
   expect(
     await running.evaluate(() => (window as MiniAppFrame).mar.app.context.get())
   ).toMatchObject({
@@ -944,6 +945,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const body = notebookFrame.locator('#body');
   const widgetEntry = () => page.locator('.mini-app-widget iframe').getAttribute('src');
   await expect(body).toBeEditable();
+  await expect(body).toBeFocused();
   const firstEntry = await widgetEntry();
   expect(firstEntry).toMatch(/^\/api\/experimental\/app-resources\/[\w-]+\/index\.html$/);
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'enter');
@@ -1020,6 +1022,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'exit');
   await openNotebook();
   await expect(body).toHaveValue('saved across close');
+  await expect(body).toBeFocused();
   expect(await widgetEntry()).toBe(firstEntry);
   await expect(widget.getByRole('progressbar')).toHaveCount(0);
   // A fresh page discards the warm document. Exercise both cold admission paths.
@@ -1153,6 +1156,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     }
     await expect(phone.locator('iframe')).toBeVisible();
     const mobile = phone.frameLocator('iframe');
+    await expect(mobile.locator('#body')).toBeFocused();
     await mobile.getByRole('tab', { name: 'renamed' }).click();
     await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('height', '844px');
     await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('width', '390px');
@@ -1298,7 +1302,24 @@ test('Widget LRU preserves three documents and evicts only the least recently us
         response.request().method() === 'DELETE' &&
         response.url().includes('/api/experimental/app-runtime/')
     );
+    // Move focus while the evicted frame is still acknowledging its close.
+    await pins.first().evaluate((pin) => {
+      const observer = new MutationObserver(() => {
+        if (!document.querySelector('.mini-app-document iframe[hidden]')) return;
+        observer.disconnect();
+        (pin as HTMLElement).focus();
+      });
+      observer.observe(document.body, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ['hidden']
+      });
+    });
     await show(3);
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    );
+    await expect(pins.first()).toBeFocused();
     expect((await released).ok()).toBe(true);
     await expect(page.getByText(/未确认小窗/)).toHaveCount(0);
     await expect(page.locator('.mini-app-document iframe')).toHaveCount(3);

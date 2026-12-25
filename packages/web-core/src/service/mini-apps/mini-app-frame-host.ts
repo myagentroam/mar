@@ -5,6 +5,7 @@ import { miniAppTheme } from './mini-app-theme.js';
 import { ApiError } from '../../util/api-error.js';
 import type { createMiniAppLocalStorage } from './mini-app-local-storage.js';
 interface MiniAppFrameOptions {
+  focusFrom: Element | null;
   onReady?: (() => void) | undefined;
   remote?: (method: string, key: string, value: Record<string, unknown>) => Promise<unknown>;
   dismiss?: (() => void) | undefined;
@@ -33,11 +34,23 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   let loaded = false;
   let replaced = false;
   let themed = false;
+  // Sandboxed documents can focus their own controls once the host hands them focus.
+  // Wait for the opening layout, but never override a control selected during admission.
+  function focusOnOpen(opener: Element | null) {
+    if (!opener || frame.inert) return;
+    const { signal } = interaction;
+    requestAnimationFrame(() => {
+      if (signal.aborted || closing || replaced || !frame.isConnected) return;
+      if (document.activeElement === opener || document.activeElement === document.body)
+        frame.focus({ preventScroll: true });
+    });
+  }
   function reveal() {
     if (lifetime.signal.aborted || frame.style.visibility !== 'hidden') return;
     clearTimeout(revealTimer);
     frame.style.removeProperty('visibility');
     options.onReady?.();
+    focusOnOpen(options.focusFrom);
   }
   frame.style.visibility = 'hidden';
   frame.addEventListener(
@@ -206,10 +219,13 @@ export function mountMiniAppFrame(container: HTMLElement, options: MiniAppFrameO
   frame.src = options.entry;
   container.append(frame);
   return {
-    setVisible(visible: boolean) {
+    setVisible(visible: boolean, focusFrom: Element | null) {
       frame.inert = !visible;
       if (!visible) interaction.abort();
-      else if (interaction.signal.aborted) interaction = new AbortController();
+      else if (interaction.signal.aborted) {
+        interaction = new AbortController();
+        focusOnOpen(focusFrom);
+      }
     },
     reusable: () =>
       !replaced &&

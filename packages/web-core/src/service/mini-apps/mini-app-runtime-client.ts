@@ -63,6 +63,7 @@ export async function openMiniAppRuntime(
     title: string;
     hash?: string;
     embedded?: boolean;
+    focusFrom: Element | null;
     dismiss?: () => void;
     onReady?: () => void;
     live?: ReturnType<typeof createMiniAppLiveClient>;
@@ -132,6 +133,7 @@ export async function openMiniAppRuntime(
   const title = run.manifest.name ?? run.manifest.shortName ?? options.title;
   const standalone = !options.embedded && run.surface === 'standalone';
   const frame = mountMiniAppFrame(container, {
+    focusFrom: options.focusFrom,
     dismiss: options.dismiss,
     onReady: options.onReady,
     feedback: async (kind, value, signal) => {
@@ -272,10 +274,10 @@ export async function openMiniAppRuntime(
     icon: run.icon,
     snapshotId: run.snapshotId,
     reusable: () => expiresAt > Date.now() && frame.reusable(),
-    setVisible(value: boolean) {
+    setVisible(value: boolean, focusFrom: Element | null = null) {
       if (lifetime.signal.aborted || visible === value) return;
       visible = value;
-      frame.setVisible(visible);
+      frame.setVisible(visible, focusFrom);
       if (visible && needsSync) {
         needsSync = false;
         frame.notify({ type: 'resync' });

@@ -14,6 +14,7 @@ const [open, close] = document.querySelectorAll('button');
 open!.onclick = () => {
   const queries = new Map<string, number>();
   instance ??= mountMiniAppFrame(document.querySelector('main')!, {
+    focusFrom: document.activeElement,
     entry: document.querySelector('main')!.dataset.entry!,
     bridgeId: document.querySelector('main')!.dataset.bridge!,
     title: 'Test',

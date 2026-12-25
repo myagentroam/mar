@@ -372,9 +372,15 @@ test('A themed widget accepts edits while an image still blocks load', async ({ 
     const requested = page.waitForRequest('**/slow.png');
     await page.getByRole('button', { name: 'Open' }).click();
     await requested;
+    const close = page.getByRole('button', { name: 'Close' });
+    await close.focus();
     const frame = page.frameLocator('iframe');
     await expect(frame.locator('textarea')).toBeEnabled();
     await expect(page.locator('body')).toHaveAttribute('data-ready', 'true');
+    await page.evaluate(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    );
+    await expect(close).toBeFocused();
     await frame.getByRole('textbox').fill('editing');
     expect(await frame.locator('html').evaluate(() => document.readyState)).toBe('interactive');
   } finally {

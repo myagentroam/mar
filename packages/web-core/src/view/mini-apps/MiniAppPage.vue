@@ -47,6 +47,7 @@ onMounted(() => {
 });
 async function enter() {
   if (active || (props.shareId && loading.value)) return;
+  const focusFrom = props.embedded ? null : document.activeElement;
   loading.value = true;
   failed.value = false;
   try {
@@ -63,6 +64,7 @@ async function enter() {
     if (disposed) return;
     const title = t('miniApps.item');
     active = await openMiniAppRuntime(http, target.value!, {
+      focusFrom,
       appId: props.appId,
       embedded: !!props.embedded,
       dismiss() {
