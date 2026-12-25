@@ -51,8 +51,8 @@ const descriptionId = useId();
 <style scoped>
 .artifact .identity {
   --mar-ui-button-fg: var(--mar-text-primary);
-  --mar-ui-button-hover-fg: var(--mar-link-text);
-  --mar-ui-button-active-fg: var(--mar-link-hover);
+  --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
+  --mar-ui-button-active-fg: var(--mar-ui-button-fg);
   flex: 1 1 15rem;
   min-inline-size: 0;
   justify-content: flex-start;
@@ -60,9 +60,6 @@ const descriptionId = useId();
   text-align: start;
   white-space: normal;
   text-decoration: none;
-}
-.artifact .identity:focus-visible {
-  color: var(--mar-link-text);
 }
 .identity-content {
   display: flex;
@@ -84,6 +81,14 @@ const descriptionId = useId();
   border: 1px solid var(--mar-conversation-border);
   border-radius: var(--mar-radius-surface);
   background: var(--mar-conversation-surface);
+}
+@media (hover: hover) {
+  .artifact:hover:has(> button.identity) {
+    background: var(--mar-fill-row-hover);
+  }
+}
+.artifact:has(> button.identity:active) {
+  background: linear-gradient(var(--mar-action-hover-overlay) 0 0), var(--mar-fill-row-hover);
 }
 .artifact :slotted(.artifact-icon) {
   flex: none;

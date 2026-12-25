@@ -2327,6 +2327,13 @@ test('File deliveries keep images in delivery order with compact, aligned icons'
   ]);
   await expect(rows.locator('img[data-image-state=ready]')).toHaveCount(3);
   await expect(rows.locator('img').first()).toHaveCSS('object-fit', 'cover');
+  const firstRow = rows.first();
+  await page.mouse.move(1, 1);
+  const background = await firstRow.evaluate((el) => getComputedStyle(el).backgroundColor);
+  await firstRow.getByRole('button', { name: '预览', exact: true }).hover();
+  await expect(firstRow).not.toHaveCSS('background-color', background);
+  await page.mouse.move(1, 1);
+  await expect(firstRow).toHaveCSS('background-color', background);
   const checkAlignment = async () => {
     const boxes = await rows.evaluateAll((items) =>
       items.map((item) => ({
@@ -2424,11 +2431,14 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await expect.poll(columns).toBe(1);
   const result = page.getByTestId('opened-file');
   const title = files.first().getByRole('button', { name: 'Dashboard' });
+  await page.mouse.move(1, 1);
+  const background = await files.first().evaluate((el) => getComputedStyle(el).backgroundColor);
   const initial = await title.evaluate((el) => getComputedStyle(el).color);
   await title.hover();
   await expect(title).toHaveCSS('cursor', 'pointer');
   await expect(title).toHaveCSS('text-decoration-line', 'none');
-  await expect(title).not.toHaveCSS('color', initial);
+  await expect(title).toHaveCSS('color', initial);
+  await expect(files.first()).not.toHaveCSS('background-color', background);
   await expect(page.getByRole('tooltip')).toHaveText('reports/dashboard.html');
   await expect(title).toHaveAccessibleDescription('reports/dashboard.html');
   await title.press('Enter');
@@ -2463,7 +2473,10 @@ test('Mini App artifact starts extension confirmation only from its preview acti
   );
   const card = page.locator('.artifact');
   const title = card.getByText('Delivery probe', { exact: true });
+  await page.mouse.move(1, 1);
+  const background = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
   await title.hover();
+  await expect(card).toHaveCSS('background-color', background);
   await expect(title).toHaveCSS('text-decoration-line', 'none');
   await expect(card.locator('.identity')).not.toHaveAttribute('title');
   const confirm = page.getByRole('button', { name: '开始预览' });
@@ -2503,7 +2516,7 @@ test('Mini App artifact previews its widget from the title or the preview action
   await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
 });
 
-test('Mini App artifact uses theme links and matching preview and publish controls', async ({
+test('Mini App artifact uses card hover and matching preview and publish controls', async ({
   page
 }) => {
   for (const theme of ['daylight', 'dark']) {
@@ -2518,8 +2531,10 @@ test('Mini App artifact uses theme links and matching preview and publish contro
     await expect(publish).toBeVisible();
     await page.mouse.move(1, 1);
     const color = await title.evaluate((el) => getComputedStyle(el).color);
+    const background = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
     await title.hover();
-    await expect(title).not.toHaveCSS('color', color);
+    await expect(title).toHaveCSS('color', color);
+    await expect(card).not.toHaveCSS('background-color', background);
     await expect(title).toHaveCSS('cursor', 'pointer');
     await expect(title).toHaveCSS('text-decoration-line', 'none');
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2527,6 +2542,11 @@ test('Mini App artifact uses theme links and matching preview and publish contro
     await page.mouse.move(1, 1);
     await preview.focus();
     await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(card.locator('.identity')).toBeFocused();
+    await expect(card.locator('.identity')).not.toHaveCSS('outline-style', 'none');
+    await expect(title).toHaveCSS('color', color);
+    await page.keyboard.press('Tab');
     for (const action of [embedded, preview, publish]) {
       await expect(action).toHaveClass(/mar-ui-button--inline/);
       await expect(action.locator('.mar-ui-button__icon:first-child svg')).toBeVisible();
@@ -2551,8 +2571,21 @@ test('Mini App artifact uses theme links and matching preview and publish contro
       await expect(action).toHaveCSS('color', idle);
     }
     expect((await preview.boundingBox())!.height).toBe((await publish.boundingBox())!.height);
-    await title.click();
-    await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Delivery probe' });
+    for (const close of ['button', 'escape']) {
+      await title.click();
+      await expect(dialog).toBeVisible();
+      if (close === 'button') await dialog.locator('.mar-ui-dialog__close').click();
+      else {
+        await page.mouse.move(1, 1);
+        await page.keyboard.press('Escape');
+      }
+      await expect(dialog).toBeHidden();
+      await expect(card.locator('.identity')).toBeFocused();
+      await expect(card.locator('.identity')).toHaveCSS('outline-style', 'none');
+      await expect(card).toHaveCSS('background-color', background);
+      await expect(title).toHaveCSS('color', color);
+    }
   }
 });
 
