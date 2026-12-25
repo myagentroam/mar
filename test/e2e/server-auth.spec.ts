@@ -22,7 +22,7 @@ import { ENTERPRISE_MYSQL_MIGRATIONS } from '../../ee/server/src/mysql/enterpris
 import { runServerMysqlMigrations } from '../../packages/server-core/src/mysql-migrations.js';
 import {
   CORE_MYSQL_MIGRATIONS,
-  CORE_MYSQL_SCHEMA
+  CORE_MYSQL_SCHEMA_V64
 } from '../../packages/server-core/src/mysql-schema.js';
 import { IntelligentUiPreferenceStore } from '../../packages/server-core/src/intelligent-ui-preference.js';
 import { hashPassword } from '../../packages/server-core/src/password.js';
@@ -51,7 +51,7 @@ test('Intelligent UI defaults to enabled on MySQL installation and persists per 
   await createPlaywrightTestDatabase(target);
   const pool = createMysqlPool({ url: target.databaseUrl });
   try {
-    await pool.execute(CORE_MYSQL_SCHEMA.users!);
+    await pool.execute(CORE_MYSQL_SCHEMA_V64.users!);
     await pool.execute(
       `INSERT INTO users
        (id,username,password_hash,must_change_password,enabled,is_fixed_admin,created_at,updated_at)

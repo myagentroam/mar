@@ -30,7 +30,15 @@ async function withIsolatedDatabase(run: (pool: Pool) => Promise<void>): Promise
   }
 }
 
+async function seedOwners(db: mysql.PoolConnection) {
+  await db.execute(
+    "INSERT INTO users(id,username,enabled,is_fixed_admin,created_at,updated_at) VALUES(71,'owner',1,0,1,1),(72,'other',1,0,1,1)"
+  );
+}
+
 async function installDirectory(db: mysql.PoolConnection) {
+  await db.query(CORE_MYSQL_SCHEMA.users!);
+  await seedOwners(db);
   for (const table of [
     'conversation_projects',
     'conversation_directory',
@@ -102,6 +110,7 @@ test('Core persists scoped conversation projects and applies ordered directory c
     try {
       // Directory deletion also pauses tasks bound to the removed chat.
       await CORE_MYSQL_MIGRATIONS[0].up(connection);
+      await seedOwners(connection);
     } finally {
       connection.release();
     }
@@ -619,8 +628,6 @@ test('Fork titles are numbered once across retries, nested copies and automatic 
   await withIsolatedDatabase(async (pool) => {
     const db = await pool.getConnection();
     try {
-      await db.query('CREATE TABLE users (id BIGINT PRIMARY KEY)');
-      await db.query('INSERT INTO users (id) VALUES (71)');
       await installDirectory(db);
     } finally {
       db.release();
