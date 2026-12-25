@@ -68,7 +68,7 @@ function setup(input?: {
   node?: Array<Record<string, unknown>>;
   workspace?: Array<Record<string, unknown>>;
   allow?: boolean;
-  networkProxies?: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'>;
+  networkProxies?: Pick<NetworkProxyResolver, 'resolveForOwner' | 'describe' | 'assertBinding'>;
 }) {
   const instances = input?.instances ?? [];
   const node = input?.node ?? [];
@@ -593,14 +593,17 @@ describe('ConnectorConfigurationService', () => {
   });
 
   it('stores connector proxy references, projects them safely, and resolves them only through the resolver', async () => {
-    const networkProxies: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'> = {
+    const networkProxies: Pick<
+      NetworkProxyResolver,
+      'resolveForOwner' | 'describe' | 'assertBinding'
+    > = {
       assertBinding: vi.fn(async () => undefined),
       describe: vi.fn(async () => ({
         id: 'proxy-1',
         name: 'Team proxy',
         status: 'AVAILABLE' as const
       })),
-      resolve: vi.fn(async () => 'socks5://proxy.example:1080')
+      resolveForOwner: vi.fn(async () => 'socks5://proxy.example:1080')
     };
     const row = storedRow('i1', valid);
     const { service } = setup({ instances: [row], networkProxies });
@@ -648,7 +651,10 @@ describe('ConnectorConfigurationService', () => {
         type: 'SOCKS5_URL'
       })
     ).resolves.toEqual({ type: 'SOCKS5_URL', value: 'socks5://proxy.example:1080' });
-    expect(networkProxies.resolve).toHaveBeenCalledWith(7, 'proxy-1');
+    expect(networkProxies.resolveForOwner).toHaveBeenCalledWith(
+      { ownerType: 'PERSONAL', ownerUserId: 7 },
+      'proxy-1'
+    );
 
     const cleared = await service.update(7, 'i1', {
       expectedRevision: 2,

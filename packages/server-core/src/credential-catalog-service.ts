@@ -1,7 +1,7 @@
 import type { CodexModelCatalog } from '@myagentroam/protocol';
 import { normalizeCatalog, normalizeChatgptCatalog } from './codex-catalog-adapter.js';
 import type { CredentialRecord } from './credential-document.js';
-import type { CredentialNetworkContext } from './credential-network-context.js';
+import { sameNetworkBinding, type CredentialNetworkContext } from './credential-network-context.js';
 import { safeJson } from './credential-provider-values.js';
 import { assertXaiResponse, normalizeXaiCatalog } from './xai-oauth-provider.js';
 
@@ -34,7 +34,7 @@ export class CredentialCatalogService {
     // A resource can rotate without changing either ID. Never join a read on its old route.
     if (
       existing &&
-      existing.context.networkProxyId === context.networkProxyId &&
+      sameNetworkBinding(existing.context, context) &&
       existing.context.socks5Url === context.socks5Url
     )
       return existing.promise;

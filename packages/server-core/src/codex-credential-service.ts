@@ -12,7 +12,7 @@ import {
 } from './credential-refresh-coordinator.js';
 export type { CodexCredentialMaintenanceResult } from './credential-refresh-coordinator.js';
 import { CredentialCatalogService } from './credential-catalog-service.js';
-import type { CredentialNetworkContext } from './credential-network-context.js';
+import { sameNetworkBinding, type CredentialNetworkContext } from './credential-network-context.js';
 import { XaiLoginService } from './xai-login-service.js';
 import { ChatgptLoginService, type ChatgptNodeRequest } from './chatgpt-login-service.js';
 import type {
@@ -324,15 +324,11 @@ export class CodexCredentialService {
   async usage(actorUserId: number, credentialId: string): Promise<CodexCredentialUsage> {
     const managed = await this.#requireManagedCredential(actorUserId, credentialId);
     if (managed.type === 'CHATGPT_OAUTH') throw new Error('CHATGPT_USAGE_UNAVAILABLE');
-    let context = await this.#requestContextForUser(actorUserId, managed);
-    if (managed.type === 'XAI_OAUTH') return this.#xaiUsage(credentialId, context, actorUserId);
+    let context = await this.#requestContext(managed);
+    if (managed.type === 'XAI_OAUTH') return this.#xaiUsage(credentialId, context);
     try {
       for (let freshnessAttempt = 0; freshnessAttempt < 2; freshnessAttempt++) {
-        if (freshnessAttempt > 0)
-          context = await this.#requestContextForUser(
-            actorUserId,
-            await this.#requireCredential(credentialId)
-          );
+        if (freshnessAttempt > 0) context = await this.#retryContext(credentialId, context);
         let credential = await this.#refresh.resolve(credentialId, 'USAGE', false, context);
         this.#assertRequestContextMatches(credential, context);
         let rateLimitResponse = await this.#usageResponse(credential, context);
@@ -412,24 +408,25 @@ export class CodexCredentialService {
   ) {
     return this.#requireNetworkProxies().assertBinding(userId, id, ownership, connection);
   }
-  // Each caller is admitted independently before joining a credential-wide token refresh.
-  async #requestContextForUser(
-    userId: number | undefined,
-    credential: CredentialRecord
-  ): Promise<CredentialNetworkContext> {
-    const { networkProxyId, proxy } = credential;
+  // Resolve the saved owner's route before joining a credential-wide token refresh.
+  async #requestContext(credential: CredentialRecord): Promise<CredentialNetworkContext> {
+    const { ownership, networkProxyId, proxy } = credential;
     if (networkProxyId === undefined)
-      return proxy === null ? { proxy } : { proxy, socks5Url: proxy };
-    const resources = this.#requireNetworkProxies();
-    const socks5Url =
-      userId === undefined
-        ? await resources.resolveForOwner(credential.ownership, networkProxyId)
-        : await resources.resolve(userId, networkProxyId);
-    return { networkProxyId, proxy, socks5Url };
+      return proxy === null ? { ownership, proxy } : { ownership, proxy, socks5Url: proxy };
+    const socks5Url = await this.#requireNetworkProxies().resolveForOwner(
+      ownership,
+      networkProxyId
+    );
+    return { ownership, networkProxyId, proxy, socks5Url };
+  }
+  async #retryContext(id: string, previous: CredentialNetworkContext) {
+    const current = await this.#requireCredential(id);
+    if (!sameOwnership(current.ownership, previous.ownership))
+      throw new Error('CODEX_CREDENTIAL_UNAVAILABLE');
+    return this.#requestContext(current);
   }
   #assertRequestContextMatches(credential: CredentialRecord, context: CredentialNetworkContext) {
-    if (credential.networkProxyId !== context.networkProxyId || credential.proxy !== context.proxy)
-      throw new Error('CODEX_CREDENTIAL_UNAVAILABLE');
+    if (!sameNetworkBinding(credential, context)) throw new Error('CODEX_CREDENTIAL_UNAVAILABLE');
   }
   async #prepareLoginDraft(actor: LoginActor, raw: unknown, type: CredentialRecord['type']) {
     const parsed = loginDraftSchema.safeParse(raw);
@@ -627,6 +624,7 @@ export class CodexCredentialService {
       revision: 1
     });
     const loginContext: CredentialNetworkContext = {
+      ownership: candidate.ownership,
       proxy: candidate.proxy,
       ...(candidate.networkProxyId === undefined
         ? {}
@@ -798,7 +796,7 @@ export class CodexCredentialService {
     });
     this.#recordAudit(actorUserId, removed, 'credential.deleted');
     try {
-      const { socks5Url } = await this.#requestContextForUser(actorUserId, removed);
+      const { socks5Url } = await this.#requestContext(removed);
       const response =
         removed.type === 'XAI_OAUTH'
           ? await this.#xai.revoke(removed, socks5Url)
@@ -825,12 +823,7 @@ export class CodexCredentialService {
 
   async refresh(actorUserId: number, credentialId: string): Promise<CodexCredentialSummary> {
     const managed = await this.#requireManagedCredential(actorUserId, credentialId);
-    await this.#refresh.resolve(
-      credentialId,
-      'ADMIN',
-      true,
-      await this.#requestContextForUser(actorUserId, managed)
-    );
+    await this.#refresh.resolve(credentialId, 'ADMIN', true, await this.#requestContext(managed));
     const value = (await this.list(actorUserId)).find(
       (credential) => credential.id === credentialId
     );
@@ -845,7 +838,7 @@ export class CodexCredentialService {
   ): Promise<{ readonly success: boolean; readonly code: string | null }> {
     const credential = await this.#requireManagedCredential(actorUserId, credentialId);
     try {
-      const context = await this.#requestContextForUser(actorUserId, credential);
+      const context = await this.#requestContext(credential);
       await this.#refresh.resolve(credentialId, 'TEST', true, context);
       await this.#catalog.load(credentialId, context);
       this.#recordAudit(actorUserId, credential, 'credential.tested', {}, { result: 'SUCCESS' });
@@ -878,7 +871,7 @@ export class CodexCredentialService {
     const managed = await this.#requireCredential(credentialId);
     if (managed.networkProxyId && userId === undefined)
       throw new Error('NETWORK_PROXY_ACCESS_DENIED');
-    const context = await this.#requestContextForUser(userId, managed);
+    const context = await this.#requestContext(managed);
     const credential = await this.#refresh.resolve(
       credentialId,
       reason,
@@ -908,10 +901,7 @@ export class CodexCredentialService {
 
   async loadCatalog(actorUserId: number, credentialId: string): Promise<CodexModelCatalog> {
     const managed = await this.#requireManagedCredential(actorUserId, credentialId);
-    return this.#catalog.load(
-      credentialId,
-      await this.#requestContextForUser(actorUserId, managed)
-    );
+    return this.#catalog.load(credentialId, await this.#requestContext(managed));
   }
 
   async assertUserInScope(userId: number, credentialId: string): Promise<void> {
@@ -957,7 +947,7 @@ export class CodexCredentialService {
     admitted?: CredentialNetworkContext
   ): Promise<CredentialRecord> {
     let credential = await this.#requireCredential(credentialId);
-    const context = admitted ?? (await this.#requestContextForUser(undefined, credential));
+    const context = admitted ?? (await this.#requestContext(credential));
     this.#assertRequestContextMatches(credential, context);
     if (credential.status === 'REAUTH_REQUIRED')
       throw new Error('CODEX_CREDENTIAL_REAUTH_REQUIRED');
@@ -1113,16 +1103,11 @@ export class CodexCredentialService {
 
   async #xaiUsage(
     credentialId: string,
-    context: CredentialNetworkContext,
-    actorUserId: number
+    context: CredentialNetworkContext
   ): Promise<CodexCredentialUsage> {
     let forcedRefresh = false;
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (attempt > 0)
-        context = await this.#requestContextForUser(
-          actorUserId,
-          await this.#requireCredential(credentialId)
-        );
+      if (attempt > 0) context = await this.#retryContext(credentialId, context);
       let credential = await this.#refresh.resolve(credentialId, 'USAGE', false, context);
       this.#assertRequestContextMatches(credential, context);
       let response = await this.#xai.usageResponse(credential, context.socks5Url);
@@ -1508,8 +1493,7 @@ function sameCredentialRequest(current: CredentialRecord, requested: CredentialR
     current.accessToken === requested.accessToken &&
     current.refreshToken === requested.refreshToken &&
     current.accountId === requested.accountId &&
-    current.networkProxyId === requested.networkProxyId &&
-    current.proxy === requested.proxy
+    sameNetworkBinding(current, requested)
   );
 }
 

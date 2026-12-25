@@ -697,12 +697,21 @@ describe('Grok usage normalization', () => {
   });
 });
 
-it('resolves a shared proxy independently for each subscriber and the maintenance owner', async () => {
+it('uses the credential owner for subscribers and maintenance, not the subscriber proxy grants', async () => {
   const f = fixture(true, true);
   const id = await f.login();
   expect(f.document().credentials[0]).toMatchObject({ networkProxyId: 'proxy', proxy: null });
   expect(JSON.stringify(f.document())).not.toContain(f.url);
   await expect(f.service.resolve(id, 'RUNTIME', 1)).resolves.toMatchObject({ socks5Url: f.url });
+  expect(f.networkProxies.resolveForOwner).toHaveBeenLastCalledWith(
+    { ownerType: 'PERSONAL', ownerUserId: 1 },
+    'proxy'
+  );
+  const owner = { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 };
+  await f.service.update(1, id, { ownership: owner });
+  await expect(f.service.resolve(id, 'RUNTIME', 2)).resolves.toMatchObject({ socks5Url: f.url });
+  expect(f.networkProxies.resolveForOwner).toHaveBeenLastCalledWith(owner, 'proxy');
+  f.networkProxies.resolveForOwner.mockRejectedValueOnce(new Error('NETWORK_PROXY_ACCESS_DENIED'));
   await expect(f.service.resolve(id, 'RUNTIME', 2)).rejects.toThrow('NETWORK_PROXY_ACCESS_DENIED');
   f.advance(3600000);
   f.networkProxies.resolveForOwner.mockRejectedValueOnce(new Error('NETWORK_PROXY_DISABLED'));
@@ -712,10 +721,34 @@ it('resolves a shared proxy independently for each subscriber and the maintenanc
   expect(f.document().credentials[0]).toMatchObject({ status: 'ACTIVE' });
   f.advance(61000);
   await expect(f.service.maintain('EXPIRING')).resolves.toMatchObject({ attempted: 1, failed: 0 });
-  expect(f.networkProxies.resolveForOwner).toHaveBeenCalledWith(
-    { ownerType: 'PERSONAL', ownerUserId: 1 },
-    'proxy'
-  );
+  expect(f.networkProxies.resolveForOwner).toHaveBeenLastCalledWith(owner, 'proxy');
+});
+
+it('rejects a stale proxy resolution when credential ownership changes without rebinding', async () => {
+  const f = fixture(true, true);
+  const id = await f.login();
+  const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 };
+  f.networkProxies.resolveForOwner.mockImplementationOnce(async () => {
+    await f.service.update(1, id, { ownership });
+    return f.url;
+  });
+  await expect(f.service.resolve(id, 'RUNTIME', 1)).rejects.toThrow('CODEX_CREDENTIAL_UNAVAILABLE');
+  await expect(f.service.resolve(id, 'RUNTIME', 2)).resolves.toMatchObject({ socks5Url: f.url });
+  expect(f.networkProxies.resolveForOwner).toHaveBeenLastCalledWith(ownership, 'proxy');
+});
+
+it('does not retry usage under a different proxy owner when credential ownership changes', async () => {
+  const f = fixture(true, true);
+  const id = await f.login();
+  const billing = vi.fn(async () => {
+    await f.service.update(1, id, {
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 }
+    });
+    return Response.json({ config: { creditUsagePercent: 25 } });
+  });
+  f.routes.set(`${XAI_SUBSCRIPTION_PROXY_BASE_URL}/billing?format=credits`, billing);
+  await expect(f.service.usage(1, id)).rejects.toThrow('CODEX_CREDENTIAL_UNAVAILABLE');
+  expect(billing).toHaveBeenCalledOnce();
 });
 
 it('retains the resource on reauthentication unless direct access is explicit', async () => {

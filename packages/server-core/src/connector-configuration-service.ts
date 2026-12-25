@@ -103,7 +103,10 @@ export interface ConnectorAccessPolicy {
 export interface ConnectorConfigurationServiceOptions {
   readonly catalog: readonly ConnectorManifest[] | (() => readonly ConnectorManifest[]);
   readonly access: ConnectorAccessPolicy;
-  readonly networkProxies?: Pick<NetworkProxyResolver, 'resolve' | 'describe' | 'assertBinding'>;
+  readonly networkProxies?: Pick<
+    NetworkProxyResolver,
+    'resolveForOwner' | 'describe' | 'assertBinding'
+  >;
   readonly credentials?: {
     type?(credentialId: string): Promise<string>;
     assertUserInScope?(userId: number, credentialId: string): Promise<void>;
@@ -636,7 +639,7 @@ export class ConnectorConfigurationService {
       const resolver = this.options.networkProxies;
       if (!resolver) throw new Error('NETWORK_PROXY_INVALID');
       const resolved = modelSocks5UrlSchema.safeParse(
-        await resolver.resolve(input.userId, value.networkProxyId)
+        await resolver.resolveForOwner(item.ownership, value.networkProxyId)
       );
       if (!resolved.success) throw new Error('NETWORK_PROXY_INVALID');
       return { type: input.type, value: resolved.data };

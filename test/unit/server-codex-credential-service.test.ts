@@ -838,6 +838,8 @@ describe('Codex credential service', () => {
     const fixture = database([initial]);
     const readStarted = deferred<void>();
     const releaseRead = deferred<void>();
+    // Let admission read the proxy binding. Pause the read inside the shared refresh flight.
+    fixture.execute.mockImplementationOnce(fixture.execute.getMockImplementation()!);
     fixture.execute.mockImplementationOnce(async (sql: string) => {
       if (!sql.includes("setting_key='mar_agent_credentials'"))
         throw new Error(`UNEXPECTED_SQL:${sql}`);

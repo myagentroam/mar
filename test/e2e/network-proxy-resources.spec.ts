@@ -10,6 +10,10 @@ import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-
 import { MarAgentModelService } from '../../ee/server/src/service/mar-agent-model-service.js';
 import { NetworkProxyService } from '../../packages/server-core/src/network-proxy-service.js';
 import { MarAgentRuntimeModelService } from '../../packages/server-core/src/mar-agent-runtime-model-service.js';
+import { connectorAccess } from '../../ee/server/src/rbac/connector-access.js';
+import { CodexCredentialService } from '../../ee/server/src/service/codex-credential-service.js';
+import { ConnectorConfigurationService } from '../../packages/server-core/src/connector-configuration-service.js';
+import { connectorCatalog } from '../../packages/server-core/src/connector-catalog.js';
 
 const proxies = '/api/network-proxies';
 const models = '/api/admin/mar-agent/models';
@@ -249,7 +253,6 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     await expect(service.runtimeForUser(user.id, childModel.id)).resolves.toMatchObject({
       socks5Url: replacement
     });
-    await call(grants + '/' + restored.id, 'DELETE', undefined, 204);
     await call(models + '/' + childModel.id, 'PUT', { networkProxyId: null });
     await call(models + '/' + shared.id, 'PUT', { networkProxyId: null });
     const { model: direct } = await member.call(
@@ -269,6 +272,7 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
       'POST',
       {
         packageId: 'imagegen',
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: child.id },
         configVersion: 1,
         enabled: false,
         defaultEnabled: false,
@@ -293,7 +297,7 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
               id: 'proxy-credential',
               name: 'OAuth',
               type: 'CODEX_OAUTH',
-              ownership: personal,
+              ownership,
               status: 'ACTIVE',
               accessToken: 'private-fixture',
               refreshToken: 'private-fixture',
@@ -316,12 +320,71 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
       id,
       status: 'AVAILABLE'
     });
+    // Even disabled instances count as references.
+    expect((await call(path + '/references')).referenceCount).toBe(3);
+    await call(connectors + '/' + instance.id, 'PATCH', {
+      expectedRevision: instance.revision,
+      configVersion: 1,
+      enabled: true
+    });
+    const authorization = new AuthorizationService(database);
+    const oauth = new CodexCredentialService(database, { authorization, networkProxies: resolver });
+    await oauth.assertUserInScope(user.id, 'proxy-credential');
+    const resolveOAuth = () => oauth.resolve('proxy-credential', 'RUNTIME', user.id);
+    const images = new ConnectorConfigurationService(database, {
+      catalog: connectorCatalog.manifests,
+      access: connectorAccess(database, new ResourceAccessService(database, authorization), oauth),
+      networkProxies: resolver
+    });
+    await database.raw.execute(
+      "INSERT INTO nodes(id,owner_type,owner_user_id,registered_address,metadata,created_at,updated_at) VALUES ('proxy-node','PERSONAL',?,'test','{}',1,1)",
+      [user.id]
+    );
+    await database.raw.execute(
+      "INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_user_id,registered_at) VALUES ('proxy-ws','Proxy','proxy-node','PERSONAL',?,1)",
+      [user.id]
+    );
+    const resolveImage = () =>
+      images.resolveCredentialBinding({
+        userId: user.id,
+        scene: 'RUN',
+        nodeId: 'proxy-node',
+        workspaceId: 'proxy-ws',
+        instanceId: instance.id,
+        bindingRevision: 1,
+        name: 'proxy',
+        type: 'SOCKS5_URL'
+      });
+    await expect(resolveImage()).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+    const imageGrant = await call(
+      grants,
+      'POST',
+      {
+        resourceType: 'CONNECTOR',
+        connectorId: instance.id,
+        targetType: 'USER',
+        targetUserId: user.id
+      },
+      201
+    );
+    await expect(resolver.resolve(user.id, id)).rejects.toThrow('NETWORK_PROXY_ACCESS_DENIED');
+    await expect(resolveOAuth()).resolves.toMatchObject({ socks5Url: replacement });
+    await expect(resolveImage()).resolves.toEqual({ type: 'SOCKS5_URL', value: replacement });
+    await call(grants + '/' + restored.id, 'DELETE', undefined, 204);
+    await expect(resolveImage()).rejects.toThrow('NETWORK_PROXY_ACCESS_DENIED');
+    await expect(resolveOAuth()).resolves.toMatchObject({ socks5Url: replacement });
+    await call(grants, 'POST', childGrant, 201);
+    await expect(resolveImage()).resolves.toEqual({ type: 'SOCKS5_URL', value: replacement });
     await call(path, 'DELETE', { revision: 4, referenceCount: before.referenceCount }, 409);
     expect((await call(path + '/references')).referenceCount).toBe(3);
     expect((await call(proxies)).items.find((x: { id: string }) => x.id === id)).not.toHaveProperty(
       'referenceCount'
     );
     await call(path, 'DELETE', { revision: 4, referenceCount: 3 }, 204);
+    await expect(resolveOAuth()).rejects.toThrow('NETWORK_PROXY_DELETED');
+    await expect(resolveImage()).rejects.toThrow('NETWORK_PROXY_DELETED');
+    await call(grants + '/' + imageGrant.id, 'DELETE', undefined, 204);
+    await expect(resolveImage()).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     expect((await member.call(connection)).details.networkProxy).toEqual({ id, status: 'DELETED' });
     expect((await call(credentials + '/proxy-credential')).details.networkProxy).toEqual({
       id,

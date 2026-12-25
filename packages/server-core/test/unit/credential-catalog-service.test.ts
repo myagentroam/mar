@@ -36,13 +36,13 @@ describe('credential catalog coordination', () => {
       accept,
       now: () => 1
     });
-    const left = service.load('credential', { proxy: null });
-    const right = service.load('credential', { proxy: null });
+    const left = service.load('credential', { ownership: credential.ownership, proxy: null });
+    const right = service.load('credential', { ownership: credential.ownership, proxy: null });
     expect(left).toBe(right);
     release(response());
     expect(await left).toEqual(await right);
     expect(read).toHaveBeenCalledTimes(1);
-    await service.load('credential', { proxy: null });
+    await service.load('credential', { ownership: credential.ownership, proxy: null });
     expect(read).toHaveBeenCalledTimes(2);
     expect(accept).toHaveBeenCalledTimes(2);
   });
@@ -56,13 +56,23 @@ describe('credential catalog coordination', () => {
       accept: async () => true,
       now: () => 1
     });
-    const original = { proxy: null, networkProxyId: 'first', socks5Url: 'socks5://old.test:1080' };
+    const original = {
+      ownership: credential.ownership,
+      proxy: null,
+      networkProxyId: 'first',
+      socks5Url: 'socks5://old.test:1080'
+    };
     const rotated = { ...original, socks5Url: 'socks5://new.test:1080' };
     const first = service.load(credential.id, original);
     const second = service.load(credential.id, rotated);
     const third = service.load(credential.id, { ...rotated, networkProxyId: 'second' });
-    await Promise.all([first, second, third]);
-    expect(read).toHaveBeenCalledTimes(3);
+    const transferred = service.load(credential.id, {
+      ...rotated,
+      networkProxyId: 'second',
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 9 }
+    });
+    await Promise.all([first, second, third, transferred]);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it('discards a stale credential snapshot and resolves a fresh one before returning', async () => {
@@ -77,7 +87,7 @@ describe('credential catalog coordination', () => {
       accept,
       now: () => 1
     });
-    await service.load('credential', { proxy: null });
+    await service.load('credential', { ownership: credential.ownership, proxy: null });
     expect(read.mock.calls.map(([value]) => value.accessToken)).toEqual(['access', 'replacement']);
     expect(accept).toHaveBeenCalledTimes(2);
   });
