@@ -643,7 +643,6 @@ export const zhCN = {
     publishedAt: templateManagementZhCN.publishedAt,
     none: templateManagementZhCN.none,
     errorInputInvalid: templateManagementZhCN.errorInputInvalid,
-    errorNameConflict: templateManagementZhCN.errorNameConflict,
     errorNotFound: templateManagementZhCN.errorNotFound,
     errorNotAuthorized: templateManagementZhCN.errorNotAuthorized,
     errorNotPublished: templateManagementZhCN.errorNotPublished,

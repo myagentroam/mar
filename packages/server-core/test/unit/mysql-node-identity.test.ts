@@ -304,21 +304,20 @@ describe('shared Node identity persistence', () => {
     );
   });
 
-  it('protects a Node when a template references one of its workspaces', async () => {
+  it('rolls back Node removal when template publication cleanup fails', async () => {
     const { store, connection } = fixture();
-    connection.execute.mockImplementation(async (sql: string, values: readonly unknown[] = []) => {
-      if (sql.includes('SELECT id FROM nodes')) return [[{ id: values[0] }], []] as never;
-      if (sql.includes('SELECT id FROM conversation_templates')) {
-        expect(sql).toContain(
-          'source_workspace_id IN (SELECT workspace_id FROM workspaces WHERE node_id=?)'
-        );
-        expect(values).toEqual(['node-1', 'node-1']);
-        return [[{ id: 'template-1' }], []] as never;
-      }
+    connection.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM nodes WHERE id=? FOR UPDATE'))
+        return [[{ id: 'node-1' }], []] as never;
+      if (sql.includes('UPDATE conversation_template_publish_jobs'))
+        throw new Error('JOB_UPDATE_FAILED');
       return [{ affectedRows: 1 }, []] as never;
     });
-
-    await expect(store.deleteNode('node-1')).rejects.toThrow('NODE_IN_USE');
+    await expect(store.deleteNode('node-1')).rejects.toThrow('JOB_UPDATE_FAILED');
+    expect(connection.execute).not.toHaveBeenCalledWith(
+      'DELETE FROM nodes WHERE id=?',
+      expect.anything()
+    );
     expect(connection.commit).not.toHaveBeenCalled();
     expect(connection.rollback).toHaveBeenCalledOnce();
     expect(connection.release).toHaveBeenCalledOnce();

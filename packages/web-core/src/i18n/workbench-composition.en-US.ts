@@ -25,8 +25,6 @@ export const workbenchCompositionEnUS = {
       cancel3: 'Cancel',
       sessionDeleted: 'Session deleted.',
       unableToDeleteTheSession: 'Unable to delete the session: {value0}',
-      deletingDisconnectsItAndRemovesItsServer:
-        'Deleting “{value0}” disconnects it and removes its server credentials and node record. The machine will need a new registration key to reconnect.',
       deleteNode: 'Delete Node',
       deleteNode2: 'Delete Node',
       cancel4: 'Cancel',

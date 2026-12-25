@@ -53,10 +53,12 @@ export const resourceDetailsZhCN = {
       resourceUpdated: '资源已更新',
       unableToUpdateResource: '更新资源失败',
       unableToCreateRegistrationToken: '创建注册密钥失败',
+      nodeOwnershipMoveHint:
+        '更改节点归属时，该节点下的所有工作区都会移至所选组织，超出范围的授权将撤销。',
       deletingTheNodeRegistrationRequiresANew:
-        '删除节点“{name}”的登记不会删除主机文件。重新绑定需要新的注册密钥。',
+        '删除节点“{name}”的登记将断开连接、撤销凭据，并移除其工作区登记和对话模板。该节点上的已有对话将无法访问。主机文件会保留，重新绑定需要新的注册密钥。',
       unregisteringTheWorkspaceRemovesOnlyItsRegistration:
-        '仅移除工作区“{name}”的登记，不会删除主机上的目录或文件。',
+        '移除工作区“{name}”的登记会移除以它为来源的对话模板，并删除工作区环境密钥。已有对话和主机文件会保留。有任务运行时无法移除。',
       registrationRemoved: '已移除「{name}」的登记。',
       removalFailed: '移除「{name}」的登记失败：{error}',
       deleteNode: '删除节点登记',

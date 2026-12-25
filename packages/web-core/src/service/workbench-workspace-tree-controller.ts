@@ -418,8 +418,8 @@ export function createWorkbenchWorkspaceTreeController(
     try {
       await MarMessageBox.confirm(
         translate(
-          'generated.workbenchWorkspaceTreeController.unregisterThisDoesNotDeleteTheLocal',
-          { value0: options.tabLabel(workspace) }
+          'generated.resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration',
+          { name: options.tabLabel(workspace) }
         ),
         translate('generated.workbenchWorkspaceTreeController.unregisterWorkspace'),
         {

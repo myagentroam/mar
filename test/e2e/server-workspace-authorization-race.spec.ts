@@ -12,7 +12,7 @@ import {
   resolvePlaywrightTestDatabase
 } from './support/playwright-test-database.js';
 
-test('workspace mutations reject authorization revoked after preflight on real MySQL', async () => {
+test('workspace mutations recheck access and follow Node moves and removal on real MySQL', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');
   const target = resolvePlaywrightTestDatabase(`${runId}-workspace-race-${randomUUID()}`);
@@ -143,6 +143,70 @@ test('workspace mutations reject authorization revoked after preflight on real M
       nodeProbe.release();
       rootHolder.release();
     }
+
+    const manager = new ResourceMutationService(database, authorization, resources);
+    const move = (ownerOrganizationId: number) =>
+      manager.changeNodeOwnership(2, 'node', {
+        ownerType: 'ORGANIZATION',
+        ownerOrganizationId
+      });
+    const owners = async () => {
+      const [rows] = await pool.execute<RowDataPacket[]>(
+        "SELECT owner_organization_id FROM workspaces WHERE node_id='node' ORDER BY workspace_id"
+      );
+      return rows.map((row) => Number(row['owner_organization_id']));
+    };
+    await move(1);
+    expect(await owners()).toEqual([2, 1]);
+    await pool.execute(
+      "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (3,'Other',1,1,1)"
+    );
+    await move(3);
+    expect(await owners()).toEqual([3, 3]);
+    await pool.execute(`INSERT INTO conversation_templates
+      (id,source_node_id,source_workspace_id,name,normalized_name,description,status,draft_revision,draft_config,created_by_user_id,updated_by_user_id,created_at,updated_at)
+      VALUES ('tpl','node','workspace','Example','example','','ACTIVE',1,'{}',2,2,1,1),
+             ('sibling','node','granted-workspace','Sibling','sibling','','ACTIVE',1,'{}',2,2,1,1),
+             ('old','node','granted-workspace','Old','old','','DELETED',1,'{}',2,2,1,1)`);
+    await pool.execute(`INSERT INTO conversation_template_publish_jobs
+      (id,template_id,source_node_id,source_workspace_id,draft_revision,stage,status,requested_by_user_id,created_at,updated_at)
+      VALUES ('job','tpl','node','workspace',1,'COPYING','RUNNING',2,1,1)`);
+    await pool.execute(`INSERT INTO resource_grants
+      (id,resource_type,template_id,target_type,target_organization_id,grant_scope_organization_id,created_by_user_id,created_by_role,created_at,resource_key,target_key)
+      VALUES ('tpl-grant','TEMPLATE','tpl','ORGANIZATION',3,1,2,'ADMIN',1,'TEMPLATE:tpl:','ORGANIZATION:3')`);
+    await resources.assertCanUnregisterWorkspace(2, 'node', 'workspace');
+    await manager.unregisterWorkspace(2, 'node', 'workspace');
+    expect(await owners()).toEqual([3]);
+    const [remaining] = await pool.execute<RowDataPacket[]>(
+      "SELECT id,status FROM conversation_templates WHERE id IN ('tpl','sibling') ORDER BY id"
+    );
+    expect(remaining).toEqual([
+      { id: 'sibling', status: 'ACTIVE' },
+      { id: 'tpl', status: 'DELETED' }
+    ]);
+    const [retained] = await pool.execute<RowDataPacket[]>(
+      "SELECT id FROM resource_grants WHERE template_id='tpl'"
+    );
+    expect(retained).toHaveLength(1);
+    await prepareMysqlDatabase(pool);
+    const [jobs] = await pool.execute<RowDataPacket[]>(
+      "SELECT status FROM conversation_template_publish_jobs WHERE id='job'"
+    );
+    expect(jobs[0]?.['status']).toBe('FAILED');
+    await expect(database.deleteNode('node', 2)).resolves.toBe(true);
+    expect(await owners()).toEqual([]);
+    const [templates] = await pool.execute<RowDataPacket[]>(
+      'SELECT status,updated_at FROM conversation_templates ORDER BY id'
+    );
+    expect(templates.map((row) => row['status'])).toEqual(['DELETED', 'DELETED', 'DELETED']);
+    expect(Number(templates[0]?.['updated_at'])).toBe(1);
+    const [grants] = await pool.execute<RowDataPacket[]>(
+      "SELECT id FROM resource_grants WHERE template_id='tpl' OR node_id='node'"
+    );
+    expect(grants).toHaveLength(0);
+    await prepareMysqlDatabase(pool);
+    await pool.execute("UPDATE conversation_templates SET status='ACTIVE' WHERE id='tpl'");
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_REFERENCE_INVALID');
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

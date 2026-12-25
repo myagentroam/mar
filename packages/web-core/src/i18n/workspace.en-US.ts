@@ -153,8 +153,6 @@ export const workspaceEnUS = {
       thisWorkspaceIsNoLongerInThe:
         'This workspace is no longer in the current node snapshot and cannot be opened.',
       unableToLoadNodeWorkspaces: 'Unable to load node workspaces: {value0}',
-      unregisterThisDoesNotDeleteTheLocal:
-        'This removes the registration for “{value0}” without deleting its local directory. The workspace cannot be removed while tasks are running.',
       unregisterWorkspace: 'Remove workspace',
       unregister: 'Remove workspace',
       cancel: 'Cancel',

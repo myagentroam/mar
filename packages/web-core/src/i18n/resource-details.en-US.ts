@@ -54,10 +54,12 @@ export const resourceDetailsEnUS = {
       resourceUpdated: 'Resource updated',
       unableToUpdateResource: 'Unable to update resource',
       unableToCreateRegistrationToken: 'Unable to create registration key',
+      nodeOwnershipMoveHint:
+        'Changing the Node owner moves all its Workspaces to the selected organization and revokes grants outside their authorized scope.',
       deletingTheNodeRegistrationRequiresANew:
-        'Removing the registration for “{name}” leaves host files intact. Reconnecting requires a new registration key.',
+        'Removing “{name}” disconnects the Node, revokes its credentials, unregisters its Workspaces and removes its conversation templates. Existing conversations on this Node will no longer be accessible. Host files are kept. Reconnecting requires a new registration key.',
       unregisteringTheWorkspaceRemovesOnlyItsRegistration:
-        'Only the registration for “{name}” will be removed. Directories and files on the host will be kept.',
+        'Unregistering “{name}” removes its Workspace secrets and any conversation templates sourced from it. Existing conversations and host files are kept. Running tasks prevent removal.',
       registrationRemoved: 'Removed the registration for “{name}”.',
       removalFailed: 'Could not remove the registration for “{name}”: {error}',
       deleteNode: 'Delete Node',

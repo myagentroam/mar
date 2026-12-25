@@ -1,3 +1,4 @@
+import { retireConversationTemplates } from './conversation-template-deletion.js';
 import {
   managementPageQuery,
   managementText,
@@ -307,52 +308,46 @@ export class ConversationTemplateService {
     await this.resources.assertCanHostConversationTemplate(candidate.nodeId);
     const draft = await this.normalizeDraft(actorUserId, candidate);
     await requireValidInspection(await inspect(draft, 'VALIDATE'));
-    try {
-      await withMysqlTransaction(this.database.raw, async (connection) => {
-        await lockMysqlUsers(connection, [actorUserId]);
-        await this.resources.assertCanManageConversationTemplate(
-          actorUserId,
-          draft.nodeId,
-          draft.workspaceId,
-          connection
-        );
-        const source = await this.lockSourceNode(connection, draft.nodeId);
-        await lockMysqlWorkspace(connection, draft.workspaceId, draft.nodeId);
-        await connection.execute(
-          `INSERT INTO conversation_templates
+    await withMysqlTransaction(this.database.raw, async (connection) => {
+      await lockMysqlUsers(connection, [actorUserId]);
+      await this.resources.assertCanManageConversationTemplate(
+        actorUserId,
+        draft.nodeId,
+        draft.workspaceId,
+        connection
+      );
+      const source = await this.lockSourceNode(connection, draft.nodeId);
+      await lockMysqlWorkspace(connection, draft.workspaceId, draft.nodeId);
+      await connection.execute(
+        `INSERT INTO conversation_templates
          (id,source_node_id,source_workspace_id,name,normalized_name,description,icon,status,
           current_version_id,draft_revision,draft_config,created_by_user_id,updated_by_user_id,
           created_at,updated_at,deleted_at)
          VALUES (?,?,?,?,?,?,?,'ACTIVE',NULL,?,?,?, ?,?,?,NULL)`,
-          [
-            draft.templateId,
-            draft.nodeId,
-            draft.workspaceId,
-            draft.name,
-            normalizeName(draft.name),
-            draft.description,
-            draft.icon ?? null,
-            draft.revision,
-            JSON.stringify(draft),
-            actorUserId,
-            actorUserId,
-            createdAt,
-            createdAt
-          ]
-        );
-        await this.auditWithConnection(
-          connection,
-          'conversation_template.created',
+        [
+          draft.templateId,
+          draft.nodeId,
+          draft.workspaceId,
+          draft.name,
+          normalizeName(draft.name),
+          draft.description,
+          draft.icon ?? null,
+          draft.revision,
+          JSON.stringify(draft),
           actorUserId,
-          { ...draft, ...source },
-          { revision: draft.revision }
-        );
-      });
-    } catch (error) {
-      if (mysqlErrorCode(error) === 'ER_DUP_ENTRY')
-        throw new Error('CONVERSATION_TEMPLATE_NAME_CONFLICT');
-      throw error;
-    }
+          actorUserId,
+          createdAt,
+          createdAt
+        ]
+      );
+      await this.auditWithConnection(
+        connection,
+        'conversation_template.created',
+        actorUserId,
+        { ...draft, ...source },
+        { revision: draft.revision }
+      );
+    });
     return {
       template: conversationTemplateSummarySchema.parse({
         id: draft.templateId,
@@ -394,53 +389,46 @@ export class ConversationTemplateService {
     await this.resources.assertCanHostConversationTemplate(candidate.nodeId);
     const draft = await this.normalizeDraft(actorUserId, candidate);
     await requireValidInspection(await inspect(draft, 'VALIDATE'));
-    let result: ResultSetHeader;
-    try {
-      [result] = await withMysqlTransaction(this.database.raw, async (connection) => {
-        await lockMysqlUsers(connection, [actorUserId]);
-        await this.resources.assertCanManageConversationTemplate(
-          actorUserId,
-          draft.nodeId,
-          draft.workspaceId,
-          connection
-        );
-        const source = await this.lockSourceNode(connection, draft.nodeId);
-        await lockMysqlWorkspace(connection, draft.workspaceId, draft.nodeId);
-        const result = await connection.execute<ResultSetHeader>(
-          `UPDATE conversation_templates
+    const [result] = await withMysqlTransaction(this.database.raw, async (connection) => {
+      await lockMysqlUsers(connection, [actorUserId]);
+      await this.resources.assertCanManageConversationTemplate(
+        actorUserId,
+        draft.nodeId,
+        draft.workspaceId,
+        connection
+      );
+      const source = await this.lockSourceNode(connection, draft.nodeId);
+      await lockMysqlWorkspace(connection, draft.workspaceId, draft.nodeId);
+      const result = await connection.execute<ResultSetHeader>(
+        `UPDATE conversation_templates
          SET source_node_id=?,source_workspace_id=?,name=?,normalized_name=?,description=?,icon=?,
              draft_revision=?,draft_config=?,updated_by_user_id=?,updated_at=?
          WHERE id=? AND draft_revision=? AND status<>'DELETED'`,
-          [
-            draft.nodeId,
-            draft.workspaceId,
-            draft.name,
-            normalizeName(draft.name),
-            draft.description,
-            draft.icon ?? null,
-            draft.revision,
-            JSON.stringify(draft),
-            actorUserId,
-            updatedAt,
-            templateId,
-            expectedRevision
-          ]
+        [
+          draft.nodeId,
+          draft.workspaceId,
+          draft.name,
+          normalizeName(draft.name),
+          draft.description,
+          draft.icon ?? null,
+          draft.revision,
+          JSON.stringify(draft),
+          actorUserId,
+          updatedAt,
+          templateId,
+          expectedRevision
+        ]
+      );
+      if (result[0].affectedRows === 1)
+        await this.auditWithConnection(
+          connection,
+          'conversation_template.updated',
+          actorUserId,
+          { ...draft, ...source, name: String(row['name']) },
+          { revision: draft.revision, before: { name: row['name'] }, after: { name: draft.name } }
         );
-        if (result[0].affectedRows === 1)
-          await this.auditWithConnection(
-            connection,
-            'conversation_template.updated',
-            actorUserId,
-            { ...draft, ...source, name: String(row['name']) },
-            { revision: draft.revision, before: { name: row['name'] }, after: { name: draft.name } }
-          );
-        return result;
-      });
-    } catch (error) {
-      if (mysqlErrorCode(error) === 'ER_DUP_ENTRY')
-        throw new Error('CONVERSATION_TEMPLATE_NAME_CONFLICT');
-      throw error;
-    }
+      return result;
+    });
     if (result.affectedRows !== 1) throw new Error('CONVERSATION_TEMPLATE_REVISION_CONFLICT');
     return {
       template: conversationTemplateSummarySchema.parse({
@@ -561,19 +549,8 @@ export class ConversationTemplateService {
     const connection = await this.database.raw.getConnection();
     try {
       await connection.beginTransaction();
-      const [result] = await connection.execute<ResultSetHeader>(
-        `UPDATE conversation_templates
-         SET status='DELETED',deleted_at=?,updated_at=? WHERE id=? AND status<>'DELETED'`,
-        [now, now, templateId]
-      );
-      if (result.affectedRows !== 1) throw new Error('CONVERSATION_TEMPLATE_NOT_FOUND');
-      await connection.execute(
-        `UPDATE conversation_template_publish_jobs
-         SET status='FAILED',error_code='CONVERSATION_TEMPLATE_NOT_FOUND',
-             error_summary='The conversation template was deleted.',updated_at=?
-         WHERE template_id=? AND status IN ('QUEUED','RUNNING')`,
-        [now, templateId]
-      );
+      if ((await retireConversationTemplates(connection, { templateId }, now)) !== 1)
+        throw new Error('CONVERSATION_TEMPLATE_NOT_FOUND');
       await this.auditWithConnection(connection, 'conversation_template.deleted', actorUserId, row);
       await connection.commit();
       commitMysqlAudits(connection);
@@ -839,10 +816,6 @@ function normalizeName(value: string): string {
 
 function jsonValue(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value;
-}
-
-function mysqlErrorCode(error: unknown): string | undefined {
-  return record(error) && typeof error['code'] === 'string' ? error['code'] : undefined;
 }
 
 function record(value: unknown): value is Record<string, unknown> {

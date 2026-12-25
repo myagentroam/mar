@@ -49,8 +49,6 @@ const coreReferences = [
   ['skill_favorites', 'source_id', 'skill_sources', 'id'],
   ['skill_versions', 'favorite_id', 'skill_favorites', 'id'],
   ['conversation_templates', 'created_by_user_id', 'users', 'id'],
-  ['conversation_templates', 'source_node_id', 'nodes', 'id'],
-  ['conversation_templates', 'source_workspace_id', 'workspaces', 'workspace_id'],
   ['conversation_templates', 'updated_by_user_id', 'users', 'id'],
   ['workbench_notifications', 'user_id', 'users', 'id'],
   ['conversation_template_versions', 'published_by_user_id', 'users', 'id'],
@@ -97,6 +95,13 @@ const usageWithWindows = usageWithColumns.replace(
 const addUsageColumns = `ALTER TABLE model_usage_records ADD COLUMN ${usageCacheColumns.join(', ADD COLUMN ')}, ALGORITHM=INPLACE`;
 const addUsageIndex = `ALTER TABLE model_usage_records ADD ${usageWindowIndex}, ALGORITHM=INPLACE`;
 
+const dropTemplateNameIndex =
+  'ALTER TABLE conversation_templates DROP INDEX conversation_templates_name';
+const templatesWithoutNameIndex = baseline.conversation_templates.replace(
+  '  UNIQUE KEY `conversation_templates_name` (`normalized_name`),\n',
+  ''
+);
+
 // A released ledger prefix can coexist with completed migrations after the baseline.
 // Validate the schema at that exact version before replacing the prefix.
 function coreSchemaAt(version: number): MysqlSchema {
@@ -122,14 +127,26 @@ function coreSchemaAt(version: number): MysqlSchema {
         '  PRIMARY KEY',
         '  \x60extension_generation\x60 int unsigned DEFAULT NULL,\n  PRIMARY KEY'
       )
-    })
+    }),
+    ...(version >= 74 && { conversation_templates: templatesWithoutNameIndex })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(73);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(74);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
   await validateMysqlReferences(connection, coreReferences);
+  // Only a retired template can refer to a removed registration.
+  const [rows] = await connection.query(`SELECT 1 AS orphan FROM conversation_templates t
+    LEFT JOIN nodes n ON n.id=t.source_node_id
+    LEFT JOIN workspaces w ON w.workspace_id=t.source_workspace_id AND w.node_id=t.source_node_id
+    LEFT JOIN workspace_tombstones tomb ON tomb.workspace_id=t.source_workspace_id
+    WHERE (n.id IS NULL OR w.workspace_id IS NULL)
+      AND NOT (t.status='DELETED' AND w.workspace_id IS NULL AND tomb.workspace_id IS NOT NULL) LIMIT 1`);
+  if (!Array.isArray(rows) || rows.length !== 0)
+    throw Object.assign(new Error('SERVER_DATABASE_REFERENCE_INVALID'), {
+      publicDetails: 'A conversation template has an invalid source Node or Workspace.'
+    });
 }
 
 export async function validateCoreMysqlBaseline(
@@ -295,6 +312,20 @@ export const CORE_MYSQL_MIGRATIONS = [
       await validateMysqlSchema(connection, {
         mini_app_snapshots: CORE_MYSQL_SCHEMA.mini_app_snapshots!
       });
+    }
+  },
+  {
+    version: 74,
+    name: 'core_allow_duplicate_template_names',
+    checksum: createHash('sha256').update(dropTemplateNameIndex).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      // The index may already be gone if DDL committed before the ledger write.
+      const [rows] = await connection.query(
+        "SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_templates' AND INDEX_NAME='conversation_templates_name'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (rows.length) await connection.query(dropTemplateNameIndex);
+      await validateMysqlSchema(connection, { conversation_templates: templatesWithoutNameIndex });
     }
   }
 ] as const;

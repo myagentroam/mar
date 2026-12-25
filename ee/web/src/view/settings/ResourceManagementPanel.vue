@@ -112,6 +112,12 @@ function detailsExtension(
           :props="{ checkStrictly: true, emitPath: false }"
           :clear-icon="marIcon('clear-input')"
       /></MarFormItem>
+      <p
+        v-if="editing.resourceType === 'NODE' && editing.ownership.ownerType === 'ORGANIZATION'"
+        class="mar-form-hint"
+      >
+        {{ translate('generated.resourceSharingPage.nodeOwnershipMoveHint') }}
+      </p>
     </template>
     <template #registration-owner>
       <MarFormItem :label="translate('generated.resourceSharingPage.owner4')"

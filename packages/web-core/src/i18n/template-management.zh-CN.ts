@@ -91,7 +91,6 @@ export const templateManagementZhCN = {
   publishedAt: '发布时间',
   none: '无',
   errorInputInvalid: '模板输入无效，请检查表单。',
-  errorNameConflict: '已有同名模板，请使用其他名称。',
   errorNotFound: '模板不存在或已删除。',
   errorNotAuthorized: '你没有使用或管理该模板的权限。',
   errorNotPublished: '模板尚无可用发布版本。',

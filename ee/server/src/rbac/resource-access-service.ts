@@ -1,7 +1,4 @@
-import {
-  assertNoConversationTemplateReference,
-  validateWorkspacePlacement
-} from './workspace-ownership-rules.js';
+import { validateWorkspacePlacement } from './workspace-ownership-rules.js';
 import { hasDirectUserNodeGrant } from './node-grant-facts.js';
 
 import { authorizationOwnership, requireOwnershipManagement } from './resource-ownership-policy.js';
@@ -502,11 +499,6 @@ export class ResourceAccessService {
       ).allowed
     )
       throw new Error('WORKSPACE_FORBIDDEN');
-    await assertNoConversationTemplateReference(
-      connection ?? this.database.raw,
-      workspaceId,
-      connection !== undefined
-    );
   }
 
   async assertOwnershipSelection(

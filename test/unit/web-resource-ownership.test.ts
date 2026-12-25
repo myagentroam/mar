@@ -96,6 +96,19 @@ describe('Enterprise resource ownership extension', () => {
     expect(service.label(organization)).toBe('7');
     expect(service.label(personal)).not.toBe('');
   });
+  it.each(['NODE', 'WORKSPACE'] as const)(
+    'does not restore stale ownership when renaming a %s',
+    (resourceType) => {
+      const service = create(vi.fn(), 'ENTERPRISE', 'ADMIN', resourceType);
+      const row = {
+        ...organization,
+        resourceType,
+        workspaceId: resourceType === 'WORKSPACE' ? 'workspace-1' : null
+      };
+      service.prepareEdit(row);
+      expect(service.editBody(row, ' Renamed ')).toStrictEqual({ displayName: 'Renamed' });
+    }
+  );
   it('preserves scalar registration ownership and clears stale organization IDs between edits', () => {
     const service = create();
     service.registrationOwner.value = 7;

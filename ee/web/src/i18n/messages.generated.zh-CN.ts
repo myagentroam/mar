@@ -282,9 +282,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     workbenchCompositionZhCN.generated.workbenchEntityService.sessionDeleted,
   'workbenchEntityService.unableToDeleteTheSession':
     workbenchCompositionZhCN.generated.workbenchEntityService.unableToDeleteTheSession,
-  'workbenchEntityService.deletingDisconnectsItAndRemovesItsServer':
-    workbenchCompositionZhCN.generated.workbenchEntityService
-      .deletingDisconnectsItAndRemovesItsServer,
   'workbenchEntityService.deleteNode':
     workbenchCompositionZhCN.generated.workbenchEntityService.deleteNode,
   'workbenchEntityService.deleteNode2':
@@ -545,8 +542,6 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     workspaceZhCN.generated.workbenchWorkspaceTreeController.thisWorkspaceIsNoLongerInThe,
   'workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces':
     workspaceZhCN.generated.workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces,
-  'workbenchWorkspaceTreeController.unregisterThisDoesNotDeleteTheLocal':
-    workspaceZhCN.generated.workbenchWorkspaceTreeController.unregisterThisDoesNotDeleteTheLocal,
   'workbenchWorkspaceTreeController.unregisterWorkspace':
     workspaceZhCN.generated.workbenchWorkspaceTreeController.unregisterWorkspace,
   'workbenchWorkspaceTreeController.unregister':
@@ -1473,6 +1468,8 @@ const generatedZhCNFlat: Readonly<Record<string, string>> = {
     resourceDetailsZhCN.generated.resourceSharingPage.unableToUpdateResource,
   'resourceSharingPage.unableToCreateRegistrationToken':
     resourceDetailsZhCN.generated.resourceSharingPage.unableToCreateRegistrationToken,
+  'resourceSharingPage.nodeOwnershipMoveHint':
+    resourceDetailsZhCN.generated.resourceSharingPage.nodeOwnershipMoveHint,
   'resourceSharingPage.deletingTheNodeRegistrationRequiresANew':
     resourceDetailsZhCN.generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew,
   'resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration':

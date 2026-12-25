@@ -1,3 +1,4 @@
+import { deleteWorkspaceRegistration } from '../mysql/workspace-deletion.js';
 import {
   emitAuditAfterCommit,
   emitAudit,
@@ -10,7 +11,6 @@ import {
   withMysqlTransaction
 } from '@myagentroam/server-core/mysql-reference-store';
 import { normalizeWorkspaceGroupName } from '@myagentroam/server-core/workspace-group';
-import { removeResourceAutomations } from '@myagentroam/server-core/automation-store';
 import type {
   WorkspaceResourcePolicy,
   WorkspaceUpdate
@@ -153,28 +153,8 @@ export class ResourceMutationService {
     nodeId: string,
     ownership: ResourceOwnership
   ): Promise<void> {
-    const current = await this.ownership.node(nodeId);
-    if (current === undefined) throw new Error('NODE_NOT_FOUND');
-    if (current.ownerType === 'PERSONAL' || ownership.ownerType === 'PERSONAL')
+    if (ownership.ownerType === 'PERSONAL')
       throw new Error('PERSONAL_RESOURCE_OWNERSHIP_IMMUTABLE');
-    await requireOwnershipManagement(this.authorization, actorUserId, current);
-    await this.policy.assertOwnershipSelection(actorUserId, ownership);
-    const [workspaceRows] = await this.database.raw.execute<RowDataPacket[]>(
-      `SELECT owner_organization_id FROM workspaces
-       WHERE node_id=? AND owner_type='ORGANIZATION'`,
-      [nodeId]
-    );
-    try {
-      for (const row of workspaceRows)
-        await validateWorkspacePlacement(this.database.raw, ownership, {
-          ownerType: 'ORGANIZATION',
-          ownerOrganizationId: Number(row['owner_organization_id'])
-        });
-    } catch (error) {
-      if (error instanceof Error && error.message === 'WORKSPACE_NODE_OWNERSHIP_INCOMPATIBLE')
-        throw nodeOwnershipWorkspacePlacementError();
-      throw error;
-    }
     await withOrganizationReference(
       this.database.raw,
       1,
@@ -192,19 +172,16 @@ export class ResourceMutationService {
           connection
         );
         await this.policy.assertOwnershipSelection(actorUserId, ownership, connection);
-        const [currentWorkspaces] = await connection.execute<RowDataPacket[]>(
-          `SELECT owner_organization_id FROM workspaces WHERE node_id=? AND owner_type='ORGANIZATION' FOR SHARE`,
-          [nodeId]
-        );
-        for (const row of currentWorkspaces)
-          await validateWorkspacePlacement(connection, ownership, {
-            ownerType: 'ORGANIZATION',
-            ownerOrganizationId: Number(row['owner_organization_id'])
-          });
+        if (locked.ownerOrganizationId === ownership.ownerOrganizationId) return;
         await connection.execute(
           `UPDATE nodes SET owner_organization_id=?,updated_at=?
        WHERE id=? AND owner_type='ORGANIZATION'`,
           [ownership.ownerOrganizationId, this.now(), nodeId]
+        );
+        await connection.execute(
+          `UPDATE workspaces SET owner_organization_id=?
+           WHERE node_id=? AND owner_type='ORGANIZATION'`,
+          [ownership.ownerOrganizationId, nodeId]
         );
         emitAuditAfterCommit(
           this.database,
@@ -477,37 +454,7 @@ export class ResourceMutationService {
       await this.policy.assertCanUnregisterWorkspace(actorUserId, nodeId, workspaceId, connection);
       const workspace = await this.ownership.workspace(nodeId, workspaceId, connection, true);
       if (workspace === undefined) throw new Error('WORKSPACE_NOT_FOUND');
-      await connection.execute(
-        "DELETE FROM environment_secrets WHERE scope='WORKSPACE' AND node_id=? AND workspace_id=?",
-        [nodeId, workspaceId]
-      );
-      await connection.execute(
-        "DELETE FROM resource_grants WHERE resource_type='WORKSPACE' AND node_id=? AND workspace_id=?",
-        [nodeId, workspaceId]
-      );
-      await connection.execute(
-        'DELETE FROM connector_workspace_overrides WHERE node_id=? AND workspace_id=?',
-        [nodeId, workspaceId]
-      );
-      await connection.execute('DELETE FROM session_shares WHERE workspace_id=? AND node_id=?', [
-        workspaceId,
-        nodeId
-      ]);
-      await removeResourceAutomations(connection, { nodeId, workspaceId });
-      await connection.execute(
-        "DELETE FROM temporary_secrets WHERE kind='workspace' AND target_id=? AND node_id=?",
-        [workspaceId, nodeId]
-      );
-      const [result] = await connection.execute<ResultSetHeader>(
-        'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
-        [workspaceId, nodeId]
-      );
-      if (result.affectedRows !== 1) throw new Error('WORKSPACE_NOT_FOUND');
-      await connection.execute(
-        `INSERT INTO workspace_tombstones (workspace_id,deleted_at) VALUES (?,?)
-         ON DUPLICATE KEY UPDATE deleted_at=VALUES(deleted_at)`,
-        [workspaceId, this.now()]
-      );
+      await deleteWorkspaceRegistration(connection, nodeId, workspaceId, this.now());
       await connection.commit();
       commitMysqlAudits(connection);
       emitAudit(
@@ -564,18 +511,6 @@ function sameOwnership(left: ResourceOwnership, right: ResourceOwnership): boole
       : left.ownerOrganizationId ===
         (right as Extract<ResourceOwnership, { ownerType: 'ORGANIZATION' }>).ownerOrganizationId)
   );
-}
-
-function nodeOwnershipWorkspacePlacementError(): Error & {
-  readonly publicMessage: string;
-  readonly publicDetails: string;
-} {
-  return Object.assign(new Error('NODE_OWNERSHIP_WORKSPACE_INCOMPATIBLE'), {
-    publicMessage:
-      "The Node can't be moved to the selected organization because one or more Workspaces would fall outside its organization subtree.",
-    publicDetails:
-      'Move each affected Workspace to the selected organization or one of its descendant organizations, then retry.'
-  });
 }
 
 function workspaceDisplayName(workspace: { readonly id: string }): string {

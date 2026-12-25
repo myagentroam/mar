@@ -6,6 +6,7 @@ import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
 import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
+import { CORE_MYSQL_MIGRATIONS } from '../../packages/server-core/src/mysql-schema.js';
 import { ConversationTemplateService } from '../../packages/server-core/src/conversation-template-service.js';
 import type { TemplateStore } from '../../packages/server-core/src/conversation-contracts.js';
 import type { ConversationTemplatePublishJob } from '../../packages/protocol/src/index.js';
@@ -154,31 +155,87 @@ function service(store: TemplateStore) {
   return new ConversationTemplateService(store, {} as never, {} as never);
 }
 
+function templateInputs(database: MysqlServerDatabase) {
+  const resources = new ResourceAccessService(database, new AuthorizationService(database));
+  const models = {
+    listTemplateOptionsForNode: async () => [{ modelId: 'coding', name: 'Coding' }]
+  };
+  const input = {
+    nodeId: 'node-1',
+    workspaceId: 'workspace-1',
+    name: 'Admission',
+    description: 'Fixture',
+    allowedModels: [{ modelId: 'coding', name: 'Coding' }],
+    defaultModelId: 'coding',
+    connectorIds: [],
+    networkMode: 'NONE',
+    quotas: { maxStorageBytes: 100_000_000, maxUploadBytes: 10_000_000 }
+  };
+  const inspect = async () => ({
+    valid: true,
+    code: null,
+    message: 'Valid fixture.',
+    checkedAt: 2000
+  });
+  return { resources, models, input, inspect };
+}
+
+test('Template name migration preserves existing records and can resume after dropping the index', async () => {
+  await withDatabase(async (database) => {
+    const connection = await database.raw.getConnection();
+    try {
+      const migration = CORE_MYSQL_MIGRATIONS.find((entry) => entry.version === 74)!;
+      await connection.query(
+        'ALTER TABLE conversation_templates ADD UNIQUE KEY conversation_templates_name (normalized_name)'
+      );
+      await migration.up(connection);
+      await migration.up(connection);
+      const [rows] = await connection.query<RowDataPacket[]>(
+        'SELECT id,name FROM conversation_templates'
+      );
+      expect(rows).toEqual([{ id: 'template-1', name: 'Research' }]);
+    } finally {
+      connection.release();
+    }
+  });
+});
+
+test('Same-name templates can be created, renamed and removed independently', async () => {
+  await withDatabase(async (database) => {
+    const { resources, models, input, inspect } = templateInputs(database);
+    const templates = new ConversationTemplateService(database, resources, models);
+    const create = (name: string) => templates.create(1, { ...input, name }, inspect);
+    const first = await create('Research');
+    await templates.archive(1, 'template-1');
+    const second = await create('Research');
+    await templates.remove(1, 'template-1');
+    await templates.remove(1, first.draft.templateId);
+    const replacement = await create('Research');
+    const other = await create('Other');
+    await templates.update(
+      1,
+      other.draft.templateId,
+      { ...input, name: 'Research', draftRevision: 1 },
+      inspect
+    );
+    const [active] = await database.raw.execute<RowDataPacket[]>(
+      "SELECT id FROM conversation_templates WHERE name='Research' AND status='ACTIVE'"
+    );
+    expect(active.map((row) => row['id']).sort()).toEqual(
+      [second.draft.templateId, replacement.draft.templateId, other.draft.templateId].sort()
+    );
+    const [history] = await database.raw.execute<RowDataPacket[]>(
+      "SELECT name FROM conversation_templates WHERE status='DELETED'"
+    );
+    expect(history).toEqual([{ name: 'Research' }, { name: 'Research' }]);
+  });
+});
+
 for (const operation of ['create', 'update', 'publish'] as const) {
   test(`Template ${operation} rejects admin revocation between preflight and transaction admission`, async () => {
     test.setTimeout(60_000);
     await withDatabase(async (database) => {
-      const resources = new ResourceAccessService(database, new AuthorizationService(database));
-      const models = {
-        listTemplateOptionsForNode: async () => [{ modelId: 'coding', name: 'Coding' }]
-      };
-      const input = {
-        nodeId: 'node-1',
-        workspaceId: 'workspace-1',
-        name: 'Admission',
-        description: 'Fixture',
-        allowedModels: [{ modelId: 'coding', name: 'Coding' }],
-        defaultModelId: 'coding',
-        connectorIds: [],
-        networkMode: 'NONE',
-        quotas: { maxStorageBytes: 100_000_000, maxUploadBytes: 10_000_000 }
-      };
-      const inspect = async () => ({
-        valid: true,
-        code: null,
-        message: 'Valid fixture.',
-        checkedAt: 2000
-      });
+      const { resources, models, input, inspect } = templateInputs(database);
       const seed = new ConversationTemplateService(
         database,
         resources,

@@ -359,14 +359,22 @@ describe('Public workbench entity actions', () => {
     }
   });
 
-  it('does not send a request when confirmation is cancelled', async () => {
-    dialogs.confirm.mockRejectedValue('cancel');
-    const request = vi.fn();
-    const current = state(request);
-    expect(await current.service.deleteNode(node)).toBe(false);
-    expect(request).not.toHaveBeenCalled();
-    expect(current.loading.value).toBe(false);
-  });
+  it.each([
+    ['zh-CN', '已有对话将无法访问'],
+    ['en-US', 'no longer be accessible']
+  ] as const)(
+    'warns about lost conversation access and sends nothing on cancel (%s)',
+    async (locale, warning) => {
+      localePreferenceService().setLocale(locale);
+      dialogs.confirm.mockRejectedValue('cancel');
+      const request = vi.fn();
+      const current = state(request);
+      expect(await current.service.deleteNode(node)).toBe(false);
+      expect(dialogs.confirm.mock.lastCall?.[0]).toContain(warning);
+      expect(request).not.toHaveBeenCalled();
+      expect(current.loading.value).toBe(false);
+    }
+  );
 
   it('renews CSRF once and preserves the rename payload', async () => {
     dialogs.prompt.mockResolvedValue({ value: ' after ' });

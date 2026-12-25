@@ -42,7 +42,9 @@ export function resourceEditBody(input: {
   const displayName = input.displayName.trim();
   return {
     displayName: input.resourceType === 'NODE' && displayName === '' ? null : displayName,
-    ...(input.ownership.ownerType === 'ORGANIZATION' && input.ownerOrganizationId !== undefined
+    ...(input.ownership.ownerType === 'ORGANIZATION' &&
+    input.ownerOrganizationId !== undefined &&
+    input.ownerOrganizationId !== input.ownership.ownerOrganizationId
       ? {
           ownership: {
             ownerType: 'ORGANIZATION' as const,

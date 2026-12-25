@@ -282,9 +282,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
     workbenchCompositionEnUS.generated.workbenchEntityService.sessionDeleted,
   'workbenchEntityService.unableToDeleteTheSession':
     workbenchCompositionEnUS.generated.workbenchEntityService.unableToDeleteTheSession,
-  'workbenchEntityService.deletingDisconnectsItAndRemovesItsServer':
-    workbenchCompositionEnUS.generated.workbenchEntityService
-      .deletingDisconnectsItAndRemovesItsServer,
   'workbenchEntityService.deleteNode':
     workbenchCompositionEnUS.generated.workbenchEntityService.deleteNode,
   'workbenchEntityService.deleteNode2':
@@ -546,8 +543,6 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
     workspaceEnUS.generated.workbenchWorkspaceTreeController.thisWorkspaceIsNoLongerInThe,
   'workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces':
     workspaceEnUS.generated.workbenchWorkspaceTreeController.unableToLoadNodeWorkspaces,
-  'workbenchWorkspaceTreeController.unregisterThisDoesNotDeleteTheLocal':
-    workspaceEnUS.generated.workbenchWorkspaceTreeController.unregisterThisDoesNotDeleteTheLocal,
   'workbenchWorkspaceTreeController.unregisterWorkspace':
     workspaceEnUS.generated.workbenchWorkspaceTreeController.unregisterWorkspace,
   'workbenchWorkspaceTreeController.unregister':
@@ -1487,6 +1482,8 @@ const generatedEnUSFlat: Readonly<Record<string, string>> = {
     resourceDetailsEnUS.generated.resourceSharingPage.unableToUpdateResource,
   'resourceSharingPage.unableToCreateRegistrationToken':
     resourceDetailsEnUS.generated.resourceSharingPage.unableToCreateRegistrationToken,
+  'resourceSharingPage.nodeOwnershipMoveHint':
+    resourceDetailsEnUS.generated.resourceSharingPage.nodeOwnershipMoveHint,
   'resourceSharingPage.deletingTheNodeRegistrationRequiresANew':
     resourceDetailsEnUS.generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew,
   'resourceSharingPage.unregisteringTheWorkspaceRemovesOnlyItsRegistration':

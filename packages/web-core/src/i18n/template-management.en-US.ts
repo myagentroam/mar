@@ -95,7 +95,6 @@ export const templateManagementEnUS = {
   publishedAt: 'Published',
   none: 'None',
   errorInputInvalid: 'The template input is invalid. Check the form.',
-  errorNameConflict: 'A template with this name already exists.',
   errorNotFound: 'The template does not exist or was deleted.',
   errorNotAuthorized: 'You are not authorized to use or manage this template.',
   errorNotPublished: 'The template has no available published version.',

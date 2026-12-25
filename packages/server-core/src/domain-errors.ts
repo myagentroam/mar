@@ -110,7 +110,6 @@ export function domainErrorStatus(code: string): number {
         code === 'CONVERSATION_TEMPLATE_GRANT_SCOPE_INVALID' ||
         code === 'CONVERSATION_TEMPLATE_SOURCE_IMMUTABLE' ||
         code === 'CONVERSATION_TEMPLATE_REVISION_CONFLICT' ||
-        code === 'CONVERSATION_TEMPLATE_NAME_CONFLICT' ||
         code === 'CONVERSATION_TEMPLATE_NOT_PUBLISHED' ||
         code === 'CONVERSATION_TEMPLATE_PUBLISH_FAILED' ||
         code === 'CONVERSATION_UPGRADE_FAILED' ||

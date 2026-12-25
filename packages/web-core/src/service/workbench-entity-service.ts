@@ -311,8 +311,8 @@ export function createWorkbenchEntityService(options: {
   async function deleteNode(node: NodeSummary): Promise<boolean> {
     try {
       await MarMessageBox.confirm(
-        translate('generated.workbenchEntityService.deletingDisconnectsItAndRemovesItsServer', {
-          value0: options.nodeLabel(node)
+        translate('generated.resourceSharingPage.deletingTheNodeRegistrationRequiresANew', {
+          name: options.nodeLabel(node)
         }),
         translate('generated.workbenchEntityService.deleteNode'),
         {

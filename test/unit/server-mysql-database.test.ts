@@ -467,6 +467,17 @@ describe('Server MySQL user deletion cleanup', () => {
     expect(fixture.connection.commit).not.toHaveBeenCalled();
   });
 
+  it('retires templates when account cleanup removes a remaining personal Workspace', async () => {
+    const fixture = mysqlDeletionFixture({ personalWorkspace: true });
+    vi.spyOn(fixture.database, 'auditWithConnection').mockResolvedValue();
+    await expect(fixture.database.deleteUser(7, 1)).resolves.toEqual([]);
+    expect(fixture.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE source_workspace_id=?'),
+      [2000, 2000, 'workspace-7']
+    );
+    expect(fixture.connection.commit).toHaveBeenCalledOnce();
+  });
+
   it('reuses the deletion transaction for personal Node cleanup and user references', async () => {
     const fixture = mysqlDeletionFixture({ personalNode: true });
     vi.spyOn(fixture.database, 'auditWithConnection').mockResolvedValue();
@@ -481,6 +492,10 @@ describe('Server MySQL user deletion cleanup', () => {
         (sql) => sql.includes("resource_type='NODE'") && sql.includes('DELETE FROM resource_grants')
       )
     ).toBe(true);
+    expect(fixture.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE source_node_id=?'),
+      [2000, 2000, 'node-7']
+    );
     expect(fixture.sql).toContain('DELETE FROM workbench_notifications WHERE user_id=?');
     expect(fixture.sql).toContain('DELETE FROM mail_deliveries WHERE user_id=?');
     expect(fixture.sql).toContain('DELETE FROM external_identities WHERE user_id=?');
@@ -495,6 +510,7 @@ function mysqlDeletionFixture(options: {
   personalSkillFavorite?: boolean;
   crossUserSkillFavorite?: boolean;
   personalNode?: boolean;
+  personalWorkspace?: boolean;
 }) {
   const sql: string[] = [];
   const connection = {
@@ -536,9 +552,9 @@ function mysqlDeletionFixture(options: {
         return [[{ id: 'favorite-other' }], []];
       if (statement.startsWith("SELECT id FROM nodes WHERE owner_type='PERSONAL'"))
         return [options.personalNode ? [{ id: 'node-7' }] : [], []];
-      if (statement.startsWith('SELECT id FROM nodes WHERE id=? FOR UPDATE'))
-        return [[{ id: 'node-7' }], []];
-      if (statement.includes('conversation_templates WHERE source_node_id=?')) return [[], []];
+      if (statement.includes('FROM nodes WHERE id=? FOR UPDATE')) return [[{ id: 'node-7' }], []];
+      if (statement.startsWith('SELECT id FROM conversation_templates WHERE source_'))
+        return [[{ id: 'template-7' }], []];
       if (statement.includes('SELECT workspace_id FROM workspaces WHERE node_id=?'))
         return [[], []];
       if (
@@ -546,7 +562,10 @@ function mysqlDeletionFixture(options: {
           "SELECT workspace_id,node_id FROM workspaces WHERE owner_type='PERSONAL'"
         )
       )
-        return [[], []];
+        return [
+          options.personalWorkspace ? [{ workspace_id: 'workspace-7', node_id: 'node-7' }] : [],
+          []
+        ];
       if (statement.startsWith('SELECT id FROM workspace_automations')) return [[], []];
       if (statement.startsWith('SELECT id FROM skill_favorites')) return [[], []];
       return [{ affectedRows: 1 }, []];

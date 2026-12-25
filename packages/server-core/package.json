@@ -680,6 +680,11 @@
       "types": "./dist/conversation-http-support.d.ts",
       "import": "./dist/conversation-http-support.js"
     },
+    "./conversation-template-deletion": {
+      "development": "./src/conversation-template-deletion.ts",
+      "types": "./dist/conversation-template-deletion.d.ts",
+      "import": "./dist/conversation-template-deletion.js"
+    },
     "./conversation-template-service": {
       "development": "./src/conversation-template-service.ts",
       "types": "./dist/conversation-template-service.d.ts",

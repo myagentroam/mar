@@ -16,7 +16,6 @@ import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-se
 import { registerNodeRoutes } from '../../ee/server/src/route/node-routes.js';
 import type { EnvironmentSecretService } from '../../ee/server/src/service/environment-secret-service.js';
 import type { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
-import { domainErrorStatus } from '../../packages/server-core/src/domain-errors.js';
 
 const unrestrictedCredentialScope = {
   assertConnectorGrantWithinScope: async () => undefined,
@@ -1099,30 +1098,24 @@ describe('Server Node/Workspace ownership and grants', () => {
     );
   });
 
-  it('rejects Workspace removal when a conversation template still references it', async () => {
+  it('admits Workspace removal without modifying templates during authorization', async () => {
     const fixture = resourceFixture();
     fixture.workspace = {
       owner_type: 'ORGANIZATION',
       owner_user_id: null,
       owner_organization_id: 2
     };
-    fixture.workspaceReferencedByTemplate = true;
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
-    vi.spyOn(service, 'canRegisterWorkspace').mockResolvedValue(true);
-
-    await expect(service.assertCanUnregisterWorkspace(8, 'node-1', 'workspace-1')).rejects.toThrow(
-      'WORKSPACE_CONVERSATION_TEMPLATE_REFERENCE_EXISTS'
-    );
+    await expect(
+      service.assertCanUnregisterWorkspace(8, 'node-1', 'workspace-1')
+    ).resolves.toBeUndefined();
     await expect(
       service.canRelay(8, 'node-1', 'workspace.remove', {}, 'workspace-1')
-    ).resolves.toBe(false);
-    expect(fixture.connection.execute).not.toHaveBeenCalledWith(
-      'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
-      ['workspace-1', 'node-1']
-    );
+    ).resolves.toBe(true);
+    expect(fixture.connection.execute).not.toHaveBeenCalled();
   });
 
-  it('rechecks a template reference under locks before deleting a Workspace', async () => {
+  it('rolls back removal if template retirement fails after locking the Workspace', async () => {
     const fixture = resourceFixture();
     fixture.node = fixture.workspace = {
       owner_type: 'ORGANIZATION',
@@ -1130,25 +1123,23 @@ describe('Server Node/Workspace ownership and grants', () => {
       owner_organization_id: 2
     };
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
-    vi.spyOn(service, 'assertCanUnregisterWorkspace').mockResolvedValueOnce(undefined);
-    fixture.workspaceReferencedByTemplate = true;
-
+    fixture.failTemplateRetirement = true;
     await expect(
       mutationFor(fixture, service).unregisterWorkspace(8, 'node-1', 'workspace-1')
-    ).rejects.toThrow('WORKSPACE_CONVERSATION_TEMPLATE_REFERENCE_EXISTS');
-
+    ).rejects.toThrow('TEMPLATE_WRITE_FAILED');
     expect(fixture.connection.execute).toHaveBeenCalledWith(
       expect.stringContaining('WHERE workspace_id=? AND node_id=? FOR UPDATE'),
       ['workspace-1', 'node-1']
     );
     expect(fixture.connection.execute).toHaveBeenCalledWith(
-      expect.stringContaining('source_workspace_id=? LIMIT 1 FOR SHARE'),
-      ['workspace-1']
+      expect.stringContaining('WHERE source_workspace_id=?'),
+      [2000, 2000, 'workspace-1']
     );
     expect(fixture.connection.execute).not.toHaveBeenCalledWith(
       'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
       ['workspace-1', 'node-1']
     );
+    expect(fixture.connection.rollback).toHaveBeenCalledOnce();
   });
 
   it('cleans Workspace secrets and grants in the deletion transaction', async () => {
@@ -1336,7 +1327,7 @@ describe('Server Node/Workspace ownership and grants', () => {
     expect(String(cleanup?.[0])).not.toContain("grant_record.grant_authority='ORG_SUBTREE'");
   });
 
-  it('explains why a Node cannot move below one of its Workspace organizations', async () => {
+  it('moves organization Workspaces with their Node instead of rejecting the old placement', async () => {
     const fixture = resourceFixture();
     fixture.node = {
       owner_type: 'ORGANIZATION',
@@ -1351,19 +1342,15 @@ describe('Server Node/Workspace ownership and grants', () => {
     fixture.placementAllowed = false;
     const service = new ResourceAccessService(fixture.database, fixture.authorization);
 
-    await expect(
-      mutationFor(fixture, service).changeNodeOwnership(1, 'node-1', {
-        ownerType: 'ORGANIZATION',
-        ownerOrganizationId: 4
-      })
-    ).rejects.toMatchObject({
-      message: 'NODE_OWNERSHIP_WORKSPACE_INCOMPATIBLE',
-      publicMessage:
-        "The Node can't be moved to the selected organization because one or more Workspaces would fall outside its organization subtree.",
-      publicDetails:
-        'Move each affected Workspace to the selected organization or one of its descendant organizations, then retry.'
+    await mutationFor(fixture, service).changeNodeOwnership(1, 'node-1', {
+      ownerType: 'ORGANIZATION',
+      ownerOrganizationId: 4
     });
-    expect(domainErrorStatus('NODE_OWNERSHIP_WORKSPACE_INCOMPATIBLE')).toBe(409);
+    expect(fixture.connection.execute).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE workspaces SET owner_organization_id'),
+      [4, 'node-1']
+    );
+    expect(fixture.connection.commit).toHaveBeenCalledOnce();
   });
 
   it('inherits Node use into Workspace while keeping personal resources unshareable', async () => {
@@ -1752,7 +1739,7 @@ function resourceFixture() {
     listedNodes?: readonly Record<string, unknown>[];
     listedWorkspaces?: readonly Record<string, unknown>[];
     failWorkspaceGroupUpdate?: boolean;
-    workspaceReferencedByTemplate?: boolean;
+    failTemplateRetirement?: boolean;
     nodeMissingOnLock?: boolean;
     lockedNode?: Record<string, unknown>;
   } = {
@@ -1800,8 +1787,8 @@ function resourceFixture() {
       if (sql.startsWith('SELECT id FROM users WHERE id IN')) return [[{ id: params?.[0] }], []];
       if (sql.includes('legacy_ownership_backfill_pending'))
         return [fixture.nodeMissingOnLock ? [] : [fixture.lockedNode ?? fixture.node], []];
-      if (sql.startsWith('SELECT id FROM conversation_templates WHERE source_workspace_id=?'))
-        return [fixture.workspaceReferencedByTemplate ? [{ id: 'template-1' }] : [], []];
+      if (fixture.failTemplateRetirement && sql.startsWith('UPDATE conversation_templates'))
+        throw new Error('TEMPLATE_WRITE_FAILED');
       if (sql.includes('workspace_tombstones')) return [fixture.tombstoned ? [{ id: 1 }] : [], []];
       if (sql.includes('SELECT node_id FROM workspaces')) return [[], []];
       if (sql.includes('FROM nodes')) return [[fixture.node], []];
@@ -1846,8 +1833,20 @@ function resourceFixture() {
     execute: vi.fn(async (sql: string, params?: readonly unknown[]) => {
       if (fixture.failWorkspaceGroupUpdate && sql.startsWith('UPDATE workspaces SET group_name'))
         throw new Error('WORKSPACE_GROUP_WRITE_FAILED');
-      if (sql.startsWith('SELECT id FROM conversation_templates WHERE source_workspace_id=?'))
-        return [fixture.workspaceReferencedByTemplate ? [{ id: 'template-1' }] : [], []];
+      if (sql.includes('WITH RECURSIVE actor_organizations')) {
+        const matchesOwner =
+          !sql.includes('resource.owner_organization_id=?') ||
+          (fixture.connector.owner_type === 'ORGANIZATION' &&
+            fixture.connector.owner_organization_id === params?.[2]);
+        const granted =
+          (fixture.workspaceGranted && sql.includes("resource_type='WORKSPACE'")) ||
+          ((fixture.directNodeGranted || fixture.nodeGranted) &&
+            sql.includes("resource_type='NODE'")) ||
+          (fixture.modelGranted && sql.includes("resource_type='MODEL'")) ||
+          (fixture.connectorGranted && matchesOwner && sql.includes("resource_type='CONNECTOR'")) ||
+          (fixture.templateGranted && sql.includes("resource_type='TEMPLATE'"));
+        return [granted ? [{ granted: 1 }] : [], []];
+      }
       if (sql.includes('FROM nodes')) return [[fixture.node], []];
       if (
         sql.includes("grant_record.resource_type='NODE'") &&
@@ -1861,13 +1860,6 @@ function resourceFixture() {
         return [fixture.grant === undefined ? [] : [fixture.grant], []];
       if (sql.includes('FROM resource_grants WHERE resource_key=?'))
         return [fixture.listedGrants ?? [], []];
-      if (sql.includes('WITH RECURSIVE actor_organizations') && params?.[1] === 'CONNECTOR') {
-        const matchesOwner =
-          !sql.includes('connector.owner_organization_id=?') ||
-          (fixture.connector.owner_type === 'ORGANIZATION' &&
-            fixture.connector.owner_organization_id === params[4]);
-        return [fixture.connectorGranted && matchesOwner ? [{ granted: 1 }] : [], []];
-      }
       if (sql.includes('FROM mar_agent_models'))
         return [
           fixture.modelExists
@@ -1925,17 +1917,6 @@ function resourceFixture() {
       if (sql.includes('FROM workspaces')) return [[fixture.workspace], []];
       if (sql.includes('WITH RECURSIVE ancestors'))
         return [fixture.placementAllowed ? [{ allowed: 1 }] : [], []];
-      if (sql.includes('WITH RECURSIVE actor_organizations'))
-        return [
-          (fixture.workspaceGranted && params?.[1] === 'WORKSPACE') ||
-          ((fixture.directNodeGranted || fixture.nodeGranted) && params?.[1] === 'NODE') ||
-          (fixture.modelGranted && params?.[1] === 'MODEL') ||
-          (fixture.templateGranted &&
-            (params?.[1] === 'TEMPLATE' || sql.includes("resource_type='TEMPLATE'")))
-            ? [{ granted: 1 }]
-            : [],
-          []
-        ];
       if (sql.startsWith('UPDATE workspaces')) return [{ affectedRows: 1 }, []];
       return [[], []];
     })

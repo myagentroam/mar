@@ -98,7 +98,6 @@ export interface ConversationTemplateService {
 const ERROR_MESSAGE_KEYS: Readonly<Record<string, string>> = {
   CONVERSATION_TEMPLATE_CONFLICT: 'conversationTemplates.orderConflict',
   CONVERSATION_TEMPLATE_INPUT_INVALID: 'conversationTemplates.errorInputInvalid',
-  CONVERSATION_TEMPLATE_NAME_CONFLICT: 'conversationTemplates.errorNameConflict',
   CONVERSATION_TEMPLATE_NOT_FOUND: 'conversationTemplates.errorNotFound',
   CONVERSATION_TEMPLATE_NOT_AUTHORIZED: 'conversationTemplates.errorNotAuthorized',
   CONVERSATION_TEMPLATE_NOT_PUBLISHED: 'conversationTemplates.errorNotPublished',

@@ -1,3 +1,4 @@
+import { retireConversationTemplates } from './conversation-template-deletion.js';
 import type { AuditEvent } from './audit.js';
 import {
   emitAuditAfterCommit,
@@ -581,20 +582,10 @@ export class MysqlNodeIdentityStorage {
     if (nodeRows.length === 0) {
       return false;
     }
-    const [templates] = await connection.execute<RowDataPacket[]>(
-      `SELECT id FROM conversation_templates WHERE source_node_id=?
-       OR source_workspace_id IN (SELECT workspace_id FROM workspaces WHERE node_id=?)
-       LIMIT 1 FOR SHARE`,
-      [nodeId, nodeId]
-    );
-    if (templates.length > 0)
-      throw Object.assign(new Error('NODE_IN_USE'), {
-        publicDetails:
-          'A conversation template still references this Node or one of its workspaces.'
-      });
     await connection.execute('SELECT workspace_id FROM workspaces WHERE node_id=? FOR UPDATE', [
       nodeId
     ]);
+    await retireConversationTemplates(connection, { nodeId }, this.now());
     await this.options.cleanupNodeResources?.(connection, nodeId);
     await connection.execute(
       `INSERT INTO workspace_tombstones (workspace_id,deleted_at)

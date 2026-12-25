@@ -1,3 +1,4 @@
+import { deleteWorkspaceRegistration } from './workspace-deletion.js';
 import {
   commitMysqlAudits,
   discardMysqlAudits,
@@ -80,6 +81,11 @@ export class MysqlServerDatabase {
           ownership.ownerType === 'ORGANIZATION' ? ownership.ownerOrganizationId : null
         ),
       cleanupNodeResources: async (connection, nodeId) => {
+        await connection.execute(
+          `DELETE FROM resource_grants WHERE resource_type='TEMPLATE'
+           AND template_id IN (SELECT id FROM conversation_templates WHERE source_node_id=?)`,
+          [nodeId]
+        );
         await connection.execute(
           `DELETE FROM resource_grants
            WHERE (resource_type='NODE' AND node_id=?)
@@ -381,7 +387,6 @@ export class MysqlServerDatabase {
       const personalNodeIds = Array.isArray(nodeRows)
         ? nodeRows.map((row) => String(row['id']))
         : [];
-      await assertPersonalNodeSourceReferences(connection, personalNodeIds);
 
       const personalResources = await lockPersonalResources(connection, userId);
       await assertPersonalSourcesAreNotUsedBySharedFavorites(
@@ -861,26 +866,6 @@ async function assertUserNotReferencedAsNonPersonalCreator(
   }
 }
 
-async function assertPersonalNodeSourceReferences(
-  connection: PoolConnection,
-  nodeIds: readonly string[]
-): Promise<void> {
-  if (nodeIds.length === 0) return;
-  const marks = sqlPlaceholders(nodeIds);
-  const checks = [
-    `SELECT id FROM conversation_templates
-     WHERE source_node_id IN (${marks})
-        OR source_workspace_id IN (
-          SELECT workspace_id FROM workspaces WHERE node_id IN (${marks})
-        )
-     LIMIT 1 FOR SHARE`
-  ];
-  for (const sql of checks) {
-    const [rows] = await connection.execute<RowDataPacket[]>(sql, [...nodeIds, ...nodeIds]);
-    if (Array.isArray(rows) && rows.length > 0) throw new Error('NODE_IN_USE');
-  }
-}
-
 async function lockPersonalResources(
   connection: PoolConnection,
   userId: number
@@ -1066,42 +1051,7 @@ async function deleteRemainingPersonalWorkspaces(
   for (const row of workspaceRows) {
     const workspaceId = String(row['workspace_id']);
     const nodeId = String(row['node_id']);
-    const [templates] = await connection.execute<RowDataPacket[]>(
-      'SELECT id FROM conversation_templates WHERE source_workspace_id=? LIMIT 1 FOR SHARE',
-      [workspaceId]
-    );
-    if (Array.isArray(templates) && templates.length > 0)
-      throw new Error('WORKSPACE_CONVERSATION_TEMPLATE_REFERENCE_EXISTS');
-    await connection.execute(
-      "DELETE FROM environment_secrets WHERE scope='WORKSPACE' AND node_id=? AND workspace_id=?",
-      [nodeId, workspaceId]
-    );
-    await connection.execute(
-      "DELETE FROM resource_grants WHERE resource_type='WORKSPACE' AND node_id=? AND workspace_id=?",
-      [nodeId, workspaceId]
-    );
-    await connection.execute(
-      'DELETE FROM connector_workspace_overrides WHERE node_id=? AND workspace_id=?',
-      [nodeId, workspaceId]
-    );
-    await connection.execute(
-      `INSERT INTO workspace_tombstones (workspace_id,deleted_at) VALUES (?,?)
-       ON DUPLICATE KEY UPDATE deleted_at=VALUES(deleted_at)`,
-      [workspaceId, now()]
-    );
-    await connection.execute('DELETE FROM session_shares WHERE workspace_id=? AND node_id=?', [
-      workspaceId,
-      nodeId
-    ]);
-    await removeResourceAutomations(connection, { nodeId, workspaceId });
-    await connection.execute(
-      "DELETE FROM temporary_secrets WHERE kind='workspace' AND target_id=? AND node_id=?",
-      [workspaceId, nodeId]
-    );
-    await connection.execute('DELETE FROM workspaces WHERE workspace_id=? AND node_id=?', [
-      workspaceId,
-      nodeId
-    ]);
+    await deleteWorkspaceRegistration(connection, nodeId, workspaceId, now());
   }
 }
 
