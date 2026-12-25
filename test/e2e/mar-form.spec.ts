@@ -9,6 +9,18 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
+test('MAR form without a submit action keeps Enter local and allows newlines', async ({ page }) => {
+  await page.goto(`${fixture.url}mar-form.html?standalone`);
+  const name = page.getByRole('textbox', { name: 'Name', exact: true });
+  await name.fill('Draft');
+  await name.press('Enter');
+  const notes = page.getByRole('textbox', { name: 'Notes' });
+  await notes.press('Enter');
+  await expect(notes).toHaveValue('\n');
+  await expect(name).toHaveValue('Draft');
+  await expect(page).toHaveURL(/standalone$/);
+});
+
 test('MAR form keeps native labels, validation triggers and disabled inheritance', async ({
   page
 }, testInfo) => {

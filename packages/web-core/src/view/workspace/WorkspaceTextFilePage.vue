@@ -42,7 +42,8 @@ import {
   reactive,
   ref,
   shallowRef,
-  watch
+  watch,
+  useId
 } from 'vue';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
 import { createFilePreviewWindowInteractionService } from '../../service/file-preview-window-interaction-service.js';
@@ -716,6 +717,7 @@ watch(
   }
 );
 const settingsOpen = ref(false);
+const settingsFormId = useId();
 const form = ref();
 const preferenceService = markdownPreviewPreferenceService();
 const watermarkForm = reactive({
@@ -1781,6 +1783,8 @@ defineExpose({
     >
       <MarForm
         ref="form"
+        :id="settingsFormId"
+        @submit.prevent="saveSettings"
         :model="watermarkForm"
         label-position="top"
         :rules="{
@@ -1808,7 +1812,7 @@ defineExpose({
       </MarForm>
       <template #footer
         ><MarButton @click="settingsOpen = false">{{ translate('common.cancel') }}</MarButton
-        ><MarButton type="primary" @click="saveSettings">{{
+        ><MarButton type="primary" :form="settingsFormId" native-type="submit">{{
           translate('common.save')
         }}</MarButton></template
       >

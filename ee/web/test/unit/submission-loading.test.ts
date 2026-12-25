@@ -72,7 +72,12 @@ function button(view: ReturnType<typeof renderComponent>, label: string) {
   return found!;
 }
 function clickPending(view: ReturnType<typeof renderComponent>, label: string) {
-  return (button(view, label).props.onClick as () => Promise<void>)();
+  const action = button(view, label);
+  if (action.props.nativeType === 'submit') {
+    const form = view.findAll('MarForm').find((node) => node.props.id === action.props.form)!;
+    return trigger(form, 'onSubmit', { preventDefault: vi.fn() });
+  }
+  return (action.props.onClick as () => Promise<void>)();
 }
 
 describe('submission and authoritative reread loading', () => {
@@ -133,14 +138,16 @@ describe('submission and authoritative reread loading', () => {
         expect(view.findAll('MarForm')).toHaveLength(0);
         expect(request).toHaveBeenCalledTimes(3);
         expect(table().props['aria-busy']).toBe(true);
-        expect(
-          button(view, translate('generated.environmentSecretManager.addSecret')).props.disabled
-        ).toBe(true);
+        const add = button(view, translate('generated.environmentSecretManager.addSecret'));
+        expect(add.props.disabled).toBe(false);
+        await trigger(add, 'onClick');
+        await trigger(view.findAll('MarInput').at(-2)!, 'onUpdate:modelValue', 'NEXT_SECRET');
         if (outcome === 'read-failure') read.reject(new Error('Read failed'));
         else read.resolve(result);
         await submission;
         await flushComponent();
         expect(table().props['aria-busy']).toBe(false);
+        expect(view.findAll('MarInput').at(-2)?.props.modelValue).toBe('NEXT_SECRET');
         expect(
           button(view, translate('generated.environmentSecretManager.addSecret')).props.disabled
         ).toBe(false);

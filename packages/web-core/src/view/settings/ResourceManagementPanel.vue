@@ -28,7 +28,8 @@ import {
   ref,
   shallowRef,
   watch,
-  type Component
+  type Component,
+  useId
 } from 'vue';
 import type { NodeSummary } from '../../model/node.js';
 import type { NodeUpgradeProgress } from '../../model/node-upgrade.js';
@@ -109,7 +110,9 @@ const editing = shallowRef<Row>();
 const savingEdit = ref(false);
 const lifetime = new AbortController();
 const editName = ref('');
+const editFormId = useId();
 const editFormRef = ref<FormInstance>();
+const registrationFormId = useId();
 const registrationFormRef = ref<FormInstance>();
 const registrationOpen = ref(
   props.resourceType === 'NODE' && props.writable && props.openRegistrationOnEntry === true
@@ -1132,6 +1135,8 @@ onBeforeUnmount(() => {
       ><MarForm
         v-if="editing"
         ref="editFormRef"
+        :id="editFormId"
+        @submit.prevent="saveEdit"
         scroll-to-error
         :disabled="savingEdit || !writable"
         :model="{ name: editName }"
@@ -1161,9 +1166,14 @@ onBeforeUnmount(() => {
         ><MarButton :disabled="savingEdit" @click="editing = undefined">{{
           translate('generated.resourceSharingPage.cancel4')
         }}</MarButton
-        ><MarButton type="primary" :disabled="!writable" :loading="savingEdit" @click="saveEdit">{{
-          translate('generated.resourceSharingPage.save')
-        }}</MarButton></template
+        ><MarButton
+          type="primary"
+          :disabled="!writable"
+          :loading="savingEdit"
+          :form="editFormId"
+          native-type="submit"
+          >{{ translate('generated.resourceSharingPage.save') }}</MarButton
+        ></template
       ></MarDialog
     ><component
       :is="detailsComponent ?? NodeDetailsDialogs"
@@ -1209,6 +1219,8 @@ onBeforeUnmount(() => {
       :doing="creatingRegistrationToken"
       ><MarForm
         ref="registrationFormRef"
+        :id="registrationFormId"
+        @submit.prevent="registerNode"
         scroll-to-error
         :model="{ name: registrationName }"
         :rules="registrationRules"
@@ -1235,7 +1247,8 @@ onBeforeUnmount(() => {
           type="primary"
           :disabled="!writable"
           :loading="creatingRegistrationToken"
-          @click="registerNode"
+          :form="registrationFormId"
+          native-type="submit"
           >{{
             translate('generated.resourceSharingPage.createOneTimeRegistrationToken')
           }}</MarButton

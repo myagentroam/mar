@@ -45,9 +45,4 @@ function open(event: MouseEvent) {
   outline-offset: 0;
   text-decoration: underline;
 }
-@media (hover: hover) and (pointer: fine) {
-  .management-detail-button:hover {
-    text-decoration: underline;
-  }
-}
 </style>

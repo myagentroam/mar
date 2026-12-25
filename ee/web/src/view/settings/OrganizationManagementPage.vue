@@ -17,7 +17,7 @@ import { showMessage } from '@myagentroam/web-core/message-feedback';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MOBILE_WORKBENCH_VIEWPORT_QUERY } from '@myagentroam/web-core/mobile-workbench';
 import { managementDateTime } from '@myagentroam/web-core/time-presentation';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch, useId } from 'vue';
 import { createManagementFormService } from '@myagentroam/web-core/management-form';
 import {
   organizationPath,
@@ -54,6 +54,7 @@ const organizationOpen = ref(false);
 const editingOrganizationId = ref<number>();
 const organizationDetail = ref<Organization>();
 const organizationForm = ref({ name: '', parentOrganizationId: 1 });
+const organizationFormId = useId();
 const organizationFormRef = ref<FormInstance>();
 const keyword = ref('');
 const viewport = window.matchMedia(MOBILE_WORKBENCH_VIEWPORT_QUERY);
@@ -155,9 +156,7 @@ async function load(preserveOnFailure = false): Promise<void> {
   }
 }
 async function saveOrganization(): Promise<void> {
-  if (loading.value) return;
   await submit(organizationFormRef, organizationOpen, async (close) => {
-    if (loading.value) return;
     try {
       if (editingOrganizationId.value === undefined)
         await props.request('/api/organizations', {
@@ -327,6 +326,8 @@ onUnmounted(() => {
       width="min(440px, calc(100vw - 32px))"
       ><MarForm
         ref="organizationFormRef"
+        :id="organizationFormId"
+        @submit.prevent="saveOrganization"
         scroll-to-error
         :model="organizationForm"
         :rules="organizationRules"
@@ -357,7 +358,8 @@ onUnmounted(() => {
           type="primary"
           :disabled="!writable"
           :loading="saving"
-          @click="saveOrganization"
+          :form="organizationFormId"
+          native-type="submit"
           >{{
             editingOrganizationId === undefined
               ? translate('generated.organizationUserManagementPage.createOrganization2')

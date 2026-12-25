@@ -70,6 +70,11 @@ for (const [view, name, title, desktopWidth, actionCount] of [
     await expect(actions).toHaveCount(actionCount);
     const identity = row.getByRole('button', { name, exact: true });
     await expect(identity).toBeVisible();
+    const cell = row.getByRole('cell').first();
+    const background = await cell.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await identity.hover();
+    await expect(cell).not.toHaveCSS('background-color', background);
+    await expect(identity).toHaveCSS('text-decoration-line', 'none');
     const box = (await identity.boundingBox())!;
     await page.mouse.move(box.x + 3, box.y + box.height / 2);
     await page.mouse.down();
@@ -111,6 +116,10 @@ for (const [view, name, title, desktopWidth, actionCount] of [
     await page.keyboard.press('Escape');
     await expect(detail).toBeHidden();
     await expect(identity).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    await expect(identity).toBeFocused();
+    await expect(identity).toHaveCSS('outline-style', 'solid');
     await identity.press('Space');
     await expect(detail).toContainText(name);
     await page.keyboard.press('Escape');
@@ -174,6 +183,64 @@ for (const [view, name, title, desktopWidth, actionCount] of [
       await descriptions.screenshot({
         path: testInfo.outputPath('organization-details-desktop.png')
       });
+    }
+  });
+}
+
+for (const action of ['Edit', 'Add child'] as const) {
+  test(`Organization ${action} validates and saves on Enter without navigation`, async ({
+    page
+  }) => {
+    const writes: unknown[] = [];
+    const editing = action === 'Edit';
+    await page.route('**/api/organizations**', async (route) => {
+      const request = route.request();
+      if (request.method() === 'GET') {
+        return route.fulfill({
+          json: { organizations: [{ id: 1, name: 'Root', parentOrganizationId: null }] }
+        });
+      }
+      writes.push([request.method(), new URL(request.url()).pathname, request.postDataJSON()]);
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(`${fixture.url}?locale=en-US&page=organizations`);
+    const open = page.getByRole('button', { name: action, exact: true });
+    await expect(open).toBeVisible();
+    const refresh = Promise.withResolvers<void>();
+    if (editing) {
+      await page.route(
+        '**/api/organizations',
+        async (route) => {
+          await refresh.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+      await page.getByRole('button', { name: 'Refresh' }).click();
+    }
+    try {
+      await open.click();
+      const dialog = page.getByRole('dialog');
+      const input = dialog.getByRole('textbox', { name: /Name/ });
+      const navigations: string[] = [];
+      page.on('framenavigated', (frame) => {
+        if (frame === page.mainFrame()) navigations.push(frame.url());
+      });
+      await input.fill('');
+      await input.press('Enter');
+      await expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(writes).toHaveLength(0);
+      await input.fill('Research');
+      await input.press('Enter');
+      await expect(dialog).toBeHidden();
+      expect(writes).toEqual([
+        editing
+          ? ['PATCH', '/api/organizations/1', { name: 'Research' }]
+          : ['POST', '/api/organizations', { name: 'Research', parentOrganizationId: 1 }]
+      ]);
+      expect(navigations).toEqual([]);
+    } finally {
+      refresh.resolve();
     }
   });
 }

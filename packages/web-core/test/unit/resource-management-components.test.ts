@@ -150,7 +150,9 @@ describe('Public resource management', () => {
         expect(view.findAll('MarDialog')).toHaveLength(1);
         expect(view.findAll('MarLink')).toHaveLength(0);
         const submit = buttons('Create registration key');
-        const saving = trigger(submit, 'onClick');
+        expect(submit.props.nativeType).toBe('submit');
+        expect(submit.props.form).toBe(form.props.id);
+        const saving = trigger(form, 'onSubmit', { preventDefault: vi.fn() });
         try {
           await flushComponent();
           expect(submit.props['loading']).toBe(true);

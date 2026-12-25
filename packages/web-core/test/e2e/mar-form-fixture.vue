@@ -20,6 +20,8 @@ const rules = computed<FormRules>(() => ({
   mode: [{ required: true, message: t('modeError'), trigger: 'change' }]
 }));
 
+const notes = ref();
+const standalone = new URLSearchParams(location.search).has('standalone');
 async function submit() {
   if (await form.value?.validate().catch(() => false)) saved.value++;
 }
@@ -28,7 +30,12 @@ async function submit() {
 <template>
   <main class="form-panel">
     <h1>{{ t('heading') }}</h1>
+    <MarForm v-if="standalone">
+      <MarInput v-model="draft.name" aria-label="Name" />
+      <MarInput v-model="notes" type="textarea" aria-label="Notes" />
+    </MarForm>
     <MarForm
+      v-else
       ref="form"
       :model="draft"
       :rules="rules"

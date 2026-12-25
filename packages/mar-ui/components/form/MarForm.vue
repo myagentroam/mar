@@ -67,6 +67,7 @@ defineExpose({
 <template>
   <form
     ref="form"
+    @submit.prevent
     class="mar-ui-form"
     :class="[
       `mar-ui-form--${labelPosition ?? 'right'}`,

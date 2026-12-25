@@ -191,7 +191,9 @@ describe('Public resource operation behavior', () => {
     const submit = view
       .findAll('MarButton')
       .find((node) => textContent(node).trim() === messages.createOneTimeRegistrationToken)!;
-    const saving = trigger(submit, 'onClick');
+    expect(submit.props.nativeType).toBe('submit');
+    const form = view.findAll('MarForm').find((item) => item.props.id === submit.props.form)!;
+    const saving = trigger(form, 'onSubmit', { preventDefault: vi.fn() });
     await flushComponent();
     view.unmount();
     validation.resolve(true);
@@ -277,12 +279,18 @@ describe('Public resource operation behavior', () => {
           view
             .findAll('MarInput')
             .find((node) => node.props['maxlength'] === (resourceType === 'NODE' ? 128 : 255))!;
+        const submitEdit = () => {
+          const save = button(common.save);
+          expect(save.props.nativeType).toBe('submit');
+          const form = view.findAll('MarForm').find((item) => item.props.id === save.props.form)!;
+          return trigger(form, 'onSubmit', { preventDefault: vi.fn() });
+        };
         await trigger(name(), 'onUpdate:modelValue', '  New client name  ');
-        await trigger(button(common.save), 'onClick');
+        await submitEdit();
         expect(request.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
         const pending = Promise.withResolvers<Record<string, never>>();
         request.mockImplementationOnce(() => pending.promise);
-        const save = trigger(button(common.save), 'onClick');
+        const save = submitEdit();
         await flushComponent();
         expect(button(messages.cancel4)?.props.disabled).toBe(true);
         expect(button(common.save)?.props.loading).toBe(true);
@@ -295,7 +303,7 @@ describe('Public resource operation behavior', () => {
         expect(changed).toHaveBeenCalledOnce();
         changed.mockClear();
         await trigger(name(), 'onUpdate:modelValue', '  New client name  ');
-        await trigger(button(common.save), 'onClick');
+        await submitEdit();
         expect(request).toHaveBeenCalledWith(endpoint, {
           method: 'PATCH',
           body: JSON.stringify({ displayName: 'New client name' })
