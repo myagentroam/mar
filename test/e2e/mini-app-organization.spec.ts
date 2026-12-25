@@ -1,3 +1,6 @@
+import { once } from 'node:events';
+// @ts-expect-error The production Server owns this runtime-only WebSocket client dependency.
+import { WebSocket } from '../../ee/server/node_modules/ws/wrapper.mjs';
 import { createConnection } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
 import { expect, request, test, type APIRequestContext } from '@playwright/test';
@@ -107,6 +110,9 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
     await admin(deleteUrl, 'DELETE', latest, 204);
     const empty = await org('App owner', parent);
     const owned = await manager.call(create(empty), 'POST', pack);
+    expect(
+      (await admin('/api/organizations/' + empty + '/deletion-summary')).summary
+    ).toMatchObject({ blockers: { apps: 1, tokens: 0 } });
     expect(await admin('/api/organizations/' + empty, 'DELETE', undefined, 400)).toMatchObject({
       error: { code: 'ORGANIZATION_NOT_EMPTY' }
     });
@@ -431,6 +437,40 @@ test('Enterprise Mini Apps use real organization roles and revoke only the depar
       expect((await data(published)).status()).toBe(403);
       expect((await guest.post(path + '/runtime', { data: { token: issued } })).status()).toBe(403);
       expect((await data(shared)).status()).toBe(200);
+      // Leave the share idle for the entire suspension: no request may trigger lazy eviction.
+      const connect = async (run: typeof shared) => {
+        const socket = new WebSocket(
+          server.baseURL.replace(/^http/, 'ws') +
+            '/api/experimental/app-runtime/' +
+            run.runtimeId +
+            '/live',
+          { origin: server.baseURL }
+        );
+        await once(socket, 'open');
+        const hello = once(socket, 'message');
+        socket.send(run.credential);
+        expect(JSON.parse(String((await hello)[0]))).toMatchObject({ type: 'resync' });
+        return socket;
+      };
+      const peerRun = await b.call(app + '/runtime', 'POST', {});
+      const idle = await connect(shared),
+        peer = await connect(peerRun);
+      try {
+        const url = '/api/enterprise/users/' + author.id + '/status';
+        const closed = once(idle, 'close', { signal: AbortSignal.timeout(5000) });
+        await admin(url, 'PATCH', { enabled: false }, 204);
+        await admin(url, 'PATCH', { enabled: true }, 204);
+        expect((await closed)[0]).toBe(4003);
+        expect((await data(shared)).status()).toBe(403);
+        const reopened = await guest.post(path + '/runtime', { data: { shareId: grant.id } });
+        expect(reopened.status()).toBe(200);
+        expect((await data(await reopened.json())).status()).toBe(200);
+        expect(peer.readyState).toBe(WebSocket.OPEN);
+        expect((await data(peerRun)).status()).toBe(200);
+      } finally {
+        idle.terminate();
+        peer.terminate();
+      }
     });
     await test.step('demotion denies existing previews and outstanding tickets without deleting the app', async () => {
       const ticket = async () =>

@@ -1310,6 +1310,7 @@ export async function composeServerApplication(
         app,
         database,
         suspended(userId, sessions, nodes) {
+          miniApps.invalidateUser(userId);
           for (const hash of sessions) nodeControl.invalidateLoginSession(hash);
           nodeControl.closeUserSessions(userId);
           workWake.invalidate(userId);

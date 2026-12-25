@@ -22,6 +22,15 @@ import { generatedEnUS } from './messages.generated.en-US.js';
 import { oauthErrorsEnUS } from './oauth-errors.en-US.js';
 
 export const enUS = {
+  organizationRemoval: {
+    blocked: 'Cannot delete “{name}” yet',
+    children: 'Move child organizations first ({count}).',
+    members: 'Move members first, including suspended users ({count}).',
+    providers: 'Change the default organization for SSO providers ({count}).',
+    apps: 'Resolve Mini Apps owned by this organization ({count}).',
+    tokens: 'Unused Node registration tokens: {count}. Try again after {time} (local time).',
+    close: 'Close'
+  },
   oauthRemoval: {
     removed: 'Deleted OAuth provider “{name}”.',
     failed: 'OAuth provider “{name}”: {error}'
@@ -74,7 +83,7 @@ export const enUS = {
     ORGANIZATION_TRANSFER_CONFLICT:
       'Check the parent organization for conflicting names, connector sources or access scopes.',
     ORGANIZATION_NOT_EMPTY:
-      'Move members and child organizations, resolve sign-in defaults and Mini Apps, and let unused registration tokens expire.',
+      'Organization dependencies changed. Review the deletion requirements again.',
     USER_DELETION_CHANGED: 'The account or cleanup scope changed. Review the impact again.',
     USER_SUSPENSION_REQUIRED: 'Suspend this account before deleting it.',
     USER_IN_USE:

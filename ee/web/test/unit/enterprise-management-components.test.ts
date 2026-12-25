@@ -557,7 +557,10 @@ describe('Enterprise management components', () => {
           setup: () => () =>
             h(ResourceGrantExtension, {
               ref: exposed,
-              request,
+              request: (path: string, init?: RequestInit) =>
+                path === '/api/enterprise/users'
+                  ? Promise.resolve({ users: [] })
+                  : request(path, init),
               writable: true,
               organizations,
               users: []

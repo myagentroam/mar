@@ -238,16 +238,12 @@ export function registerMiniAppRoutes(
   function write(request: FastifyRequest, reply: FastifyReply) {
     return writableActor(database, request, reply, publicOrigin);
   }
-  function invalidate(user: number | null, appId: string, previewOnly = false) {
-    previews.drop((t) => t.appId === appId && (user === null || t.userId === user));
-    runs.revoke(
-      (target) =>
-        (!previewOnly || target.source === 'preview') &&
-        target.appId === appId &&
-        (user === null || target.userId === user)
-    );
-    for (const [key, ticket] of tickets)
-      if (ticket.app === appId && (user === null || ticket.user === user)) tickets.delete(key);
+  function invalidate(user: number | null, appId?: string, previewOnly = false) {
+    const matches = (id: number, app: string) =>
+      (user === null || user === id) && (appId === undefined || appId === app);
+    previews.drop((t) => matches(t.userId, t.appId));
+    runs.revoke((t) => (!previewOnly || t.source === 'preview') && matches(t.userId, t.appId));
+    for (const [key, ticket] of tickets) if (matches(ticket.user, ticket.app)) tickets.delete(key);
   }
   server.register(async (app) => {
     const timer = setInterval(() => {
@@ -719,6 +715,10 @@ export function registerMiniAppRoutes(
   const invoke = createMiniAppCommands(snapshots, store, preview);
   return {
     chat,
+    // Suspension retires even independent share leases, not the underlying share links.
+    invalidateUser(userId: number) {
+      invalidate(userId);
+    },
     invalidateLogin(hash: string) {
       previews.drop((t) => t.sessionHash === hash);
       runs.revoke((t) => t.source !== 'share' && t.sessionHash === hash);

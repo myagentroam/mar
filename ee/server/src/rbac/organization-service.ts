@@ -225,25 +225,35 @@ export class OrganizationService {
       );
       const organization = rows[0];
       if (organization === undefined) throw new Error('ORGANIZATION_NOT_FOUND');
-      if (
-        Number(organization['child_count']) > 0 ||
-        Number(organization['member_count']) > 0 ||
-        Number(organization['provider_count']) > 0
-      ) {
-        throw new Error('ORGANIZATION_NOT_EMPTY');
-      }
       const parentId = Number(organization['parent_organization_id']);
+      const now = this.now();
       const [apps] = await connection.execute<RowDataPacket[]>(
-        'SELECT id FROM mini_apps WHERE organization_id=? AND deleted_at IS NULL LIMIT 1 FOR UPDATE',
+        'SELECT COUNT(*) AS app_count FROM mini_apps WHERE organization_id=? AND deleted_at IS NULL FOR UPDATE',
         [organizationId]
       );
-      if (apps.length) throw new Error('ORGANIZATION_NOT_EMPTY');
-      const now = this.now();
-      const [tokenRows] = await connection.execute<RowDataPacket[]>(
-        'SELECT token_hash FROM node_registration_tokens WHERE owner_organization_id=? AND used_at IS NULL AND expires_at>? LIMIT 1 FOR UPDATE',
+      const [tokens] = await connection.execute<RowDataPacket[]>(
+        'SELECT COUNT(*) AS token_count,MAX(expires_at) AS latest_expiry FROM node_registration_tokens WHERE owner_organization_id=? AND used_at IS NULL AND expires_at>? FOR UPDATE',
         [organizationId, now]
       );
-      if (tokenRows.length > 0) throw new Error('ORGANIZATION_NOT_EMPTY');
+      const blockers = {
+        children: Number(organization['child_count']),
+        members: Number(organization['member_count']),
+        providers: Number(organization['provider_count']),
+        apps: Number(apps[0]?.['app_count'] ?? 0),
+        tokens: Number(tokens[0]?.['token_count'] ?? 0),
+        latestExpiry: Number(tokens[0]?.['latest_expiry'] ?? 0)
+      };
+      if (
+        blockers.children ||
+        blockers.members ||
+        blockers.providers ||
+        blockers.apps ||
+        blockers.tokens
+      ) {
+        if (!operation.preview) throw new Error('ORGANIZATION_NOT_EMPTY');
+        await connection.rollback();
+        return { organizationId, name: String(organization['name']), blockers };
+      }
       const [parents] = await connection.execute<RowDataPacket[]>(
         'SELECT name FROM organizations WHERE id=? FOR UPDATE',
         [parentId]

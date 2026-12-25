@@ -29,12 +29,14 @@ In the grant dialog for a Node, Workspace, model or connector, choose **User** a
 
 In **Users**, choose **Suspend** for a departing member. This blocks sign-in, revokes sessions, API keys and unused registration tokens, and pauses automations. Personal data and existing grants are retained. Already accepted work may finish. You cannot suspend yourself or the fixed administrator.
 
+Suspension also disconnects visitors using this account’s Mini App shares. After restoration, visitors can reopen a share link if it is still valid.
+
 To bring someone back, choose **Restore**. The user must sign in again and obtain new keys or tokens as needed. Check current grants and credentials before manually enabling automations. Missed runs are not replayed.
 
 Only a system administrator can permanently delete a suspended user. **Delete** is irreversible. Review the personal resources, automation history, conversation records and linked identities that will be removed from the Server. This does not erase files on Node hosts or revoke credentials with providers. If shared records still reference the account, keep it suspended. If SSO allows new accounts, block access at the identity provider before deletion.
 
 ## Remove an organization
 
-Move all members (including suspended users) and child organizations first. Resolve SSO defaults, remaining mini apps and unused registration tokens. Choose **Delete** and check the destination and counts. Organization resources, including credentials and secrets, move to the immediate parent. Inherited access may extend to sibling teams or the entire enterprise at the root. Grants targeting or scoped to the removed organization are revoked. An administrator can grant access to an affected [published template](conversation-templates.md) again without republishing.
+Move all members (including suspended users) and child organizations first. Resolve SSO defaults, remaining mini apps and unused registration tokens. Choose **Delete** to see what still blocks removal. For unused Node registration tokens, wait until the latest expiry shown in local time. Choose **Delete** again to review the destination and counts before confirming. Organization resources, including credentials and secrets, move to the immediate parent. Inherited access may extend to sibling teams or the entire enterprise at the root. Grants targeting or scoped to the removed organization are revoked. An administrator can grant access to an affected [published template](conversation-templates.md) again without republishing.
 
 Resolve name, connector source or scope conflicts before retrying. If the impact changed, reopen the confirmation. If the outcome is unclear, check the organization tree and resource owners before retrying.

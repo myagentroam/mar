@@ -23,6 +23,15 @@ vi.mock('../../../../packages/web-core/src/service/message-feedback-service.js',
 }));
 
 const originalLocale = i18n.global.locale.value;
+const summary = {
+  organizationId: 2,
+  name: 'Team',
+  parentName: 'Root',
+  parentId: 1,
+  counts: {},
+  templates: [],
+  sensitive: []
+};
 beforeEach(() => {
   i18n.global.locale.value = 'en-US';
   vi.stubGlobal('__MAR_WEB_VERSION__', 'test');
@@ -170,9 +179,10 @@ describe('submission and authoritative reread loading', () => {
   it.each(['validation', 'confirmation'] as const)(
     'invalidates organization %s across a write freeze',
     async (phase) => {
-      const request = vi
-        .fn()
-        .mockResolvedValue({ organizations: [{ id: 2, name: 'Team', parentOrganizationId: 1 }] });
+      const request = vi.fn().mockResolvedValue({
+        summary,
+        organizations: [{ id: 2, name: 'Team', parentOrganizationId: 1 }]
+      });
       const props = reactive({ request, writable: true });
       const validation = Promise.withResolvers<boolean>();
       const validate = vi.fn(() => validation.promise);
@@ -219,6 +229,7 @@ describe('submission and authoritative reread loading', () => {
         .mockResolvedValueOnce({
           organizations: [{ id: 2, name: 'Team', parentOrganizationId: 1 }]
         })
+        .mockResolvedValueOnce({ summary })
         .mockReturnValueOnce(write.promise);
       const view = renderComponent(OrganizationPage, { request, writable: true });
       await flushComponent();
@@ -228,11 +239,14 @@ describe('submission and authoritative reread loading', () => {
       );
       await flushComponent();
       view.unmount();
-      expect(request).toHaveBeenLastCalledWith('/api/organizations/2', { method: 'DELETE' });
+      expect(request).toHaveBeenLastCalledWith('/api/organizations/2', {
+        method: 'DELETE',
+        body: JSON.stringify(summary)
+      });
       if (outcome === 'success') write.resolve({});
       else write.reject(new Error('Late deletion failure'));
       await deletion;
-      expect(request).toHaveBeenCalledTimes(2);
+      expect(request).toHaveBeenCalledTimes(3);
       expect(showMessage).not.toHaveBeenCalled();
     }
   );
@@ -248,6 +262,7 @@ describe('submission and authoritative reread loading', () => {
         .fn()
         .mockResolvedValueOnce(previous)
         .mockImplementationOnce(() => oldRead.promise)
+        .mockResolvedValueOnce({ summary })
         .mockImplementationOnce(() => write.promise)
         .mockImplementationOnce(() => freshRead.promise);
       const view = renderComponent(OrganizationPage, { request, writable: true });
@@ -270,16 +285,20 @@ describe('submission and authoritative reread loading', () => {
         await flushComponent();
         const removeLabel = translate('generated.organizationUserManagementPage.delete');
         expect(button(view, removeLabel).props.loading).toBe(true);
-        expect(request).toHaveBeenNthCalledWith(3, '/api/organizations/2', { method: 'DELETE' });
-        expect(request).toHaveBeenCalledTimes(3);
+        expect(request).toHaveBeenNthCalledWith(3, '/api/organizations/2/deletion-summary');
+        expect(request).toHaveBeenNthCalledWith(4, '/api/organizations/2', {
+          method: 'DELETE',
+          body: JSON.stringify(summary)
+        });
+        expect(request).toHaveBeenCalledTimes(4);
         write.resolve({});
         await flushComponent();
-        expect(request).toHaveBeenNthCalledWith(4, '/api/organizations');
+        expect(request).toHaveBeenNthCalledWith(5, '/api/organizations');
         expect(table().props['aria-busy']).toBe(true);
         expect(button(view, removeLabel).props.loading).not.toBe(true);
         expect(button(view, removeLabel).props.disabled).toBe(true);
         await clickPending(view, removeLabel);
-        expect(request).toHaveBeenCalledTimes(4);
+        expect(request).toHaveBeenCalledTimes(5);
         expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
         expect(textContent(table())).toContain('Team');
 

@@ -879,8 +879,19 @@ test('Organization removal submits exactly the reviewed parent and asset impact'
     sensitive: ['credential:c']
   };
   let submission: unknown;
+  let blocked = true;
   await page.route('**/api/organizations**', (r) => {
-    if (r.request().url().endsWith('/deletion-summary')) return r.fulfill({ json: { summary } });
+    if (r.request().url().endsWith('/deletion-summary'))
+      return r.fulfill({
+        json: {
+          summary: blocked
+            ? {
+                name: 'Studio',
+                blockers: { tokens: 2, latestExpiry: new Date(2027, 0, 2, 14, 35, 0).getTime() }
+              }
+            : summary
+        }
+      });
     if (r.request().method() === 'DELETE') {
       submission = r.request().postDataJSON();
       return r.fulfill({ status: 204 });
@@ -901,6 +912,21 @@ test('Organization removal submits exactly the reviewed parent and asset impact'
     .getByRole('button', { name: 'Delete', exact: true })
     .click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Unused Node registration tokens: 2');
+  await expect(dialog).toContainText('2027-01-02 14:35:00');
+  await expect(dialog).not.toContainText('SSO');
+  await expect(
+    dialog.getByRole('button', { name: 'Delete organization', exact: true })
+  ).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(dialog).toHaveCount(0);
+  expect(submission).toBeUndefined();
+  blocked = false;
+  await page
+    .getByRole('row')
+    .filter({ hasText: 'Studio' })
+    .getByRole('button', { name: 'Delete', exact: true })
+    .click();
   await expect(dialog).toContainText('Design review');
   await expect(dialog).toContainText('Root');
   expect(submission).toBeUndefined();

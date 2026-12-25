@@ -309,6 +309,26 @@ test('Organization deletion waits for referencing transactions, rejects new-memb
       writer.release();
       await deletion;
     }
+    // Retired members and only redeemable tokens block a transfer. The preview never returns hashes.
+    await pool.execute('UPDATE users SET enabled=FALSE WHERE id=2');
+    await pool.execute(`INSERT INTO node_registration_tokens(token_hash,created_by_user_id,owner_type,owner_organization_id,created_at,expires_at,used_at) VALUES
+      ('first',1,'ORGANIZATION',2,1,3000,NULL),('last',1,'ORGANIZATION',2,1,5000,NULL),
+      ('expired',1,'ORGANIZATION',2,1,2000,NULL),('redeemed',1,'ORGANIZATION',2,1,9000,1000)`);
+    let now = 2000;
+    const review = new OrganizationService(
+      database,
+      { authorize: async () => ({ allowed: true }) } as unknown as AuthorizationProvider,
+      () => now
+    );
+    expect(await review.deletionSummary(1, 2)).toEqual({
+      organizationId: 2,
+      name: 'Child',
+      blockers: { children: 0, members: 1, providers: 0, apps: 0, tokens: 2, latestExpiry: 5000 }
+    });
+    now = 5000;
+    expect(await review.deletionSummary(1, 2)).toMatchObject({
+      blockers: { members: 1, tokens: 0 }
+    });
     await pool.query('DELETE FROM users WHERE id=2');
     await pool.query(`INSERT INTO environment_secrets
       (id,name,secret_value,scope,owner_user_id,organization_id,visibility,node_id,owner_key,created_at,updated_at)

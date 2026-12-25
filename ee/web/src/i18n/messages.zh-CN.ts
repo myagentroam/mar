@@ -22,6 +22,15 @@ import { generatedZhCN } from './messages.generated.zh-CN.js';
 import { oauthErrorsZhCN } from './oauth-errors.zh-CN.js';
 
 export const zhCN = {
+  organizationRemoval: {
+    blocked: '暂时无法删除“{name}”',
+    children: '请迁出子组织（{count} 个）。',
+    members: '请迁出成员（{count} 人，含停用用户）。',
+    providers: '请更改 {count} 个 SSO 身份提供方的默认组织。',
+    apps: '请先处理本组织的小程序（{count} 个）。',
+    tokens: '未使用的节点注册令牌：{count} 个。请在 {time}（本地时间）后重试。',
+    close: '关闭'
+  },
   oauthRemoval: {
     removed: '已删除 OAuth 来源「{name}」。',
     failed: 'OAuth 来源「{name}」：{error}'
@@ -72,8 +81,7 @@ export const zhCN = {
     ORGANIZATION_TRANSFER_CHANGED: '组织或资源已变化，请重新查看删除影响。',
     ORGANIZATION_TRANSFER_CONFLICT:
       '资源名称、连接器来源或授权范围冲突。请检查上级组织的资源后重试。',
-    ORGANIZATION_NOT_EMPTY:
-      '请先迁出成员和子组织、处理默认登录组织和小程序，并等待未使用的注册令牌过期。',
+    ORGANIZATION_NOT_EMPTY: '组织依赖已变化，请重新查看删除条件。',
     USER_DELETION_CHANGED: '账号或清理范围已变化，请重新查看删除影响。',
     USER_SUSPENSION_REQUIRED: '请先停用账号再永久删除。',
     USER_IN_USE: '仍有资源、历史或未结算任务引用此账号。请保留停用状态，处理引用后再试。',

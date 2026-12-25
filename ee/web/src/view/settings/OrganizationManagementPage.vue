@@ -12,6 +12,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '@myagentroam/web-core/MobileDialogReturnService';
+import { MarMessageBox, useMessageBoxSignal } from '@myagentroam/web-core/MessageBoxService';
 import { showMessage } from '@myagentroam/web-core/message-feedback';
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -38,6 +39,7 @@ const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
 }>();
+const messageSignal = useMessageBoxSignal(() => props.writable);
 const organizations = ref<readonly Organization[]>([]);
 const loading = ref(false);
 const removing = ref<number>();
@@ -187,16 +189,50 @@ async function saveOrganization(): Promise<void> {
 }
 async function removeOrganization(organization: Organization): Promise<void> {
   try {
+    if (actionsDisabled.value) return;
+    const signal = messageSignal();
     const url = '/api/organizations/' + organization.id;
     const { summary } = await props.request<{
-      summary: {
-        name: string;
-        parentName: string;
-        counts: Record<string, number>;
-        templates: { name: string }[];
-      };
+      summary:
+        | {
+            name: string;
+            blockers: {
+              children: number;
+              members: number;
+              providers: number;
+              apps: number;
+              tokens: number;
+              latestExpiry: number;
+            };
+          }
+        | {
+            name: string;
+            parentName: string;
+            counts: Record<string, number>;
+            templates: { name: string }[];
+          };
     }>(url + '/deletion-summary');
-    if (!isActive() || !props.writable) return;
+    if (signal.aborted || actionsDisabled.value) return;
+    if ('blockers' in summary) {
+      const b = summary.blockers;
+      const reasons = [
+        b.children && translate('organizationRemoval.children', { count: b.children }),
+        b.members && translate('organizationRemoval.members', { count: b.members }),
+        b.providers && translate('organizationRemoval.providers', { count: b.providers }),
+        b.apps && translate('organizationRemoval.apps', { count: b.apps }),
+        b.tokens &&
+          translate('organizationRemoval.tokens', {
+            count: b.tokens,
+            time: formatTime(b.latestExpiry)
+          })
+      ].filter(Boolean);
+      await MarMessageBox.alert(
+        reasons.join('\n'),
+        translate('organizationRemoval.blocked', { name: summary.name }),
+        { type: 'warning', signal, confirmButtonText: translate('organizationRemoval.close') }
+      );
+      return;
+    }
     const counts = summary.counts;
     const values = [
       'nodes',

@@ -13,6 +13,17 @@ describe('Server organization domain', () => {
     expect(fixture.sql.some((sql) => sql.startsWith('DELETE FROM organizations'))).toBe(false);
     expect(fixture.rollback).toHaveBeenCalledOnce();
   });
+  it('only exposes actual blockers, with counts and the latest registration expiry', async () => {
+    const fixture = organizationFixture();
+    fixture.tokenReferenced = true;
+    fixture.organization['member_count'] = 2;
+    const service = new OrganizationService(fixture.database, fixture.authorization, () => 2000);
+    const preview = await service.deletionSummary(1, 3);
+    expect(preview).toMatchObject({ blockers: { members: 2, tokens: 2, latestExpiry: 5000 } });
+    expect(JSON.stringify(preview)).not.toContain('fixture-token-hash');
+    await expect(service.remove(1, 3, preview)).rejects.toThrow('ORGANIZATION_NOT_EMPTY');
+    expect(fixture.commit).not.toHaveBeenCalled();
+  });
   it('rejects stale confirmation and leaves the original resources intact', async () => {
     const fixture = organizationFixture();
     const service = new OrganizationService(fixture.database, fixture.authorization);
@@ -101,8 +112,13 @@ function organizationFixture() {
       sql.push(statement.trim());
       if (statement.startsWith('SELECT id FROM organizations WHERE id=? FOR UPDATE'))
         return [values?.[0] === 1 || values?.[0] === 3 ? [{ id: values[0] }] : [], []];
-      if (statement.includes('SELECT token_hash FROM node_registration_tokens'))
-        return [fixture.tokenReferenced ? [{ token_hash: 'fixture-token-hash' }] : [], []];
+      if (statement.includes('FROM node_registration_tokens') && statement.startsWith('SELECT'))
+        return [
+          fixture.tokenReferenced
+            ? [{ token_hash: 'fixture-token-hash', token_count: 2, latest_expiry: 5000 }]
+            : [],
+          []
+        ];
       if (statement.startsWith('SELECT name FROM organizations')) return [[{ name: 'Parent' }], []];
       if (statement.startsWith('SELECT setting_value'))
         return [[{ setting_value: { version: 3, credentials: [] } }], []];

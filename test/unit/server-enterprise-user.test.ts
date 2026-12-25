@@ -157,6 +157,61 @@ describe('Server enterprise user membership', () => {
     }
   );
 
+  it('returns the committed state and retries failed effects without replaying the write', async () => {
+    const app = Fastify();
+    const fixture = enterpriseUserFixture();
+    const users = new EnterpriseUserService(fixture.database, fixture.authorization);
+    let enabled = true;
+    const write = vi.spyOn(users, 'setEnabled').mockImplementation(async (_actor, _id, value) => {
+      enabled = value;
+      return { sessions: [], nodes: [] };
+    });
+    const suspended = vi.fn().mockImplementationOnce(() => {
+      throw Error('notification');
+    });
+    const revalidateUserAuthorizations = vi
+      .fn()
+      .mockRejectedValueOnce(Error('temporary'))
+      .mockResolvedValue(undefined);
+    registerEnterpriseUserRoutes({
+      app,
+      users,
+      publicOrigin: undefined,
+      suspended,
+      nodeControl: { revalidateUserAuthorizations },
+      database: {
+        findCurrentUserSession: () => ({
+          userId: 1,
+          username: 'admin',
+          isAdmin: true,
+          sessionHash: 'session-hash',
+          mustChangePassword: false,
+          csrfTokenHash: hashOpaque('csrf-token')
+        })
+      }
+    });
+    try {
+      const response = await app.inject({
+        method: 'PATCH',
+        url: '/api/enterprise/users/9/status',
+        headers: { cookie: 'mar_user_session=session-id', 'x-csrf-token': 'csrf-token' },
+        payload: { enabled: false }
+      });
+      expect(enabled).toBe(false);
+      expect(response.statusCode).toBe(204);
+      await vi.waitFor(
+        () => {
+          expect(suspended).toHaveBeenCalledTimes(2);
+          expect(revalidateUserAuthorizations).toHaveBeenCalledTimes(2);
+        },
+        { timeout: 3500 }
+      );
+      expect(write).toHaveBeenCalledOnce();
+    } finally {
+      await app.close();
+    }
+  });
+
   it('keeps the no-page read complete and scoped, and pages filtered rows in one transaction', async () => {
     const fixture = enterpriseUserListFixture();
     const service = new EnterpriseUserService(fixture.database, fixture.authorization);

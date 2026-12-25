@@ -28,6 +28,7 @@ export function registerEnterpriseUserRoutes(input: {
   readonly nodeControl: { revalidateUserAuthorizations(userId: number): Promise<void> };
 }): void {
   const { app, database, users, publicOrigin, nodeControl } = input;
+  const projectStatus = createStatusRefresh(app, nodeControl);
   app.get<{ Querystring: Record<string, unknown> }>(
     '/api/enterprise/users',
     async (request, reply) => {
@@ -69,16 +70,18 @@ export function registerEnterpriseUserRoutes(input: {
       const enabled = request.body?.enabled;
       if (userId === undefined || typeof enabled !== 'boolean')
         return sendError(reply, 400, 'USER_INPUT_INVALID');
+      let change;
       try {
-        const change = await users.setEnabled(actor.userId, userId, enabled);
-        if (change) {
-          if (!enabled) input.suspended(userId, change.sessions, change.nodes);
-          await nodeControl.revalidateUserAuthorizations(userId);
-        }
-        return reply.code(204).send();
+        change = await users.setEnabled(actor.userId, userId, enabled);
       } catch (error) {
         return databaseError(reply, error);
       }
+      if (change)
+        projectStatus(
+          userId,
+          enabled ? undefined : () => input.suspended(userId, change.sessions, change.nodes)
+        );
+      return reply.code(204).send();
     }
   );
   app.patch<{
@@ -129,6 +132,52 @@ export function registerEnterpriseUserRoutes(input: {
       return databaseError(reply, error);
     }
   });
+}
+
+// A failed local projection must not replay a committed account write. New transitions
+// supersede pending cleanup so an old suspension cannot close restored sessions.
+function createStatusRefresh(
+  app: FastifyInstance,
+  nodeControl: { revalidateUserAuthorizations(userId: number): Promise<void> }
+) {
+  const pending = new Map<number, { timer?: NodeJS.Timeout }>();
+  app.addHook('onClose', async () => {
+    for (const work of pending.values()) clearTimeout(work.timer);
+    pending.clear();
+  });
+  return (userId: number, suspend?: () => void) => {
+    clearTimeout(pending.get(userId)?.timer);
+    const work: { timer?: NodeJS.Timeout } = {};
+    pending.set(userId, work);
+    let refresh = true;
+    let delay = 1000;
+    async function run() {
+      if (suspend) {
+        try {
+          await suspend();
+          suspend = undefined;
+        } catch {
+          app.log.warn({ userId }, 'Retrying suspended user cleanup');
+        }
+      }
+      if (refresh) {
+        try {
+          await nodeControl.revalidateUserAuthorizations(userId);
+          refresh = false;
+        } catch {
+          app.log.warn({ userId }, 'Retrying user authorization refresh');
+        }
+      }
+      if (pending.get(userId) !== work) return;
+      if (!suspend && !refresh) {
+        pending.delete(userId);
+        return;
+      }
+      work.timer = setTimeout(run, delay).unref();
+      delay = Math.min(delay * 2, 30000);
+    }
+    void run();
+  };
 }
 
 function editableUserInput(body: {
