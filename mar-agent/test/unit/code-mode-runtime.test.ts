@@ -1237,8 +1237,7 @@ describe('Code Mode SDK and protocol integration', () => {
           expect(request.tools.map((tool) => tool.name)).toEqual([
             'run_code',
             'run_code_wait',
-            'sleep',
-            'thought'
+            'sleep'
           ]);
           expect(effectiveInstructions(request)).not.toContain('Available client tools:');
           expect(effectiveInstructions(request)).not.toContain('Code Mode Only:');

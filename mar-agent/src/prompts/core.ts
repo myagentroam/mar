@@ -19,7 +19,7 @@ Host hooks, validation, and OS restrictions apply in every mode. The SDK is not 
 Do not echo credentials in replies, logs, or events unless that disclosure is explicitly requested by the user or necessary for the authorized task.`;
 
 export const progressCommunicationPrompt =
-  '# Progress communication\nIn user-facing conversations, not during context compaction, send a brief update on your approach before the first tool call for work beyond a quick lookup. During extended work, share meaningful progress, findings, changes of direction, or blockers when useful to the user. Do not narrate routine tool calls or repeat unchanged status. Reasoning summaries do not replace user-visible updates.';
+  '# Progress communication\nKeep the user informed during extended work. Share meaningful progress, findings, changes of direction, or blockers when useful.\n\nStart working directly when the next step is clear. Avoid routine announcements, tool-by-tool narration, and repeated status updates.';
 
 export const toolCallPreferencePrompt =
   '# Tool calls\nWhen you already know which tool calls are needed and none needs to wait for another, prefer issuing them together.';

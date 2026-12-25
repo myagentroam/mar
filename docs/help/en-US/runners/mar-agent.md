@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Configure and Use MAR Agent
@@ -162,7 +162,7 @@ Disabling a model rejects subsequent new sessions, messages, and session command
 
 ## Sessions and permissions
 
-For tool-based work beyond a quick lookup, MAR Agent is guided to briefly explain its approach before starting. During longer tasks, it shares progress, findings, changes of direction, or blockers when useful to you. These updates appear in the conversation, not after every command or at fixed intervals. To redirect ongoing work, see [sending and steering messages](../workbench/composer.md).
+When the next step is clear, MAR Agent can start work right away. During longer tasks, it shares progress, findings, changes of direction, or blockers when useful to you. These updates appear in the conversation, not after every command or at fixed intervals. To redirect ongoing work, see [sending and steering messages](../workbench/composer.md).
 
 Nodes offer **Auto** and **Full access**. New ordinary work sessions default to Auto; existing sessions retain their saved setting. Entering Goal mode never upgrades MAR Auto to Full access. The standalone SDK/CLI still defaults to Full access, and conversations keep their existing isolation and permission policy.
 

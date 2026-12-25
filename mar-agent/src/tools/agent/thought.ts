@@ -9,7 +9,6 @@ export const thoughtToolDefinition: ClientToolDefinition = {
   name: THOUGHT_TOOL_NAME,
   autoPermission: 'omit',
   allowedCallers: ['direct', 'programmatic'],
-  codeModeExposure: 'both',
   parallelSafety: 'safe',
   description: 'Record reusable insights for subsequent reasoning.',
   inputSchema: {

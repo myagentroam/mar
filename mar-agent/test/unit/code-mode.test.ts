@@ -915,10 +915,10 @@ HDOC_TEXT
       'run_code',
       'run_code_wait',
       'question',
-      'thought',
       'sleep',
       'default_direct'
     ]);
+    expect(description).toContain('\ntools.thought(');
     expect(description).not.toContain('callableNames');
     expect(description).toContain('\ntools.programmatic_only(');
     expect(description).not.toContain('"signature":');

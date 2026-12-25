@@ -399,7 +399,7 @@ describe('system prompt', () => {
     const sections = buildSystemPromptSections({
       ...input,
       tools: ['run_code', 'thought', 'run_command'],
-      directTools: ['run_code', 'thought']
+      directTools: ['run_code']
     });
     expect(sections.find((section) => section.id === 'core:reasoning')?.text).toBe(guidance);
     expect(buildSystemPrompt({ ...input, tools: ['run_command'] })).toContain(guidance);
@@ -469,10 +469,10 @@ describe('system prompt', () => {
     const input = { platform: 'linux', workspace: '/workspace', tools: ['read'] };
     for (const mode of ['run', 'plan'] as const) {
       const prompt = buildSystemPrompt({ ...input, mode });
-      expect(prompt).toContain('beyond a quick lookup');
-      expect(prompt).toContain('before the first tool call');
+      expect(prompt).toContain('Start working directly when the next step is clear');
+      expect(prompt).not.toContain('before the first tool call');
       expect(prompt).toContain('progress, findings, changes of direction, or blockers');
-      expect(prompt).toContain('Reasoning summaries do not replace user-visible updates.');
+      expect(prompt).toContain('Avoid routine announcements');
     }
     expect(buildSystemPrompt({ ...input, mode: 'compact' })).not.toContain(
       '# Progress communication'
@@ -595,7 +595,7 @@ describe('system prompt', () => {
       'distinguish observed evidence, actual results, and completion status'
     );
     expect(normalized).not.toContain('do not invent any of them');
-    expect(normalized).toContain('do not narrate routine tool calls or repeat unchanged status');
+    expect(normalized).toContain('tool-by-tool narration, and repeated status updates');
     expect(normalized).not.toContain('ask only for unresolved user-owned decisions');
     expect(normalized).not.toContain('60 seconds');
     expect(normalized).not.toContain('before each non-trivial group of tool calls');
@@ -702,28 +702,25 @@ describe('system prompt', () => {
       tools: ['read', 'run_command', 'apply_patch', 'question']
     });
     expect(prompt).not.toContain('Available client tools:');
-    expect(prompt).toContain('behavioral guidance, not a security boundary');
-    expect(prompt).toContain('Do not create, modify, delete, rename, or move files');
-    expect(prompt).toContain('return only a concise, actionable plan');
-    expect(prompt).toContain('meaningful, logically ordered deliverables');
-    expect(prompt).toContain('easy to verify');
-    expect(prompt).toContain('Do not pad the plan with filler or obvious steps');
-    expect(prompt).toContain('without drafting the implementation itself');
-    expect(prompt).toContain('Plan mode does not make every reply a plan');
+    expect(prompt).toContain('without modifying the workspace or implementing');
+    expect(prompt).toContain('read-only tools');
+    expect(prompt).toContain(
+      'implementation-ready plan with clear decisions and verification criteria'
+    );
+    expect(prompt).toContain('exactly one <proposed_plan> block');
     expect(prompt).toContain('<proposed_plan> and </proposed_plan> on separate lines');
-    expect(prompt).toContain('Never wrap discussion, questions, or incomplete staged findings');
+    expect(prompt).toContain('Ordinary discussion and clarification need no plan block');
+    expect(prompt).toContain('complete replacement');
     expect(prompt).not.toContain('four short sections');
     expect(prompt).not.toContain('eight bullets');
     expect(prompt).not.toContain('three paths');
     expect(prompt).not.toContain('at least one relevant exploration pass');
-    expect(prompt).toContain('Do not ask whether to proceed');
-    expect(prompt).toContain('Resolve discoverable facts through targeted read-only investigation');
-    expect(prompt).toContain('Ask about user-owned preferences and tradeoffs early');
+    expect(prompt).not.toContain('Do not ask whether to proceed');
+    expect(prompt).toContain('Resolve discoverable facts independently');
+    expect(prompt).toContain('Clarify material decisions');
     expect(prompt).toContain(
-      'cannot be inferred from the request, conversation, or workspace evidence'
+      'Do not invent requirements or silently resolve consequential ambiguity'
     );
-    expect(prompt).toContain('do not finalize the plan');
-    expect(prompt).toContain('Do not invent support for multiple outcomes');
     expect(prompt).toContain('Use question');
     expect(prompt).not.toContain('Ask only for a material product or implementation choice');
     expect(prompt).not.toContain('Write tools are unavailable');
@@ -738,9 +735,9 @@ describe('system prompt', () => {
       tools: []
     });
     expect(prompt).not.toContain('current environment guidance requires finalization');
-    expect(prompt).toContain('state the unresolved decision and its impact');
+    expect(prompt).toContain('Clarify material decisions');
     expect(prompt).not.toContain('use only evidence already gathered');
-    expect(prompt).toContain('Once the plan is decision-complete');
+    expect(prompt).toContain('When the key decisions are settled');
     expect(prompt).not.toContain('Use question');
     expect(prompt).not.toContain('Execution budget');
     expect(prompt).not.toContain('rollout budget');
@@ -754,8 +751,10 @@ describe('system prompt', () => {
       tools: ['read']
     });
 
-    expect(prompt).toContain('Ask a concise plain-text question');
-    expect(prompt).toContain('instead of finalizing an ambiguous plan');
+    expect(prompt).toContain('Clarify material decisions');
+    expect(prompt).toContain(
+      'Do not invent requirements or silently resolve consequential ambiguity'
+    );
     expect(prompt).not.toContain('Use question');
     expect(prompt).not.toContain('User input is unavailable in this exhausted round');
   });

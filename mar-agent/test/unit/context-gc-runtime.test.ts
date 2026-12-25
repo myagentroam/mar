@@ -443,7 +443,7 @@ describe('context GC runtime integration', () => {
         const guidance = adapter.requests[0]?.messages.find(
           (message) => message.contextualBlock?.id === 'core:reasoning'
         );
-        expect(adapter.requests[0]?.tools.map(({ name }) => name)).toContain('thought');
+        expect(adapter.requests[0]?.tools.some(({ name }) => name === 'thought')).toBe(!nested);
         expect(guidance).toMatchObject({
           contextualBlock: { source: 'sdk', authority: 'instruction', operation: 'replace' },
           content: expect.stringContaining('<reasoning>')

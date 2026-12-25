@@ -769,10 +769,12 @@ describe('SDK inline media lifecycle', () => {
         for await (const event of run) events.push(event);
         expect((await run.result()).status).toBe('completed');
         expect(adapter.requests).toHaveLength(3);
-        expect(adapter.requests[1]!.thoughtSchema?.properties).toEqual({
-          title: expect.objectContaining({ type: 'string' }),
-          content: expect.objectContaining({ type: 'string' })
-        });
+        if (codeMode) expect(adapter.requests[1]!.thoughtSchema).toBeUndefined();
+        else
+          expect(adapter.requests[1]!.thoughtSchema?.properties).toEqual({
+            title: expect.objectContaining({ type: 'string' }),
+            content: expect.objectContaining({ type: 'string' })
+          });
         const records = await readRecords(home, session.id);
         const thought = records.find((record) => record.type === 'thought.recorded');
         if (variant === 'valid' || codeMode) {

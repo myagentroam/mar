@@ -5,8 +5,8 @@ import { codeModeToolDefinition, projectCodeModeTools } from '../../src/tools/co
 
 describe('thought', () => {
   it('exposes compression and evidence guidance on the content field', () => {
-    const tools = projectCodeModeTools([codeModeToolDefinition, thoughtToolDefinition]);
-    const properties = tools.find(({ name }) => name === 'thought')?.inputSchema.properties;
+    const [direct] = projectCodeModeTools([thoughtToolDefinition]);
+    const properties = direct?.inputSchema.properties;
     expect(properties).toMatchObject({
       title: { description: expect.stringContaining('human-readable title') },
       content: {
@@ -43,12 +43,13 @@ describe('thought', () => {
     });
   });
 
-  it('lists both Thought entries in Code Mode and out of generic GC', () => {
+  it('lists Thought only under run_code in Code Mode and excludes it from generic GC', () => {
     const tools = projectCodeModeTools([codeModeToolDefinition, thoughtToolDefinition]);
-    expect(tools.map(({ name }) => name)).toContain('thought');
-    expect(tools.find(({ name }) => name === 'run_code')?.description).toContain(
-      '\ntools.thought('
-    );
+    expect(tools.map(({ name }) => name)).not.toContain('thought');
+    const directory = tools.find(({ name }) => name === 'run_code')?.description;
+    expect(directory).toContain('\ntools.thought(');
+    expect(directory).toContain('human-readable title');
+    expect(directory).toContain('distinguish verified facts from hypotheses');
     expect(isGenericContextGcTool('thought')).toBe(false);
   });
 });
