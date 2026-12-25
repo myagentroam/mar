@@ -15,7 +15,7 @@ import type {
   NodeUpgradeHistoryPage,
   StoredNodeUpgrade
 } from './node-upgrade-progress.js';
-import { lockMysqlUsers } from './mysql-reference-store.js';
+import { lockMysqlUsers, withMysqlTransaction } from './mysql-reference-store.js';
 import { removeResourceAutomations } from './automation-store.js';
 export interface NodeIdentityAuditEvent extends AuditEvent {
   readonly eventType:
@@ -439,69 +439,46 @@ export class MysqlNodeIdentityStorage {
     displayName: string | null,
     actorUserId?: number
   ): Promise<StoredNode | undefined> {
-    return this.updateNodeField(
-      nodeId,
-      'display_name',
-      displayName,
-      displayName === null ? 'node_display_name_cleared' : 'node_display_name_updated',
-      actorUserId
-    );
-  }
-
-  private async updateNodeField(
-    nodeId: string,
-    column: 'display_name',
-    value: string | null,
-    eventType: NodeIdentityAuditEvent['eventType'],
-    actorUserId?: number
-  ): Promise<StoredNode | undefined> {
-    const connection = await this.raw.getConnection();
-    try {
-      await connection.beginTransaction();
+    return withMysqlTransaction(this.raw, async (connection) => {
       const [rows] = await connection.execute<RowDataPacket[]>(
         'SELECT * FROM nodes WHERE id=? FOR UPDATE',
         [nodeId]
       );
       const before = rows[0];
-      if (!before) {
-        await connection.rollback();
-        return undefined;
-      }
-      const [result] = await connection.execute<ResultSetHeader>(
-        `UPDATE nodes SET ${column}=?,updated_at=? WHERE id=?`,
-        [value, this.now(), nodeId]
-      );
-      if (result.affectedRows !== 1) {
-        discardMysqlAudits(connection);
-        await connection.rollback();
-        return undefined;
-      }
-      this.recordAudit(
-        connection,
-        resourceAuditEvent(
-          {
-            eventType,
-            nodeId,
-            targetType: 'NODE',
-            targetId: nodeId,
-            targetName: String(before['display_name'] ?? nodeId),
-            ...(actorUserId === undefined ? {} : { actorUserId })
-          },
-          before,
-          { before: { name: before['display_name'] }, after: { name: value } }
-        )
-      );
-      const updated = mysqlStoredNode({ ...before, [column]: value } as RowDataPacket);
-      await connection.commit();
-      commitMysqlAudits(connection);
-      return updated;
-    } catch (error) {
-      discardMysqlAudits(connection);
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+      if (!before) return undefined;
+      return this.renameLockedNode(connection, before, displayName, actorUserId);
+    });
+  }
+
+  /** The caller owns the transaction and holds the complete Node row FOR UPDATE. */
+  async renameLockedNode(
+    connection: PoolConnection,
+    before: RowDataPacket,
+    value: string | null,
+    actorUserId?: number
+  ): Promise<StoredNode> {
+    const nodeId = String(before['id']);
+    const [result] = await connection.execute<ResultSetHeader>(
+      'UPDATE nodes SET display_name=?,updated_at=? WHERE id=?',
+      [value, this.now(), nodeId]
+    );
+    if (result.affectedRows !== 1) throw new Error('NODE_NOT_FOUND');
+    this.recordAudit(
+      connection,
+      resourceAuditEvent(
+        {
+          eventType: value === null ? 'node_display_name_cleared' : 'node_display_name_updated',
+          nodeId,
+          targetType: 'NODE',
+          targetId: nodeId,
+          targetName: String(before['display_name'] ?? nodeId),
+          ...(actorUserId === undefined ? {} : { actorUserId })
+        },
+        before,
+        { before: { name: before['display_name'] }, after: { name: value } }
+      )
+    );
+    return mysqlStoredNode({ ...before, display_name: value } as RowDataPacket);
   }
 
   async revokeNode(nodeId: string, actorUserId?: number): Promise<boolean> {
@@ -650,7 +627,7 @@ function mysqlUpgradeAttempt(row: RowDataPacket): NodeUpgradeAttemptRecord {
 function sha256(value: string): string {
   return createHash('sha256').update(value).digest('base64url');
 }
-function mysqlStoredNode(row: RowDataPacket): StoredNode {
+export function mysqlStoredNode(row: RowDataPacket): StoredNode {
   return {
     id: String(row['id']),
     ownerUserId: Number(row['owner_user_id'] ?? row['registered_by_user_id']),

@@ -318,6 +318,7 @@ export class ConversationTemplateService {
       );
       const source = await this.lockSourceNode(connection, draft.nodeId);
       await lockMysqlWorkspace(connection, draft.workspaceId, draft.nodeId);
+      // The legacy normalized_name column remains required but no longer drives uniqueness.
       await connection.execute(
         `INSERT INTO conversation_templates
          (id,source_node_id,source_workspace_id,name,normalized_name,description,icon,status,
@@ -329,7 +330,7 @@ export class ConversationTemplateService {
           draft.nodeId,
           draft.workspaceId,
           draft.name,
-          normalizeName(draft.name),
+          draft.name,
           draft.description,
           draft.icon ?? null,
           draft.revision,
@@ -408,7 +409,7 @@ export class ConversationTemplateService {
           draft.nodeId,
           draft.workspaceId,
           draft.name,
-          normalizeName(draft.name),
+          draft.name,
           draft.description,
           draft.icon ?? null,
           draft.revision,
@@ -808,10 +809,6 @@ function templateAuditContext(draftOrRow: ConversationTemplateDraft | RowDataPac
     nodeId: String(draftOrRow['source_node_id']),
     workspaceId: String(draftOrRow['source_workspace_id'])
   };
-}
-
-function normalizeName(value: string): string {
-  return value.normalize('NFKC').toLocaleLowerCase('en-US');
 }
 
 function jsonValue(value: unknown): unknown {

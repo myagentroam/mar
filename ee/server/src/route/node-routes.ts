@@ -163,29 +163,29 @@ export function registerNodeRoutes(input: {
         : resourceOwnershipSchema.safeParse(request.body.ownership).data;
     if (
       (request.body?.displayName === undefined && ownership === undefined) ||
-      (value !== undefined && value !== null && typeof value !== 'string') ||
+      (value !== undefined &&
+        value !== null &&
+        (typeof value !== 'string' || !value.trim() || value.length > 128)) ||
       (request.body?.ownership !== undefined && ownership === undefined)
     )
       return sendError(reply, 400, 'NODE_DISPLAY_NAME_INVALID');
     try {
       await resources.assertCanManageNode(admin.userId, request.params.nodeId);
-      if (ownership !== undefined)
-        await mutations.changeNodeOwnership(admin.userId, request.params.nodeId, ownership);
+      const node =
+        ownership !== undefined
+          ? await mutations.changeNodeOwnership(
+              admin.userId,
+              request.params.nodeId,
+              ownership,
+              value
+            )
+          : await database.updateNodeDisplayName(
+              request.params.nodeId,
+              value ?? null,
+              admin.userId
+            );
       if (ownership !== undefined)
         await nodeControl.revalidateDataAuthorizations({ nodeId: request.params.nodeId });
-      if (value === undefined) {
-        const node = (await nodeControl.listNodes()).find(
-          (candidate) => candidate.id === request.params.nodeId
-        );
-        return node === undefined
-          ? sendError(reply, 404, 'NODE_NOT_FOUND')
-          : reply.send({ node: publicNode(node) });
-      }
-      const node = await database.updateNodeDisplayName(
-        request.params.nodeId,
-        value ?? null,
-        admin.userId
-      );
       if (node === undefined) return sendError(reply, 404, 'NODE_NOT_FOUND');
       return reply.send({
         node: publicNode({ ...node, connected: nodeControl.isNodeConnected(node.id) })

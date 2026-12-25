@@ -644,6 +644,14 @@ export class MysqlServerDatabase {
   updateNodeDisplayName(nodeId: string, displayName: string | null, actorUserId?: number) {
     return this.nodeIdentities.updateNodeDisplayName(nodeId, displayName, actorUserId);
   }
+  renameLockedNode(
+    connection: PoolConnection,
+    before: RowDataPacket,
+    displayName: string | null,
+    actorUserId: number
+  ) {
+    return this.nodeIdentities.renameLockedNode(connection, before, displayName, actorUserId);
+  }
   revokeNode(nodeId: string, actorUserId?: number) {
     return this.nodeIdentities.revokeNode(nodeId, actorUserId);
   }

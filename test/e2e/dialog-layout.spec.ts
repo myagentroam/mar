@@ -1060,7 +1060,7 @@ test('Quick Open keeps a single candidate compact alongside source errors', asyn
   await expect(trigger).toBeFocused();
 });
 
-for (const kind of ['tokens', 'mail', 'registration', 'upload', 'quick']) {
+for (const kind of ['node-removal', 'mail', 'registration', 'upload', 'quick']) {
   test(`${kind} remains bounded with a single body scroll region at low height`, async ({
     page
   }) => {
@@ -1091,6 +1091,13 @@ for (const kind of ['tokens', 'mail', 'registration', 'upload', 'quick']) {
           buffer: Buffer.from('Fixture')
         }))
       );
+    } else if (kind === 'node-removal') {
+      await page
+        .getByRole('row')
+        .filter({ hasText: 'W'.repeat(128) })
+        .getByRole('button', { name: 'Delete', exact: true })
+        .click();
+      await expect(page.getByRole('dialog')).toContainText('no longer be accessible');
     } else {
       await page.getByRole('button').first().click();
     }

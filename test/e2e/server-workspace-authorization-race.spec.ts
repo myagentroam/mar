@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import mysql, { type RowDataPacket } from 'mysql2/promise';
 import { randomUUID } from 'node:crypto';
+import { ConversationTemplateService } from '../../packages/server-core/src/conversation-template-service.js';
 import { prepareMysqlDatabase } from '../../ee/server/src/mysql/connection.js';
 import { MysqlServerDatabase } from '../../ee/server/src/mysql/server-database.js';
 import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
@@ -145,24 +146,52 @@ test('workspace mutations recheck access and follow Node moves and removal on re
     }
 
     const manager = new ResourceMutationService(database, authorization, resources);
-    const move = (ownerOrganizationId: number) =>
-      manager.changeNodeOwnership(2, 'node', {
-        ownerType: 'ORGANIZATION',
-        ownerOrganizationId
-      });
+    const move = (ownerOrganizationId: number, displayName?: string | null) =>
+      manager.changeNodeOwnership(
+        2,
+        'node',
+        {
+          ownerType: 'ORGANIZATION',
+          ownerOrganizationId
+        },
+        displayName
+      );
     const owners = async () => {
       const [rows] = await pool.execute<RowDataPacket[]>(
         "SELECT owner_organization_id FROM workspaces WHERE node_id='node' ORDER BY workspace_id"
       );
       return rows.map((row) => Number(row['owner_organization_id']));
     };
-    await move(1);
+    await expect(move(1)).resolves.toMatchObject({ id: 'node', displayName: null });
     expect(await owners()).toEqual([2, 1]);
     await pool.execute(
       "INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES (3,'Other',1,1,1)"
     );
-    await move(3);
+    await pool.query(`CREATE TRIGGER reject_rename BEFORE UPDATE ON nodes FOR EACH ROW
+      BEGIN IF NEW.display_name='Rejected' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='RENAME_FAILED'; END IF; END`);
+    await expect(move(3, 'Rejected')).rejects.toThrow('RENAME_FAILED');
+    expect(await owners()).toEqual([2, 1]);
+    const [unchanged] = await pool.query<RowDataPacket[]>(
+      "SELECT owner_organization_id FROM nodes WHERE id='node'"
+    );
+    expect(Number(unchanged[0]?.['owner_organization_id'])).toBe(1);
+    await pool.query(`CREATE TRIGGER reject_move BEFORE UPDATE ON workspaces FOR EACH ROW
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='WORKSPACE_MOVE_FAILED'`);
+    await expect(move(3, 'Not committed')).rejects.toThrow('WORKSPACE_MOVE_FAILED');
+    await pool.query('DROP TRIGGER reject_move');
+    const [rolledBack] = await pool.query<RowDataPacket[]>(
+      "SELECT display_name,owner_organization_id FROM nodes WHERE id='node'"
+    );
+    expect(rolledBack[0]?.['display_name']).toBeNull();
+    expect(Number(rolledBack[0]?.['owner_organization_id'])).toBe(1);
+    expect(await owners()).toEqual([2, 1]);
+    await expect(move(3, 'Renamed')).resolves.toMatchObject({ id: 'node', displayName: 'Renamed' });
+    const [renamed] = await pool.query<RowDataPacket[]>(
+      "SELECT display_name FROM nodes WHERE id='node'"
+    );
+    expect(renamed[0]?.['display_name']).toBe('Renamed');
     expect(await owners()).toEqual([3, 3]);
+    await expect(move(3, null)).resolves.toMatchObject({ id: 'node', displayName: null });
     await pool.execute(`INSERT INTO conversation_templates
       (id,source_node_id,source_workspace_id,name,normalized_name,description,status,draft_revision,draft_config,created_by_user_id,updated_by_user_id,created_at,updated_at)
       VALUES ('tpl','node','workspace','Example','example','','ACTIVE',1,'{}',2,2,1,1),
@@ -173,7 +202,14 @@ test('workspace mutations recheck access and follow Node moves and removal on re
       VALUES ('job','tpl','node','workspace',1,'COPYING','RUNNING',2,1,1)`);
     await pool.execute(`INSERT INTO resource_grants
       (id,resource_type,template_id,target_type,target_organization_id,grant_scope_organization_id,created_by_user_id,created_by_role,created_at,resource_key,target_key)
-      VALUES ('tpl-grant','TEMPLATE','tpl','ORGANIZATION',3,1,2,'ADMIN',1,'TEMPLATE:tpl:','ORGANIZATION:3')`);
+      VALUES ('tpl-grant','TEMPLATE','tpl','ORGANIZATION',3,1,2,'ADMIN',1,'TEMPLATE:tpl','ORGANIZATION:3')`);
+    await pool.execute(
+      "INSERT INTO users(id,username,role,organization_id,created_at,updated_at) VALUES (3,'reader','MEMBER',3,1,1)"
+    );
+    const runtime = new ConversationTemplateService(database, resources, {
+      listTemplateOptionsForNode: async () => []
+    });
+    await expect(runtime.assertCanUse(3, 'tpl')).resolves.toMatchObject({ status: 'ACTIVE' });
     await resources.assertCanUnregisterWorkspace(2, 'node', 'workspace');
     await manager.unregisterWorkspace(2, 'node', 'workspace');
     expect(await owners()).toEqual([3]);
@@ -189,11 +225,22 @@ test('workspace mutations recheck access and follow Node moves and removal on re
     );
     expect(retained).toHaveLength(1);
     await prepareMysqlDatabase(pool);
+    await expect(runtime.assertCanUse(3, 'tpl')).resolves.toMatchObject({
+      status: 'DELETED',
+      name: 'Example'
+    });
+    await expect(runtime.requireForCreate(3, 'tpl')).rejects.toThrow(
+      'CONVERSATION_TEMPLATE_NOT_PUBLISHED'
+    );
+    await expect(runtime.assertCanUse(3, 'sibling')).rejects.toThrow(
+      'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+    );
     const [jobs] = await pool.execute<RowDataPacket[]>(
       "SELECT status FROM conversation_template_publish_jobs WHERE id='job'"
     );
     expect(jobs[0]?.['status']).toBe('FAILED');
     await expect(database.deleteNode('node', 2)).resolves.toBe(true);
+    await expect(runtime.assertCanUse(3, 'tpl')).rejects.toThrow('CONVERSATION_TEMPLATE_NOT_FOUND');
     expect(await owners()).toEqual([]);
     const [templates] = await pool.execute<RowDataPacket[]>(
       'SELECT status,updated_at FROM conversation_templates ORDER BY id'

@@ -1,3 +1,5 @@
+import { mysqlStoredNode } from '@myagentroam/server-core/mysql-node-identity';
+import type { StoredNode } from '@myagentroam/server-core/node-identity';
 import { deleteWorkspaceRegistration } from '../mysql/workspace-deletion.js';
 import {
   emitAuditAfterCommit,
@@ -151,16 +153,23 @@ export class ResourceMutationService {
   async changeNodeOwnership(
     actorUserId: number,
     nodeId: string,
-    ownership: ResourceOwnership
-  ): Promise<void> {
+    ownership: ResourceOwnership,
+    displayName?: string | null
+  ): Promise<StoredNode> {
     if (ownership.ownerType === 'PERSONAL')
       throw new Error('PERSONAL_RESOURCE_OWNERSHIP_IMMUTABLE');
-    await withOrganizationReference(
+    return withOrganizationReference(
       this.database.raw,
       1,
       async (connection) => {
         await lockOrganizationReference(connection, ownership.ownerOrganizationId);
-        const locked = await this.ownership.node(nodeId, false, connection, true);
+        const [rows] = await connection.execute<RowDataPacket[]>(
+          'SELECT * FROM nodes WHERE id=? AND disabled=FALSE FOR UPDATE',
+          [nodeId]
+        );
+        const before = rows[0];
+        if (!before) throw new Error('NODE_NOT_FOUND');
+        const locked = storedOwnership(before);
         if (locked === undefined) throw new Error('NODE_NOT_FOUND');
         if (locked.ownerType !== 'ORGANIZATION')
           throw new Error('PERSONAL_RESOURCE_OWNERSHIP_IMMUTABLE');
@@ -172,7 +181,11 @@ export class ResourceMutationService {
           connection
         );
         await this.policy.assertOwnershipSelection(actorUserId, ownership, connection);
-        if (locked.ownerOrganizationId === ownership.ownerOrganizationId) return;
+        const node =
+          displayName !== undefined && displayName !== (locked.displayName ?? null)
+            ? await this.database.renameLockedNode(connection, before, displayName, actorUserId)
+            : mysqlStoredNode(before);
+        if (locked.ownerOrganizationId === ownership.ownerOrganizationId) return node;
         await connection.execute(
           `UPDATE nodes SET owner_organization_id=?,updated_at=?
        WHERE id=? AND owner_type='ORGANIZATION'`,
@@ -202,6 +215,7 @@ export class ResourceMutationService {
           )
         );
         await revokeOutOfScopeResourceGrants(connection);
+        return node;
       },
       true
     );

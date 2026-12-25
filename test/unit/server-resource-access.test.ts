@@ -1,3 +1,4 @@
+import { hashOpaque } from '../../ee/server/src/database.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import type { PoolConnection } from 'mysql2/promise';
 import { describe, expect, it, vi } from 'vitest';
@@ -920,6 +921,62 @@ describe('Server Node/Workspace ownership and grants', () => {
     await expect(service.resolve(8, 'node-1')).resolves.toEqual({ NODE_SECRET: 'granted-value' });
     directlyGranted = false;
     await expect(service.resolve(8, 'node-1')).rejects.toThrow('NODE_FORBIDDEN');
+  });
+
+  it('submits a combined Node edit once and revalidates live access only after success', async () => {
+    const app = Fastify();
+    const csrf = 'csrf-token';
+    const database = {
+      findCurrentUserSession: () => ({ userId: 1, csrfTokenHash: hashOpaque(csrf) })
+    } as unknown as MysqlServerDatabase;
+    const changeNodeOwnership = vi.fn(async () => ({
+      id: 'node-1',
+      displayName: 'Renamed',
+      metadata: '{}',
+      disabled: false,
+      ownerUserId: 1,
+      registeredAddress: 'localhost',
+      lastHeartbeatAt: null
+    }));
+    const revalidateDataAuthorizations = vi.fn(async () => {});
+    const nodeControl = {
+      revalidateDataAuthorizations,
+      isNodeConnected: () => true,
+      listNodes: async () => [{ id: 'node-1', displayName: 'Later edit', metadata: '{}' }]
+    } as unknown as NodeControl;
+    registerNodeRoutes({
+      app,
+      database,
+      nodeControl,
+      nodeUpgrades: {} as NodeUpgradeService,
+      publicOrigin: undefined,
+      capabilities: {} as ServerWorkbenchCapabilities,
+      secrets: {} as EnvironmentSecretService,
+      resources: { assertCanManageNode: async () => {} } as unknown as ResourceAccessService,
+      mutations: { changeNodeOwnership }
+    });
+    const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 3 };
+    const patch = (displayName: string) =>
+      app.inject({
+        method: 'PATCH',
+        url: '/api/nodes/node-1',
+        headers: { cookie: 'mar_user_session=session-id', 'x-csrf-token': csrf },
+        payload: { displayName, ownership }
+      });
+    try {
+      expect((await patch('x'.repeat(129))).statusCode).toBe(400);
+      expect(changeNodeOwnership).not.toHaveBeenCalled();
+      changeNodeOwnership.mockRejectedValueOnce(new Error('NODE_NOT_FOUND'));
+      expect((await patch('Missing')).statusCode).toBe(404);
+      expect(revalidateDataAuthorizations).not.toHaveBeenCalled();
+      const result = await patch('Renamed');
+      expect(result.statusCode).toBe(200);
+      expect(result.json().node).toMatchObject({ displayName: 'Renamed', connected: true });
+      expect(changeNodeOwnership).toHaveBeenLastCalledWith(1, 'node-1', ownership, 'Renamed');
+      expect(revalidateDataAuthorizations).toHaveBeenCalledExactlyOnceWith({ nodeId: 'node-1' });
+    } finally {
+      await app.close();
+    }
   });
 
   it('projects only the separate Workspace and secret capabilities for directly granted Nodes', async () => {

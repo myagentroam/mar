@@ -92,5 +92,7 @@ describe('public HTTP error boundary', () => {
 
 it('reports explicit user and Node in-use protection as stable conflicts', () => {
   expect(domainErrorStatus('USER_IN_USE')).toBe(409);
+  expect(domainErrorStatus('NODE_NOT_FOUND')).toBe(404);
+  expect(domainErrorStatus('CONVERSATION_TEMPLATE_NOT_FOUND')).toBe(404);
   expect(domainErrorStatus('NODE_IN_USE')).toBe(409);
 });

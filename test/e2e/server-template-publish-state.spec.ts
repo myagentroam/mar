@@ -200,6 +200,26 @@ test('Template name migration preserves existing records and can resume after dr
   });
 });
 
+test('Template names at the protocol limit survive Unicode expansion on create and rename', async () => {
+  await withDatabase(async (database) => {
+    const { resources, models, input, inspect } = templateInputs(database);
+    const templates = new ConversationTemplateService(database, resources, models);
+    const name = '㍿'.repeat(128);
+    const created = await templates.create(1, { ...input, name }, inspect);
+    expect(created.template.name).toBe(name);
+    const renamed = 'İ'.repeat(128);
+    await templates.update(
+      1,
+      created.template.id,
+      { ...input, name: renamed, draftRevision: 1 },
+      inspect
+    );
+    expect((await templates.listAdmin()).find((row) => row.id === created.template.id)?.name).toBe(
+      renamed
+    );
+  });
+});
+
 test('Same-name templates can be created, renamed and removed independently', async () => {
   await withDatabase(async (database) => {
     const { resources, models, input, inspect } = templateInputs(database);

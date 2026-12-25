@@ -38,6 +38,8 @@ export function domainErrorStatus(code: string): number {
   if (code === 'SESSION_HISTORY_SCAN_LIMIT' || code === 'SESSION_HISTORY_UNAVAILABLE') return 503;
   return code === 'SESSION_NOT_FOUND' ||
     code === 'SESSION_HISTORY_ANCHOR_NOT_FOUND' ||
+    code === 'NODE_NOT_FOUND' ||
+    code === 'CONVERSATION_TEMPLATE_NOT_FOUND' ||
     code === 'WORKSPACE_NOT_FOUND' ||
     code === 'RUN_NOT_FOUND' ||
     code === 'APPROVAL_NOT_FOUND' ||

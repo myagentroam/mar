@@ -11,7 +11,6 @@ import WorkspaceSessionList from '../../src/view/workspace/WorkspaceSessionList.
 import WorkspaceSessionCleanupDialog from '../../src/view/workspace/WorkspaceSessionCleanupDialog.vue';
 import SkillDetailsDialog from '../../src/view/skill/SkillDetailsDialog.vue';
 import McpDetailsDialog from '../../src/view/skill/McpDetailsDialog.vue';
-import ThemeTokenHelp from '../../src/view/settings/ThemeTokenHelp.vue';
 import MailTemplateManagement from '../../src/view/settings/MailTemplateManagement.vue';
 import ResourceManagementPanel from '../../src/view/settings/ResourceManagementPanel.vue';
 import FilePreviewSurface from '../../src/view/workspace/FilePreviewSurface.vue';
@@ -84,7 +83,7 @@ const resourceName = new URLSearchParams(location.search).has('long-name')
 const nodes: NodeSummary[] = [
   {
     id: 'node',
-    displayName: 'Node',
+    displayName: kind === 'node-removal' ? 'W'.repeat(128) : 'Node',
     registeredAddress: '127.0.0.1',
     platform: 'linux',
     architecture: 'x64',
@@ -214,10 +213,9 @@ function showMessageBox(): void {
 
 <template>
   <WorkspaceSessionList v-if="kind === 'workspace'" v-bind="sidebarProps" />
-  <ThemeTokenHelp v-else-if="kind === 'tokens'" :colors="{}" />
   <MailTemplateManagement v-else-if="kind === 'mail'" :request="request" :writable="true" />
   <ResourceManagementPanel
-    v-else-if="kind === 'node-registration'"
+    v-else-if="kind === 'node-registration' || kind === 'node-removal'"
     :request="request"
     resource-type="NODE"
     writable
