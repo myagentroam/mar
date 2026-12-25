@@ -261,6 +261,26 @@ test('Personal usage baseline preserves boundary totals and covers metadata and 
     });
     expect(afterRecords.total).toBe('6');
     expect(afterRecords.records).toHaveLength(6);
+    const deployment = new ModelUsageQueryService(
+      pool,
+      () => now,
+      async (_db, ids) => new Map(ids.map((id) => [id, 'user-' + id]))
+    );
+    const global = await deployment.overview('global', query);
+    expect(global.users?.map((group) => group.label)).toEqual(['user-1', 'user-2']);
+    expect(global.selected.requests).toBe('7');
+    expect(global.last24Hours.inputTokens).toBe('9007199254742123');
+    expect(global.users?.map((group) => [group.key, group.requests])).toEqual([
+      ['1', '6'],
+      ['2', '1']
+    ]);
+    const one = await service.overview('global', { ...query, userId: 2 });
+    expect(one.selected.inputTokens).toBe('1000');
+    expect(one.last24Hours).toEqual(global.last24Hours);
+    const details = await deployment.records('global', { ...query, userId: 2 }, undefined, 1);
+    expect(details.total).toBe('1');
+    expect(details.records[0]).toMatchObject({ userId: 2, username: 'user-2' });
+    expect(afterRecords.records[0]).not.toHaveProperty('userId');
     const metadata = calls.find(({ sql }) => sql.includes('MIN(started_at)'))!;
     const count = calls.find(({ sql }) => sql.includes('CAST(COUNT(*) AS CHAR)'))!;
     for (const { sql, values } of [metadata, count]) {
@@ -693,11 +713,11 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
       app,
       database: {
         findCurrentUserSession: (token) =>
-          ['1', '2'].includes(token)
+          ['1', '2', '3'].includes(token)
             ? {
                 userId: Number(token),
                 username: `user-${token}`,
-                isAdmin: false,
+                isAdmin: token === '3',
                 sessionHash: token,
                 mustChangePassword: false,
                 csrfTokenHash: ''
@@ -713,6 +733,22 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
     });
     const url = `/api/me/usage/overview?${query}`;
     expect((await app.inject({ url })).statusCode).toBe(401);
+    for (const kind of ['overview', 'records']) {
+      const adminUrl = '/api/admin/usage/' + kind + '?' + query;
+      const get = (token: string, suffix = '') =>
+        app.inject({
+          url: adminUrl + suffix,
+          headers: { cookie: SESSION_COOKIE_NAME + '=' + token }
+        });
+      expect((await get('1')).statusCode).toBe(403);
+      expect((await get('3', '&userId=0')).statusCode).toBe(400);
+      expect((await get('3', '&userId=1&userId=2')).statusCode).toBe(400);
+      const response = await get('3');
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['cache-control']).toBe('no-store');
+      if (kind === 'records') expect(response.json().records[0].userId).toBe(1);
+      else expect(response.json().users[0].key).toBe('1');
+    }
     const mine = await app.inject({ url, headers: { cookie: `${SESSION_COOKIE_NAME}=1` } });
     expect(mine.statusCode).toBe(200);
     expect(mine.headers['cache-control']).toBe('no-store');

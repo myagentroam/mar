@@ -258,17 +258,26 @@ onBeforeUnmount(() => {
               {{ e.peak === 'failed' ? msg('unavailable') : healthLabel(e.peak) }}</strong
             >
             <MarTag
-              :type="e.interrupted ? 'info' : e.end ? 'success' : healthTag(e.peak)"
+              :type="e.end !== undefined ? 'success' : e.interrupted ? 'info' : healthTag(e.peak)"
               effect="light"
               >{{
-                e.interrupted ? msg('interrupted') : e.end ? msg('restored') : msg('ongoing')
+                e.end !== undefined
+                  ? msg('restored')
+                  : e.interrupted
+                    ? msg('interrupted')
+                    : msg('ongoing')
               }}</MarTag
             >
           </div>
           <div class="event-meta">
             <time :datetime="new Date(e.start).toISOString()">{{ formatTime(e.start) }}</time>
             <span
-              >· {{ msg('incidentDuration', { time: elapsed((e.end ?? e.last) - e.start) }) }}</span
+              >·
+              {{
+                msg(e.interrupted ? 'observedDuration' : 'incidentDuration', {
+                  time: elapsed((e.interrupted ? e.last : (e.end ?? e.last)) - e.start)
+                })
+              }}</span
             >
           </div>
         </li>

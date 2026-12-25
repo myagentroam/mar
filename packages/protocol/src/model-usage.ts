@@ -146,6 +146,7 @@ export const personalUsageQuerySchema = z
     message: 'Usage range must be positive and no longer than 90 days.'
   });
 export type PersonalUsageQuery = z.infer<typeof personalUsageQuerySchema>;
+export type AdminUsageQuery = PersonalUsageQuery & { userId?: number };
 export const personalUsagePageSchema = z.coerce
   .number()
   .int()
@@ -178,6 +179,8 @@ export interface PersonalUsageOverview {
   buckets: (UsageTotals & { from: number; to: number })[];
   runners: UsageGroup[];
   models: UsageGroup[];
+  /** Only returned by the deployment-wide endpoint. */
+  users?: UsageGroup[];
   coverage: 'observed-only';
 }
 export interface PersonalUsageRecords {
@@ -185,6 +188,8 @@ export interface PersonalUsageRecords {
   page?: number;
   records: (ModelUsageRecord & {
     ledgerId: string;
+    userId?: number;
+    username?: string;
     mode: 'work' | 'conversation';
     totalTokens: string | null;
   })[];

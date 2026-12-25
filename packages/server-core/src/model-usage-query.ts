@@ -3,6 +3,7 @@ import {
   MODEL_USAGE_RETENTION_MS,
   modelUsageRecordSchema,
   personalUsagePageSchema,
+  type AdminUsageQuery,
   type PersonalUsageOverview,
   type PersonalUsageQuery,
   type PersonalUsageRecords,
@@ -35,7 +36,7 @@ const unfilteredTable =
 
 export class ModelUsageQueryError extends Error {
   constructor(readonly code: 'USAGE_QUERY_INVALID' | 'USAGE_CURSOR_INVALID') {
-    super('The personal usage query is invalid.');
+    super('The usage query is invalid.');
   }
 }
 
@@ -120,12 +121,16 @@ export function usageBucketRanges(
 }
 
 function filter(
-  userId: number,
+  userId: number | undefined,
   query: PersonalUsageQuery,
   minimum: number
 ): { table: string; sql: string; values: (string | number)[] } {
-  const values: (string | number)[] = [userId, Math.max(query.from, minimum), query.to];
-  const parts = ['user_id=?', 'ended_at>=?', 'ended_at<?'];
+  const values: (string | number)[] = [Math.max(query.from, minimum), query.to];
+  const parts = ['ended_at>=?', 'ended_at<?'];
+  if (userId !== undefined) {
+    parts.unshift('user_id=?');
+    values.unshift(userId);
+  }
   for (const [field, value] of [
     ['runner', query.runner],
     ['mode', query.mode],
@@ -150,14 +155,21 @@ function filter(
 export class ModelUsageQueryService {
   constructor(
     private readonly pool: Pool,
-    private readonly now = Date.now
+    private readonly now = Date.now,
+    private readonly usernames?: (
+      db: import('mysql2/promise').PoolConnection,
+      ids: number[]
+    ) => Promise<Map<number, string>>
   ) {}
 
-  async overview(userId: number, query: PersonalUsageQuery): Promise<PersonalUsageOverview> {
+  async overview(
+    userId: number | 'global',
+    query: AdminUsageQuery
+  ): Promise<PersonalUsageOverview> {
     const asOf = this.now();
     const minimum = asOf - MODEL_USAGE_RETENTION_MS;
     const effectiveQuery = query.to > asOf ? { ...query, to: asOf } : query;
-    const selected = filter(userId, effectiveQuery, minimum);
+    const selected = filter(userId === 'global' ? query.userId : userId, effectiveQuery, minimum);
     const ranges = usageBucketRanges(
       Math.max(query.from, minimum),
       Math.min(query.to, asOf),
@@ -167,11 +179,19 @@ export class ModelUsageQueryService {
     try {
       await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
       await connection.beginTransaction();
+      const owner = userId === 'global' ? '' : 'user_id=? AND ';
+      const ownerValues = userId === 'global' ? [] : [userId];
       // Only the rolling totals are covered; chart filters and paging need other indexes.
       const [periods] = await connection.execute<RowDataPacket[]>(
-        `SELECT ended_at>=? AS recent,${totalSql} FROM model_usage_records USE INDEX (model_usage_windows)
-        WHERE user_id=? AND purpose=? AND ended_at>=? AND ended_at<? GROUP BY recent`,
-        [asOf - 86_400_000, userId, query.purpose ?? 'conversation', asOf - 7 * 86_400_000, asOf]
+        `SELECT ended_at>=? AS recent,${totalSql} FROM model_usage_records ${userId === 'global' ? '' : 'USE INDEX (model_usage_windows)'}
+        WHERE ${owner}purpose=? AND ended_at>=? AND ended_at<? GROUP BY recent`,
+        [
+          asOf - 86_400_000,
+          ...ownerValues,
+          query.purpose ?? 'conversation',
+          asOf - 7 * 86_400_000,
+          asOf
+        ]
       );
       const last24Hours = emptyUsageTotals();
       const last7Days = emptyUsageTotals();
@@ -182,15 +202,16 @@ export class ModelUsageQueryService {
       }
       const [metadata] = await connection.execute<RowDataPacket[]>(
         `SELECT MIN(started_at) AS firstRecordedAt,MAX(received_at) AS lastReceivedAt
-        FROM ${unfilteredTable} WHERE user_id=? AND purpose=? AND
+        FROM ${unfilteredTable} WHERE ${owner}purpose=? AND
         ((ended_at>=? AND ended_at<?) OR (ended_at IS NULL AND started_at>=? AND started_at<?))
         AND received_at<=?`,
-        [userId, query.purpose ?? 'conversation', minimum, asOf, minimum, asOf, asOf]
+        [...ownerValues, query.purpose ?? 'conversation', minimum, asOf, minimum, asOf, asOf]
       );
       const buckets = ranges.map((range) => ({ ...emptyUsageTotals(), ...range }));
       const runners = new Map<string, UsageGroup>();
       const models = new Map<string, UsageGroup>();
       const selectedTotals = emptyUsageTotals();
+      const users = new Map<string, UsageGroup>();
       if (ranges.length) {
         const bucketSql = `CASE ${ranges.map((_, i) => `WHEN ended_at<? THEN ${i}`).join(' ')} ELSE -1 END`;
         const [rows] = await connection.execute<RowDataPacket[]>(
@@ -216,6 +237,22 @@ export class ModelUsageQueryService {
             add(group, value);
           }
         }
+        if (userId === 'global') {
+          const [accounts] = await connection.execute<RowDataPacket[]>(
+            `SELECT user_id,${totalSql} FROM ${selected.table} WHERE ${selected.sql} GROUP BY user_id`,
+            selected.values
+          );
+          const names = accounts.length
+            ? await this.usernames?.(
+                connection,
+                accounts.map((row) => Number(row.user_id))
+              )
+            : undefined;
+          for (const row of accounts) {
+            const key = String(row.user_id);
+            users.set(key, { ...totals(row), key, label: names?.get(Number(key)) ?? '#' + key });
+          }
+        }
       }
       await connection.commit();
       const sort = (map: Map<string, UsageGroup>) =>
@@ -239,6 +276,7 @@ export class ModelUsageQueryService {
         buckets,
         runners: sort(runners),
         models: sort(models),
+        ...(userId === 'global' ? { users: sort(users) } : {}),
         coverage: 'observed-only'
       };
     } catch (error) {
@@ -250,8 +288,8 @@ export class ModelUsageQueryService {
   }
 
   async records(
-    userId: number,
-    query: PersonalUsageQuery,
+    userId: number | 'global',
+    query: AdminUsageQuery,
     cursor?: string,
     requestedPage?: number
   ): Promise<PersonalUsageRecords> {
@@ -263,11 +301,12 @@ export class ModelUsageQueryService {
     const asOf = this.now();
     const minimum = asOf - MODEL_USAGE_RETENTION_MS;
     const effectiveQuery = query.to > asOf ? { ...query, to: asOf } : query;
-    const selected = filter(userId, effectiveQuery, minimum);
+    const selected = filter(userId === 'global' ? query.userId : userId, effectiveQuery, minimum);
     const countValues = [...selected.values];
     let after = '';
     if (cursor !== undefined) {
-      if (cursor.length > 4096) throw new ModelUsageQueryError('USAGE_CURSOR_INVALID');
+      if (userId === 'global' || cursor.length > 4096)
+        throw new ModelUsageQueryError('USAGE_CURSOR_INVALID');
       try {
         const value = JSON.parse(Buffer.from(cursor, 'base64url').toString()) as {
           userId: number;
@@ -301,11 +340,15 @@ export class ModelUsageQueryService {
       const pageNumber = Math.min(requestedPage ?? 1, Math.max(1, Math.ceil(Number(total) / 20)));
       const offset = requestedPage === undefined ? '' : ` OFFSET ${(pageNumber - 1) * 20}`;
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT source_key,ended_at,mode,record FROM ${selected.table} WHERE ${selected.sql}${after} ORDER BY ended_at DESC,source_key DESC LIMIT 21${offset}`,
+        `SELECT source_key,ended_at,mode,record${userId === 'global' ? ',user_id' : ''} FROM ${selected.table} WHERE ${selected.sql}${after} ORDER BY ended_at DESC,source_key DESC LIMIT 21${offset}`,
         selected.values
       );
-      await connection.commit();
       const page = rows.slice(0, 20);
+      const names =
+        userId === 'global' && page.length
+          ? await this.usernames?.(connection, [...new Set(page.map((row) => Number(row.user_id)))])
+          : undefined;
+      await connection.commit();
       const last = page.at(-1);
       return {
         total,
@@ -319,12 +362,18 @@ export class ModelUsageQueryService {
           return {
             ...record,
             ledgerId: String(row.source_key),
+            ...(userId === 'global'
+              ? {
+                  userId: Number(row.user_id),
+                  username: names?.get(Number(row.user_id)) ?? '#' + row.user_id
+                }
+              : {}),
             mode: row.mode as 'work' | 'conversation',
             totalTokens: (BigInt(record.inputTokens) + BigInt(record.outputTokens)).toString()
           };
         }),
         nextCursor:
-          rows.length > 20 && last
+          userId !== 'global' && rows.length > 20 && last
             ? Buffer.from(
                 JSON.stringify({
                   userId,

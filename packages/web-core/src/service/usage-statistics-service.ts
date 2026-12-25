@@ -1,14 +1,16 @@
 import { computed, reactive } from 'vue';
 import type {
   PersonalUsageOverview,
-  PersonalUsageQuery,
+  AdminUsageQuery,
   PersonalUsageRecords
 } from '@myagentroam/protocol';
+import { ApiError } from '../util/api-error.js';
+import { AuthenticationContextChangedError } from './workbench-http-service.js';
 import { createManagementPageService } from './management-page-service.js';
 
 const REFRESH_INTERVAL = 60_000;
 
-/** Owns request cancellation, paging and the short-lived personal usage projection. */
+/** Owns request cancellation, paging and the short-lived usage projection. */
 export class UsageStatisticsService {
   readonly pagination = createManagementPageService<PersonalUsageRecords['records'][number]>({
     context: () => JSON.stringify(this.recordsQuery ?? null),
@@ -16,12 +18,18 @@ export class UsageStatisticsService {
     reloadOnViewportChange: false,
     read: async (page) => {
       if (!this.recordsQuery) throw new Error('USAGE_QUERY_INVALID');
-      this.begin();
-      const result = await this.request<PersonalUsageRecords>(
-        this.path('records', this.recordsQuery, page),
-        { signal: this.abort!.signal, cache: 'no-store' }
-      );
-      return usagePage(result, page);
+      const generation = this.begin();
+      try {
+        const result = await this.request<PersonalUsageRecords>(
+          this.path('records', this.recordsQuery, page),
+          { signal: this.abort!.signal, cache: 'no-store' }
+        );
+        return usagePage(result, page);
+      } catch (error) {
+        if (generation === this.generation && this.clearDeniedAccess(error))
+          this.reportError(error);
+        throw error;
+      }
     }
   });
   readonly state = reactive({
@@ -37,12 +45,13 @@ export class UsageStatisticsService {
     retainedWindows: undefined as
       Pick<PersonalUsageOverview, 'last24Hours' | 'last7Days'> | undefined,
     records: computed(() => this.pagination.items.value),
+    availableUsers: [] as PersonalUsageOverview['models'],
     availableModels: [] as PersonalUsageOverview['models']
   });
   private generation = 0;
   private abort: AbortController | undefined;
-  private query: PersonalUsageQuery | undefined;
-  private recordsQuery: PersonalUsageQuery | undefined;
+  private query: AdminUsageQuery | undefined;
+  private recordsQuery: AdminUsageQuery | undefined;
   private rollingWindow: number | undefined;
   private interacting = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,10 +61,11 @@ export class UsageStatisticsService {
   private failures = 0;
   constructor(
     private readonly request: <T>(path: string, init?: RequestInit) => Promise<T>,
-    private readonly reportError: (error: unknown) => void
+    private readonly reportError: (error: unknown) => void,
+    private readonly scope: 'me' | 'admin' = 'me'
   ) {}
   async load(
-    query: PersonalUsageQuery,
+    query: AdminUsageQuery,
     options: { reset?: boolean; rolling?: boolean } = {}
   ): Promise<boolean> {
     this.pagination.invalidate(options.reset !== false);
@@ -105,18 +115,24 @@ export class UsageStatisticsService {
   }
 
   private async readOverview(
-    query: PersonalUsageQuery,
+    query: AdminUsageQuery,
     generation: number,
     automatic: boolean
   ): Promise<boolean> {
     const preserve = automatic && this.preserveRecords;
+    // Promise.all only reports the first failure; either response can revoke access.
+    let denied = false;
+    const checkAccess = (error: unknown): never => {
+      if (generation === this.generation && !denied) denied = this.clearDeniedAccess(error);
+      throw error;
+    };
     try {
       const init = { signal: this.abort!.signal, cache: 'no-store' as const };
       const [overview, records] = await Promise.all([
-        this.request<PersonalUsageOverview>(this.path('overview', query), init),
+        this.request<PersonalUsageOverview>(this.path('overview', query), init).catch(checkAccess),
         preserve
           ? Promise.resolve(undefined)
-          : this.request<PersonalUsageRecords>(this.path('records', query), init)
+          : this.request<PersonalUsageRecords>(this.path('records', query), init).catch(checkAccess)
       ]);
       if (generation !== this.generation) return false;
       const nextPage =
@@ -130,6 +146,17 @@ export class UsageStatisticsService {
       } else {
         this.state.recordsStale = true;
       }
+      if (overview.users) {
+        if (query.userId === undefined || !this.state.availableUsers.length)
+          this.state.availableUsers = overview.users;
+        else {
+          const selected = overview.users[0];
+          if (selected)
+            this.state.availableUsers = this.state.availableUsers.map((user) =>
+              user.key === selected.key ? selected : user
+            );
+        }
+      }
       if (this.state.availableModels.length === 0 || this.isUnfiltered(query))
         this.state.availableModels = overview.models;
       this.state.failed = false;
@@ -140,7 +167,7 @@ export class UsageStatisticsService {
       if (generation !== this.generation) return false;
       this.abort?.abort();
       this.state.failed = true;
-      this.state.refreshFailed = automatic;
+      this.state.refreshFailed = automatic && !denied;
       this.failures++;
       // A scope change already cleared the old page in load(). A failed refresh
       // must keep the last validated page and its original pagination query together.
@@ -180,6 +207,35 @@ export class UsageStatisticsService {
     if (this.state.loading) return;
     await this.pagination.retry();
     this.schedule();
+  }
+
+  // Transient errors retain the last good projection. An access denial must not.
+  private clearDeniedAccess(error: unknown): boolean {
+    if (
+      this.scope !== 'admin' ||
+      !(
+        error instanceof AuthenticationContextChangedError ||
+        (error instanceof ApiError &&
+          [
+            'ADMIN_REQUIRED',
+            'UNAUTHENTICATED',
+            'PASSWORD_CHANGE_REQUIRED',
+            'REQUEST_FAILED_401',
+            'REQUEST_FAILED_403'
+          ].includes(error.code))
+      )
+    )
+      return false;
+    this.pagination.invalidate(true);
+    this.recordsQuery = undefined;
+    this.state.overview = undefined;
+    this.state.retainedWindows = undefined;
+    this.state.availableModels = [];
+    this.state.availableUsers = [];
+    this.state.recordsStale = false;
+    this.state.refreshFailed = false;
+    this.state.failed = true;
+    return true;
   }
 
   private begin(): number {
@@ -245,16 +301,22 @@ export class UsageStatisticsService {
     this.state.overview = undefined;
     this.state.retainedWindows = undefined;
     this.state.availableModels = [];
+    this.state.availableUsers = [];
   }
-  private path(kind: string, query: PersonalUsageQuery, page = 1): string {
+  private path(kind: string, query: AdminUsageQuery, page = 1): string {
     const params = new URLSearchParams();
     for (const [key, value] of Object.entries(query))
       if (value !== undefined) params.set(key, String(value));
     if (kind === 'records') params.set('page', String(page));
-    return `/api/me/usage/${kind}?${params}`;
+    return `/api/${this.scope}/usage/${kind}?${params}`;
   }
-  private isUnfiltered(query: PersonalUsageQuery): boolean {
-    return query.runner === undefined && query.model === undefined && query.mode === undefined;
+  private isUnfiltered(query: AdminUsageQuery): boolean {
+    return (
+      query.userId === undefined &&
+      query.runner === undefined &&
+      query.model === undefined &&
+      query.mode === undefined
+    );
   }
 }
 

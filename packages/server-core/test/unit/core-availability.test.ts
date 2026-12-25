@@ -49,7 +49,7 @@ it('recovers absolute totals but not live streaks or unobserved recoveries', () 
   const next = new CoreAvailability(c.takeDirty(), c.events);
   next.sample(t + 30000, ready);
   next.sample(t + 40000, ready);
-  expect(next.events[0]?.interrupted).toBe(true);
+  expect(next.events[0]).toMatchObject({ interrupted: true, last: t + 20000, end: t + 30000 });
   expect(next.report([dayOf(t)]).overall).toMatchObject({
     healthyMs: 20000,
     observedMs: 30000,
@@ -145,4 +145,42 @@ it('retains a single disabled observation before a missed midnight without filli
     healthyMs: 0,
     gap: true
   });
+});
+
+it('confirms interrupted incidents only on a healthy sample of the same service', () => {
+  const c = new CoreAvailability();
+  c.sample(t, { ...ready, hosting: 'failed', memory: 'failed' });
+  c.sample(t + 1000, { ...ready, hosting: 'unknown' });
+  expect(c.events.every((e) => e.interrupted && e.end === undefined)).toBe(true);
+  c.sample(t + 2000, ready);
+  c.sample(t + 3000, { ...ready, hosting: 'failed' });
+  const restored = new CoreAvailability([], c.events);
+  expect(restored.events.find((e) => e.key === 'hosting' && e.start === t)).toMatchObject({
+    end: t + 2000,
+    last: t + 1000,
+    interrupted: true
+  });
+  expect(restored.events.find((e) => e.key === 'memory')?.end).toBeUndefined();
+  expect(restored.events.find((e) => e.start === t + 3000)?.end).toBeUndefined();
+});
+
+it('does not move an interrupted incident into a later reporting window on confirmation', () => {
+  const c = new CoreAvailability(
+    [],
+    [{ key: 'hosting', start: t - 60000, last: t - 50000, peak: 'failed', interrupted: true }]
+  );
+  c.sample(t, ready);
+  expect(c.snapshot([dayOf(t)], ready)(true).coreEvents).toEqual([]);
+  expect(c.events[0]?.end).toBe(t);
+});
+it('confirms interrupted storage incidents in the successful read snapshot', () => {
+  const c = new CoreAvailability(
+    [],
+    [{ key: 'storage', start: t, last: t + 1000, peak: 'failed', interrupted: true }]
+  );
+  const checks = { ...ready, storage: 'failed' } as const;
+  c.sample(t + 30000, checks);
+  const snapshot = c.snapshot([dayOf(t)], checks)(true);
+  expect(snapshot.coreEvents).toHaveLength(2);
+  expect(snapshot.coreEvents.every((e) => e.end === t + 30000)).toBe(true);
 });

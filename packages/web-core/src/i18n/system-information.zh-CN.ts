@@ -74,6 +74,7 @@ export const systemInformationZhCN = {
     checkCount: '{passed}/{total} 项核心检查通过',
     unverified: '待确认',
     attention: '异常',
+    observedDuration: '已观测 {time}',
     incidentDuration: '持续 {time}',
     elapsedDays: '{days} 天 {hours} 小时',
     elapsedHours: '{hours} 小时 {minutes} 分钟',

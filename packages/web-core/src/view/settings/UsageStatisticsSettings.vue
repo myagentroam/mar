@@ -20,7 +20,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, useId, wat
 import { useI18n } from 'vue-i18n';
 import {
   personalUsageQuerySchema,
-  type PersonalUsageQuery,
+  type AdminUsageQuery,
   type PersonalUsageRecords,
   type PersonalUsageOverview,
   type UsageGroup,
@@ -33,11 +33,16 @@ import { cacheHitRate } from '../../util/usage-statistics-presentation.js';
 import ManagementPagination from './ManagementPagination.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 
-const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
+const props = defineProps<{
+  deployment?: boolean;
+  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+}>();
 const { t, locale } = useI18n();
 const trendId = useId();
-const service = new UsageStatisticsService(props.request, (error) =>
-  showMessage(errorMessage(error), 'error', error)
+const service = new UsageStatisticsService(
+  props.request,
+  (error) => showMessage(errorMessage(error), 'error', error),
+  props.deployment ? 'admin' : 'me'
 );
 const state = service.state;
 const pagination = service.pagination;
@@ -72,6 +77,7 @@ type UsagePurpose = (typeof purposes)[number];
 const draft = reactive({
   period: '24h',
   range: null as [Date, Date] | null,
+  userId: '',
   runner: '',
   model: '',
   mode: '',
@@ -146,9 +152,9 @@ function navigateBuckets(event: KeyboardEvent): void {
 const modelOptions = computed(() =>
   state.availableModels.length > 0 ? state.availableModels : (state.overview?.models ?? [])
 );
-const query = (): PersonalUsageQuery => {
+const query = (): AdminUsageQuery => {
   const now = Date.now();
-  return personalUsageQuerySchema.parse({
+  const base = personalUsageQuerySchema.parse({
     from:
       draft.period === 'custom'
         ? draft.range?.[0]?.getTime()
@@ -160,6 +166,7 @@ const query = (): PersonalUsageQuery => {
     ...(draft.mode ? { mode: draft.mode } : {}),
     ...(draft.purpose ? { purpose: draft.purpose } : {})
   });
+  return props.deployment && draft.userId ? { ...base, userId: Number(draft.userId) } : base;
 };
 const rules = computed<FormRules>(() => ({
   range: [
@@ -328,7 +335,8 @@ const sorted = (values: UsageGroup[]) =>
   );
 const distributions = computed(() => [
   { kind: 'runners', groups: sorted(state.overview?.runners ?? []) },
-  { kind: 'models', groups: sorted(state.overview?.models ?? []) }
+  { kind: 'models', groups: sorted(state.overview?.models ?? []) },
+  ...(props.deployment ? [{ kind: 'users', groups: sorted(state.overview?.users ?? []) }] : [])
 ]);
 const overviewCards = computed(() => {
   const windows = state.overview ?? state.retainedWindows;
@@ -353,11 +361,17 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="usage settings-panel" data-testid="usage-statistics">
+  <section
+    class="usage"
+    :class="deployment ? 'usage--deployment' : 'settings-panel'"
+    data-testid="usage-statistics"
+  >
     <div class="usage-content mar-settings-page mar-settings-wide">
       <header>
         <div class="mar-settings-heading">
-          <h2 class="mar-settings-page-title">{{ t('usageStatistics.title') }}</h2>
+          <h2 class="mar-settings-page-title">
+            {{ t(deployment ? 'usageStatistics.deploymentScope' : 'usageStatistics.title') }}
+          </h2>
           <div class="refresh-actions">
             <span class="metadata" role="status">
               {{ state.refreshFailed ? t('usageStatistics.refreshDelayed') : '' }}
@@ -375,7 +389,9 @@ onUnmounted(() => {
             />
           </div>
         </div>
-        <p class="mar-settings-page-summary">{{ t('usageStatistics.accountScope') }}</p>
+        <p v-if="!deployment" class="mar-settings-page-summary">
+          {{ t('usageStatistics.accountScope') }}
+        </p>
       </header>
       <MarSelect
         v-if="pagination.mobileViewport.value"
@@ -545,6 +561,23 @@ onUnmounted(() => {
                 :label="t(`usageStatistics.modes.${mode}`)"
                 :value="mode" /></MarSelect
           ></MarFormItem>
+          <MarFormItem v-if="deployment" :label="t('usageStatistics.user')">
+            <MarSelect
+              v-model="draft.userId"
+              clearable
+              filterable
+              :placeholder="t('usageStatistics.all')"
+              :aria-label="t('usageStatistics.user')"
+              @change="change"
+            >
+              <MarOption
+                v-for="user in state.availableUsers"
+                :key="user.key"
+                :label="user.label"
+                :value="user.key"
+              />
+            </MarSelect>
+          </MarFormItem>
         </div>
         <MarFormItem
           v-if="draft.period === 'custom'"
@@ -825,6 +858,12 @@ onUnmounted(() => {
             <MarTableColumn prop="endedAt" :label="t('usageStatistics.time')" min-width="180"
               ><template #default="{ row }">{{ time(row.endedAt) }}</template></MarTableColumn
             >
+            <MarTableColumn
+              v-if="deployment"
+              prop="username"
+              :label="t('usageStatistics.user')"
+              min-width="130"
+            />
             <MarTableColumn prop="runner" :label="t('usageStatistics.runner')" min-width="110"
               ><template #default="{ row }">{{ runnerName(row.runner) }}</template></MarTableColumn
             >
@@ -871,7 +910,7 @@ onUnmounted(() => {
             >
           </MarTable>
           <ManagementPagination
-            surface="user"
+            :surface="deployment ? 'admin' : 'user'"
             v-if="pagination.total.value > 0"
             :page="state.page"
             :page-size="20"
@@ -919,6 +958,20 @@ onUnmounted(() => {
   width: 100%;
   box-sizing: border-box;
   color: var(--mar-text-primary);
+}
+.usage--deployment {
+  overflow: visible;
+}
+.usage--deployment .usage-content {
+  --settings-inset: 0px;
+}
+@container usage (width >= 48rem) {
+  .usage--deployment .distributions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .usage--deployment .filter-selects {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 .usage-content:has(.mar-page-loading-state) {
   display: flex;

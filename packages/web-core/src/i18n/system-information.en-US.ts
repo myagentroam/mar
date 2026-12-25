@@ -75,6 +75,7 @@ export const systemInformationEnUS = {
     checkCount: '{passed}/{total} core checks passed',
     unverified: 'Unverified',
     attention: 'Issue',
+    observedDuration: 'Observed: {time}',
     incidentDuration: 'Duration: {time}',
     elapsedDays: '{days} d {hours} h',
     elapsedHours: '{hours} h {minutes} min',

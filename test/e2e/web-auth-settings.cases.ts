@@ -1552,6 +1552,7 @@ test('Organization administrators see their node overview without deployment dia
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/console?view=management&management=system');
   await expect(page.locator('.system-information__legacy-status')).toBeVisible();
+  await expect(page.getByRole('tab', { name: '用量统计' })).toHaveCount(0);
   const panel = page.locator('.system-information__panel:visible');
   const tabs = page.locator('.system-information').getByRole('tablist');
   await expect(panel).toHaveCSS('width', '780px');
@@ -1715,7 +1716,23 @@ test('System status reads a window once and loads daily evidence only on activat
           }
         ])
       ),
-      coreEvents: [{ key: 'hosting', peak: 'failed', start: asOf - 180000, end: asOf, last: asOf }],
+      coreEvents: [
+        {
+          key: 'hosting',
+          peak: 'failed',
+          start: asOf - 600000,
+          last: asOf - 580000,
+          end: asOf - 300000,
+          interrupted: true
+        },
+        {
+          key: 'hosting',
+          peak: 'failed',
+          start: asOf - 1800000,
+          end: asOf - 1620000,
+          last: asOf - 1620000
+        }
+      ],
       checks:
         scenario === 'missing'
           ? undefined
@@ -1765,6 +1782,11 @@ test('System status reads a window once and loads daily evidence only on activat
   await expect(page.locator('.availability .rate')).toContainText('80.00%');
   await expect(page.locator('.events')).toContainText('已恢复');
   await expect(page.locator('.events')).toContainText('持续 3 分钟');
+  const recovered = page.locator('.events li').first();
+  await expect(recovered).toContainText('已恢复');
+  await expect(recovered).not.toContainText('中断');
+  await expect(recovered).toContainText('已观测 不足 1 分钟');
+  await page.locator('.events').screenshot({ path: testInfo.outputPath('restored.png') });
   const refreshHealth = page.getByRole('button', { name: '刷新', exact: true });
   scenario = 'offline';
   await refreshHealth.click();

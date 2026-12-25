@@ -17,7 +17,7 @@ export type CoreDay = Omit<AvailabilityDay, 'gap'> & {
 };
 const keys: readonly AvailabilityKey[] = ['overall', ...statusChecks];
 const recent = (event: AvailabilityEvent) =>
-  event.end ?? (event.interrupted ? event.last : Infinity);
+  event.interrupted ? event.last : (event.end ?? Infinity);
 const known = (s: Health) => s === 'normal' || severity[s] > severity.normal;
 function overallHealth(checks: Record<StatusCheck, Health>): Health {
   const active = statusChecks.map((key) => checks[key]).filter((s) => s !== 'disabled');
@@ -63,6 +63,11 @@ export class CoreAvailability {
         for (const key of keys) this.add(key, day, this.previous[key], end - start);
         start = end;
       }
+    }
+    // A later successful check confirms recovery, but cannot extend the measured interval.
+    for (const event of this.events) {
+      if (event.interrupted && event.end === undefined && states[event.key] === 'normal')
+        event.end = at;
     }
     const today = dayOf(at);
     if (last !== undefined && dayOf(last) !== today) {
@@ -144,19 +149,16 @@ export class CoreAvailability {
     const cutoff = dayStart(dates[0]!);
     const at = this.at!;
     const availability = this.report(dates);
-    const coreEvents = this.events
-      .filter((e) => (e.end ?? e.last) >= cutoff)
-      .map((e) => ({ ...e }));
+    const coreEvents = this.events.filter((e) => recent(e) >= cutoff).map((e) => ({ ...e }));
     return (available: boolean) => {
       if ((checks.storage === 'normal') !== available) {
         if (available) {
           availability.storage.healthySince = at;
           if (overallHealth({ ...checks, storage: 'normal' }) === 'normal')
             availability.overall.healthySince = at;
-          const active = coreEvents.find(
-            (e) => e.key === 'storage' && !e.interrupted && e.end === undefined
-          );
-          if (active) active.end = at;
+          for (const event of coreEvents) {
+            if (event.key === 'storage' && event.end === undefined) event.end = at;
+          }
         } else {
           delete availability.storage.healthySince;
           delete availability.overall.healthySince;

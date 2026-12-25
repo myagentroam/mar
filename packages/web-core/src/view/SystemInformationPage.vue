@@ -3,6 +3,7 @@ import { MarTabPane, MarTabs } from '@myagentroam/mar-ui/tabs';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { computed, ref, type Component } from 'vue';
 import { translate } from '../service/locale-preference-service.js';
+import UsageStatisticsSettings from './settings/UsageStatisticsSettings.vue';
 import SystemStatusDashboard from './SystemStatusDashboard.vue';
 
 import { createSystemStatusService } from '../service/system-status-service.js';
@@ -18,7 +19,7 @@ const props = defineProps<{
   readonly extension?: Component;
 }>();
 const emit = defineEmits<{ extensionChanged: [] }>();
-const activeTab = ref<'status' | 'version'>('status');
+const activeTab = ref<'status' | 'usage' | 'version'>('status');
 const statusService = computed(() =>
   createSystemStatusService(props.request, props.canReadSystemStatus)
 );
@@ -63,6 +64,9 @@ function msg(key: string): string {
             </dl>
           </section>
         </div>
+      </MarTabPane>
+      <MarTabPane v-if="isAdmin" name="usage" :label="translate('usageStatistics.title')">
+        <UsageStatisticsSettings v-if="activeTab === 'usage'" :request="request" deployment />
       </MarTabPane>
       <MarTabPane name="version" :label="msg('tabVersion')">
         <section class="system-information__panel">

@@ -950,3 +950,176 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     });
   });
 }
+
+test('Deployment usage opens on the second system tab and filters by account', async ({
+  page
+}, testInfo) => {
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await page.route('**/api/auth/me', (route) =>
+    json(route, {
+      authenticated: true,
+      userId: 1,
+      mustChangePassword: false,
+      username: 'admin',
+      isAdmin: true,
+      role: 'ADMIN',
+      edition: 'COMMUNITY',
+      managementWritable: true
+    })
+  );
+  await page.route('**/api/license', (route) =>
+    json(route, {
+      edition: 'COMMUNITY',
+      state: 'COMMUNITY',
+      reason: null,
+      licenseId: null,
+      enterpriseName: null,
+      expiresAt: null,
+      managementWritable: true
+    })
+  );
+  await page.route('**/api/admin/system-status?*', (route) =>
+    json(route, {
+      enabled: false,
+      historyAvailable: false,
+      rows: [],
+      incidents: [],
+      days: 30,
+      startDay: '',
+      timeZone: 'Asia/Shanghai',
+      asOf: Date.now(),
+      nodes: 0,
+      online: 0,
+      reporting: 0
+    })
+  );
+  const calls: URL[] = [];
+  const now = Date.UTC(2026, 11, 25, 22);
+  const totals = (n: number) => ({
+    inputTokens: String(n * 800),
+    outputTokens: String(n * 200),
+    totalTokens: String(n * 1000),
+    requests: String(n),
+    completeRequests: String(n),
+    partialRequests: '0',
+    unknownRequests: '0',
+    cacheReadTokens: String(n * 480),
+    cacheWriteTokens: '0'
+  });
+  const accounts = ['alex', 'lin', 'morgan'];
+  let denied = false;
+  await page.route('**/api/admin/usage/**', (route) => {
+    if (denied) return route.fulfill({ status: 403, json: { error: 'ADMIN_REQUIRED' } });
+    const url = new URL(route.request().url());
+    calls.push(url);
+    const id = url.searchParams.get('userId');
+    const users = accounts
+      .map((label, i) => ({ ...totals([640, 384, 256][i]!), key: String(i + 1), label }))
+      .filter((u) => !id || u.key === id);
+    if (url.pathname.endsWith('/records'))
+      return json(route, {
+        records: users.map((u) => ({
+          ...totals(1),
+          userId: Number(u.key),
+          username: u.label,
+          recordId: u.key,
+          ledgerId: u.key,
+          runner: 'mar-agent',
+          purpose: 'conversation',
+          actualModel: 'Atlas',
+          endedAt: now - Number(u.key) * 60000,
+          state: 'succeeded',
+          agentRole: 'root',
+          coverage: 'request',
+          mode: 'work'
+        })),
+        total: String(users.length),
+        page: 1,
+        nextCursor: null
+      });
+    const n = users.reduce((sum, u) => sum + Number(u.requests), 0);
+    const weights = [3, 4, 8, 6, 10, 9, 6, 4, 3, 7, 8, 9, 6, 3, 4, 2, 1, 1, 1, 0, 1, 1, 2, 1];
+    const buckets = weights.map((v, i) => ({
+      ...totals(Math.round((v * n) / 100)),
+      from: now - (24 - i) * 3600000,
+      to: now - (23 - i) * 3600000
+    }));
+    return json(route, {
+      asOf: now,
+      availableFrom: now - 90 * 86400000,
+      firstRecordedAt: now - 86400000,
+      lastReceivedAt: now,
+      last24Hours: totals(1280),
+      last7Days: totals(8420),
+      selected: totals(n),
+      coverage: 'observed-only',
+      users,
+      buckets,
+      runners: [{ ...totals(n), key: 'mar-agent', label: 'MAR Agent' }],
+      models: [
+        { ...totals(n * 0.75), key: 'atlas', label: 'Atlas' },
+        { ...totals(n * 0.25), key: 'nova', label: 'Nova' }
+      ]
+    });
+  });
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await page.goto('/console?view=management&management=system');
+  const tabs = page.locator('.system-information').getByRole('tab');
+  await expect(tabs).toHaveText(['运行状态', '用量统计', '版本与授权']);
+  expect(calls).toHaveLength(0);
+  await tabs.nth(1).click();
+  const panel = page.getByTestId('usage-statistics');
+  await expect(panel.locator('.records')).toContainText('morgan');
+  await expect(panel.locator('.distributions')).toContainText('按用户');
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: width === 1440 ? 1080 : 844 });
+    await expect(panel.locator('.usage-purpose-select')).toHaveCount(width === 1440 ? 0 : 1);
+    await expect(panel.locator('.records')).toContainText('morgan');
+    await expect(panel.locator('.trend')).toBeVisible();
+    expect(
+      await page.locator('.system-information').evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      animations: 'disabled',
+      path: testInfo.outputPath(`deployment-${width}.png`)
+    });
+    if (width === 1440) {
+      for (const selector of ['.filter-selects', '.distributions']) {
+        expect(
+          await panel
+            .locator(selector)
+            .evaluate(
+              (el) =>
+                new Set([...el.children].map((child) => child.getBoundingClientRect().top)).size
+            )
+        ).toBe(1);
+      }
+      await panel.locator('.records').scrollIntoViewIfNeeded();
+      await page.screenshot({ animations: 'disabled', path: testInfo.outputPath('ranking.png') });
+      await page.locator('.system-information').evaluate((el) => (el.scrollTop = 0));
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1080 });
+  await expect(panel.locator('.usage-purpose-scroll')).toBeVisible();
+  await expect(panel.locator('.records')).toContainText('morgan');
+  await panel.getByRole('combobox', { name: '用户', exact: true }).click();
+  await page.getByRole('option', { name: 'lin', exact: true }).click();
+  await expect(panel.locator('.records')).toContainText('lin');
+  await expect(panel.locator('.records')).not.toContainText('morgan');
+  await expect(panel.locator('.distributions')).not.toContainText('alex');
+  for (const kind of ['records', 'overview'])
+    expect(
+      calls.some((u) => u.pathname.endsWith('/' + kind) && u.searchParams.get('userId') === '2')
+    ).toBe(true);
+  const refresh = panel.getByRole('button', { name: '刷新', exact: true });
+  denied = true;
+  await refresh.click();
+  await expect(panel.locator('.distributions')).toHaveCount(0);
+  await expect(panel).not.toContainText('lin');
+  await expect(panel).not.toContainText('842万');
+  denied = false;
+  await refresh.click();
+  await expect(panel.locator('.records')).toContainText('lin');
+  await tabs.last().click();
+  await expect(panel).toHaveCount(0);
+});

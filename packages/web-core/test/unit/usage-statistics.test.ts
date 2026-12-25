@@ -1,3 +1,4 @@
+import { ApiError } from '../../src/util/api-error.js';
 import { createSSRApp, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -292,6 +293,61 @@ describe('usage statistics service', () => {
     await loading;
     expect(service.state.records).toEqual([]);
     expect(service.pagination.failure.value).toBeUndefined();
+  });
+
+  it.each(['refresh', 'page'])(
+    'clears deployment data on access denial during %s and supports recovery',
+    async (action) => {
+      let denied = false;
+      let label = 'original';
+      const request = vi.fn(async (path: string): Promise<unknown> => {
+        if (denied) throw new ApiError('ADMIN_REQUIRED', 'Administrator required');
+        return path.includes('/overview')
+          ? overview({ users: [{ ...totals(), key: '2', label }] })
+          : { records: [record('private')], total: '22', page: 1, nextCursor: null };
+      });
+      const service = new UsageStatisticsService(request as Requester, vi.fn(), 'admin');
+      await service.load(query());
+      expect(service.state.availableUsers[0]?.label).toBe('original');
+      denied = true;
+      if (action === 'page') await service.goToPage(2);
+      else await service.load(query(), { reset: false });
+      expect(service.state.overview).toBeUndefined();
+      expect(service.state.retainedWindows).toBeUndefined();
+      expect(service.state.records).toEqual([]);
+      expect(service.state.availableUsers).toEqual([]);
+      expect(service.state.availableModels).toEqual([]);
+      expect(service.state.failed).toBe(true);
+      denied = false;
+      await service.load({ ...query(), userId: 2 });
+      expect(service.state.records).toHaveLength(1);
+      expect(service.state.availableUsers[0]?.label).toBe('original');
+      label = 'renamed';
+      await service.load({ ...query(), userId: 2 }, { reset: false });
+      expect(service.state.availableUsers[0]?.label).toBe('renamed');
+      service.dispose();
+    }
+  );
+
+  it('honors a late access denial after the sibling request fails without clearing a newer result', async () => {
+    const denied = new ApiError('ADMIN_REQUIRED', 'Administrator required');
+    const page = { records: [record('private')], total: '1', page: 1, nextCursor: null };
+    const request = vi.fn(async (path: string) => (path.includes('/overview') ? overview() : page));
+    const service = new UsageStatisticsService(request as Requester, vi.fn(), 'admin');
+    await service.load(query());
+    for (const superseded of [false, true]) {
+      const late = deferred<never>();
+      request.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(late.promise);
+      expect(await service.load(query(), { reset: false })).toBe(false);
+      expect(service.state.records).toHaveLength(1);
+      if (superseded) await service.load(query());
+      late.reject(denied);
+      await Promise.resolve();
+      expect(service.state.records).toHaveLength(superseded ? 1 : 0);
+      expect(service.state.failed).toBe(!superseded);
+      if (!superseded) await service.load(query());
+    }
+    service.dispose();
   });
 
   it('rejects an unsafe total without exposing unvalidated records', async () => {

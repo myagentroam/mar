@@ -625,7 +625,17 @@ export async function composeServerApplication(
       },
       ...(status ? { status } : {})
     });
-    registerModelUsageRoutes({ app, database, usage: new ModelUsageQueryService(mysqlPool, now) });
+    registerModelUsageRoutes({
+      app,
+      database,
+      usage: new ModelUsageQueryService(mysqlPool, now, async (db, ids) => {
+        const [rows] = await db.query<RowDataPacket[]>(
+          'SELECT id,username FROM users WHERE id IN (?)',
+          [ids]
+        );
+        return new Map(rows.map((row) => [Number(row.id), String(row.username)]));
+      })
+    });
     const maintenance = new ServerMaintenance(
       app,
       modelUsage,
