@@ -242,14 +242,16 @@ for (const mobile of [false, true])
         )
           forbidden.push(path);
       });
-      let models = ['Orion', 'Atlas', 'Nova', 'Meridian'].map((name, index) => ({
-        name,
-        id: String(index),
-        modelId: name.toLowerCase() + '-2026',
-        reasoningEfforts: ['medium'],
-        defaultReasoningEffort: 'medium',
-        protocol: index === 1 ? 'ANTHROPIC_MESSAGES' : 'OPENAI_RESPONSES'
-      }));
+      let models = ['Orion', 'Atlas（个人）', 'Atlas（研发中心）', 'Meridian'].map(
+        (name, index) => ({
+          name,
+          id: String(index),
+          modelId: ['orion', 'atlas', 'atlas', 'meridian'][index] + '-2026',
+          reasoningEfforts: ['medium'],
+          defaultReasoningEffort: 'medium',
+          protocol: index === 1 ? 'ANTHROPIC_MESSAGES' : 'OPENAI_RESPONSES'
+        })
+      );
       await page.route('**/api/mar-agent/models', (r) => json(r, { models }));
       const writes: string[][] = [];
       let release!: () => void;
@@ -389,6 +391,7 @@ for (const mobile of [false, true])
         await editor.getByRole('button', { name: '取消' }).press('Enter');
         await expect(adjust).toBeFocused();
       }
+      await expect(editor.getByRole('listitem').nth(2)).toContainText('Atlas（研发中心）');
       const personalRead = Promise.withResolvers<void>();
       const personalRefresh = editor.getByRole('button', { name: '刷新', exact: true });
       await expect(editor.getByRole('listitem')).toHaveCount(models.length);
@@ -412,10 +415,12 @@ for (const mobile of [false, true])
       const cancelOrder = editor.getByRole('button', { name: '取消', exact: true });
       await expect(saveOrder.locator('svg.mar-icon')).toHaveAttribute('data-mar-icon', 'check');
       await expect(cancelOrder.locator('svg.mar-icon')).toHaveAttribute('data-mar-icon', 'close');
-      if (mobile) await button('向上移动 Atlas').tap();
-      else await button('向上移动 Atlas').press('Enter');
-      await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
-      const moves = editor.getByRole('group', { name: 'Atlas', exact: true }).getByRole('button');
+      if (mobile) await button('向上移动 Atlas（个人）').tap();
+      else await button('向上移动 Atlas（个人）').press('Enter');
+      await expect(editor.getByRole('listitem').first()).toContainText('Atlas（个人）');
+      const moves = editor
+        .getByRole('group', { name: 'Atlas（个人）', exact: true })
+        .getByRole('button');
       await expect(moves).toHaveCount(2);
       await expect(moves).toHaveText(['向上', '向下']);
       await expect(moves.locator('.mar-ui-button__icon')).toHaveCount(2);
@@ -429,14 +434,17 @@ for (const mobile of [false, true])
             right: box.right,
             height: box.height,
             width: box.width,
+            cssWidth: getComputedStyle(el).width,
             top: box.top
           };
         })
       );
       expect(up!.top).toBe(down!.top);
-      expect(up!.width).toBe(down!.width);
+      // Firefox rounds the two edges independently when computing a DOMRect.
+      expect(up!.cssWidth).toBe(down!.cssWidth);
+      expect(up!.width).toBeCloseTo(down!.width, 3);
       expect(up!.height).toBe(down!.height);
-      expect(down!.left - up!.right).toBe(12);
+      expect(down!.left - up!.right).toBeCloseTo(12, 3);
       await expect(moves.first()).toBeDisabled();
       await expect(moves.last()).toBeEnabled();
       await capture('order');
@@ -456,7 +464,7 @@ for (const mobile of [false, true])
         .getByRole('button', { name: '取消', exact: true })
         .click();
       if (mobile && (await menu.isVisible())) await page.keyboard.press('Escape');
-      await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
+      await expect(editor.getByRole('listitem').first()).toContainText('Atlas（个人）');
       expect(writes).toEqual([]);
       if (!mobile) {
         await openRecent();
@@ -465,7 +473,7 @@ for (const mobile of [false, true])
           .locator('.mar-message-box')
           .getByRole('button', { name: '取消', exact: true })
           .click();
-        await expect(editor.getByRole('listitem').first()).toContainText('Atlas');
+        await expect(editor.getByRole('listitem').first()).toContainText('Atlas（个人）');
       }
       const beforeSave = await saveOrder.boundingBox();
       await saveOrder.click();

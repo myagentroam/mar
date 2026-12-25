@@ -1,3 +1,7 @@
+import { AuthorizationService } from '../../ee/server/src/rbac/authorization-service.js';
+import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-service.js';
+import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-service.js';
+import { CodexCredentialService } from '../../ee/server/src/service/codex-credential-service.js';
 import { expect, test } from '@playwright/test';
 import mysql from 'mysql2/promise';
 import { MarAgentModelService } from '../../packages/server-core/src/mar-agent-model-service.js';
@@ -53,6 +57,94 @@ test('enterprise model summaries preserve Subagent usage after saving and reload
         subagentModel
       });
     }
+  } finally {
+    await pool.end();
+    await server.close();
+  }
+});
+
+test('user catalogs distinguish authorized models without renaming stored configurations', async () => {
+  const server = await createEnterpriseTestServer('user-model-names');
+  const pool = mysql.createPool(server.databaseUrl);
+  try {
+    const [users] = await pool.execute<mysql.RowDataPacket[]>(
+      'SELECT id FROM users WHERE is_fixed_admin=TRUE'
+    );
+    const user = Number(users[0]!.id);
+    await pool.execute("UPDATE users SET locale='zh-CN' WHERE id=?", [user]);
+    await pool.execute(
+      `INSERT INTO organizations(id,name,parent_organization_id,created_at,updated_at) VALUES(11,'East',1,1,1),(12,'West',1,1,1),(13,'Lab',11,1,1),(14,'Lab',12,1,1)`
+    );
+    const database = { raw: pool } as MysqlServerDatabase;
+    const authorization = new AuthorizationService(database);
+    const credentials = new CodexCredentialService(database, { authorization });
+    const access = new ResourceAccessService(database, authorization, Date.now, credentials);
+    const grants = new ResourceGrantService(database, authorization, credentials);
+    const models = new EnterpriseMarAgentModelService(
+      database,
+      Date.now,
+      undefined,
+      access,
+      credentials
+    );
+    const input = {
+      name: 'Alpha',
+      protocol: 'ANTHROPIC_MESSAGES',
+      baseUrl: 'https://models.example.test',
+      credential: { type: 'INLINE_API_KEY', value: 'fixture' },
+      modelId: 'upstream',
+      contextWindowTokens: 200000,
+      maxOutputTokens: 4096,
+      inputCapabilities: ['TEXT'],
+      outputCapabilities: ['TEXT'],
+      reasoningEfforts: ['high'],
+      defaultReasoningEffort: 'high',
+      hostedWebSearch: false,
+      enabled: true
+    };
+    const personal = await models.create(user, input);
+    const org = async (ownerOrganizationId: number) =>
+      (
+        await models.create(user, {
+          ...input,
+          ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId }
+        })
+      ).id;
+    const east = await org(13),
+      west = await org(14);
+    const grant = (id: string) =>
+      grants.createGrant(user, 'MODEL', id, null, { targetType: 'USER', targetUserId: user });
+    const expectCatalog = async (expected: string[]) => {
+      for (const catalog of [
+        await models.listForUser(user),
+        await models.runtimeConfigurationsForUser(user)
+      ]) {
+        expect(catalog.map((m) => m.name).sort()).toEqual([...expected].sort());
+      }
+    };
+    await expectCatalog(['Alpha']);
+    await grant(east);
+    await expectCatalog(['Alpha（个人）', 'Alpha（Lab）']);
+    const westGrant = await grant(west);
+    await models.reorderForUser(user, { modelIds: [west, personal.id, east] });
+    const visible = await models.listForUser(user);
+    expect(visible.map((m) => m.name)).toEqual([
+      'Alpha（West / Lab）',
+      'Alpha（个人）',
+      'Alpha（East / Lab）'
+    ]);
+    const runtime = await models.runtimeConfigurationsForUser(user);
+    for (const { id, name } of visible)
+      expect(runtime).toContainEqual(expect.objectContaining({ id, name, modelId: 'upstream' }));
+    expect((await models.listManagedForUser(user)).map((m) => m.name)).toEqual([
+      'Alpha',
+      'Alpha',
+      'Alpha'
+    ]);
+    await grants.removeGrant(user, westGrant);
+    await expectCatalog(['Alpha（个人）', 'Alpha（Lab）']);
+    await pool.execute('UPDATE mar_agent_models SET enabled=0 WHERE id=?', [east]);
+    await expectCatalog(['Alpha']);
   } finally {
     await pool.end();
     await server.close();

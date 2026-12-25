@@ -1,3 +1,5 @@
+import { readMysqlUserLocale } from './mysql-authentication.js';
+import { normalizeMarAgentModelName, userModelNames } from './user-model-names.js';
 import { emitAudit, resourceAuditEvent, deferMysqlAudit, type AuditObserver } from './audit.js';
 import { withMysqlTransaction, lockMysqlUsers, lockMysqlModels } from './mysql-reference-store.js';
 import { randomBytes } from 'node:crypto';
@@ -235,15 +237,46 @@ export class MarAgentModelService {
   }
 
   async listForUser(userId: number): Promise<readonly MarAgentModelSummary[]> {
-    return deduplicateModelsByName(await this.listAuthorizedConversationModels(userId));
+    return this.listAuthorizedConversationModels(userId, 'user');
   }
 
-  /** Keeps every authorized configuration; callers own any presentation-only name deduplication. */
+  protected async organizationPaths(
+    _ids: number[]
+  ): Promise<ReadonlyMap<number, readonly string[]>> {
+    return new Map();
+  }
+
+  // The two user catalogs share the same projection before ownership is stripped.
+  // Management and template snapshots continue to read the original configuration.
+  async #userCatalogRows(userId: number, rows: RowDataPacket[]) {
+    const names = await userModelNames(
+      rows
+        .filter((row) => Number(row.conversation_model) !== 0)
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          modelId: String(row.model_id),
+          ...(row.owner_type === 'ORGANIZATION'
+            ? { organization: Number(row.owner_organization_id) }
+            : {})
+        })),
+      () => readMysqlUserLocale(this.database.raw, userId),
+      (ids) => this.organizationPaths(ids)
+    );
+    if (!names.size) return rows;
+    return rows.map((row) => {
+      const name = names.get(String(row.id));
+      return name === undefined ? row : { ...row, name };
+    });
+  }
+
   protected async listAuthorizedConversationModels(
-    userId: number
+    userId: number,
+    scope: 'user' | 'template'
   ): Promise<readonly MarAgentModelSummary[]> {
+    const rows = await this.summaryRows(await this.#visibleIds(userId, 'conversation'), true);
     const visible = await this.#summaries(
-      await this.summaryRows(await this.#visibleIds(userId, 'conversation'), true)
+      scope === 'user' ? await this.#userCatalogRows(userId, rows) : rows
     );
     const ordered = await this.#applyUserOrder(userId, visible);
     return ordered.map(({ ownership: _ownership, ...model }) => model);
@@ -880,7 +913,9 @@ export class MarAgentModelService {
       `SELECT model.*,model_settings.setting_value AS model_settings FROM mar_agent_models model LEFT JOIN system_settings model_settings ON model_settings.setting_key=CONCAT('mar_agent_model_config:',model.id) WHERE model.enabled=1 AND model.id IN (${visible.map(() => '?').join(',')}) ORDER BY model.sort_order,model.normalized_name,model.id`,
       visible
     );
-    const configurations = await this.#storedConfigurations(rows);
+    const configurations = await this.#storedConfigurations(
+      selectedId === undefined ? await this.#userCatalogRows(userId, rows) : rows
+    );
     if (!includeHostedPersonal) return configurations;
     // Use ownership from the authorized configuration rows, never a submitted model hint.
     const personalIds = new Set(
@@ -1066,22 +1101,8 @@ function parseInput(raw: unknown, requireKey: boolean): ParsedModel {
     sortOrder
   };
 }
-function normalizeMarAgentModelName(value: string) {
-  return value.normalize('NFKC').toLocaleLowerCase('en-US');
-}
 function createModelConfigurationId(): string {
   return `model-${randomBytes(MODEL_CONFIGURATION_ID_BYTES).toString('base64url')}`;
-}
-function deduplicateModelsByName(
-  models: readonly MarAgentModelSummary[]
-): readonly MarAgentModelSummary[] {
-  const names = new Set<string>();
-  return models.filter((model) => {
-    const name = normalizeMarAgentModelName(model.name);
-    if (names.has(name)) return false;
-    names.add(name);
-    return true;
-  });
 }
 function runtimeConfiguration(
   value: MarAgentStoredModelConfiguration,

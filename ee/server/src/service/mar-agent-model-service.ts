@@ -27,6 +27,27 @@ export class MarAgentModelService extends CoreMarAgentModelService {
     super(database, now, id, enterpriseAccess, credentialScopes, networkProxies);
   }
 
+  // Start only at owners of visible, colliding models. Never enumerate the organization tree.
+  protected override async organizationPaths(ids: number[]) {
+    const paths = new Map<number, string[]>();
+    if (!ids.length) return paths;
+    const [rows] = await this.database.raw.execute<RowDataPacket[]>(
+      `WITH RECURSIVE ancestors AS (
+      SELECT id AS owner_id,name,parent_organization_id,0 AS depth FROM organizations WHERE id IN (${ids.map(() => '?').join(',')})
+      UNION ALL
+      SELECT a.owner_id,o.name,o.parent_organization_id,a.depth+1 FROM organizations o JOIN ancestors a ON o.id=a.parent_organization_id
+    ) SELECT owner_id,name FROM ancestors ORDER BY owner_id,depth DESC`,
+      ids
+    );
+    for (const row of rows) {
+      const id = Number(row.owner_id);
+      const path = paths.get(id) ?? [];
+      path.push(String(row.name));
+      paths.set(id, path);
+    }
+    return paths;
+  }
+
   protected override async summaryRows(
     modelIds?: readonly string[],
     conversationOnly = false
@@ -68,10 +89,12 @@ export class MarAgentModelService extends CoreMarAgentModelService {
       ownership.ownerType === 'PERSONAL' &&
       (await this.personalHostingAdmission?.(ownership.ownerUserId)) === true
     ) {
-      return (await this.listAuthorizedConversationModels(ownership.ownerUserId)).map((model) => ({
-        modelId: model.id,
-        name: model.name
-      }));
+      return (await this.listAuthorizedConversationModels(ownership.ownerUserId, 'template')).map(
+        (model) => ({
+          modelId: model.id,
+          name: model.name
+        })
+      );
     }
     const ownerOrganizationId =
       ownership.ownerType === 'ORGANIZATION' ? ownership.ownerOrganizationId : null;

@@ -2301,7 +2301,7 @@ describe('MAR Agent model service', () => {
     ]);
   });
 
-  it('keeps the first personally ordered model for each normalized model name', async () => {
+  it('keeps all normalized name matches in personal order', async () => {
     const rows = [
       {
         id: 'enterprise-terra',
@@ -2364,6 +2364,7 @@ describe('MAR Agent model service', () => {
     const service = new MarAgentModelService(
       database([
         [rows, []],
+        [[{ locale: 'en-US' }], []],
         [[{ model_id: 'personal-terra', sort_order: 0 }], []]
       ]),
       Date.now,
@@ -2372,8 +2373,15 @@ describe('MAR Agent model service', () => {
     );
 
     await expect(service.listForUser(8)).resolves.toEqual([
-      expect.objectContaining({ id: 'personal-terra' }),
-      expect.objectContaining({ id: 'review' })
+      expect.objectContaining({
+        id: 'personal-terra',
+        name: 'ｇｐｔ-5.6-terra (Personal · personal-terra)'
+      }),
+      expect.objectContaining({
+        id: 'enterprise-terra',
+        name: 'GPT-5.6-Terra (Personal · enterprise-terra)'
+      }),
+      expect.objectContaining({ id: 'review', name: 'Review' })
     ]);
   });
 
