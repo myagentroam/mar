@@ -33,6 +33,7 @@ import {
 import { translate } from '../../service/locale-preference-service';
 import { errorMessage } from '../../util/workbench-presentation';
 import { createManagementPageService } from '../../service/management-page-service';
+import ResourceSecretToolbar from './ResourceSecretToolbar.vue';
 import ManagementPagination from './ManagementPagination.vue';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -424,28 +425,38 @@ function message(error: unknown): string {
     class="secret-manager"
     :aria-label="translate('generated.environmentSecretManager.environmentSecrets')"
   >
-    <div class="secret-heading">
-      <label class="mar-filter-field"
-        ><span>{{ translate('generated.environmentSecretManager.secretName') }}</span
-        ><MarInput
-          v-model="keyword"
-          clearable
-          :placeholder="translate('generated.environmentSecretManager.enterASecretName')"
-          :clear-icon="marIcon('clear-input')"
-      /></label>
-    </div>
-    <div class="secret-toolbar">
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
-        translate('generated.environmentSecretManager.refresh')
-      }}</MarButton>
-      <MarButton
-        v-if="writable !== false"
-        type="primary"
-        :icon="marIcon('plus')"
-        :disabled="loading"
-        @click="openCreate"
-        >{{ translate('generated.environmentSecretManager.addSecret') }}</MarButton
-      >
+    <ResourceSecretToolbar
+      v-if="targetScoped"
+      v-model="keyword"
+      :writable="writable !== false"
+      :loading="loading"
+      @refresh="load"
+      @create="openCreate"
+    />
+    <div v-else class="mar-management-list secret-controls">
+      <div class="mar-filter-row">
+        <label class="mar-filter-field"
+          ><span>{{ translate('generated.environmentSecretManager.secretName') }}</span
+          ><MarInput
+            v-model="keyword"
+            clearable
+            :placeholder="translate('generated.environmentSecretManager.enterASecretName')"
+            :clear-icon="marIcon('clear-input')"
+        /></label>
+      </div>
+      <div class="mar-table-actions">
+        <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
+          translate('generated.environmentSecretManager.refresh')
+        }}</MarButton>
+        <MarButton
+          v-if="writable !== false"
+          type="primary"
+          :icon="marIcon('plus')"
+          :disabled="loading"
+          @click="openCreate"
+          >{{ translate('generated.environmentSecretManager.addSecret') }}</MarButton
+        >
+      </div>
     </div>
     <MarTable
       :data="displayedSecrets"
@@ -672,45 +683,10 @@ function message(error: unknown): string {
 </template>
 
 <style scoped>
-.secret-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.secret-controls {
+  display: grid;
   gap: 12px;
-  padding: 10px 0 8px;
-}
-.secret-heading .mar-filter-field {
-  min-width: 0;
-  flex-wrap: wrap;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.secret-heading .mar-ui-input {
-  flex: 1 1 12rem;
-  min-width: 0;
-  width: 240px;
-}
-.secret-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.secret-toolbar > .mar-ui-button + .mar-ui-button {
-  margin-inline-start: 0;
-}
-.secret-heading h3 {
-  margin: 0;
-  font-size: var(--mar-font-size-title);
-  line-height: 1.4;
-}
-.secret-heading p {
-  margin: 3px 0 0;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  line-height: 1.45;
+  margin-bottom: 12px;
 }
 .secret-name {
   text-align: start;

@@ -5,6 +5,7 @@ export const workbenchPageEnUS = {
     closeWorkspaceTools: 'Close workspace tools'
   },
   common: {
+    filterLabel: '{label}:',
     loading: 'Loading…',
     retry: 'Retry',
     loadFailedRetry: 'Failed to load. Retry',

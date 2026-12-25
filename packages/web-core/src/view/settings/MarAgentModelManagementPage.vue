@@ -1560,7 +1560,7 @@ onBeforeUnmount(() => {
             @click="openCreate"
             >{{ translate('marAgentModels.add') }}</MarButton
           >
-          <MarButton link @click="settingsNavigation?.open('model-order')">{{
+          <MarButton link icon="external-link" @click="settingsNavigation?.open('model-order')">{{
             translate('marAgentModels.personalOrderTab')
           }}</MarButton>
         </div>

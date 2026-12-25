@@ -741,7 +741,7 @@ test('Skill source management discovers external entries and adds them to the pe
   expect(
     Math.abs(sourceSearchBounds.selectTop! - sourceSearchBounds.inputTop!)
   ).toBeLessThanOrEqual(1);
-  expect(sourceSearchBounds.selectHeight).toBe(26);
+  expect(sourceSearchBounds.selectHeight).toBe(30);
   expect(sourceSearchBounds.inputHeight).toBe(sourceSearchBounds.selectHeight);
   await sourceSearchBar.screenshot({ path: testInfo.outputPath('skill-source-search.png') });
   const sourceRow = page
@@ -1126,7 +1126,7 @@ test('MCP source tables open source, discovery, and catalog details through clic
   expect(
     Math.abs(mcpSourceSearchBounds.selectTop! - mcpSourceSearchBounds.inputTop!)
   ).toBeLessThanOrEqual(1);
-  expect(mcpSourceSearchBounds.selectHeight).toBe(26);
+  expect(mcpSourceSearchBounds.selectHeight).toBe(30);
   expect(mcpSourceSearchBounds.inputHeight).toBe(mcpSourceSearchBounds.selectHeight);
   await mcpSourceSearchBar.screenshot({ path: testInfo.outputPath('mcp-source-search.png') });
 

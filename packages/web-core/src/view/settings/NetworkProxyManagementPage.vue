@@ -367,7 +367,9 @@ onBeforeUnmount(() => {
   <section class="mar-management-page mar-management-list">
     <div class="mar-filter-row">
       <label class="mar-filter-field">
-        <span>{{ translate('networkProxyManagement.name') }}</span>
+        <span>{{
+          translate('common.filterLabel', { label: translate('networkProxyManagement.name') })
+        }}</span>
         <MarInput
           v-model="search"
           clearable
@@ -377,7 +379,9 @@ onBeforeUnmount(() => {
         />
       </label>
       <label class="mar-filter-field">
-        <span>{{ translate('networkProxyManagement.status') }}</span>
+        <span>{{
+          translate('common.filterLabel', { label: translate('networkProxyManagement.status') })
+        }}</span>
         <MarSelect
           v-model="status"
           clearable

@@ -964,8 +964,7 @@ onBeforeUnmount(() => {
   --mar-ui-button-hover-fg: var(--mar-ui-button-fg);
   font: inherit;
 }
-.mar-row-actions,
-.mar-table-actions {
+.mar-row-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;

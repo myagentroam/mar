@@ -155,7 +155,7 @@ function canPublish(app: MiniAppSummary) {
     <div class="mar-management-list app-list">
       <div class="mar-resource-filters">
         <label class="mar-filter-field"
-          ><span>{{ t('miniApps.appEntry') }}</span
+          ><span>{{ t('common.filterLabel', { label: t('miniApps.appEntry') }) }}</span
           ><MarInput
             v-model="query"
             clearable
@@ -164,7 +164,7 @@ function canPublish(app: MiniAppSummary) {
             :aria-label="t('miniApps.search')"
         /></label>
         <label v-if="enterprise" class="mar-filter-field"
-          ><span>{{ t('miniApps.scope') }}</span
+          ><span>{{ t('common.filterLabel', { label: t('miniApps.scope') }) }}</span
           ><MarSelect
             clearable
             v-model="scope"
@@ -177,7 +177,7 @@ function canPublish(app: MiniAppSummary) {
               :label="t('miniApps.' + key)" /></MarSelect
         ></label>
         <label class="mar-filter-field"
-          ><span>{{ t('miniApps.status') }}</span
+          ><span>{{ t('common.filterLabel', { label: t('miniApps.status') }) }}</span
           ><MarSelect
             clearable
             v-model="status"
@@ -202,7 +202,9 @@ function canPublish(app: MiniAppSummary) {
           @click="operation = { kind: 'import' }"
           >{{ t('miniApps.import') }}</MarButton
         >
-        <MarButton link @click="navigation?.open('my-apps')">{{ t('miniApps.mine') }}</MarButton>
+        <MarButton link icon="external-link" @click="navigation?.open('my-apps')">{{
+          t('miniApps.mine')
+        }}</MarButton>
       </div>
       <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }} </MarRegionStatus>
       <MarTable

@@ -870,13 +870,14 @@ onMounted(() => {
     <template v-if="sorting">
       <div class="mar-table-actions">
         <MarButton
+          icon="check"
           type="primary"
           :loading="savingOrder"
           :disabled="orderRows.length < 2"
           @click="saveOrder"
           >{{ translate('conversationTemplates.saveOrder') }}</MarButton
         >
-        <MarButton :disabled="savingOrder" @click="cancelSorting">{{
+        <MarButton icon="close" :disabled="savingOrder" @click="cancelSorting">{{
           translate('conversationTemplates.cancel')
         }}</MarButton>
       </div>
@@ -901,10 +902,11 @@ onMounted(() => {
           :label="translate('conversationTemplates.name')"
           min-width="110"
         />
-        <MarTableColumn :label="translate('conversationTemplates.actions')" width="170">
+        <MarTableColumn :label="translate('conversationTemplates.actions')" width="208">
           <template #default="{ row, $index }">
             <div class="mar-row-actions">
               <MarButton
+                icon="chevron-up"
                 link
                 :disabled="savingOrder || $index === 0"
                 :aria-label="translate('conversationTemplates.moveUp', { name: row.name })"
@@ -912,6 +914,7 @@ onMounted(() => {
                 >{{ translate('conversationTemplates.up') }}</MarButton
               >
               <MarButton
+                icon="chevron-down"
                 link
                 :disabled="savingOrder || $index === orderRows.length - 1"
                 :aria-label="translate('conversationTemplates.moveDown', { name: row.name })"
@@ -928,6 +931,7 @@ onMounted(() => {
         translate('conversationTemplates.refresh')
       }}</MarButton>
       <MarButton
+        icon="queue"
         v-if="writable"
         :loading="readingOrder"
         :disabled="

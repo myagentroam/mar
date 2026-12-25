@@ -367,6 +367,7 @@ export const enUS = {
     workingElapsed: conversationsEnUS.common.workingElapsed,
     unableToPinSession: workbenchCompositionEnUS.common.unableToPinSession,
     unableToUnpinSession: workbenchCompositionEnUS.common.unableToUnpinSession,
+    filterLabel: workbenchPageEnUS.common.filterLabel,
     webReady: workbenchPageEnUS.common.webReady,
     save: filePreviewEnUS.common.save,
     grant: 'Grant',

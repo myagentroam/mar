@@ -494,7 +494,7 @@ function scopeLabel(scope: string): string {
 
     <section v-else class="skill-content">
       <section
-        class="target-panel"
+        class="target-panel mar-management-tools"
         :aria-label="translate('generated.skillCenterPage.skillConfigurationTarget')"
       >
         <div>

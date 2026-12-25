@@ -339,6 +339,9 @@ for (const mobile of [false, true])
       };
       const back = button('返回来源');
       await expect(back).toHaveCount(0);
+      await expect(
+        button('在我的应用中管理工作台扩展').locator('[data-mar-icon="external-link"]')
+      ).toBeVisible();
       await capture('appearance');
       await button('在我的应用中管理工作台扩展').click();
       await expect(back).toBeVisible();
@@ -489,12 +492,17 @@ for (const mobile of [false, true])
       await capture('connectors');
       const actions = page.locator('.connector-management .mar-table-actions');
       await expect(actions.getByRole('button')).toHaveText(['刷新', '添加连接器']);
+      await expect(actions.getByRole('button').first()).toHaveCSS(
+        'height',
+        mobile ? '32px' : '30px'
+      );
       await actions.getByRole('button', { name: '添加连接器', exact: true }).click();
       await expect(page.getByRole('dialog')).toBeVisible();
       await capture('connector-edit');
       await page.route('**/api/admin/mar-agent/models', (r) => json(r, { models: [] }));
       await page.goto('/console?view=management&management=mar-agent-models');
       await expect(button('我的模型顺序')).toBeVisible();
+      await expect(button('我的模型顺序').locator('[data-mar-icon="external-link"]')).toBeVisible();
       await capture('models');
       await button('我的模型顺序').click();
       await expect(editor).toBeVisible();
@@ -517,6 +525,16 @@ for (const mobile of [false, true])
       await page.goto('/console?view=management&management=mini-apps');
       await expect(
         page.getByTestId('mini-app-management').getByRole('row').filter({ hasText: 'MAR Theme' })
+      ).toBeVisible();
+      const appManager = page.getByTestId('mini-app-management');
+      await expect(appManager.locator('.mar-filter-field > span:first-child')).toHaveText([
+        '应用：',
+        '发布状态：'
+      ]);
+      await expect(
+        appManager
+          .getByRole('button', { name: '我的应用' })
+          .locator('[data-mar-icon="external-link"]')
       ).toBeVisible();
       await capture('manage-apps');
       await page

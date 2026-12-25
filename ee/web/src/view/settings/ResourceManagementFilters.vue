@@ -64,7 +64,9 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
       />
     </label>
     <label v-if="ownerType === 'PERSONAL'" class="mar-filter-field">
-      <span>{{ translate('generated.resourceSharingPage.user') }}</span>
+      <span>{{
+        translate('common.filterLabel', { label: translate('generated.resourceSharingPage.user') })
+      }}</span>
       <MarSelect
         v-model="ownerUserId"
         :aria-label="translate('generated.resourceSharingPage.user')"

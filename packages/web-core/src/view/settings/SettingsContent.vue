@@ -424,7 +424,7 @@ async function confirmLogout(): Promise<void> {
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
       <header class="mar-settings-heading">
         <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
-        <MarButton link @click="settingsNavigation?.open('my-apps')">{{
+        <MarButton link icon="external-link" @click="settingsNavigation?.open('my-apps')">{{
           t('navigation.extensionLink')
         }}</MarButton>
       </header>

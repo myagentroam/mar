@@ -187,16 +187,6 @@ pre {
   line-height: 1.5;
 }
 
-.mar-management-page:not(.mar-management-list) .mar-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 0;
-  border: 0;
-}
-.mar-management-page:not(.mar-management-list) .mar-filter-row > * {
-  width: min(240px, 100%);
-}
 .mar-management-page .mar-filter-field {
   display: flex;
   width: auto;
@@ -216,7 +206,10 @@ pre {
   container: management-list / inline-size;
 }
 .mar-settings-list-toolbar,
-.mar-management-list > :is(.mar-filter-row, .mar-resource-filters, .mar-table-actions) {
+.mar-management-tools,
+.mar-table-actions,
+.mar-management-filter,
+.mar-management-list > :is(.mar-filter-row, .mar-resource-filters) {
   --mar-ui-compact-control-size: max(30px, var(--mar-compact-control-size));
   --mar-ui-font-size-control: var(--mar-font-size-navigation);
 }

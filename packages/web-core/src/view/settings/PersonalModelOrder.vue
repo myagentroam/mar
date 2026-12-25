@@ -114,7 +114,7 @@ onBeforeUnmount(() => {
     <p v-if="!writable" role="status" class="mar-settings-group-help">
       {{ t('navigation.order.readonly') }}
     </p>
-    <div class="model-actions">
+    <div class="model-actions mar-settings-list-toolbar">
       <MarButton
         v-if="!sorting"
         icon="refresh"

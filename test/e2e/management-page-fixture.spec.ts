@@ -197,7 +197,12 @@ for (const area of ['secrets', 'node-secrets', 'workspace-secrets'] as const) {
       .poll(() => page.evaluate(() => window.managementPageFixture.calls().length))
       .toBe(1);
     await page.evaluate(() => window.managementPageFixture.settle(0, true));
-    const heading = page.locator('.secret-heading');
+    const heading = page.locator('.secret-manager .mar-filter-field');
+    if (area === 'secrets') {
+      await expect(heading).toHaveCSS('font-weight', '400');
+      const row = page.locator('.secret-manager .mar-filter-row');
+      expect((await heading.boundingBox())!.width).toBeCloseTo((await row.boundingBox())!.width, 0);
+    }
     await heading.scrollIntoViewIfNeeded();
     await expect(heading.getByRole('textbox')).toBeVisible();
     expect(await heading.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);

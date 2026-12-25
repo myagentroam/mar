@@ -364,6 +364,7 @@ export const zhCN = {
     workingElapsed: conversationsZhCN.common.workingElapsed,
     unableToPinSession: workbenchCompositionZhCN.common.unableToPinSession,
     unableToUnpinSession: workbenchCompositionZhCN.common.unableToUnpinSession,
+    filterLabel: workbenchPageZhCN.common.filterLabel,
     webReady: workbenchPageZhCN.common.webReady,
     save: filePreviewZhCN.common.save,
     grant: '授权',

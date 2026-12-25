@@ -5,6 +5,7 @@ export const workbenchPageZhCN = {
     closeWorkspaceTools: '关闭工作区工具'
   },
   common: {
+    filterLabel: '{label}：',
     loading: '加载中…',
     retry: '重试',
     loadFailedRetry: '加载失败，点击重试',
