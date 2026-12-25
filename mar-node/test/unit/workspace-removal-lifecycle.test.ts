@@ -152,7 +152,7 @@ describe('Workspace removal through the Node Connector', () => {
     const clear = vi.spyOn(test.workbench, 'clearWorkspace');
     const forget = vi.spyOn(test.navigation, 'forget');
 
-    await expect(test.operation('workspace.remove')).resolves.toMatchObject({
+    await expect(test.operation('workspace.remove')).resolves.toStrictEqual({
       workspace: { id: test.workspace.id }
     });
 

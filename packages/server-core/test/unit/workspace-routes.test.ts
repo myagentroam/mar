@@ -921,7 +921,7 @@ describe('Shared Workspace HTTP routes', () => {
     expect(updateWorkspace).not.toHaveBeenCalled();
     expect(revalidateDataAuthorizations).not.toHaveBeenCalled();
   });
-  it('authorizes Workspace removal with the dedicated registration-level policy', async () => {
+  it('uses registration-level permission and returns only the ID even when a legacy Node sends private data', async () => {
     const assertCanManageWorkspace = vi.fn(async () => undefined);
     const assertCanUnregisterWorkspace = vi.fn(async () => undefined);
     const unregisterWorkspace = vi.fn(async () => undefined);
@@ -940,6 +940,18 @@ describe('Shared Workspace HTTP routes', () => {
     } satisfies WorkspaceResourcePolicy;
     const { app, headers, requestNode, revalidateDataAuthorizations } = fixture(resources);
 
+    requestNode.mockResolvedValueOnce({
+      workspace: {
+        id: 'workspace-1',
+        path: '/private/project',
+        settings: { editor: 'private' },
+        gitSummary: { branch: 'private' },
+        kind: 'git',
+        preserveGitConfig: true,
+        includeParentRepository: false
+      },
+      extra: 'private'
+    });
     const response = await app.inject({
       method: 'DELETE',
       url: '/api/workspaces/workspace-1?nodeId=node-1',
@@ -947,6 +959,7 @@ describe('Shared Workspace HTTP routes', () => {
     });
 
     expect(response.statusCode).toBe(200);
+    expect(response.json()).toStrictEqual({ workspace: { id: 'workspace-1' } });
     expect(assertCanUnregisterWorkspace).toHaveBeenCalledWith(1, 'node-1', 'workspace-1');
     expect(assertCanManageWorkspace).not.toHaveBeenCalled();
     expect(requestNode).toHaveBeenCalledWith(

@@ -215,15 +215,11 @@ export function registerWorkspaceRoutes(input: {
         request.query.nodeId,
         request.params.workspaceId
       );
-      let result: unknown;
+      let alreadyRemoved = false;
       try {
-        result = await requestUserNode(
-          nodeControl,
-          admin,
-          request.query.nodeId,
-          'workspace.remove',
-          { workspaceId: request.params.workspaceId }
-        );
+        await requestUserNode(nodeControl, admin, request.query.nodeId, 'workspace.remove', {
+          workspaceId: request.params.workspaceId
+        });
       } catch (error) {
         if (
           !(error instanceof NodeRequestError) ||
@@ -231,7 +227,7 @@ export function registerWorkspaceRoutes(input: {
           error.code !== 'WORKSPACE_NOT_FOUND'
         )
           throw error;
-        result = {};
+        alreadyRemoved = true;
       }
       await resources.unregisterWorkspace(
         admin.userId,
@@ -243,7 +239,8 @@ export function registerWorkspaceRoutes(input: {
         nodeId: request.query.nodeId,
         workspaceId: request.params.workspaceId
       });
-      return reply.send(result);
+      // Registration removal does not grant access to the full Workspace returned by older Nodes.
+      return reply.send(alreadyRemoved ? {} : { workspace: { id: request.params.workspaceId } });
     } catch (error) {
       return databaseError(reply, error);
     }

@@ -14,6 +14,7 @@ import { ResourceAccessService } from '../../ee/server/src/rbac/resource-access-
 import { ResourceMutationService } from '../../ee/server/src/rbac/resource-mutation-service.js';
 import { ResourceManagementDirectory } from '../../ee/server/src/rbac/resource-management-directory.js';
 import { ResourceGrantService } from '../../ee/server/src/rbac/resource-grant-service.js';
+import { registerWorkspaceRoutes } from '../../ee/server/src/route/workspace-routes.js';
 import { registerNodeRoutes } from '../../ee/server/src/route/node-routes.js';
 import type { EnvironmentSecretService } from '../../ee/server/src/service/environment-secret-service.js';
 import type { NodeUpgradeService } from '../../packages/server-core/src/node-upgrade-service.js';
@@ -1155,6 +1156,77 @@ describe('Server Node/Workspace ownership and grants', () => {
       mutationFor(fixture, service).unregisterWorkspace(8, 'node-1', 'workspace-1')
     ).rejects.toThrow('WORKSPACE_FORBIDDEN');
     expect(fixture.connection.beginTransaction).not.toHaveBeenCalled();
+  });
+
+  it('limits a cross-owner removal receipt to the ID and revalidates access after commit', async () => {
+    const fixture = resourceFixture();
+    fixture.node = fixture.workspace = {
+      owner_type: 'PERSONAL',
+      owner_user_id: 7,
+      owner_organization_id: null
+    };
+    fixture.modelManageAllowed = false;
+    const resources = new ResourceAccessService(fixture.database, fixture.authorization);
+    const mutations = mutationFor(fixture, resources);
+    const app = Fastify();
+    const revalidateDataAuthorizations = vi.fn(async () => undefined);
+    registerWorkspaceRoutes({
+      app,
+      publicOrigin: undefined,
+      database: {
+        findCurrentUserSession: () => ({
+          userId: 8,
+          username: 'admin',
+          isAdmin: true,
+          mustChangePassword: false,
+          sessionHash: 'session-hash',
+          csrfTokenHash: hashOpaque('csrf')
+        })
+      },
+      resources: {
+        projectNodeWorkspaces: resources.projectNodeWorkspaces.bind(resources),
+        resolveWorkspaceOwnership: resources.resolveWorkspaceOwnership.bind(resources),
+        assertCanManageWorkspace: resources.assertCanManageWorkspace.bind(resources),
+        assertCanUnregisterWorkspace: resources.assertCanUnregisterWorkspace.bind(resources),
+        registerWorkspace: mutations.registerWorkspace.bind(mutations),
+        unregisterWorkspace: mutations.unregisterWorkspace.bind(mutations),
+        updateWorkspaceGroupName: mutations.updateWorkspaceGroupName.bind(mutations),
+        updateWorkspace: mutations.updateWorkspace.bind(mutations)
+      },
+      nodeControl: {
+        ownsWorkbenchConnection: () => false,
+        revalidateDataAuthorizations,
+        requestNode: async () => ({
+          workspace: {
+            id: 'workspace-1',
+            path: '/private',
+            settings: {},
+            gitSummary: { branch: 'private' }
+          }
+        })
+      }
+    });
+    try {
+      const response = await app.inject({
+        method: 'DELETE',
+        url: '/api/workspaces/workspace-1?nodeId=node-1',
+        headers: { cookie: 'mar_user_session=session-id', 'x-csrf-token': 'csrf' }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toStrictEqual({ workspace: { id: 'workspace-1' } });
+      expect(fixture.connection.execute).toHaveBeenCalledWith(
+        'DELETE FROM workspaces WHERE workspace_id=? AND node_id=?',
+        ['workspace-1', 'node-1']
+      );
+      expect(fixture.connection.commit).toHaveBeenCalledOnce();
+      expect(revalidateDataAuthorizations).toHaveBeenCalledExactlyOnceWith({
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1'
+      });
+      expect(fixture.connection.commit).toHaveBeenCalledBefore(revalidateDataAuthorizations);
+    } finally {
+      await app.close();
+    }
   });
 
   it('denies cross-owner removal without system registry access', async () => {

@@ -102,7 +102,7 @@ export class WorkspaceService {
     const workspace = this.database().removeWorkspace(input.workspaceId);
     this.runtime.removeWorkspace(input.workspaceId);
     this.onRemoved(workspace.id);
-    return { workspace };
+    return { workspace: { id: workspace.id } };
   }
 
   private gitPolicy(data: unknown, update: boolean): unknown {
