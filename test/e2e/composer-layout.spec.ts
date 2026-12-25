@@ -167,7 +167,7 @@ test('Hosted Composer keeps the no-model warning and Send inside a narrow deskto
     shell.style.width = '320px';
   });
   const toolbar = page.locator('.conversation-composer-toolbar');
-  const warning = toolbar.getByText('The current environment has no available models;', {
+  const warning = toolbar.getByText('No chat models are available.', {
     exact: false
   });
   const send = toolbar.getByRole('button', { name: 'Send', exact: true });

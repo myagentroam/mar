@@ -24,7 +24,6 @@ export { MarAgentCompactService } from './mar-agent-compact-service.js';
 import type { MarAgentRuntimeCompactConfiguration } from '@myagentroam/protocol';
 
 interface MarAgentRuntimeModelServiceOptions {
-  readonly allowHostedPersonal?: () => Promise<boolean>;
   readonly compact?: Pick<MarAgentCompactService, 'runtime'>;
   readonly models: Pick<MarAgentModelService, 'storedConfigurationsForUser'> &
     Partial<Pick<MarAgentModelService, 'stored' | 'resourceInputEnabled' | 'resolveNetworkProxy'>>;
@@ -70,7 +69,6 @@ export interface PreparedMarAgentRuntimeModels {
  */
 export class MarAgentRuntimeModelService {
   readonly compact: MarAgentRuntimeModelServiceOptions['compact'];
-  readonly #allowHostedPersonal: MarAgentRuntimeModelServiceOptions['allowHostedPersonal'];
   readonly #models: MarAgentRuntimeModelServiceOptions['models'];
   readonly #connectors: MarAgentRuntimeModelServiceOptions['connectors'];
   readonly #tickets: MarAgentRuntimeModelServiceOptions['tickets'];
@@ -81,7 +79,6 @@ export class MarAgentRuntimeModelService {
 
   constructor(options: MarAgentRuntimeModelServiceOptions) {
     this.compact = options.compact;
-    this.#allowHostedPersonal = options.allowHostedPersonal;
     this.#models = options.models;
     this.#connectors = options.connectors;
     this.#tickets = options.tickets;
@@ -92,12 +89,8 @@ export class MarAgentRuntimeModelService {
   }
 
   async prepare(context: RuntimeModelContext): Promise<PreparedMarAgentRuntimeModels> {
-    const allowPersonal =
-      context.scene === 'HOSTED' && (await this.#allowHostedPersonal?.()) === true;
-    const authorized = await this.#models.storedConfigurationsForUser(
-      context.userId,
-      allowPersonal
-    );
+    const hosted = context.scene === 'HOSTED';
+    const authorized = await this.#models.storedConfigurationsForUser(context.userId, hosted);
     const requested =
       context.selectedModelId === undefined
         ? undefined
@@ -148,7 +141,7 @@ export class MarAgentRuntimeModelService {
             : undefined,
           capability,
           {
-            hostedPersonal: allowPersonal && model.hostedPersonal === true,
+            hostedPersonal: hosted && model.hostedPersonal === true,
             resourceUrlsEnabled,
             contextGcMode: encodeMarAgentRuntimeContextGcMode(model.contextGcMode)
           }

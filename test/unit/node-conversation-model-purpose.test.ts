@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   cleanupConversationRuntimeFixtures,
   createConversation,
@@ -14,7 +14,30 @@ import {
 afterEach(cleanupConversationRuntimeFixtures);
 
 describe('Hosted conversation model purpose', () => {
-  it('switches to an owned model and keeps unlisted organization models out of the run', async () => {
+  it('recovers a revoked preference on implicit send without requiring a snapshot refresh', async () => {
+    const fixture = await runtimeFixture();
+    const conversation = await createConversation(fixture);
+    const send = fixture.service.operations()['conversation.runtime.message']!;
+    const request = {
+      conversationId: conversation.id,
+      prompt: 'Continue.',
+      attachmentIds: [],
+      __requestUserId: 7,
+      __marAgentModels: [modelTwo]
+    };
+    await expect(
+      send({ ...request, clientMessageId: 'explicit-revoked', modelId: modelOne.id })
+    ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
+    expect(fixture.runtime.startRun).not.toHaveBeenCalled();
+
+    await send({ ...request, clientMessageId: 'implicit-recovery' });
+    expect(fixture.runtime.startRun).toHaveBeenCalledWith(
+      expect.objectContaining({ modelId: modelTwo.id })
+    );
+    expect(fixture.store.requireConversation(7, conversation.id).modelId).toBe(modelTwo.id);
+  });
+
+  it('switches between personal and granted organization models outside the template', async () => {
     const fixture = await runtimeFixture();
     const conversation = await createConversation(fixture);
     const operations = fixture.service.operations();
@@ -27,16 +50,21 @@ describe('Hosted conversation model purpose', () => {
     await expect(
       operations['conversation.runtime.config.update']!({ ...request, modelId: modelTwo.id })
     ).resolves.toMatchObject({ conversation: { modelId: modelTwo.id } });
-    // An explicit switch must not silently replace the selected personal model with the default.
+    // Revocation must fail an explicit switch without replacing the saved personal model.
     await expect(
       operations['conversation.runtime.config.update']!({
         ...request,
+        __marAgentModels: [modelOne, own],
         modelId: modelOneAlternative.id
       })
     ).rejects.toThrow('CONVERSATION_MODEL_NOT_AVAILABLE');
     await expect(operations['conversation.runtime.get']!(request)).resolves.toMatchObject({
       conversation: { modelId: modelTwo.id },
-      models: [{ id: modelOne.id }, { id: modelTwo.id, hostedPersonal: true }]
+      models: [
+        { id: modelOne.id },
+        { id: modelTwo.id, hostedPersonal: true },
+        { id: modelOneAlternative.id }
+      ]
     });
     await operations['conversation.runtime.message']!({
       ...request,
@@ -49,9 +77,29 @@ describe('Hosted conversation model purpose', () => {
         modelId: modelTwo.id,
         models: [
           expect.objectContaining({ id: modelOne.id }),
-          expect.objectContaining({ id: modelTwo.id })
+          expect.objectContaining({ id: modelTwo.id }),
+          expect.objectContaining({ id: modelOneAlternative.id })
         ]
       })
+    );
+    fixture.pendingRuns[0]!.complete({ status: 'SUCCEEDED', completedAt: 3000 });
+    await vi.waitFor(() =>
+      expect(fixture.service.isConversationInUse(conversation.id)).toBe(false)
+    );
+    await expect(
+      operations['conversation.runtime.config.update']!({
+        ...request,
+        modelId: modelOneAlternative.id
+      })
+    ).resolves.toMatchObject({ conversation: { modelId: modelOneAlternative.id } });
+    await operations['conversation.runtime.message']!({
+      ...request,
+      clientMessageId: 'use-grant',
+      prompt: 'Continue.',
+      attachmentIds: []
+    });
+    expect(fixture.runtime.startRun).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: modelOneAlternative.id })
     );
   });
 

@@ -230,16 +230,30 @@ export async function startResponsesServer(
               }
             : undefined;
       const toolList = JSON.stringify((parsed as { tools?: unknown }).tools ?? []);
+      const canSchedule = serialized.includes('Tool automation: [deferred]');
       const notify =
-        !toolList.includes('"name":"automation"') &&
+        !canSchedule &&
         serialized.includes('Hosted automation report') &&
         toolList.includes('mar_send_notification') &&
         !serialized.includes('"call_id":"chat-notice"');
       const schedule =
         serialized.includes('成员恢复轮') &&
-        toolList.includes('"name":"automation"') &&
+        canSchedule &&
         !serialized.includes('"call_id":"chat-schedule"') &&
         !serialized.includes('删除后保留轮');
+      const discoverAutomation =
+        schedule && !serialized.includes('"call_id":"find-automation"')
+          ? {
+              type: 'response.output_item.done',
+              item: {
+                id: `function-${requests.length}`,
+                type: 'tool_search_call',
+                execution: 'client',
+                call_id: 'find-automation',
+                arguments: { query: 'automation' }
+              }
+            }
+          : undefined;
       const report =
         notify && briefing.appId && toolList.includes('"name":"run_command"')
           ? [
@@ -267,6 +281,7 @@ export async function startResponsesServer(
         callback ??
         reportCall ??
         commandCall ??
+        discoverAutomation ??
         (notify || schedule
           ? {
               type: 'response.output_item.done',

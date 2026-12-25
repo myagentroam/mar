@@ -2306,7 +2306,7 @@ describe('Node hosted conversation watch', () => {
     ).resolves.toEqual({ deletedConversationId: conversationId });
   });
 
-  it('lists draft model options and honors an allowed model when creating', async () => {
+  it('lists all granted chat models and honors a non-preferred choice when creating', async () => {
     const fixture = await watchFixture();
     await seedUpgradeVersion(fixture.database, fixture.store, {
       allowedModels: [
@@ -2332,7 +2332,8 @@ describe('Node hosted conversation watch', () => {
     const catalog = [
       personal,
       model,
-      { ...modelTwo, id: 'excluded' },
+      { ...modelTwo, id: 'granted' },
+      { ...modelTwo, id: 'excluded', enabled: false },
       { ...personal, id: 'aux', conversationModel: false }
     ];
     const options = await operations['conversation.runtime.model-options']!({
@@ -2342,7 +2343,7 @@ describe('Node hosted conversation watch', () => {
       __marAgentModels: catalog
     });
     expect(options).toMatchObject({
-      models: [{ id: 'own', hostedPersonal: true }, { id: 'model-1' }],
+      models: [{ id: 'own', hostedPersonal: true }, { id: 'model-1' }, { id: 'granted' }],
       defaultModelId: 'model-1'
     });
     expect(JSON.stringify(options)).not.toContain('unknownExtension');
@@ -2381,14 +2382,14 @@ describe('Node hosted conversation watch', () => {
       operations['conversation.runtime.create']!({
         templateId: template.id,
         clientRequestId: 'create-selected-model',
-        modelId: 'model-2',
+        modelId: 'granted',
         __requestUserId: 7,
         __template: template,
-        __marAgentModels: [model, modelTwo]
+        __marAgentModels: catalog
       })
-    ).resolves.toMatchObject({ conversation: { modelId: 'model-2' } });
+    ).resolves.toMatchObject({ conversation: { modelId: 'granted' } });
     expect(fixture.runtime.createSession).toHaveBeenCalledWith(
-      expect.objectContaining({ defaultModelId: 'model-2' })
+      expect.objectContaining({ defaultModelId: 'granted' })
     );
     await expect(
       operations['conversation.runtime.create']!({
@@ -2489,7 +2490,7 @@ describe('Node hosted conversation watch', () => {
     );
   });
 
-  it('returns an empty model range when the latest version allows no available model', async () => {
+  it('keeps granted models across publication and rejects upgrades without grants', async () => {
     const fixture = await watchFixture();
     const conversationId = await createConversation(fixture);
     await seedUpgradeVersion(fixture.database, fixture.store, {
@@ -2504,6 +2505,13 @@ describe('Node hosted conversation watch', () => {
         __requestUserId: 7,
         __marAgentModels: [model]
       })
+    ).resolves.toMatchObject({ models: [{ id: model.id }] });
+    await expect(
+      operations['conversation.runtime.get']!({
+        conversationId,
+        __requestUserId: 7,
+        __marAgentModels: []
+      })
     ).resolves.toMatchObject({ models: [] });
 
     await expect(
@@ -2513,7 +2521,7 @@ describe('Node hosted conversation watch', () => {
         prompt: 'This must not start a new Run.',
         attachmentIds: [],
         __requestUserId: 7,
-        __marAgentModels: [model]
+        __marAgentModels: []
       })
     ).rejects.toThrow('CONVERSATION_UPGRADE_FAILED');
   });

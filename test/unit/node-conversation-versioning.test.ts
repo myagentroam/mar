@@ -67,48 +67,56 @@ describe('Node hosted conversation runtime', () => {
     });
   });
 
-  it('atomically upgrades at the next Run boundary and keeps history, uploads and output directories', async () => {
-    const fixture = await runtimeFixture();
-    const conversation = await createConversation(fixture);
-    const paths = fixture.store.pathsForConversation(7, conversation.id);
-    await writeFile(join(paths.filesDirectory, 'input.txt'), 'input');
-    await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
-    await seedVersion(fixture, 'version-2', 2, {
-      ...draft,
-      allowedModels: [{ modelId: 'model-2', name: 'Model Two' }],
-      defaultModelId: 'model-2'
-    });
-    await fixture.service.operations()['conversation.runtime.message']!({
-      conversationId: conversation.id,
-      clientMessageId: 'message-upgrade',
-      prompt: 'Use the new version.',
-      attachmentIds: [],
-      __requestUserId: 7,
-      __marAgentModel: modelTwo,
-      __marAgentModels: [modelOne, modelTwo]
-    });
+  it.each([
+    { selection: 'implicit', input: {}, expected: modelOne.id },
+    { selection: 'explicit', input: { modelId: modelTwo.id }, expected: modelTwo.id }
+  ])(
+    'atomically upgrades with an $selection model selection and keeps history, uploads and output directories',
+    async ({ input, expected }) => {
+      const fixture = await runtimeFixture();
+      const conversation = await createConversation(fixture);
+      const paths = fixture.store.pathsForConversation(7, conversation.id);
+      await writeFile(join(paths.filesDirectory, 'input.txt'), 'input');
+      await writeFile(join(paths.filesDirectory, 'result.txt'), 'result');
+      await seedVersion(fixture, 'version-2', 2, {
+        ...draft,
+        allowedModels: [{ modelId: 'model-2', name: 'Model Two' }],
+        defaultModelId: 'model-2'
+      });
+      await fixture.service.operations()['conversation.runtime.message']!({
+        conversationId: conversation.id,
+        clientMessageId: 'message-upgrade',
+        prompt: 'Use the new version.',
+        attachmentIds: [],
+        __requestUserId: 7,
+        ...input,
+        __marAgentModels: [modelOne, modelTwo]
+      });
 
-    expect(fixture.runtime.startRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        systemInstruction: expect.stringContaining('Host mounts control file access.'),
-        modelId: 'model-2',
-        webAccess: false
-      })
-    );
-    expect(
-      fixture.database.raw
-        .prepare('SELECT active_version_id,status,model_id FROM hosted_conversations WHERE id=?')
-        .get(conversation.id)
-    ).toEqual({
-      active_version_id: 'version-2',
-      status: 'ACTIVE',
-      model_id: 'model-2'
-    });
-    await expect(readFile(join(paths.filesDirectory, 'input.txt'), 'utf8')).resolves.toBe('input');
-    await expect(readFile(join(paths.filesDirectory, 'result.txt'), 'utf8')).resolves.toBe(
-      'result'
-    );
-  });
+      expect(fixture.runtime.startRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          systemInstruction: expect.stringContaining('Host mounts control file access.'),
+          modelId: expected,
+          webAccess: false
+        })
+      );
+      expect(
+        fixture.database.raw
+          .prepare('SELECT active_version_id,status,model_id FROM hosted_conversations WHERE id=?')
+          .get(conversation.id)
+      ).toEqual({
+        active_version_id: 'version-2',
+        status: 'ACTIVE',
+        model_id: expected
+      });
+      await expect(readFile(join(paths.filesDirectory, 'input.txt'), 'utf8')).resolves.toBe(
+        'input'
+      );
+      await expect(readFile(join(paths.filesDirectory, 'result.txt'), 'utf8')).resolves.toBe(
+        'result'
+      );
+    }
+  );
 
   it('keeps the old version when the upgraded Run cannot start', async () => {
     const fixture = await runtimeFixture();

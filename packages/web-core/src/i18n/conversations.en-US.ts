@@ -40,7 +40,7 @@ export const conversationsEnUS = {
     eyebrow: 'Chat',
     title: 'Start from an environment',
     summary:
-      'Each conversation is isolated. Your environment determines which files, models, and tools are available.',
+      'Each conversation is isolated. Your environment determines which files and tools are available. You can choose any chat model you have access to.',
     chooseTemplate: 'Choose environment',
     chooseTemplateLabel: 'Choose environment:',
     chooseTemplateHint:
@@ -195,7 +195,7 @@ export const conversationsEnUS = {
     personalModels: 'Personal models',
     organizationModels: 'Organization models',
     model: 'Model',
-    modelUnavailable: 'The current environment has no available models; sending is disabled.',
+    modelUnavailable: 'No chat models are available. You can’t send messages.',
     modelOptionsRetry: 'Could not load models. Retry',
     loadedTemplateNamed: 'Loaded environment “{name}”',
     send: 'Send',

@@ -410,6 +410,18 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       201
     );
     const optionsPath = `/api/nodes/${nodeId}/conversation-templates/${templateId}/model-options`;
+    // A grant changes Chat choices without editing or republishing the template.
+    const direct = await writeJson<{ model: { id: string } }>(
+      admin,
+      'POST',
+      '/api/admin/mar-agent/models',
+      { ...hostedModel, name: 'Direct grant E2E' },
+      201
+    );
+    const directGrant = await resources.createGrant(adminUserId, 'MODEL', direct.model.id, null, {
+      targetType: 'USER',
+      targetUserId: adminUserId
+    });
     const mine = await readJson<{
       models: Array<{ id: string; hostedPersonal?: boolean }>;
       defaultModelId: string;
@@ -418,8 +430,25 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(mine.models).toContainEqual(
       expect.objectContaining({ id: ownModel.model.id, hostedPersonal: true })
     );
+    const granted = mine.models.find((model) => model.id === direct.model.id);
+    expect(granted).toBeDefined();
+    expect(granted).not.toHaveProperty('hostedPersonal');
     const theirs = await readJson<{ models: Array<{ id: string }> }>(member.context, optionsPath);
     expect(theirs.models.map((model) => model.id)).toEqual([modelId]);
+    await resources.removeGrant(adminUserId, directGrant);
+    const revoked = await readJson<typeof mine>(admin.context, optionsPath);
+    expect(revoked.models.map((model) => model.id)).not.toContain(direct.model.id);
+    const sharedGrant = await resources.createGrant(
+      adminUserId,
+      'MODEL',
+      direct.model.id,
+      null,
+      templateGrant
+    );
+    const shared = await readJson<typeof mine>(member.context, optionsPath);
+    expect(shared.models.map((model) => model.id)).toContain(direct.model.id);
+    expect(shared.defaultModelId).toBe(modelId);
+    await resources.removeGrant(adminUserId, sharedGrant);
 
     const project = await writeJson<{ id: string }>(
       admin,
@@ -1077,7 +1106,9 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(upgradedRequests).toContain('cr-speech-tools-tts');
     expect(upgradedRequests).toContain('mar_browser');
     expect(upgradedRequests).toContain('mar-browser-use');
-    expect(upgradedRequests).not.toMatch(/playwright-cli|MAR_PLAYWRIGHT|--mar-resource/);
+    // Unrestricted Chat keeps the isolated CLI even when the shared SDK is available.
+    expect(upgradedRequests).toContain('playwright-cli');
+    expect(upgradedRequests).not.toMatch(/MAR_PLAYWRIGHT|--mar-resource/);
     expect(upgradedRequests).not.toMatch(/hosted-(asr|tts)-fixture/u);
     const resumedWorkCommand = upgradedSnapshot.turns
       .flatMap((turn) => turn.items)
@@ -1230,7 +1261,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(recoveredMember.conversation.status).toBe('ACTIVE');
     const memberRequest = JSON.stringify(modelRequests.slice(requestsBeforeMemberRun));
     expect(memberRequest).toContain('playwright-cli');
-    expect(memberRequest).not.toMatch(/mar_browser|mar-browser-use/);
+    expect(memberRequest).toContain('mar-browser-use');
+    expect(memberRequest).not.toMatch(/mar_browser|MAR_PLAYWRIGHT|--mar-resource/);
     // A member with only template access must be able to use the entire lease lifecycle.
     const memberClient = await openWorkbenchWatch(browser, webUrl, member.cookie);
     try {

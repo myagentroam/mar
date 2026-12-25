@@ -314,7 +314,7 @@ describe('Node hosted conversation template switch', () => {
     const rejected = expect(reading).rejects.toThrow('CONVERSATION_TEMPLATE_CONFLICT');
     try {
       await entered.promise;
-      await f.switchTemplate(f.request);
+      await f.switchTemplate({ ...f.request, __marAgentModels: [modelTwo] });
       release.resolve();
       await rejected;
       expect(f.store.requireConversation(7, f.conversation.id)).toMatchObject({
@@ -352,10 +352,10 @@ describe('Node hosted conversation template switch', () => {
           sessionId: f.conversation.sessionId,
           templateId: 'template-2',
           activeVersionId: 'office-v1',
-          modelId: 'model-2'
+          modelId: 'model-1'
         },
         template: { id: 'template-2', name: 'Office', currentVersionId: 'office-v1' },
-        models: [{ id: 'model-2' }]
+        models: [{ id: 'model-1' }, { id: 'model-2' }]
       });
       expect(JSON.stringify(result)).not.toContain('secret-');
       expect(f.runtime.createSession).toHaveBeenCalledOnce();
@@ -378,7 +378,7 @@ describe('Node hosted conversation template switch', () => {
       expect(f.runtime.startRun).toHaveBeenCalledWith(
         expect.objectContaining({
           sessionId: f.conversation.sessionId,
-          modelId: 'model-2',
+          modelId: 'model-1',
           pathMounts: expect.arrayContaining([
             expect.objectContaining({
               logicalPath: '/workspace',
@@ -398,7 +398,7 @@ describe('Node hosted conversation template switch', () => {
     }
   });
 
-  it('keeps the current model when the target permits it', async () => {
+  it('keeps the current model when it is also the target default', async () => {
     const f = await fixture();
     await seedVersion(f, 'office-v2', 2, {
       ...f.target,

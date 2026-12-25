@@ -166,7 +166,7 @@ describe('Node hosted conversation runtime', () => {
     expect(readImage).not.toHaveBeenCalled();
   });
 
-  it('matches template permissions and preferred selection by configuration ID', async () => {
+  it('preserves authorized configurations and matches preferences by configuration ID', async () => {
     const fixture = await runtimeFixture({
       versionDraft: {
         ...draft,
@@ -189,7 +189,11 @@ describe('Node hosted conversation runtime', () => {
       __requestUserId: 7,
       __marAgentModels: [modelOneAlternative, modelTwo, modelOne]
     })) as { models: readonly { id: string }[] };
-    expect(snapshot.models.map((model) => model.id)).toEqual(['model-2', 'model-1']);
+    expect(snapshot.models.map((model) => model.id)).toEqual([
+      'model-1-alternative',
+      'model-2',
+      'model-1'
+    ]);
 
     await fixture.service.operations()['conversation.runtime.config.update']!({
       conversationId: conversation.id,
@@ -218,7 +222,7 @@ describe('Node hosted conversation runtime', () => {
     );
   });
 
-  it('does not convert upstream IDs or admit a same-upstream configuration during fallback', async () => {
+  it('falls back in catalog order without mistaking upstream IDs for configuration IDs', async () => {
     const legacy = await runtimeFixture({
       versionDraft: {
         ...draft,
@@ -226,9 +230,7 @@ describe('Node hosted conversation runtime', () => {
         defaultModelId: 'model-one'
       }
     });
-    await expect(createConversation(legacy, [modelOne])).rejects.toThrow(
-      'CONVERSATION_MODEL_NOT_AVAILABLE'
-    );
+    expect((await createConversation(legacy, [modelTwo, modelOne])).modelId).toBe(modelTwo.id);
 
     const fixture = await runtimeFixture({
       versionDraft: {
@@ -248,11 +250,11 @@ describe('Node hosted conversation runtime', () => {
       __requestUserId: 7,
       __marAgentModels: [modelOne, modelTwo]
     })) as { models: readonly { id: string }[] };
-    expect(snapshot.models.map((candidate) => candidate.id)).toEqual(['model-2']);
+    expect(snapshot.models.map((candidate) => candidate.id)).toEqual(['model-1', 'model-2']);
     await expect(
       fixture.service.operations()['conversation.runtime.config.update']!({
         conversationId: conversation.id,
-        modelId: 'model-1',
+        modelId: 'model-1-alternative',
         __requestUserId: 7,
         __marAgentModels: [modelOne, modelTwo]
       })
@@ -442,7 +444,10 @@ describe('Node hosted conversation runtime', () => {
       run: null,
       turns: [],
       files: [],
-      models: [{ id: 'model-1', modelId: 'model-one' }],
+      models: [
+        { id: 'model-1', modelId: 'model-one' },
+        { id: 'model-2', modelId: 'model-two' }
+      ],
       error: null,
       snapshotSequence: 0
     });
@@ -484,7 +489,7 @@ describe('Node hosted conversation runtime', () => {
       id: 'model-1',
       credential: { type: 'INLINE_API_KEY', value: 'secret-1' }
     });
-    expect(created.models.map((model) => model.id)).toEqual(['model-1']);
+    expect(created.models.map((model) => model.id)).toEqual(['model-1', 'model-2']);
     expect(created.pathMounts).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ logicalPath: '/workspace', writable: false }),
@@ -531,7 +536,10 @@ describe('Node hosted conversation runtime', () => {
         clientMessageId: 'message-1',
         prompt: 'Create a report.',
         webAccess: false,
-        models: [expect.objectContaining({ id: 'model-1' })]
+        models: [
+          expect.objectContaining({ id: 'model-1' }),
+          expect.objectContaining({ id: 'model-2' })
+        ]
       })
     );
     const runInput = fixture.runtime.startRun.mock.calls[0]![0];

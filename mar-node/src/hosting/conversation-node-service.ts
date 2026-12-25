@@ -16,7 +16,8 @@ import {
 } from '@myagentroam/protocol';
 import {
   ConversationTemplates,
-  allowedModels,
+  conversationModels,
+  requiresModelReselection,
   selectModel,
   networkModels,
   runtimeModels,
@@ -413,9 +414,7 @@ export class ConversationNodeService {
       template.currentVersionId,
       template.id
     );
-    const models = allowedModels(version, runtimeModels(payload.models)).filter(
-      (model) => model.conversationModel !== false
-    );
+    const models = conversationModels(runtimeModels(payload.models));
     const selected = models.length === 0 ? undefined : selectModel(version, models);
     return conversationModelOptionsSchema.parse({
       models: networkModels(models, version.draft.networkMode).map(modelSummary),
@@ -515,13 +514,6 @@ export class ConversationNodeService {
       template.currentVersionId!,
       template.id
     );
-    if (
-      requestedModelId !== undefined &&
-      !allowedModels(version, models).some(
-        (model) => model.id === requestedModelId && model.conversationModel !== false
-      )
-    )
-      throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
     const selected = selectModel(version, models, requestedModelId);
     const conversationId = this.id();
     const prepared = await this.options.store.prepareConversationEnvironment(
@@ -543,7 +535,7 @@ export class ConversationNodeService {
         workspaceDirectory: version.templateDirectory,
         systemInstruction: systemInstruction(version),
         defaultModelId: selected.id,
-        models: networkModels(allowedModels(version, models), version.draft.networkMode),
+        models: networkModels(models, version.draft.networkMode),
         ...(runtimeScopeId === undefined ? {} : { runtimeScopeId }),
         pathMounts,
         processExecutor
@@ -724,17 +716,10 @@ export class ConversationNodeService {
       version.id === activeVersionId
         ? version
         : await this.templates.loadTemplateVersion(activeVersionId, templateId);
-    const models = networkModels(
-      allowedModels(version, availableModels),
-      version.draft.networkMode
-    ).filter((model) => model.conversationModel !== false);
-    if (
-      models.length > 0 &&
-      availableModels.find((model) => model.id === conversation.modelId)?.conversationModel !==
-        false
-    ) {
+    const models = networkModels(conversationModels(availableModels), version.draft.networkMode);
+    if (models.length > 0 && !requiresModelReselection(availableModels, conversation.modelId)) {
       const configuredModelId = conversation.modelId;
-      const selected = selectModel(version, availableModels, conversation.modelId);
+      const selected = selectModel(version, availableModels, undefined, conversation.modelId);
       if (selected.id !== conversation.modelId)
         conversation = await this.options.store.updateConversation(conversation.id, (current) =>
           current.templateId === templateId &&
@@ -1249,12 +1234,12 @@ export class ConversationNodeService {
         template.id
       );
       const models = networkModels(
-        allowedModels(version, runtimeModels(payload.models)),
+        conversationModels(runtimeModels(payload.models)),
         version.draft.networkMode
-      ).filter((model) => model.conversationModel !== false);
+      );
       let saved = current;
       if (!unchanged) {
-        const selected = selectModel(version, models, current.modelId);
+        const selected = selectModel(version, models, undefined, current.modelId);
         const paths = this.options.store.pathsForConversation(payload.userId, current.id);
         const scratch = await this.options.store.prepareScratch(current);
         this.templates.pathMounts(paths, version, scratch);
@@ -1339,8 +1324,6 @@ export class ConversationNodeService {
     );
     const models = runtimeModels(payload.models);
     const selected = selectModel(version, models, input.modelId);
-    // A fallback is valid for a stale saved preference, not for an explicit switch.
-    if (selected.id !== input.modelId) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
     const updatedAt = this.now();
     const saved = await this.options.store.updateConversation(conversation.id, (current) => ({
       ...current,

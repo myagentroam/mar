@@ -62,7 +62,7 @@ export type TemplateDraftSnapshot = Omit<
 
 interface TemplateModelPolicy {
   /** Configuration primary keys only, never upstream provider model IDs. */
-  readonly allowedIds: readonly string[];
+  readonly preferredIds: readonly string[];
   readonly defaultId: string;
 }
 
@@ -259,7 +259,7 @@ export class ConversationTemplates {
       sourceWorkspacePath: snapshot.sourceWorkspacePath,
       draft,
       modelPolicy: {
-        allowedIds: allowedModels.map((model) => model.modelId),
+        preferredIds: allowedModels.map((model) => model.modelId),
         defaultId: defaultModelId
       }
     };
@@ -272,17 +272,17 @@ export function runtimeModels(value: unknown): readonly MarAgentRuntimeModelConf
     .parse(value) as unknown as readonly MarAgentRuntimeModelConfiguration[];
 }
 
-export function allowedModels(
-  version: TemplateVersionSnapshot,
-  models: readonly MarAgentRuntimeModelConfiguration[]
-): readonly MarAgentRuntimeModelConfiguration[] {
-  const allowed = new Set(version.modelPolicy.allowedIds);
-  return models.filter(
-    (model) =>
-      model.enabled &&
-      (allowed.has(model.id) ||
-        (model.hostedPersonal === true && model.conversationModel !== false))
-  );
+/** Server owns model access. The published template supplies preferences, not grants. */
+export function conversationModels(models: readonly MarAgentRuntimeModelConfiguration[]) {
+  return models.filter((model) => model.enabled && model.conversationModel !== false);
+}
+
+/** In the current environment a purpose change requires reselection, unlike a missing grant. */
+export function requiresModelReselection(
+  models: readonly MarAgentRuntimeModelConfiguration[],
+  modelId: string
+): boolean {
+  return models.find((model) => model.id === modelId)?.conversationModel === false;
 }
 
 export function selectModel(
@@ -291,34 +291,22 @@ export function selectModel(
   requestedModelId?: string,
   previousModelId?: string
 ): MarAgentRuntimeModelConfiguration {
-  const available = allowedModels(version, models).filter(
-    (model) => model.conversationModel !== false
-  );
-  // A template default is a preference, not an explicit or previously selected model.
+  const available = conversationModels(models);
   if (requestedModelId !== undefined) {
     const requested = available.find((candidate) => candidate.id === requestedModelId);
-    if (requested !== undefined) return requested;
-    if (
-      models.some(
-        (candidate) => candidate.id === requestedModelId && candidate.conversationModel === false
-      )
-    )
-      throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
+    if (!requested) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
+    return requested;
   }
-  // On publication, keep an implicit selection only if the new policy still permits it.
-  if (requestedModelId === undefined && previousModelId !== undefined) {
-    const previous = available.find((candidate) => candidate.id === previousModelId);
-    if (previous) return previous;
-  }
+  const previous = available.find((candidate) => candidate.id === previousModelId);
+  if (previous) return previous;
   const defaultModel = available.find(
     (candidate) => candidate.id === version.modelPolicy.defaultId
   );
   if (defaultModel !== undefined) return defaultModel;
   const model =
-    version.modelPolicy.allowedIds
-      .map((allowedId) => available.find((candidate) => candidate.id === allowedId))
-      .find((candidate) => candidate !== undefined) ??
-    available.find((candidate) => candidate.hostedPersonal);
+    version.modelPolicy.preferredIds
+      .map((preferredId) => available.find((candidate) => candidate.id === preferredId))
+      .find((candidate) => candidate !== undefined) ?? available[0];
   if (model === undefined) throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
   return model;
 }
@@ -327,8 +315,9 @@ export function networkModels(
   models: readonly MarAgentRuntimeModelConfiguration[],
   networkMode: ConversationTemplateDraft['networkMode']
 ): readonly MarAgentRuntimeModelConfiguration[] {
-  if (networkMode !== 'NONE') return models;
-  return models.map((model): MarAgentRuntimeModelConfiguration =>
+  const enabled = models.filter((model) => model.enabled);
+  if (networkMode !== 'NONE') return enabled;
+  return enabled.map((model): MarAgentRuntimeModelConfiguration =>
     model.hostedWebSearch ? { ...model, hostedWebSearch: false } : model
   );
 }

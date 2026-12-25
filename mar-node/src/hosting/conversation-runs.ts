@@ -38,7 +38,7 @@ import {
   conversationGeneratedImagesDisplayDirectory
 } from '../runner/mar-agent/generated-images.js';
 import {
-  allowedModels,
+  requiresModelReselection,
   selectModel,
   networkModels,
   systemInstruction,
@@ -401,7 +401,9 @@ export class ConversationRuns {
         conversation.activeVersionId,
         conversation.templateId
       );
-      selected = selectModel(version, models, input.modelId ?? conversation.modelId);
+      if (input.modelId === undefined && requiresModelReselection(models, conversation.modelId))
+        throw new Error('CONVERSATION_MODEL_NOT_AVAILABLE');
+      selected = selectModel(version, models, input.modelId, conversation.modelId);
     }
     assertSupportedEffort(selected, input.reasoningEffort);
     // The Node may observe a new publication after Server preparation. Never widen the selected version.
@@ -625,7 +627,7 @@ export class ConversationRuns {
         access: 'auto',
         modelId: selected.id,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
-        models: networkModels(allowedModels(version, models), version.draft.networkMode),
+        models: networkModels(models, version.draft.networkMode),
         ...(payload.searchBackendAvailable === undefined
           ? {}
           : { searchBackendAvailable: payload.searchBackendAvailable }),

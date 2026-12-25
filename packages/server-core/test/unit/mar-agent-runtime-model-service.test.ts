@@ -39,11 +39,9 @@ function model(
 }
 
 describe('Server MAR Agent runtime model service', () => {
-  it('only marks personal chat models for enterprise hosted contexts', async () => {
-    let enterprise = false;
+  it('marks personal models for display only in hosted contexts', async () => {
     const modelConfig = model('own', { type: 'INLINE_API_KEY', value: 'key' });
     const service = new MarAgentRuntimeModelService({
-      allowHostedPersonal: async () => enterprise,
       models: {
         storedConfigurationsForUser: async (_userId, include) => [
           include ? { ...modelConfig, hostedPersonal: true as const } : modelConfig
@@ -58,8 +56,6 @@ describe('Server MAR Agent runtime model service', () => {
       })
     });
     const context = { userId: 7, nodeId: 'n', workspaceId: 'w', scene: 'HOSTED' as const };
-    expect((await service.prepare(context)).models[0]).not.toHaveProperty('hostedPersonal');
-    enterprise = true;
     expect((await service.prepare(context)).models[0]).toMatchObject({
       id: 'own',
       hostedPersonal: true
