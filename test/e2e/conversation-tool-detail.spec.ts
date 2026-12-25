@@ -2270,26 +2270,26 @@ test('File deliveries appear after the final reply only on success', async ({ pa
     await expect(cards).toHaveCount(
       ['running', 'failed'].includes(scene) ? 0 : scene === 'single' ? 1 : 3
     );
-    await expect(timeline.locator('.artifact')).toHaveCount(
-      ['running', 'failed'].includes(scene) ? 0 : 1
+    await expect(timeline.locator('.artifact')).toHaveCount(await cards.count());
+    if (scene === 'failed' || scene === 'running') continue;
+    expect((await cards.first().boundingBox())!.y).toBeGreaterThan(
+      (await timeline.locator('.agent-markdown').last().boundingBox())!.y
     );
-    if (scene === 'failed') continue;
-    if (scene !== 'running')
-      expect((await cards.first().boundingBox())!.y).toBeGreaterThan(
-        (await timeline.locator('.agent-markdown').last().boundingBox())!.y
-      );
-    if (scene !== 'running') {
-      const last = await cards.last().boundingBox();
-      const list = await timeline.locator('.artifact').boundingBox();
-      expect(last!.width).toBeGreaterThan(list!.width * 0.9);
+    const list = (await timeline.locator('.file-list').boundingBox())!;
+    let bottom = list.y;
+    for (const card of await cards.all()) {
+      const box = (await card.boundingBox())!;
+      expect(box.width).toBeCloseTo(list.width, 0);
+      expect(box.y).toBeGreaterThanOrEqual(bottom);
+      bottom = box.y + box.height;
     }
-    if (scene === 'multiple' || scene === 'mobile' || scene === 'mixed') {
-      const [first, second, third] = await cards.evaluateAll((rows) =>
-        rows.map((row) => row.getBoundingClientRect().toJSON())
+    if (scene === 'mobile') {
+      const longFile = cards.nth(1);
+      expect(await longFile.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await longFile.getByRole('button', { name: '渠道预算明细' }).click();
+      await expect(page.getByTestId('opened-file')).toHaveText(
+        JSON.stringify(['reports/' + 'quarterly'.repeat(16) + '.xlsx', false])
       );
-      expect(second.y === first.y).toBe(scene !== 'mobile');
-      expect(third.x).toBe(first.x);
-      expect(third.y).toBeGreaterThan(first.y);
     }
     if (scene === 'mixed') {
       await expect(timeline.getByRole('link', { name: /ZIP/ })).toBeVisible();
@@ -2303,7 +2303,9 @@ test('File deliveries appear after the final reply only on success', async ({ pa
   }
 });
 
-test('File deliveries lay out odd file and image groups independently', async ({ page }) => {
+test('File deliveries keep images in delivery order with compact, aligned icons', async ({
+  page
+}) => {
   await page.setViewportSize({ width: 960, height: 1100 });
   await page.route('**/api/delivery/**', (route) =>
     route.fulfill({
@@ -2317,34 +2319,30 @@ test('File deliveries lay out odd file and image groups independently', async ({
   const rows = page.locator('.file-delivery');
   await expect(rows.locator('strong')).toHaveText([
     '销售看板',
-    '渠道预算明细',
-    '季度复盘汇报',
     '月度收入',
+    '渠道预算明细',
     '月度订单',
+    '季度复盘汇报',
     '用户增长'
   ]);
   await expect(rows.locator('img[data-image-state=ready]')).toHaveCount(3);
-  const [first, second, last, chart, other, single] = await rows.evaluateAll((items) =>
-    items.map((item) => item.getBoundingClientRect().toJSON())
-  );
-  expect(first.y).toBe(second.y);
-  expect(last.width).toBeGreaterThan(first.width * 2);
-  expect(chart.y).toBeGreaterThanOrEqual(last.bottom);
-  expect(chart.y).toBe(other.y);
-  expect(single.width).toBe(last.width);
+  await expect(rows.locator('img').first()).toHaveCSS('object-fit', 'cover');
   const checkAlignment = async () => {
-    const offsets = await rows
-      .locator('img, .file-caption')
-      .evaluateAll((items) =>
-        items.map(
-          (item) =>
-            item.getBoundingClientRect().left - item.closest('li')!.getBoundingClientRect().left
-        )
-      );
-    expect(offsets.every((offset) => Math.abs(offset) < 1)).toBe(true);
+    const boxes = await rows.evaluateAll((items) =>
+      items.map((item) => ({
+        row: item.getBoundingClientRect().toJSON(),
+        title: item.querySelector('strong')!.getBoundingClientRect().left,
+        image: item.querySelector('img')?.getBoundingClientRect().width
+      }))
+    );
+    for (const [i, box] of boxes.entries()) {
+      expect(box.title).toBe(boxes[0].title);
+      expect(box.row.height).toBe(boxes[0].row.height);
+      if (i) expect(box.row.top).toBeGreaterThan(boxes[i - 1].row.bottom);
+      if (box.image !== undefined) expect(box.image).toBeLessThanOrEqual(44);
+    }
   };
   await checkAlignment();
-  expect(first.height).toBeLessThan(chart.height);
   await page.setViewportSize({ width: 390, height: 1200 });
   await expect
     .poll(() =>
@@ -2372,31 +2370,47 @@ test('File deliveries stay separate from the app and keep the latest eligible re
     `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&mini-app-artifact=draft&locale=zh-CN&theme=dark`
   );
   const files = page.locator('.file-delivery');
-  const chart = files.nth(2).getByRole('img');
+  const chart = files.nth(1).getByRole('img');
   await expect(chart).toBeVisible();
   await expect(chart).toHaveAttribute(
     'src',
     '/api/delivery/charts/one.png?maxWidth=320&maxHeight=240'
   );
-  await expect(files.nth(3).locator('.file-type-icon')).toBeVisible();
+  await expect(files.nth(2).locator('.file-type-icon')).toBeVisible();
   await expect(files.locator('strong')).toHaveText([
     'Dashboard',
-    'Slides',
     'Chart',
-    'Second chart'
+    'Second chart',
+    'Slides'
   ]);
-  await expect(page.locator('.artifact')).toHaveCount(2);
+  await expect(page.locator('.artifact')).toHaveCount(5);
   const app = page.locator('.artifact').filter({ hasText: 'Delivery probe' });
   await expect(app).toHaveCount(1);
   await expect(app.locator('.file-delivery')).toHaveCount(0);
-  await expect(page.locator('.artifact').filter({ has: files })).toHaveCount(1);
-  await expect(files.nth(2)).toContainText('charts/one.png');
-  await expect(files.nth(3)).toContainText('other/one.png');
+  await expect(page.locator('.artifact.file-delivery')).toHaveCount(4);
+  await expect(files.nth(1)).toContainText('charts/one.png');
+  await expect(files.nth(2)).toContainText('other/one.png');
   const columns = () =>
     files.evaluateAll((rows) => new Set(rows.map((row) => row.getBoundingClientRect().x)).size);
+  const checkGaps = async () => {
+    const gaps = await page
+      .locator('.artifact')
+      .evaluateAll((cards) =>
+        cards
+          .slice(1)
+          .map(
+            (card, i) => card.getBoundingClientRect().top - cards[i].getBoundingClientRect().bottom
+          )
+      );
+    expect(gaps).toHaveLength(4);
+    for (const gap of gaps) expect(gap).toBeCloseTo(8, 3);
+  };
   expect(await columns()).toBe(1);
+  await checkGaps();
   await page.setViewportSize({ width: 960, height: 840 });
-  await expect.poll(columns).toBe(2);
+  await checkGaps();
+  await expect.poll(columns).toBe(1);
+  expect((await files.first().boundingBox())!.width).toBe((await app.boundingBox())!.width);
   expect((await files.last().boundingBox())!.width).toBe(
     (await files.first().boundingBox())!.width
   );
@@ -2412,12 +2426,14 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await expect(title).toHaveCSS('cursor', 'pointer');
   await expect(title).toHaveCSS('text-decoration-line', 'none');
   await expect(title).not.toHaveCSS('color', initial);
+  await expect(page.getByRole('tooltip')).toHaveText('reports/dashboard.html');
+  await expect(title).toHaveAccessibleDescription('reports/dashboard.html');
   await title.press('Enter');
   await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', false]));
   await chart.click();
   await expect(result).toHaveText(JSON.stringify(['charts/one.png', false]));
   await files
-    .nth(3)
+    .nth(2)
     .locator('.file-type-icon')
     .click({ modifiers: ['Control'] });
   await expect(result).toHaveText(JSON.stringify(['other/one.png', true]));
@@ -2427,7 +2443,7 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await preview.click({ modifiers: ['Control'] });
   await expect(result).toHaveText(JSON.stringify(['reports/dashboard.html', true]));
   await files
-    .nth(2)
+    .nth(1)
     .getByRole('button', { name: '预览' })
     .click({ modifiers: ['Meta'] });
   await expect(result).toHaveText(JSON.stringify(['charts/one.png', true]));
@@ -2448,6 +2464,7 @@ test('Mini App artifact starts extension confirmation only from its preview acti
   await expect(title).toHaveCSS('text-decoration-line', 'none');
   await expect(card.locator('.identity')).not.toHaveAttribute('title');
   const confirm = page.getByRole('button', { name: '开始预览' });
+  await card.locator('.artifact-icon').click();
   await title.click();
   await expect(confirm).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2471,7 +2488,9 @@ test('Mini App artifact previews its widget from the title or the preview action
   const card = page.locator('.artifact');
   await expect(card.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await card.getByRole('button', { name: 'Delivery probe', exact: true }).press('Enter');
+  const identity = card.getByRole('button', { name: 'Delivery probe', exact: true });
+  await expect(identity).toHaveAccessibleDescription(/Published.*Widget details/i);
+  await identity.press('Enter');
   await expect(page.getByRole('dialog', { name: 'Delivery probe' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2494,6 +2513,7 @@ test('Mini App artifact uses theme links and matching preview and publish contro
     const preview = card.getByRole('link', { name: '独立预览' });
     const publish = card.getByRole('button', { name: '发布', exact: true });
     await expect(publish).toBeVisible();
+    await page.mouse.move(1, 1);
     const color = await title.evaluate((el) => getComputedStyle(el).color);
     await title.hover();
     await expect(title).not.toHaveCSS('color', color);
@@ -2512,6 +2532,10 @@ test('Mini App artifact uses theme links and matching preview and publish contro
       await expect(action).not.toHaveCSS('outline-style', 'none');
     }
     await page.mouse.move(1, 1);
+    // Test the pressed style without letting a native link drag take over the pointer.
+    await preview.evaluate((link) =>
+      link.addEventListener('dragstart', (event) => event.preventDefault(), { once: true })
+    );
     for (const action of [embedded, preview, publish]) {
       const idle = await action.evaluate((el) => getComputedStyle(el).color);
       await action.hover();
@@ -2621,9 +2645,8 @@ test('Mini App artifact opens only on demand and switches surface without changi
     'href',
     `/apps/${appId}/snapshots/${snapshotId}/`
   );
-  await card.click();
   expect(refs).toEqual([]);
-  await actions.getByRole('button', { name: '预览', exact: true }).click();
+  await tile.click();
   const modal = page.getByRole('dialog', { name: 'Delivery probe' });
   const preview = modal.frameLocator('iframe');
   async function checkSurface(surface: string) {
@@ -2651,6 +2674,10 @@ test('Mini App artifact opens only on demand and switches surface without changi
   await page.keyboard.press('Escape');
   await expect(modal).not.toBeVisible();
   await expect(card).toBeVisible();
+  await actions.getByRole('button', { name: '预览', exact: true }).click();
+  await checkSurface('standalone');
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toBeVisible();
   const share = page.getByRole('button', { name: '分享', exact: true });
   const dialog = page.getByRole('dialog', { name: '分享' });
   for (const close of ['escape', 'button', 'escape']) {

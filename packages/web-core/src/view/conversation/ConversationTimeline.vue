@@ -664,7 +664,9 @@ const processBlocks = computed(() => {
   return conversationFileChangeResultBlocks(props.turns, blocks, props.runs);
 });
 // Use the full projection: pinned rows can be adjacent in the DOM but far apart in history.
-const turnStarts = computed(() => {
+const blockSpacing = computed(() => {
+  const adjacentDeliveries = new Set<string>();
+  let previousDelivery = false;
   const starts = new Set<string>();
   let previous: ConversationTurn | undefined;
   for (const block of processBlocks.value) {
@@ -676,9 +678,13 @@ const turnStarts = computed(() => {
         (turn.turnId ?? turn.id) !== (previous.turnId ?? previous.id))
     )
       starts.add(block.id);
+    const item = block.entries[0]?.displayItem;
+    const delivery = item?.type === 'item' && !!(item.files || item.miniApp);
+    if (delivery && previousDelivery && !starts.has(block.id)) adjacentDeliveries.add(block.id);
+    previousDelivery = delivery;
     previous = block.entries.at(-1)?.turn;
   }
-  return starts;
+  return { starts, adjacentDeliveries };
 });
 const synchronized = computed(() => props.synchronized ?? (props.nodeReady && !props.initializing));
 // Live observations have one presentation target, never every historical segment of a Run.
@@ -793,8 +799,11 @@ function openLinkedFile(
         v-bind="processBindings(block)"
         class="conversation-turn"
         :class="{
-          'starts-turn': turnStarts.has(block.id),
-          'is-flush': block.footerTurnId || block.id === processBlocks[0]?.id
+          'starts-turn': blockSpacing.starts.has(block.id),
+          'is-flush':
+            block.footerTurnId ||
+            block.id === processBlocks[0]?.id ||
+            blockSpacing.adjacentDeliveries.has(block.id)
         }"
       >
         <article

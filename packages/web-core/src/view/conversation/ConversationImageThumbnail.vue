@@ -53,12 +53,14 @@ function onImageEvent(event: Event): void {
 </script>
 
 <template>
-  <button
-    type="button"
+  <!-- Delivery cards already provide the preview button. -->
+  <component
+    :is="delivery ? 'span' : 'button'"
+    :type="delivery ? undefined : 'button'"
     class="conversation-user-image-button"
     :style="contentRevealStyle"
     :class="{ 'is-delivery': delivery, 'is-unavailable': status === 'failed' || !source }"
-    @click="open"
+    @click="!delivery && open($event)"
   >
     <img
       v-if="source && status !== 'failed'"
@@ -73,7 +75,7 @@ function onImageEvent(event: Event): void {
       @error="onImageEvent"
     />
     <MarIcon name="image" v-else class="conversation-image-fallback" aria-hidden="true" />
-  </button>
+  </component>
 </template>
 
 <style scoped>
@@ -94,15 +96,13 @@ function onImageEvent(event: Event): void {
   max-height: 120px;
   border-radius: 6px;
 }
-.conversation-user-image-button.is-delivery {
-  max-width: 100%;
-  max-height: 320px;
-  justify-self: start;
-  align-self: center;
-}
+.conversation-user-image-button.is-delivery,
 .is-delivery .conversation-user-image {
-  max-width: 100%;
-  max-height: 320px;
+  width: 100%;
+  height: 100%;
+}
+.conversation-user-image-button.is-delivery > img.conversation-user-image {
+  object-fit: cover;
 }
 .conversation-user-image-button.is-unavailable {
   min-width: 2.5rem;

@@ -26,6 +26,8 @@ const reports = [
   ['budget.xlsx', '渠道预算明细'],
   ['review.pptx', '季度复盘汇报']
 ];
+if (scene === 'mobile')
+  reports[1] = ['reports/' + 'quarterly'.repeat(16) + '.xlsx', '渠道预算明细'];
 if (scene === 'odd') {
   reports.splice(1, 0, ['revenue.png', '月度收入']);
   reports.splice(3, 0, ['orders.png', '月度订单']);
@@ -38,6 +40,7 @@ if (artifactProbe) {
   const draftOnly = artifactMode === 'draft' || artifactMode === 'extension';
   const manifest = {
     name: 'Delivery probe',
+    ...(artifactMode === 'widget' ? { description: 'Widget details' } : {}),
     ...(artifactMode === 'extension'
       ? { extension: { entry: 'extension.js' } }
       : {
