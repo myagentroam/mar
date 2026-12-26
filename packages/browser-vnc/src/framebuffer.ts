@@ -26,6 +26,12 @@ const MAX_RECT_HEIGHT = 256;
 
 function identical(frame: Raster, previous: Raster, region: Area, x = region.x, y = region.y) {
   const bytes = region.width * 3;
+  if (region.width === frame.width) {
+    const start = region.y * bytes,
+      source = y * bytes,
+      size = region.height * bytes;
+    return frame.rgb.compare(previous.rgb, source, source + size, start, start + size) === 0;
+  }
   for (let row = 0; row < region.height; row++) {
     const a = ((region.y + row) * frame.width + region.x) * 3;
     const b = ((y + row) * previous.width + x) * 3;
@@ -77,6 +83,17 @@ function changedAreas(
         continue;
       }
       const right = band && x < band.x ? band.x : frame.width;
+      // Check quiet bands and stationary rails once, not once per tile.
+      // Unchanged source pixels can still require a pending JPEG repair.
+      if (
+        base &&
+        !repairTile &&
+        (x === 0 || (band && x === band.x + band.width)) &&
+        identical(frame, base, { x, y, width: right - x, height })
+      ) {
+        x = right;
+        continue;
+      }
       const area = { x, y, width: Math.min(TILE, right - x), height };
       x += area.width;
       const changed = !base || !identical(frame, base, area);
@@ -156,37 +173,39 @@ function collectTileCoverage(
 
 // CDP reports the document offset, not the motion of nested scrollers. Vote with
 // a bounded set of distinctive horizontal samples. A vote never authorizes a copy.
-function inferScroll(frame: Raster, base: Raster) {
+function inferScroll(frame: Raster, base: Raster, hint: number, sampleWidth: number) {
   const stride = frame.width * 3;
+  const bytes = sampleWidth * 3;
+  // Repeated list rows vote for multiple offsets. Finish voting across the
+  // viewport rather than accepting the first repeated line to reach quorum.
   const votes = new Map<number, number>();
   let best = 0,
     score = 1;
   for (let i = 1; i <= 48; i++) {
     const y = Math.floor((frame.height * ((i * 17) % 49)) / 49);
-    const x = Math.floor((frame.width * (1 + ((i * 3) % 7))) / 8) * 3;
+    const x = Math.floor(((frame.width - sampleWidth) * ((i * 19) % 49)) / 49) * 3;
     const offset = y * stride + x;
-    const sample = frame.rgb.subarray(offset, offset + 48);
-    if (sample.equals(base.rgb.subarray(offset, offset + 48))) continue;
+    const sample = frame.rgb.subarray(offset, offset + bytes);
+    if (sample.equals(base.rgb.subarray(offset, offset + bytes))) continue;
     // Flat samples cannot distinguish a scrolling row from a background fill.
-    if (sample.subarray(3).equals(sample.subarray(0, 45))) continue;
+    if (sample.subarray(3).equals(sample.subarray(0, bytes - 3))) continue;
     const firstWord = sample.readUInt32LE(0),
-      middleWord = sample.readUInt32LE(24);
+      lastWord = sample.readUInt32LE(bytes - 4);
     for (let row = 0; row < frame.height; row++) {
       const source = row * stride + x;
       if (
         base.rgb.readUInt32LE(source) !== firstWord ||
-        base.rgb.readUInt32LE(source + 24) !== middleWord ||
-        !sample.equals(base.rgb.subarray(source, source + 48))
+        base.rgb.readUInt32LE(source + bytes - 4) !== lastWord ||
+        !sample.equals(base.rgb.subarray(source, source + bytes))
       )
         continue;
       const dy = row - y;
       const count = (votes.get(dy) ?? 0) + 1;
       votes.set(dy, count);
-      if (count > score) {
+      if (count > score || (count === score && dy === hint)) {
         best = dy;
         score = count;
       }
-      if (count >= 4) return dy;
     }
   }
   return best;
@@ -198,6 +217,8 @@ function movingStrip(frame: Raster, base: Raster, dy: number) {
   const { width, height } = frame;
   const first = Math.max(0, -dy),
     rows = height - Math.abs(dy);
+  let firstChange = width,
+    lastChange = -1;
   let left = 0,
     x = 0,
     span = 0;
@@ -206,11 +227,12 @@ function movingStrip(frame: Raster, base: Raster, dy: number) {
     for (let i = 1; i <= 12; i++) {
       const y = first + Math.floor((rows * i) / 13);
       const offset = (y * width + col) * 3;
-      if (
-        frame.rgb.readUIntBE(offset, 3) !== base.rgb.readUIntBE(offset + dy * width * 3, 3) &&
-        ++misses >= 5
-      )
-        break;
+      const pixel = frame.rgb.readUIntBE(offset, 3);
+      if (pixel !== base.rgb.readUIntBE(offset, 3)) {
+        firstChange = Math.min(firstChange, col);
+        lastChange = col;
+      }
+      if (pixel !== base.rgb.readUIntBE(offset + dy * width * 3, 3) && ++misses >= 5) break;
     }
     if (misses >= 5) left = col + 1;
     else if (col - left + 1 > span) {
@@ -218,7 +240,10 @@ function movingStrip(frame: Raster, base: Raster, dy: number) {
       span = col - left + 1;
     }
   }
-  return { x, width: span };
+  // Sparse fixed labels can survive the mismatch threshold and break every
+  // copy run. Offer the sampled damage span too; neither guess proves a match.
+  const start = Math.max(x, firstChange);
+  return { x, width: span, start, end: Math.min(x + span, lastChange + 1) };
 }
 function scrollAreas(frame: Raster, base: Raster, dy: number, x = 0, width = frame.width): Area[] {
   const first = Math.max(0, -dy);
@@ -252,27 +277,46 @@ function findScroll(frame: Raster, base: Raster, hint: number) {
     frame.height >= 96 &&
     areas.reduce((sum, a) => sum + a.height, 0) < frame.height / 2
   ) {
-    const shift = inferScroll(frame, base) || dy;
+    // Long samples distinguish repeated labels but can straddle both edges of
+    // a narrow scroller. Only retry short samples if wide voting was inconclusive.
+    const width = Math.min(96, Math.floor(frame.width / 8));
+    const shift =
+      inferScroll(frame, base, dy, width) || (width > 16 && inferScroll(frame, base, dy, 16)) || dy;
     if (shift) {
-      const pixels = (list: Area[]) => list.reduce((sum, a) => sum + a.width * a.height, 0);
-
       const strip = movingStrip(frame, base, shift);
-      if (strip.width >= 64) {
-        const partial = scrollAreas(frame, base, shift, strip.x, strip.width);
-        if (pixels(partial) > pixels(areas)) {
-          areas = partial;
+      // Wide matches fragmented by fixed labels can count more background
+      // than moving pixels. Compare their coverage inside the active columns.
+      const pixels = (list: Area[]) => list.reduce((sum, a) => sum + a.width * a.height, 0);
+      const activePixels = (list: Area[]) =>
+        list.reduce(
+          (sum, a) =>
+            sum +
+            Math.max(0, Math.min(a.x + a.width, strip.end) - Math.max(a.x, strip.start)) * a.height,
+          0
+        );
+      const consider = (x: number, width: number) => {
+        if (width < 64) return;
+        const candidate = scrollAreas(frame, base, shift, x, width);
+        if (
+          pixels(candidate) > pixels(areas) ||
+          (areas.length > 4 &&
+            candidate.length === 1 &&
+            activePixels(candidate) > activePixels(areas))
+        ) {
+          areas = candidate;
           dy = shift;
         }
-      }
+      };
+      consider(strip.x, strip.width);
+      const innerWidth = strip.end - strip.start;
+      if (
+        innerWidth < strip.width &&
+        (areas.length > 4 || pixels(areas) < (frame.width * frame.height) / 2)
+      )
+        consider(strip.start, innerWidth);
       // Repeated rows may differ only in a leading counter and the scrollbar.
       // Copying alternating blank lines fragments the text into costly strips.
-      if (frame.width >= 512 && areas.length > 4) {
-        const body = scrollAreas(frame, base, shift, TILE, frame.width - 2 * TILE);
-        if (pixels(body) > pixels(areas)) {
-          areas = body;
-          dy = shift;
-        }
-      }
+      if (frame.width >= 512 && areas.length > 4) consider(TILE, frame.width - 2 * TILE);
     }
   }
   // A fragmented minority of matches costs more than contiguous Tight data.

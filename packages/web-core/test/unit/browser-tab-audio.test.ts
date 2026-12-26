@@ -27,6 +27,7 @@ afterEach(() => {
 
 function fixture(initialState = 'running') {
   let suspend!: () => void;
+  let currentTime = 0;
   vi.useFakeTimers();
   const onMuted = vi.fn();
   const start = vi.fn(),
@@ -42,7 +43,9 @@ function fixture(initialState = 'running') {
           this.onstatechange?.();
         };
       }
-      currentTime = 0;
+      get currentTime() {
+        return currentTime;
+      }
       onstatechange?: () => void;
       async resume() {
         this.state = 'running';
@@ -62,6 +65,9 @@ function fixture(initialState = 'running') {
     stop,
     close,
     suspend: () => suspend(),
+    at: (seconds: number) => {
+      currentTime = seconds;
+    },
     mixer: createBrowserTabAudio(onMuted),
     onMuted,
     packet: Uint8Array.of(248, 255, 254)
@@ -174,5 +180,21 @@ it('bounds initialization retries during continuous sound and recovers on live p
   expect(start).not.toHaveBeenCalled();
   mixer.receive('tab', packet);
   expect(start).toHaveBeenCalledOnce();
+  mixer.close();
+});
+
+it('restarts a brief underrun with one packet of lead and re-primes after a longer pause', async () => {
+  const { mixer, packet, start, at } = fixture();
+  mixer.receive('video', packet);
+  await vi.dynamicImportSettled();
+  mixer.receive('video', packet);
+  expect(start.mock.calls[0]![0]).toBeCloseTo(0.06);
+  // Playback ended at 80 ms. A burst arrives 10 ms late.
+  at(0.09);
+  for (let i = 0; i < 4; i++) mixer.receive('video', packet);
+  for (let i = 0; i < 4; i++) expect(start.mock.calls[i + 1]![0]).toBeCloseTo(0.11 + i * 0.02);
+  at(0.5);
+  mixer.receive('video', packet);
+  expect(start.mock.calls[5]![0]).toBeCloseTo(0.56);
   mixer.close();
 });

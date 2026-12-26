@@ -1,6 +1,7 @@
 import { inflateSync, constants } from 'node:zlib';
 import { expect, test, vi } from 'vitest';
 import {
+  type Raster,
   BrowserRfbPeer,
   BrowserVncRate,
   encodeBrowserVncUpdate,
@@ -406,6 +407,46 @@ test('CopyRect ordering in both scroll directions preserves the confirmed pixels
   }
 });
 
+function replayScroll(base: Raster, frame: Raster, data: Buffer, dy: number) {
+  const stride = frame.width * 3;
+  const actual = Buffer.from(base.rgb);
+  let offset = 4,
+    reused = 0;
+  for (let n = data.readUInt16BE(2); n > 0; n--) {
+    const x = data.readUInt16BE(offset),
+      y = data.readUInt16BE(offset + 2),
+      w = data.readUInt16BE(offset + 4),
+      h = data.readUInt16BE(offset + 6),
+      encoding = data.readInt32BE(offset + 8);
+    offset += 12;
+    if (encoding === RFB_COPY_RECT) {
+      const sx = data.readUInt16BE(offset),
+        sy = data.readUInt16BE(offset + 2);
+      offset += 4;
+      expect(sy - y).toBe(dy);
+      expect(sx).toBe(x);
+      reused += w * h;
+      const source = Buffer.from(actual);
+      for (let row = 0; row < h; row++)
+        source.copy(
+          actual,
+          (y + row) * stride + x * 3,
+          (sy + row) * stride + sx * 3,
+          (sy + row) * stride + (sx + w) * 3
+        );
+    } else {
+      expect(encoding).toBe(0);
+      for (let row = y; row < y + h; row++)
+        for (let col = x; col < x + w; col++) {
+          data.copy(actual, row * stride + col * 3, offset, offset + 3);
+          offset += 4;
+        }
+    }
+  }
+  expect(actual.equals(frame.rgb)).toBe(true);
+  return reused;
+}
+
 test('reuses verified scrolling panes without a reliable wheel delta and preserves overlays', async () => {
   const width = 416,
     height = 320,
@@ -435,45 +476,86 @@ test('reuses verified scrolling panes without a reliable wheel delta and preserv
       scroll: dy > 0 ? 0 : 90,
       motion: true
     }))!;
-    const data = update.data,
-      actual = Buffer.from(base.rgb);
-    let offset = 4,
-      reused = 0;
-    for (let n = data.readUInt16BE(2); n > 0; n--) {
-      const x = data.readUInt16BE(offset),
-        y = data.readUInt16BE(offset + 2),
-        w = data.readUInt16BE(offset + 4),
-        h = data.readUInt16BE(offset + 6),
-        encoding = data.readInt32BE(offset + 8);
-      offset += 12;
-      if (encoding === RFB_COPY_RECT) {
-        const sx = data.readUInt16BE(offset),
-          sy = data.readUInt16BE(offset + 2);
-        offset += 4;
-        expect(sy - y).toBe(dy);
-        expect(sx).toBe(x);
-        reused += w * h;
-        const source = Buffer.from(actual);
-        for (let row = 0; row < h; row++)
-          source.copy(
-            actual,
-            (y + row) * stride + x * 3,
-            (sy + row) * stride + sx * 3,
-            (sy + row) * stride + (sx + w) * 3
-          );
-      } else {
-        expect(encoding).toBe(0);
-        for (let row = y; row < y + h; row++)
-          for (let col = x; col < x + w; col++) {
-            data.copy(actual, row * stride + col * 3, offset, offset + 3);
-            offset += 4;
-          }
-      }
-    }
-    expect(actual.equals(frame.rgb)).toBe(true);
+    const reused = replayScroll(base, frame, update.data, dy);
     expect(reused).toBeGreaterThan(326 * 235);
     expect(update.data.length).toBeLessThan((326 * 245 * 4) / 10);
   }
+});
+
+test('infers a narrow scroller between stationary textured panels without a wheel hint', async () => {
+  const width = 1280,
+    height = 640,
+    stride = width * 3;
+  const base = raster(width, height);
+  for (let i = 0; i < width * height; i++) base.rgb.writeUIntBE(i, i * 3, 3);
+  for (const dy of [-40, 40]) {
+    const frame = raster(width, height, Buffer.from(base.rgb));
+    for (let y = Math.max(0, -dy); y < Math.min(height, height - dy); y++) {
+      const at = y * stride + 630 * 3;
+      base.rgb.copy(frame.rgb, at, at + dy * stride, at + dy * stride + 80 * 3);
+    }
+    const update = (await encodeBrowserVncUpdate(frame, base, { ...options, tight: false }))!;
+    expect(update.copied).toBe(true);
+    expect(replayScroll(base, frame, update.data, dy)).toBe(80 * 600);
+  }
+});
+
+test('copies scrolling content between sparse stationary labels in both directions', async () => {
+  const width = 800,
+    height = 480,
+    stride = width * 3;
+  const base = raster(width, height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 150; x < 700; x++) base.rgb.writeUIntBE(y * width + x, y * stride + x * 3, 3);
+    if (y % 24 === 5) {
+      base.rgb.fill(255, y * stride, y * stride + 130 * 3);
+      base.rgb.fill(255, y * stride + 720 * 3, (y + 1) * stride);
+    }
+  }
+  for (const dy of [-12, 12]) {
+    const frame = raster(width, height, Buffer.from(base.rgb));
+    for (let y = 12; y < height - 12; y++) {
+      const at = y * stride + 150 * 3;
+      base.rgb.copy(frame.rgb, at, at + dy * stride, at + dy * stride + 550 * 3);
+    }
+    const update = (await encodeBrowserVncUpdate(frame, base, {
+      ...options,
+      tight: false,
+      scroll: dy > 0 ? dy : 0,
+      motion: true
+    }))!;
+    expect(update.copied).toBe(true);
+    expect(update.data.length).toBeLessThan((550 * 456 * 4) / 10);
+    expect(replayScroll(base, frame, update.data, dy)).toBeGreaterThan(550 * 450);
+  }
+});
+
+test('disambiguates repeated list rows after several skipped captures', async () => {
+  const width = 960,
+    height = 640,
+    stride = width * 3,
+    dy = 72;
+  const base = raster(width, height);
+  // Repeated labels share a baseline. Only the leading item number is unique.
+  for (let y = 0; y < height; y++) {
+    for (let x = 160; x < width; x++) {
+      const line = x < 240 ? y : y % 29;
+      base.rgb.writeUIntBE(line * width + x, y * stride + x * 3, 3);
+    }
+    if (y % 38 < 9) base.rgb.fill(255, y * stride, y * stride + 140 * 3);
+  }
+  const frame = raster(width, height, Buffer.from(base.rgb));
+  for (let y = 0; y < height - dy; y++) {
+    const at = y * stride + 160 * 3;
+    base.rgb.copy(frame.rgb, at, at + dy * stride, (y + dy + 1) * stride);
+  }
+  const update = (await encodeBrowserVncUpdate(frame, base, {
+    ...options,
+    tight: false,
+    motion: true,
+    scroll: 14
+  }))!;
+  expect(replayScroll(base, frame, update.data, dy)).toBeGreaterThan(800 * 550);
 });
 
 test('reuses sustained fine texture evidence for embedded motion but not one-off popups', async () => {

@@ -118,7 +118,12 @@ export function createBrowserTabAudio(onMuted?: (ids: string[]) => void) {
     source.connect(context.destination);
     const sources = track.sources;
     source.onended = () => sources.delete(source);
-    if (track.next <= now) track.next = now + 0.06;
+    if (track.next <= now) {
+      // A short stall often releases several packets together. Leave one packet
+      // of scheduling headroom rather than adding a full startup gap each time.
+      const brief = track.next > 0 && now - track.next < 0.06;
+      track.next = now + (brief ? buffer.duration : 0.06);
+    }
     source.start(track.next);
     sources.add(source);
     track.next += buffer.duration;

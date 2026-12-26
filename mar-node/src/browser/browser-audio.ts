@@ -17,7 +17,8 @@ export const audioWorker = String.raw`
 chrome.runtime.onInstalled.addListener(() => {});
 chrome.runtime.onStartup.addListener(() => {});
 const frames = new Map();
-let wake,
+let audience = 0,
+  wake,
   enabled = false,
   updating = Promise.resolve(),
   retry;
@@ -27,7 +28,12 @@ chrome.runtime.onMessage.addListener((frame, sender) => {
     changed();
     return;
   }
-  frames.set(frame.target, frame);
+  // A busy Node can miss several 20 ms capture callbacks during video encoding.
+  // Absorb a short burst without accumulating a delayed soundtrack.
+  const queue = frames.get(frame.target) ?? [];
+  if (queue.length === 5) queue.shift();
+  queue.push({ frame: { ...frame, audience }, at: performance.now() });
+  frames.set(frame.target, queue);
   wake?.();
 });
 async function sync() {
@@ -77,7 +83,8 @@ chrome.tabs.onRemoved.addListener(changed);
 chrome.tabs.onUpdated.addListener((id, info) => {
   if ('audible' in info) changed();
 });
-globalThis.audioEnabled = (value) => {
+globalThis.audioEnabled = (value, version = 0) => {
+  audience = version;
   enabled = value;
   if (!enabled) {
     frames.clear();
@@ -85,7 +92,11 @@ globalThis.audioEnabled = (value) => {
   }
   return update();
 };
-globalThis.audioRead = async () => {
+globalThis.audioJoin = (version) => {
+  audience = Math.max(audience, version);
+};
+globalThis.audioRead = async (version = audience) => {
+  globalThis.audioJoin(version);
   if (!frames.size && enabled)
     await new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -98,8 +109,15 @@ globalThis.audioRead = async () => {
         resolve();
       };
     });
-  const batch = Array.from(frames.values());
-  frames.clear();
+  // One packet per target per read: each attachment admits only one outstanding
+  // audio write per tab. Subsequent reads drain immediately while data remains.
+  const batch = [];
+  const now = performance.now();
+  for (const [target, queue] of frames) {
+    while (queue.length && now - queue[0].at >= 100) queue.shift();
+    if (queue.length) batch.push(queue.shift().frame);
+    if (!queue.length) frames.delete(target);
+  }
   return batch;
 };
 `;
@@ -231,20 +249,34 @@ export const audioDocuments = {
 
 type Receiver = (target: string, data: Uint8Array<ArrayBuffer>) => void;
 type AudioWorker = {
-  audioEnabled: (enabled: boolean) => Promise<void>;
-  audioRead: () => Promise<{ target: string; packet: number[] }[]>;
+  audioEnabled: (enabled: boolean, version?: number) => Promise<void>;
+  audioJoin: (version: number) => void;
+  audioRead: (version: number) => Promise<{ target: string; packet: number[]; audience: number }[]>;
 };
 /** One bounded reader per browser, shared by concurrent authorized attachments. */
 export class BrowserAudio {
-  private readonly listeners = new Set<Receiver>();
+  // Tag packets when queued, not when drained: a returning window must not
+  // inherit another listener's backlog.
+  private readonly listeners = new Map<Receiver, number>();
+  private audience = 0;
   private running = false;
   private generation = 0;
   constructor(private readonly worker: Worker) {}
   subscribe(receiver: Receiver) {
-    this.listeners.add(receiver);
+    const joined = ++this.audience;
+    this.listeners.set(receiver, joined);
     if (!this.running) void this.run();
+    else {
+      // A read can wait in silence for a second. Admit new listeners before the
+      // first sound wakes it. The next read also carries the version on failure.
+      void this.worker
+        .evaluate((version) => (globalThis as unknown as AudioWorker).audioJoin(version), joined)
+        .catch(() => {});
+    }
     return () => {
-      if (this.listeners.delete(receiver) && !this.listeners.size) this.generation++;
+      if (this.listeners.get(receiver) !== joined) return;
+      this.listeners.delete(receiver);
+      if (!this.listeners.size) this.generation++;
     };
   }
   private async run() {
@@ -257,16 +289,21 @@ export class BrowserAudio {
     while (this.listeners.size) {
       const generation = this.generation;
       try {
-        await this.worker.evaluate(() => (globalThis as unknown as AudioWorker).audioEnabled(true));
+        await this.worker.evaluate(
+          (version) => (globalThis as unknown as AudioWorker).audioEnabled(true, version),
+          this.audience
+        );
         while (generation === this.generation) {
-          const frames = await this.worker.evaluate(() =>
-            (globalThis as unknown as AudioWorker).audioRead()
+          const frames = await this.worker.evaluate(
+            (version) => (globalThis as unknown as AudioWorker).audioRead(version),
+            this.audience
           );
           if (generation !== this.generation) break;
-          for (const { target, packet } of frames) {
+          for (const { target, packet, audience } of frames) {
             if (!packet.length || packet.length > BROWSER_OPUS_MAX_BYTES) continue;
             const data = Uint8Array.from(packet);
-            for (const receive of this.listeners) receive(target, data);
+            for (const [receive, joined] of this.listeners)
+              if (joined <= audience) receive(target, data);
           }
         }
       } catch {
