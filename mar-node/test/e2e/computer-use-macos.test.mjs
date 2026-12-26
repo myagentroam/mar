@@ -98,7 +98,7 @@ test(
       assert.equal(report.savedImages.length, 2);
       assert.equal(report.value[0], report.savedImages[1].path);
       assert(
-        (await readFile(report.value[0])).equals(Buffer.from(images[0].dataBase64, 'base64')),
+        (await readFile(report.value[0])).toString('base64') === images[0].dataBase64,
         'Saved window JPEG differs from the attachment'
       );
       await adapter.close();
