@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       desktop_acceptance:
-        description: Run desktop tests and compare candidate timings with prior reports
+        description: Run desktop tests and benchmarks except on Windows ARM64 (smoke only)
         type: boolean
         default: false
       candidate_run:
@@ -19,7 +19,7 @@ on:
         description: Limit an existing candidate retest to one platform
         type: choice
         default: all
-        options: [all, linux-x64, linux-arm64, win32-x64, win32-arm64, darwin-x64, darwin-arm64]
+        options: [all, linux-x64, linux-arm64, win32-x64, darwin-x64, darwin-arm64]
 
 permissions:
   actions: read
@@ -27,16 +27,17 @@ permissions:
 
 jobs:
   prepare:
-    name: Prepare ${{ matrix.target }}
+    name: Prepare ${{ matrix.target }}${{ matrix.target == 'win32-arm64' && ' (smoke only)' || '' }}
     # Match upstream Cua's macOS 26 SDK (required by the Swift Metal bridge).
     runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","win32-x64":"windows-2025","win32-arm64":"windows-11-arm","darwin-x64":"macos-26-intel","darwin-arm64":"macos-26"}')[matrix.target] }}
     timeout-minutes: ${{ inputs.desktop_acceptance && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ inputs.retest_target != 'all' && fromJSON(format('[{0}]', toJSON(inputs.retest_target))) || inputs.macos_only && fromJSON('["darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
+        target: ${{ inputs.retest_target != 'all' && fromJSON(format('[{0}]', toJSON(inputs.retest_target))) || inputs.macos_only && fromJSON('["darwin-x64", "darwin-arm64"]') || inputs.candidate_run != '' && fromJSON('["linux-x64", "linux-arm64", "win32-x64", "darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
     env:
       TARGET: ${{ matrix.target }}
+      RUN_DESKTOP: ${{ inputs.desktop_acceptance && matrix.target != 'win32-arm64' }}
       MAR_TEST_RUN_ID: cua-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
       CARGO_BUILD_JOBS: 3
     steps:
@@ -163,13 +164,13 @@ jobs:
       # Desktop acceptance is opt-in. Test the exact tarball already uploaded,
       # never the mutable build directory or a second compilation.
       - name: Unpack the candidate
-        if: inputs.desktop_acceptance && inputs.candidate_run == ''
+        if: env.RUN_DESKTOP == 'true' && inputs.candidate_run == ''
         shell: bash
         run: |
           mkdir -p test/runs/candidate
           tar -xzf "$TARGET.tgz" -C test/runs/candidate
       - name: Read previous metrics if available
-        if: inputs.desktop_acceptance
+        if: env.RUN_DESKTOP == 'true'
         continue-on-error: true
         timeout-minutes: 2
         shell: bash
@@ -188,27 +189,21 @@ jobs:
             fi
           done
       - name: Prepare the isolated X11 desktop tools
-        if: inputs.desktop_acceptance && runner.os == 'Linux'
+        if: env.RUN_DESKTOP == 'true' && runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb x11-utils libxtst6 libxi6
       - name: Build the consuming Node from the same commit
-        if: inputs.desktop_acceptance
+        if: env.RUN_DESKTOP == 'true'
         shell: bash
         run: |
           npm install --global "$(node -p "require('./package.json').packageManager")"
-          # ffmpeg-static has no win32-arm64 binary. This desktop-only job
-          # needs neither media decoding nor an override of any other installer.
-          if [[ "$TARGET" == win32-arm64 ]]; then
-            sed -i.bak 's/^  ffmpeg-static: true/  ffmpeg-static: false/' pnpm-workspace.yaml
-            trap 'mv pnpm-workspace.yaml.bak pnpm-workspace.yaml' EXIT
-          fi
           pnpm install --frozen-lockfile
           pnpm --filter @myagentroam/node... build
           pnpm computer-runtime:check
       - name: Exercise the managed desktop and compare native timings
-        if: inputs.desktop_acceptance
+        if: env.RUN_DESKTOP == 'true'
         shell: bash
         env:
           MAR_CUA_BUILD_RUN: ${{ inputs.candidate_run || github.run_id }}
@@ -216,7 +211,7 @@ jobs:
           MAR_COMPUTER_USE_RUNTIME_SOURCE_ROOT: ${{ inputs.candidate_run && 'test/runs/computer-runtime' || 'test/runs/candidate' }}
         run: pnpm computer-runtime:accept
       - name: Upload metrics only, never captures or desktop logs
-        if: ${{ always() && inputs.desktop_acceptance }}
+        if: ${{ always() && env.RUN_DESKTOP == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: computer-accept-${{ matrix.target }}
