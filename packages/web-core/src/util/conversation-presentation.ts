@@ -282,49 +282,56 @@ export function conversationProcessItemFacts(
 export function conversationDisplayItems(
   items: readonly ConversationItem[]
 ): readonly ConversationDisplayItem[] {
-  const projected = items.flatMap((item): ConversationDisplayItem[] => {
-    if (
-      item.kind === 'assistant_message' &&
-      !stringField(conversationPayload(item.payload) ?? {}, 'text').trim()
-    )
-      return [];
-    if (item.kind === 'tool_call' && item.status === 'COMPLETED' && !item.permissionStop) {
-      const presentation = conversationPayload(conversationPayload(item.payload)?.toolPresentation);
-      if (presentation?.kind === 'EXTENSION' && presentation.name === 'file_delivery') {
-        const ref = fileDeliverySchema.safeParse(presentation.data);
-        if (ref.success) return [{ type: 'item', id: item.id, item, files: [ref.data] }];
-      }
-      if (presentation?.kind === 'EXTENSION' && presentation.name === 'mini_app_artifact') {
-        const ref = miniAppArtifactSchema.safeParse(presentation.data);
-        if (ref.success) return [{ type: 'item', id: item.id, item, miniApp: ref.data }];
-      }
-      if (presentation?.kind === 'EXTENSION' && presentation.name === 'sent_notification') {
-        const notice = notificationInputSchema.safeParse(presentation.data);
-        if (notice.success) return [{ type: 'item', id: item.id, item, notification: notice.data }];
-      }
-    }
-    const type = groupType(item);
-    if (type === 'reasoning_group') {
-      const { text, preview } = reasoningData(item);
-      return text.trim()
-        ? [{ type, id: item.id, items: [item], text, preview, completed: true }]
-        : [];
-    }
-    if (type === 'WEB_SEARCH' || type === 'WEB_FETCH')
-      return [{ type: 'tool_group', webKind: type, id: item.id, items: [item] }];
-    if (type !== undefined) return [{ type, id: item.id, items: [item] }];
-    return [
-      {
-        type:
-          item.permissionStop === undefined && isImageGenerationItem(item)
-            ? 'image_generation'
-            : 'item',
-        id: item.id,
-        item
-      }
-    ];
-  });
+  const projected: ConversationDisplayItem[] = [];
+  for (const item of items) {
+    const entry = conversationDisplayItem(item);
+    if (entry) projected.push(entry);
+  }
   return aggregateConversationDisplayItems(projected);
+}
+
+/** Process projection groups across segments, so a single record needs no aggregation. */
+export function conversationDisplayItem(
+  item: ConversationItem
+): ConversationDisplayItem | undefined {
+  if (
+    item.kind === 'assistant_message' &&
+    !stringField(conversationPayload(item.payload) ?? {}, 'text').trim()
+  )
+    return;
+  if (item.kind === 'tool_call' && item.status === 'COMPLETED' && !item.permissionStop) {
+    const presentation = conversationPayload(conversationPayload(item.payload)?.toolPresentation);
+    if (presentation?.kind === 'EXTENSION' && presentation.name === 'file_delivery') {
+      const ref = fileDeliverySchema.safeParse(presentation.data);
+      if (ref.success) return { type: 'item', id: item.id, item, files: [ref.data] };
+    }
+    if (presentation?.kind === 'EXTENSION' && presentation.name === 'mini_app_artifact') {
+      const ref = miniAppArtifactSchema.safeParse(presentation.data);
+      if (ref.success) return { type: 'item', id: item.id, item, miniApp: ref.data };
+    }
+    if (presentation?.kind === 'EXTENSION' && presentation.name === 'sent_notification') {
+      const notice = notificationInputSchema.safeParse(presentation.data);
+      if (notice.success) return { type: 'item', id: item.id, item, notification: notice.data };
+    }
+  }
+  const type = groupType(item);
+  if (type === 'reasoning_group') {
+    const { text, preview } = reasoningData(item);
+    return text.trim()
+      ? { type, id: item.id, items: [item], text, preview, completed: true }
+      : undefined;
+  }
+  if (type === 'WEB_SEARCH' || type === 'WEB_FETCH')
+    return { type: 'tool_group', webKind: type, id: item.id, items: [item] };
+  if (type !== undefined) return { type, id: item.id, items: [item] };
+  return {
+    type:
+      item.permissionStop === undefined && isImageGenerationItem(item)
+        ? 'image_generation'
+        : 'item',
+    id: item.id,
+    item
+  };
 }
 
 /** Reuse single-item projections when combining records across process segments. */
@@ -332,9 +339,10 @@ export function aggregateConversationDisplayItems(
   projected: readonly ConversationDisplayItem[]
 ): readonly ConversationDisplayItem[] {
   const result: (ConversationDisplayItem | undefined)[] = [];
-  const anchors = new Map<string, number>();
+  type Anchor = { index: number; members?: ConversationItem[] };
+  const anchors = new Map<string, Anchor>();
   let groupId: string | undefined;
-  let collaborationAnchor: number | undefined;
+  let collaborationAnchor: Anchor | undefined;
   for (const entry of projected) {
     const item = 'items' in entry ? entry.items[0]! : entry.item;
     if (item.processGroup?.id !== groupId) {
@@ -361,10 +369,12 @@ export function aggregateConversationDisplayItems(
     // Representation describes the source text, not a separate timeline category.
     const key = entry.type === 'tool_group' ? (entry.webKind ?? entry.type) : entry.type;
     // Standalone display rows can interrupt other categories, but not Agent collaboration.
-    const index = entry.type === 'subagent_group' ? collaborationAnchor : anchors.get(key);
-    const previous = index === undefined ? undefined : result[index];
-    if (previous && 'items' in previous && index !== undefined) {
-      const members = [...previous.items, ...entry.items];
+    const anchor = entry.type === 'subagent_group' ? collaborationAnchor : anchors.get(key);
+    const previous = anchor && result[anchor.index];
+    if (anchor && previous && 'items' in previous) {
+      // Only mutate our own buffer. Recopying the prefix on each merge is quadratic.
+      const members = (anchor.members ??= [...previous.items]);
+      for (const member of entry.items) members.push(member);
       const merged =
         previous.type === 'reasoning_group' && entry.type === 'reasoning_group'
           ? {
@@ -379,13 +389,14 @@ export function aggregateConversationDisplayItems(
                   : selectReasoningPreview(previous.preview, entry.preview)
             }
           : { ...previous, items: members };
-      result[index] = undefined;
+      result[anchor.index] = undefined;
       result.push(merged);
     } else {
       result.push(entry);
     }
-    if (entry.type === 'subagent_group') collaborationAnchor = result.length - 1;
-    else anchors.set(key, result.length - 1);
+    if (anchor) anchor.index = result.length - 1;
+    else if (entry.type === 'subagent_group') collaborationAnchor = { index: result.length - 1 };
+    else anchors.set(key, { index: result.length - 1 });
   }
   return result.filter((entry): entry is ConversationDisplayItem => entry !== undefined);
 }

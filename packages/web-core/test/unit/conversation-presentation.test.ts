@@ -2,6 +2,7 @@ import { item } from './support/conversation-presentation-fixture.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  aggregateConversationDisplayItems,
   conversationDisplayItems,
   conversationCommandSummary,
   conversationGroupPreview,
@@ -481,6 +482,29 @@ describe('Conversation Show Aggregation', () => {
     });
     expect(items).toEqual(original);
     expect(conversationDisplayItems(structuredClone(items))).toEqual(displayItems);
+  });
+  it('merges long processes without mutating reusable segment projections', () => {
+    const commands = Array.from({ length: 2048 }, (_, i) =>
+      item(String(i), 'command_execution', {}, 'COMPLETED', { id: 'process' })
+    );
+    const segments = commands.map((command) => ({
+      type: 'command_group' as const,
+      id: command.id,
+      items: Object.freeze([command])
+    }));
+    const other = item('other', 'command_execution', {}, 'COMPLETED', { id: 'other' });
+    const projected = aggregateConversationDisplayItems([
+      ...segments,
+      ...conversationDisplayItems([other])
+    ]);
+    expect(projected).toHaveLength(2);
+    const first = projected[0]!;
+    if (first.type !== 'command_group') throw new Error('Expected a command group');
+    expect(first.items).toEqual(commands);
+    expect(projected[1]).toMatchObject({ id: 'other', items: [other] });
+    expect(aggregateConversationDisplayItems(segments.slice(0, 2))).toEqual([
+      { type: 'command_group', id: '0', items: commands.slice(0, 2) }
+    ]);
   });
   it('preserves item identity and position for content, status, or timestamp updates', () => {
     const items = [

@@ -75,6 +75,7 @@ export function createConversationRenderWindow(options: {
     estimate = DEFAULT_ROW_HEIGHT;
   let lastRange = '';
   let renderedTop = 0;
+  let renderedBuffer = 0;
   const scrollState = inject(conversationViewportKey, undefined);
   // Following can change without a new slice. Protect only the measured part of
   // the indexed tail: an expanding group may not yet occupy its estimated space.
@@ -184,10 +185,12 @@ export function createConversationRenderWindow(options: {
     const size = viewport?.clientHeight || 600;
     // While dragging, measurements would move the native thumb under the
     // pointer. Render a small moving slice and measure only its final landing.
-    const buffer = dragging ? 0.6 : 2;
+    // Following only needs a lead-in above the tail. Restore the full reading
+    // buffer as soon as the reader leaves it, without dropping pinned rows.
+    renderedBuffer = size * (dragging ? 0.6 : following ? 1 : 2);
     const keep = pins(options.root.value);
-    let first = index.at(top - size * buffer);
-    const last = index.at(top + size * (1 + buffer));
+    let first = index.at(top - renderedBuffer);
+    const last = index.at(top + size + renderedBuffer);
     // Adjacent previews can shrink together. Reserve a screen of ordinary rows
     // by count: a pixel buffer alone can be consumed by a single tall preview.
     if (following && !dragging && last === index.rows.length - 1) {
@@ -455,8 +458,8 @@ export function createConversationRenderWindow(options: {
       bottom && following
         ? index.rows.at(-1)!.end - viewport.clientHeight
         : viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
-    // Do not wait another paint when the destination lies outside both overscan screens.
-    if (dragging || Math.abs(top - renderedTop) > viewport.clientHeight * 2)
+    // The previous window can still be the smaller tail slice after wheel intent.
+    if (dragging || Math.abs(top - renderedTop) > renderedBuffer)
       render(top, false, bottom || readingUpward(top));
     else schedule();
   }

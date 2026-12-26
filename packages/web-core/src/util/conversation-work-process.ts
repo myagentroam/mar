@@ -12,7 +12,7 @@ import { selectReasoningPreview, type ReasoningPreview } from './conversation-re
 import {
   aggregateConversationDisplayItems,
   conversationFileChangeEntries,
-  conversationDisplayItems,
+  conversationDisplayItem,
   conversationProcessItemFacts,
   isSubagentToolCall,
   type ConversationDisplayItem
@@ -133,14 +133,13 @@ export function conversationWorkProcessProjection(
   const groups = new Map<string, ConversationProcessBlock>();
   const visibleGroups = new Map<string, ConversationProcessBlock>();
   const open = new Map<string, ConversationProcessBlock>();
-  const activeRuns = new Set(
-    runs.filter((run) => !isTerminalRunStatus(run.status)).map((run) => run.id)
-  );
+  const runsById = new Map(runs.map((run) => [run.id, run]));
   const activeMembers = new Set<string>();
-  const visibleItems = new Set(renderedTurns.flatMap((turn) => turn.items));
-  const visibleTurns = new Set(
-    renderedTurns.map((turn) => JSON.stringify([turn.sessionId, turn.id]))
-  );
+  const complete = turns === renderedTurns;
+  const visibleItems = complete ? undefined : new Set(renderedTurns.flatMap((turn) => turn.items));
+  const visibleTurns = complete
+    ? undefined
+    : new Set(renderedTurns.map((turn) => JSON.stringify([turn.sessionId, turn.id])));
   const facts = new Map<
     string,
     {
@@ -162,7 +161,7 @@ export function conversationWorkProcessProjection(
       const compaction = item.kind === 'context_compaction';
       if (compaction && !showsContextCompaction(conversationPayload(item.payload), item.status))
         continue;
-      const mounted = visibleItems.has(item);
+      const mounted = visibleItems?.has(item) ?? true;
       if (item.kind === 'fork_boundary') {
         // The boundary follows the entire inherited turn, including its duration.
         if (mounted) forkMarkerId = turn.sessionId + ':' + item.id;
@@ -171,7 +170,7 @@ export function conversationWorkProcessProjection(
       const itemFacts = conversationProcessItemFacts(item, mounted);
       if (!itemFacts.visible) continue;
       const displayItem = mounted
-        ? (itemFacts.reasoning ?? conversationDisplayItems([item])[0])
+        ? (itemFacts.reasoning ?? conversationDisplayItem(item))
         : undefined;
       if (displayItem?.type === 'item' && displayItem.miniApp) {
         const key = displayItem.miniApp.appId;
@@ -219,7 +218,9 @@ export function conversationWorkProcessProjection(
         // Source order, not completion order, determines the latest step in the open process.
         if (item.kind === 'reasoning' && conversationPayload(item.payload)?.activityMode === true)
           group.activity ??= null;
-        if (item.kind === 'command_execution' && group.runId && activeRuns.has(group.runId)) {
+        const commandRun =
+          item.kind === 'command_execution' && group.runId && runsById.get(group.runId);
+        if (commandRun && !isTerminalRunStatus(commandRun.status)) {
           const activity = conversationPayload(item.payload)?.activity;
           if (typeof activity === 'string' || activity === null) group.activity = activity;
         }
@@ -305,7 +306,10 @@ export function conversationWorkProcessProjection(
       files.clear();
       lastFile = undefined;
     }
-    if (visibleTurns.has(JSON.stringify([turn.sessionId, turn.id])) && footerTurnIds.has(turn.id))
+    if (
+      footerTurnIds.has(turn.id) &&
+      (!visibleTurns || visibleTurns.has(JSON.stringify([turn.sessionId, turn.id])))
+    )
       blocks.push({
         id: `duration:${turn.id}`,
         footerTurnId: turn.id,
@@ -329,11 +333,11 @@ export function conversationWorkProcessProjection(
     if (group.runId != null) lastGroupByRun.set(group.runId, group);
   for (const group of groups.values()) {
     const state = facts.get(group.id)!;
+    const run = group.runId == null ? undefined : runsById.get(group.runId);
     group.active =
-      group.runId != null &&
-      activeRuns.has(group.runId) &&
+      run !== undefined &&
+      !isTerminalRunStatus(run.status) &&
       (!group.sealed || activeMembers.has(group.id));
-    const run = runs.find((candidate) => candidate.id === group.runId);
     const historicalStatus = state.turn.status;
     const endedEarlier =
       group.sealed &&

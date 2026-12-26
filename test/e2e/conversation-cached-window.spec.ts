@@ -173,6 +173,39 @@ test('Returning to long cached replies does not build a temporary full first bat
   expect(Math.max(...frames.map((sample) => sample.count))).toBe(frames.at(-1)!.count);
 });
 
+test('A virtual timeline covers the first large upward step from a followed tail', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.locator('[data-entry-key="previous-session:live-499"]')).toBeInViewport();
+  const coverage = await region.evaluate(async (el) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    await document.fonts.ready;
+    for (let i = 0; i < 6; i++) await frame();
+    const start = el.scrollTop;
+    const step = Math.floor(1.5 * el.clientHeight);
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -step, bubbles: true }));
+    el.scrollTop -= step;
+    const samples = [];
+    for (let i = 0; i < 3; i++) {
+      await frame();
+      const bounds = el.getBoundingClientRect();
+      const rows = el.querySelectorAll('[data-window-block]');
+      samples.push(
+        el.scrollTop < start &&
+          rows[0]!.getBoundingClientRect().top <= bounds.top + 1 &&
+          rows[rows.length - 1]!.getBoundingClientRect().bottom >= bounds.bottom - 1
+      );
+    }
+    return samples;
+  });
+  expect(coverage).toEqual([true, true, true]);
+  await expect(page.getByTestId('following')).toHaveText('false');
+});
+
 for (const action of ['switch', 'return', 'release', 'reentry', 'stationary', 'upward'] as const) {
   test(`A virtual timeline preserves scroll intent after ${action}`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
