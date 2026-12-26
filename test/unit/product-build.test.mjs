@@ -27,7 +27,6 @@ import {
   unexpectedNpmPackageFiles
 } from '../../scripts/check-release-artifacts.mjs';
 import {
-  computerRuntimeFiles,
   stageAllComputerUseRuntimes,
   stageComputerUseRuntime
 } from '../../scripts/stage-computer-use-runtime.mjs';
@@ -476,13 +475,6 @@ test('Computer Use release staging copies a locked runtime and writes a hash man
       )
     );
     assert.deepEqual(persisted, manifest);
-    assert.deepEqual(await computerRuntimeFiles(staged), manifest.files);
-    await writeFile(join(staged, entry), 'changed');
-    assert.notDeepEqual(await computerRuntimeFiles(staged), manifest.files);
-    await writeFile(join(staged, entry), 'runtime');
-    await writeFile(join(staged, 'extra.node'), 'unexpected');
-    assert.notDeepEqual(await computerRuntimeFiles(staged), manifest.files);
-    await rm(join(staged, 'extra.node'));
 
     await writeFile(join(source, entry), 'replacement');
     await assert.rejects(stageComputerUseRuntime({ ...input, runtimeVersion: '' }, directory), {
@@ -652,4 +644,28 @@ test('Computer Use release accepts only a prepared runtime matching the source l
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('Computer Use timings refer only to compatible successful candidate reports', async () => {
+  const { comparePrevious } = await import('../../scripts/computer-use-runtime/history.mjs');
+  const sample = (p50) => ({ n: 80, p50, p95: p50 + 5 });
+  const report = (p50) => ({
+    target: 'linux-x64',
+    status: 'passed',
+    candidate: { id: 'runtime-1' },
+    benchmark: {
+      unit: 'ms',
+      blocks: [{ screen: [1024, 768] }],
+      metrics: { window: { candidate: sample(p50), baseline: sample(1) } }
+    }
+  });
+  const current = report(15);
+  const old = report(10);
+  assert.deepEqual(comparePrevious(current, old).metrics.window, { p50: 50, p95: 100 / 3 });
+  assert.equal(comparePrevious(current, { ...old, status: 'failed' }), undefined);
+  assert.equal(comparePrevious(current, { ...old, target: 'darwin-x64' }), undefined);
+  assert.equal(comparePrevious(current, null), undefined);
+  old.benchmark.blocks[0].screen = [1280, 720];
+  assert.equal(comparePrevious(current, old), undefined);
+  assert.equal(current.benchmark.metrics.window.candidate.p50, 15);
 });

@@ -5,24 +5,18 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { recentComparison } from './computer-use-runtime/history.mjs';
 import { computerRuntimeTarget } from './computer-runtime-packages.mjs';
 import {
-  computerUseRuntimeTreeSha256,
   computerUseRuntimeSourceRoot,
   verifyPreparedComputerUseRuntime,
   readComputerUseRuntimeLock
 } from './prepare-computer-use-runtime.mjs';
-import { createHash } from 'node:crypto';
-import { computerRuntimeFiles, stageComputerUseRuntime } from './stage-computer-use-runtime.mjs';
+import { stageComputerUseRuntime } from './stage-computer-use-runtime.mjs';
 
-const { values } = parseArgs({
-  args: process.argv.slice(process.argv[2] === '--' ? 3 : 2),
-  options: { baseline: { type: 'string' }, 'candidate-only': { type: 'boolean' } }
-});
 assert(
-  Boolean(values.baseline) !== Boolean(values['candidate-only']),
-  'Supply --baseline <trusted prepared or unpacked runtime directory> or explicitly request --candidate-only'
+  process.argv.slice(2).every((arg) => arg === '--'),
+  'This command benchmarks the candidate only; no arguments are required.'
 );
 const { platform, arch: architecture } = process;
 const target = computerRuntimeTarget(platform, architecture);
@@ -60,44 +54,6 @@ try {
     commit: lock.nativeSource.commit,
     sha256: identity.runtimeTreeSha256
   };
-  let baseline;
-  if (values.baseline) {
-    baseline = resolve(values.baseline);
-    const old = await json(join(baseline, '.mar-runtime-source.json')).catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (old) {
-      const sha256 = await computerUseRuntimeTreeSha256(baseline);
-      assert.equal(old.target, target.id);
-      assert.equal(old.entry, target.entry);
-      assert.equal(old.runtimeTreeSha256, sha256, 'Baseline bytes changed');
-      assert.notEqual(sha256, identity.runtimeTreeSha256, 'Identical baseline and candidate');
-      report.baseline = { id: old.runtimeId, commit: old.nativeSource.commit, sha256 };
-    } else {
-      const bytes = await readFile(join(baseline, 'manifest.json'));
-      const published = JSON.parse(bytes);
-      assert.equal(published.formatVersion, 2);
-      assert.equal(published.platform, platform);
-      assert.equal(published.architecture, architecture);
-      assert.equal(published.entry, target.entry);
-      assert.match(published.runtimeVersion, /^\d+\.\d+\.\d+$/u);
-      assert.notEqual(
-        published.runtimeVersion,
-        runtimeVersion,
-        'Baseline must be a previous version'
-      );
-      const files = await computerRuntimeFiles(baseline);
-      assert(
-        files.some((file) => file.path === target.entry),
-        'Missing baseline SDK'
-      );
-      assert.deepEqual(files, published.files, 'Published baseline does not match its manifest');
-      report.baseline = {
-        runtimeVersion: published.runtimeVersion,
-        manifestSha256: createHash('sha256').update(bytes).digest('hex')
-      };
-    }
-  }
   report.phase = 'staging';
   await mkdir(join(output, 'scripts'));
   const notices = 'scripts/computer-use-runtime-NOTICES.md';
@@ -124,12 +80,25 @@ try {
       MAR_TEST_COMPUTER_USE_RUNTIME: runtime,
       MAR_TEST_COMPUTER_USE_RUNTIME_VERSION: runtimeVersion,
       MAR_TEST_WINDOWS_DESKTOP_EXCLUSIVE: platform === 'win32' ? '1' : '',
-      MAR_CUA_BENCHMARK: output,
-      MAR_CUA_BASELINE: baseline ?? ''
+      MAR_CUA_BENCHMARK: output
     }
   });
   report.phase = 'benchmark';
   report.benchmark = await json(join(output, 'benchmark.json'));
+  report.previous = await recentComparison(
+    report,
+    process.env.GITHUB_ACTIONS === 'true' ? resolve('test/runs/history') : runs
+  ).catch(() => undefined);
+  console.table(
+    Object.entries(report.benchmark.metrics).map(([scenario, { candidate }]) => ({
+      scenario,
+      p50: candidate.p50.toFixed(2),
+      p95: candidate.p95.toFixed(2),
+      'vs previous p50 %': report.previous?.metrics[scenario]?.p50.toFixed(1),
+      'vs previous p95 %': report.previous?.metrics[scenario]?.p95.toFixed(1)
+    }))
+  );
+  if (!report.previous) console.log('No comparable previous report; showing current timings only.');
   report.status = 'passed';
   report.phase = 'complete';
 } finally {

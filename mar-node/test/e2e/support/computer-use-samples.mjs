@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { computerRuntimeTarget } from '../../../../scripts/computer-runtime-packages.mjs';
-const [root, title, path] = process.argv.slice(2);
+const [root, selector, path] = process.argv.slice(2);
 assert(process.env.MAR_CUA_BENCHMARK && dirname(path) === process.env.MAR_CUA_BENCHMARK);
 if (process.platform === 'linux') {
   assert(
@@ -13,12 +13,13 @@ if (process.platform === 'linux') {
     'Expected the test Xvfb display'
   );
 } else assert.equal(process.env.MAR_TEST_DESKTOP_EXCLUSIVE, '1');
+const windowSpec = JSON.stringify(JSON.parse(selector));
 const target = computerRuntimeTarget(process.platform, process.arch);
 const { CuaDriver } = await import(pathToFileURL(join(root, target.entry)).href);
 const driver = CuaDriver.create({ embedded: true });
 const cases = {
   desktop: 'return await mar.screenshot();',
-  window: `const app=await cua.getApp({title:${JSON.stringify(title)}});return await app.getState({include_screenshot:true,include_accessibility_tree:false});`,
+  window: `const app=await cua.getApp(${windowSpec});return await app.getState({include_screenshot:true,include_accessibility_tree:false});`,
   auto: 'return (await cua.listWindows({})).length;',
   batch: 'await mar.screenshot();await mar.screenshot();return await mar.screenshot();',
   scaled: null
@@ -29,7 +30,7 @@ if (process.platform === 'linux')
   cases.click = "await mar.screenshot();await cua.call('click',{scope:'desktop',x:800,y:700});";
 // A tree-only read also includes the script's automatic final observation.
 else
-  cases.treeAndAuto = `const app=await cua.getApp({title:${JSON.stringify(title)}});
+  cases.treeAndAuto = `const app=await cua.getApp(${windowSpec});
   const state=await app.getState({include_screenshot:false,include_accessibility_tree:true,tree_format:'elements',full_output:true});
   if(!state.elements?.length)throw new Error('No accessible fixture elements');return state.elements.length;`;
 const samples = {};
@@ -47,7 +48,14 @@ try {
         const start = performance.now();
         const result = await driver.callTool(script ? 'run_script' : 'get_desktop_state', args);
         const ms = performance.now() - start;
-        assert.equal(result.isError, false, `${name}: driver error`);
+        if (result.isError) {
+          const error = JSON.parse(result.structuredJson || '{}')?.error;
+          const safe = (value) =>
+            typeof value === 'string' && /^[a-zA-Z_0-9-]{1,64}$/u.test(value) ? value : 'unknown';
+          throw new Error(
+            `${name} sample ${i}: ${safe(error?.op)} ${safe(error?.kind)} ${safe(error?.code ?? result.errorCode)}`
+          );
+        }
         const data = script ? JSON.parse(result.structuredJson) : undefined;
         if (script) {
           assert.equal(data.ok, true, `${name}: script failed`);

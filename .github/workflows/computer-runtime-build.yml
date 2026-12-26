@@ -7,12 +7,17 @@ on:
         description: Prepare and smoke-test only the two macOS candidates
         type: boolean
         default: false
-      baseline:
-        description: Exact previous Runtime version (X.Y.Z) to run desktop acceptance after a full build. Leave empty for build only.
+      desktop_acceptance:
+        description: Run desktop tests and compare candidate timings with prior reports
+        type: boolean
+        default: false
+      candidate_run:
+        description: Optional prior build run ID on this branch to retest unchanged native inputs
         type: string
         default: ''
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -20,7 +25,7 @@ jobs:
     name: Prepare ${{ matrix.target }}
     # Match upstream Cua's macOS 26 SDK (required by the Swift Metal bridge).
     runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","win32-x64":"windows-2025","win32-arm64":"windows-11-arm","darwin-x64":"macos-26-intel","darwin-arm64":"macos-26"}')[matrix.target] }}
-    timeout-minutes: ${{ inputs.baseline != '' && 60 || 35 }}
+    timeout-minutes: ${{ inputs.desktop_acceptance && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
@@ -39,17 +44,12 @@ jobs:
           package-manager-cache: false
 
       - name: Check desktop acceptance inputs
-        if: inputs.baseline != ''
+        if: inputs.desktop_acceptance && inputs.macos_only
         shell: bash
-        env:
-          VERSION: ${{ inputs.baseline }}
-          MAC_ONLY: ${{ inputs.macos_only }}
-        run: |
-          [[ "$MAC_ONLY" == false ]] || { echo 'Desktop acceptance requires a full build'; exit 1; }
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+        run: echo 'Desktop acceptance requires a full build'; exit 1
 
       - name: Prepare with the upstream Linux ABI baseline
-        if: runner.os == 'Linux'
+        if: inputs.candidate_run == '' && runner.os == 'Linux'
         shell: bash
         run: |
           node_bin="$(dirname "$(readlink -f "$(command -v node)")")"
@@ -78,11 +78,28 @@ jobs:
             '
 
       - name: Prepare on Windows or macOS
-        if: runner.os != 'Linux'
+        if: inputs.candidate_run == '' && runner.os != 'Linux'
         shell: bash
         run: |
           rustup set profile minimal
           node scripts/prepare-computer-use-runtime.mjs --target "$TARGET" --output-root test/runs/computer-runtime
+
+      - name: Retrieve original native artifacts for a test-only rerun
+        if: inputs.candidate_run != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: ${{ inputs.candidate_run }}
+          ACCEPT: ${{ inputs.desktop_acceptance }}
+        run: |
+          [[ "$ACCEPT" == true && "$BUILD_ID" =~ ^[0-9]+$ && "$BUILD_ID" -lt "$GITHUB_RUN_ID" ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_ID")
+          prior=$(jq -er 'select(.path==".github/workflows/computer-runtime-build.yml" and .event=="workflow_dispatch" and .status=="completed" and .head_branch==env.GITHUB_REF_NAME and .head_repository.full_name==env.GITHUB_REPOSITORY) | .head_sha' <<< "$run")
+          git fetch --no-tags --depth=1 origin "$prior"
+          git diff --exit-code --quiet "$prior" HEAD -- scripts/computer-use-runtime scripts/computer-use-runtime.lock.json scripts/computer-use-runtime-NOTICES.md scripts/prepare-computer-use-runtime.mjs scripts/computer-runtime-packages.mjs packages/computer-runtime-*
+          gh run download "$BUILD_ID" -n "computer-runtime-$TARGET" -D test/runs/original
+          mkdir -p test/runs/computer-runtime
+          tar -xzf "test/runs/original/$TARGET.tgz" -C test/runs/computer-runtime
 
       - name: Verify the prepared runtime and load its native script engine
         shell: bash
@@ -125,9 +142,13 @@ jobs:
             try { await driver.shutdown(); } finally { driver.uniffiDestroy(); }
           }
           JS
-          tar -czf "$TARGET.tgz" -C test/runs/computer-runtime "$TARGET"
+      - name: Archive the native candidate
+        if: inputs.candidate_run == ''
+        shell: bash
+        run: tar -czf "$TARGET.tgz" -C test/runs/computer-runtime "$TARGET"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.candidate_run == ''
         with:
           name: computer-runtime-${{ matrix.target }}
           path: ${{ matrix.target }}.tgz
@@ -136,42 +157,61 @@ jobs:
 
       # Desktop acceptance is opt-in. Test the exact tarball already uploaded,
       # never the mutable build directory or a second compilation.
-      - name: Unpack the candidate and exact published baseline
-        if: inputs.baseline != ''
+      - name: Unpack the candidate
+        if: inputs.desktop_acceptance && inputs.candidate_run == ''
+        shell: bash
+        run: |
+          mkdir -p test/runs/candidate
+          tar -xzf "$TARGET.tgz" -C test/runs/candidate
+      - name: Read previous metrics if available
+        if: inputs.desktop_acceptance
+        continue-on-error: true
+        timeout-minutes: 2
         shell: bash
         env:
-          VERSION: ${{ inputs.baseline }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p test/runs/candidate test/runs/baseline
-          tar -xzf "$TARGET.tgz" -C test/runs/candidate
-          cd test/runs/baseline
-          archive=$(npm pack --ignore-scripts --silent "@myagentroam/computer-runtime-$TARGET@$VERSION")
-          tar -xzf "$archive" package/runtime package/package.json
-          node -e "require('node:assert/strict').equal(require('./package/runtime/manifest.json').runtimeVersion,process.env.VERSION)"
+          runs=$(gh run list --workflow computer-runtime-build.yml --event workflow_dispatch --branch "$GITHUB_REF_NAME" --status completed --limit 12 --json databaseId --jq '.[].databaseId')
+          for run in $runs; do
+            [[ "$run" -lt "$GITHUB_RUN_ID" ]] || continue
+            dir="test/runs/history/$run"
+            if gh run download "$run" --name "computer-accept-$TARGET" --dir "$dir" 2>/dev/null &&
+              node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")); process.exit(r.status==="passed" && r.target===process.env.TARGET ? 0 : 1)' "$dir"/cua-accept-*/summary.json; then
+              mkdir -p "test/runs/history/cua-accept-$run"
+              cp "$dir"/cua-accept-*/summary.json "test/runs/history/cua-accept-$run/summary.json"
+              break
+            fi
+          done
       - name: Prepare the isolated X11 desktop tools
-        if: inputs.baseline != '' && runner.os == 'Linux'
+        if: inputs.desktop_acceptance && runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb x11-utils libxtst6 libxi6
       - name: Build the consuming Node from the same commit
-        if: inputs.baseline != ''
+        if: inputs.desktop_acceptance
         shell: bash
         run: |
           npm install --global "$(node -p "require('./package.json').packageManager")"
+          # ffmpeg-static has no win32-arm64 binary. This desktop-only job
+          # needs neither media decoding nor an override of any other installer.
+          if [[ "$TARGET" == win32-arm64 ]]; then
+            sed -i.bak 's/^  ffmpeg-static: true/  ffmpeg-static: false/' pnpm-workspace.yaml
+            trap 'mv pnpm-workspace.yaml.bak pnpm-workspace.yaml' EXIT
+          fi
           pnpm install --frozen-lockfile
           pnpm --filter @myagentroam/node... build
           pnpm computer-runtime:check
       - name: Exercise the managed desktop and compare native timings
-        if: inputs.baseline != ''
+        if: inputs.desktop_acceptance
         shell: bash
         env:
-          MAR_CUA_BUILD_RUN: ${{ github.run_id }}
+          MAR_CUA_BUILD_RUN: ${{ inputs.candidate_run || github.run_id }}
           MAR_TEST_DESKTOP_EXCLUSIVE: '1'
-          MAR_COMPUTER_USE_RUNTIME_SOURCE_ROOT: test/runs/candidate
-        run: pnpm computer-runtime:accept -- --baseline test/runs/baseline/package/runtime
+          MAR_COMPUTER_USE_RUNTIME_SOURCE_ROOT: ${{ inputs.candidate_run && 'test/runs/computer-runtime' || 'test/runs/candidate' }}
+        run: pnpm computer-runtime:accept
       - name: Upload metrics only, never captures or desktop logs
-        if: ${{ always() && inputs.baseline != '' }}
+        if: ${{ always() && inputs.desktop_acceptance }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: computer-accept-${{ matrix.target }}

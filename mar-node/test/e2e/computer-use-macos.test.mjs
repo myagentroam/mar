@@ -86,7 +86,7 @@ test(
     await mar.display(frame);await mar.display(desktop);
     const file=await mar.save(frame);
     await app.click([Math.floor(frame.screenshot_width/2), Math.floor(frame.screenshot_height/2)]);
-    return [file,frame.screenshot_width,frame.screenshot_height];`
+    return [file,frame.screenshot_width,frame.screenshot_height,row.window_id];`
       });
       assert.equal(report.ok, true, report.error?.code);
       assert.deepEqual(await clicked, ['clicked']);
@@ -94,12 +94,14 @@ test(
         images.map((i) => i.mimeType),
         ['image/jpeg', 'image/png']
       );
-      assert.deepEqual(report.value.slice(1), [images[0].width, images[0].height]);
+      assert.deepEqual(report.value.slice(1, 3), [images[0].width, images[0].height]);
       assert.equal(report.savedImages.length, 2);
       assert.equal(report.value[0], report.savedImages[1].path);
       assert.equal((await readFile(report.value[0])).toString('base64'), images[0].dataBase64);
       await adapter.close();
-      await benchmarkDesktop(title);
+      const windowId = report.value[3];
+      assert(Number.isSafeInteger(windowId) && windowId > 0);
+      await benchmarkDesktop({ pid: child.pid, windowId });
     } finally {
       lines.close();
       child.kill('SIGKILL');

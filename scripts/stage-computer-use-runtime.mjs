@@ -44,7 +44,16 @@ export async function stageComputerUseRuntime(input, directory = root) {
     resolve(directory, 'scripts/computer-use-runtime-NOTICES.md'),
     resolve(output, 'THIRD_PARTY_NOTICES.md')
   );
-  const files = await computerRuntimeFiles(output);
+  const files = [];
+  for (const path of await regularFiles(output)) {
+    const bytes = await readFile(path);
+    files.push({
+      path: relative(output, path).split(sep).join('/'),
+      size: bytes.byteLength,
+      sha256: createHash('sha256').update(bytes).digest('hex')
+    });
+  }
+  files.sort((left, right) => left.path.localeCompare(right.path, 'en'));
   const manifest = {
     formatVersion: 2,
     runtimeVersion,
@@ -55,22 +64,6 @@ export async function stageComputerUseRuntime(input, directory = root) {
   };
   await writeFile(resolve(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
-}
-
-// Use the same inventory for staging and checking an unpacked benchmark baseline.
-export async function computerRuntimeFiles(output) {
-  const files = [];
-  for (const path of await regularFiles(output)) {
-    if (path === resolve(output, 'manifest.json')) continue;
-    const bytes = await readFile(path);
-    files.push({
-      path: relative(output, path).split(sep).join('/'),
-      size: bytes.byteLength,
-      sha256: createHash('sha256').update(bytes).digest('hex')
-    });
-  }
-  files.sort((left, right) => left.path.localeCompare(right.path, 'en'));
-  return files;
 }
 
 export async function stageAllComputerUseRuntimes(input, directory = root) {
