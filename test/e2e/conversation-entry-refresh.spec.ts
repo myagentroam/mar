@@ -1121,6 +1121,8 @@ test('folds user text after ten rendered lines and copies the entire message', a
         above: rect.top - preview.bottom,
         below: actions.top - rect.bottom,
         offset: rect.left - text.getBoundingClientRect().left,
+        toggleSize: getComputedStyle(button).fontSize,
+        timeSize: getComputedStyle(item.querySelector('.conversation-message-time')!).fontSize,
         smaller:
           parseFloat(getComputedStyle(button).fontSize) <
           parseFloat(getComputedStyle(text).fontSize)
@@ -1128,8 +1130,9 @@ test('folds user text after ten rendered lines and copies the entire message', a
     });
     expect(Math.abs(layout.offset)).toBeLessThan(1);
     expect(layout.smaller).toBe(true);
+    expect(layout.toggleSize).toBe(layout.timeSize);
     expect(layout.above).toBeCloseTo(0, 0);
-    expect(layout.below).toBeCloseTo(4, 0);
+    expect(layout.below).toBeCloseTo(0, 0);
   };
   await checkToggle();
   const visibleLines = () =>
@@ -1150,12 +1153,14 @@ test('folds user text after ten rendered lines and copies the entire message', a
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(toggle).toHaveCount(0);
   await expect.poll(lines).toBe(10);
+  await expect(message.locator('.conversation-message-actions')).toHaveCSS('margin-top', '4px');
 });
 
 test('Hosted messages render video and image attachments in live and restored turns', async ({
   page
 }) => {
   const text =
+    'Context line\n'.repeat(10) +
     'Inspect\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n  <file name="frame.png" mime="image/png" path="mar-attachment://conversation/frame" />\n</mar_attachments>';
   const chat = await openHostedSend(page);
   await page.route('**/conversations/conversation-1/files/frame/content*', (route) =>
@@ -1190,6 +1195,10 @@ test('Hosted messages render video and image attachments in live and restored tu
   });
   const body = page.locator('.conversation-user-message-body');
   const check = async () => {
+    await expect(body.locator('.detail-preview-toggle')).toHaveText('Show more');
+    await expect(
+      page.locator('.conversation-user-message-body + .conversation-message-actions')
+    ).toHaveCSS('margin-top', '4px');
     await expect(body.locator('.conversation-file-chip')).toHaveText('clip.mp4');
     await expect(body.locator('img')).toHaveJSProperty('naturalWidth', 1);
     await expect(body).not.toContainText('mar_attachments');

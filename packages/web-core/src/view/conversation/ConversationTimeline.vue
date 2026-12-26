@@ -2606,6 +2606,13 @@ details.conversation-record-group[open] > details:last-child {
   margin-top: var(--conversation-record-gap);
 }
 
+:deep(
+  .conversation-user-message-body:has(> .user-message-preview:last-child > .detail-preview-toggle)
+    + .conversation-message-actions
+) {
+  margin-top: 0;
+}
+
 :deep(.conversation-message-time) {
   margin-inline-end: 4px;
   color: var(--mar-text-muted);
@@ -2764,11 +2771,6 @@ details.conversation-record-group[open] > details:last-child {
 @media (max-width: 767px) {
   .conversation-timeline {
     --conversation-item-inset: 8px;
-  }
-
-  :deep(.conversation-message-action) {
-    width: 36px;
-    height: 36px;
   }
 }
 </style>

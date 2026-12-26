@@ -386,7 +386,7 @@ for (const locale of ['en-US', 'zh-CN']) {
               'Permanently delete this user message and all later conversation history'
             ];
       const iconSize = '14px';
-      const targetSize = width < 768 ? '36px' : '24px';
+      const targetSize = width < 768 ? '28px' : '24px';
       const copiedLabel = locale === 'zh-CN' ? '消息已复制' : 'Message copied';
       for (const theme of ['daylight', 'dark']) {
         await page.goto(
@@ -3628,8 +3628,8 @@ for (const theme of ['daylight', 'dark']) {
         return { width: style.width, height: style.height };
       });
       await messageAction.hover();
-      await expect(messageAction).toHaveCSS('width', width >= 768 ? '24px' : '36px');
-      await expect(messageAction).toHaveCSS('height', width >= 768 ? '24px' : '36px');
+      await expect(messageAction).toHaveCSS('width', width >= 768 ? '24px' : '28px');
+      await expect(messageAction).toHaveCSS('height', width >= 768 ? '24px' : '28px');
       await expect(messageAction.locator('svg')).toHaveCSS('width', messageIconSize.width);
       await expect(messageAction.locator('svg')).toHaveCSS('height', messageIconSize.height);
       await expect(messageAction).toHaveCSS('background-color', tokens.utilityHover);
