@@ -44,7 +44,7 @@ const client = createRemoteDesktopDirectClient({
   }
 });
 
-window.desktopProbe = {
+export const desktopProbe = {
   state,
   async offer() {
     peer = new RTCPeerConnection({ iceServers: [] });
@@ -120,3 +120,4 @@ window.desktopProbe = {
     peer.close();
   }
 };
+window.desktopProbe = desktopProbe;

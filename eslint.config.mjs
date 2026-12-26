@@ -1,3 +1,4 @@
+import testSize from './eslint.test-size.mjs';
 import eslint from '@eslint/js';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -14,10 +15,10 @@ export default tseslint.config(
       'data/**',
       '.mar/references/**',
       '.mar/temp-files/**',
-      '**/test/runs/**',
       'playwright-report/**'
     ]
   },
+  ...testSize,
   eslint.configs.recommended,
   ...tseslint.configs.recommended,
   {

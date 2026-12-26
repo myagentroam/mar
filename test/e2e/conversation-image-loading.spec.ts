@@ -113,7 +113,11 @@ test.afterAll(async () => {
   images?.closeAllConnections();
   await Promise.all([
     fixture?.close(),
-    new Promise<void>((resolve) => images?.close(() => resolve()))
+    images?.listening
+      ? new Promise<void>((resolve, reject) =>
+          images.close((error) => (error ? reject(error) : resolve()))
+        )
+      : undefined
   ]);
 });
 

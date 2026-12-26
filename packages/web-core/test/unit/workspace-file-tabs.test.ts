@@ -1,13 +1,7 @@
+import { renderComponent } from './support/component-renderer.js';
+import InteractiveTabs from '../../src/view/workspace/WorkspaceFileTabs.vue?unit-render';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  createRenderer,
-  createSSRApp,
-  h,
-  ref,
-  ssrContextKey,
-  type Component,
-  type VNode
-} from 'vue';
+import { createSSRApp, h, ref } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { createConsoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
 import { createFilePreviewWindowInteractionService } from '../../src/service/file-preview-window-interaction-service.js';
@@ -45,32 +39,6 @@ afterEach(() => {
 function mountTabs(
   options: { unmountedTabId?: number; canCloseUnmountedTab?: (id: number) => Promise<boolean> } = {}
 ) {
-  class HostNode {
-    constructor(readonly type: string) {}
-    contains() {
-      return false;
-    }
-    getClientRects() {
-      return [];
-    }
-    querySelectorAll() {
-      return [];
-    }
-  }
-  vi.stubGlobal('HTMLElement', HostNode);
-  vi.stubGlobal('Node', HostNode);
-  const renderer = createRenderer<HostNode, HostNode>({
-    patchProp() {},
-    insert() {},
-    remove() {},
-    createElement: (type) => new HostNode(type),
-    createText: () => new HostNode('#text'),
-    createComment: () => new HostNode('#comment'),
-    setText() {},
-    setElementText() {},
-    parentNode: () => null,
-    nextSibling: () => null
-  });
   const classList = { add: vi.fn(), remove: vi.fn() };
   vi.stubGlobal('document', {
     documentElement: { classList },
@@ -101,32 +69,33 @@ function mountTabs(
   const close = vi.fn();
   const closeAll = vi.fn();
   const closeLast = vi.fn();
-  const headlessFrame = { ...WorkspaceFileTabs, render: () => null } as unknown as Component;
-  const app = renderer.createApp({
-    render: () =>
-      h(headlessFrame, {
-        ref: frame,
-        tabs: tabs.value,
-        activeTabId: 2,
-        canCloseUnmountedTab: options.canCloseUnmountedTab,
-        onClose: close,
-        onCloseAll: closeAll,
-        onCloseLast: closeLast,
-        onVnodeMounted: (vnode: VNode) => {
-          const setup = (
-            vnode.component as unknown as {
-              setupState: { registerPageHandle(id: number, handle: unknown): void };
-            }
-          ).setupState;
-          handles.forEach((handle, index) => {
-            if (index + 1 !== options.unmountedTabId) setup.registerPageHandle(index + 1, handle);
-          });
-        }
-      })
-  });
-  app.use(i18n);
-  app.provide(ssrContextKey, { modules: new Set<string>() });
-  app.mount(new HostNode('root'));
+  const app = renderComponent(
+    InteractiveTabs,
+    {
+      ref: frame,
+      get tabs() {
+        return tabs.value;
+      },
+      presentation: 'window',
+      activeTabId: 2,
+      canCloseUnmountedTab: options.canCloseUnmountedTab,
+      onClose: close,
+      onCloseAll: closeAll,
+      onCloseLast: closeLast
+    },
+    {
+      default: (({
+        tab,
+        registerPageHandle
+      }: {
+        tab: { id: number };
+        registerPageHandle: (handle: unknown) => void;
+      }) => {
+        if (tab.id !== options.unmountedTabId) registerPageHandle(handles[tab.id - 1]);
+        return null;
+      }) as () => null
+    }
+  );
   mountedApps.push(app);
   return { frame: frame.value!, tabs, handles, close, closeAll, closeLast };
 }

@@ -331,7 +331,7 @@ it('restores staged logs and resource references when index publication fails', 
 it('forks a checkpoint whose input identities and image are now private to the retained snapshot', async ({
   onTestFinished
 }) => {
-  const { store, id, prune, user, catalog } = await fixture(onTestFinished);
+  const { store, id, user, catalog } = await fixture(onTestFinished);
   await user('long', 'z'.repeat(14_000));
   const images = await store.persistInputImages(id, [
     { name: 'snapshot.png', mimeType: 'image/png', dataBase64: 'YWJj' }

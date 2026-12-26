@@ -1,0 +1,1052 @@
+import {
+  fixture,
+  streamBatch,
+  luminance,
+  source
+} from './support/conversation-markdown-fixture.js';
+import { expect, test } from '@playwright/test';
+import { resolvedColorToHex } from '../../packages/web-core/src/util/theme-palette.js';
+import { grantClipboardPermissions } from './support/clipboard.js';
+
+// @test-covers packages/markdown-preview/src/util/markdown-patch.ts
+// @test-covers packages/markdown-preview/src/util/markdown-renderer.ts
+// @test-covers packages/web-core/src/service/conversation-reply-reveal.ts
+// @test-covers packages/web-core/src/view/conversation/ConversationScroll.vue
+// @test-covers packages/markdown-preview/src/util/static-fence-previews.ts
+function contrast(first: string, second: string) {
+  const values = [luminance(first), luminance(second)];
+  return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+}
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+test('History restores React and static fences immediately regardless of motion preference', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName.startsWith('agent-markdown-fence-reveal'))
+        document.documentElement.dataset.replayed = 'yes';
+    });
+  });
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
+    const reply = page.locator('.assistant_message .agent-markdown');
+    const diagram = reply.locator('.markdown-mermaid');
+    const formula = reply.locator('.markdown-math');
+    const react = reply.locator('.markdown-interactive');
+    await expect(diagram.locator('svg')).toBeVisible();
+    await expect(formula.locator('math')).toBeVisible();
+    await expect(react.locator('output')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('html')).not.toHaveAttribute('data-replayed', 'yes');
+    await expect(react).toHaveCSS('animation-name', 'none');
+    await expect(react).toHaveCSS('opacity', '1');
+    for (const preview of [diagram, formula]) {
+      await expect(preview).toHaveCSS('animation-duration', '0s');
+      await expect(preview).toHaveCSS('animation-name', 'none');
+      await expect(preview).toHaveCSS('opacity', '1');
+    }
+  }
+});
+// @test-covers packages/markdown-preview/src/RichMarkdownPreview.vue
+test('Touch preview and code actions share the transparent timeline surface', async ({
+  browser
+}) => {
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  try {
+    await grantClipboardPermissions(page.context());
+    for (const theme of ['dark', 'daylight']) {
+      await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=${theme}`);
+      const reply = page.locator('.assistant_message .agent-markdown');
+      await expect(reply.locator('[data-fence-ready]')).toHaveCount(3, { timeout: 15_000 });
+      const actions = reply.locator('.agent-markdown-code-action:visible');
+      await expect(actions).toHaveCount(6);
+      for (const action of await actions.all()) {
+        await expect(action).toHaveCSS('opacity', '1');
+        await expect(action).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      }
+      const copy = reply.locator('[data-code-copy]').first();
+      await copy.tap();
+      await expect(copy).toHaveAttribute('data-copied', 'true');
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    }
+  } finally {
+    await page.close();
+  }
+});
+// @test-covers packages/web-core/src/view/conversation/StandaloneFencePreviewPage.vue
+// @test-covers packages/web-core/src/service/standalone-fence-preview.ts
+test('Mermaid and React play actions open independent previews without sharing state', async ({
+  page,
+  context
+}, info) => {
+  await context.route('**/console?fencePreview=1', async (route) => {
+    const response = await route.fetch({ url: `${fixture.url}conversation-style.html` });
+    await route.fulfill({ response });
+  });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences&theme=dark`);
+  await page.evaluate(() => sessionStorage.setItem('fixture.opener-only', 'original'));
+  const reply = page.locator('.assistant_message .agent-markdown');
+  const diagram = reply.locator('[data-fence-preview="mermaid"]');
+  const react = reply.locator('[data-fence-preview="interactive"]');
+  const inline = react.locator('.markdown-interactive');
+  const play = { name: '在新标签页打开预览' };
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(inline.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await expect(reply.getByRole('button', play)).toHaveCount(2);
+  await inline.getByRole('slider').press('End');
+  await expect(inline.locator('output')).toHaveText('预计成本：20 单位');
+
+  await react.getByRole('button', play).focus();
+  const playBounds = await react.getByRole('button', play).boundingBox();
+  const copyBounds = await react.getByRole('button', { name: '复制代码' }).boundingBox();
+  expect(playBounds!.x + playBounds!.width).toBeLessThanOrEqual(copyBounds!.x);
+  await page.evaluate(() => document.fonts.ready);
+  await diagram.getByRole('button', play).focus();
+  await diagram.screenshot({ path: info.outputPath('mermaid-play-button.png') });
+  await react.getByRole('button', play).focus();
+  await react.screenshot({ path: info.outputPath('react-play-button.png') });
+
+  const reactOpened = page.waitForEvent('popup');
+  await react.getByRole('button', play).press('Enter');
+  const reactTab = await reactOpened;
+  await expect(reactTab.getByRole('main', { name: 'React 预览' })).toBeVisible();
+  await expect(reactTab).toHaveTitle('React 预览 · MyAgentRoam');
+  await expect(reactTab.getByRole('heading')).toHaveCount(0);
+  expect(await reactTab.evaluate(() => window.opener)).toBeNull();
+  expect(await reactTab.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBeNull();
+  expect(await page.evaluate(() => sessionStorage.getItem('fixture.opener-only'))).toBe('original');
+  expect(new URL(reactTab.url()).search).toBe('?fencePreview=1');
+  const independent = reactTab.locator('.markdown-interactive');
+  await expect(independent.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await expect(reactTab.locator('iframe')).toHaveCount(0);
+  expect(await independent.evaluate((node) => node.shadowRoot !== null)).toBe(true);
+  await expect(reactTab.getByRole('button', play)).toHaveCount(0);
+  await expect(inline.locator('output')).toHaveText('预计成本：20 单位');
+  await reactTab.setViewportSize({ width: 900, height: 650 });
+  const reactPreview = reactTab.locator('[data-fence-ready]');
+  await expect
+    .poll(async () => {
+      const box = await reactPreview.boundingBox();
+      return box ? Math.hypot(box.x + box.width / 2 - 450, box.y + box.height / 2 - 325) : Infinity;
+    })
+    .toBeLessThan(2);
+  await reactTab.screenshot({ path: info.outputPath('react-standalone.png'), fullPage: true });
+  await reactTab.reload();
+  await expect(independent.locator('output')).toHaveText('预计成本：60 单位', { timeout: 15_000 });
+  await reactTab.setViewportSize({ width: 390, height: 110 });
+  const reactMain = reactTab.getByRole('main');
+  const shortBox = (await reactPreview.boundingBox())!;
+  expect(shortBox.y).toBeGreaterThanOrEqual(0);
+  expect(shortBox.y + shortBox.height).toBeGreaterThan(110);
+  await reactMain.evaluate((main) => {
+    main.scrollTop = main.scrollHeight;
+  });
+  const scrolledBox = (await reactPreview.boundingBox())!;
+  expect(scrolledBox.y + scrolledBox.height).toBeLessThanOrEqual(110);
+
+  await diagram.hover();
+  const diagramOpened = page.waitForEvent('popup');
+  await diagram.getByRole('button', play).click();
+  const diagramTab = await diagramOpened;
+  await expect(diagramTab.getByRole('main', { name: 'Mermaid 图表' })).toBeVisible();
+  await expect(diagramTab).toHaveTitle('Mermaid 图表 · MyAgentRoam');
+  await expect(diagramTab.getByRole('heading')).toHaveCount(0);
+  await expect(diagramTab.locator('.markdown-mermaid svg')).toContainText('命中缓存?');
+  await expect(diagramTab.locator('iframe')).toHaveCount(0);
+  await diagramTab.setViewportSize({ width: 900, height: 650 });
+  const diagramBox = (await diagramTab.locator('.markdown-mermaid svg').boundingBox())!;
+  expect(diagramBox.x + diagramBox.width / 2).toBeCloseTo(450, 0);
+  expect(Math.abs(diagramBox.y + diagramBox.height / 2 - 325)).toBeLessThan(4);
+  await diagramTab.screenshot({
+    path: info.outputPath('mermaid-standalone.png'),
+    fullPage: true,
+    animations: 'disabled'
+  });
+});
+test('A blocked fence preview leaves the original reply usable', async ({ page, context }) => {
+  await page.addInitScript(() => {
+    window.open = () => null;
+  });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences`);
+  const diagram = page.locator('.assistant_message [data-fence-preview="mermaid"]');
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await diagram.hover();
+  await diagram.getByRole('button', { name: '在新标签页打开预览' }).click();
+  await expect(page.getByText('无法打开预览。请允许弹出窗口后重试。')).toBeVisible();
+  await expect(diagram.getByRole('button', { name: '复制代码' })).toBeEnabled();
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  expect(context.pages()).toEqual([page]);
+});
+test('A failed fence snapshot handoff closes the new tab and preserves the reply', async ({
+  page,
+  context
+}) => {
+  await page.addInitScript(() => {
+    const open = window.open.bind(window);
+    window.open = (...args) => {
+      const tab = open(...args);
+      if (tab) {
+        Object.defineProperty(tab, 'sessionStorage', {
+          get() {
+            throw new DOMException('Storage is disabled', 'SecurityError');
+          }
+        });
+      }
+      return tab;
+    };
+  });
+  await page.goto(`${fixture.url}conversation-style.html?standalone-fences`);
+  const diagram = page.locator('.assistant_message [data-fence-preview="mermaid"]');
+  await expect(diagram.locator('.markdown-mermaid svg')).toBeVisible();
+  await diagram.hover();
+  await diagram.getByRole('button', { name: '在新标签页打开预览' }).click();
+  await expect(page.getByText('无法打开预览。你仍可从原回复复制源码。')).toBeVisible();
+  await expect.poll(() => context.pages()).toEqual([page]);
+  await expect(diagram.getByRole('button', { name: '复制代码' })).toBeEnabled();
+});
+test('Mermaid Gantt status labels keep contrast on their bars in both themes', async ({ page }) => {
+  for (const theme of ['daylight', 'dark']) {
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&gantt&theme=${theme}`);
+    const diagram = page.locator('.assistant_message .markdown-mermaid svg');
+    for (const [id, name] of [
+      ['draft', 'Draft specification and review'],
+      ['implementation', 'Implement release and validate'],
+      ['dependency', 'Resolve critical dependency']
+    ] as const) {
+      const bar = diagram.locator(`rect.task[data-id="${id}"]`);
+      const label = diagram.getByText(name, { exact: true });
+      await expect(bar).toBeVisible();
+      await expect(label).toHaveClass(/\btaskText\b/);
+      const fill = await bar.evaluate((element) => getComputedStyle(element).fill);
+      const ink = await label.evaluate((element) => getComputedStyle(element).fill);
+      expect(contrast(fill, ink), `${theme}: ${id}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+test('Mermaid defaults stay compact and readable in the conversation theme', async ({
+  page
+}, info) => {
+  for (const { theme, width, capture } of [
+    { theme: 'daylight', width: 900, capture: 'light' },
+    { theme: 'dark', width: 900, capture: 'dark' },
+    { theme: 'dark', width: 390, capture: 'mobile' }
+  ]) {
+    await page.setViewportSize({ width, height: 830 });
+    await page.goto(`${fixture.url}conversation-style.html?mermaid-style&theme=${theme}`);
+    const reply = page.locator('.assistant_message .agent-markdown');
+    const diagrams = reply.locator('.markdown-mermaid > svg');
+    await expect(diagrams).toHaveCount(2);
+
+    const flow = diagrams.first();
+    const rect = flow.locator('.node').filter({ hasText: 'Draft ready' }).locator('> rect');
+    const decision = flow.locator('.node').filter({ hasText: 'Checks passed?' });
+    await expect(flow).toHaveCSS('font-size', '14px');
+    await expect(rect).toHaveCSS('rx', '8px');
+    await expect(flow.locator('.cluster > rect')).toHaveCSS('rx', '12px');
+    await expect(decision.locator('polygon')).toHaveCount(1);
+    await expect(flow.locator('.flowchart-link').first()).toHaveCSS('stroke-linecap', 'round');
+    const fill = await rect.evaluate((node) => getComputedStyle(node).fill);
+    const label = flow.locator('.node text').filter({ hasText: /^Draft ready$/ });
+    await expect(label).toBeVisible();
+    const text = await label.evaluate((node) => getComputedStyle(node).fill);
+    expect(contrast(text, fill)).toBeGreaterThanOrEqual(4.5);
+
+    const actor = diagrams.last().locator('rect.actor').first();
+    await expect(actor).toHaveCSS('rx', '8px');
+    expect(Number(await actor.getAttribute('height'))).toBe(32);
+    await expect(diagrams.last().getByText('Start review', { exact: true })).toHaveCSS(
+      'font-size',
+      '14px'
+    );
+    const hasPageOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > innerWidth
+    );
+    expect(hasPageOverflow).toBe(false);
+    await page.evaluate(() => document.fonts.ready);
+    await reply.screenshot({
+      path: info.outputPath(`mermaid-${capture}.png`),
+      animations: 'disabled'
+    });
+    if (capture === 'dark') {
+      await page.getByRole('button', { name: 'Use custom diagram theme' }).click();
+      // A custom palette can change on the same base scheme without remounting the reply.
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(rect).toHaveCSS('fill', 'rgb(37, 53, 47)');
+      await expect(flow.locator('.flowchart-link').first()).toHaveCSS(
+        'stroke',
+        'rgb(166, 191, 180)'
+      );
+      await reply.screenshot({
+        path: info.outputPath('mermaid-custom.png'),
+        animations: 'disabled'
+      });
+    }
+  }
+});
+for (const [kind, blank, visible] of [
+  ['math', '\\quad \\phantom{x} \\phantom{\\frac{1}{2}} \\rule{0pt}{1em}', ' + y'],
+  ['mermaid', 'flowchart LR\n', ' A --> B']
+] as const) {
+  test(`Live ${kind} waits for visible output before using its first reveal`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(fixture.url + 'conversation-style.html?text-stream');
+    const append = streamBatch(page.getByTestId('stream-text'));
+    const block = page.locator(`[data-reply] [data-fence-preview="${kind}"]`).last();
+    // A closed, empty render must not be mistaken for a usable preview.
+    await append(`~~~${kind}\n${blank}\n~~~\n\n`);
+    await expect(block.locator('pre')).toBeVisible();
+    await append(`~~~${kind}\n${blank}`);
+    await expect(block).toHaveCSS('height', '0px');
+    await expect(block.locator('[data-fence-view]')).toHaveCount(0);
+    await append(visible);
+    await expect(block.locator('[data-fence-view]')).toBeVisible();
+    await expect(block.locator('pre')).toBeHidden();
+  });
+}
+test('Streaming preview headers never flash an empty code card between batches', async ({
+  page
+}) => {
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const reply = page.locator('[data-reply]');
+  await append('### Panel');
+  const height = () => reply.evaluate((el) => el.getBoundingClientRect().height);
+  const initial = await height();
+  for (const fragment of ['\n\n~~~', 'ui', '/t', 'sx', '\nexport default function Panel(){']) {
+    await append(fragment);
+    await expect(reply.locator('[data-code-block]:visible')).toHaveCount(0);
+    expect(await height()).toBe(initial);
+  }
+  await append('return <p>Ready</p>}\n~~~\n\n```ma');
+  await expect(reply.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await append('ke\nall: build\n```\n\n~~~');
+  await expect(reply.locator('pre:visible')).toHaveText('all: build');
+  await page.getByTestId('finish-text').click();
+  await expect(reply.locator('pre:visible')).toHaveCount(2);
+});
+test('Live formulas and diagrams reveal only their first valid preview', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const reply = page.locator('[data-reply]');
+  const events = await page.evaluateHandle(() => {
+    const starts: string[] = [];
+    document.addEventListener('animationstart', (event) => {
+      const node = event.target as Element;
+      if (node.closest('.markdown-math,.markdown-mermaid'))
+        starts.push(node.className + ' ' + getComputedStyle(node).animationDuration);
+    });
+    return starts;
+  });
+  await append('~~~math\n\\frac{1}{2}');
+  await expect.poll(() => events.jsonValue()).toEqual(['markdown-math 0.56s']);
+  await append(' + \\frac{3}{4}');
+  await expect(reply.locator('math mfrac')).toHaveCount(2);
+  await append('\n~~~\n\n~~~mermaid\nflowchart LR\n A --> B\n');
+  const diagram = reply.locator('.markdown-mermaid');
+  await expect(diagram).toBeVisible();
+  await expect(diagram).not.toHaveAttribute('data-streaming-reveal', '');
+  await append(' B --> C\n~~~');
+  await expect(diagram.locator('svg')).toContainText('C');
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  );
+  expect(await events.jsonValue()).toEqual(['markdown-math 0.56s', 'markdown-mermaid 0.56s']);
+});
+test('Open Mermaid prefixes keep their scale until the closing fence', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const append = streamBatch(page.getByTestId('stream-text'));
+  const svg = page.locator('[data-reply] .markdown-mermaid svg');
+  const scale = () =>
+    svg.evaluate(
+      (node: SVGSVGElement) => node.getBoundingClientRect().height / node.viewBox.baseVal.height
+    );
+  await append('~~~mermaid\nflowchart TD\n A --> B --> C --> D --> E --> F --> G\n');
+  await expect(svg).toBeVisible();
+  expect(await scale()).toBeCloseTo(1, 2);
+  await append(' G --> H\n');
+  await expect(svg).toContainText('H');
+  expect(await scale()).toBeCloseTo(1, 2);
+  await append('~~~\n');
+  await expect.poll(scale).toBeCloseTo(0.8, 2);
+});
+test('Dense diagram replies yield between batches and survive replacement', async ({ page }) => {
+  await page.goto(fixture.url + 'conversation-style.html?text-stream');
+  const input = page.getByTestId('stream-text');
+  const diagrams = page.locator('[data-reply] .markdown-mermaid svg');
+  const contents = Array.from(
+    { length: 12 },
+    (_, i) => '~~~mermaid\nflowchart LR\n A[Start ' + i + '] --> B[Done]\n~~~\n\n'
+  ).join('');
+  await input.evaluate((textarea: HTMLTextAreaElement, text) => {
+    textarea.value = text;
+    textarea.dispatchEvent(new Event('input'));
+  }, contents);
+  await expect(diagrams).toHaveCount(12);
+  const toggle = page.getByTestId('toggle-stream');
+  await toggle.click();
+  await expect(diagrams).toHaveCount(0);
+  // Replace the reply before the renderer loads, not just between batches.
+  const detachedReads = await toggle.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    await Promise.resolve();
+    const blocks = document.querySelectorAll<HTMLElement>(
+      '[data-reply] [data-fence-preview="mermaid"]'
+    );
+    let reads = 0;
+    for (const block of blocks) {
+      const measure = block.getBoundingClientRect.bind(block);
+      block.getBoundingClientRect = () => {
+        if (!block.isConnected) reads++;
+        return measure();
+      };
+    }
+    button.click();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    return { mounted: blocks.length, reads };
+  });
+  expect(detachedReads).toEqual({ mounted: 12, reads: 0 });
+  // Watch a warm remount so lazy module loading cannot masquerade as a yield.
+  const { count, staleYields } = await toggle.evaluate(async (button: HTMLButtonElement) => {
+    let staleYields = 0;
+    let removed = false;
+    // The first yield queues a task before the observer unmounts the reply.
+    Object.defineProperty(window, 'scheduler', {
+      configurable: true,
+      value: {
+        yield() {
+          if (removed) staleYields++;
+          return new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+    });
+    const count = await new Promise<number>((resolve) => {
+      const selector = '[data-reply] .markdown-mermaid svg';
+      const observer = new MutationObserver(() => {
+        const n = document.querySelectorAll(selector).length;
+        if (!n) return;
+        observer.disconnect();
+        queueMicrotask(() => {
+          resolve(document.querySelectorAll(selector).length);
+          removed = true;
+          button.click();
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      button.click();
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    Reflect.deleteProperty(window, 'scheduler');
+    return { count, staleYields };
+  });
+  expect(count).toBeLessThan(12);
+  expect(staleYields).toBe(0);
+  await expect(diagrams).toHaveCount(0);
+  await toggle.click();
+  await expect(diagrams).toHaveCount(12);
+  for (let i = 0; i < 12; i++) await expect(diagrams.nth(i)).toContainText('Start ' + i);
+  await expect(page.locator('[data-reply] pre:visible')).toHaveCount(0);
+});
+test('Streaming replies reveal each ready preview without exposing fenced source', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 900, height: 780 });
+  await page.goto(`${fixture.url}conversation-style.html?streaming-previews&theme=dark`);
+  const reply = page.locator('.assistant_message .agent-markdown');
+  const interactive = reply.locator('[data-fence-preview="interactive"]');
+  const openPreview = interactive.getByRole('button', { name: '在新标签页打开预览' });
+  const output = interactive.locator('.markdown-interactive output');
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(reply.locator('.markdown-math math')).toBeVisible();
+  await expect(interactive).toBeHidden();
+  await expect(interactive).toHaveCSS('height', '0px');
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await expect(reply.locator('.markdown-interactive')).toBeHidden();
+  await page.evaluate(() => document.fonts.ready);
+  await reply.screenshot({ path: info.outputPath('preview-streaming.png') });
+
+  // The surrounding reply is still quotable while its previews are streaming.
+  async function selectText(selector: string): Promise<void> {
+    await reply
+      .locator(selector)
+      .first()
+      .evaluate((element) => {
+        const selection = window.getSelection()!;
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      });
+  }
+  const quote = page.getByRole('button', { name: '引用', exact: true });
+  await selectText(':scope > p');
+  await expect(quote).toBeVisible();
+
+  await page.getByRole('button', { name: 'Stream preview reply' }).click();
+  await expect(output).toBeVisible({ timeout: 15_000 });
+  await expect(interactive).toBeVisible();
+  await expect(openPreview).toHaveCount(0);
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  const copy = interactive.getByRole('button', { name: '复制代码' });
+  await copy.focus();
+  await expect(copy).toBeFocused();
+  // A streamed closing marker arrives without moving the reader's focus.
+  await page
+    .getByRole('button', { name: 'Finish preview reply' })
+    .evaluate((button: HTMLButtonElement) => button.click());
+  await expect(reply.locator('.markdown-mermaid svg')).toBeVisible();
+  await expect(reply.locator('.markdown-math math')).toBeVisible();
+  await expect(output).toBeVisible();
+  await expect(openPreview).toBeEnabled();
+  await expect(copy).toBeFocused();
+  await expect(reply.locator('pre:visible')).toHaveCount(0);
+  await reply.screenshot({ path: info.outputPath('preview-ready.png') });
+});
+for (const [name, theme, width] of [
+  ['light', 'daylight', 1280],
+  ['dark', 'dark', 1280],
+  ['mobile', 'daylight', 390],
+  ['narrow', 'dark', 320]
+] as const) {
+  test(`Conversation Markdown reading hierarchy: ${name}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${fixture.url}conversation-style.html?markdown-presentation&theme=${theme}`);
+    await page.evaluate(() => document.fonts.ready);
+    const timeline = page.locator('.conversation-timeline');
+    const reply = timeline.locator('.assistant_message .agent-markdown');
+    const file = reply.getByRole('link', { name: 'src/tasks.ts' });
+    await expect(file).toHaveAttribute('data-workspace-file', 'src/tasks.ts');
+    await expect(file).toHaveCSS('text-decoration-line', 'underline');
+    const emphasis = reply.locator(':scope > p > strong');
+    await expect(emphasis).toHaveText(['待办任务筛选', '筛选结果保留原始顺序。']);
+    await expect(emphasis.first()).toHaveCSS('font-weight', '600');
+    await expect(emphasis.first()).toHaveCSS('font-synthesis-weight', 'auto');
+    const inlineCode = reply.locator('p > code').filter({ hasText: /^title$/u });
+    const proseFont = await reply.evaluate((el) => getComputedStyle(el).fontFamily);
+    await expect(inlineCode).toHaveCSS('font-family', proseFont);
+    const snippet = await reply
+      .locator('pre code')
+      .first()
+      .evaluate((el) => {
+        const style = getComputedStyle(el);
+        const context = document.createElement('canvas').getContext('2d')!;
+        context.font = style.font;
+        return {
+          family: style.fontFamily,
+          narrow: context.measureText('iiii').width,
+          wide: context.measureText('WWWW').width
+        };
+      });
+    expect(snippet.family).not.toContain('Courier New');
+    expect(snippet.narrow).toBeCloseTo(snippet.wide, 1);
+    const inline = await inlineCode.evaluate((element) => {
+      const code = getComputedStyle(element);
+      return {
+        text: code.color,
+        fill: code.backgroundColor,
+        prose: getComputedStyle(element.parentElement!).color,
+        canvas: getComputedStyle(element.closest('main')!).backgroundColor
+      };
+    });
+    expect(inline.text).toBe(inline.prose);
+    expect(contrast(inline.text, inline.fill)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(inline.fill, inline.canvas)).toBeGreaterThanOrEqual(1.15);
+
+    const heading = reply.getByRole('heading', { name: '验证结果' });
+    await expect(heading).toHaveCSS('font-synthesis-weight', 'auto');
+    const titleColor = await heading.evaluate((node) => getComputedStyle(node).color);
+    const dark = theme === 'dark';
+    const checked = reply.getByRole('checkbox', { name: '单元测试通过' });
+    await expect(checked).toBeChecked();
+    await expect(reply.locator('.task-list-item strong')).toHaveCSS('font-weight', '600');
+    await expect(reply.getByRole('checkbox', { name: '真机验证' })).not.toBeChecked();
+    await expect(checked).toHaveCSS(
+      'accent-color',
+      await emphasis.first().evaluate((el) => getComputedStyle(el).color)
+    );
+    await expect(reply.getByRole('heading', { name: '检查清单' })).toHaveCSS('font-weight', '600');
+    await expect(inlineCode).toHaveCSS('font-size', '13px');
+    await expect(reply.locator('pre code.language-Text')).toHaveCSS('font-size', '13px');
+    expect(resolvedColorToHex(titleColor)).toBe(dark ? '#edf1f6' : '#15243b');
+    expect(contrast(titleColor, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    for (const node of await emphasis.all()) {
+      const color = await node.evaluate((element) => getComputedStyle(element).color);
+      expect(resolvedColorToHex(color)).toBe(dark ? '#c3d5e8' : '#385b80');
+      expect(contrast(color, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    }
+    const time = await timeline
+      .locator('.assistant_message time')
+      .evaluate((node) => getComputedStyle(node).color);
+    expect(resolvedColorToHex(time)).toBe(dark ? '#a3a3a3' : '#64748b');
+    expect(contrast(time, inline.canvas)).toBeGreaterThanOrEqual(4.5);
+    const plain = await reply.locator('pre code.language-Text').evaluate((node) => ({
+      color: getComputedStyle(node).color,
+      fill: getComputedStyle(node.closest('[data-code-block]')!).backgroundColor
+    }));
+    expect(plain.color).toBe(inline.prose);
+    expect(resolvedColorToHex(plain.fill)).toBe(dark ? '#222222' : '#f0f4f9');
+    expect(contrast(plain.color, plain.fill)).toBeGreaterThanOrEqual(4.5);
+    const neutral = await reply.evaluate((root) => ({
+      marker: getComputedStyle(root.querySelector('li')!, '::marker').color,
+      label: getComputedStyle(root.querySelector('.agent-markdown-code-language')!).color,
+      quote: getComputedStyle(root.querySelector('blockquote')!).color
+    }));
+    expect(neutral.marker).toBe(neutral.quote);
+    expect(neutral.label).toBe(neutral.quote);
+    const size = await reply.evaluate((root) => {
+      const font = (el: Element) => parseFloat(getComputedStyle(el).fontSize);
+      return {
+        heading: font(root.querySelector('h2')!),
+        body: font(root),
+        snippet: font(root.querySelector('pre code')!),
+        label: font(root.querySelector('.agent-markdown-code-language')!)
+      };
+    });
+    expect(size.heading).toBeGreaterThan(size.body);
+    expect(size.heading).toBe(16);
+    expect(size.snippet).toBeGreaterThan(size.label);
+    expect(size.snippet).toBeLessThanOrEqual(size.body);
+    const spacing = await heading.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return {
+        before: bounds.top - element.previousElementSibling!.getBoundingClientRect().bottom,
+        after: element.nextElementSibling!.getBoundingClientRect().top - bounds.bottom
+      };
+    });
+    expect(spacing.before).toBeGreaterThan(spacing.after);
+    await expect(file.locator('code')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const quote = reply.locator(':scope > blockquote').filter({ hasText: '只读取任务列表' });
+    await expect(quote).toHaveCSS('font-size', '13px');
+    await expect(quote).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+
+    const table = reply.getByRole('table');
+    const header = table.getByRole('columnheader').first();
+    await expect(header).toHaveCSS('font-weight', '600');
+    await expect(header).toHaveCSS('font-size', '13px');
+    await expect(table.getByRole('cell').first()).toHaveCSS('font-size', '13px');
+    await expect(table.locator('tbody tr').nth(1)).toHaveCSS(
+      'background-color',
+      'rgba(0, 0, 0, 0)'
+    );
+    const tableCode = table.locator('code').first();
+    await expect(tableCode).toHaveCSS('font-size', '13px');
+    await expect(tableCode).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await expect(tableCode).toHaveCSS('padding', '0px');
+    const styles = await table.evaluate((element) => {
+      const head = getComputedStyle(element.querySelector('th')!);
+      const canvas = getComputedStyle(element.closest('main')!).backgroundColor;
+      return {
+        canvas,
+        quote: getComputedStyle(element.parentElement!.querySelector('blockquote')!).color,
+        heading: head.color,
+        tint: head.backgroundColor,
+        body: getComputedStyle(element.querySelector('td')!).backgroundColor,
+        scrolls: element.scrollWidth > element.clientWidth,
+        pageFits: document.documentElement.scrollWidth <= document.documentElement.clientWidth
+      };
+    });
+    expect(styles.tint).not.toBe(styles.body);
+    for (const [foreground, background] of [
+      [styles.heading, styles.tint],
+      [styles.quote, styles.canvas]
+    ] as const) {
+      expect(contrast(foreground, background)).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(styles.pageFits).toBe(true);
+    if (name === 'narrow') {
+      expect(styles.scrolls).toBe(true);
+      await table.evaluate((element) => (element.scrollLeft = element.scrollWidth));
+      expect(await table.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+      await table.evaluate((element) => (element.scrollLeft = 0));
+    }
+
+    const widths = await reply.evaluate((element) => {
+      const widthOf = (child: Element | null) => child?.getBoundingClientRect().width;
+      return {
+        reply: element.getBoundingClientRect().width,
+        prose: widthOf(element.querySelector(':scope > p')),
+        list: widthOf(element.querySelector(':scope > ol')),
+        quote: widthOf(element.querySelector(':scope > blockquote:not(:has([data-code-block]))')),
+        code: widthOf(
+          element.querySelector(':scope > [data-code-block]:has(.language-typescript)')
+        ),
+        plain: widthOf(element.querySelector(':scope > [data-code-block]:has(.language-Text)')),
+        codeQuote: widthOf(element.querySelector(':scope > blockquote:has([data-code-block])'))
+      };
+    });
+    expect(widths.prose).toBeCloseTo(widths.reply, 0);
+    expect(widths.list).toBeCloseTo(widths.reply, 0);
+    expect(widths.quote).toBeCloseTo(widths.reply, 0);
+    expect(widths.code).toBeCloseTo(widths.reply, 0);
+    expect(widths.plain).toBeCloseTo(widths.reply, 0);
+    expect(widths.codeQuote).toBeCloseTo(widths.reply, 0);
+    await timeline.screenshot({ path: testInfo.outputPath(`markdown-${name}.png`) });
+  });
+}
+test('Conversation Markdown table and inline code follow the applied custom theme', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}conversation-style.html?markdown-presentation&theme=daylight`);
+  const header = page.getByRole('columnheader', { name: '场景' });
+  await expect(header).toBeVisible();
+  const previous = await header.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const emphasis = page.locator('.assistant_message p > strong').first();
+  const originalColor = await emphasis.evaluate((element) => getComputedStyle(element).color);
+  await page.evaluate(async (origin) => {
+    const { themePreferenceService } = await import(
+      `${origin}/packages/web-core/src/service/theme-preference-service.ts`
+    );
+    const theme = themePreferenceService();
+    const style = document.createElement('style');
+    style.id = 'plum';
+    style.textContent =
+      'html.console-ui:root{--mar-link-text:#982b67;--mar-conversation-code:#dbeee5;--mar-reply-emphasis:#982b67}';
+    document.head.append(style);
+    theme.paletteRevision.value++;
+  }, new URL(fixture.url).origin);
+  await expect(page.getByRole('link', { name: 'src/tasks.ts' })).toHaveCSS(
+    'color',
+    'rgb(152, 43, 103)'
+  );
+  await expect(header).not.toHaveCSS('background-color', previous);
+  await expect(emphasis).not.toHaveCSS('color', originalColor);
+  await expect(page.getByRole('checkbox', { name: '单元测试通过' })).toHaveCSS(
+    'accent-color',
+    await emphasis.evaluate((el) => getComputedStyle(el).color)
+  );
+  const inlineCode = page.locator('.assistant_message p > code').filter({ hasText: /^title$/u });
+  const fill = await inlineCode.evaluate((element) => getComputedStyle(element).backgroundColor);
+  expect(resolvedColorToHex(fill)).toBe('#cbded7');
+  await page.evaluate(async (origin) => {
+    const { themePreferenceService } = await import(
+      `${origin}/packages/web-core/src/service/theme-preference-service.ts`
+    );
+    document.getElementById('plum')?.remove();
+    themePreferenceService().setTheme('daylight');
+  }, new URL(fixture.url).origin);
+  await expect(emphasis).toHaveCSS('color', originalColor);
+});
+test('A mounted reply chart follows edits to the active custom palette', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?markdown-presentation&chart-theme&theme=daylight`
+  );
+  const title = page
+    .locator('.assistant_message .markdown-interactive')
+    .getByText('count', { exact: true });
+  await expect(title).toBeVisible({ timeout: 15_000 });
+  for (const color of ['#54236a', '#064c5c']) {
+    await page.evaluate(
+      async ({ origin, color }) => {
+        const { themePreferenceService } = await import(
+          `${origin}/packages/web-core/src/service/theme-preference-service.ts`
+        );
+        const theme = themePreferenceService();
+        document.documentElement.style.setProperty('--mar-ui-text-primary', color);
+        theme.paletteRevision.value++;
+      },
+      { origin: new URL(fixture.url).origin, color }
+    );
+    await expect
+      .poll(async () =>
+        resolvedColorToHex(await title.evaluate((el) => getComputedStyle(el).color))
+      )
+      .toBe(color);
+  }
+});
+test('copying a user message with an image only copies the message text', async ({ page }) => {
+  await grantClipboardPermissions(page.context());
+  await page.goto(`${fixture.url}conversation-style.html?user-message-copy`);
+  const messages = page.locator('.conversation-timeline .user_message');
+  await expect(messages).toHaveCount(3);
+  for (const message of await messages.all()) {
+    const image = message.locator(
+      '.conversation-file-attachments img, .conversation-user-image-attachments img'
+    );
+    await expect(image).toBeVisible();
+    await expect(image).toHaveJSProperty('naturalWidth', 1);
+    await expect(image).toHaveCSS('opacity', '1');
+  }
+  const copy = messages.first().locator('.conversation-message-action');
+  await copy.click();
+  await expect(copy.locator('[data-mar-icon="check"]')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+    'Review the **screenshot**.'
+  );
+  for (const message of [messages.nth(1), messages.nth(2)]) {
+    await expect(message.locator('.conversation-message-action')).toHaveCount(0);
+    const attachmentOffset = await message.evaluate((card) => {
+      const attachments = card.querySelector(
+        '.conversation-file-attachments, .conversation-user-image-attachments'
+      )!;
+      const { borderTopWidth, paddingTop } = getComputedStyle(card);
+      return (
+        attachments.getBoundingClientRect().top -
+        card.getBoundingClientRect().top -
+        parseFloat(borderTopWidth) -
+        parseFloat(paddingTop)
+      );
+    });
+    expect(attachmentOffset).toBeCloseTo(0, 1);
+  }
+});
+for (const [width, theme, peerGoal] of [
+  [1280, 'dark', false],
+  [320, 'daylight', true]
+] as const) {
+  test(`Goal heading, references, body and attachments are evenly spaced at ${width}px`, async ({
+    page
+  }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?goal-references&theme=${theme}${peerGoal ? '&peer-goal' : ''}`
+    );
+    const message = page.locator('.conversation-timeline .user_message');
+    const heading = message.locator('.conversation-item-heading');
+    const references = message.locator('.message-reference-tags');
+    const tags = references.locator('.message-reference-tag');
+    const quote = references.locator('blockquote');
+    const body = message.locator('.conversation-message');
+    const attachments = message.locator('.conversation-file-attachments');
+    await expect(heading).toHaveText(
+      peerGoal
+        ? 'Goal started · From another session Workspace review and follow-up'
+        : 'Goal started'
+    );
+    if (peerGoal)
+      await expect(heading.locator('strong')).toHaveAttribute('aria-description', /review/u);
+    else await expect(heading.locator('strong')).not.toHaveAttribute('aria-description');
+    await expect(tags).toHaveText([/Review workspace updates/u, 'tasks.ts', 'components']);
+    await expect(quote).toContainText('Check the initialization order.');
+    await expect(body).toHaveText('Follow up on the review.');
+    await expect(attachments.getByRole('button', { name: /checklist\.txt/u })).toBeVisible();
+    const [card, title, context, text, files] = await Promise.all(
+      [message, heading, references, body, attachments].map((locator) => locator.boundingBox())
+    );
+    const headingGap = context!.y - (title!.y + title!.height);
+    const bodyGap = text!.y - (context!.y + context!.height);
+    expect(await heading.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+      title!.width + 1
+    );
+    expect(headingGap).toBeGreaterThan(0);
+    expect(bodyGap).toBeCloseTo(headingGap, 1);
+    expect(files!.y - (text!.y + text!.height)).toBeCloseTo(headingGap, 1);
+    for (const reference of [...(await tags.all()), quote]) {
+      const box = (await reference.boundingBox())!;
+      expect(box.x + box.width).toBeLessThan(card!.x + card!.width);
+    }
+    await message.screenshot({ path: testInfo.outputPath(`goal-references-${width}.png`) });
+  });
+}
+test('Conversation binary attachment renders its own file icon in both color themes', async ({
+  page
+}, testInfo) => {
+  for (const theme of ['daylight', 'dark']) {
+    await page.goto(`${fixture.url}conversation-style.html?binary-attachment&theme=${theme}`);
+    const attachments = page.locator('.conversation-timeline .conversation-file-attachments');
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const [name, id] of [
+        [/firmware\.bin/u, 'binary'],
+        [/notes\.txt/u, 'txt']
+      ] as const) {
+        const attachment = attachments.getByRole('button', { name });
+        await attachment.click({ trial: true });
+        const icon = attachment.locator('.mar-file-icon svg');
+        await expect(icon).toBeVisible();
+        const symbol = icon.locator('use');
+        await expect(symbol).toHaveAttribute('href', new RegExp(`#mar-file-${id}$`, 'u'));
+        await expect
+          .poll(() => symbol.evaluate((node: SVGUseElement) => node.getBBox().width))
+          .toBeGreaterThan(0);
+        // The attachment icon is 1rem, which follows the desktop root font size.
+        const size = await icon.evaluate((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+          return { width, height, rem };
+        });
+        expect(size.width).toBeCloseTo(size.rem, 1);
+        expect(size.height).toBeCloseTo(size.rem, 1);
+      }
+      await page.mouse.move(0, 0);
+      await attachments.screenshot({
+        path: testInfo.outputPath(`binary-attachment-${theme}-${width}.png`)
+      });
+    }
+  }
+});
+for (const theme of ['daylight', 'dark']) {
+  for (const width of [1280, 390]) {
+    test(`Conversation code headers, original copy and local scrolling at ${width}px ${theme}`, async ({
+      page
+    }, testInfo) => {
+      await page.setViewportSize({ width, height: 1000 });
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            writeText: async (text: string) => {
+              (window as Window & { copiedCode?: string }).copiedCode = text;
+            }
+          }
+        });
+      });
+      await page.goto(
+        `${fixture.url}conversation-style.html?markdown-blocks&theme=${theme}&language=${width === 390 ? 'zh-CN' : 'en-US'}`
+      );
+      const timeline = page.locator('.conversation-timeline');
+      const user = timeline.locator('.user_message');
+      await expect(user.locator('.conversation-item-heading')).toHaveCount(0);
+      await expect(user.locator('.conversation-message')).toContainText('待办任务');
+      await expect(user.locator('.conversation-message-action')).toHaveCount(1);
+      const reply = timeline.locator('.assistant_message .agent-markdown');
+      const webLink = reply.getByRole('link', { name: 'the documentation' });
+      const fileLink = reply.getByRole('link', { name: 'src/tasks.ts' });
+      const linkColor = theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)';
+      await expect(webLink).toHaveAttribute('href', 'https://example.invalid/docs');
+      await expect(fileLink).toHaveAttribute('data-workspace-file', 'src/tasks.ts');
+      for (const link of [webLink, fileLink]) {
+        await expect(link).toHaveCSS('color', linkColor);
+        await expect(link).toHaveCSS('text-decoration-line', 'underline');
+      }
+      await expect(fileLink.locator('code')).toHaveCSS('color', linkColor);
+      await webLink.focus();
+      await expect(webLink).toHaveCSS('outline-style', 'solid');
+      await webLink.hover();
+      await expect(webLink).toHaveCSS(
+        'color',
+        theme === 'daylight' ? 'rgb(18, 58, 120)' : 'rgb(162, 206, 255)'
+      );
+      const blocks = timeline.locator('[data-code-block]');
+      await expect(blocks).toHaveCount(2);
+      const block = blocks.first();
+      const header = block.locator('.agent-markdown-code-header');
+      await expect(header.locator('.agent-markdown-code-language')).toHaveText('typescript');
+      const copy = header.locator('[data-code-copy]');
+      await expect(copy).toBeVisible();
+      await expect(copy).toHaveCSS('opacity', '1');
+      await expect(copy).toHaveCSS('width', width === 390 ? '28px' : '24px');
+      await copy.focus();
+      await expect(copy).toBeFocused();
+      await expect(copy).toHaveCSS('outline-style', 'solid');
+      await copy.press('Enter');
+      await expect
+        .poll(() => page.evaluate(() => (window as Window & { copiedCode?: string }).copiedCode))
+        .toBe(source);
+      await expect(block.locator('pre code')).toHaveText(source);
+      const geometry = await block.evaluate((element) => {
+        const pre = element.querySelector('pre')!;
+        const heading = element.querySelector('.agent-markdown-code-header')!;
+        const action = element.querySelector('[data-code-copy]')!;
+        return {
+          headingBottom: heading.getBoundingClientRect().bottom,
+          bodyTop: pre.getBoundingClientRect().top,
+          actionRight: action.getBoundingClientRect().right,
+          blockRight: element.getBoundingClientRect().right,
+          contentLeft:
+            pre.getBoundingClientRect().left + parseFloat(getComputedStyle(pre).paddingLeft),
+          languageLeft: element
+            .querySelector('.agent-markdown-code-language')!
+            .getBoundingClientRect().left,
+          scrollWidth: pre.scrollWidth,
+          clientWidth: pre.clientWidth,
+          scrollHeight: pre.scrollHeight,
+          clientHeight: pre.clientHeight,
+          pageWidth: document.documentElement.scrollWidth,
+          viewport: document.documentElement.clientWidth
+        };
+      });
+      expect(geometry.headingBottom).toBeLessThanOrEqual(geometry.bodyTop);
+      expect(geometry.actionRight).toBeLessThan(geometry.blockRight);
+      expect(geometry.languageLeft).toBeCloseTo(geometry.contentLeft, 1);
+      expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewport);
+      const pre = block.locator('pre');
+      await expect(pre).toHaveCSS('white-space', 'pre');
+      await expect(pre).toHaveCSS('overflow-x', 'auto');
+      expect(geometry.scrollWidth).toBeGreaterThan(geometry.clientWidth);
+      expect(geometry.scrollHeight).toBeLessThanOrEqual(geometry.clientHeight + 1);
+      if (width === 1280) {
+        const shortCode = await blocks
+          .nth(1)
+          .locator('pre')
+          .evaluate((element) => ({
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth
+          }));
+        expect(shortCode.scrollWidth).toBeLessThanOrEqual(shortCode.clientWidth + 1);
+      }
+      const headerBefore = await header.boundingBox();
+      const copyBefore = await copy.boundingBox();
+      expect(
+        await pre.evaluate((element) => {
+          element.scrollLeft = element.scrollWidth;
+          return element.scrollLeft;
+        })
+      ).toBeGreaterThan(0);
+      expect((await header.boundingBox())!.x).toBeCloseTo(headerBefore!.x, 1);
+      expect((await copy.boundingBox())!.x).toBeCloseTo(copyBefore!.x, 1);
+      await pre.evaluate((element) => {
+        element.scrollLeft = 0;
+      });
+      const keywordColor = await block
+        .locator('.hljs-keyword')
+        .first()
+        .evaluate((element) => getComputedStyle(element).color);
+      expect(keywordColor).toBe(theme === 'daylight' ? 'rgb(101, 67, 165)' : 'rgb(155, 188, 242)');
+      await expect(block.locator('.hljs-title.function_').first()).toHaveCSS(
+        'color',
+        theme === 'daylight' ? 'rgb(36, 86, 166)' : 'rgb(220, 192, 141)'
+      );
+      await expect(blocks.nth(1).locator('.agent-markdown-code-language')).toHaveText(
+        width === 390 ? '代码' : 'Code'
+      );
+      await expect(blocks.nth(1)).toHaveCSS(
+        'background-color',
+        theme === 'daylight' ? 'rgb(240, 244, 249)' : 'rgb(34, 34, 34)'
+      );
+      await copy.blur();
+      await page.mouse.move(0, 0);
+      await expect(copy).not.toHaveAttribute('data-copied', 'true');
+      await timeline.screenshot({
+        path: testInfo.outputPath(`conversation-code-${width}-${theme}.png`)
+      });
+
+      // Registered surface tokens and the shared syntax palette remain live CSS consumers.
+      await block.evaluate((element) => {
+        element.style.setProperty('--mar-ui-fill-subtle', 'rgb(30, 40, 50)');
+        element.style.setProperty('--mar-editor-keyword', 'rgb(90, 180, 210)');
+      });
+      await expect(block).toHaveCSS('background-color', 'rgb(30, 40, 50)');
+      await expect(block.locator('.hljs-keyword').first()).toHaveCSS('color', 'rgb(90, 180, 210)');
+    });
+  }
+}
+test('Conversation code labels react to locale and replacement without executing code or language metadata', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}conversation-style.html?markdown-blocks&theme=daylight`);
+  const labels = page.locator('.agent-markdown-code-language');
+  await expect(labels).toHaveText(['typescript', 'Code']);
+  await page.getByTestId('markdown-chinese').click();
+  await expect(labels).toHaveText(['typescript', '代码']);
+  await page.getByTestId('markdown-english').click();
+  await expect(labels).toHaveText(['typescript', 'Code']);
+  await page.getByTestId('markdown-replace').click();
+  await expect(labels).toHaveText(['<img', 'ts']);
+  await expect(page.locator('.agent-markdown img, .agent-markdown script')).toHaveCount(0);
+  await expect(page.locator('.agent-markdown pre code').first()).toHaveText(
+    '<script>window.markdownExecuted = true</script>\n'
+  );
+  expect(
+    await page.evaluate(() => (window as Window & { markdownExecuted?: boolean }).markdownExecuted)
+  ).toBeUndefined();
+  await expect(page.locator('.agent-markdown pre code').nth(1)).toHaveText(
+    'const next = "updated";\n'
+  );
+  await expect(page.locator('[data-code-copy]')).toHaveCount(2);
+  await expect(page.locator('.agent-markdown .hljs-string')).toHaveCSS('color', 'rgb(9, 103, 94)');
+});

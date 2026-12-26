@@ -1,14 +1,7 @@
+import InteractiveQueue from '../../src/view/composer/ComposerQueue.vue?unit-render';
+import { renderComponent } from './support/component-renderer.js';
 import { readFileSync } from 'node:fs';
-import {
-  createRenderer,
-  createSSRApp,
-  h,
-  nextTick,
-  reactive,
-  ssrContextKey,
-  type Component,
-  type VNode
-} from 'vue';
+import { createSSRApp, h, nextTick, reactive, type Component } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -78,22 +71,9 @@ describe('queue interactions', () => {
         removeEventListener: vi.fn()
       })
     });
-    type HostNode = { type: string; props: Record<string, unknown> };
-    const renderer = createRenderer<HostNode, HostNode>({
-      patchProp() {},
-      insert() {},
-      remove() {},
-      setText() {},
-      setElementText() {},
-      createElement: (type) => ({ type, props: {} }),
-      createText: () => ({ type: '#text', props: {} }),
-      createComment: () => ({ type: '#comment', props: {} }),
-      parentNode: () => null,
-      nextSibling: () => null
-    });
     const dragStart = vi.fn();
     const reorder = vi.fn();
-    let state: Record<string, unknown>;
+
     const props = reactive({
       items: [
         {
@@ -125,51 +105,30 @@ describe('queue interactions', () => {
       onDragStart: dragStart,
       onReorder: reorder
     });
-    const app = renderer.createApp({
-      render: () =>
-        h(ComposerQueue, {
-          ...props,
-          onVnodeMounted: (vnode: VNode) => {
-            state = (vnode.component as unknown as { setupState: Record<string, unknown> })
-              .setupState;
-          }
-        })
-    });
-    app.use(i18n);
-    app.provide(ssrContextKey, { modules: new Set<string>() });
-    app.config.warnHandler = () => {};
-    app.mount({ type: 'root', props: {} });
-    const item = { queueItemId: 'q1', content: 'First' };
-    function fire(name: 'onItemPointerDown', overrides: Record<string, unknown> = {}) {
-      const event = {
-        pointerId: 1,
-        pointerType: 'touch',
-        isPrimary: true,
-        button: 0,
-        clientX: 10,
-        clientY: 10,
-        target: { closest: () => null },
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        ...overrides
-      };
-      (state[name] as (event: unknown, item: unknown) => void)(event, item);
-      return event;
+    const app = renderComponent(InteractiveQueue, props);
+    const list = app.findAll('div').find((x) => x.props.class === 'composer-work-list')!;
+    function pointer(pointerType: string) {
+      (app.findAll('li')[0]!.props.onPointerdown as (event: object) => void)({ pointerType });
     }
-    return {
-      app,
-      props,
-      fire,
-      dragStart,
-      reorder,
-      getState: () => state
-    };
+    function drag(event: object) {
+      (
+        app.findAll('button').find((n) => n.props.draggable)!.props.onDragstart as (
+          e: object
+        ) => void
+      )(event);
+    }
+    function drop(event: object, index: number) {
+      (app.findAll('li')[index]!.props.onDrop as (e: object) => void)(event);
+    }
+    function sort(command: string, index: number) {
+      (app.findAll('MarDropdown')[index]!.props.onCommand as (c: string) => void)(command);
+    }
+    return { app, props, list, dragStart, reorder, sort, pointer, drag, drop };
   }
 
   it('scrolls to the end for new queue identities, including equal-sized snapshots', async () => {
     const queue = mountQueue();
-    const list = { scrollTop: 10, scrollHeight: 400 };
-    queue.getState().workList = list;
+    const list = Object.assign(queue.list, { scrollTop: 10, scrollHeight: 400 });
     try {
       queue.props.items.push({ ...queue.props.items[0]!, queueItemId: 'q3' });
       await nextTick();
@@ -188,8 +147,7 @@ describe('queue interactions', () => {
 
   it('keeps the scroll position when existing queue items are edited, reordered or removed', async () => {
     const queue = mountQueue();
-    const list = { scrollTop: 20, scrollHeight: 400 };
-    queue.getState().workList = list;
+    const list = Object.assign(queue.list, { scrollTop: 20, scrollHeight: 400 });
     try {
       queue.props.items = queue.props.items.map((item) => ({ ...item, content: 'Updated' }));
       await nextTick();
@@ -208,7 +166,7 @@ describe('queue interactions', () => {
   it('moves a selected item down with the existing queue intents', () => {
     const queue = mountQueue();
     try {
-      (queue.getState().sortItem as (command: string, id: string) => void)('down', 'q1');
+      queue.sort('down', 0);
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q1');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q2');
       expect(queue.dragStart.mock.invocationCallOrder[0]).toBeLessThan(
@@ -219,11 +177,12 @@ describe('queue interactions', () => {
     }
   });
 
-  it('moves a queued item directly to the head with one reorder intent', () => {
+  it('moves a queued item directly to the head with one reorder intent', async () => {
     const queue = mountQueue();
     try {
       queue.props.items.push({ ...queue.props.items[1]!, queueItemId: 'q3' });
-      (queue.getState().sortItem as (command: string, id: string) => void)('top', 'q3');
+      await nextTick();
+      queue.sort('top', 2);
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q3');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q1');
     } finally {
@@ -235,21 +194,21 @@ describe('queue interactions', () => {
     const queue = mountQueue();
     try {
       const touchDrag = { preventDefault: vi.fn() };
-      queue.fire('onItemPointerDown');
-      (queue.getState().onNativeDragStart as (event: object, id: string) => void)(touchDrag, 'q1');
+      queue.pointer('touch');
+      queue.drag(touchDrag);
       expect(touchDrag.preventDefault).toHaveBeenCalled();
       expect(queue.dragStart).not.toHaveBeenCalled();
 
       const mouseDrag = { preventDefault: vi.fn() };
-      queue.fire('onItemPointerDown', { pointerType: 'mouse' });
-      (queue.getState().onNativeDragStart as (event: object, id: string) => void)(mouseDrag, 'q1');
+      queue.pointer('mouse');
+      queue.drag(mouseDrag);
       expect(mouseDrag.preventDefault).not.toHaveBeenCalled();
       expect(queue.dragStart).not.toHaveBeenCalled();
       const drop = { preventDefault: vi.fn() };
-      const onDrop = queue.getState().onNativeDrop as (event: object, id: string) => void;
-      onDrop(drop, 'q1');
+
+      queue.drop(drop, 0);
       expect(queue.reorder).not.toHaveBeenCalled();
-      onDrop(drop, 'q2');
+      queue.drop(drop, 1);
       expect(drop.preventDefault).toHaveBeenCalledOnce();
       expect(queue.dragStart).toHaveBeenCalledExactlyOnceWith('q1');
       expect(queue.reorder).toHaveBeenCalledExactlyOnceWith('q2');
@@ -261,7 +220,7 @@ describe('queue interactions', () => {
   it.each(['up', 'top'])('does not reorder the head with %s', (command) => {
     const queue = mountQueue();
     try {
-      (queue.getState().sortItem as (command: string, id: string) => void)(command, 'q1');
+      queue.sort(command, 0);
       expect(queue.dragStart).not.toHaveBeenCalled();
       expect(queue.reorder).not.toHaveBeenCalled();
     } finally {

@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createQuickStartConfig } from '../../mar-server/src/quick-start/config.js';
 import { acquireQuickStartLock } from '../../mar-server/src/quick-start/lock.js';
 import { startLocalNode } from '../../mar-server/src/quick-start/node-runtime.js';
@@ -28,6 +28,16 @@ function useFixture(root: string): void {
   vi.mocked(serverNodeEntrypoint).mockResolvedValue(
     join(root, 'components/node/node_modules/@myagentroam/node/dist/main.js')
   );
+}
+
+async function waitForSupervisorReport<T>(node: { stop(): Promise<void> }, read: () => Promise<T>) {
+  try {
+    return await vi.waitFor(read, { timeout: 2000 });
+  } catch (error) {
+    // Report cleanup failure separately so it cannot mask the readiness error.
+    onTestFinished(() => node.stop());
+    throw error;
+  }
 }
 
 const directories: string[] = [];
@@ -195,10 +205,14 @@ describe('Quick Start Node lifecycle', () => {
       join(target, 'main.js'),
       `
       const fs = require('node:fs'); const {spawn} = require('node:child_process');
-      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {detached:true, stdio:'ignore'});
+      // Bound the detached fixture even if the test fails before it reads the PID.
+      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], {detached:true, stdio:'ignore'});
+      process.on('message', () => process.exit(1));
       process.send({type:'node-quick-start-child',pid:child.pid});
-      fs.writeFileSync(${JSON.stringify(join(root, 'node-pid'))}, String(child.pid));
-      process.on('message', () => process.exit(1)); setInterval(() => {}, 1000);
+      const path = ${JSON.stringify(join(root, 'node-pid'))};
+      fs.writeFileSync(path + '.tmp', String(child.pid));
+      fs.renameSync(path + '.tmp', path);
+      setInterval(() => {}, 1000);
     `
     );
     const config = {
@@ -217,25 +231,21 @@ describe('Quick Start Node lifecycle', () => {
       1000,
       200
     );
-    let pid: number | undefined;
-    try {
-      for (let i = 0; i < 100 && pid === undefined; i++) {
-        try {
-          pid = Number(await readFile(join(root, 'node-pid'), 'utf8'));
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
+    // Never pass an empty or partial PID to kill (zero targets the whole process group).
+    const pid = await waitForSupervisorReport(node, async () => {
+      const value = Number(await readFile(join(root, 'node-pid'), 'utf8'));
+      expect(Number.isSafeInteger(value) && value > 1).toBe(true);
+      return value;
+    });
+    onTestFinished(() => {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
-      expect(pid).toBeDefined();
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      await expect(node.stop()).rejects.toThrow('QUICK_START_NODE_RECLAIM_FAILED');
-    } finally {
-      if (pid !== undefined) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
-      }
-    }
+    });
+    await expect(node.stop()).rejects.toThrow('QUICK_START_NODE_RECLAIM_FAILED');
+    await expect(node.exited).resolves.toBe(1);
   }, 10000);
   it('reports reclaim failure when a reported owned process remains alive after Supervisor termination', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-quick-node-unreaped-'));
@@ -259,9 +269,10 @@ describe('Quick Start Node lifecycle', () => {
         join(target, 'main.js'),
         `
         const fs = require('node:fs');
+        process.on('message', () => {});
         process.send({type:'node-quick-start-child',pid:${other.pid}});
         fs.writeFileSync(${JSON.stringify(join(root, 'reported'))}, 'yes');
-        process.on('message', () => {}); setInterval(() => {}, 1000);
+        setInterval(() => {}, 1000);
       `
       );
       const config = {
@@ -280,15 +291,9 @@ describe('Quick Start Node lifecycle', () => {
         100,
         200
       );
-      for (let i = 0; i < 100; i++) {
-        try {
-          await readFile(join(root, 'reported'));
-          break;
-        } catch {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await waitForSupervisorReport(node, async () => {
+        expect(await readFile(join(root, 'reported'), 'utf8')).toBe('yes');
+      });
       await expect(node.stop()).rejects.toThrow('QUICK_START_NODE_RECLAIM_FAILED');
     } finally {
       other.kill('SIGKILL');

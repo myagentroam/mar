@@ -78,7 +78,18 @@ describe('credential catalog coordination', () => {
   it('discards a stale credential snapshot and resolves a fresh one before returning', async () => {
     const replacement = { ...credential, accessToken: 'replacement', revision: 2 };
     const resolve = vi.fn().mockResolvedValueOnce(credential).mockResolvedValueOnce(replacement);
-    const read = vi.fn(async (_value: typeof credential) => response());
+    const read = vi.fn(async (value: typeof credential) =>
+      Response.json({
+        models: [
+          {
+            slug: 'model-' + value.revision,
+            display_name: 'Model',
+            visibility: 'list',
+            supported_in_api: true
+          }
+        ]
+      })
+    );
     const accept = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     const service = new CredentialCatalogService({
       resolve,
@@ -87,7 +98,11 @@ describe('credential catalog coordination', () => {
       accept,
       now: () => 1
     });
-    await service.load('credential', { ownership: credential.ownership, proxy: null });
+    const result = await service.load('credential', {
+      ownership: credential.ownership,
+      proxy: null
+    });
+    expect(result.models.map((model) => model.upstreamModelId)).toEqual(['model-2']);
     expect(read.mock.calls.map(([value]) => value.accessToken)).toEqual(['access', 'replacement']);
     expect(accept).toHaveBeenCalledTimes(2);
   });

@@ -22,8 +22,8 @@ function projection(input: {
       workspaceId: input.workspaceId ?? 'workspace-1',
       sessionId: input.sessionId ?? 'session-1',
       ...(input.sessionGroup === undefined ? {} : { sessionGroup: input.sessionGroup }),
-      sessionTitle: 'Test session',
-      userMessage: 'Investigate duplicate task issues',
+      sessionTitle: '测试会话',
+      userMessage: '排查任务重复问题',
       runner: 'codex' as const,
       status: input.status ?? ('RUNNING' as const),
       createdAt: sortAt - 10,
@@ -219,7 +219,7 @@ describe('Server recent-run in-memory index', () => {
       expect.objectContaining({
         runId: 'run-new',
         sessionId: 'session-1',
-        userMessage: 'Investigate duplicate task issues',
+        userMessage: '排查任务重复问题',
         sortAt: 200
       })
     ]);

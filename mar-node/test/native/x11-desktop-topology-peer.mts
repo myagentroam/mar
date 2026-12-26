@@ -3,8 +3,7 @@ import { X11DesktopTopology } from '../../src/remote-desktop/x11-desktop-topolog
 
 const [binaryPath, display, xAuthority] = process.argv.slice(2);
 if (!binaryPath || !display || !xAuthority) throw new Error('Missing native test arguments.');
-let topology: X11DesktopTopology;
-topology = await X11DesktopTopology.start(
+const topology = await X11DesktopTopology.start(
   {
     generation: 'native-session',
     binaryPath,

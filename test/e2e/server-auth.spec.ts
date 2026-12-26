@@ -423,27 +423,40 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       'x-csrf-token': changed.json<{ csrfToken: string }>().csrfToken
     };
 
-    const receiveFrame = (socket: WebSocket): Promise<NodeEnvelope> =>
-      new Promise((resolve, reject) => {
+    // Keep one listener and one deadline across unrelated notifications.
+    function receiveFrame(socket: WebSocket, operation?: string): Promise<NodeEnvelope> {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => fail('TIMEOUT'), 15000);
         const cleanup = () => {
+          clearTimeout(timer);
           socket.removeEventListener('message', onMessage);
           socket.removeEventListener('error', onError);
+          socket.removeEventListener('close', onClose);
         };
+        const fail = (reason: string) => {
+          cleanup();
+          reject(new Error('FAKE_NODE_' + reason + ': ' + (operation ?? 'register')));
+        };
+        const onError = () => fail('SOCKET_ERROR');
+        const onClose = () => fail('SOCKET_CLOSED');
         const onMessage = (event: MessageEvent) => {
-          cleanup();
+          let frame: NodeEnvelope;
           try {
-            resolve(nodeEnvelopeSchema.parse(JSON.parse(String(event.data))));
+            frame = nodeEnvelopeSchema.parse(JSON.parse(String(event.data)));
           } catch {
-            reject(new Error('FAKE_NODE_MESSAGE_INVALID'));
+            return fail('MESSAGE_INVALID');
           }
-        };
-        const onError = () => {
+          if (frame.type === 'error') return fail('REQUEST_REJECTED');
+          if (operation && (!isNodeRequest(frame) || frame.payload.operation !== operation)) return;
           cleanup();
-          reject(new Error('FAKE_NODE_SOCKET_ERROR'));
+          resolve(frame);
         };
-        socket.addEventListener('message', onMessage, { once: true });
-        socket.addEventListener('error', onError, { once: true });
+        if (socket.readyState !== WebSocket.OPEN) return onClose();
+        socket.addEventListener('message', onMessage);
+        socket.addEventListener('error', onError);
+        socket.addEventListener('close', onClose);
       });
+    }
     const registerNode = async (registrationToken: string) => {
       const socket = new WebSocket(`${baseUrl.replace('http', 'ws')}/api/node/connect`);
       sockets.push(socket);
@@ -477,11 +490,9 @@ test('Quick Start injects its HTTP marctl URL only for the registered local Node
       return { socket, nodeId };
     };
     const nextRequest = async (socket: WebSocket, operation: string): Promise<NodeRequestFrame> => {
-      while (true) {
-        const frame = await receiveFrame(socket);
-        if (isNodeRequest(frame) && frame.payload.operation === operation) return frame;
-        if (frame.type === 'error') throw new Error('FAKE_NODE_REQUEST_REJECTED');
-      }
+      const frame = await receiveFrame(socket, operation);
+      if (!isNodeRequest(frame)) throw new Error('FAKE_NODE_MESSAGE_INVALID');
+      return frame;
     };
     const assertSessionEnvironment = (frame: NodeRequestFrame, expectedServerUrl: string) => {
       const { data, userAuthorization } = frame.payload;

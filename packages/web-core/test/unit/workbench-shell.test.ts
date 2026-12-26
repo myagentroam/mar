@@ -376,10 +376,6 @@ describe('Shared workbench shell', () => {
     expect(await renderToString(app)).toBe('<!---->');
   });
 
-  it('keeps directory actions visible and consistently iconified on narrow Workspace pickers', async () => {
-    localePreferenceService().setLocale('en-US');
-  });
-
   it('uses the Workspace search action to refresh when empty and search when populated', async () => {
     localePreferenceService().setLocale('en-US');
     const props: Record<string, unknown> = {

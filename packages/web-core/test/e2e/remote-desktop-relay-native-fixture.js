@@ -59,7 +59,7 @@ async function attach(mode) {
     { once: true }
   );
 }
-globalThis.desktopRelayProbe = {
+export const desktopRelayProbe = {
   start,
   state,
   deliver(message) {
@@ -75,3 +75,4 @@ globalThis.desktopRelayProbe = {
     return handle.close();
   }
 };
+globalThis.desktopRelayProbe = desktopRelayProbe;

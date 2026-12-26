@@ -333,7 +333,9 @@ try {
     fixtureLog = (await readFile(join(config.fixtureDir, 'fixture-events.log'), 'utf8'))
       .split(/\r?\n/u)
       .filter(Boolean);
-  } catch {}
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
   await writeFile(
     join(output, 'runner-report.json'),
     JSON.stringify(

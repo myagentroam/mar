@@ -33,7 +33,7 @@ test('publication workflow isolates concurrency by release unit', async () => {
   );
   assert.match(
     workflow,
-    /concurrency:\n  group: npm-publication-\$\{\{ inputs\.release_tag \}\}\n  cancel-in-progress: false/u
+    /concurrency:\n {2}group: npm-publication-\$\{\{ inputs\.release_tag \}\}\n {2}cancel-in-progress: false/u
   );
 });
 

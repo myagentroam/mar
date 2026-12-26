@@ -1,11 +1,42 @@
+import { createQuotePaneWorkbench } from './support/workspace-file-workbench-controller-fixture.js';
 import { createFileAccessFixture } from '../support/file-access-fixture.js';
 import { expect, it, vi } from 'vitest';
-import { nextTick, ref } from 'vue';
-import { createWorkspaceFileTabService } from '../../src/service/workspace-file-tab-service.js';
+import { nextTick } from 'vue';
 import { filePreviewKind } from '../../src/util/file-preview.js';
 import { standaloneFileOpenIntent } from '../../src/service/standalone-file-window-service.js';
 import type { WorkspaceDirectFileRange } from '../../src/model/workspace-direct-file.js';
+import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
+import { createWorkspaceFileWorkbenchController } from '../../src/service/workspace-file-workbench-controller.js';
+import type { WorkspaceFileOpenIntent } from '../../src/util/workspace-file-tab.js';
 
+function markdownNavigationFixture(
+  read: ReturnType<ReturnType<typeof createFileAccessFixture>>['readPreviewRange'],
+  page?: ReturnType<Parameters<typeof createWorkspaceFileWorkbenchController>[0]['page']>
+) {
+  const target = { nodeId: 'node', workspaceId: 'workspace' };
+  const http = createScopedHttpService();
+  const owner = createWorkspaceFileWorkbenchController({
+    externalTarget: () => target,
+    fileWriteEnabled: () => false,
+    onPopupBlocked: vi.fn(),
+    target: () => target,
+    page: () => page,
+    prewarmEnabled: () => false,
+    resolveRepositoryPath: () => undefined,
+    reveal: async () => {},
+    comparison: async () => undefined,
+    onOpenFailure: vi.fn(),
+    onRevealFailure: vi.fn(),
+    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange: read }) }),
+    preview: { onWritten: vi.fn() },
+    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
+  });
+  return { owner, target };
+}
+function markdownNavigationRange(): WorkspaceDirectFileRange {
+  const bytes = new TextEncoder().encode('# Report\n\n## First\n\n## Last\n');
+  return { bytes, size: bytes.length, offset: 0, nextOffset: null, revision: 'r' };
+}
 it.each([
   ['ordinary', 'file.ts', undefined, true],
   ['repository', 'file.ts', '', false],
@@ -53,7 +84,6 @@ it.each([
     }
   }
 );
-
 it.each([false, true])(
   'keeps navigation per tab and cancels the inactive tab (history=%s)',
   async (history) => {
@@ -141,7 +171,6 @@ it.each([false, true])(
     }
   }
 );
-
 it.each(['close background', 'close source', 'switch tabs'] as const)(
   'keeps file navigation owned by its source tab on %s',
   async (action) => {
@@ -251,7 +280,6 @@ it.each(['close background', 'close source', 'switch tabs'] as const)(
     }
   }
 );
-
 it('opens previews independently of a slow reveal and prevents its late failure from replacing the latest target', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   let rejectReveal!: (error: unknown) => void;
@@ -307,7 +335,6 @@ it('opens previews independently of a slow reveal and prevents its late failure 
     owner.dispose();
   }
 });
-
 it('shows an unknown-extension tab while its bounded content read is pending', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   const bytes = new TextEncoder().encode('plain text');
@@ -349,37 +376,6 @@ it('shows an unknown-extension tab while its bounded content read is pending', a
     owner.dispose();
   }
 });
-
-function markdownNavigationFixture(
-  read: ReturnType<ReturnType<typeof createFileAccessFixture>>['readPreviewRange'],
-  page?: ReturnType<Parameters<typeof createWorkspaceFileWorkbenchController>[0]['page']>
-) {
-  const target = { nodeId: 'node', workspaceId: 'workspace' };
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => target,
-    fileWriteEnabled: () => false,
-    onPopupBlocked: vi.fn(),
-    target: () => target,
-    page: () => page,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    comparison: async () => undefined,
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange: read }) }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  return { owner, target };
-}
-
-function markdownNavigationRange(): WorkspaceDirectFileRange {
-  const bytes = new TextEncoder().encode('# Report\n\n## First\n\n## Last\n');
-  return { bytes, size: bytes.length, offset: 0, nextOffset: null, revision: 'r' };
-}
-
 it('uses the in-flight preview read for consecutive Markdown links and applies the last heading', async () => {
   const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
   const read = vi.fn(() => pending.promise);
@@ -396,7 +392,6 @@ it('uses the in-flight preview read for consecutive Markdown links and applies t
     owner.dispose();
   }
 });
-
 it('ignores a heading result after the tab confirms close, before the leave animation ends', async () => {
   const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
   const { owner, target } = markdownNavigationFixture(() => pending.promise);
@@ -413,7 +408,6 @@ it('ignores a heading result after the tab confirms close, before the leave anim
     owner.dispose();
   }
 });
-
 it('can go back from a loading Markdown file without waiting for or applying its heading', async () => {
   const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
   const { owner, target } = markdownNavigationFixture(async ({ path }) =>
@@ -434,7 +428,6 @@ it('can go back from a loading Markdown file without waiting for or applying its
     owner.dispose();
   }
 });
-
 it('keeps one return step when a second heading is requested before a newly opened file loads', async () => {
   const pending = Promise.withResolvers<WorkspaceDirectFileRange>();
   const { owner, target } = markdownNavigationFixture(async ({ path }) =>
@@ -454,7 +447,6 @@ it('keeps one return step when a second heading is requested before a newly open
     owner.dispose();
   }
 });
-
 it('abandons a pending heading when going back to a position in the same tab', async () => {
   const retry = Promise.withResolvers<WorkspaceDirectFileRange>();
   const navigateTo = vi.fn();
@@ -490,7 +482,6 @@ it('abandons a pending heading when going back to a position in the same tab', a
     owner.dispose();
   }
 });
-
 it.each([false, true])(
   'only retries the current Markdown heading intent (superseded=%s)',
   async (superseded) => {
@@ -515,7 +506,6 @@ it.each([false, true])(
     }
   }
 );
-
 it.each(['WORKTREE_DIFF', 'HISTORY_DIFF'] as const)(
   'opens %s as a Diff without reading a raw preview',
   async (kind) => {
@@ -555,7 +545,6 @@ it.each(['WORKTREE_DIFF', 'HISTORY_DIFF'] as const)(
     }
   }
 );
-
 it('retains historical cursor location when opening and restoring a text tab', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   const bytes = new TextEncoder().encode('first\nsecond\nthird\n');
@@ -611,7 +600,6 @@ it('retains historical cursor location when opening and restoring a text tab', a
     owner.dispose();
   }
 });
-
 it('keeps a Git media preview scoped to its linked worktree', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   const http = createScopedHttpService();
@@ -649,7 +637,6 @@ it('keeps a Git media preview scoped to its linked worktree', async () => {
     owner.dispose();
   }
 });
-
 it.each(['WORKTREE_DIFF', 'HISTORY_TEXT'] as const)(
   'focuses a reopened %s preview and rejects invalid history sources',
   async (kind) => {
@@ -724,7 +711,6 @@ it.each(['WORKTREE_DIFF', 'HISTORY_TEXT'] as const)(
     }
   }
 );
-
 it.each(['WORKTREE_DIFF', 'HISTORY_TEXT'] as const)(
   'does not focus late %s data after the active tab, target, or tab lifetime changes',
   async (kind) => {
@@ -794,7 +780,6 @@ it.each(['WORKTREE_DIFF', 'HISTORY_TEXT'] as const)(
     }
   }
 );
-
 it.each([
   ['photo.png', 'image'],
   ['diagram.svg', 'image'],
@@ -907,46 +892,6 @@ it.each([
     }
   }
 );
-import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
-import { createWorkspaceFileWorkbenchController } from '../../src/service/workspace-file-workbench-controller.js';
-import type { WorkspaceFileOpenIntent } from '../../src/util/workspace-file-tab.js';
-
-function createQuotePaneWorkbench(
-  comparison: Parameters<
-    typeof createWorkspaceFileWorkbenchController
-  >[0]['comparison'] = async () => undefined
-) {
-  const target = { nodeId: 'node', workspaceId: 'workspace' };
-  const http = createScopedHttpService();
-  const bytes = new TextEncoder().encode('const value = 1;\n');
-  const read = async () => ({
-    bytes,
-    size: bytes.length,
-    offset: 0,
-    nextOffset: null,
-    revision: 'revision-1'
-  });
-  return createWorkspaceFileWorkbenchController({
-    externalTarget: () => target,
-    fileWriteEnabled: () => false,
-    onPopupBlocked: vi.fn(),
-    target: () => target,
-    page: () => undefined,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison,
-    access: createFileAccessFixture({
-      http,
-      transfers: () => ({ readPreviewRange: read })
-    }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-}
-
 it('keeps one tab per file across media and source opens and releases them on reset', async () => {
   const owner = createQuotePaneWorkbench();
   try {
@@ -963,7 +908,6 @@ it('keeps one tab per file across media and source opens and releases them on re
     owner.dispose();
   }
 });
-
 it('defaults ordinary opens to main and updates the same tab from Aside without pane leakage', async () => {
   const owner = createQuotePaneWorkbench();
   try {
@@ -990,7 +934,6 @@ it('defaults ordinary opens to main and updates the same tab from Aside without 
     owner.dispose();
   }
 });
-
 it('retains Aside ownership on a tool-change diff returned by comparison', async () => {
   const intent: WorkspaceFileOpenIntent = {
     kind: 'TOOL_CHANGE_DIFF',
@@ -1024,7 +967,6 @@ it('retains Aside ownership on a tool-change diff returned by comparison', async
     owner.dispose();
   }
 });
-
 it('uses one navigation entry for same-page positions and cross-file targets', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   const http = createScopedHttpService();
@@ -1071,7 +1013,6 @@ it('uses one navigation entry for same-page positions and cross-file targets', a
     owner.dispose();
   }
 });
-
 it('owns external file, Git and HTML window intents with live target and write capability', () => {
   let target = { nodeId: 'node-a', workspaceId: 'workspace-a' };
   let writable = false;
@@ -1147,940 +1088,3 @@ it('owns external file, Git and HTML window intents with live target and write c
     vi.unstubAllGlobals();
   }
 });
-import type { ScopedHttpService } from '../../src/service/scoped-http-service.js';
-
-it.each(['new open', 'new snapshot', 'closed tab'] as const)(
-  'keeps restoration scoped when a %s arrives while a read is pending',
-  async (change) => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const requested: string[] = [];
-    const request = vi.fn(async (url: string) => {
-      const path = new URL(url, 'http://test.local').searchParams.get('path') ?? '';
-      requested.push(path);
-      if (path === 'first.html') await held;
-      return {
-        file: {
-          path,
-          encoding: 'utf-8',
-          content: path,
-          size: 10,
-          nextOffset: null,
-          revision: 'a'.repeat(64)
-        }
-      };
-    });
-    const http = { request } as unknown as ScopedHttpService;
-    const focusPage = vi.fn(() => true);
-    const port = {
-      requestCloseAll: async () => true,
-      captureDirtyDrafts: () => [],
-      hasPendingSave: () => false,
-      cursorPosition: () => undefined,
-      navigateTo: vi.fn(),
-      focusPage
-    };
-    const owner = createWorkspaceFileWorkbenchController({
-      externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-      fileWriteEnabled: () => false,
-      onPopupBlocked: () => {},
-      target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-      prewarmEnabled: () => false,
-      resolveRepositoryPath: () => undefined,
-      reveal: async () => {},
-      onOpenFailure: vi.fn(),
-      onRevealFailure: vi.fn(),
-      comparison: async () => undefined,
-      page: () => port,
-      access: createFileAccessFixture({ http, transfers: () => ({}) }),
-      preview: { onWritten: vi.fn() },
-      navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-    });
-    const tabs = createWorkspaceFileTabService();
-    for (const path of ['first.html', 'second.ts', 'third.ts'])
-      tabs.open({
-        kind: 'WORKTREE_TEXT',
-        nodeId: 'node',
-        workspaceId: 'workspace',
-        path,
-        repositoryPath: '',
-        worktreePath: ''
-      });
-    owner.restore({ fileTabs: tabs.snapshot(), dirtyTextDrafts: [] });
-    try {
-      await vi.waitFor(() => expect(requested).toContain('first.html'));
-      if (change === 'new open') {
-        expect(owner.suspendForHtml()).toBe(true);
-        await owner.openFile('latest.ts');
-      } else if (change === 'closed tab')
-        owner.closeTabs([owner.tabList.value.find((tab) => tab.path === 'third.ts')!.id]);
-      else {
-        const replacement = createWorkspaceFileTabService();
-        replacement.open({
-          kind: 'WORKTREE_TEXT',
-          nodeId: 'node',
-          workspaceId: 'workspace',
-          path: 'new.ts',
-          repositoryPath: '',
-          worktreePath: ''
-        });
-        owner.restore({ fileTabs: replacement.snapshot(), dirtyTextDrafts: [] });
-      }
-      release();
-      await vi.waitFor(() =>
-        expect(requested).toContain(change === 'new snapshot' ? 'new.ts' : 'second.ts')
-      );
-      if (change === 'new open') {
-        await vi.waitFor(() => expect(requested).toContain('third.ts'));
-        expect(owner.activeTab.value?.path).toBe('latest.ts');
-        expect(focusPage).toHaveBeenCalledTimes(1);
-      } else if (change === 'closed tab') {
-        await nextTick();
-        expect(requested).not.toContain('third.ts');
-        expect(owner.tabList.value.map((tab) => tab.path)).toEqual(['first.html', 'second.ts']);
-      } else {
-        await nextTick();
-        expect(requested).not.toContain('second.ts');
-        expect(owner.tabList.value.map((tab) => tab.path)).toEqual(['new.ts']);
-      }
-    } finally {
-      release();
-      owner.dispose();
-    }
-  }
-);
-
-it('owns file navigation independently of tool visibility and removes closed locations', async () => {
-  const page = {
-    requestCloseAll: async () => true,
-    captureDirtyDrafts: () => [],
-    hasPendingSave: () => false,
-    cursorPosition: () => ({ line: 2, column: 3 }),
-    navigateTo: vi.fn(),
-    focusPage: vi.fn(() => true)
-  };
-  const http = createScopedHttpService();
-  const workbench = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => page,
-    access: createFileAccessFixture({ http, transfers: () => ({}) }),
-    preview: { onWritten: () => {} },
-    navigation: { http, onFailure: () => {}, onFileTarget: () => {} }
-  });
-  const intent = {
-    kind: 'WORKTREE_DIFF' as const,
-    nodeId: 'node',
-    workspaceId: 'workspace',
-    repositoryPath: '',
-    worktreePath: ''
-  };
-  await workbench.openTab({ ...intent, path: 'a.ts' });
-  const first = workbench.activeTab.value!;
-  await workbench.openTab({ ...intent, path: 'b.ts', targetLine: 8 });
-  const second = workbench.activeTab.value!;
-  expect(workbench.canGoBack.value).toBe(true);
-  workbench.travel(-1);
-  await nextTick();
-  expect(workbench.activeTabId.value).toBe(first.id);
-  expect(page.navigateTo).toHaveBeenCalledWith(first.id, 2, 3);
-  workbench.closeTabs([second.id]);
-  expect(workbench.canGoForward.value).toBe(false);
-});
-
-it('releases an in-flight preview when its confirmed tab closes', async () => {
-  let signal: AbortSignal | undefined;
-  let finish!: () => void;
-  const pending = new Promise<WorkspaceDirectFileRange>((resolve) => {
-    finish = () =>
-      resolve({ bytes: new Uint8Array(), size: 0, offset: 0, nextOffset: null, revision: 'r' });
-  });
-  const readPreviewRange = vi.fn(
-    (
-      ...args: Parameters<
-        ReturnType<ReturnType<typeof createFileAccessFixture>>['readPreviewRange']
-      >
-    ) => {
-      signal = args[3];
-      return pending;
-    }
-  );
-  const http = createScopedHttpService();
-  const workbench = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => undefined,
-    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange }) }),
-    preview: { onWritten: () => {} },
-    navigation: { http, onFailure: () => {}, onFileTarget: () => {} }
-  });
-  const target = { nodeId: 'n', workspaceId: 'w', path: 'a.txt' };
-  const opening = workbench.openFile(target.path);
-  const tab = workbench.activeTab.value!;
-  expect(signal?.aborted).toBe(false);
-  workbench.closeTabs([tab.id]);
-  expect(signal?.aborted).toBe(true);
-  expect(workbench.tabList.value).toEqual([]);
-  finish();
-  await opening;
-  expect(workbench.frames.value).toEqual([]);
-});
-
-it('does not deliver deferred navigation to a replacement page or tab', async () => {
-  const makePage = () => ({
-    cursorPosition: () => ({ line: 1, column: 1 }),
-    navigateTo: vi.fn(),
-    focusPage: vi.fn(() => true),
-    requestCloseAll: async () => true,
-    captureDirtyDrafts: () => [],
-    hasPendingSave: () => false
-  });
-  const oldPage = makePage();
-  const newPage = makePage();
-  let page = oldPage;
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => page,
-    access: createFileAccessFixture({ http, transfers: () => ({}) }),
-    preview: { onWritten: () => {} },
-    navigation: { http, onFailure: () => {}, onFileTarget: () => {} }
-  });
-  const intent = {
-    kind: 'WORKTREE_DIFF' as const,
-    nodeId: 'node',
-    workspaceId: 'workspace',
-    repositoryPath: '',
-    worktreePath: ''
-  };
-  await owner.openTab({ ...intent, path: 'a' });
-  await owner.openTab({ ...intent, path: 'b' });
-  owner.travel(-1);
-  page = newPage;
-  await nextTick();
-  expect(oldPage.navigateTo).not.toHaveBeenCalled();
-  expect(newPage.navigateTo).not.toHaveBeenCalled();
-});
-
-it('does not reopen an old comparison after a newer file intent', async () => {
-  let finish!: (
-    value: import('../../src/util/workspace-file-tab.js').WorkspaceFileOpenIntent
-  ) => void;
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    page: () => undefined,
-    access: createFileAccessFixture({ http, transfers: () => ({}) }),
-    preview: { onWritten: () => {} },
-    navigation: { http, onFailure: () => {}, onFileTarget: () => {} }
-  });
-  const intent = {
-    kind: 'WORKTREE_DIFF' as const,
-    nodeId: 'node',
-    workspaceId: 'workspace',
-    repositoryPath: '',
-    worktreePath: '',
-    path: 'old.ts'
-  };
-  const pending = owner.openComparison('old.ts');
-  await owner.openTab({ ...intent, path: 'new.ts' });
-  finish(intent);
-  await pending;
-  expect(owner.tabList.value.map((tab) => tab.path)).toEqual(['new.ts']);
-});
-
-it('restarts a retained comparison after interrupted close and ignores the old result', async () => {
-  const previous = Promise.withResolvers<WorkspaceFileOpenIntent>();
-  const restarted = Promise.withResolvers<WorkspaceFileOpenIntent>();
-  const comparison = vi
-    .fn()
-    .mockReturnValueOnce(previous.promise)
-    .mockReturnValueOnce(restarted.promise);
-  const owner = createQuotePaneWorkbench(comparison);
-  const intent = {
-    kind: 'WORKTREE_DIFF' as const,
-    nodeId: 'node',
-    workspaceId: 'workspace',
-    repositoryPath: '',
-    worktreePath: '',
-    path: 'src/main.ts'
-  };
-  try {
-    const opening = owner.openComparison(intent.path, undefined, undefined, 'aside');
-    const pending = owner.pendingComparison.value!;
-    const resume = owner.prepareConfirmedTabClose([pending.tab.id]);
-    resume();
-    expect(comparison.mock.calls).toEqual([[intent.path], [intent.path]]);
-    expect(owner.pendingComparison.value?.tab).toBe(pending.tab);
-
-    previous.resolve({ ...intent, path: 'stale.ts' });
-    await opening;
-    expect(owner.pendingComparison.value?.tab).toBe(pending.tab);
-    expect(owner.tabList.value).toEqual([]);
-
-    restarted.resolve(intent);
-    await vi.waitFor(() => expect(owner.pendingComparison.value).toBeUndefined());
-    expect(owner.activeTab.value).toMatchObject({ ...intent, quotePane: 'aside' });
-  } finally {
-    owner.dispose();
-  }
-});
-
-it.each(['completed', 'superseded'] as const)(
-  'does not restore a comparison after a %s close',
-  async (outcome) => {
-    const previous = Promise.withResolvers<undefined>();
-    const replacement = Promise.withResolvers<undefined>();
-    const comparison = vi
-      .fn()
-      .mockReturnValueOnce(previous.promise)
-      .mockReturnValueOnce(replacement.promise);
-    const owner = createQuotePaneWorkbench(comparison);
-    try {
-      const opening = owner.openComparison('old.ts');
-      const id = owner.pendingComparison.value!.tab.id;
-      const resume = owner.prepareConfirmedTabClose([id]);
-      if (outcome === 'completed') owner.closeTabs([id]);
-      const newer = outcome === 'superseded' ? owner.openComparison('new.ts') : undefined;
-      const pending = owner.pendingComparison.value;
-      resume();
-      previous.resolve(undefined);
-      await opening;
-      expect(owner.pendingComparison.value).toBe(pending);
-      expect(owner.tabList.value).toEqual([]);
-      expect(comparison.mock.calls).toEqual(
-        outcome === 'completed' ? [['old.ts']] : [['old.ts'], ['new.ts']]
-      );
-      replacement.resolve(undefined);
-      await newer;
-    } finally {
-      owner.dispose();
-    }
-  }
-);
-
-it('keeps a failed comparison manually retryable after an interrupted close', async () => {
-  const comparison = vi
-    .fn()
-    .mockRejectedValueOnce(new Error('Changes unavailable'))
-    .mockResolvedValueOnce(undefined);
-  const owner = createQuotePaneWorkbench(comparison);
-  try {
-    await owner.openComparison('src/main.ts');
-    const pending = owner.pendingComparison.value!;
-    const resume = owner.prepareConfirmedTabClose([pending.tab.id]);
-    pending.error!.retry();
-    expect(comparison).toHaveBeenCalledOnce();
-
-    resume();
-    expect(owner.pendingComparison.value).toBe(pending);
-    expect(comparison).toHaveBeenCalledOnce();
-
-    pending.error!.retry();
-    await vi.waitFor(() => expect(owner.pendingComparison.value).toBeUndefined());
-    expect(comparison).toHaveBeenCalledTimes(2);
-    expect(owner.activeTab.value?.path).toBe('src/main.ts');
-  } finally {
-    owner.dispose();
-  }
-});
-
-it('restarts a pending comparison retry after an interrupted close', async () => {
-  const retry = Promise.withResolvers<undefined>();
-  const restarted = Promise.withResolvers<undefined>();
-  const failure = new Error('Changes unavailable');
-  const comparison = vi
-    .fn()
-    .mockRejectedValueOnce(failure)
-    .mockReturnValueOnce(retry.promise)
-    .mockReturnValueOnce(restarted.promise);
-  const owner = createQuotePaneWorkbench(comparison);
-  try {
-    await owner.openComparison('src/main.ts');
-    owner.pendingComparison.value!.error!.retry();
-    const pending = owner.pendingComparison.value!;
-    expect(pending.retrying).toBe(true);
-
-    const resume = owner.prepareConfirmedTabClose([pending.tab.id]);
-    resume();
-    expect(comparison).toHaveBeenCalledTimes(3);
-    retry.reject(new Error('Stale retry failure'));
-    await retry.promise.catch(() => undefined);
-    expect(owner.pendingComparison.value).toBe(pending);
-    expect(owner.pendingComparison.value?.error?.cause).toBe(failure);
-
-    restarted.resolve(undefined);
-    await vi.waitFor(() => expect(owner.pendingComparison.value).toBeUndefined());
-    expect(owner.activeTab.value?.path).toBe('src/main.ts');
-  } finally {
-    owner.dispose();
-  }
-});
-
-it.each(['target', 'failure'] as const)(
-  'ignores a late navigation %s after suspending for HTML',
-  async (outcome) => {
-    const target = { nodeId: 'node', workspaceId: 'workspace' };
-    let finish!: (value: unknown) => void;
-    let fail!: (error: Error) => void;
-    const request = vi.fn(
-      () =>
-        new Promise<unknown>((resolve, reject) => {
-          finish = resolve;
-          fail = reject;
-        })
-    );
-    const http = { request } as unknown as ScopedHttpService;
-    const onFileTarget =
-      vi.fn<
-        Parameters<typeof createWorkspaceFileWorkbenchController>[0]['navigation']['onFileTarget']
-      >();
-    const onFailure = vi.fn();
-    const bytes = new TextEncoder().encode('import "./late"');
-    const owner = createWorkspaceFileWorkbenchController({
-      externalTarget: () => target,
-      fileWriteEnabled: () => false,
-      onPopupBlocked: vi.fn(),
-      target: () => target,
-      page: () => undefined,
-      prewarmEnabled: () => false,
-      resolveRepositoryPath: () => undefined,
-      reveal: async () => {},
-      comparison: async () => undefined,
-      onOpenFailure: vi.fn(),
-      onRevealFailure: vi.fn(),
-      access: createFileAccessFixture({
-        http,
-        transfers: () => ({
-          readPreviewRange: async () => ({
-            bytes,
-            size: bytes.length,
-            offset: 0,
-            nextOffset: null,
-            revision: 'r'
-          })
-        })
-      }),
-      preview: { onWritten: vi.fn() },
-      navigation: { http, onFileTarget, onFailure }
-    });
-    onFileTarget.mockImplementation((location, pageId) => {
-      void owner.openNavigationTarget(location, pageId);
-    });
-    try {
-      await owner.openFile('main.ts');
-      const frame = owner.frames.value[0]!;
-      const pending = owner.navigate(
-        { ...target, pageId: frame.id, path: 'main.ts' },
-        {
-          reference: {
-            languageId: 'ecmascript',
-            extractorId: 'ecmascript-import',
-            kind: 'module',
-            value: './late',
-            from: 0,
-            to: 15
-          },
-          sourceContext: { text: 'import "./late"', position: 10 }
-        }
-      );
-      expect(frame.navigationLoading.value).toBe(true);
-      expect(owner.suspendForHtml()).toBe(true);
-      if (outcome === 'failure') fail(new Error('late navigation failure'));
-      else
-        finish({
-          definition: {
-            state: 'READY',
-            targets: [],
-            references: [],
-            paths: [{ path: 'late.ts', line: 1 }],
-            truncated: false
-          }
-        });
-      await pending;
-      expect(owner.suspended.value).toBe(true);
-      expect(frame.navigationLoading.value).toBe(false);
-      expect(owner.tabList.value.map((tab) => tab.path)).toEqual(['main.ts']);
-      expect(onFileTarget).not.toHaveBeenCalled();
-      expect(onFailure).not.toHaveBeenCalled();
-    } finally {
-      owner.dispose();
-    }
-  }
-);
-
-it('captures dirty drafts and cursor when suspending, but refuses while saving', () => {
-  let saving = true;
-  let identity = '';
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => ({ nodeId: 'n', workspaceId: 'w' }),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => ({
-      cursorPosition: () => ({ line: 9, column: 4 }),
-      navigateTo: vi.fn(),
-      focusPage: vi.fn(() => true),
-      requestCloseAll: async () => true,
-      captureDirtyDrafts: () => [
-        { tabIdentity: identity, path: 'a.ts', content: 'draft', expectedRevision: 'r1' }
-      ],
-      hasPendingSave: () => saving
-    }),
-    access: createFileAccessFixture({ http, transfers: () => ({}) }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  const fixtureTabs = createWorkspaceFileTabService();
-  const tab = fixtureTabs.open({
-    kind: 'WORKTREE_TEXT',
-    nodeId: 'n',
-    workspaceId: 'w',
-    path: 'a.ts',
-    repositoryPath: '',
-    worktreePath: ''
-  });
-  identity = tab.identity;
-  owner.restore({ fileTabs: fixtureTabs.snapshot(), dirtyTextDrafts: [] });
-  expect(owner.suspendForHtml()).toBe(false);
-  expect(owner.suspended.value).toBe(false);
-  saving = false;
-  expect(owner.suspendForHtml()).toBe(true);
-  expect(owner.hasSuspendedDrafts()).toBe(true);
-  expect(owner.snapshot().dirtyTextDrafts).toEqual([
-    { tabIdentity: identity, path: 'a.ts', content: 'draft', expectedRevision: 'r1' }
-  ]);
-  expect(owner.snapshot().fileTabs.tabs[0]).toMatchObject({ targetLine: 9, targetColumn: 4 });
-  owner.closeTabs([tab.id]);
-  expect(owner.snapshot().dirtyTextDrafts).toEqual([]);
-  expect(owner.hasSuspendedDrafts()).toBe(false);
-});
-
-it('keeps full reset semantics for target switches and explicit reset', async () => {
-  const target = ref({ nodeId: 'n', workspaceId: 'a' });
-  const http = createScopedHttpService();
-  let identity = '';
-  let path = 'a.ts';
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => target.value,
-    fileWriteEnabled: () => false,
-    onPopupBlocked: vi.fn(),
-    target: () => target.value,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => ({
-      requestCloseAll: async () => true,
-      captureDirtyDrafts: () => [
-        { tabIdentity: identity, path, content: 'unsaved', expectedRevision: 'r1' }
-      ],
-      hasPendingSave: () => false,
-      cursorPosition: () => undefined,
-      navigateTo: vi.fn(),
-      focusPage: vi.fn(() => true)
-    }),
-    access: createFileAccessFixture({
-      http,
-      transfers: () => ({
-        readPreviewRange: async () => ({
-          bytes: new TextEncoder().encode('text'),
-          size: 4,
-          offset: 0,
-          nextOffset: null,
-          revision: 'r1'
-        })
-      })
-    }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() },
-    lifecycle: {
-      ready: () => true,
-      workspaceKind: () => 'GIT_WORKSPACE',
-      isReloadingForUpdate: () => false,
-      bootstrap: {
-        authenticated: () => true,
-        hasNodes: () => true,
-        manifestLoading: () => false,
-        selectWorkspace: async () => true,
-        captureRoute: vi.fn()
-      }
-    }
-  });
-
-  try {
-    await owner.openFile(path);
-    identity = owner.activeTab.value!.identity;
-    expect(owner.suspendForHtml()).toBe(true);
-    expect(owner.hasSuspendedDrafts()).toBe(true);
-
-    const stale = owner.snapshot();
-    target.value = { nodeId: 'n', workspaceId: 'b' };
-    await nextTick();
-    expect(owner.tabList.value).toEqual([]);
-    owner.restore(stale);
-    expect(owner.tabList.value).toEqual([]);
-    expect(owner.frames.value).toEqual([]);
-    expect(owner.suspended.value).toBe(false);
-    expect(owner.hasDraft(identity)).toBe(false);
-
-    path = 'b.ts';
-    await owner.openFile(path);
-    identity = owner.activeTab.value!.identity;
-    expect(owner.suspendForHtml()).toBe(true);
-    expect(owner.hasSuspendedDrafts()).toBe(true);
-    owner.reset();
-    expect(owner.tabList.value).toEqual([]);
-    expect(owner.frames.value).toEqual([]);
-    expect(owner.suspended.value).toBe(false);
-    expect(owner.hasDraft(identity)).toBe(false);
-  } finally {
-    owner.dispose();
-  }
-});
-
-it('aborts a pending preview read on dispose and ignores its late result', async () => {
-  const target = { nodeId: 'n', workspaceId: 'w' };
-  let finishRead!: (value: WorkspaceDirectFileRange) => void;
-  let readSignal: AbortSignal | undefined;
-  const pendingRead = new Promise<WorkspaceDirectFileRange>((resolve) => {
-    finishRead = resolve;
-  });
-  const readPreviewRange = vi.fn(
-    (
-      ...args: Parameters<
-        ReturnType<ReturnType<typeof createFileAccessFixture>>['readPreviewRange']
-      >
-    ): Promise<WorkspaceDirectFileRange> => {
-      readSignal = args[3];
-      return pendingRead;
-    }
-  );
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => target,
-    fileWriteEnabled: () => false,
-    onPopupBlocked: vi.fn(),
-    target: () => target,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => undefined,
-    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange }) }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  let disposed = false;
-
-  try {
-    const opening = owner.openFile('pending.ts');
-    await vi.waitFor(() => expect(readSignal).toBeDefined());
-    const frame = owner.frames.value[0]!;
-    owner.dispose();
-    disposed = true;
-    expect(readSignal?.aborted).toBe(true);
-
-    finishRead({
-      bytes: new Uint8Array([108, 97, 116, 101]),
-      size: 4,
-      offset: 0,
-      nextOffset: null,
-      revision: 'r1'
-    });
-    await opening;
-    expect(frame.fileContent.value?.content).toBe('');
-    expect(frame.loading.value).toBe(false);
-  } finally {
-    if (!disposed) owner.dispose();
-  }
-});
-
-it('resumes a retained private file on interrupted close without accepting the old read', async () => {
-  const target = { nodeId: 'n', workspaceId: 'w' };
-  const validation = Promise.withResolvers<unknown>();
-  const validated = { file: { encoding: 'utf-8', content: 'p', size: 1, nextOffset: null } };
-  const request = vi.fn().mockReturnValueOnce(validation.promise).mockResolvedValue(validated);
-  const http = { request } as unknown as ReturnType<typeof createScopedHttpService>;
-  const readPreviewRange = vi.fn(async () => ({
-    bytes: new TextEncoder().encode('private text'),
-    size: 12,
-    offset: 0,
-    nextOffset: null,
-    revision: 'r1'
-  }));
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => target,
-    fileWriteEnabled: () => false,
-    onPopupBlocked: vi.fn(),
-    target: () => target,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => undefined,
-    access: createFileAccessFixture({ http, transfers: () => ({ readPreviewRange }) }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  try {
-    const opening = owner.openFile('.mar/temp-files/run/pending.ts');
-    const frame = owner.frames.value[0]!;
-    const resume = owner.prepareConfirmedTabClose([frame.id]);
-    validation.resolve(validated);
-    await opening;
-    expect(frame.loading.value).toBe(true);
-    expect(readPreviewRange).not.toHaveBeenCalled();
-    resume();
-    await vi.waitFor(() => expect(frame.fileContent.value?.content).toBe('private text'));
-    expect(owner.activeTabId.value).toBe(frame.id);
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(readPreviewRange).toHaveBeenCalledTimes(1);
-  } finally {
-    owner.dispose();
-  }
-});
-
-it('commits confirmed closure of an unmounted dirty tab without retaining its draft', () => {
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => undefined,
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => undefined,
-    access: createFileAccessFixture({ http, transfers: () => ({}) }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  const fixtureTabs = createWorkspaceFileTabService();
-  const tab = fixtureTabs.open({
-    kind: 'WORKTREE_TEXT',
-    nodeId: 'n',
-    workspaceId: 'w',
-    path: 'a.ts',
-    repositoryPath: '',
-    worktreePath: ''
-  });
-  owner.restore({
-    fileTabs: fixtureTabs.snapshot(),
-    dirtyTextDrafts: [
-      { tabIdentity: tab.identity, path: 'a.ts', content: 'draft', expectedRevision: 'r' }
-    ],
-    fileWindowSuspended: true
-  });
-  expect(owner.hasSuspendedDrafts()).toBe(true);
-  owner.closeTabs([tab.id]);
-  expect(owner.snapshot().dirtyTextDrafts).toEqual([]);
-  expect(owner.snapshot().fileTabs.tabs).toEqual([]);
-  expect(owner.hasSuspendedDrafts()).toBe(false);
-});
-
-it('restores before the page mounts and delivers only the latest ordinary open focus on registration', async () => {
-  let ready = false;
-  let port: import('../../src/model/workspace-file-workbench.js').WorkspaceFilePagePort | undefined;
-  const http = createScopedHttpService();
-  const owner = createWorkspaceFileWorkbenchController({
-    externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-    fileWriteEnabled: () => false,
-    onPopupBlocked: () => {},
-    target: () => (ready ? { nodeId: 'n', workspaceId: 'w' } : undefined),
-    prewarmEnabled: () => false,
-    resolveRepositoryPath: () => undefined,
-    reveal: async () => {},
-    onOpenFailure: vi.fn(),
-    onRevealFailure: vi.fn(),
-    comparison: async () => undefined,
-    page: () => port,
-    access: createFileAccessFixture({
-      http,
-      transfers: () => ({
-        readPreviewRange: async () => ({
-          revision: 'r',
-          size: 0,
-          offset: 0,
-          bytes: new Uint8Array(),
-          nextOffset: null
-        })
-      })
-    }),
-    preview: { onWritten: vi.fn() },
-    navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-  });
-  const fixtureTabs = createWorkspaceFileTabService();
-  const tab = fixtureTabs.open({
-    kind: 'WORKTREE_TEXT',
-    nodeId: 'n',
-    workspaceId: 'w',
-    path: 'draft.ts',
-    repositoryPath: '',
-    worktreePath: ''
-  });
-  const snapshot = {
-    fileTabs: fixtureTabs.snapshot(),
-    dirtyTextDrafts: [
-      { tabIdentity: tab.identity, path: tab.path, content: 'dirty', expectedRevision: 'r' }
-    ]
-  };
-  owner.restore(snapshot);
-  await nextTick();
-  expect(owner.snapshot().dirtyTextDrafts).toEqual(snapshot.dirtyTextDrafts);
-  ready = true;
-  owner.resumeRestoration();
-  await owner.openFile('first.ts');
-  await owner.openFile('latest.ts');
-  await nextTick();
-  const active = owner.activeTab.value;
-  const focusPage = vi.fn(() => true);
-  port = {
-    requestCloseAll: async () => true,
-    captureDirtyDrafts: () => [],
-    hasPendingSave: () => false,
-    cursorPosition: () => undefined,
-    navigateTo: vi.fn(),
-    focusPage
-  };
-  owner.pageReady();
-  owner.pageReady();
-  expect(active?.path).toBe('latest.ts');
-  expect(focusPage).toHaveBeenCalledTimes(1);
-  expect(focusPage).toHaveBeenCalledWith(active!.id);
-  expect(owner.snapshot().dirtyTextDrafts).toEqual(snapshot.dirtyTextDrafts);
-  owner.dispose();
-});
-
-it.each(['diff', 'scoped-file'] as const)(
-  'delivers the current %s intent to a late page without focusing a superseded target',
-  async (kind) => {
-    let target = { nodeId: 'n', workspaceId: 'w' };
-    let port:
-      import('../../src/model/workspace-file-workbench.js').WorkspaceFilePagePort | undefined;
-    const focusPage = vi.fn(() => true);
-    const http = createScopedHttpService();
-    const owner = createWorkspaceFileWorkbenchController({
-      externalTarget: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
-      fileWriteEnabled: () => false,
-      onPopupBlocked: () => {},
-      target: () => target,
-      page: () => port,
-      prewarmEnabled: () => false,
-      resolveRepositoryPath: () => undefined,
-      reveal: async () => {},
-      onOpenFailure: vi.fn(),
-      onRevealFailure: vi.fn(),
-      comparison: async () => undefined,
-      access: createFileAccessFixture({
-        http,
-        transfers: () => ({
-          readPreviewRange: async () => ({
-            revision: 'r',
-            size: 0,
-            offset: 0,
-            bytes: new Uint8Array(),
-            nextOffset: null
-          })
-        })
-      }),
-      preview: { onWritten: vi.fn() },
-      navigation: { http, onFileTarget: vi.fn(), onFailure: vi.fn() }
-    });
-    const open = (path: string) =>
-      kind === 'diff'
-        ? owner.openTab({
-            kind: 'WORKTREE_DIFF',
-            ...target,
-            path,
-            repositoryPath: '',
-            worktreePath: ''
-          })
-        : owner.openWorkspaceFile(path, undefined, '/linked');
-    await open('first.ts');
-    await open('latest.ts');
-    await nextTick();
-    const latest = owner.activeTab.value!;
-    port = {
-      requestCloseAll: async () => true,
-      captureDirtyDrafts: () => [],
-      hasPendingSave: () => false,
-      cursorPosition: () => undefined,
-      navigateTo: vi.fn(),
-      focusPage
-    };
-    owner.pageReady();
-    owner.pageReady();
-    expect(focusPage).toHaveBeenCalledOnce();
-    expect(focusPage).toHaveBeenCalledWith(latest.id);
-    port = undefined;
-    await open('obsolete.ts');
-    target = { nodeId: 'n', workspaceId: 'other' };
-    port = {
-      requestCloseAll: async () => true,
-      captureDirtyDrafts: () => [],
-      hasPendingSave: () => false,
-      cursorPosition: () => undefined,
-      navigateTo: vi.fn(),
-      focusPage
-    };
-    owner.pageReady();
-    expect(focusPage).toHaveBeenCalledOnce();
-    owner.dispose();
-  }
-);

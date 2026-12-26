@@ -135,7 +135,7 @@ try {
     const context = await browser.newContext();
     if (process.env.MAR_TEST_TRANSPORT === 'RELAY')
       await context.addInitScript(() => {
-        (globalThis as any).RTCPeerConnection = undefined;
+        Reflect.set(globalThis, 'RTCPeerConnection', undefined);
       });
     const session = headers.cookie;
     const separator = session.indexOf('=');
@@ -267,7 +267,13 @@ try {
   trace('server stopped');
   if (process.env.MAR_TEST_TRACE === '1') {
     await new Promise((resolve) => setTimeout(resolve, 2_000));
-    const handles = (process as any)._getActiveHandles() as any[];
+    type Handle = Record<string, unknown> & {
+      hasRef?(): boolean;
+      _handle?: { hasRef?(): boolean };
+    };
+    const handles = (
+      process as NodeJS.Process & { _getActiveHandles(): Handle[] }
+    )._getActiveHandles();
     trace(
       `remaining handles: ${handles
         .map((handle) =>

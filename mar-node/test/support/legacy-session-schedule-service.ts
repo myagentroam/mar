@@ -585,11 +585,6 @@ function proposals(store: ScheduledSessionStore, taskId: string) {
 function nodeTimezone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 }
-function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
 function parse<T>(
   schema: { safeParse(input: unknown): { success: true; data: T } | { success: false } },
   value: unknown

@@ -19,7 +19,9 @@ export interface TestElement {
   clientWidth: number;
   getBoundingClientRect(): { width: number };
   ownerDocument: { activeElement: null };
-  querySelector(): null;
+  removeEventListener(): void;
+  closest(): null;
+  querySelector(selector: string): TestElement | null;
   querySelectorAll(): [];
   setAttribute(name: string, value: string): void;
   removeAttribute(name: string): void;
@@ -40,6 +42,7 @@ function element(type: string, text = ''): TestElement {
       return { width: this.clientWidth };
     },
     ownerDocument: { activeElement: null },
+    closest: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
     setAttribute(name, value) {
@@ -49,6 +52,7 @@ function element(type: string, text = ''): TestElement {
       delete this.props[name];
     },
     addEventListener() {},
+    removeEventListener() {},
     getRootNode: () => null
   };
 }
@@ -127,6 +131,7 @@ export function renderComponent(
       if (
         name === 'MarButton' ||
         name === 'MarForm' ||
+        name === 'MarDropdown' ||
         name === 'MarTable' ||
         name === 'MarPagination' ||
         [

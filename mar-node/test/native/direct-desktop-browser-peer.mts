@@ -1,3 +1,5 @@
+import type { desktopProbe } from '../../../packages/web-core/test/e2e/remote-desktop-direct-native-fixture.js';
+type BrowserProbe = { desktopProbe: typeof desktopProbe };
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -89,14 +91,21 @@ try {
     logLevel: 'silent'
   });
   await page.addScriptTag({ type: 'module', content: bundle.outputFiles[0]!.text });
-  await page.waitForFunction(() => (globalThis as any).desktopProbe !== undefined);
-  const offer = await page.evaluate(() => (globalThis as any).desktopProbe.offer());
+  await page.waitForFunction(
+    () => (globalThis as unknown as BrowserProbe).desktopProbe !== undefined
+  );
+  const offer = await page.evaluate(() =>
+    (globalThis as unknown as BrowserProbe).desktopProbe.offer()
+  );
   await peer.setRemoteDescription(offer);
   await until(peer, 'icegatheringstatechange', () => peer.iceGatheringState === 'complete');
-  await page.evaluate(async (answer) => (globalThis as any).desktopProbe.answer(answer), {
-    type: peer.localDescription!.type,
-    sdp: peer.localDescription!.sdp
-  });
+  await page.evaluate(
+    async (answer) => (globalThis as unknown as BrowserProbe).desktopProbe.answer(answer),
+    {
+      type: peer.localDescription!.type,
+      sdp: peer.localDescription!.sdp
+    }
+  );
   await until(peer, 'connectionstatechange', () => peer.connectionState === 'connected');
   service = new DirectDesktopService({
     nodeGeneration: () => 'generation-1',
@@ -140,7 +149,10 @@ try {
     desktopGeneration: 'desktop-1',
     topologyRevision: 1
   };
-  await page.evaluate((value) => (globalThis as any).desktopProbe.start(value), description);
+  await page.evaluate(
+    (value) => (globalThis as unknown as BrowserProbe).desktopProbe.start(value),
+    description
+  );
   if (process.env['MAR_TEST_SERVER_CLOSE']) {
     admission = new RemoteDesktopAdmission();
     server = new RemoteDesktopDirectCoordinator({
@@ -158,14 +170,19 @@ try {
         return service!.handle(message);
       },
       sendBrowser: async (_id, message) => {
-        await page.evaluate((value) => (globalThis as any).desktopProbe.prepared(value), message);
+        await page.evaluate(
+          (value) => (globalThis as unknown as BrowserProbe).desktopProbe.prepared(value),
+          message
+        );
         return 'delivered';
       }
     });
-    const messages = await page.evaluate(() => (globalThis as any).desktopProbe.messages());
+    const messages = await page.evaluate(() =>
+      (globalThis as unknown as BrowserProbe).desktopProbe.messages()
+    );
     await server.handleBrowser(
       identity,
-      messages.find((message: any) => message.type === 'desktop.direct.prepare')
+      messages.find((message: { type: string }) => message.type === 'desktop.direct.prepare')
     );
   } else {
     service.handle({
@@ -185,7 +202,7 @@ try {
     });
     await page.evaluate(
       ({ id, secret }) =>
-        (globalThis as any).desktopProbe.prepared({
+        (globalThis as unknown as BrowserProbe).desktopProbe.prepared({
           type: 'desktop.direct.prepared',
           requestId: 'request-12345678',
           attachmentId: id,
@@ -197,15 +214,21 @@ try {
     );
   }
   await page.waitForFunction(
-    () => (globalThis as any).desktopProbe.state.firstframe === true,
+    () => (globalThis as unknown as BrowserProbe).desktopProbe.state.firstframe === true,
     undefined,
     { timeout: 10_000 }
   );
-  assert.equal(await page.evaluate(() => (globalThis as any).desktopProbe.state.ordered), true);
-  const browserMessages = await page.evaluate(() => (globalThis as any).desktopProbe.messages());
+  assert.equal(
+    await page.evaluate(() => (globalThis as unknown as BrowserProbe).desktopProbe.state.ordered),
+    true
+  );
+  const browserMessages = await page.evaluate(() =>
+    (globalThis as unknown as BrowserProbe).desktopProbe.messages()
+  );
   assert(
     browserMessages.some(
-      (message: any) => message.type === 'desktop.ready' && message.attachmentId === attachmentId
+      (message: { type: string; attachmentId?: string }) =>
+        message.type === 'desktop.ready' && message.attachmentId === attachmentId
     )
   );
   if (server) await server.handleBrowser(identity, { type: 'desktop.ready', attachmentId });
@@ -216,7 +239,7 @@ try {
   console.log('READY');
   for await (const command of createInterface({ input: process.stdin })) {
     if (command === 'key') {
-      await page.evaluate(() => (globalThis as any).desktopProbe.key());
+      await page.evaluate(() => (globalThis as unknown as BrowserProbe).desktopProbe.key());
       console.log('KEY');
     } else if (command === 'close') {
       if (process.env['MAR_TEST_NODE_SHUTDOWN']) {

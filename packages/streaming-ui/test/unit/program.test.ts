@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import * as jsx from 'react/jsx-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compile } from '../../src/program.js';
@@ -219,11 +222,17 @@ test('compact returns keep a token boundary when JSX or data becomes a helper ca
     'export default function App(){let v=1;return<div>' + '<b>{v}</b>'.repeat(220) + '</div>}',
     'function rows(){return[' + '1,'.repeat(1050) + ']}export default ()=> <p>{rows().length}</p>'
   ];
-  for (const src of inputs)
+  const expected = ['<b>2</b>', 'Hi', '<div>' + '<b>1</b>'.repeat(220) + '</div>', '<p>1050</p>'];
+  for (const [index, src] of inputs.entries())
     for (const final of [false, true]) {
-      const code = compile(src, final)!.code;
-      assert.doesNotMatch(code, /return__mar/);
-      assert.match(code, /return __mar/);
+      const { code } = compile(src, final)!;
+      // Evaluate only the literal fixtures above with the preview factory bindings.
+      const entry = new Function(
+        'require',
+        '__marJSX',
+        `"use strict";const exports={};let view;const __marRead=()=>view;const __marSet=v=>{view=v};${code}\nreturn exports.default;`
+      )(() => jsx, jsx);
+      assert.equal(renderToStaticMarkup(createElement(entry)), expected[index]);
     }
 });
 

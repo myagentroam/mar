@@ -3,18 +3,21 @@ import { readFile, lstat } from 'node:fs/promises';
 import { dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { createRunnerCommands } from './test-runner-commands.mjs';
 
 const testPattern = /\.(?:test|spec|cases)\.[cm]?[jt]sx?$/u;
 const slash = (path) => path.replaceAll('\\', '/');
 const normalize = (value) => value.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, ' ');
 
 // Parse declarations only; never import test modules or runner configuration.
-export function parseCases(text, path) {
+export function parseCases(text, path, fixtures = new Set()) {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const names = new Map();
+  const names = new Map([...fixtures].map((name) => [name, 'test']));
+  const bindingsBySource = [];
+  const extensions = [];
   const imports = [];
   const runtimeImports = [];
-  let runner = 'unknown';
+  let runner = fixtures.size ? 'playwright' : 'unknown';
   for (const statement of source.statements) {
     if (ts.isExportDeclaration(statement)) {
       const onlyTypes =
@@ -51,7 +54,10 @@ export function parseCases(text, path) {
     if (clause?.name && specifier === 'node:test') names.set(clause.name.text, 'test');
     if (clause?.namedBindings && ts.isNamedImports(clause.namedBindings)) {
       for (const binding of clause.namedBindings.elements) {
+        if (binding.isTypeOnly) continue;
         const original = (binding.propertyName ?? binding.name).text;
+        if (specifier.startsWith('.'))
+          bindingsBySource.push({ specifier, original, name: binding.name.text });
         if (['test', 'it', 'describe', 'suite'].includes(original))
           names.set(binding.name.text, original);
       }
@@ -100,6 +106,18 @@ export function parseCases(text, path) {
     }
     return null;
   }
+  function hasRuntimeSkip(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const { expression, name } = node.expression;
+      if (
+        name.text === 'skip' &&
+        ts.isIdentifier(expression) &&
+        names.get(expression.text) === 'test'
+      )
+        return true;
+    }
+    return ts.forEachChild(node, hasRuntimeSkip);
+  }
   function visit(node, suites = [], inherited = []) {
     if (
       ts.isForStatement(node) ||
@@ -110,6 +128,23 @@ export function parseCases(text, path) {
     ) {
       ts.forEachChild(node, (child) => visit(child, suites, [...inherited, 'dynamic']));
       return;
+    }
+    if (
+      runner === 'playwright' &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      ts.isCallExpression(node.initializer)
+    ) {
+      const info = callInfo(node.initializer.expression);
+      if (info && names.get(info.name) === 'test' && info.modifiers.join('.') === 'extend') {
+        names.set(node.name.text, 'test');
+        if (
+          ts.isVariableStatement(node.parent.parent) &&
+          node.parent.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
+        )
+          extensions.push(node.name.text);
+      }
     }
     if (ts.isCallExpression(node)) {
       const info = callInfo(node.expression);
@@ -140,6 +175,15 @@ export function parseCases(text, path) {
         )
       ) {
         const first = node.arguments[0];
+        if (
+          runner === 'playwright' &&
+          info.modifiers.includes('skip') &&
+          first &&
+          (ts.isArrowFunction(first) ||
+            ts.isFunctionExpression(first) ||
+            ts.isStringLiteral(node.arguments[1] ?? node))
+        )
+          return;
         const literal =
           first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first));
         if (
@@ -151,6 +195,19 @@ export function parseCases(text, path) {
           return;
         const title = literal ? first.text : '<dynamic title>';
         const flags = [...inherited, ...info.modifiers];
+        const options = node.arguments[1];
+        if (runner === 'node' && options && ts.isObjectLiteralExpression(options)) {
+          for (const property of options.properties) {
+            if (!ts.isPropertyAssignment(property)) continue;
+            const key = property.name.getText(source);
+            if (key !== 'skip' && key !== 'todo') continue;
+            const value = property.initializer;
+            if (value.kind === ts.SyntaxKind.FalseKeyword) continue;
+            flags.push(
+              value.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteral(value) ? key : 'skipIf'
+            );
+          }
+        }
         const position = source.getLineAndCharacterOfPosition(node.getStart(source));
         if (kind === 'describe' || kind === 'suite') {
           for (const argument of node.arguments) {
@@ -161,6 +218,18 @@ export function parseCases(text, path) {
         }
         if (!info.modifiers.includes('each') || info.modifiers.includes('dynamic')) {
           cases.push({
+            ...(flags.some((m) => m === 'runIf' || m === 'skipIf') ||
+            (runner === 'playwright' &&
+              node.arguments.some(
+                (arg) =>
+                  (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) &&
+                  hasRuntimeSkip(arg.body)
+              ))
+              ? { conditional: true }
+              : {}),
+            ...([...suites, title].some((name) => name.includes(' > '))
+              ? { runnerTitle: [...suites, title].join(' ') }
+              : {}),
             title: [...suites, title].join(' > '),
             line: position.line + 1,
             column: position.character + 1,
@@ -184,6 +253,8 @@ export function parseCases(text, path) {
   }
   visit(source);
   return {
+    bindingsBySource,
+    extensions,
     cases,
     imports,
     runtimeImports,
@@ -213,9 +284,11 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
     .sort();
   const available = new Set(files);
   const packages = new Map();
+  const scripts = new Map();
   for (const path of listed.filter((p) => /(?:^|\/)package\.json$/u.test(p) && !excluded.test(p))) {
     try {
       const pkg = JSON.parse(await readFile(resolve(root, path), 'utf8'));
+      scripts.set(slash(dirname(path)), pkg.scripts ?? {});
       if (pkg.name) packages.set(pkg.name, dirname(path));
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -264,6 +337,22 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
       runtimeDependencies: parsed.runtimeImports.map((p) => localImport(path, p)).filter(Boolean)
     });
   }
+  // Only resolve exported Playwright fixtures along actual value imports.
+  for (const [path, record] of records) {
+    if (!testPattern.test(path)) continue;
+    const fixtures = new Set(
+      record.bindingsBySource
+        .filter(({ specifier, original }) =>
+          records.get(localImport(path, specifier))?.extensions.includes(original)
+        )
+        .map((b) => b.name)
+    );
+    if (fixtures.size)
+      Object.assign(
+        record,
+        parseCases(await readFile(resolve(root, path), 'utf8'), path, fixtures)
+      );
+  }
   const reverse = new Map();
   for (const [path, record] of records)
     for (const dependency of record.runtimeDependencies) {
@@ -284,76 +373,24 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
       }
     return found.sort();
   }
-  function runnerCommands(path, runner, entries, item) {
-    if (runner === 'node')
-      return [
-        {
-          kind: 'execute',
-          cwd: '.',
-          command: 'node',
-          args: [...(/\.tsx?$/u.test(path) ? ['--import', 'tsx'] : []), '--test', path]
-        }
-      ];
-    if (runner === 'vitest') {
-      let directory = dirname(path);
-      while (true) {
-        const config = ['vitest.config.ts', 'vitest.config.mts'].find((name) =>
-          available.has(slash(directory === '.' ? name : directory + '/' + name))
-        );
-        if (config) {
-          const file = slash(relative(directory, path));
-          return [
-            {
-              kind: 'discover',
-              cwd: directory,
-              command: 'pnpm',
-              args: ['exec', 'vitest', 'list', '--config', config, file, '--json']
-            }
-          ];
-        }
-        if (directory === '.') break;
-        directory = dirname(directory);
-      }
-    }
-    if (runner === 'playwright' && available.has('scripts/test-e2e.mjs')) {
-      // The wrapper owns database/build isolation; listing is not execution evidence.
-      const integrationFiles =
-        records.get('scripts/test-e2e-policy.mjs')?.arrays.integrationTestFiles ?? [];
-      const compiledListArgs = platform === 'win32' ? ['--windows', '--list'] : ['--list'];
-      return entries.map((entry) => {
-        const artifactArgs = entry.endsWith('/release-smoke.spec.ts')
-          ? ['test:smoke', ...compiledListArgs]
-          : entry.endsWith('/release-artifact-regression.spec.ts')
-            ? ['test:e2e', '--artifact-regression', ...compiledListArgs]
-            : null;
-        return {
-          kind: 'discover',
-          cwd: '.',
-          command: 'pnpm',
-          args: artifactArgs ?? [
-            integrationFiles.includes(entry.replace(/^test\/e2e\//u, ''))
-              ? 'test:integration'
-              : 'test:e2e',
-            '--list',
-            entry,
-            ...(!item.dynamic
-              ? [
-                  '--grep',
-                  item.title
-                    .split(' > ')
-                    .at(-1)
-                    .replace(/[.*+?^$()|[\]\\]/gu, '\\$&')
-                ]
-              : [])
-          ]
-        };
-      });
-    }
-    return [];
-  }
+  const runnerCommands = createRunnerCommands({
+    available,
+    scripts,
+    platform,
+    integrationFiles: records.get('scripts/test-e2e-policy.mjs')?.arrays.integrationTestFiles ?? []
+  });
+  const aggregates = new Set(
+    [...records.keys()].filter((p) => p.includes('.cases.')).flatMap(entrypoints)
+  );
   for (const [path, record] of records) {
     const standalone = /(?:^|\/)test\/(?:live|manual)\//u.test(path) && !path.includes('/support/');
-    if (!testPattern.test(path) && !standalone) continue;
+    if (
+      !testPattern.test(path) &&
+      !standalone &&
+      !/^mar-agent\/test\/performance\/.*\.memory\.ts$/u.test(path)
+    )
+      continue;
+    if (aggregates.has(path) && !record.cases.length && !record.parseErrors.length) continue;
     const entries = entrypoints(path);
     if (record.parseErrors.length || !record.cases.length || !entries.length)
       diagnostics.push({
@@ -375,6 +412,21 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
             dynamic: true
           }
         ];
+    // Splitting fixtures must not sever the path back to the implementation.
+    const viaSupport = new Set();
+    for (const dep of record.dependencies) {
+      if (!dep.includes('/support/')) continue;
+      for (const target of records.get(dep)?.dependencies ?? []) {
+        if (/(?:^|\/)src\//u.test(target) && !record.dependencies.includes(target))
+          viaSupport.add(target);
+      }
+    }
+    const titles = new Set();
+    const ambiguous = new Set();
+    for (const item of cases) {
+      if (titles.has(item.title)) ambiguous.add(item.title);
+      titles.add(item.title);
+    }
     const occurrences = new Map();
     for (const item of cases) {
       const occurrence = (occurrences.get(item.title) ?? 0) + 1;
@@ -392,11 +444,20 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
             ? 'e2e-candidate'
             : 'unit-candidate',
         contract: record.contracts.join(' '),
+        ...(record.covers.length ? { covers: record.covers } : {}),
+        ...(viaSupport.size ? { viaSupport: [...viaSupport] } : {}),
         implementationPaths: [path, ...record.dependencies, ...record.covers],
         entrypoints: entries,
         discovery: 'static-candidate',
         requiresRunnerConfirmation: true,
-        commands: runnerCommands(path, record.runner, entries, item)
+        commands: standalone
+          ? []
+          : runnerCommands(
+              path,
+              record.runner,
+              entries,
+              ambiguous.has(item.title) ? { ...item, dynamic: true } : item
+            )
       });
     }
   }
@@ -409,26 +470,84 @@ export async function discoverTests(root, { platform = process.platform } = {}) 
   };
 }
 
-export function searchTests(index, { paths = [], query = [] } = {}) {
+// Rank once for both CLIs. Preserve object identity for dependency inference.
+export function selectTests(index, { paths = [], query = [], ids = [] } = {}) {
   paths = paths.map((path) => slash(path).replace(/^\.\//u, '').replace(/\/$/u, ''));
-  const words = query.flatMap((q) => normalize(q).split(' ').filter(Boolean));
-  return index.assets.filter((asset) => {
-    const pathMatch = paths.some((path) =>
-      asset.implementationPaths.some(
-        (p) => p === path || p.startsWith(path + '/') || path.startsWith(p + '/')
-      )
-    );
-    const text = normalize(
-      [asset.source, asset.title, asset.contract, ...asset.implementationPaths].join(' ')
-    );
-    return (
-      pathMatch ||
-      (words.length > 0 && words.every((word) => text.includes(word))) ||
-      (!paths.length && !words.length && !query.length)
-    );
-  });
+  const exact = new Set(ids.map((id) => id.trim()).filter(Boolean));
+  const unmatched = new Set(exact);
+  if (unmatched.size) for (const asset of index.assets) unmatched.delete(asset.id);
+  const fragments = [...unmatched].map((id) => normalize(id).trim()).filter(Boolean);
+  const terms = query
+    .map((q) => normalize(q).split(' ').filter(Boolean))
+    .filter((words) => words.length);
+  const groups = new Map(
+    [
+      'identity',
+      'identity-fragment',
+      'keyword',
+      'source',
+      'aggregate',
+      'explicit',
+      'direct',
+      'support',
+      'directory',
+      'package'
+    ].map((key) => [key, new Map()])
+  );
+  const reasons = new Map();
+  if (!paths.length && !query.length && !ids.length) return { assets: index.assets, reasons };
+  function reason(a) {
+    if (exact.has(a.id)) return 'identity';
+    if (fragments.length && fragments.some((f) => normalize(a.id).includes(f)))
+      return 'identity-fragment';
+    if (terms.length) {
+      const text = normalize([a.source, a.title, a.contract, ...a.implementationPaths].join(' '));
+      if (terms.some((words) => words.every((w) => text.includes(w)))) return 'keyword';
+    }
+    if (paths.includes(a.source)) return 'source';
+    if (paths.some((p) => a.entrypoints?.includes(p))) return 'aggregate';
+    if (paths.some((p) => a.covers?.includes(p))) return 'explicit';
+    if (paths.some((p) => a.implementationPaths.includes(p))) return 'direct';
+    if (paths.some((p) => a.viaSupport?.includes(p))) return 'support';
+    if (paths.some((p) => a.implementationPaths.some((q) => q.startsWith(p + '/'))))
+      return 'directory';
+    if (paths.some((p) => a.implementationPaths.some((q) => p.startsWith(q + '/'))))
+      return 'package';
+  }
+  for (const a of index.assets) {
+    const key = reason(a);
+    if (!key) continue;
+    reasons.set(a, key);
+    const files = groups.get(key);
+    if (!files.has(a.source)) files.set(a.source, []);
+    files.get(a.source).push(a);
+  }
+  const assets = [];
+  for (const files of groups.values()) {
+    for (const list of files.values()) assets.push(list[0]);
+    for (const list of files.values()) assets.push(...list.slice(1));
+  }
+  return { assets, reasons };
+}
+export function searchTests(index, options) {
+  return selectTests(index, options).assets;
 }
 
+export function describeCommand(command) {
+  return [
+    command.kind +
+      ' ' +
+      (command.scope ?? 'file') +
+      ' cwd=' +
+      command.cwd +
+      ': ' +
+      JSON.stringify([command.command, ...command.args]),
+    command.prepare?.length ? 'prepare: ' + command.prepare.join(' && ') : '',
+    command.requires
+  ]
+    .filter(Boolean)
+    .join('; ');
+}
 async function main() {
   const args = process.argv.slice(2).filter((a) => a !== '--');
   const options = { paths: [], query: [] };
@@ -444,7 +563,11 @@ async function main() {
     else throw new Error('Unknown or incomplete option: ' + args[i]);
   }
   const index = await discoverTests(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
-  const assets = searchTests(index, options);
+  const selection = selectTests(index, options);
+  const assets = selection.assets.map((a) => ({
+    ...a,
+    matchReason: selection.reasons.get(a) ?? 'all'
+  }));
   if (json) console.log(JSON.stringify({ ...index, assets }, null, 2));
   else {
     console.log(
@@ -459,21 +582,16 @@ async function main() {
           asset.runner +
           '/' +
           asset.status +
+          (asset.conditional ? '/conditional' : '') +
           (asset.dynamic ? '/dynamic' : '') +
+          ' ' +
+          asset.matchReason +
           '] ' +
           asset.title +
           '\n  entries: ' +
           (asset.entrypoints.join(', ') || 'unresolved')
       );
-      for (const command of asset.commands)
-        console.log(
-          '  ' +
-            command.kind +
-            ' cwd=' +
-            command.cwd +
-            ': ' +
-            JSON.stringify([command.command, ...command.args])
-        );
+      for (const command of asset.commands) console.log('  ' + describeCommand(command));
     }
     if (assets.length > 30)
       console.log('More matches omitted; narrow --path/--query or use --json.');

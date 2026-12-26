@@ -1,10 +1,11 @@
 import Fastify from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { registerWebSearchRoutes } from '../../src/web-search-routes.js';
 
 describe('Server web search proxy', () => {
   it('authenticates but does not contact an upstream when search is disabled', async () => {
     const app = Fastify();
+    onTestFinished(() => app.close());
     let requested = false;
     registerWebSearchRoutes({
       app,
@@ -24,10 +25,10 @@ describe('Server web search proxy', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toMatchObject({ error: { code: 'WEB_SEARCH_UPSTREAM_FAILED' } });
     expect(requested).toBe(false);
-    await app.close();
   });
   it('authenticates Nodes and normalizes SearXNG results', async () => {
     const app = Fastify();
+    onTestFinished(() => app.close());
     registerWebSearchRoutes({
       app,
       database: {
@@ -68,11 +69,11 @@ describe('Server web search proxy', () => {
       query: 'MAR Agent',
       results: [{ title: 'MAR', url: 'https://example.test/page', snippet: 'summary' }]
     });
-    await app.close();
   });
 
   it('rejects a missing request body without calling SearXNG', async () => {
     const app = Fastify();
+    onTestFinished(() => app.close());
     let requested = false;
     registerWebSearchRoutes({
       app,
@@ -91,11 +92,11 @@ describe('Server web search proxy', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toMatchObject({ error: { code: 'WEB_SEARCH_INVALID' } });
     expect(requested).toBe(false);
-    await app.close();
   });
 
   it('preserves upstream status when SearXNG returns a failure', async () => {
     const app = Fastify();
+    onTestFinished(() => app.close());
     registerWebSearchRoutes({
       app,
       database: { authenticateNode: async () => ({ id: 'node-1' }) } as never,
@@ -112,11 +113,11 @@ describe('Server web search proxy', () => {
     expect(response.json()).toMatchObject({
       error: { code: 'WEB_SEARCH_UPSTREAM_FAILED', parameters: { upstreamStatus: 503 } }
     });
-    await app.close();
   });
 
   it('preserves bounded upstream network failure details', async () => {
     const app = Fastify();
+    onTestFinished(() => app.close());
     registerWebSearchRoutes({
       app,
       database: { authenticateNode: async () => ({ id: 'node-1' }) } as never,
@@ -141,7 +142,6 @@ describe('Server web search proxy', () => {
         details: 'fetch failed Caused by: getaddrinfo ENOTFOUND searxng'
       }
     });
-    await app.close();
   });
 
   it.each(['{}', '<html>upstream service page</html>'])(

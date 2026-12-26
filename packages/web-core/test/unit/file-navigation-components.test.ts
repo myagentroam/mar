@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { createRenderer, createSSRApp, h, ssrContextKey, type Component } from 'vue';
+import { createSSRApp, h, type Component } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -47,21 +47,6 @@ function fileTreeNode(
 
 class TestHostNode {
   constructor(readonly type: string) {}
-}
-
-function createTestRenderer() {
-  return createRenderer<TestHostNode, TestHostNode>({
-    patchProp() {},
-    insert() {},
-    remove() {},
-    createElement: (type) => new TestHostNode(type),
-    createText: () => new TestHostNode('#text'),
-    createComment: () => new TestHostNode('#comment'),
-    setText() {},
-    setElementText() {},
-    parentNode: () => null,
-    nextSibling: () => null
-  });
 }
 
 function stubBrowserEnvironment(): {
@@ -544,110 +529,63 @@ describe('public file navigation components', () => {
   });
 
   describe('file tree action menu', () => {
-    it('emits the local file manager action for eligible file rows', () => {
+    function mountMenuTree(mutationsEnabled: boolean) {
       vi.stubGlobal(
         'ResizeObserver',
         class {
-          disconnect(): void {}
+          observe() {}
+          disconnect() {}
         }
       );
-      vi.stubGlobal('HTMLElement', TestHostNode);
-      vi.stubGlobal('Node', TestHostNode);
-      const root = fileTreeNode('.', 'workspace', 'DIRECTORY', {
-        expanded: true,
-        children: [fileTreeNode('notes.txt', 'notes.txt', 'FILE')]
-      });
+      vi.stubGlobal('getComputedStyle', () => ({
+        getPropertyValue: () => '24px',
+        paddingTop: '0px'
+      }));
+      const file = fileTreeNode('notes.txt', 'notes.txt', 'FILE');
       const action = vi.fn();
-      let setupState: Record<string, unknown> | undefined;
-      const app = createTestRenderer().createApp({
-        render: () =>
-          h(WorkspaceFileTree, {
-            root,
-            filter: '',
-            selectedPath: undefined,
-            disabled: false,
-            mutationsEnabled: false,
-            localFileManagerEnabled: true,
-            mobileViewport: false,
-            onAction: action,
-            onVnodeMounted: (vnode) => {
-              setupState = (
-                vnode.component as unknown as {
-                  readonly setupState: Record<string, unknown>;
-                } | null
-              )?.setupState;
-            }
-          })
+      const view = renderComponent(InteractiveWorkspaceFileTree, {
+        root: fileTreeNode('.', 'workspace', 'DIRECTORY', { expanded: true, children: [file] }),
+        filter: '',
+        disabled: false,
+        mutationsEnabled,
+        localFileManagerEnabled: true,
+        mobileViewport: false,
+        onAction: action
       });
-      app.provide(ssrContextKey, { modules: new Set<string>() });
-      app.config.warnHandler = () => {};
-      app.mount(new TestHostNode('container'));
+      const rows = view
+        .findAll('div')
+        .filter((n) => String(n.props.class).split(' ').includes('file-tree-row-shell'));
+      return { view, file, action, rows, menus: () => view.findAll('MarDropdown') };
+    }
+    it('emits the local file manager action for eligible file rows', async () => {
+      const { view, file, action, rows, menus } = mountMenuTree(false);
       try {
-        const command = setupState?.['action'] as (
-          action: string,
-          node: WorkspaceFileTreeNode
-        ) => void;
-        command('REVEAL_LOCAL', root.children![0]!);
-        expect(action).toHaveBeenCalledWith('REVEAL_LOCAL', root.children![0]!);
+        await trigger(rows[1]!, 'onMouseenter');
+        await trigger(menus()[0]!, 'onCommand', 'REVEAL_LOCAL');
+        expect(action).toHaveBeenCalledWith('REVEAL_LOCAL', file);
       } finally {
-        app.unmount();
+        view.unmount();
       }
     });
-
-    it('keeps the active context menu mounted and ignores another menu closing', () => {
-      vi.stubGlobal(
-        'ResizeObserver',
-        class {
-          disconnect(): void {}
-        }
-      );
-      vi.stubGlobal('HTMLElement', TestHostNode);
-      vi.stubGlobal('Node', TestHostNode);
-      const root = fileTreeNode('.', 'workspace', 'DIRECTORY', {
-        expanded: true,
-        children: [fileTreeNode('notes.txt', 'notes.txt', 'FILE')]
-      });
-      let setupState: Record<string, unknown> | undefined;
-      const app = createTestRenderer().createApp({
-        render: () =>
-          h(WorkspaceFileTree, {
-            root,
-            filter: '',
-            selectedPath: undefined,
-            disabled: false,
-            mutationsEnabled: true,
-            mobileViewport: false,
-            onVnodeMounted: (vnode) => {
-              setupState = (
-                vnode.component as unknown as {
-                  readonly setupState: Record<string, unknown>;
-                } | null
-              )?.setupState;
-            }
-          })
-      });
-      app.provide(ssrContextKey, { modules: new Set<string>() });
-      app.config.warnHandler = () => {};
-      app.mount(new TestHostNode('container'));
-
+    it('keeps the active context menu mounted and ignores another menu closing', async () => {
+      const { view, rows, menus } = mountMenuTree(true);
       try {
-        const isVisible = setupState?.['nodeActionsVisible'] as (path: string) => boolean;
-        const setVisible = setupState?.['setActionMenuVisible'] as (
-          visible: boolean,
-          path: string
-        ) => void;
-        expect(isVisible('notes.txt')).toBe(false);
-        setVisible(true, 'notes.txt');
-        expect(isVisible('notes.txt')).toBe(true);
-        setVisible(false, '.');
-        expect(isVisible('notes.txt')).toBe(true);
-        setVisible(false, 'notes.txt');
-        expect(isVisible('notes.txt')).toBe(false);
+        expect(menus()).toHaveLength(0);
+        await trigger(rows[0]!, 'onMouseenter');
+        const root = menus()[0]!;
+        await trigger(rows[1]!, 'onMouseenter');
+        const file = menus()[0]!;
+        await trigger(file, 'onVisibleChange', true);
+        await trigger(rows[1]!, 'onMouseleave');
+        expect(menus()).toHaveLength(1);
+        await trigger(root, 'onVisibleChange', false);
+        expect(menus()).toHaveLength(1);
+        await trigger(file, 'onVisibleChange', false);
+        expect(menus()).toHaveLength(0);
       } finally {
-        app.unmount();
+        view.unmount();
       }
     });
-
     it('registers and unregisters the file tree menu shortcut with the component', () => {
       vi.stubGlobal(
         'ResizeObserver',

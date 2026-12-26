@@ -259,16 +259,16 @@ describe('initial input commit evidence on cancellation', () => {
     const allowSync = Promise.withResolvers<void>();
     const write = prototype.write;
     const sync = prototype.sync;
-    let inputFile: object | undefined;
+    const inputFiles = new WeakSet<object>();
     const writeSpy = vi.spyOn(prototype, 'write').mockImplementation(function (
       this: object,
       ...args: unknown[]
     ) {
-      if (Buffer.isBuffer(args[0]) && args[0].includes(prompt)) inputFile = this;
+      if (Buffer.isBuffer(args[0]) && args[0].includes(prompt)) inputFiles.add(this);
       return write.apply(this, args);
     });
     const syncSpy = vi.spyOn(prototype, 'sync').mockImplementation(async function (this: object) {
-      if (this === inputFile) {
+      if (inputFiles.has(this)) {
         syncing.resolve();
         await allowSync.promise;
       }
@@ -1094,7 +1094,8 @@ describe('native steer acceptance boundaries', () => {
             closeAt !== 'before commit'
               ? await append.call(this, sessionId, input, options)
               : undefined;
-          writerPaused.resolve(options?.signal!);
+          if (!options?.signal) throw new Error('Expected an abortable write');
+          writerPaused.resolve(options.signal);
           await releaseWriter.promise;
           if (closeAt === 'with an uncertain commit') throw writerError;
           return record ?? append.call(this, sessionId, input, options);

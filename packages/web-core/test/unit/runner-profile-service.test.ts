@@ -96,7 +96,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('retains Auto exactly when the Node profile provides it', async () => {
     for (const hasAuto of [true, false]) {
-      const profiles = shallowRef<readonly RunnerProfile[]>([]);
       const service = createRunnerProfileService({
         workspaceTarget: shallowRef({ nodeId: 'node-1', workspaceId: 'workspace-1' }),
 
@@ -124,7 +123,6 @@ describe('Runner Profile Domain Service', () => {
   it('uses Workspace context for reads while preserving the shared Node cache', async () => {
     const selectedNodeId = vueRef('node-a');
     const selectedWorkspaceId = vueRef<string | undefined>('workspace/a');
-    const profiles = vueRef<readonly RunnerProfile[]>([]);
     const request = vi
       .fn()
       .mockResolvedValueOnce({ profiles: [codexProfile] })
@@ -155,8 +153,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('discards an in-flight profile response after switching Workspaces on the same Node', async () => {
     const selectedWorkspaceId = vueRef<string | undefined>('workspace-a');
-    const profiles = vueRef<readonly RunnerProfile[]>([]);
-    const loading = vueRef(false);
     let resolveRequest!: (value: unknown) => void;
     const request = vi.fn(
       () =>
@@ -181,7 +177,6 @@ describe('Runner Profile Domain Service', () => {
   });
   it('Localizes MAR Agent commands and permission options according to the current locale', async () => {
     localePreferenceService().setLocale('zh-CN');
-    const profiles = ref<readonly RunnerProfile[]>([]);
     const service = createRunnerProfileService({
       workspaceTarget: workspaceTargetRef(ref<string>('node-a')),
 
@@ -313,7 +308,6 @@ describe('Runner Profile Domain Service', () => {
       available: true,
       reasonCode: null
     });
-    const profiles = ref<readonly RunnerProfile[]>([]);
     const service = createRunnerProfileService({
       workspaceTarget: workspaceTargetRef(ref<string>('node-a')),
 
@@ -386,7 +380,6 @@ describe('Runner Profile Domain Service', () => {
   });
 
   it('hides legacy Mission commands and native Goal commands from incompatible Nodes', async () => {
-    const profiles = ref<readonly RunnerProfile[]>([]);
     const command = (id: string, source: 'MAR_RUNTIME' | 'CODEX_APP_SERVER') => ({
       id,
       runner: 'codex' as const,
@@ -426,7 +419,6 @@ describe('Runner Profile Domain Service', () => {
   });
 
   it('Returns available Profiles in the recommended order: MAR Agent, Codex, Claude Code, OpenCode', async () => {
-    const profiles = ref<readonly RunnerProfile[]>([]);
     const service = createRunnerProfileService({
       workspaceTarget: workspaceTargetRef(ref<string>('node-a')),
 
@@ -462,7 +454,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('Isolates Profiles by Node and ignores late results after a switch', async () => {
     const selectedNodeId = ref<string>('node-a');
-    const profiles = ref<readonly RunnerProfile[]>([]);
     let resolveA!: (value: unknown) => void;
     const request = vi.fn((path: string) => {
       if (path.includes('node-a'))
@@ -492,7 +483,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('Restores the Web cache and reads the Node cache without waiting for Runner refreshes', async () => {
     const selectedNodeId = ref<string>('node-a');
-    const profiles = ref<readonly RunnerProfile[]>([]);
     const request = vi
       .fn()
       .mockResolvedValueOnce({ profiles: [codexProfile], defaults: [] })
@@ -524,8 +514,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('Keeps the Web cache when the Node cache read fails', async () => {
     const selectedNodeId = ref<string>('node-a');
-    const profiles = ref<readonly RunnerProfile[]>([]);
-    const failed = ref(false);
     const request = vi
       .fn()
       .mockResolvedValueOnce({ profiles: [codexProfile], defaults: [] })
@@ -548,7 +536,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('Does not apply a Node cache response after the selected Node changes', async () => {
     const selectedNodeId = ref<string>('node-a');
-    const profiles = ref<readonly RunnerProfile[]>([]);
     let resolveRequest!: (value: unknown) => void;
     const request = vi.fn(() => new Promise((resolve) => (resolveRequest = resolve)));
     const service = createRunnerProfileService({
@@ -570,7 +557,6 @@ describe('Runner Profile Domain Service', () => {
 
   it('Locally saved defaults are not overwritten by an older in-flight load', async () => {
     const selectedNodeId = ref<string>('node-a');
-    const profiles = ref<readonly RunnerProfile[]>([]);
     let resolveRequest!: (value: unknown) => void;
     const request = vi.fn(
       () =>

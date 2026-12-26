@@ -4,7 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverTests, parseCases, searchTests } from '../../scripts/discover-tests.mjs';
+import {
+  discoverTests,
+  parseCases,
+  searchTests,
+  selectTests
+} from '../../scripts/discover-tests.mjs';
 import { e2eOptions } from '../../scripts/test-e2e-policy.mjs';
 
 test('literal suites, aliases, metadata and disabled cases are discovered without execution', () => {
@@ -175,9 +180,10 @@ test('discovered commands keep Node execution explicit and stable identities sur
       kind: 'execute',
       cwd: '.',
       command: 'node',
-      args: ['--test', 'case.test.mjs']
+      scope: 'title',
+      args: ['--test', '--test-name-pattern', '^case is isolated$', 'case.test.mjs']
     });
-    await writeFile(path, '\n\n' + content);
+    await writeFile(path, '\n\n' + content + "test('unrelated',()=>{throw Error('too broad')})");
     const second = (await discoverTests(root)).assets[0];
     assert.equal(first.id, second.id);
     assert.notEqual(first.line, second.line);
@@ -242,4 +248,191 @@ test('type-only imports remain searchable without becoming runtime registration 
   );
   assert.deepEqual(parsed.imports, ['./queue.js', './item.js', './runtime.js']);
   assert.deepEqual(parsed.runtimeImports, ['./runtime.js']);
+});
+
+test('fixture imports and local extensions register through aggregates without treating skip policy as a test', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-entries-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  await writeFile(
+    join(root, 'helper.ts'),
+    `import {test as base} from '@playwright/test'; export const wired=base.extend({}); throw Error('never import')`
+  );
+  await writeFile(join(root, 'app.spec.ts'), `import './actions.cases.js'`);
+  await writeFile(
+    join(root, 'actions.cases.ts'),
+    `import {wired as start} from './helper.js'; start.skip(({browserName})=>browserName==='webkit','reason'); start('read',()=>{}); const local=start.extend({});local.skip('write',()=>{});`
+  );
+  const index = await discoverTests(root);
+  assert.deepEqual(
+    searchTests(index, { paths: ['app.spec.ts'] }).map((x) => [x.title, x.status, x.runner]),
+    [
+      ['read', 'declared', 'playwright'],
+      ['write', 'skip', 'playwright']
+    ]
+  );
+});
+
+test('package-owned Vitest scripts override ancestors and keep special runtime flags', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-modes-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  for (const [p, s] of Object.entries({
+    'vitest.config.ts': '',
+    'nested/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }),
+    'mar-agent/vitest.memory.config.ts': '',
+    'mar-agent/package.json': JSON.stringify({
+      scripts: {
+        'test:memory':
+          'node --expose-gc ./node_modules/vitest/vitest.mjs run --config vitest.memory.config.ts'
+      }
+    }),
+    'nested/a.test.ts': `import {it} from 'vitest';it('a+b',()=>{})`,
+    'mar-agent/test/performance/a.memory.ts': `import {it} from 'vitest';it('gc',()=>{})`,
+    'nested/test/runs/x.test.ts': ''
+  })) {
+    await mkdir(join(root, p, '..'), { recursive: true });
+    await writeFile(join(root, p), s);
+  }
+  const { assets } = await discoverTests(root);
+  assert.equal(assets.length, 2);
+  const [gc, unit] = assets.map((x) => x.commands[0]);
+  assert.equal(unit.cwd, 'nested');
+  assert(!unit.args.includes('--config'));
+  assert(unit.args.includes('^a\\+b$'));
+  assert.equal(gc.command, 'node');
+  assert(gc.args.includes('--expose-gc'));
+  assert(gc.args.includes('vitest.memory.config.ts'));
+});
+
+test('query ranks by evidence and shows a second source before repeating the first', () => {
+  const asset = (source, path) => ({ source, implementationPaths: [source, path] });
+  const assets = [
+    asset('other', 'pkg'),
+    asset('a', 'pkg/x'),
+    asset('a', 'pkg/x'),
+    asset('b', 'pkg/x')
+  ];
+  const result = selectTests({ assets }, { paths: ['pkg/x'] });
+  assert.deepEqual(
+    result.assets.map((a) => [a.source, result.reasons.get(a)]),
+    [
+      ['a', 'direct'],
+      ['b', 'direct'],
+      ['a', 'direct'],
+      ['other', 'package']
+    ]
+  );
+});
+
+test('support evidence stays weaker than direct imports and ambiguous titles list the file', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-support-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  await mkdir(join(root, 'test/support'), { recursive: true });
+  await mkdir(join(root, 'src'));
+  await writeFile(join(root, 'src/service.ts'), 'export const ok=true');
+  await writeFile(join(root, 'test/support/setup.ts'), "export {ok} from '../../src/service.js'");
+  await writeFile(join(root, 'vitest.config.ts'), '');
+  await writeFile(
+    join(root, 'test/a.test.ts'),
+    "import './support/setup.js';import {it} from 'vitest';it('same',()=>{});it('same',()=>{})"
+  );
+  await writeFile(
+    join(root, 'test/b.test.ts'),
+    "import '../src/service.js';import {it} from 'vitest';it('a > b',()=>{})"
+  );
+  const index = await discoverTests(root);
+  const { assets, reasons } = selectTests(index, { paths: ['src/service.ts'] });
+  assert.deepEqual(
+    assets.map((x) => reasons.get(x)),
+    ['direct', 'support', 'support']
+  );
+  assert.ok(assets[0].commands[0].args.includes('^a > b$'));
+  assert.ok(!assets[1].implementationPaths.includes('src/service.ts'));
+  for (const asset of assets.slice(1)) assert.equal(asset.commands[0].scope, 'file');
+  assert.ok(index.diagnostics.some((d) => d.reason === 'duplicate-static-title'));
+});
+
+test('Node platform gates remain distinct from skipped and ordinary cases', () => {
+  const { cases } = parseCases(
+    `import test from 'node:test';
+    test('desktop', {skip: enabled ? false : 'requires a desktop'}, () => {});
+    test('disabled', {skip: true}, () => {});
+    test('active', {skip: false, timeout: 50}, () => {});`,
+    'platform.test.mjs'
+  );
+  assert.deepEqual(
+    cases.map((c) => [c.status, Boolean(c.conditional)]),
+    [
+      ['declared', true],
+      ['skip', false],
+      ['declared', false]
+    ]
+  );
+});
+
+test('cyclic bridges retain each entry once and diagnose orphaned or malformed tests', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'mar-aggregate-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  for (const [path, text] of Object.entries({
+    'a.ts': "import './b.js';import './task.cases.js'",
+    'b.ts': "import './a.js'",
+    'task.cases.ts': "import {test} from '@playwright/test';test('task',()=>{})",
+    'first.spec.ts': "import './a.js'",
+    'second.spec.ts': "import './b.js';import {test} from '@playwright/test';test('own',()=>{})",
+    'broken.test.ts': "import {it} from 'vitest';it('broken',()=>{"
+  }))
+    await writeFile(join(root, path), text);
+  const index = await discoverTests(root);
+  assert.deepEqual(index.assets.find((a) => a.title === 'task').entrypoints, [
+    'first.spec.ts',
+    'second.spec.ts'
+  ]);
+  assert.deepEqual(
+    searchTests(index, { paths: ['second.spec.ts'] }).map((a) => a.title),
+    ['own', 'task']
+  );
+  assert.deepEqual(index.diagnostics, [{ path: 'broken.test.ts', reason: 'parse-error' }]);
+  for (const path of ['first.spec.ts', 'second.spec.ts']) await unlink(join(root, path));
+  const orphan = await discoverTests(root);
+  assert.ok(
+    orphan.diagnostics.some(
+      (d) => d.path === 'task.cases.ts' && d.reason === 'missing-aggregate-entrypoint'
+    )
+  );
+  assert.deepEqual(orphan.assets.find((a) => a.title === 'task').commands, []);
+});
+
+test('a complete identity selects only that occurrence while other fragments still contribute', () => {
+  const id = 'direct.test.mjs::<dynamic title>';
+  const assets = [id, id + '::occurrence-2', 'other.test.mjs::send'].map((id) => ({
+    id,
+    source: id.split('::')[0],
+    implementationPaths: []
+  }));
+  assert.deepEqual(
+    selectTests({ assets }, { ids: [id, 'other.test'] }).assets.map((a) => a.id),
+    [id, assets[2].id]
+  );
+  assert.equal(selectTests({ assets }, { ids: ['dynamic title'] }).assets.length, 2);
+});
+
+test('Playwright runtime skips mark only their owning test without losing a static title filter', () => {
+  const { cases } = parseCases(
+    `import {test as check} from '@playwright/test';
+    check('linux', async () => {check.skip(process.platform !== 'linux', 'Linux only')});
+    check('normal', async () => {page.skip();});
+    check.skip('disabled',async()=>{});`,
+    'platform.spec.ts'
+  );
+  assert.deepEqual(
+    cases.map((c) => [c.title, c.status, Boolean(c.conditional), c.dynamic]),
+    [
+      ['linux', 'declared', true, false],
+      ['normal', 'declared', false, false],
+      ['disabled', 'skip', false, false]
+    ]
+  );
 });

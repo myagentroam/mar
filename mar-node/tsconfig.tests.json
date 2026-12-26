@@ -4,6 +4,7 @@
     "rootDir": "..",
     "allowJs": true,
     "noEmit": true,
+    "declaration": false,
     "types": ["node", "vitest/globals"]
   },
   "include": [

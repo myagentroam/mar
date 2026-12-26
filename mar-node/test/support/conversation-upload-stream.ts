@@ -51,7 +51,7 @@ export async function sendConversationUploadBody(
   await transfer.offsets.next();
   await transfer.body.write(bytes);
   await transfer.body.endWrite();
-  for await (const _offset of transfer.offsets) {
+  while (!(await transfer.offsets.next()).done) {
     /* Drain persisted offsets through FIN. */
   }
   await transfer.done;

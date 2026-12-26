@@ -1,3 +1,5 @@
+import type { desktopRelayProbe } from '../../../packages/web-core/test/e2e/remote-desktop-relay-native-fixture.js';
+type BrowserProbe = { desktopRelayProbe: typeof desktopRelayProbe };
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
@@ -94,7 +96,7 @@ relay = new RemoteDesktopRelayCoordinator({
     if (pageMode) workbenchSocket?.send(JSON.stringify(message));
     else
       await browserPage?.evaluate(
-        (frame) => (globalThis as any).desktopRelayProbe.deliver(frame),
+        (frame) => (globalThis as unknown as BrowserProbe).desktopRelayProbe.deliver(frame),
         message
       );
     return 'delivered';
@@ -272,7 +274,8 @@ try {
     );
     if (process.env.MAR_TEST_PAGE_LATE_FRAME === '1')
       await page.waitForFunction(
-        () => typeof (window as any).releaseLateFrame === 'function',
+        () =>
+          typeof (window as Window & { releaseLateFrame(): void }).releaseLateFrame === 'function',
         undefined,
         { timeout: 15_000 }
       );
@@ -308,7 +311,9 @@ try {
       });
       await waitFor(() => admission.get(view.attachmentId) === undefined);
       if (process.env.MAR_TEST_PAGE_LATE_FRAME === '1') {
-        await page.evaluate(() => (window as any).releaseLateFrame());
+        await page.evaluate(() =>
+          (window as Window & { releaseLateFrame(): void }).releaseLateFrame()
+        );
         assert.equal(
           browserControls.filter((message) => message.type === 'desktop.ready').length,
           0
@@ -366,7 +371,9 @@ try {
           if (process.env.MAR_TEST_PAGE_CLIPBOARD === '1')
             await page.evaluate(() => {
               document.querySelector<HTMLButtonElement>('[data-testid="desktop-paste"]')?.click();
-              (window as any).finishClipboardRead('真实桌面中文');
+              (window as Window & { finishClipboardRead(text: string): void }).finishClipboardRead(
+                '真实桌面中文'
+              );
             });
           console.log('KEY');
         } else if (line === 'soft') {
@@ -389,13 +396,18 @@ try {
         } else if (line === 'close') {
           await page.evaluate((hidden) => {
             document.querySelector<HTMLButtonElement>('[data-testid="desktop-paste"]')?.click();
-            if (typeof (window as any).finishClipboardRead !== 'function')
+            if (
+              typeof (window as Window & { finishClipboardRead(text: string): void })
+                .finishClipboardRead !== 'function'
+            )
               throw new Error('Clipboard read did not start');
             if (hidden) {
               Object.defineProperty(document, 'hidden', { configurable: true, value: true });
               document.dispatchEvent(new Event('visibilitychange'));
             } else window.dispatchEvent(new Event('blur'));
-            (window as any).finishClipboardRead('must not reach the backend');
+            (window as Window & { finishClipboardRead(text: string): void }).finishClipboardRead(
+              'must not reach the backend'
+            );
           }, process.env.MAR_TEST_PAGE_HIDDEN === '1');
           await waitFor(() =>
             browserMessages
@@ -425,28 +437,35 @@ try {
       write: false
     });
     await page.addScriptTag({ type: 'module', content: bundle.outputFiles[0]!.text });
-    await page.waitForFunction(() => (globalThis as any).desktopRelayProbe !== undefined);
-    await page.evaluate((layout) => (globalThis as any).desktopRelayProbe.start(layout), layout);
+    await page.waitForFunction(
+      () => (globalThis as unknown as BrowserProbe).desktopRelayProbe !== undefined
+    );
+    await page.evaluate(
+      (layout) => (globalThis as unknown as BrowserProbe).desktopRelayProbe.start(layout),
+      layout
+    );
     const prepared = browserMessages.find((message) => message.type === 'desktop.relay.prepared');
     assert(prepared?.type === 'desktop.relay.prepared');
     const { attachmentId } = prepared;
     await page.waitForFunction(
       () => {
-        const state = (globalThis as any).desktopRelayProbe.state;
+        const state = (globalThis as unknown as BrowserProbe).desktopRelayProbe.state;
         return state.firstframe || state.failure;
       },
       undefined,
       { timeout: 7000 }
     );
     assert.equal(
-      await page.evaluate(() => (globalThis as any).desktopRelayProbe.state.failure),
+      await page.evaluate(
+        () => (globalThis as unknown as BrowserProbe).desktopRelayProbe.state.failure
+      ),
       null
     );
     await waitFor(() => admission.get(attachmentId)?.phase === 'ACTIVE');
     console.log('READY');
     for await (const line of createInterface({ input: process.stdin })) {
       if (line === 'key') {
-        await page.evaluate(() => (globalThis as any).desktopRelayProbe.key());
+        await page.evaluate(() => (globalThis as unknown as BrowserProbe).desktopRelayProbe.key());
         console.log('KEY');
       } else if (line === 'close') {
         if (process.env.MAR_TEST_NODE_SHUTDOWN === '1')
@@ -455,7 +474,9 @@ try {
           await nodeService.suspend(AbortSignal.timeout(8_000));
         else
           assert.equal(
-            await page.evaluate(() => (globalThis as any).desktopRelayProbe.close()),
+            await page.evaluate(() =>
+              (globalThis as unknown as BrowserProbe).desktopRelayProbe.close()
+            ),
             true
           );
         await waitFor(() => admission.get(attachmentId) === undefined);
@@ -466,7 +487,9 @@ try {
         process.stdin.destroy();
         break;
       } else if (line === 'switch') {
-        await page.evaluate(() => (globalThis as any).desktopRelayProbe.switchToView());
+        await page.evaluate(() =>
+          (globalThis as unknown as BrowserProbe).desktopRelayProbe.switchToView()
+        );
         await waitFor(() => admission.get(attachmentId) === undefined);
         const view = browserMessages
           .filter((message) => message.type === 'desktop.relay.prepared')
@@ -475,19 +498,23 @@ try {
         assert.notEqual(view.attachmentId, attachmentId);
         await page.waitForFunction(
           () => {
-            const state = (globalThis as any).desktopRelayProbe.state;
+            const state = (globalThis as unknown as BrowserProbe).desktopRelayProbe.state;
             return state.firstframe || state.failure;
           },
           undefined,
           { timeout: 7000 }
         );
         assert.equal(
-          await page.evaluate(() => (globalThis as any).desktopRelayProbe.state.failure),
+          await page.evaluate(
+            () => (globalThis as unknown as BrowserProbe).desktopRelayProbe.state.failure
+          ),
           null
         );
         await waitFor(() => admission.get(view.attachmentId)?.phase === 'ACTIVE');
         assert.equal(
-          await page.evaluate(() => (globalThis as any).desktopRelayProbe.state.failure),
+          await page.evaluate(
+            () => (globalThis as unknown as BrowserProbe).desktopRelayProbe.state.failure
+          ),
           null
         );
         console.log('SWITCHED_AFTER_NATIVE_RECEIPT');

@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { json } from './web-console-api.js';
 
 export async function mockPersonalResources(page: Page): Promise<void> {

@@ -273,6 +273,7 @@ it.runIf(process.platform !== 'win32')(
         cliScope,
         commandPath: cwd
       });
+      expect(executable).toHaveBeenCalled();
       expect(extension.environment?.['PLAYWRIGHT_CLI_SESSION']).toBe('mar-isolated');
       expect(extension.tools).toBeUndefined();
       expect(extension.skills).toMatchObject([

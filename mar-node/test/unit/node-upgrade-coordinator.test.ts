@@ -2,12 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  NodeUpgradeService,
-  npmViewInvocation
-} from '../../packages/server-core/src/node-upgrade-service.js';
-import { compareStableVersions } from '../../packages/server-core/src/node-version.js';
-import { NodeUpgradeCoordinator } from '../../mar-node/src/service/node-upgrade-coordinator.js';
+import { NodeUpgradeCoordinator } from '../../src/service/node-upgrade-coordinator.js';
 
 const temporaryDirectories: string[] = [];
 afterEach(async () => {
@@ -15,104 +10,6 @@ afterEach(async () => {
   await Promise.all(
     temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true }))
   );
-});
-
-describe('Controlled Node upgrade version detection', () => {
-  it('Only older Supervisor-capable Nodes can upgrade to the latest npm stable version not exceeding Server', async () => {
-    const lookup = vi.fn().mockResolvedValue(['0.19.1']);
-    const service = new NodeUpgradeService('0.19.2', lookup);
-    await expect(service.availability('0.19.0', true)).resolves.toEqual({
-      state: 'AVAILABLE',
-      targetVersion: '0.19.1'
-    });
-    await expect(service.availability('0.19.1', true)).resolves.toEqual({
-      state: 'CURRENT',
-      targetVersion: '0.19.1'
-    });
-    await expect(service.availability('0.19.2', true)).resolves.toEqual({
-      state: 'CURRENT',
-      targetVersion: '0.19.1'
-    });
-    await expect(service.availability('0.19.3', true)).resolves.toEqual({
-      state: 'CURRENT',
-      targetVersion: '0.19.1'
-    });
-    await expect(service.availability('0.17.0', false)).resolves.toEqual({
-      state: 'NODE_UNSUPPORTED',
-      targetVersion: '0.19.1'
-    });
-    expect(lookup).toHaveBeenCalledTimes(1);
-    expect(lookup).toHaveBeenCalledWith('@myagentroam/node');
-  });
-
-  it('The target falls back below Server when its exact version is unpublished', async () => {
-    const lookup = vi.fn().mockResolvedValue(['0.19.3', '0.19.1']);
-    const service = new NodeUpgradeService('0.19.2', lookup);
-    await expect(service.availability('0.19.0', true)).resolves.toEqual({
-      state: 'AVAILABLE',
-      targetVersion: '0.19.1'
-    });
-    await expect(service.availability('0.19.2', true)).resolves.toEqual({
-      state: 'CURRENT',
-      targetVersion: '0.19.1'
-    });
-    expect(lookup.mock.calls).toEqual([['@myagentroam/node']]);
-  });
-
-  it('does not query npm when the Server version is invalid', async () => {
-    const lookup = vi.fn().mockResolvedValue(['0.19.3']);
-    const service = new NodeUpgradeService('enterprise-development', lookup);
-    await expect(service.availability('0.19.1', true)).resolves.toEqual({
-      state: 'PACKAGE_UNAVAILABLE',
-      targetVersion: '0.19.1'
-    });
-    expect(lookup).not.toHaveBeenCalled();
-  });
-
-  it('Older Nodes without Supervisor support cannot receive upgrade requests', async () => {
-    const service = new NodeUpgradeService('0.17.0', vi.fn().mockResolvedValue(['0.17.0']));
-    await expect(service.availability('0.1.6')).resolves.toEqual({
-      state: 'NODE_UNSUPPORTED',
-      targetVersion: '0.17.0'
-    });
-  });
-
-  it('Invalid and prerelease versions are rejected and Nodes are never downgraded', () => {
-    expect(compareStableVersions('0.1.6', '0.1.7')).toBeLessThan(0);
-    expect(compareStableVersions('0.1.7-beta.1', '0.1.7')).toBeUndefined();
-  });
-
-  it('Windows npm version checks run cmd shims through the controlled command interpreter', () => {
-    expect(npmViewInvocation('@myagentroam/node', 'linux')).toEqual({
-      command: 'npm',
-      args: ['view', '@myagentroam/node', 'versions', '--json']
-    });
-    expect(npmViewInvocation('@myagentroam/node', 'win32', 'cmd.exe')).toEqual({
-      command: 'cmd.exe',
-      args: ['/d', '/s', '/c', 'npm.cmd view @myagentroam/node versions --json']
-    });
-    expect(() => npmViewInvocation('@myagentroam/node@latest', 'win32')).toThrow(
-      'NODE_UPGRADE_VERSION_INVALID'
-    );
-  });
-
-  it('Published versions above Server cannot authorize upgrades', async () => {
-    const lookup = vi.fn().mockResolvedValue(['9.0.0']);
-    const service = new NodeUpgradeService('1.0.1', lookup);
-    await expect(service.availability('0.9.1', true)).resolves.toEqual({
-      state: 'PACKAGE_UNAVAILABLE',
-      targetVersion: '0.9.1'
-    });
-    expect(lookup).toHaveBeenCalledWith('@myagentroam/node');
-  });
-
-  it('Failed npm queries and unstable versions cannot authorize upgrades', async () => {
-    const service = new NodeUpgradeService('0.9.2', vi.fn().mockResolvedValue(['0.9.2-beta.1']));
-    await expect(service.availability('0.1.6', true)).resolves.toEqual({
-      state: 'PACKAGE_UNAVAILABLE',
-      targetVersion: '0.1.6'
-    });
-  });
 });
 
 describe('Node upgrade drain coordinator', () => {

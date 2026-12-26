@@ -19,7 +19,9 @@ afterEach(async () => {
   if (ownedGroup) {
     try {
       originalKill(-ownedGroup, 'SIGKILL');
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+    }
     ownedGroup = 0;
   }
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));

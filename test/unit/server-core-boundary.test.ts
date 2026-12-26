@@ -117,6 +117,7 @@ describe('Server Core workspace boundary', () => {
             specifier === 'nodemailer' ||
             specifier === 'web-push' ||
             (file === 'skill-bundle.ts' && specifier === 'js-yaml') ||
+            (file === 'mini-apps/mini-app-icon.ts' && specifier === 'sharp') ||
             specifier === '@fastify/websocket' ||
             (file === 'connector-catalog.ts' && specifier === '@myagentroam/connectors') ||
             (file.startsWith('memory/') && specifier === '@myagentroam/agent') ||
