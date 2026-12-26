@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { discoveryChange } from '../../src/runtime/context/discovery.js';
 import { loadAgentInstructions, loadAgentSkill } from '../../src/runtime/context/instructions.js';
 import {
   assertLoadedSkillCapacity,
@@ -769,6 +770,47 @@ describe('Host-provided skills', () => {
     ).rejects.toThrow('cancelled');
     expect(publishSkillContext).not.toHaveBeenCalled();
   });
+});
+
+it('compares a Host-rendered Skill by identity instead of its visible description', async () => {
+  const paths = await fixture();
+  const render = async (description?: string, keyed = true) => {
+    const result = await loadAgentInstructions({
+      ...paths,
+      skillCatalogs: [
+        {
+          source: 'Documents',
+          revision: 'v1',
+          files: [
+            { name: 'forms', description: 'Stable sibling' },
+            ...(description ? [{ name: 'pdf', description }] : [])
+          ].map((file) => ({ ...file, path: join(paths.home, file.name), boundary: paths.home })),
+          describe({ skills, skillRow }) {
+            return [
+              'Documents',
+              ...Array.from(skills, ([name, text]) => {
+                const row = `  - ${name} :: ${text}`;
+                if (keyed) skillRow?.(name, row);
+                return row;
+              })
+            ].join('\n');
+          }
+        }
+      ]
+    });
+    return { content: result.skillCatalog, items: result.skillItems };
+  };
+  const first = await render('Read');
+  const legacy = await render('Read', false);
+  expect(discoveryChange(legacy.items, first, 'skills')).toBeUndefined();
+  const next = await render('Read and edit');
+  expect(discoveryChange(first.items, next, 'skills')?.split('\n').slice(2)).toEqual([
+    'Updated:   - pdf :: Read and edit'
+  ]);
+  expect(discoveryChange(next.items, await render(), 'skills')).toContain(
+    'Removed: Documents / Skill pdf'
+  );
+  expect(discoveryChange(next.items, await render('Read and edit'), 'skills')).toBeUndefined();
 });
 
 it('loads Host file skills directly with scoped resources, separately from setup and ordinary skills', async () => {

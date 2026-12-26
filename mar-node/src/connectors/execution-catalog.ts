@@ -64,7 +64,7 @@ function catalog(entry: ConnectorCatalogEntry, index: number, hosted: boolean): 
           ]
         : [])
     ],
-    describe({ skills, tools }) {
+    describe({ skills, tools, skillRow }) {
       const lines =
         index === 0
           ? [
@@ -88,7 +88,11 @@ function catalog(entry: ConnectorCatalogEntry, index: number, hosted: boolean): 
           summary(entry.description) +
           (entry.setup && tools.has(guideTool.name) ? ' [details]' : '')
       );
-      for (const [name, text] of skills) lines.push('  - Skill ' + name + ': ' + summary(text));
+      for (const [name, text] of skills) {
+        const row = `  - Skill ${name}: ${summary(text)}`;
+        lines.push(row);
+        skillRow?.(name, row);
+      }
       // Direct tools already have full definitions in the model request.
       for (const tool of entry.tools) {
         if (tool.exposure !== 'deferred') continue;

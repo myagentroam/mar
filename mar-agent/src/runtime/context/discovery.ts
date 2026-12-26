@@ -28,6 +28,12 @@ export function discoveryChange(
   const changes: string[] = [];
   for (const [name, text] of current.items) {
     const old = before.get(name);
+    // Upgrade an unkeyed Host row only on an exact visible match. Never
+    // infer a Skill name from prose or suppress a real removal.
+    if (kind === 'skills' && old === undefined && before.get(`Host metadata: ${text}`) === text) {
+      before.delete(`Host metadata: ${text}`);
+      continue;
+    }
     before.delete(name);
     if (old === text) continue;
     changes.push(`${old === undefined ? 'Added' : 'Updated'}: ${text}`);

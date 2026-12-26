@@ -140,7 +140,8 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       current === worldState &&
       !skillChange &&
       !mcpChange &&
-      typeof worldState.skillSnapshot !== 'string' &&
+      // Persist a silent change of Skill keys even when the rendered rows match.
+      isDeepStrictEqual(worldState.skillSnapshot, skills?.items) &&
       typeof worldState.mcpSnapshot !== 'string'
     )
       return;

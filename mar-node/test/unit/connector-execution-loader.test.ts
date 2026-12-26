@@ -199,13 +199,25 @@ describe('ConnectorExecutionLoader', () => {
       expect(office?.files.find((f) => f.name === 'cr-office-pdf')?.displayPath).toBe(
         '/connectors/custom-office/skills/pdf/SKILL.md'
       );
+      const skillRow = vi.fn();
       const summary = office?.describe({
+        skillRow,
         skills: new Map([['cr-office-pdf', 'PDF']]),
         tools: new Map([['connector_load', 'Guide']])
       });
       expect(summary).toContain('office:');
       expect(summary).toContain('[details]');
       expect(summary).toContain('  - Skill cr-office-pdf: PDF');
+      expect(skillRow).toHaveBeenCalledWith('cr-office-pdf', '  - Skill cr-office-pdf: PDF');
+      office?.describe({
+        skills: new Map([['cr-office-pdf', 'Read\n PDF']]),
+        tools: new Map(),
+        skillRow
+      });
+      expect(skillRow).toHaveBeenLastCalledWith(
+        'cr-office-pdf',
+        '  - Skill cr-office-pdf: Read PDF'
+      );
       expect(summary).toContain('If something goes wrong');
       expect(summary).toContain('Node administrator');
       expect(summary).not.toMatch(/skill_load|connector_load|tool_search/u);

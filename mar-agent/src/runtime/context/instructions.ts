@@ -190,7 +190,7 @@ export async function loadAgentInstructions(input: {
   const sections = [skillCatalog];
   // A Host owns its renderer. Only its visible rows participate in discovery;
   // never infer permissions or parse a Skill identity from free-form prose.
-  const hostRows = new Set<string>();
+  const hostRows = new Map<string, string>();
   for (const catalog of input.skillCatalogs ?? []) {
     const summaries = new Map<string, string>();
     for (const file of catalog.files) {
@@ -224,16 +224,24 @@ export async function loadAgentInstructions(input: {
       });
       if (!loader) summaries.set(name, description);
     }
+    const rowNames = new Map<string, string>();
     const section = catalog.describe({
       skills: summaries,
-      tools: input.toolDescriptions ?? new Map()
+      tools: input.toolDescriptions ?? new Map(),
+      skillRow(name, row) {
+        if (summaries.has(name)) rowNames.set(row, name);
+      }
     });
     if (section) {
       sections.push(section);
-      for (const row of section.split('\n')) if (row.trim()) hostRows.add(row);
+      for (const row of section.split('\n')) {
+        if (!row.trim()) continue;
+        const name = rowNames.get(row);
+        hostRows.set(name ? `${catalog.source} / Skill ${name}` : `Host metadata: ${row}`, row);
+      }
     }
   }
-  for (const row of hostRows) skillItems.push([`Host metadata: ${row}`, row]);
+  for (const item of hostRows) skillItems.push(item);
   return { entries, skills, skillItems, skillCatalog: sections.filter(Boolean).join('\n\n') };
 }
 

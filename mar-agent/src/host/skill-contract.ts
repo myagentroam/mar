@@ -15,6 +15,8 @@ export interface HostSkillCatalog {
   describe(input: {
     skills: ReadonlyMap<string, string>;
     tools: ReadonlyMap<string, string>;
+    /** Associate a visible Skill with its exact rendered line in the returned text. */
+    skillRow?: (name: string, row: string) => void;
   }): string;
 }
 
