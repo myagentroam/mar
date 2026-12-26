@@ -479,7 +479,9 @@ export async function resolveMarAgentHostRuntimeConfiguration(
   };
 }
 
-function runtimeModelFingerprint(model: MarAgentRuntimeModelConfiguration): object {
+function runtimeModelFingerprint(
+  model: MarAgentRuntimeModelConfiguration & { apiKey?: string }
+): object {
   const { apiKey, credential, ...configuration } = model;
   return {
     ...configuration,

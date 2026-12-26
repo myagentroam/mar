@@ -15,15 +15,21 @@ import type { NetworkProxyService } from './network-proxy-service.js';
 
 const owner = z.union([
   z
-    .object({ ownerType: z.literal('PERSONAL'), ownerUserId: z.coerce.number().int().positive() })
+    .object({
+      ownerType: z.literal('PERSONAL'),
+      ownerUserId: z.coerce.number().refine(Number.isInteger).positive()
+    })
     .strict(),
   z
     .object({
       ownerType: z.literal('ORGANIZATION'),
-      ownerOrganizationId: z.coerce.number().int().positive()
+      ownerOrganizationId: z.coerce.number().refine(Number.isInteger).positive()
     })
     .strict(),
-  z.object({}).strict()
+  z
+    .object({})
+    .strict()
+    .transform(() => undefined)
 ]);
 function parse<T extends z.ZodType>(schema: T, input: unknown): z.output<T> {
   const result = schema.safeParse(input);
@@ -71,7 +77,7 @@ export function registerNetworkProxyRoutes(input: {
       return {
         items: await service.options(
           userId,
-          'ownerType' in query ? query : { ownerType: 'PERSONAL', ownerUserId: userId }
+          query ?? { ownerType: 'PERSONAL', ownerUserId: userId }
         )
       };
     })

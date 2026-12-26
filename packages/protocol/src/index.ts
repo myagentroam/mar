@@ -1,3 +1,4 @@
+import { wireInteger, utcTimestamp, wireUrl } from './wire-values.js';
 import { miniAppPaletteSchema } from './mini-apps.js';
 import { miniAppsApiVersion } from './mini-app-commands.js';
 import { conversationWorkSourceSchema } from './personal-agent.js';
@@ -119,9 +120,9 @@ export type MarAgentRuntimeCredentialCapability = z.infer<
 export const conversationHostingCapabilitySchema = z
   .object({
     state: z.enum(['DISABLED', 'UNAVAILABLE', 'AVAILABLE']),
-    apiVersion: z.number().int().positive(),
+    apiVersion: wireInteger.positive(),
     sandboxBackend: z.literal('BUBBLEWRAP').optional(),
-    sandboxPolicyVersion: z.number().int().positive().optional(),
+    sandboxPolicyVersion: wireInteger.positive().optional(),
     acceptsNewConversations: z.boolean(),
     supportsExistingConversations: z.boolean(),
     supportsOptionalTemplateModels: z.boolean().optional(),
@@ -401,16 +402,16 @@ export const nodeUpgradeStatusSchema = z.object({
     .string()
     .regex(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u)
     .optional(),
-  activeRunCount: z.number().int().nonnegative().optional(),
-  attemptId: z.string().uuid().optional(),
+  activeRunCount: wireInteger.nonnegative().optional(),
+  attemptId: z.guid().optional(),
   errorCode: z.string().trim().min(1).max(80).optional(),
-  updatedAt: z.number().int().nonnegative()
+  updatedAt: wireInteger.nonnegative()
 });
 export type NodeUpgradeStatus = z.infer<typeof nodeUpgradeStatusSchema>;
 const nodeUpgradeResultSchema = z.discriminatedUnion('state', [
-  z.object({ attemptId: z.string().uuid(), state: z.literal('SUCCEEDED') }),
+  z.object({ attemptId: z.guid(), state: z.literal('SUCCEEDED') }),
   z.object({
-    attemptId: z.string().uuid(),
+    attemptId: z.guid(),
     state: z.literal('FAILED'),
     errorCode: z
       .string()
@@ -460,12 +461,12 @@ export const nodeMetadataSchema = z
     legacyUpgradeResult: nodeUpgradeResultSchema.optional(),
     legacyUpgradeStartup: z
       .object({
-        processId: z.string().uuid(),
+        processId: z.guid(),
         // Omitted when startup could not rule out a staged install; null proves no marker.
-        lastAttemptId: z.string().uuid().nullable().optional()
+        lastAttemptId: z.guid().nullable().optional()
       })
       .optional(),
-    upgradeAttemptId: z.string().uuid().optional(),
+    upgradeAttemptId: z.guid().optional(),
     upgrade: nodeUpgradeStatusSchema.optional()
   })
   .partial()
@@ -592,14 +593,14 @@ export const runnerUsageWindowSchema = z.object({
   id: z.string().min(1).max(80),
   label: z.string().min(1).max(128),
   usedPercentage: z.number().finite().min(0).max(100),
-  resetsAt: z.number().int().nonnegative().nullable()
+  resetsAt: wireInteger.nonnegative().nullable()
 });
 export type RunnerUsageWindow = z.infer<typeof runnerUsageWindowSchema>;
 
 export const runnerUsageSchema = z.object({
   runner: runnerNameSchema,
   windows: z.array(runnerUsageWindowSchema).min(1).max(8),
-  fetchedAt: z.number().int().nonnegative(),
+  fetchedAt: wireInteger.nonnegative(),
   cached: z.boolean()
 });
 export type RunnerUsage = z.infer<typeof runnerUsageSchema>;
@@ -752,9 +753,7 @@ export const resolvedRuntimeCredentialSchema = z
   .object({
     bearer: z.string().min(1).max(65_536),
     headers: runtimeCredentialHeadersSchema,
-    socks5Url: z
-      .string()
-      .url()
+    socks5Url: wireUrl
       .max(2048)
       .refine((value) => new URL(value).protocol === 'socks5:', 'SOCKS5 URL is required')
       .optional(),
@@ -898,7 +897,7 @@ const imageGenerationModelFields = {
   name: z.string().trim().min(1).max(128),
   enabled: z.boolean(),
   ownership: resourceOwnershipSchema.optional(),
-  sortOrder: z.number().int().optional()
+  sortOrder: wireInteger.optional()
 };
 export const imageGenerationModelSchema = imageGenerationConfigurationSchema.extend(
   imageGenerationModelFields
@@ -938,8 +937,8 @@ const marAgentModelShape = {
   name: z.string().trim().min(1).max(128),
   protocol: marAgentModelProtocolSchema,
   modelId: z.string().trim().min(1).max(256),
-  contextWindowTokens: z.number().int().positive(),
-  maxOutputTokens: z.number().int().positive(),
+  contextWindowTokens: wireInteger.positive(),
+  maxOutputTokens: wireInteger.positive(),
   inputCapabilities: inputCapabilitiesSchema,
   outputCapabilities: z.tuple([marAgentOutputCapabilitySchema]),
   reasoningEfforts: z.array(marAgentReasoningEffortSchema).max(6),
@@ -957,7 +956,9 @@ const marAgentModelShape = {
   responsesPreviousResponseId: z.boolean().default(false),
   enabled: z.boolean()
 } as const;
-function refineMarAgentModel<T extends z.AnyZodObject>(schema: T) {
+function refineMarAgentModel<
+  T extends z.ZodType<Omit<z.output<z.ZodObject<typeof marAgentModelShape>>, 'contextGcMode'>>
+>(schema: T) {
   return schema.superRefine((value, context) => {
     if (value.maxOutputTokens >= value.contextWindowTokens)
       context.addIssue({ code: 'custom', message: 'output must be smaller than context' });
@@ -1002,12 +1003,12 @@ function refineMarAgentModel<T extends z.AnyZodObject>(schema: T) {
 }
 const marAgentModelSummaryShape = {
   ...marAgentModelShape,
-  baseUrl: z.string().url().max(2048),
-  sortOrder: z.number().int(),
+  baseUrl: wireUrl.max(2048),
+  sortOrder: wireInteger,
   credentialType: z.enum(['INLINE_API_KEY', 'CREDENTIAL_REF']).optional(),
   credentialConfigured: z.boolean().optional(),
   proxyConfigured: z.boolean().optional(),
-  lastTestedAt: z.number().int().nonnegative().nullable().optional(),
+  lastTestedAt: wireInteger.nonnegative().nullable().optional(),
   lastTestStatus: z.enum(['UNVERIFIED', 'SUCCEEDED', 'FAILED']).nullable().optional(),
   lastTestCode: z.string().max(80).nullable().optional()
 } as const;
@@ -1079,7 +1080,7 @@ export const marAgentRuntimeModelConfigurationSchema = refineMarAgentModel(
       ...marAgentModelShape,
       hostedPersonal: z.literal(true).optional(),
       contextGcMode: runtimeContextGcModeSchema.optional(),
-      baseUrl: z.string().url().max(2048),
+      baseUrl: wireUrl.max(2048),
       useResourceUrl: z.boolean().default(false),
       credential: marAgentRuntimeCredentialSchema,
       socks5Url: modelSocks5UrlSchema.optional(),
@@ -1381,7 +1382,7 @@ export const marAgentStoredModelConfigurationSchema = refineMarAgentModel(
   z
     .object({
       ...marAgentModelShape,
-      baseUrl: z.string().url().max(2048),
+      baseUrl: wireUrl.max(2048),
       credential: marAgentModelCredentialSchema,
       socks5Url: modelSocks5UrlSchema.optional(),
       networkProxyId: boundedIdentifierSchema.optional()
@@ -1450,7 +1451,7 @@ export type CodexCredentialSummary = z.infer<typeof codexCredentialSummarySchema
 export const codexCredentialDetailsSchema = z
   .object({
     credential: codexCredentialSummarySchema,
-    socks5Url: z.string().url().max(2048).nullable(),
+    socks5Url: wireUrl.max(2048).nullable(),
     networkProxy: networkProxyReferenceSchema.optional()
   })
   .strict()
@@ -1559,7 +1560,7 @@ export const codexLoginAttemptSchema = z
     status: z.enum(['PENDING', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'EXPIRED']),
     type: z.enum(['CODEX_OAUTH', 'CHATGPT_OAUTH', 'XAI_OAUTH']).optional(),
     userCode: z.string().trim().min(1).max(128).optional(),
-    verificationUri: z.string().url().max(2048).optional(),
+    verificationUri: wireUrl.max(2048).optional(),
     expiresAt: nonnegativeSafeIntegerSchema.optional(),
     pollIntervalMs: positiveSafeIntegerSchema.max(60_000).optional(),
     credentialId: boundedIdentifierSchema.optional(),
@@ -1781,9 +1782,9 @@ export const collaborationWhiteboardChangeDetailsSchema = z
   .array(
     z
       .object({
-        revision: z.number().int().nonnegative(),
+        revision: wireInteger.nonnegative(),
         operations: z.array(collaborationWhiteboardChangeOperationSchema).min(1).max(32),
-        omittedOperations: z.number().int().positive().optional()
+        omittedOperations: wireInteger.positive().optional()
       })
       .strict()
   )
@@ -1799,15 +1800,15 @@ export const collaborationWhiteboardSchema = z
   .object({
     sessionId: collaborationSessionIdSchema,
     title: z.string(),
-    revision: z.number().int().nonnegative(),
+    revision: wireInteger.nonnegative(),
     entries: z.array(z.object({ id: z.string(), content: z.string().max(1024) }).strict()).max(32),
     recentChanges: z
       .array(
         z
           .object({
-            revision: z.number().int().nonnegative(),
+            revision: wireInteger.nonnegative(),
             actorTitle: z.string().optional(),
-            at: z.number().int().nonnegative(),
+            at: wireInteger.nonnegative(),
             summary: z.string()
           })
           .strict()
@@ -1833,12 +1834,12 @@ const recentRunFields = z.object({
   status: agentRunStatusSchema,
   pendingAttention: recentRunAttentionSchema.optional(),
   interruptionReason: z.literal('USER_STOP').optional(),
-  createdAt: z.number().int().nonnegative(),
-  startedAt: z.number().int().nonnegative(),
-  completedAt: z.number().int().nonnegative().nullable(),
-  sortAt: z.number().int().nonnegative(),
-  updatedAt: z.number().int().nonnegative(),
-  version: z.number().int().nonnegative()
+  createdAt: wireInteger.nonnegative(),
+  startedAt: wireInteger.nonnegative(),
+  completedAt: wireInteger.nonnegative().nullable(),
+  sortAt: wireInteger.nonnegative(),
+  updatedAt: wireInteger.nonnegative(),
+  version: wireInteger.nonnegative()
 });
 // Hosted Runs have no public Workspace or Session identity. Only the Server owns
 // their directory titles; the Node sends runtime facts without a cached title.
@@ -1864,7 +1865,7 @@ export const recentRunSchema = z
   .refine(recentRunAttentionValid);
 export type RecentRun = z.infer<typeof recentRunSchema>;
 
-const recentRunOwner = { userId: z.number().int().positive() };
+const recentRunOwner = { userId: wireInteger.positive() };
 export const recentRunProjectionSchema = z
   .union([
     workRecentRun.omit({ workspaceName: true }).extend(recentRunOwner),
@@ -1888,10 +1889,10 @@ export const workspaceQueueItemSchema = z.object({
   clientMessageId: z.string().min(1).max(128),
   sessionTitle: z.string().max(160),
   content: z.string().min(1).max(20_000),
-  createdAt: z.number().int().nonnegative()
+  createdAt: wireInteger.nonnegative()
 });
 export const workspaceQueueSchema = z.object({
-  version: z.number().int().nonnegative(),
+  version: wireInteger.nonnegative(),
   paused: z.boolean(),
   items: z.array(workspaceQueueItemSchema)
 });
@@ -1899,12 +1900,12 @@ export type WorkspaceQueue = z.infer<typeof workspaceQueueSchema>;
 
 export const runEventSchema = z.object({
   runId: z.string().min(1).max(128),
-  sequence: z.number().int().positive(),
+  sequence: wireInteger.positive(),
   eventType: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/),
-  payload: z.unknown(),
+  payload: z.unknown().optional(),
   status: agentRunStatusSchema.optional(),
-  createdAt: z.number().int().nonnegative().optional(),
-  version: z.number().int().nonnegative().optional()
+  createdAt: wireInteger.nonnegative().optional(),
+  version: wireInteger.nonnegative().optional()
 });
 export type RunEvent = z.infer<typeof runEventSchema>;
 
@@ -1922,7 +1923,7 @@ export const runPerformanceSchema = z
   .object({
     runId: z.string().min(1).max(128),
     lastVisibleResponseAt: nonnegativeSafeIntegerSchema.nullable().optional(),
-    latencyMs: z.number().int().nonnegative().optional(),
+    latencyMs: wireInteger.nonnegative().optional(),
     tokensPerSecond: z.number().finite().nonnegative().optional(),
     usage: runPerformanceUsageSchema.optional()
   })
@@ -1952,9 +1953,9 @@ export const workbenchEventCategorySchema = z.enum([
 export type WorkbenchEventCategory = z.infer<typeof workbenchEventCategorySchema>;
 
 export const workbenchEventSchema = z.object({
-  sequence: z.number().int().positive(),
+  sequence: wireInteger.positive(),
   category: workbenchEventCategorySchema,
-  payload: z.unknown()
+  payload: z.unknown().optional()
 });
 export type WorkbenchEvent = z.infer<typeof workbenchEventSchema>;
 
@@ -1963,7 +1964,7 @@ export const watchAcceptedSchema = z
     accepted: z.literal(true),
     watchId: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
     nodeGeneration: z.string().regex(/^[A-Za-z0-9_-]{8,128}$/),
-    expiresAt: z.number().int().positive()
+    expiresAt: wireInteger.positive()
   })
   .strict();
 export type WatchAccepted = z.infer<typeof watchAcceptedSchema>;
@@ -2024,40 +2025,40 @@ export const watchEventSchema = z.union([
     type: z.literal('watch.workspace.snapshot'),
     workspaceId: z.string().min(1).max(160),
     topic: z.enum(['sessions', 'files', 'changes', 'sessionNavigation']),
-    revision: z.number().int().nonnegative(),
-    snapshotSequence: z.number().int().positive(),
-    expiresAt: z.number().int().positive(),
-    payload: z.unknown()
+    revision: wireInteger.nonnegative(),
+    snapshotSequence: wireInteger.positive(),
+    expiresAt: wireInteger.positive(),
+    payload: z.unknown().optional()
   }),
   watchEventIdentitySchema.extend({
     type: z.literal('watch.session.snapshot'),
     workspaceId: z.string().min(1).max(160),
     sessionId: z.string().min(1).max(512),
     historyReset: z.literal(true).optional(),
-    revision: z.number().int().nonnegative(),
-    snapshotSequence: z.number().int().positive(),
-    expiresAt: z.number().int().positive(),
-    payload: z.unknown()
+    revision: wireInteger.nonnegative(),
+    snapshotSequence: wireInteger.positive(),
+    expiresAt: wireInteger.positive(),
+    payload: z.unknown().optional()
   }),
   watchEventIdentitySchema.extend({
     type: z.literal('watch.session.event'),
     workspaceId: z.string().min(1).max(160),
     sessionId: z.string().min(1).max(512),
-    expiresAt: z.number().int().positive(),
+    expiresAt: wireInteger.positive(),
     event: workbenchEventSchema
   }),
   conversationWatchIdentitySchema.extend({
     type: z.literal('watch.conversation.snapshot'),
     conversationId: z.string().min(1).max(160),
-    revision: z.number().int().nonnegative(),
-    snapshotSequence: z.number().int().positive(),
-    expiresAt: z.number().int().positive(),
-    payload: z.unknown()
+    revision: wireInteger.nonnegative(),
+    snapshotSequence: wireInteger.positive(),
+    expiresAt: wireInteger.positive(),
+    payload: z.unknown().optional()
   }),
   conversationWatchIdentitySchema.extend({
     type: z.literal('watch.conversation.event'),
     conversationId: z.string().min(1).max(160),
-    expiresAt: z.number().int().positive(),
+    expiresAt: wireInteger.positive(),
     event: workbenchEventSchema
   }),
   watchFailedEventSchema
@@ -2069,7 +2070,7 @@ const capabilityAvailabilityBaseSchema = z.object({
   reasonCode: z.string().min(1).max(80).nullable()
 });
 
-function refineCapabilityAvailability<T extends z.AnyZodObject>(schema: T) {
+function refineCapabilityAvailability<T extends z.ZodObject>(schema: T) {
   return schema.superRefine((value, context) => {
     if (value.available && value.reasonCode !== null) {
       context.addIssue({ code: 'custom', message: 'available capability cannot have reasonCode' });
@@ -2128,11 +2129,11 @@ export const runnerCommandStateSchema = z.object({
   closeInput: z.string().min(2).max(20_000).nullable(),
   goal: z
     .object({
-      id: z.string().uuid(),
+      id: z.guid(),
       objective: z.string().min(1).max(20_000),
-      revision: z.number().int().positive(),
+      revision: wireInteger.positive(),
       status: z.enum(['active', 'completed', 'blocked']),
-      turns: z.number().int().nonnegative().optional()
+      turns: wireInteger.nonnegative().optional()
     })
     .optional(),
   /** A Node-declared, fixed continuation for a completed structured result. */
@@ -2207,8 +2208,8 @@ export type ServerWorkbenchCapabilities = z.infer<typeof serverWorkbenchCapabili
 
 export const nodeWorkbenchCapabilitiesSchema = z.object({
   manifestVersion: z.literal(1),
-  revision: z.number().int().nonnegative(),
-  observedAt: z.number().int().nonnegative(),
+  revision: wireInteger.nonnegative(),
+  observedAt: wireInteger.nonnegative(),
   nodeGeneration: z.string().min(8).max(128).optional(),
   platform: nodePlatformSchema,
   architecture: z.string().min(1).max(128),
@@ -2226,7 +2227,7 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
     supportsSearch: z.boolean(),
     htmlPreview: z.literal(true).optional(),
     maxDirectoryPageSize: z.number().int().positive().max(1000),
-    maxReadBytes: z.number().int().positive(),
+    maxReadBytes: wireInteger.positive(),
     maxSearchResults: z.number().int().positive().max(10000)
   }),
   directTransfer: workspaceDirectTransferCapabilitySchema.optional(),
@@ -2254,7 +2255,7 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
     supportsCurrentChanges: z.boolean(),
     supportsTurnChanges: z.boolean(),
     supportsHistory: z.boolean().optional(),
-    maxDiffBytes: z.number().int().positive()
+    maxDiffBytes: wireInteger.positive()
   }),
   terminal: capabilitySchemaWith({
     supportsPty: z.boolean(),
@@ -2263,8 +2264,8 @@ export const nodeWorkbenchCapabilitiesSchema = z.object({
     supportsReadonlyAttach: z.boolean(),
     supportsTakeover: z.boolean(),
     maxTerminals: z.number().int().nonnegative().max(64),
-    maxReplayBytes: z.number().int().nonnegative(),
-    reconnectWindowMs: z.number().int().nonnegative(),
+    maxReplayBytes: wireInteger.nonnegative(),
+    reconnectWindowMs: wireInteger.nonnegative(),
     profiles: z.array(
       z.object({
         id: z.string().min(1).max(128),
@@ -2337,8 +2338,8 @@ const conversationItemBaseSchema = z.object({
   turnId: z.string().min(1).max(128),
   runId: z.string().min(1).max(128).nullable(),
   parentItemId: z.string().min(1).max(128).nullable(),
-  sourceSequence: z.number().int().positive().nullable(),
-  revision: z.number().int().nonnegative(),
+  sourceSequence: wireInteger.positive().nullable(),
+  revision: wireInteger.nonnegative(),
   status: z.enum([
     'PENDING',
     'IN_PROGRESS',
@@ -2348,10 +2349,10 @@ const conversationItemBaseSchema = z.object({
     'CANCELLED',
     'INTERRUPTED'
   ]),
-  startedAt: z.number().int().nonnegative().nullable(),
-  completedAt: z.number().int().nonnegative().nullable(),
+  startedAt: wireInteger.nonnegative().nullable(),
+  completedAt: wireInteger.nonnegative().nullable(),
   segmentId: z.string().min(1).max(256).optional(),
-  segmentIndex: z.number().int().nonnegative().optional(),
+  segmentIndex: wireInteger.nonnegative().optional(),
   processGroup: conversationProcessGroupSchema.optional(),
   permissionStop: permissionStopSchema.optional()
 });
@@ -2361,8 +2362,8 @@ export const contextReferenceSchema = z.object({
   referenceId: z.string().min(1).max(128),
   label: z.string().min(1).max(500),
   path: z.string().min(1).max(4096).optional(),
-  startLine: z.number().int().positive().optional(),
-  endLine: z.number().int().positive().optional()
+  startLine: wireInteger.positive().optional(),
+  endLine: wireInteger.positive().optional()
 });
 export type ContextReference = z.infer<typeof contextReferenceSchema>;
 
@@ -2376,9 +2377,9 @@ export const conversationImageAttachmentSchema = z
   .object({
     name: z.string().trim().min(1).max(512),
     mime: z.string().regex(/^image\/[A-Za-z0-9][A-Za-z0-9.+-]{0,127}$/u),
-    byteSize: z.number().int().nonnegative().optional(),
+    byteSize: wireInteger.nonnegative().optional(),
     runId: z.string().min(1).max(128).optional(),
-    imageIndex: z.number().int().nonnegative().optional(),
+    imageIndex: wireInteger.nonnegative().optional(),
     imageRef: imageRefSchema.optional()
   })
   .strict()
@@ -2440,12 +2441,12 @@ const toolApprovalItemSchema = conversationItemBaseSchema.extend({
   payload: z.object({
     approvalId: protocolIdSchema,
     approvalStatus: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED', 'WITHDRAWN']),
-    expiresAt: z.number().nonnegative().int(),
+    expiresAt: z.number().nonnegative().refine(Number.isInteger),
     approval: z.object({
       toolName: z.string(),
       reason: z.string(),
-      input: z.unknown(),
-      source: z.unknown()
+      input: z.unknown().optional(),
+      source: z.unknown().optional()
     })
   })
 });
@@ -2455,7 +2456,7 @@ const approvalItemSchema = conversationItemBaseSchema.extend({
     approvalId: z.string().min(1).max(128),
     category: z.enum(['COMMAND', 'FILE_CHANGE', 'NETWORK', 'TOOL', 'OTHER']),
     reason: z.string().nullable(),
-    expiresAt: z.number().int().nonnegative(),
+    expiresAt: wireInteger.nonnegative(),
     resolvedDecision: z.string().nullable()
   })
 });
@@ -2463,14 +2464,14 @@ const summaryItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('turn_summary'),
   payload: z.object({
     status: agentRunStatusSchema,
-    durationMs: z.number().int().nonnegative().nullable()
+    durationMs: wireInteger.nonnegative().nullable()
   })
 });
 const reasoningItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('reasoning'),
   payload: z.object({
     activityMode: z.literal(true).optional(),
-    sections: z.array(z.object({ index: z.number().int().nonnegative(), text: z.string() })),
+    sections: z.array(z.object({ index: wireInteger.nonnegative(), text: z.string() })),
     representation: z.enum(['summary', 'visible_thinking', 'unspecified'])
   })
 });
@@ -2522,7 +2523,7 @@ export type AgentOperationPresentation = z.infer<typeof agentOperationPresentati
 export const whiteboardOperationPresentationSchema = z.object({
   action: z.enum(['read', 'join', 'leave', 'update']).optional(),
   boardAgentId: z.string().min(1).max(256).optional(),
-  boardRevision: z.number().int().nonnegative().optional(),
+  boardRevision: wireInteger.nonnegative().optional(),
   entryCount: z.number().int().min(0).max(32).optional(),
   operationCount: z.number().int().min(1).max(128).optional(),
   changed: z.boolean().optional()
@@ -2535,7 +2536,7 @@ export const subagentLatestMessageSchema = z.object({
   text: z
     .string()
     .refine((value) => [...value].length <= 10_000, 'Must contain at most 10000 characters'),
-  timestamp: z.string().datetime(),
+  timestamp: utcTimestamp,
   truncated: z.boolean().optional()
 });
 export type SubagentLatestMessage = z.infer<typeof subagentLatestMessageSchema>;
@@ -2607,8 +2608,8 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
       .array(
         z.object({
           path: z.string().min(1).max(4096),
-          startLine: z.number().int().positive().optional(),
-          endLine: z.number().int().positive().optional(),
+          startLine: wireInteger.positive().optional(),
+          endLine: wireInteger.positive().optional(),
           empty: z.literal(true).optional(),
           error: z.object({ code: z.string().max(80), message: z.string().max(1000) }).optional(),
           contentRange: z
@@ -2629,7 +2630,7 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
     detailOnly: z.literal(true).optional(),
     sourcesOnly: z.literal(true).optional(),
     query: z.string().max(500).optional(),
-    sourceCount: z.number().int().nonnegative().optional(),
+    sourceCount: wireInteger.nonnegative().optional(),
     sources: z
       .array(
         z.object({
@@ -2663,22 +2664,22 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
     path: z.string().max(4096).optional(),
     resourceId: z.string().max(512).optional(),
     mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional(),
-    width: z.number().int().positive().optional(),
-    height: z.number().int().positive().optional(),
-    sourceWidth: z.number().int().positive().optional(),
-    sourceHeight: z.number().int().positive().optional(),
+    width: wireInteger.positive().optional(),
+    height: wireInteger.positive().optional(),
+    sourceWidth: wireInteger.positive().optional(),
+    sourceHeight: wireInteger.positive().optional(),
     region: z
       .object({
-        x: z.number().int().nonnegative(),
-        y: z.number().int().nonnegative(),
-        width: z.number().int().positive(),
-        height: z.number().int().positive()
+        x: wireInteger.nonnegative(),
+        y: wireInteger.nonnegative(),
+        width: wireInteger.positive(),
+        height: wireInteger.positive()
       })
       .optional(),
     resize: z
       .object({
-        maxWidth: z.number().int().positive().optional(),
-        maxHeight: z.number().int().positive().optional()
+        maxWidth: wireInteger.positive().optional(),
+        maxHeight: wireInteger.positive().optional()
       })
       .optional()
   }),
@@ -2690,15 +2691,15 @@ const toolCallPresentationSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('SLEEP'),
     durationMs: z.number().int().min(1).max(1800000).optional(),
-    startedAt: z.string().datetime().optional(),
-    elapsedMs: z.number().int().nonnegative().optional(),
+    startedAt: utcTimestamp.optional(),
+    elapsedMs: wireInteger.nonnegative().optional(),
     wakeReason: z.enum(['elapsed', 'steer', 'subagent_message', 'context_update']).optional()
   }),
   // Runner-owned public details; only the envelope belongs to the common protocol.
   z.object({
     kind: z.literal('EXTENSION'),
     name: z.string().min(1).max(128),
-    data: z.record(z.unknown())
+    data: z.record(z.string(), z.unknown())
   })
 ]);
 export const toolPresentationSchema = z.union([
@@ -2832,14 +2833,14 @@ const toolCallItemSchema = conversationItemBaseSchema.extend({
       subagentLatestMessage: subagentLatestMessageSchema.optional(),
       attachments: z.array(conversationImageAttachmentSchema).max(32).optional()
     }),
-    z.record(z.unknown())
+    z.record(z.string(), z.unknown())
   )
 });
 /** Optional display hints for the original command or a control's source text. */
 export const commandInputPresentationSchema = z.object({
   language: z.string().min(1).max(32),
   heredocRanges: z
-    .array(z.tuple([z.number().int().nonnegative(), z.number().int().max(10_000)]))
+    .array(z.tuple([wireInteger.nonnegative(), wireInteger.max(10_000)]))
     .max(128)
     .refine((ranges) =>
       ranges.every(([start, end], i) => start < end && (i === 0 || start >= ranges[i - 1]![1]))
@@ -2860,8 +2861,8 @@ const commandExecutionItemSchema = conversationItemBaseSchema.extend({
     outputPreview: z.string().max(10000).optional(),
     outputSummary: z.string().max(10000).nullable().optional(),
     outputSummaryTruncated: z.literal(true).optional(),
-    exitCode: z.number().int().nullable(),
-    durationMs: z.number().int().nonnegative().nullable(),
+    exitCode: wireInteger.nullable(),
+    durationMs: wireInteger.nonnegative().nullable(),
     truncated: z.boolean().optional(),
     output: readableToolOutputSchema.optional(),
     inputPresentation: commandInputPresentationSchema.optional(),
@@ -2875,9 +2876,9 @@ const fileChangeItemSchema = conversationItemBaseSchema.extend({
       z.object({
         path: z.string().min(1).max(4096),
         change: z.enum(['ADDED', 'MODIFIED', 'DELETED', 'RENAMED', 'COPIED', 'TYPE_CHANGED']),
-        additions: z.number().int().nonnegative().nullable(),
-        deletions: z.number().int().nonnegative().nullable(),
-        changeId: z.string().uuid().optional(),
+        additions: wireInteger.nonnegative().nullable(),
+        deletions: wireInteger.nonnegative().nullable(),
+        changeId: z.guid().optional(),
         diff: fileChangeDiffSchema.optional()
       })
     )
@@ -2933,7 +2934,7 @@ const errorItemSchema = conversationItemBaseSchema.extend({
     message: z.string().max(1000),
     httpStatus: z.number().int().min(100).max(599).nullable().optional(),
     recoverable: z.boolean(),
-    retryAfterMs: z.number().int().nonnegative().nullable()
+    retryAfterMs: wireInteger.nonnegative().nullable()
   })
 });
 const unknownItemSchema = conversationItemBaseSchema.extend({
@@ -2990,8 +2991,8 @@ export const conversationTurnSchema = z.object({
     .optional(),
   rollbackBoundary: z.string().min(1).max(256).optional(),
   items: z.array(conversationItemSchema),
-  startedAt: z.number().int().nonnegative().nullable(),
-  completedAt: z.number().int().nonnegative().nullable()
+  startedAt: wireInteger.nonnegative().nullable(),
+  completedAt: wireInteger.nonnegative().nullable()
 });
 export type ConversationTurn = z.infer<typeof conversationTurnSchema>;
 
@@ -3037,8 +3038,8 @@ export const conversationTemplateQuotaSchema = z
       .safe()
       .min(1024 ** 2)
       .optional(),
-    maxStorageBytes: z.number().int().positive(),
-    maxUploadBytes: z.number().int().positive()
+    maxStorageBytes: wireInteger.positive(),
+    maxUploadBytes: wireInteger.positive()
   })
   .strict()
   .superRefine((quota, context) => {
@@ -3057,12 +3058,12 @@ export type ConversationTemplateModelReference = z.infer<
   typeof conversationTemplateModelReferenceSchema
 >;
 
-export const conversationTemplateDraftSchema = z
+const conversationTemplateDraftBase = z
   .object({
     templateId: protocolIdSchema,
     nodeId: protocolIdSchema,
     workspaceId: protocolIdSchema,
-    revision: z.number().int().positive(),
+    revision: wireInteger.positive(),
     name: z.string().trim().min(1).max(128),
     description: z.string().max(2000),
     icon: z.string().trim().min(1).max(128).optional(),
@@ -3073,10 +3074,11 @@ export const conversationTemplateDraftSchema = z
     connectorIds: z.array(protocolIdSchema).max(128),
     networkMode: conversationTemplateNetworkModeSchema,
     quotas: conversationTemplateQuotaSchema,
-    updatedAt: z.number().int().nonnegative()
+    updatedAt: wireInteger.nonnegative()
   })
-  .strict()
-  .superRefine((draft, context) => {
+  .strict();
+export const conversationTemplateDraftSchema = conversationTemplateDraftBase.superRefine(
+  (draft, context) => {
     uniqueProtocolIds(
       draft.allowedModels.map((model) => model.modelId),
       context,
@@ -3092,12 +3094,12 @@ export const conversationTemplateDraftSchema = z
         path: ['defaultModelId'],
         message: 'default model must be allowed'
       });
-  });
+  }
+);
 export type ConversationTemplateDraft = z.infer<typeof conversationTemplateDraftSchema>;
 
 // The editor supplies an ID, never a model name. The Server resolves the snapshot reference.
-export const conversationTemplateEditSchema = conversationTemplateDraftSchema
-  .innerType()
+export const conversationTemplateEditSchema = conversationTemplateDraftBase
   .omit({ allowedModels: true })
   .superRefine(({ connectorIds }, context) =>
     uniqueProtocolIds(connectorIds, context, ['connectorIds'])
@@ -3115,12 +3117,11 @@ export type ConversationTemplateSourceInspectInput = z.infer<
 
 // Historical manifests must validate the old selection before discarding it. Only
 // the database's unversioned draft column accepts either generation of the DTO.
-export const legacyConversationTemplateDraftSchema = conversationTemplateDraftSchema
-  .innerType()
+export const legacyConversationTemplateDraftSchema = conversationTemplateDraftBase
   .omit({ connectorIds: true })
   .extend({ mcpIds: z.array(protocolIdSchema).max(128) })
   .superRefine(({ mcpIds }, context) => uniqueProtocolIds(mcpIds, context, ['mcpIds']))
-  .transform(({ mcpIds: _removed, ...draft }) => ({ ...draft, connectorIds: [] }))
+  .transform(({ mcpIds: _removed, ...draft }) => ({ ...draft, connectorIds: [] as string[] }))
   .pipe(conversationTemplateDraftSchema);
 export const persistedConversationTemplateDraftSchema = conversationTemplateDraftSchema.or(
   legacyConversationTemplateDraftSchema
@@ -3144,7 +3145,7 @@ export const conversationTemplateSourceInspectionSchema = z
       .regex(/^[A-Z][A-Z0-9_]{0,79}$/)
       .nullable(),
     message: z.string().min(1).max(1000),
-    checkedAt: z.number().int().nonnegative()
+    checkedAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((inspection, context) => {
@@ -3169,8 +3170,8 @@ export const conversationTemplateSummarySchema = z
     status: conversationTemplateStatusSchema,
     currentVersionId: protocolIdSchema.nullable(),
     available: z.boolean(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((template, context) => {
@@ -3187,16 +3188,16 @@ export const conversationTemplateVersionSchema = z
   .object({
     id: protocolIdSchema,
     templateId: protocolIdSchema,
-    version: z.number().int().positive(),
+    version: wireInteger.positive(),
     status: conversationTemplateVersionStatusSchema,
     contentHash: contentHashSchema,
     manifestHash: contentHashSchema,
     mcpConfigHash: contentHashSchema,
-    fileCount: z.number().int().nonnegative(),
-    totalBytes: z.number().int().nonnegative(),
-    hostPolicyVersion: z.number().int().positive(),
-    publishedByUserId: z.number().int().positive(),
-    publishedAt: z.number().int().nonnegative()
+    fileCount: wireInteger.nonnegative(),
+    totalBytes: wireInteger.nonnegative(),
+    hostPolicyVersion: wireInteger.positive(),
+    publishedByUserId: wireInteger.positive(),
+    publishedAt: wireInteger.nonnegative()
   })
   .strict();
 export type ConversationTemplateVersion = z.infer<typeof conversationTemplateVersionSchema>;
@@ -3204,7 +3205,7 @@ export type ConversationTemplateVersion = z.infer<typeof conversationTemplateVer
 export const conversationTemplatePublishInputSchema = z
   .object({
     templateId: protocolIdSchema,
-    draftRevision: z.number().int().positive(),
+    draftRevision: wireInteger.positive(),
     requestId: protocolIdSchema
   })
   .strict();
@@ -3217,7 +3218,7 @@ export const conversationTemplatePublishRequestSchema = z
     templateId: protocolIdSchema,
     jobId: protocolIdSchema,
     draft: conversationTemplateDraftSchema,
-    requestedByUserId: z.number().int().positive()
+    requestedByUserId: wireInteger.positive()
   })
   .strict()
   .superRefine((request, context) => {
@@ -3246,7 +3247,7 @@ export const conversationTemplatePublishJobSchema = z
   .object({
     id: protocolIdSchema,
     templateId: protocolIdSchema,
-    draftRevision: z.number().int().positive(),
+    draftRevision: wireInteger.positive(),
     stage: z.enum([
       'VALIDATING',
       'ENUMERATING',
@@ -3263,8 +3264,8 @@ export const conversationTemplatePublishJobSchema = z
       .regex(/^[A-Z][A-Z0-9_]{0,79}$/)
       .nullable(),
     errorSummary: z.string().max(1000).optional(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((job, context) => {
@@ -3321,15 +3322,15 @@ export const conversationActivityStatusSchema = z.enum(['RUNNING', 'CANCELLING',
 export const conversationActivitySchema = z
   .object({
     status: conversationActivityStatusSchema,
-    version: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    version: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict();
 export type ConversationActivity = z.infer<typeof conversationActivitySchema>;
 
 export const conversationActivityProjectionSchema = z
   .object({
-    userId: z.number().int().positive(),
+    userId: wireInteger.positive(),
     templateId: protocolIdSchema,
     conversationId: protocolIdSchema,
     activity: conversationActivitySchema
@@ -3357,9 +3358,9 @@ const conversationBaseObjectSchema = z
     activeVersionId: protocolIdSchema,
     status: conversationStatusSchema,
     modelId: protocolIdSchema,
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative(),
-    lastActivityAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative(),
+    lastActivityAt: wireInteger.nonnegative()
   })
   .strict();
 export const conversationRuntimeSummarySchema = conversationBaseObjectSchema
@@ -3375,9 +3376,9 @@ export type ConversationRuntimeSummary = z.infer<typeof conversationRuntimeSumma
 const directoryFields = {
   title: z.string().trim().min(1).max(160),
   titleSource: z.enum(['DEFAULT', 'AUTO', 'CUSTOM']),
-  pinnedAt: z.number().int().nonnegative().nullable(),
+  pinnedAt: wireInteger.nonnegative().nullable(),
   projectId: protocolIdSchema.nullable(),
-  directoryVersion: z.number().int().nonnegative()
+  directoryVersion: wireInteger.nonnegative()
 };
 export const conversationSummarySchema = conversationRuntimeSummarySchema.extend(directoryFields);
 export type ConversationSummary = z.infer<typeof conversationSummarySchema>;
@@ -3390,8 +3391,8 @@ export const conversationManifestSchema = conversationBaseObjectSchema
     templateDeleted: z.boolean(),
     quota: z
       .object({
-        usedBytes: z.number().int().nonnegative(),
-        maxBytes: z.number().int().positive()
+        usedBytes: wireInteger.nonnegative(),
+        maxBytes: wireInteger.positive()
       })
       .strict()
   })
@@ -3431,12 +3432,12 @@ export const conversationFileProjectionSchema = z
       .max(512)
       .refine((name) => name.trim().length > 0),
     mimeType: z.string().trim().min(1).max(255),
-    size: z.number().int().nonnegative(),
+    size: wireInteger.nonnegative(),
     source: z.enum(['USER', 'AGENT', 'SYSTEM']).optional(),
     turnId: protocolIdSchema.optional(),
     itemId: protocolIdSchema.optional(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .refine((file) =>
     file.logicalPath === undefined ? file.sitePath === undefined : file.deleteRevision === undefined
@@ -3458,14 +3459,14 @@ const conversationQueueSourceSchema = z.union([
 ]);
 export type ConversationQueueSource = z.infer<typeof conversationQueueSourceSchema>;
 export const conversationQueueSchema = z.object({
-  version: z.number().int().nonnegative(),
+  version: wireInteger.nonnegative(),
   paused: z.boolean(),
   items: z.array(
     z.object({
       queueItemId: protocolIdSchema,
       content: z.string().max(100_000),
       source: conversationQueueSourceSchema.optional(),
-      createdAt: z.number().int().nonnegative().optional(),
+      createdAt: wireInteger.nonnegative().optional(),
       failed: z.boolean().optional()
     })
   )
@@ -3487,7 +3488,7 @@ export const conversationQueueCommandSchema = z
       z
         .object({
           action: z.literal('reorder'),
-          expectedVersion: z.number().int().nonnegative(),
+          expectedVersion: wireInteger.nonnegative(),
           queueItemIds: z.array(protocolIdSchema).max(32)
         })
         .strict()
@@ -3510,8 +3511,8 @@ function makeConversationSnapshot<
         .object({
           id: protocolIdSchema,
           status: agentRunStatusSchema,
-          startedAt: z.number().int().nonnegative().nullable(),
-          completedAt: z.number().int().nonnegative().nullable()
+          startedAt: wireInteger.nonnegative().nullable(),
+          completedAt: wireInteger.nonnegative().nullable()
         })
         .strict()
         .nullable(),
@@ -3529,7 +3530,7 @@ function makeConversationSnapshot<
         })
         .strict()
         .nullable(),
-      snapshotSequence: z.number().int().nonnegative()
+      snapshotSequence: wireInteger.nonnegative()
     })
     .strict()
     .superRefine((snapshot, context) => {
@@ -3639,7 +3640,7 @@ export const conversationProjectSchema = z
   .object({
     id: protocolIdSchema,
     name: z.string().trim().min(1).max(128),
-    createdAt: z.number().int().nonnegative(),
+    createdAt: wireInteger.nonnegative(),
     pinnedAt: directoryFields.pinnedAt
   })
   .strict();
@@ -3720,10 +3721,10 @@ export const conversationProjectMessageSchema = z
   .strict();
 export const conversationDirectoryAckSchema = z.object({
   conversationId: protocolIdSchema,
-  version: z.number().int().positive()
+  version: wireInteger.positive()
 });
 const change = conversationDirectoryAckSchema.extend({
-  userId: z.number().int().positive(),
+  userId: wireInteger.positive(),
   templateId: protocolIdSchema
 });
 // Shares the ordered outbox and acknowledgement, but never enters the directory projection.
@@ -3736,11 +3737,11 @@ export const conversationDirectoryChangeSchema = z.discriminatedUnion('kind', [
     kind: z.literal('created'),
     forkSourceId: protocolIdSchema.optional(),
     clientRequestId: protocolIdSchema,
-    createdAt: z.number().int().nonnegative(),
+    createdAt: wireInteger.nonnegative(),
     templateName: conversationBaseObjectSchema.shape.templateName
   }),
   change.extend({ kind: z.literal('title'), title: directoryFields.title, final: z.boolean() }),
-  change.extend({ kind: z.literal('activity'), lastActivityAt: z.number().int().nonnegative() }),
+  change.extend({ kind: z.literal('activity'), lastActivityAt: wireInteger.nonnegative() }),
   change.extend({
     kind: z.literal('template'),
     previousTemplateId: protocolIdSchema,
@@ -3777,9 +3778,9 @@ export type ConversationHistoryPage = z.infer<typeof conversationHistoryPageSche
 export const sessionHistoryPruneResultSchema = z
   .object({
     pruned: z.boolean(),
-    previousBytes: z.number().int().nonnegative(),
-    retainedBytes: z.number().int().nonnegative(),
-    removedResourceCount: z.number().int().nonnegative(),
+    previousBytes: wireInteger.nonnegative(),
+    retainedBytes: wireInteger.nonnegative(),
+    removedResourceCount: wireInteger.nonnegative(),
     reason: z.enum(['below_threshold', 'no_eligible_boundary']).optional()
   })
   .strict();
@@ -3810,7 +3811,7 @@ export const runImageReadInputSchema = z.union([
   z
     .object({
       runId: protocolIdSchema,
-      imageIndex: z.number().int().nonnegative(),
+      imageIndex: wireInteger.nonnegative(),
       preview: imagePreviewOptionsSchema.optional()
     })
     .strict(),
@@ -3888,33 +3889,27 @@ export const conversationTemplateSwitchInputSchema = z
   .strict();
 export type ConversationTemplateSwitchInput = z.infer<typeof conversationTemplateSwitchInputSchema>;
 
-function makeConversationTemplateSwitchResult<
-  T extends typeof conversationRuntimeSummarySchema | typeof conversationSummarySchema
->(summary: T) {
-  return z
-    .object({
-      conversation: summary,
-      template: conversationTemplateSummarySchema,
-      models: z.array(marAgentNodeModelSummarySchema)
-    })
-    .strict()
-    .superRefine((value, context) => {
-      if (
-        value.conversation?.templateId !== value.template.id ||
-        value.conversation.nodeId !== value.template.nodeId ||
-        value.conversation.activeVersionId !== value.template.currentVersionId
-      )
-        context.addIssue({ code: 'custom', message: 'Inconsistent conversation template binding' });
-    });
-}
-export const conversationRuntimeTemplateSwitchResultSchema = makeConversationTemplateSwitchResult(
-  conversationRuntimeSummarySchema
-);
+export const conversationRuntimeTemplateSwitchResultSchema = z
+  .strictObject({
+    conversation: conversationRuntimeSummarySchema,
+    template: conversationTemplateSummarySchema,
+    models: z.array(marAgentNodeModelSummarySchema)
+  })
+  .superRefine(({ conversation, template }, context) => {
+    if (
+      conversation.templateId !== template.id ||
+      conversation.nodeId !== template.nodeId ||
+      conversation.activeVersionId !== template.currentVersionId
+    )
+      context.addIssue({ code: 'custom', message: 'Inconsistent conversation template binding' });
+  });
 export type ConversationRuntimeTemplateSwitchResult = z.infer<
   typeof conversationRuntimeTemplateSwitchResultSchema
 >;
 export const conversationTemplateSwitchResultSchema =
-  makeConversationTemplateSwitchResult(conversationSummarySchema);
+  conversationRuntimeTemplateSwitchResultSchema.safeExtend({
+    conversation: conversationSummarySchema
+  });
 export type ConversationTemplateSwitchResult = z.infer<
   typeof conversationTemplateSwitchResultSchema
 >;
@@ -3955,7 +3950,7 @@ export type ConversationUnwatchInput = z.infer<typeof conversationUnwatchInputSc
 const htmlPreviewPath = conversationRelativePathSchema.refine((path) => !/[\p{Cc}:]/u.test(path));
 const previewRange = {
   path: htmlPreviewPath,
-  offset: z.number().int().nonnegative(),
+  offset: wireInteger.nonnegative(),
   limit: z
     .number()
     .int()
@@ -3995,7 +3990,7 @@ const conversationUploadFileSchema = z
           !name.includes('\0'),
         'upload name is invalid'
       ),
-    size: z.number().int().nonnegative(),
+    size: wireInteger.nonnegative(),
     mimeType: z.string().trim().min(1).max(255)
   })
   .strict();
@@ -4060,7 +4055,7 @@ export type ConversationFileSource = z.infer<typeof conversationFileSourceSchema
 
 const fileReadOptions = {
   preview: imagePreviewOptionsSchema.optional(),
-  offset: z.number().int().nonnegative().optional(),
+  offset: wireInteger.nonnegative().optional(),
   limit: z
     .number()
     .int()
@@ -4076,7 +4071,7 @@ export type ConversationFileReadInput = z.infer<typeof conversationFileReadInput
 
 const fileStreamOptions = {
   range: z
-    .object({ offset: z.number().int().nonnegative(), length: z.number().int().nonnegative() })
+    .object({ offset: wireInteger.nonnegative(), length: wireInteger.nonnegative() })
     .strict()
     .optional()
 };
@@ -4128,8 +4123,8 @@ export const conversationFileReadResultSchema = z
   .object({
     file: conversationFileProjectionSchema,
     bytes: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength <= 512 * 1024),
-    offset: z.number().int().nonnegative(),
-    nextOffset: z.number().int().nonnegative().nullable(),
+    offset: wireInteger.nonnegative(),
+    nextOffset: wireInteger.nonnegative().nullable(),
     eof: z.boolean()
   })
   .strict()
@@ -4194,8 +4189,8 @@ export const conversationUploadSchema = z
     conversationId: protocolIdSchema,
     name: conversationUploadFileSchema.shape.name,
     mimeType: conversationUploadFileSchema.shape.mimeType,
-    receivedBytes: z.number().int().nonnegative(),
-    size: z.number().int().nonnegative(),
+    receivedBytes: wireInteger.nonnegative(),
+    size: wireInteger.nonnegative(),
     status: z.enum(['UPLOADING', 'COMPLETED', 'CANCELLED']),
     file: conversationFileProjectionSchema.optional()
   })
@@ -4227,13 +4222,13 @@ export const conversationSegmentSchema = z.object({
   sessionId: z.string().min(1).max(128),
   turnId: z.string().min(1).max(128),
   runId: z.string().min(1).max(128).nullable(),
-  index: z.number().int().nonnegative(),
+  index: wireInteger.nonnegative(),
   status: conversationTurnSchema.shape.status,
   rewind: conversationTurnSchema.shape.rewind,
   rollbackBoundary: conversationTurnSchema.shape.rollbackBoundary,
   items: z.array(conversationItemSchema),
-  startedAt: z.number().int().nonnegative().nullable(),
-  completedAt: z.number().int().nonnegative().nullable()
+  startedAt: wireInteger.nonnegative().nullable(),
+  completedAt: wireInteger.nonnegative().nullable()
 });
 export type ConversationSegment = z.infer<typeof conversationSegmentSchema>;
 
@@ -4242,10 +4237,10 @@ export const conversationSegmentPageSchema = z.object({
   unit: z.literal('SEGMENT'),
   segments: z.array(conversationSegmentSchema),
   nextCursor: z.string().max(4096).nullable(),
-  snapshotSequence: z.number().int().nonnegative(),
+  snapshotSequence: wireInteger.nonnegative(),
   source: z.enum(['official', 'native', 'runtime']),
-  readAt: z.number().int().nonnegative(),
-  latestVisibleAt: z.number().int().nonnegative(),
+  readAt: wireInteger.nonnegative(),
+  latestVisibleAt: wireInteger.nonnegative(),
   deferredOlderHistory: z.boolean().optional()
 });
 export type ConversationSegmentPage = z.infer<typeof conversationSegmentPageSchema>;
@@ -4256,27 +4251,26 @@ const sessionHistoryCursorSchema = z
   .max(8192)
   .regex(/^[A-Za-z0-9_-]+$/);
 const sessionHistoryWorkspaceSchema = z.object({ workspaceId: z.string().min(1).max(128) });
-export const sessionHistorySearchInputSchema = sessionHistoryWorkspaceSchema
-  .extend({
-    query: z.string().trim().min(1).max(256),
-    cursor: sessionHistoryCursorSchema.optional(),
-    scan: z
-      .object({
-        id: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/),
-        offset: z.number().int().nonnegative().optional(),
-        cancel: z.literal(true).optional()
-      })
-      .refine(({ offset, cancel }) => !cancel || offset === undefined)
-      .optional()
-  })
-  .refine((input) => input.cursor === undefined || input.scan === undefined);
-export const scopedSessionHistorySearchInputSchema = sessionHistorySearchInputSchema
-  .innerType()
-  .extend({
-    cursor: z.never().optional(),
-    sessionId: conversationSegmentSchema.shape.sessionId,
-    scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
-  });
+const sessionHistorySearchInputBase = sessionHistoryWorkspaceSchema.extend({
+  query: z.string().trim().min(1).max(256),
+  cursor: sessionHistoryCursorSchema.optional(),
+  scan: z
+    .object({
+      id: z.string().regex(/^(?:[0-9a-f]{32}|[0-9a-f]{64})$/),
+      offset: wireInteger.nonnegative().optional(),
+      cancel: z.literal(true).optional()
+    })
+    .refine(({ offset, cancel }) => !cancel || offset === undefined)
+    .optional()
+});
+export const sessionHistorySearchInputSchema = sessionHistorySearchInputBase.refine(
+  (input) => input.cursor === undefined || input.scan === undefined
+);
+export const scopedSessionHistorySearchInputSchema = sessionHistorySearchInputBase.extend({
+  cursor: z.never().optional(),
+  sessionId: conversationSegmentSchema.shape.sessionId,
+  scan: sessionHistorySearchInputBase.shape.scan.unwrap()
+});
 const sessionHistoryAnchorSchema = z.object({
   segmentId: conversationSegmentSchema.shape.id,
   itemId: z.string().min(1).max(128)
@@ -4326,36 +4320,35 @@ export function newestHistoryHitFirst(
 export const SESSION_HISTORY_SCAN_BATCH_SIZE = 100;
 // A newer Server/Web must still accept batches from Nodes that predate fixed windows.
 const LEGACY_SESSION_HISTORY_SCAN_BATCH_SIZE = 200;
-export const sessionHistorySearchPageSchema = z
-  .object({
-    matches: z.array(sessionHistorySearchHitSchema).max(LEGACY_SESSION_HISTORY_SCAN_BATCH_SIZE),
-    nextCursor: sessionHistoryCursorSchema.nullable(),
-    partial: z.boolean(),
-    scan: z
-      .object({
-        offset: z.number().int().nonnegative(),
-        done: z.boolean(),
-        truncated: z.literal(true).optional()
-      })
-      .optional()
-  })
-  .refine(({ matches, nextCursor, scan }) =>
+const sessionHistorySearchPageBase = z.object({
+  matches: z.array(sessionHistorySearchHitSchema).max(LEGACY_SESSION_HISTORY_SCAN_BATCH_SIZE),
+  nextCursor: sessionHistoryCursorSchema.nullable(),
+  partial: z.boolean(),
+  scan: z
+    .object({
+      offset: wireInteger.nonnegative(),
+      done: z.boolean(),
+      truncated: z.literal(true).optional()
+    })
+    .optional()
+});
+export const sessionHistorySearchPageSchema = sessionHistorySearchPageBase.refine(
+  ({ matches, nextCursor, scan }) =>
     scan === undefined ? matches.length <= 20 : nextCursor === null
-  );
-export const marctlHistorySearchInputSchema = sessionHistorySearchInputSchema.innerType().extend({
+);
+export const marctlHistorySearchInputSchema = sessionHistorySearchInputBase.extend({
   view: z.literal('marctl'),
   sessionId: conversationSegmentSchema.shape.sessionId.optional(),
   cursor: z.never().optional(),
-  scan: sessionHistorySearchInputSchema.innerType().shape.scan.unwrap()
+  scan: sessionHistorySearchInputBase.shape.scan.unwrap()
 });
-export const marctlHistorySearchPageSchema = sessionHistorySearchPageSchema.innerType().extend({
+export const marctlHistorySearchPageSchema = sessionHistorySearchPageBase.extend({
   view: z.literal('marctl'),
-  scan: sessionHistorySearchPageSchema.innerType().shape.scan.unwrap(),
+  scan: sessionHistorySearchPageBase.shape.scan.unwrap(),
   nextCursor: z.null()
 });
-export const marctlHistoryQuerySchema = sessionHistorySearchInputSchema
-  .innerType()
-  .shape.query.regex(/^[^\r\n]+$/u);
+export const marctlHistoryQuerySchema =
+  sessionHistorySearchInputBase.shape.query.regex(/^[^\r\n]+$/u);
 export const marctlHistoryWindowSchema = z.object({
   view: z.literal('marctl'),
   anchor: sessionHistoryAnchorSchema,
@@ -4400,13 +4393,13 @@ export const conversationItemDeltaSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('assistant_text_append'),
     itemId: z.string().min(1).max(128),
-    itemRevision: z.number().int().nonnegative(),
+    itemRevision: wireInteger.nonnegative(),
     text: z.string()
   }),
   z.object({
     kind: z.literal('plan_replace'),
     itemId: z.string().min(1).max(128),
-    itemRevision: z.number().int().nonnegative(),
+    itemRevision: wireInteger.nonnegative(),
     steps: z.array(
       z.object({
         id: z.string(),
@@ -4418,7 +4411,7 @@ export const conversationItemDeltaSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('tool_progress_replace'),
     itemId: z.string().min(1).max(128),
-    itemRevision: z.number().int().nonnegative(),
+    itemRevision: wireInteger.nonnegative(),
     label: z.string().max(500)
   })
 ]);
@@ -4448,7 +4441,7 @@ export const terminalDataFrameSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('output'),
     terminalId: z.string().min(1).max(128),
-    sequence: z.number().int().positive(),
+    sequence: wireInteger.positive(),
     stream: z.literal('stderr').optional(),
     data: z.instanceof(Uint8Array).refine((bytes) => bytes.length > 0 && bytes.length <= 65536)
   }),
@@ -4456,7 +4449,7 @@ export const terminalDataFrameSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('exit'),
     terminalId: z.string().min(1).max(128),
-    exitCode: z.number().int().nullable()
+    exitCode: wireInteger.nullable()
   }),
   z.object({
     type: z.literal('error'),
@@ -4472,8 +4465,8 @@ export const terminalAttachTicketSchema = z
     nodeId: z.string().min(1).max(128),
     terminalId: z.string().min(1).max(128),
     userSessionFingerprint: z.string().min(1).max(128),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive()
+    issuedAt: wireInteger.nonnegative(),
+    expiresAt: wireInteger.positive()
   })
   .superRefine((value, context) => {
     if (value.expiresAt <= value.issuedAt) {
@@ -4486,8 +4479,8 @@ export const workspaceFileEntrySchema = z.object({
   path: z.string().min(1).max(4096),
   name: z.string().min(1).max(512),
   kind: z.enum(['FILE', 'DIRECTORY']),
-  size: z.number().int().nonnegative().nullable(),
-  modifiedAt: z.number().int().nonnegative().nullable(),
+  size: wireInteger.nonnegative().nullable(),
+  modifiedAt: wireInteger.nonnegative().nullable(),
   score: z.number().min(0).max(256_000).optional()
 });
 export const workspaceFileListSchema = z.object({
@@ -4509,15 +4502,15 @@ export const workspaceSingleChildPagesSchema = z
   .max(WORKSPACE_SINGLE_CHILD_PAGE_LIMIT - 1);
 export const workspaceContentMatchSchema = z.object({
   path: z.string().min(1).max(4096),
-  line: z.number().int().positive(),
-  column: z.number().int().positive(),
+  line: wireInteger.positive(),
+  column: wireInteger.positive(),
   preview: z.string().max(8192)
 });
 export const workspaceContentSearchSchema = z.object({
   matches: z.array(workspaceContentMatchSchema).max(200),
   engine: z.enum(['RIPGREP', 'GREP', 'POWERSHELL', 'NODE']),
   truncated: z.boolean(),
-  skippedFiles: z.number().int().nonnegative()
+  skippedFiles: wireInteger.nonnegative()
 });
 export type WorkspaceContentMatch = z.infer<typeof workspaceContentMatchSchema>;
 export type WorkspaceContentSearch = z.infer<typeof workspaceContentSearchSchema>;
@@ -4527,7 +4520,7 @@ export const workspaceFileReferenceSourceContextSchema = z
       .string()
       .min(1)
       .refine((value) => utf8ByteLength(value) <= 8 * 1024),
-    position: z.number().int().nonnegative()
+    position: wireInteger.nonnegative()
   })
   .strict();
 export const workspaceFileReferenceSchema = z
@@ -4554,15 +4547,15 @@ export const workspaceFileReferenceSchema = z
 export type WorkspaceFileReference = z.infer<typeof workspaceFileReferenceSchema>;
 export const workspaceSymbolDefinitionTargetSchema = z.object({
   path: z.string().min(1).max(4096),
-  line: z.number().int().positive(),
+  line: wireInteger.positive(),
   kind: z.string().min(1).max(128).optional(),
   scope: z.string().min(1).max(1024).optional(),
   preview: z.string().min(1).max(512).optional()
 });
 export const workspaceSymbolReferenceSchema = z.object({
   path: z.string().min(1).max(4096),
-  line: z.number().int().positive(),
-  column: z.number().int().positive(),
+  line: wireInteger.positive(),
+  column: wireInteger.positive(),
   preview: z.string().min(1).max(8192)
 });
 export const workspaceSymbolDefinitionSchema = z.object({
@@ -4587,10 +4580,10 @@ export type WorkspaceSymbolIndexPreparation = z.infer<typeof workspaceSymbolInde
 export const workspaceFileReadSchema = z.object({
   path: z.string().min(1).max(4096),
   encoding: z.enum(['utf-8', 'base64']),
-  size: z.number().int().nonnegative(),
+  size: wireInteger.nonnegative(),
   content: z.string(),
   truncated: z.boolean(),
-  nextOffset: z.number().int().nonnegative().nullable()
+  nextOffset: wireInteger.nonnegative().nullable()
 });
 export const workspaceUploadPreflightSchema = z.object({
   name: z.string().min(1).max(512),
@@ -4598,17 +4591,17 @@ export const workspaceUploadPreflightSchema = z.object({
   path: z.string().min(1).max(4096).nullable()
 });
 export const workspaceUploadSchema = z.object({
-  uploadId: z.string().uuid(),
+  uploadId: z.guid(),
   path: z.string().min(1).max(4096),
-  receivedBytes: z.number().int().nonnegative(),
-  size: z.number().int().nonnegative()
+  receivedBytes: wireInteger.nonnegative(),
+  size: wireInteger.nonnegative()
 });
 export const workspaceChangeSchema = z.object({
   path: z.string().min(1).max(4096),
   state: z.enum(['STAGED', 'UNSTAGED', 'UNTRACKED']),
   change: z.enum(['ADDED', 'MODIFIED', 'DELETED', 'RENAMED', 'COPIED', 'TYPE_CHANGED']),
-  additions: z.number().int().nonnegative().nullable(),
-  deletions: z.number().int().nonnegative().nullable(),
+  additions: wireInteger.nonnegative().nullable(),
+  deletions: wireInteger.nonnegative().nullable(),
   binary: z.boolean(),
   diffAvailable: z.boolean(),
   deleteUntrackedUnavailable: z.literal(true).optional(),
@@ -4823,7 +4816,7 @@ export const gitHistoryCommitSchema = z.object({
   subject: z.string().max(4096),
   authorName: z.string().max(512),
   authorEmail: z.string().max(512),
-  committedAt: z.number().int().nonnegative(),
+  committedAt: wireInteger.nonnegative(),
   refs: z.array(z.string().min(1).max(512))
 });
 export type GitHistoryCommit = z.infer<typeof gitHistoryCommitSchema>;
@@ -4982,7 +4975,7 @@ export const nodeEnvelopeSchema = z.object({
   id: z.string().min(1).max(128),
   type: z.string().min(1).max(80),
   replyTo: z.string().min(1).max(128).optional(),
-  payload: z.unknown()
+  payload: z.unknown().optional()
 });
 export type NodeEnvelope = z.infer<typeof nodeEnvelopeSchema>;
 
@@ -5032,7 +5025,7 @@ export type HttpErrorResponse = z.infer<typeof httpErrorResponseSchema>;
 
 // Neither branch may silently discard a conflicting acknowledgement.
 export const personalAgentResponseSchema = z.union([
-  z.object({ result: z.record(z.unknown()), error: z.never().optional() }),
+  z.object({ result: z.record(z.string(), z.unknown()), error: z.never().optional() }),
   z.object({
     result: z.never().optional(),
     error: publicErrorSchema

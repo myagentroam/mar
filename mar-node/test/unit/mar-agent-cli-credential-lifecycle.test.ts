@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { executionActivity } from './support/execution-activity.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -192,6 +193,7 @@ const runCredentialLifecycle = async (usesGit: boolean, usesPrivateMcpEnvironmen
     { createAgent, retainEnvironment: (environment) => git.retain(environment) }
   );
   const configuration: MarAgentRuntimeModelConfiguration = {
+    ...runtimeModelDefaults,
     id: 'fixture',
     name: 'Fixture',
     protocol: 'ANTHROPIC_MESSAGES',

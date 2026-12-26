@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 
 const id = z
@@ -6,7 +7,7 @@ const id = z
   .max(128)
   .regex(/^[A-Za-z0-9_-]+$/u);
 const resourceId = z.string().min(1).max(512);
-const expiresAt = z.number().int().positive();
+const expiresAt = wireInteger.positive();
 const code = z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u);
 const fingerprint = z.string().regex(/^sha-256(?: [A-F0-9]{2}(?::[A-F0-9]{2}){31})$/u);
 

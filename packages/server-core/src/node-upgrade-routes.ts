@@ -18,7 +18,7 @@ import type { NodeCapabilities } from '@myagentroam/protocol';
 
 const reportSchema = z
   .object({
-    attemptId: z.string().uuid(),
+    attemptId: z.guid(),
     step: z.enum(['CLOSING_NODE', 'INSTALLING', 'WAITING_FOR_ONLINE']),
     result: z.enum(['INSTALLED', 'FAILED']).optional(),
     failure: z

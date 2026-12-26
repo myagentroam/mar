@@ -12,7 +12,7 @@ type Preview = Actor & {
   snapshotId: string;
   connectionId: string;
 };
-const uuid = z.string().uuid();
+const uuid = z.guid();
 /** Pins belong to a live page, never to a conversation card or an HTTP response. */
 export function createExtensionPreviews() {
   const refs = new Map<string, Preview>();

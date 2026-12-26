@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { executionActivity } from './support/execution-activity.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -37,6 +38,7 @@ afterEach(async () => {
 });
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'current',
   name: 'Current',
   protocol: 'OPENAI_RESPONSES',
@@ -452,7 +454,7 @@ describe('Node host auto title', () => {
       if (address === null || typeof address === 'string')
         throw new Error('Fixture server did not bind.');
       const baseUrl = `http://127.0.0.1:${address.port}`;
-      const models = [
+      const models: MarAgentRuntimeModelConfiguration[] = [
         { ...model, baseUrl, credential: { type: 'INLINE_API_KEY', value: 'main-key' } },
         {
           ...model,

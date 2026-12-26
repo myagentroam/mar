@@ -34,7 +34,7 @@ const messageSchema = z
     visitor: sessionShareVisitorSchema.required({ name: true }),
     clientMessageId: z.string().min(1).max(128),
     content: z.string().max(100_000),
-    attachmentIds: z.array(z.string().uuid()).max(5).optional(),
+    attachmentIds: z.array(z.guid()).max(5).optional(),
     deliveryIntent: z.enum(['SEND', 'QUEUE', 'REPLACE_CURRENT']).optional(),
     modelId: z.string().min(1).optional(),
     computerUse: z.boolean().optional()

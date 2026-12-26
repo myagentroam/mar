@@ -1,3 +1,4 @@
+import { wireUrl } from './wire-values.js';
 import { z } from 'zod';
 
 export const browserDataClearSchema = z.strictObject({
@@ -21,14 +22,10 @@ export const browserHistoryQuerySchema = z
 
 export const browserHistoryDeleteSchema = z
   .array(
-    z
-      .string()
-      .max(8192)
-      .url()
-      .refine((url) => {
-        const parsed = new URL(url);
-        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-      })
+    wireUrl.max(8192).refine((url) => {
+      const parsed = new URL(url);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    })
   )
   .min(1)
   .max(30);
@@ -39,7 +36,7 @@ export type BrowserHistoryItem = { url: string; title: string; visitedAt: number
 export type BrowserHistoryResult = { items: BrowserHistoryItem[]; capped: boolean };
 
 export const browserProfileTargetSchema = z.strictObject({
-  id: z.string().uuid(),
+  id: z.guid(),
   kind: z.enum(['live', 'stored']),
   persistent: z.boolean()
 });

@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 
 export const skillScopeSchema = z.enum(['ENTERPRISE', 'ORGANIZATION', 'PERSONAL']);
@@ -28,7 +29,7 @@ export const skillSourceInputSchema = z
   .object({
     kind: skillSourceKindSchema,
     scope: configurableSkillScopeSchema,
-    organizationId: z.number().int().positive().optional(),
+    organizationId: wireInteger.positive().optional(),
     name: z.string().trim().min(1).max(128),
     locator: z.union([z.literal('skills.sh'), httpsLocatorSchema, sshGitLocatorSchema]),
     enabled: z.boolean().optional()
@@ -52,16 +53,16 @@ export const skillSourceSchema = z
     id: z.string().min(1).max(128),
     kind: skillSourceKindSchema,
     scope: skillScopeSchema,
-    organizationId: z.number().int().positive().optional(),
-    ownerUserId: z.number().int().positive().optional(),
+    organizationId: wireInteger.positive().optional(),
+    ownerUserId: wireInteger.positive().optional(),
     name: z.string().trim().min(1).max(128),
     locator: z.union([z.literal('skills.sh'), httpsLocatorSchema, sshGitLocatorSchema]),
     enabled: z.boolean().optional(),
     builtIn: z.boolean(),
     status: z.enum(['READY', 'DEGRADED', 'DISABLED']),
     lastErrorCode: z.string().min(1).max(80).nullable(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict();
 
@@ -70,7 +71,7 @@ export const skillVersionSummarySchema = z
     id: z.string().min(1).max(128),
     commitSha: z.string().regex(/^[0-9a-f]{40}$/),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
-    createdAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative()
   })
   .strict();
 
@@ -94,16 +95,16 @@ export const skillFavoriteSchema = z
     id: z.string().min(1).max(128),
     sourceId: z.string().min(1).max(128),
     scope: configurableSkillScopeSchema,
-    ownerOrganizationId: z.number().int().positive().optional(),
-    ownerUserId: z.number().int().positive().optional(),
+    ownerOrganizationId: wireInteger.positive().optional(),
+    ownerUserId: wireInteger.positive().optional(),
     repositoryIdentity: z.string().min(1).max(512),
     skillPath: skillPathSchema,
     normalizedName: normalizedSkillNameSchema,
     featured: z.boolean(),
     tags: z.array(skillTagSchema).max(10),
     currentVersion: skillVersionSummarySchema,
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((favorite, context) => {
@@ -120,7 +121,7 @@ export const skillFavoriteCreateInputSchema = z
     candidateId: z.string().min(1).max(1024),
     skillPath: skillPathSchema.optional(),
     scope: skillScopeSchema,
-    organizationId: z.number().int().positive().optional(),
+    organizationId: wireInteger.positive().optional(),
     featured: z.boolean().optional(),
     tags: z.array(skillTagSchema).max(10).optional()
   })
@@ -153,7 +154,7 @@ export const skillInstallMetadataSchema = z
     versionId: z.string().min(1).max(128),
     commitSha: z.string().regex(/^[0-9a-f]{40}$/),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
-    installedAt: z.number().int().nonnegative()
+    installedAt: wireInteger.nonnegative()
   })
   .strict();
 export type SkillInstallMetadata = z.infer<typeof skillInstallMetadataSchema>;

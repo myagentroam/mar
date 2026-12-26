@@ -1,3 +1,4 @@
+import { runtimeModel } from './support/runtime-model.js';
 import Fastify from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { registerSessionRunRoutes } from '../../src/session-run-routes.js';
@@ -1484,31 +1485,13 @@ describe('shared ordinary Session and Run routes', () => {
 });
 
 describe('MAR Agent runtime model payload forwarding', () => {
-  const mainModel: MarAgentRuntimeModelConfiguration = {
-    id: 'main-model',
-    name: 'Main',
-    protocol: 'OPENAI_RESPONSES',
-    baseUrl: 'https://main.invalid',
-    apiKey: 'fixture-main',
-    modelId: 'main-model',
-    contextWindowTokens: 140_000,
-    maxOutputTokens: 8_192,
-    inputCapabilities: ['TEXT'],
-    outputCapabilities: ['TEXT'],
-    reasoningEfforts: ['high'],
-    defaultReasoningEffort: 'high',
-    hostedWebSearch: false,
-    responsesPreviousResponseId: false,
-    titleGeneration: false,
-    codeMode: false,
-    enabled: true
-  };
+  const mainModel = runtimeModel('main-model');
   const compactModel: MarAgentRuntimeModelConfiguration = {
     ...mainModel,
     id: 'coding-compact',
     name: 'Compact',
     protocol: 'ANTHROPIC_MESSAGES',
-    apiKey: 'fixture-compact'
+    credential: { type: 'INLINE_API_KEY', value: 'fixture-compact' }
   };
 
   it('forwards the authorized prepared compact configuration with the session start payload', async () => {

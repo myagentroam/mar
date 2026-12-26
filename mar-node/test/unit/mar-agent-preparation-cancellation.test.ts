@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { chromium } from 'playwright';
 import { executionActivity } from './support/execution-activity.js';
 import { access, mkdtemp, rm } from 'node:fs/promises';
@@ -203,6 +204,7 @@ async function fixture(phase: Phase, mode: 'run' | 'plan' | 'compact' = 'run') {
       controller.respondUserInput(runId, requestId, answers)
   });
   const configuration: MarAgentRuntimeModelConfiguration = {
+    ...runtimeModelDefaults,
     id: 'fixture',
     name: 'Fixture',
     protocol: 'ANTHROPIC_MESSAGES',
@@ -337,6 +339,7 @@ it.each(['result', 'events'] as const)(
       initialInputCommit: async () => undefined,
       async *[Symbol.asyncIterator]() {
         if (failure === 'events') throw error;
+        yield* f.handle;
       },
       result:
         failure === 'result'

@@ -1,3 +1,4 @@
+import { wireInteger, offsetTimestamp } from './wire-values.js';
 import { terminalCopySchema } from './terminal-copy.js';
 import { z } from 'zod';
 
@@ -9,15 +10,15 @@ const content = z
   .max(100_000)
   .refine((text) => text.trim().length > 0);
 export const workSignalBindingSchema = z.object({
-  notifyId: z.string().uuid(),
-  expiresAt: z.number().int().positive()
+  notifyId: z.guid(),
+  expiresAt: wireInteger.positive()
 });
 export const workOriginSchema = z.object({
   sourceNode: id,
   conversationId: id,
-  revision: z.number().int().positive(),
+  revision: wireInteger.positive(),
   messageId: id,
-  userId: z.number().int().positive()
+  userId: wireInteger.positive()
 });
 export const delegatedWorkSchema = z.object({
   origin: workOriginSchema,
@@ -30,7 +31,7 @@ export const workApprovalRegistrationSchema = z.object({
   clientMessageId: id,
   runId: id,
   approvalId: id,
-  expiresAt: z.number().int().positive()
+  expiresAt: wireInteger.positive()
 });
 export const conversationWorkSourceSchema = z.object({
   kind: z.enum(['approval', 'user-input', 'urgent', 'review_requested', 'receipt']),
@@ -78,7 +79,7 @@ const limit = z.number().int().min(1).max(20).optional();
 const pageOptions = {
   limit,
   cursor: z.string().min(1).max(4096).optional(),
-  since: z.string().datetime({ offset: true }).optional()
+  since: offsetTimestamp.optional()
 };
 const marker = z.literal(true).optional();
 /** The host translates argv to a closed set of operations. No shell, credentials or raw RPC. */
@@ -119,7 +120,7 @@ export const personalAgentCommandSchema = z
       reason: dispatch.reason
     }),
     z.strictObject({ action: z.literal('subscriptions') }),
-    z.strictObject({ action: z.literal('unsubscribe'), subscriptionId: z.string().uuid() }),
+    z.strictObject({ action: z.literal('unsubscribe'), subscriptionId: z.guid() }),
     z.strictObject({
       action: z.literal('workspaces'),
       nodeId: id.optional(),
@@ -226,7 +227,7 @@ export const personalAgentViewSchema = z.object({
     ...identity,
     modelId: z.string().nullable(),
     effort: z.string().nullable(),
-    queuedCount: z.number().int().nonnegative(),
+    queuedCount: wireInteger.nonnegative(),
     latestMessage: activity.extend({ text: z.string(), runId: id.nullable() }).nullable(),
     recentTools: z.array(summary.extend({ runId: id.nullable() })).max(3),
     pendingApprovals: z
@@ -310,11 +311,11 @@ export const personalAgentTurnSchema = z.union([
   })
 ]);
 export const personalAgentRequestSchema = z.object({
-  userId: z.number().int().positive(),
+  userId: wireInteger.positive(),
   conversationId: id,
   source: z.enum(['MANUAL', 'SCHEDULED', 'APPROVAL']),
   messageId: id.optional(),
-  revision: z.number().int().positive(),
+  revision: wireInteger.positive(),
   command: personalAgentCommandSchema
 });
 export type PersonalAgentCommand = z.infer<typeof personalAgentCommandSchema>;

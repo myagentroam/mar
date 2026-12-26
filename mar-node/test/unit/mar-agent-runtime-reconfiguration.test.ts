@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import * as commands from '../../src/bundled-commands.js';
 import { executionActivity } from './support/execution-activity.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -146,6 +147,7 @@ it.each([
     const cleanupGate = new Promise<void>((resolve) => (finishCleanup = resolve));
     let first: Promise<void> | undefined;
     const configuration: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'fixture',
       name: 'Fixture',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -712,6 +714,7 @@ it('denies collaboration from a retained cell without borrowing the successor Ex
     import('../../src/orchestration/whiteboard/whiteboard-tool.js').WhiteboardInvoke
   >(() => ({ data: {} }));
   const configuration: MarAgentRuntimeModelConfiguration = {
+    ...runtimeModelDefaults,
     id: 'fixture',
     name: 'Fixture',
     protocol: 'ANTHROPIC_MESSAGES',

@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { WorkbenchOperatorControl } from '../../src/service/workbench-operator.js';
 import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { executionActivity } from './support/execution-activity.js';
@@ -65,6 +66,7 @@ describe('MAR Agent managed run projection', () => {
       )
       .mockResolvedValue();
     const model: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -260,6 +262,7 @@ describe('MAR Agent managed run projection', () => {
 
       try {
         const model: MarAgentRuntimeModelConfiguration = {
+          ...runtimeModelDefaults,
           id: 'coding',
           name: 'Coding',
           protocol: 'ANTHROPIC_MESSAGES',
@@ -428,6 +431,7 @@ describe('MAR Agent managed run projection', () => {
         { createAgent, openSessionStore }
       );
       const current: MarAgentRuntimeModelConfiguration = {
+        ...runtimeModelDefaults,
         id: 'coding',
         name: 'Coding',
         protocol: 'ANTHROPIC_MESSAGES',
@@ -625,6 +629,7 @@ describe('MAR Agent managed run projection', () => {
       createAgent
     });
     const current: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -807,6 +812,7 @@ describe('MAR Agent managed run projection', () => {
       { createAgent }
     );
     const current: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -1072,6 +1078,7 @@ describe('MAR Agent managed run projection', () => {
       { createAgent, computerUse, resourceIdleTtlMs: 20 }
     );
     const current: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -1523,6 +1530,7 @@ describe('MAR Agent managed run projection', () => {
       { createAgent }
     );
     const current: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',
@@ -1698,6 +1706,7 @@ describe('MAR Agent managed run projection', () => {
         }
       );
       const current: MarAgentRuntimeModelConfiguration = {
+        ...runtimeModelDefaults,
         id: 'coding',
         name: 'Coding',
         protocol: 'ANTHROPIC_MESSAGES',
@@ -2270,6 +2279,7 @@ function runtimeTicketModel(
     signature: 'a'.repeat(64)
   };
   return {
+    ...runtimeModelDefaults,
     id: 'coding',
     name: 'Coding',
     protocol: 'OPENAI_RESPONSES',

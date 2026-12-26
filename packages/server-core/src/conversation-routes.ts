@@ -155,7 +155,7 @@ export type ConversationFileStreamTicket = {
     }
 );
 const directFileSchema = z.strictObject({
-  ticket: z.string().uuid(),
+  ticket: z.guid(),
   nodeId: z.string().min(1).max(512),
   connectionId: z.string().min(1).max(512),
   transportId: z.string().min(1).max(128),
@@ -336,7 +336,7 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
     try {
       const { projectId, secretDraftId, ...data } = parsePublic(
         conversationCreateInputSchema.extend({
-          secretDraftId: z.string().uuid().optional(),
+          secretDraftId: z.guid().optional(),
           projectId: conversationIdInputSchema.shape.conversationId.optional()
         }),
         request.body

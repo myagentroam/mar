@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const toolResultResourceInputSchema = z
   .object({
-    resourceRef: z.string().uuid(),
+    resourceRef: z.guid(),
     cursor: z.string().min(1).max(1024).optional(),
     maxBytes: z
       .number()
@@ -15,7 +15,7 @@ export const toolResultResourceInputSchema = z
 export type ToolResultResourceInput = z.infer<typeof toolResultResourceInputSchema>;
 export const toolResultResourcePageSchema = z
   .object({
-    resourceRef: z.string().uuid(),
+    resourceRef: z.guid(),
     type: z.literal('file_changes'),
     version: z.literal(1),
     format: z.literal('unified-diff'),
@@ -40,7 +40,7 @@ export const fileChangeDiffSchema = z.discriminatedUnion('status', [
     .object({
       status: z.literal('available'),
       source: z.literal('TOOL_CHANGE'),
-      resourceRef: z.string().uuid(),
+      resourceRef: z.guid(),
       format: z.literal('unified-diff'),
       byteSize: z
         .number()

@@ -30,7 +30,7 @@ const credentialRecordObjectSchema = z
         subject: z.string().min(1).max(512),
         idToken: z.string().min(1).max(131_072),
         scopes: z.array(z.string().min(1).max(256)).max(64),
-        earliestRefreshAt: z.number().int().nonnegative().nullable(),
+        earliestRefreshAt: z.number().refine(Number.isInteger).nonnegative().nullable(),
         hostId: z.string().min(1).max(512)
       })
       .strict()
@@ -40,14 +40,18 @@ const credentialRecordObjectSchema = z
     accessToken: z.string().min(1).max(131_072),
     refreshToken: z.string().max(131_072),
     accountId: z.string().trim().min(1).max(512),
-    accessTokenExpiresAt: z.number().int().nonnegative().nullable(),
-    lastRefreshAt: z.number().int().nonnegative().nullable(),
-    lastCheckedAt: z.number().int().nonnegative().nullable(),
-    proxy: z.string().url().max(2048).nullable(),
+    accessTokenExpiresAt: z.number().refine(Number.isInteger).nonnegative().nullable(),
+    lastRefreshAt: z.number().refine(Number.isInteger).nonnegative().nullable(),
+    lastCheckedAt: z.number().refine(Number.isInteger).nonnegative().nullable(),
+    proxy: z
+      .string()
+      .refine((value) => URL.canParse(value), { abort: true })
+      .max(2048)
+      .nullable(),
     networkProxyId: networkProxyIdSchema.optional(),
-    revision: z.number().int().positive(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    revision: z.number().refine(Number.isInteger).positive(),
+    createdAt: z.number().refine(Number.isInteger).nonnegative(),
+    updatedAt: z.number().refine(Number.isInteger).nonnegative()
   })
   .strict();
 function validateRecord(

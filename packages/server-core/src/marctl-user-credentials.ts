@@ -20,9 +20,7 @@ const credentialSchema = z
       z.object({ type: z.literal('terminal') }).strict(),
       z.object({ type: z.literal('delegation') }).strict(),
       z.object({ type: z.literal('execution'), sessionId: id, executionId: id }).strict(),
-      z
-        .object({ type: z.literal('execution'), sessionId: id, bindingId: z.string().uuid() })
-        .strict()
+      z.object({ type: z.literal('execution'), sessionId: id, bindingId: z.guid() }).strict()
     ]),
     nonce: z.string().regex(/^[A-Za-z0-9_-]{43}$/u)
   })

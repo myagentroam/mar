@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   preparedConnectorsSchema,
   type MarAgentStoredModelConfiguration,
+  type MarAgentRuntimeModelConfiguration,
   type ConnectorPackage,
   type ResourceOwnership,
   type NodeCapabilities
@@ -20,6 +21,11 @@ function model(
 ): MarAgentStoredModelConfiguration {
   return {
     id,
+    conversationModel: true,
+    subagentModel: false,
+    unifiedCompact: false,
+    titleGeneration: false,
+    codeMode: false,
     name: id,
     protocol: 'OPENAI_RESPONSES',
     baseUrl: 'https://chatgpt.com/backend-api/codex',
@@ -67,8 +73,12 @@ describe('Server MAR Agent runtime model service', () => {
   });
   it('projects the full media catalog without per-format Node flags', async () => {
     const plain = model('plain', { type: 'INLINE_API_KEY', value: 'k' });
-    const video = { ...plain, id: 'video', inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO'] as const };
-    const local = {
+    const video: MarAgentStoredModelConfiguration = {
+      ...plain,
+      id: 'video',
+      inputCapabilities: ['TEXT', 'VIDEO', 'AUDIO'] as const
+    };
+    const local: MarAgentStoredModelConfiguration = {
       ...video,
       id: 'local',
       inputCapabilities: ['TEXT', 'IMAGE', 'VIDEO'] as const,
@@ -105,7 +115,7 @@ describe('Server MAR Agent runtime model service', () => {
     [false, false, false],
     [true, undefined, false]
   ])('projects global %s AND model %s resource URLs as %s', async (global, selected, expected) => {
-    const configured = {
+    const configured: MarAgentStoredModelConfiguration = {
       ...model('vision', { type: 'INLINE_API_KEY', value: 'test-key' }),
       responsesPreviousResponseId: false,
       protocol: 'ANTHROPIC_MESSAGES',
@@ -138,7 +148,7 @@ describe('Server MAR Agent runtime model service', () => {
             responsesPreviousResponseId: false,
             protocol: 'ANTHROPIC_MESSAGES',
             inputCapabilities: ['TEXT', 'IMAGE']
-          }
+          } satisfies MarAgentStoredModelConfiguration
         ])
       },
       tickets: { issue: vi.fn() },
@@ -231,7 +241,10 @@ describe('Server MAR Agent runtime model service', () => {
       ...model('legacy', { type: 'INLINE_API_KEY', value: 'key' }),
       responsesPreviousResponseId: false
     };
-    const compact = vi.fn(async () => ({ model: main, reasoningEffort: 'high' as const }));
+    const compact = vi.fn(async (models: MarAgentRuntimeModelConfiguration[]) => ({
+      model: models[0]!,
+      reasoningEffort: 'high' as const
+    }));
     const service = new MarAgentRuntimeModelService({
       models: {
         storedConfigurationsForUser: vi.fn(async () => [main, legacy]),
@@ -547,7 +560,7 @@ describe('Server MAR Agent runtime model service', () => {
   )(
     'projects Grok hosted search $hostedWebSearch over $responsesTransport.transport without Codex fields and rejects older Nodes',
     async ({ hostedWebSearch, responsesTransport, responsesPreviousResponseId }) => {
-      const configured = {
+      const configured: MarAgentStoredModelConfiguration = {
         ...model(
           'grok',
           { type: 'CREDENTIAL_REF', credentialId: 'grok-credential' },
@@ -607,7 +620,7 @@ describe('Server MAR Agent runtime model service', () => {
     }
   );
   it('shares a ChatGPT credential across compatible Nodes with WS previous and distinct tickets', async () => {
-    const configured = {
+    const configured: MarAgentStoredModelConfiguration = {
       ...model(
         'chatgpt',
         { type: 'CREDENTIAL_REF', credentialId: 'shared' },
@@ -690,7 +703,7 @@ describe('Server MAR Agent runtime model service', () => {
     });
   });
   it('sends Fast only to Nodes that advertise support, including test requests', async () => {
-    const configured = {
+    const configured: MarAgentStoredModelConfiguration = {
       ...model(
         'codex-fast',
         { type: 'CREDENTIAL_REF', credentialId: 'credential-1' },
@@ -743,7 +756,7 @@ describe('Server MAR Agent runtime model service', () => {
   it.each(['default', 'priority', 'ultrafast', 'auto', 'flex', 'fast'] as const)(
     'projects standard tier %s without degrading it on unsupported Nodes',
     async (serviceTier) => {
-      const configured = {
+      const configured: MarAgentStoredModelConfiguration = {
         ...model('standard', { type: 'INLINE_API_KEY', value: 'key' }),
         baseUrl: 'https://api.openai.com/v1',
         serviceTier
@@ -820,7 +833,7 @@ describe('Server MAR Agent runtime model service', () => {
   it.each([true, false])(
     'keeps static keys compatible and groups credential-reference models onto one scoped ticket (HTTP continuation: %s)',
     async (continuation) => {
-      const values = [
+      const values: MarAgentStoredModelConfiguration[] = [
         {
           ...model('static-model', { type: 'INLINE_API_KEY', value: 'static-secret' }),
           responsesPreviousResponseId: continuation

@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import {
   ConversationSandbox,
   ConversationSandboxes
@@ -15,6 +16,7 @@ import { MarAgentConversationRuntime } from '../../src/runner/mar-agent/conversa
 import type { MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'm',
   name: 'Model',
   protocol: 'OPENAI_RESPONSES',

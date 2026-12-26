@@ -1,7 +1,8 @@
 import type { MarAgentStoredModelConfiguration, ResourceOwnership } from '@myagentroam/protocol';
 
 /** Server-only scope from the persisted model row, never from a caller or the Node protocol. */
-export type StoredModel = MarAgentStoredModelConfiguration & {
+type ResolvedModel = MarAgentStoredModelConfiguration & { readonly hostedPersonal?: true };
+export type StoredModel = ResolvedModel & {
   readonly proxyOrganizationId?: number;
 };
 
@@ -10,10 +11,7 @@ export interface ModelProxySource {
 }
 
 /** Consume the binding without exposing the proxy identifier or its scope to the Node. */
-function projectResolvedModelNetworkProxy(
-  model: StoredModel,
-  socks5Url: string
-): MarAgentStoredModelConfiguration {
+function projectResolvedModelNetworkProxy(model: StoredModel, socks5Url: string): ResolvedModel {
   const {
     networkProxyId: _networkProxyId,
     proxyOrganizationId: _organization,
@@ -41,7 +39,7 @@ export async function resolveModelProxies(
   models: readonly StoredModel[],
   required?: MarAgentStoredModelConfiguration
 ) {
-  const resolved: MarAgentStoredModelConfiguration[] = [];
+  const resolved: ResolvedModel[] = [];
   // A shared proxy may be valid for one model owner and forbidden for another.
   const urls = new Map<string, Promise<string>>();
   for (const model of models) {

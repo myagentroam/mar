@@ -45,7 +45,7 @@ const paging = conversationListInputSchema.extend({
     .regex(/^[1-9]\d{0,2}$/)
     .transform(Number)
     .pipe(z.number().max(100))
-    .default('20')
+    .prefault('20')
 });
 const query = paging
   .extend({

@@ -25,7 +25,10 @@ import type { SystemStatusSink } from '../system-status/system-status-sink.js';
 
 const setting = 'conversation_memory';
 const change = z
-  .object({ request: z.string().trim().min(1).max(4000), revision: z.number().int().nonnegative() })
+  .object({
+    request: z.string().trim().min(1).max(4000),
+    revision: z.number().refine(Number.isInteger).nonnegative()
+  })
   .strict();
 type MemoryRouteOptions = {
   app: FastifyInstance;

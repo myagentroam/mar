@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { executionActivity } from './support/execution-activity.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
@@ -1630,6 +1631,7 @@ describe('MAR Agent managed run projection', () => {
 
   it('resolves all enabled models with deduplication and falls back to a single model when none are available', () => {
     const current: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'coding',
       name: 'Coding',
       protocol: 'ANTHROPIC_MESSAGES',

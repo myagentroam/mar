@@ -13,8 +13,8 @@ export const historySearchCommandSchema = z.strictObject({
   action: z.literal('search'),
   query: marctlHistoryQuerySchema,
   sessionId: marctlHistorySearchInputSchema.shape.sessionId,
-  scan: marctlHistorySearchInputSchema.shape.scan
-    .innerType()
+  scan: z
+    .object(marctlHistorySearchInputSchema.shape.scan.shape)
     .extend({
       id: z.string().regex(/^[0-9a-f]{32}$/u)
     })
@@ -22,8 +22,8 @@ export const historySearchCommandSchema = z.strictObject({
     .refine(({ offset, cancel }) => !cancel || offset === undefined)
 });
 
-export const historyWindowCommandSchema = sessionHistoryWindowInputSchema
-  .innerType()
+export const historyWindowCommandSchema = z
+  .object(sessionHistoryWindowInputSchema.shape)
   .omit({ workspaceId: true, cursor: true })
   .extend({ action: z.literal('history.window'), query: marctlHistoryQuerySchema.optional() })
   .strict();

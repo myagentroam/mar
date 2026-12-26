@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { miniAppDeliveryHintSchema } from './mini-app-commands.js';
 import {
   conversationWorkSourceSchema,
@@ -32,7 +33,7 @@ export const preparedExecutionSchema = z.object({
   memory: preparedMemorySchema.optional(),
   personalInstructions: z.unknown().optional(),
   gitConfiguration: z.unknown().optional(),
-  marctl: z.object({ bindingId: z.string().uuid(), token: marctlUserTokenSchema }).optional(),
+  marctl: z.object({ bindingId: z.guid(), token: marctlUserTokenSchema }).optional(),
   usageGrant: modelUsageGrantSchema.optional(),
   dispatchHints: z
     .object({
@@ -42,8 +43,8 @@ export const preparedExecutionSchema = z.object({
       workWake: workWakeSchema.optional(),
       miniAppDelivery: miniAppDeliveryHintSchema.optional(),
       queueSource: conversationWorkSourceSchema.optional(),
-      personalAgentRevision: z.number().int().positive().optional(),
-      consumedMemoryVersion: z.number().int().nonnegative().optional(),
+      personalAgentRevision: wireInteger.positive().optional(),
+      consumedMemoryVersion: wireInteger.nonnegative().optional(),
       conversationDirectoryBaseline: conversationDirectoryBaselineSchema.optional(),
       conversationOwnerProbe: z.boolean().optional(),
       intelligentUi: z.boolean().optional()

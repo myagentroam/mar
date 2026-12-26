@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { isComposerAttachmentResourcePath } from './composer-tags.js';
 import { z } from 'zod';
 import { NODE_STREAM_GRANT_MAX } from './node-stream-wire.js';
@@ -11,7 +12,7 @@ const identifierSchema = z
 const resourceIdentifierSchema = z.string().trim().min(1).max(512);
 const relativePathSchema = z.string().min(1).max(4096);
 const safeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const timestampSchema = z.number().int().positive();
+const timestampSchema = wireInteger.positive();
 const fingerprintSchema = z.string().regex(/^sha-256(?: [A-F0-9]{2}(?::[A-F0-9]{2}){31})$/u);
 const sdpSchema = z
   .string()
@@ -75,7 +76,7 @@ const directUploadDescriptorSchema = directTransferDescriptorBaseSchema
   .extend({
     direction: z.literal('UPLOAD'),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-    uploadId: z.string().uuid().optional(),
+    uploadId: z.guid().optional(),
     overwrite: z.boolean().optional(),
     resumeOffset: safeIntegerSchema.optional(),
     composerAttachment: z
@@ -311,7 +312,7 @@ export const directNodeCommandSchema = z.union([
       purpose: z.literal('TRANSPORT'),
       expiresAt: timestampSchema,
       fileTicketKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
-      userAuthorization: z.unknown()
+      userAuthorization: z.unknown().optional()
     })
     .strict(),
   directSessionIdentitySchema

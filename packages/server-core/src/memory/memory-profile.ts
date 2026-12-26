@@ -23,7 +23,9 @@ const edit = z
     items: z.array(item).transform((items) => [...new Set(items)])
   })
   .strict();
-const sectionEdit = edit.extend({ correction: z.number().int().positive().optional() });
+const sectionEdit = edit.extend({
+  correction: z.number().refine(Number.isInteger).positive().optional()
+});
 const search = z.object({ keywords: z.array(z.string().trim().min(1)).min(1) }).strict();
 const finish = z.object({}).strict();
 type SearchHit = { id: string; content: string; occurredAt: number };

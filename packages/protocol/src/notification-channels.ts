@@ -34,7 +34,7 @@ export const notificationChannelsRequestSchema = notificationInputSchema.extend(
   workspaceId: executionIdentity,
   userId: z.number().int().positive().safe(),
   source: z.enum(['MANUAL', 'SCHEDULED']),
-  callId: z.string().uuid(),
+  callId: z.guid(),
   apiVersion: z.literal(notificationChannelsApiVersion),
   eventType: z.literal('notification'),
   kind: z.literal('AGENT_MESSAGE'),
@@ -101,7 +101,7 @@ const channelError = z
   .strict();
 export const notificationChannelsResultSchema = z
   .object({
-    callId: z.string().uuid(),
+    callId: z.guid(),
     submitted: z.literal(true)
   })
   .strict();

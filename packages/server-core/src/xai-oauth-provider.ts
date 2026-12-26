@@ -28,8 +28,15 @@ export type XaiTokens = z.infer<typeof tokenSchema>;
 const deviceSchema = z.object({
   device_code: z.string().min(1).max(8192),
   user_code: z.string().trim().min(1).max(128),
-  verification_uri: z.string().url().max(2048),
-  verification_uri_complete: z.string().url().max(2048).optional(),
+  verification_uri: z
+    .string()
+    .refine((value) => URL.canParse(value), { abort: true })
+    .max(2048),
+  verification_uri_complete: z
+    .string()
+    .refine((value) => URL.canParse(value), { abort: true })
+    .max(2048)
+    .optional(),
   expires_in: z.number().int().positive().max(1800),
   interval: z.number().int().positive().max(60).default(5)
 });

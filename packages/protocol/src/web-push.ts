@@ -1,8 +1,9 @@
+import { wireUrl } from './wire-values.js';
 import { z } from 'zod';
 
 export const webPushSubscriptionSchema = z
   .object({
-    endpoint: z.string().url().max(2048),
+    endpoint: wireUrl.max(2048),
     expirationTime: z.number().int().nonnegative().safe().nullable().optional(),
     keys: z
       .object({

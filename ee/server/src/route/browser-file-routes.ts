@@ -17,19 +17,19 @@ import { domainErrorStatus } from '@myagentroam/server-core/domain-errors';
 import type { NodeControl } from '../node-control.js';
 
 const target = z.object({ connectionId: z.string().min(1).max(512) });
-const downloadTarget = target.extend({ attachmentId: z.string().uuid() });
+const downloadTarget = target.extend({ attachmentId: z.guid() });
 const listTarget = downloadTarget.extend({
   offset: z.coerce.number().int().nonnegative().safe(),
   progress: z.literal('1').optional()
 });
-const fileTarget = z.strictObject({ attachmentId: z.string().uuid(), id: z.string().uuid() });
+const fileTarget = z.strictObject({ attachmentId: z.guid(), id: z.guid() });
 const directTarget = z.strictObject({
-  ticket: z.string().uuid(),
+  ticket: z.guid(),
   kind: z.enum(['browser-file-upload', 'browser-file-download']),
   nodeId: z.string().min(1).max(512),
   transportId: z.string().min(1).max(512)
 });
-const streamTicket = z.strictObject({ ticket: z.string().uuid() });
+const streamTicket = z.strictObject({ ticket: z.guid() });
 
 /** Browser file controls and admission; device saves carry their bytes on NodeConnection. */
 export function registerBrowserFileRoutes(

@@ -1,3 +1,4 @@
+import { runtimeModel } from './support/runtime-model.js';
 import Fastify from 'fastify';
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -494,8 +495,8 @@ describe('Workspace-bound marctl agents', () => {
   it('prepares target MAR resources for the execution goal.set alias through the shared network path', async () => {
     const prepare = vi.fn(async () => ({
       runtimeScopeId: 'goal-scope',
-      model: { id: 'goal-model' },
-      models: [{ id: 'goal-model' }]
+      model: runtimeModel('goal-model'),
+      models: [runtimeModel('goal-model')]
     }));
     const f = await fixture(true, false, {
       executionSource: 'parent',
@@ -525,7 +526,7 @@ describe('Workspace-bound marctl agents', () => {
   it('uses the target MAR Runner default instead of the parent model for an Execution start', async () => {
     const prepare = vi.fn(async (input: { readonly selectedModelId: string }) => ({
       runtimeScopeId: 'scope',
-      model: { id: input.selectedModelId },
+      model: runtimeModel(input.selectedModelId),
       models: []
     }));
     const f = await fixture(true, false, {

@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import type { NodeRuntimeState } from '../../src/runtime-state.js';
 import { NodeRequestService } from '../../src/service/node-request-service.js';
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'fixture',
   name: 'Fixture',
   protocol: 'ANTHROPIC_MESSAGES',

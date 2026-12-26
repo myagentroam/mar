@@ -17,6 +17,7 @@ import {
   httpErrorResponseSchema,
   nodeErrorSchema,
   nodeEnvelopeSchema,
+  memoryRecallSchema,
   nodeResponseErrorPayloadSchema,
   safePublicError,
   nodeCapabilitiesSchema,
@@ -1021,6 +1022,39 @@ describe('Workbench protocol contracts', () => {
     });
     expect(watchEventSchema.safeParse({ ...frame, historyReset: false }).success).toBe(false);
     expect(watchEventSchema.safeParse(frame).success).toBe(true);
+  });
+
+  it('preserves minute precision and offset spellings in memory recall requests', () => {
+    for (const from of [
+      '2024-02-29T01:20Z',
+      '2024-02-29T01:20:00+0800',
+      '2024-02-29T01:20:00.125-05:00'
+    ]) {
+      const query = { keywords: ['test'], from };
+      expect(memoryRecallSchema.parse(query)).toStrictEqual(query);
+    }
+    for (const from of ['2023-02-29T01:20Z', '2024-02-29T24:20Z', '2024-02-29T01:20'])
+      expect(memoryRecallSchema.safeParse({ keywords: ['test'], from }).success).toBe(false);
+  });
+
+  it('strips envelope extensions but preserves opaque payloads, omission and null', () => {
+    const base = { version: 1, id: 'event', type: 'run.event' };
+    expect(nodeEnvelopeSchema.parse({ ...base, future: true })).toStrictEqual(base);
+    for (const payload of [undefined, null, { future: { items: [null, { key: false }] } }]) {
+      const message = { ...base, payload };
+      expect(nodeEnvelopeSchema.parse({ ...message, future: true })).toStrictEqual(message);
+    }
+    expect(nodeEnvelopeSchema.safeParse({ ...base, replyTo: null }).success).toBe(false);
+    expect(nodeEnvelopeSchema.safeParse({ ...base, id: 'x'.repeat(129) }).success).toBe(false);
+    expect(nodeEnvelopeSchema.safeParse({ ...base, id: 'x'.repeat(128) }).success).toBe(true);
+    expect(nodeEnvelopeSchema.safeParse({ ...base, version: 2 ** 53 }).success).toBe(false);
+  });
+
+  it('keeps the positive integer range for Run sequences without requiring a payload', () => {
+    const event = { runId: 'run', sequence: 2 ** 53, eventType: 'started' };
+    expect(runEventSchema.parse(event)).toStrictEqual(event);
+    for (const sequence of [0, -1, 0.1, 1e-8, '1', null])
+      expect(runEventSchema.safeParse({ ...event, sequence }).success).toBe(false);
   });
 
   it('accepts an optional authoritative Run event timestamp', () => {

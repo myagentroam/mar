@@ -1,3 +1,4 @@
+import { wireInteger, wireUrl } from './wire-values.js';
 import { z } from 'zod';
 import { browserPageInputSchema } from './browser-input.js';
 import { browserFileChooserSchema } from './browser-files.js';
@@ -5,8 +6,8 @@ import { browserSettingsSnapshotSchema } from './browser-settings.js';
 import { browserQuoteSnapshotSchema } from './composer-tags.js';
 
 const positiveUint32 = z.number().int().positive().max(0xffffffff);
-const tabId = z.string().uuid();
-const id = z.string().uuid();
+const tabId = z.guid();
+const id = z.guid();
 const opaque = z.string().min(1).max(512);
 const coordinate = z.number().min(0).max(0xffff);
 const pickPoint = z.strictObject({ x: coordinate, y: coordinate });
@@ -28,9 +29,7 @@ export type BrowserPickResult = z.infer<typeof pickResult>;
 const browserContextOptionsSchema = z.strictObject({
   copy: z.boolean(),
   paste: z.boolean(),
-  link: z
-    .string()
-    .url()
+  link: wireUrl
     .regex(/^https?:\/\//u)
     .max(8192)
     .optional()
@@ -52,7 +51,7 @@ export function isBrowserWorkspacePreview(url: string): boolean {
 // A presentation is a live Watch intent, never part of browser state or conversation history.
 export const browserPresentationSchema = z.strictObject({
   kind: z.literal('browser-present'),
-  userId: z.number().int().positive(),
+  userId: wireInteger.positive(),
   sessionId: opaque.optional(),
   conversationId: opaque.optional()
 });
@@ -249,7 +248,7 @@ export const browserAttachmentMessageSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({
     type: z.literal('dialog.respond'),
-    id: z.string().uuid(),
+    id: z.guid(),
     accept: z.boolean(),
     text: z.string().max(4096).optional()
   })

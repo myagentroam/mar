@@ -1,3 +1,4 @@
+import { runtimeModel } from './support/runtime-model.js';
 import { describe, expect, it, vi } from 'vitest';
 import { MarAgentCompactService } from '../../src/mar-agent-compact-service.js';
 
@@ -181,12 +182,12 @@ describe('MAR Agent compact configuration service', () => {
       );
       const prepared = [
         {
-          id: 'coding-compact',
+          ...runtimeModel('coding-compact'),
           name: 'Coding',
-          protocol: 'ANTHROPIC_MESSAGES',
+          protocol: 'ANTHROPIC_MESSAGES' as const,
           enabled: true,
-          reasoningEfforts: ['low', 'medium', 'high'],
-          defaultReasoningEffort: 'medium'
+          reasoningEfforts: ['low' as const, 'medium' as const, 'high' as const],
+          defaultReasoningEffort: 'medium' as const
         }
       ];
       await expect(service.runtime(prepared)).resolves.toEqual({
@@ -208,10 +209,10 @@ describe('MAR Agent compact configuration service', () => {
       },
       [
         {
-          id: 'coding-compact',
+          ...runtimeModel('coding-compact'),
           enabled: true,
-          reasoningEfforts: ['high'],
-          defaultReasoningEffort: 'high'
+          reasoningEfforts: ['high' as const],
+          defaultReasoningEffort: 'high' as const
         }
       ]
     ],
@@ -230,10 +231,10 @@ describe('MAR Agent compact configuration service', () => {
       JSON.stringify({ enabled: true, modelId: 'coding-compact', reasoningEffort: 'high' }),
       [
         {
-          id: 'coding-compact',
+          ...runtimeModel('coding-compact'),
           enabled: false,
-          reasoningEfforts: ['high'],
-          defaultReasoningEffort: 'high'
+          reasoningEfforts: ['high' as const],
+          defaultReasoningEffort: 'high' as const
         }
       ]
     ],
@@ -242,10 +243,10 @@ describe('MAR Agent compact configuration service', () => {
       JSON.stringify({ enabled: true, modelId: 'coding-compact', reasoningEffort: 'high' }),
       [
         {
-          id: 'coding-compact',
+          ...runtimeModel('coding-compact'),
           enabled: true,
-          reasoningEfforts: ['low'],
-          defaultReasoningEffort: 'low'
+          reasoningEfforts: ['low' as const],
+          defaultReasoningEffort: 'low' as const
         }
       ]
     ]

@@ -100,6 +100,6 @@ export async function sendHostedInput(runtime: ConversationContextDependencies, 
   });
   if (result === 'busy') return 'busy' as const;
   if (typeof result === 'object' && result && 'queueItemId' in result)
-    return z.object({ queueItemId: z.string().uuid() }).parse(result);
+    return z.object({ queueItemId: z.guid() }).parse(result);
   return z.object({ run: z.object({ id: z.string().min(1) }) }).parse(result).run;
 }

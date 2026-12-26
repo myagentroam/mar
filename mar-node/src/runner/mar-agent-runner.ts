@@ -351,7 +351,7 @@ export class MarAgentRunner extends AbstractRunner<'mar-agent'> {
         const runtime = marAgentRuntimeModelConfigurationSchema.safeParse(value);
         if (runtime.success) return [runtime.data];
         const summary = marAgentNodeModelSummarySchema.safeParse(value);
-        return summary.success ? [summary.data] : [];
+        return summary.success ? [summary.data as MarAgentNodeModelSummary] : [];
       }
     );
   }

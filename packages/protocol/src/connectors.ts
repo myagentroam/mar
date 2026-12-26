@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 /** Connector wire boundaries: public templates, management writes, trusted artifacts and run grants. */
 import { z } from 'zod';
 import { resourceOwnershipSchema } from './enterprise.js';
@@ -35,7 +36,7 @@ export const connectorFieldSchema = z
     default: value.optional(),
     format: z.enum(['socks5-url', 'codex-credential']).optional(),
     writeOnly: z.boolean().optional(),
-    minLength: z.number().int().nonnegative().optional(),
+    minLength: wireInteger.nonnegative().optional(),
     maxLength: revision.optional(),
     'x-labelKey': id
   })

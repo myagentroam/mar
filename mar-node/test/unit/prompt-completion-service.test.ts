@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { GeneratePromptCompletionInput } from '../../src/service/prompt-completion-generator.js';
 import type { PromptCompletionRequest } from '@myagentroam/protocol';
@@ -40,6 +41,7 @@ function fixture(
     runtimeScopeId: 'runtime',
     executionId: 'execution',
     model: {
+      ...runtimeModelDefaults,
       id: 'model',
       name: 'Model',
       protocol: 'OPENAI_RESPONSES',

@@ -14,7 +14,7 @@ import type { AutomationScope, AutomationStore, AutomationTask } from './automat
 import { emitAudit, type AuditObserver } from './audit.js';
 
 const id = z.string().min(1).max(512);
-const taskId = z.string().uuid();
+const taskId = z.guid();
 export const automationCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('list'),

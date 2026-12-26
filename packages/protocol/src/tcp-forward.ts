@@ -7,7 +7,10 @@ export const tcpForwardMaxConnections = 8;
 export const tcpForwardSetupMs = 10_000;
 export const tcpForwardPort = z.number().int().min(1).max(65535);
 export const tcpForwardHost = z.union([
-  z.string().ip(),
+  z.ipv4(),
+  z.ipv6(),
+  // Link-local forwarding targets may include a zone identifier.
+  z.string().regex(/^fe80:(?::[0-9a-fA-F]{0,4}){0,4}%[0-9a-zA-Z]+$/u),
   z
     .string()
     .min(1)
@@ -22,9 +25,9 @@ export const tcpForwardRequest = z
   })
   .strict();
 export const tcpForwardConnectionId = z.number().int().min(0).max(0xffffffff);
-export const tcpForwardAdmission = tcpForwardRequest.extend({ id: z.string().uuid() });
+export const tcpForwardAdmission = tcpForwardRequest.extend({ id: z.guid() });
 export const tcpForwardDataAdmission = z
-  .object({ id: z.string().uuid(), connection: tcpForwardConnectionId })
+  .object({ id: z.guid(), connection: tcpForwardConnectionId })
   .strict();
 
 export function decodeTcpForward<T>(schema: z.ZodType<T>, value: string): T | undefined {

@@ -53,7 +53,7 @@ export function writableActor(
 }
 
 export function parseBodyWithPath<T>(
-  schema: ZodType<T, import('zod').ZodTypeDef, unknown>,
+  schema: ZodType<T>,
   raw: unknown,
   pathFields: Readonly<Record<string, string>>
 ): T {
@@ -64,10 +64,7 @@ export function parseBodyWithPath<T>(
   return parsePublic(schema, { ...raw, ...pathFields });
 }
 
-export function parsePublic<T>(
-  schema: ZodType<T, import('zod').ZodTypeDef, unknown>,
-  raw: unknown
-): T {
+export function parsePublic<T>(schema: ZodType<T>, raw: unknown): T {
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new Error('CONVERSATION_INPUT_INVALID');
   return parsed.data;

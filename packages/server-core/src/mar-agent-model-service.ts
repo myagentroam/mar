@@ -397,7 +397,7 @@ export class MarAgentModelService {
       responsesNativeVideo: videoSetting(record, source),
       contextGcMode:
         record.contextGcMode === undefined ? source.contextGcMode : record.contextGcMode,
-      ...mergeModelProxy(source, record, (credential as MarAgentModelCredential).type),
+      ...mergeModelProxy(source, record, credential),
       metadata: record.metadata ?? source.metadata,
       credential
     });
@@ -425,7 +425,7 @@ export class MarAgentModelService {
         ...existing,
         ...record,
         credential,
-        ...mergeModelProxy(existing, record, credential.type),
+        ...mergeModelProxy(existing, record, credential),
         serviceTier: Object.hasOwn(record, 'serviceTier')
           ? record.serviceTier
           : record.protocol !== undefined && record.protocol !== 'OPENAI_RESPONSES'
@@ -888,7 +888,9 @@ export class MarAgentModelService {
     return this.#resourceMetadata(models);
   }
 
-  async #assertStoredTarget(model: MarAgentStoredModelConfiguration): Promise<void> {
+  async #assertStoredTarget(
+    model: Pick<MarAgentStoredModelConfiguration, 'baseUrl' | 'credential'>
+  ): Promise<void> {
     if (model.credential.type === 'CREDENTIAL_REF') {
       if (
         !this.credentialScopes?.assertStoredCredentialTarget &&
@@ -983,11 +985,14 @@ export class MarAgentModelService {
 function mergeModelProxy(
   previous: MarAgentStoredModelConfiguration,
   input: Record<string, unknown>,
-  kind: MarAgentModelCredential['type']
+  credential: unknown
 ) {
   if (input.socks5Url !== undefined || input.networkProxyId !== undefined)
     return { socks5Url: input.socks5Url, networkProxyId: input.networkProxyId };
-  return kind === 'INLINE_API_KEY'
+  return credential !== null &&
+    typeof credential === 'object' &&
+    'type' in credential &&
+    credential.type === 'INLINE_API_KEY'
     ? { socks5Url: previous.socks5Url, networkProxyId: previous.networkProxyId }
     : { socks5Url: undefined, networkProxyId: undefined };
 }

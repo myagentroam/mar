@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { executionActivity } from './support/execution-activity.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent, SteerResult } from '@myagentroam/agent';
@@ -90,6 +91,7 @@ describe('MAR native steer integration', () => {
       modelFactory: { create: () => [] } as never
     });
     const model: MarAgentRuntimeModelConfiguration = {
+      ...runtimeModelDefaults,
       id: 'test',
       name: 'Test',
       protocol: 'ANTHROPIC_MESSAGES',

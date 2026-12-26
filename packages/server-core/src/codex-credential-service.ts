@@ -98,13 +98,13 @@ const credentialOwnershipInputSchema = z.discriminatedUnion('ownerType', [
   z
     .object({
       ownerType: z.literal('PERSONAL'),
-      ownerUserId: z.number().int().positive().optional()
+      ownerUserId: z.number().refine(Number.isInteger).positive().optional()
     })
     .strict(),
   z
     .object({
       ownerType: z.literal('ORGANIZATION'),
-      ownerOrganizationId: z.number().int().positive()
+      ownerOrganizationId: z.number().refine(Number.isInteger).positive()
     })
     .strict()
 ]);

@@ -251,7 +251,7 @@ describe('Session-share resource routes', () => {
     ] as const;
     for (const attempt of attempts) {
       const response = await f.app.inject(attempt);
-      expect(response.statusCode).toBe(400);
+      expect(response.statusCode).toBe(409);
       expect(response.json().error.code).toBe('QUEUE_ITEM_INVALID');
     }
     expect(f.requestNode.mock.calls.map((call) => call[1])).toEqual([

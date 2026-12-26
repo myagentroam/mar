@@ -1,10 +1,11 @@
+import { wireInteger, offsetTimestamp } from './wire-values.js';
 import { z } from 'zod';
 const id = z.string().min(1).max(256);
 export const preparedMemorySchema = z
   .object({
     summary: z.string().max(16000),
-    progressId: z.string().uuid(),
-    recallId: z.string().uuid()
+    progressId: z.guid(),
+    recallId: z.guid()
   })
   .strict();
 export type PreparedMemory = z.infer<typeof preparedMemorySchema>;
@@ -14,15 +15,15 @@ export const memorySettlementSchema = preparedMemorySchema
 export const memoryRecallSchema = z
   .object({
     keywords: z.array(z.string().trim().min(1).max(96)).min(1).max(15),
-    from: z.string().datetime({ offset: true }).optional(),
-    to: z.string().datetime({ offset: true }).optional()
+    from: offsetTimestamp.optional(),
+    to: offsetTimestamp.optional()
   })
   .strict();
 const memoryRangeSchema = z
   .object({
     id,
-    start: z.number().int().nonnegative(),
-    end: z.number().int().positive()
+    start: wireInteger.nonnegative(),
+    end: wireInteger.positive()
   })
   .refine(({ start, end }) => end > start && end - start <= 1200);
 export type MemoryRange = z.infer<typeof memoryRangeSchema>;
@@ -65,7 +66,7 @@ export const memoryPageSchema = z
             id,
             role: z.enum(['user', 'assistant']),
             text: z.string().max(24000),
-            time: z.number().int().nonnegative()
+            time: wireInteger.nonnegative()
           })
           .strict()
       )

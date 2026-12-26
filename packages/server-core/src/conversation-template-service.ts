@@ -264,7 +264,7 @@ export class ConversationTemplateService {
     const ids = rows[0]?.['connector_ids'];
     return ids == null
       ? []
-      : conversationTemplateDraftSchema.innerType().shape.connectorIds.parse(jsonValue(ids));
+      : conversationTemplateDraftSchema.shape.connectorIds.parse(jsonValue(ids));
   }
 
   async listModelOptions(nodeId: string): Promise<readonly ConversationTemplateModelReference[]> {

@@ -189,7 +189,7 @@ const commandSchema = z
     z.strictObject({
       action: z.literal('schedule.runs'),
       taskId: scheduledTaskIdSchema,
-      occurrencePage: z.number().int().positive().default(1)
+      occurrencePage: z.number().refine(Number.isInteger).positive().default(1)
     }),
     z.strictObject({
       action: z.literal('schedule.create'),

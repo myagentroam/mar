@@ -3,7 +3,7 @@ import { browserResourceCommandSchema } from './browser-attachment.js';
 import { browserProfileCommandSchema } from './browser-data.js';
 
 const scope = { nodeId: z.string().min(1).max(512), workspaceId: z.string().min(1).max(512) };
-const id = z.string().uuid();
+const id = z.guid();
 
 export const browserUseCheckSchema = z.strictObject({
   workspaceId: scope.workspaceId,

@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { randomUUID } from 'node:crypto';
@@ -1684,10 +1685,18 @@ describe('MAR Agent hosted conversation runtime', () => {
               const messages = JSON.stringify(request.messages);
               expect(messages).toContain('Morning digest');
               if (round === 3) {
-                // History can retain calls and results, but not the old grant or schema.
+                // Retained discovery history must be followed by a withdrawal, never a live grant.
                 expect(JSON.stringify(request.tools)).not.toContain('automation');
-                expect(messages).not.toContain('Tool automation: [deferred]');
-                expect(messages).not.toContain('Hourly takes minutes');
+                expect(
+                  request.messages
+                    .flatMap((message) => message.toolSearchTools ?? [])
+                    .some((tool) => tool.name === 'automation')
+                ).toBe(false);
+                const history = request.messages.map((message) => message.content).join('\n');
+                const removed = history.lastIndexOf('<mcp_discovery>{"removed":["automation"]');
+                expect(removed).toBeGreaterThanOrEqual(0);
+                expect(history.lastIndexOf('Tool automation: [deferred]')).toBeLessThan(removed);
+                expect(history.lastIndexOf('Hourly takes minutes')).toBeLessThan(removed);
               }
               yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
               yield { type: 'completed', reason: 'completed' };
@@ -2295,6 +2304,7 @@ describe('MAR Agent hosted conversation runtime', () => {
 });
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'model-1',
   name: 'Model One',
   protocol: 'OPENAI_RESPONSES',

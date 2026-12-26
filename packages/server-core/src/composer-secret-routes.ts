@@ -9,12 +9,12 @@ const id = z.string().min(1).max(512);
 const targetSchema = z.union([
   z.object({ nodeId: id, workspaceId: id }).strict(),
   z.object({ nodeId: id, conversationId: id }).strict(),
-  z.object({ draftId: z.string().uuid() }).strict()
+  z.object({ draftId: z.guid() }).strict()
 ]);
 const bodySchema = z
   .object({
     target: targetSchema,
-    remove: z.string().uuid().optional(),
+    remove: z.guid().optional(),
     create: z
       .object({ name: z.string().max(128).optional(), value: z.string() })
       .strict()

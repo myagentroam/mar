@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 import { configurableSkillScopeSchema, skillScopeSchema } from './skill.js';
 
@@ -78,23 +79,21 @@ const mcpNameSchema = z
   .regex(/^[A-Za-z0-9._/-]+$/u);
 const environmentNameSchema = z.string().regex(/^[A-Z_][A-Z0-9_]*$/u);
 const secretReferenceSchema = z.object({ secretName: environmentNameSchema }).strict();
-const referenceMapSchema = z.record(environmentNameSchema, secretReferenceSchema).default({});
-const headerReferenceMapSchema = z
-  .record(
-    z
-      .string()
-      .trim()
-      .min(1)
-      .max(128)
-      .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u),
-    secretReferenceSchema
-  )
-  .default({});
+const referenceMapSchema = z.record(environmentNameSchema, secretReferenceSchema);
+const headerReferenceMapSchema = z.record(
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u),
+  secretReferenceSchema
+);
 
 export const mcpSourceInputSchema = z
   .object({
     scope: configurableSkillScopeSchema,
-    organizationId: z.number().int().positive().optional(),
+    organizationId: wireInteger.positive().optional(),
     name: z.string().trim().min(1).max(128),
     locator: httpsUrlSchema,
     enabled: z.boolean().optional()
@@ -143,8 +142,8 @@ export const mcpCatalogEntrySchema = z
     id: z.string().min(1).max(128),
     sourceId: z.string().min(1).max(128),
     scope: skillScopeSchema,
-    ownerOrganizationId: z.number().int().positive().optional(),
-    ownerUserId: z.number().int().positive().optional(),
+    ownerOrganizationId: wireInteger.positive().optional(),
+    ownerUserId: wireInteger.positive().optional(),
     serverName: mcpNameSchema,
     displayName: z.string().trim().min(1).max(128),
     description: z.string().max(4096),
@@ -157,8 +156,8 @@ export const mcpCatalogEntrySchema = z
     featured: z.boolean(),
     tags: z.array(z.string().trim().min(1).max(32)).max(10),
     runtime: mcpRuntimeDescriptorSchema,
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((entry, context) => {
@@ -204,7 +203,7 @@ export const installedMcpSchema = z
     origin: z.enum(['NODE', 'WORKSPACE']),
     enabled: z.boolean(),
     status: z.enum(['CURRENT', 'UPDATE_AVAILABLE', 'INVALID', 'UNAVAILABLE']),
-    installedAt: z.number().int().nonnegative()
+    installedAt: wireInteger.nonnegative()
   })
   .strict();
 

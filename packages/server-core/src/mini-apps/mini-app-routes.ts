@@ -66,7 +66,7 @@ export function miniAppConflict(
 const root = '/api/experimental/apps',
   item = root + '/:appId',
   runtime = '/api/experimental/app-runtime/:runtimeId';
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const surface = z.enum(['standalone', 'widget']).default('standalone');
 const errors: Record<string, number> = {
   APP_CALLBACK_INVALID: 409,
@@ -398,7 +398,7 @@ export function registerMiniAppRoutes(
       const { creationId, organizationId } = z
         .strictObject({
           creationId: uuid,
-          organizationId: z.coerce.number().int().positive().optional()
+          organizationId: z.coerce.number().refine(Number.isInteger).positive().optional()
         })
         .parse(request.query);
       if (!Buffer.isBuffer(request.body)) return sendError(reply, 400, 'APP_PACKAGE_INVALID');
@@ -471,7 +471,7 @@ export function registerMiniAppRoutes(
                 snapshotId: uuid,
                 revision: z.number().int().safe().nonnegative(),
                 chat: miniAppChatSchema.nullable().optional(),
-                changes: z.record(z.unknown())
+                changes: z.record(z.string(), z.unknown())
               })
               .parse(request.body)
           : undefined;
@@ -495,9 +495,9 @@ export function registerMiniAppRoutes(
         const patch = editing
           ? z
               .strictObject({
-                revision: z.number().int().nonnegative(),
+                revision: z.number().refine(Number.isInteger).nonnegative(),
                 snapshotId: uuid,
-                changes: z.record(z.unknown()),
+                changes: z.record(z.string(), z.unknown()),
                 defaultEnabled: z.boolean(),
                 externalSharing: z.boolean()
               })

@@ -1,3 +1,4 @@
+import { marAgentRuntimeModelConfigurationSchema } from '@myagentroam/protocol';
 import { executionActivity } from './support/execution-activity.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -299,7 +300,6 @@ describe('MAR Agent compact extension', () => {
       const main = runtimeModel(model({ id: 'main', conversationModel: true }));
       const compact = runtimeModel(model({ subagentModel: false, contextGcMode: 'off' }));
       if (credentialType === 'RUNTIME_TICKET') {
-        delete compact.apiKey;
         compact.credential = {
           type: 'RUNTIME_TICKET',
           credentialId: 'compact-credential',
@@ -318,7 +318,6 @@ describe('MAR Agent compact extension', () => {
           }
         };
       } else {
-        delete compact.apiKey;
         compact.credential = { type: 'INLINE_API_KEY', value: 'fixture-only' };
       }
       const input = {
@@ -576,10 +575,12 @@ describe('MAR Agent compact extension', () => {
     updateMarAgentCompactState(
       state,
       {
-        model: runtimeModel(model({ reasoningEfforts: ['low', 'high'] })),
+        model: runtimeModel(
+          model({ reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' })
+        ),
         reasoningEffort: 'medium'
       },
-      [model({ reasoningEfforts: ['low', 'high'] })]
+      [model({ reasoningEfforts: ['low', 'high'], defaultReasoningEffort: 'low' })]
     );
     expect(state.current).toBeUndefined();
     updateMarAgentCompactState(state, { model: 'not-an-object' }, [managed]);
@@ -789,12 +790,12 @@ describe('MAR Agent compact extension', () => {
 
 function runtimeModel(configuration: AgentModelConfiguration): MarAgentRuntimeModelConfiguration {
   const { apiKey, ...rest } = configuration;
-  return {
+  return marAgentRuntimeModelConfigurationSchema.parse({
     ...rest,
     baseUrl: 'https://compact.invalid',
     credential: {
       type: 'INLINE_API_KEY',
-      value: apiKey instanceof SecretValue ? 'fixture-only' : apiKey!
+      value: typeof apiKey === 'string' ? apiKey : 'fixture-only'
     }
-  };
+  });
 }

@@ -9,7 +9,7 @@ const integers = (min: number, max: number) =>
 // instead of referencing a sibling anyOf branch, which strict providers reject.
 const clockTime = () => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const scheduledClockTimeSchema = clockTime();
-export const scheduledTriggerSchema = z.discriminatedUnion('kind', [
+export const scheduledTriggerSchema = z.union([
   z.strictObject({ kind: z.literal('once'), time: clockTime(), date: z.string().date() }),
   z.strictObject({ kind: z.literal('hourly'), minutes: integers(0, 59) }),
   z.strictObject({ kind: z.literal('daily'), time: clockTime() }),
@@ -172,7 +172,7 @@ export const automationRunsBeforeSchema = z
     z.number().int().nonnegative().safe(),
     z.strictObject({
       dueAt: z.number().int().nonnegative().safe(),
-      occurrenceId: z.string().uuid()
+      occurrenceId: z.guid()
     })
   ])
   .describe('Pass nextBefore from the previous response unchanged, or supply a timestamp cutoff.');

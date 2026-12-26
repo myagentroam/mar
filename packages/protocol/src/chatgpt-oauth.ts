@@ -1,3 +1,4 @@
+import { wireInteger, wireUrl } from './wire-values.js';
 import { z } from 'zod';
 
 export const CHATGPT_ISSUER = 'https://auth.openai.com';
@@ -18,7 +19,7 @@ export const chatgptTokenResponseSchema = z
     token_type: z.literal('Bearer'),
     expires_in: z.number().int().positive().max(86_400),
     scope: z.string().max(8192),
-    earliest_refresh_at: z.number().int().nonnegative().optional()
+    earliest_refresh_at: wireInteger.nonnegative().optional()
   })
   .strip();
 export type ChatgptTokenResponse = z.infer<typeof chatgptTokenResponseSchema>;
@@ -28,7 +29,7 @@ export const chatgptLoginStartSchema = z
     nonce: z.string().min(32).max(256),
     clientId: identifier.optional(),
     subject: identifier.optional(),
-    socks5Url: z.string().url().max(2048).optional()
+    socks5Url: wireUrl.max(2048).optional()
   })
   .strict();
 export const chatgptLoginResultSchema = z
@@ -44,8 +45,8 @@ export const chatgptNodeLoginStatusSchema = z.discriminatedUnion('status', [
   z
     .object({
       status: z.literal('PENDING'),
-      verificationUri: z.string().url().max(2048),
-      expiresAt: z.number().int().nonnegative()
+      verificationUri: wireUrl.max(2048),
+      expiresAt: wireInteger.nonnegative()
     })
     .strict(),
   z.object({ status: z.literal('SUCCEEDED'), result: chatgptLoginResultSchema }).strict(),
@@ -83,8 +84,8 @@ export async function verifyChatgptIdentity(
         iss: z.literal(CHATGPT_ISSUER),
         sub: identifier,
         aud: z.union([identifier, identifier.array().min(1).max(16)]),
-        exp: z.number().int(),
-        iat: z.number().int().optional(),
+        exp: wireInteger,
+        iat: wireInteger.optional(),
         nonce: identifier.optional(),
         email: z.string().max(512).optional()
       })
@@ -100,7 +101,9 @@ export async function verifyChatgptIdentity(
       (expected.subject !== undefined && claims.sub !== expected.subject)
     )
       throw new Error();
-    const keyset = z.object({ keys: z.array(z.record(z.unknown())).max(64) }).parse(jwks);
+    const keyset = z
+      .object({ keys: z.array(z.record(z.string(), z.unknown())).max(64) })
+      .parse(jwks);
     const matching = keyset.keys.filter(
       (key) =>
         key['kid'] === header.kid &&

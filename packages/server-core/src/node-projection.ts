@@ -1,7 +1,7 @@
 import { nodeCapabilitiesSchema, nodeMetadataSchema } from '@myagentroam/protocol';
 import { z } from 'zod';
 
-const publicCapabilityFields = nodeCapabilitiesSchema.innerType().pick({
+const publicCapabilityFields = z.object(nodeCapabilitiesSchema.shape).pick({
   codex: true,
   claudeCode: true,
   openCode: true,
@@ -26,7 +26,7 @@ const publicMetadataFields = nodeMetadataSchema
 
 // Stored snapshots are display data, not a fresh report. An invalid or absent field must not hide
 // other valid facts, and only parsed fields may be published.
-function projectStoredFields<Shape extends z.ZodRawShape>(
+function projectStoredFields<Shape extends Record<string, z.ZodType>>(
   fields: Shape,
   stored: Record<string, unknown>
 ): Partial<z.output<z.ZodObject<Shape>>> {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const id = z.string().uuid();
+const id = z.guid();
 export const browserFileChooserSchema = z.strictObject({ id, multiple: z.boolean() });
 
 export const browserUploadCommandSchema = z.discriminatedUnion('action', [
@@ -16,6 +16,7 @@ export const browserUploadCommandSchema = z.discriminatedUnion('action', [
       .string()
       .min(1)
       .max(255)
+      // eslint-disable-next-line no-control-regex -- Upload names exclude ASCII control characters and path separators.
       .regex(/^[^/\\\u0000-\u001f]+$/u),
     size: z.number().int().nonnegative().safe()
   }),

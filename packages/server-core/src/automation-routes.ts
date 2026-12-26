@@ -26,7 +26,7 @@ import { protectedAdmin, validCsrf, type CurrentUserSession } from './session.js
 import type { SessionRunStore } from './session-run-contracts.js';
 
 const identifier = z.string().min(1).max(128);
-const taskId = z.string().uuid();
+const taskId = z.guid();
 const scope = z.object({ nodeId: identifier, workspaceId: identifier });
 const filters = scope.partial().extend({
   source: z.enum(['work', 'chat']).optional(),
@@ -226,7 +226,7 @@ export function registerAutomationRoutes(options: Options): void {
       if (actor === undefined) return;
       reply.header('cache-control', 'private, no-store');
       try {
-        const raw = z.record(z.unknown()).parse(request.query);
+        const raw = z.record(z.string(), z.unknown()).parse(request.query);
         if (raw.cursor !== undefined) throw new Error('SCHEDULE_INVALID');
         const query = filters.parse(raw);
         const page = managementPageQuery(raw) ?? { page: 1, limit: MANAGEMENT_DEFAULT_LIMIT };

@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 import {
   automationWebhookChannelSchema,
@@ -8,7 +9,7 @@ import {
   scheduleToolInputs
 } from './scheduled-time.js';
 
-const executionId = z.string().uuid();
+const executionId = z.guid();
 const sessionId = z.string().min(1).max(512);
 const runner = scheduledNewSessionSchema.shape.runner;
 /** Reserved owner partition of the automation index. Never a Workspace grant or a Session ID. */
@@ -29,7 +30,7 @@ export const conversationAutomationSchema = z.strictObject({
 export type ConversationAutomation = z.infer<typeof conversationAutomationSchema>;
 export const automationExecutionApiVersion = 1;
 export const automationExecutionCapabilitySchema = z.object({
-  apiVersion: z.number().int().positive(),
+  apiVersion: wireInteger.positive(),
   timezone: z.string().min(1).max(128).optional()
 });
 
@@ -37,7 +38,7 @@ export const automationExecutionCapabilitySchema = z.object({
 export const automationDispatchSchema = z
   .strictObject({
     executionId,
-    taskId: z.string().uuid(),
+    taskId: z.guid(),
     revision: scheduledTaskRevisionSchema,
     workspaceId: z.string().min(1).max(128),
     ownerUserId: z.number().int().positive().safe(),
@@ -67,13 +68,13 @@ export const automationReceiptSchema = z.discriminatedUnion('state', [
     executionId,
     state: z.literal('QUEUED'),
     sessionId: sessionId.optional(),
-    queueItemId: z.string().uuid()
+    queueItemId: z.guid()
   }),
   z.strictObject({
     executionId,
     state: z.literal('SUBMITTED'),
     sessionId: sessionId.optional(),
-    runId: z.string().uuid()
+    runId: z.guid()
   })
 ]);
 export type AutomationReceipt = z.infer<typeof automationReceiptSchema>;
@@ -91,7 +92,7 @@ const factAddress = {
   sessionId: sessionId.optional(),
   at: z.number().int().nonnegative().safe()
 };
-const runAddress = { ...factAddress, runId: z.string().uuid() };
+const runAddress = { ...factAddress, runId: z.guid() };
 export const automationRunFactSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...runAddress, kind: z.literal('started') }),
   z.strictObject({
@@ -106,7 +107,7 @@ export const automationRunFactSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     ...factAddress,
     kind: z.literal('queueRemoved'),
-    queueItemId: z.string().uuid()
+    queueItemId: z.guid()
   })
 ]);
 export type AutomationExecutionFact = z.infer<typeof automationRunFactSchema>;
@@ -128,8 +129,8 @@ export const automationTerminalNotificationSchema = z.strictObject({
 export type AutomationTerminalNotification = z.infer<typeof automationTerminalNotificationSchema>;
 export const automationProposalNotificationSchema = z.strictObject({
   workspaceId: factAddress.workspaceId,
-  taskId: z.string().uuid(),
-  proposalId: z.string().uuid()
+  taskId: z.guid(),
+  proposalId: z.guid()
 });
 export const automationNotificationSchema = z.discriminatedUnion('kind', [
   automationTerminalNotificationSchema.extend({ kind: z.literal('terminal') }),
@@ -203,7 +204,7 @@ export const conversationScheduleCommandSchema = z.union([
   automationToolRequestSchema.shape.command,
   z.strictObject({
     action: z.enum(['pause', 'resume']),
-    taskId: z.string().uuid(),
+    taskId: z.guid(),
     expectedRevision: scheduledTaskRevisionSchema
   })
 ]);
@@ -219,6 +220,6 @@ export const scopedAutomationToolSchema = z.union([
   conversationToolRequestSchema
 ]);
 export const automationToolResponseSchema = z.union([
-  z.strictObject({ result: z.record(z.unknown()) }),
+  z.strictObject({ result: z.record(z.string(), z.unknown()) }),
   z.strictObject({ error: z.object({ code: z.string(), message: z.string() }) })
 ]);

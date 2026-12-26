@@ -20,7 +20,8 @@ describe('Node MAR Agent model transport test', () => {
       'fast',
       'ultrafast'
     ] as const) {
-      const [model] = factory.create([{ ...runtimeModel(), serviceTier, fastMode: true }], {
+      const input = { ...runtimeModel(), serviceTier, fastMode: true };
+      const [model] = factory.create([input], {
         runtimeScopeId: 'scope-1',
         executionId: 'execution'
       });
@@ -28,7 +29,8 @@ describe('Node MAR Agent model transport test', () => {
       expect(model).not.toHaveProperty('fastMode');
       await model?.credentialProvider?.close();
     }
-    const [legacy] = factory.create([{ ...runtimeModel(), fastMode: true }], {
+    const legacyInput = { ...runtimeModel(), fastMode: true };
+    const [legacy] = factory.create([legacyInput], {
       runtimeScopeId: 'scope-1',
       executionId: 'legacy'
     });
@@ -209,8 +211,9 @@ function runtimeModel() {
     contextWindowTokens: 100_000,
     maxOutputTokens: 4_096,
     inputCapabilities: ['TEXT' as const],
-    outputCapabilities: ['TEXT' as const],
+    outputCapabilities: ['TEXT'] as ['TEXT'],
     reasoningEfforts: ['high' as const],
+    unifiedCompact: false,
     subagentModel: false,
     titleGeneration: false,
     conversationModel: true,

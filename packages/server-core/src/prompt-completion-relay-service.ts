@@ -246,7 +246,10 @@ export class PromptCompletionRelayService {
       throw new PromptCompletionAccessError('PROMPT_COMPLETION_EFFORT_UNAVAILABLE');
     const { credential, ...modelIdentity } = prepared.model;
     const credentialIdentity = credential
-      ? { type: credential.type, credentialId: credential.credentialId }
+      ? {
+          type: credential.type,
+          credentialId: credential.type === 'RUNTIME_TICKET' ? credential.credentialId : undefined
+        }
       : null;
     const modelRevision = digest([configuration, modelIdentity, credentialIdentity]);
     await resource.revalidate();

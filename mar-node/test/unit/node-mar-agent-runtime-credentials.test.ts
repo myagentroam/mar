@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1238,6 +1239,7 @@ function runtimeState(): NodeRuntimeState {
 
 function runtimeModel(ticketValue: RuntimeCredentialTicket) {
   return {
+    ...runtimeModelDefaults,
     id: 'model-1',
     name: 'Model One',
     protocol: 'OPENAI_RESPONSES' as const,
@@ -1251,7 +1253,7 @@ function runtimeModel(ticketValue: RuntimeCredentialTicket) {
     contextWindowTokens: 100_000,
     maxOutputTokens: 4_096,
     inputCapabilities: ['TEXT' as const, 'IMAGE' as const],
-    outputCapabilities: ['TEXT' as const],
+    outputCapabilities: ['TEXT'] as ['TEXT'],
     reasoningEfforts: ['high' as const],
     hostedWebSearch: false,
     responsesTransport: { transport: 'WEBSOCKET' as const },

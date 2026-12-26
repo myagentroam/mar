@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +65,7 @@ it.each(['completion', 'idle stop', 'active stop'] as const)(
       if (!server.address())
         await new Promise<void>((resolve) => server.once('listening', resolve));
       const model: MarAgentRuntimeModelConfiguration = {
+        ...runtimeModelDefaults,
         id: 'fixture',
         name: 'Fixture',
         protocol: 'OPENAI_RESPONSES',
@@ -85,7 +87,7 @@ it.each(['completion', 'idle stop', 'active stop'] as const)(
       // Use real Node terminal handling, with the test controlling when each follow-up is dispatched.
       continuousRunCoordinator.suspend();
       let goalPending = true;
-      using _goal = vi
+      using keepRunActive = vi
         .spyOn(goalCoordinator, 'keepRunActive')
         .mockImplementation(() => goalPending);
       const session = runtime.createAgentSession({
@@ -133,6 +135,7 @@ it.each(['completion', 'idle stop', 'active stop'] as const)(
 
       const run = newRun('Initial');
       await start(run.id, 'Initial');
+      expect(keepRunActive).toHaveBeenCalled();
       expect(runtime.activeSessionRun(sessionId)?.id).toBe(run.id);
       expect(closed).toBe(0);
 

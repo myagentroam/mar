@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 import { sessionGroupSchema } from './session-group.js';
 
@@ -28,7 +29,7 @@ export const quickOpenSessionResultSchema = z
           id: z.string().min(1),
           title: z.string().min(1),
           runner: z.string().min(1),
-          score: z.number().int().nonnegative()
+          score: wireInteger.nonnegative()
         })
       )
       .max(QUICK_OPEN_SESSION_LIMIT),

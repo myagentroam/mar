@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 
 export const MODEL_USAGE_VERSION = 1;
@@ -23,7 +24,7 @@ export const modelUsageCapabilitySchema = z.object({ apiVersion: z.literal(1) })
 export const modelUsageGrantClaimsSchema = z
   .object({
     audience: z.literal('model-usage-v1'),
-    scopeId: z.string().uuid(),
+    scopeId: z.guid(),
     nodeId: identifier,
     userId: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     mode: z.enum(['work', 'conversation']),
@@ -33,7 +34,7 @@ export const modelUsageGrantClaimsSchema = z
   .strict();
 export const modelUsageGrantSchema = z
   .object({
-    scopeId: z.string().uuid(),
+    scopeId: z.guid(),
     token: z.string().min(1).max(2048)
   })
   .strict();
@@ -46,7 +47,7 @@ export const modelUsageRecordSchema = z
     recordId: identifier,
     requestId: identifier,
     revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    scopeId: z.string().uuid(),
+    scopeId: z.guid(),
     runner: usageRunnerSchema,
     sessionId: identifier,
     runId: identifier,
@@ -101,7 +102,7 @@ export const modelUsageAckSchema = z
         z
           .object({
             recordId: identifier,
-            revision: z.number().int().positive(),
+            revision: wireInteger.positive(),
             status: z.enum(['accepted', 'rejected']),
             code: z
               .enum([
@@ -122,8 +123,8 @@ export type ModelUsageAck = z.infer<typeof modelUsageAckSchema>;
 
 export const personalUsageQuerySchema = z
   .object({
-    from: z.coerce.number().int().nonnegative(),
-    to: z.coerce.number().int().nonnegative(),
+    from: z.coerce.number().refine(Number.isInteger).nonnegative(),
+    to: z.coerce.number().refine(Number.isInteger).nonnegative(),
     timeZone: z
       .string()
       .min(1)

@@ -92,8 +92,8 @@ export function registerWorkbenchOperator(
     const body = z
       .strictObject({
         target: operatorTargetSchema,
-        terminalId: z.string().uuid().optional(),
-        decisionId: z.string().uuid().optional(),
+        terminalId: z.guid().optional(),
+        decisionId: z.guid().optional(),
         connectionId: z.string().min(1).max(256)
       })
       .safeParse(req.body);

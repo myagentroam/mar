@@ -7,8 +7,8 @@ const licensePayloadSchema = z
     formatVersion: z.literal(1),
     licenseId: z.string().min(1).max(128),
     enterpriseName: z.string().trim().min(1).max(256),
-    issuedAt: z.number().int().nonnegative(),
-    expiresAt: z.number().int().positive(),
+    issuedAt: z.number().refine(Number.isInteger).nonnegative(),
+    expiresAt: z.number().refine(Number.isInteger).positive(),
     hostFingerprint: z.string().regex(/^[a-f0-9]{64}$/u),
     features: z.tuple([z.literal('ENTERPRISE')])
   })
@@ -24,8 +24,8 @@ const licenseDocumentSchema = z
 const licenseRequestSchema = z
   .object({
     formatVersion: z.literal(1),
-    requestId: z.string().uuid(),
-    requestedAt: z.number().int().nonnegative(),
+    requestId: z.guid(),
+    requestedAt: z.number().refine(Number.isInteger).nonnegative(),
     hostFingerprint: z.string().regex(/^[a-f0-9]{64}$/u)
   })
   .strict();

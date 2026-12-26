@@ -525,9 +525,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       const conversation = mergeConversationSummary(parsed.data, current.conversation);
       // Apply the new network policy in sequence without replacing the Watch
       // that also delivers the following Run events.
-      const browser = conversationSnapshotSchema
-        .innerType()
-        .shape.browser.safeParse(payload.upgrade.browser);
+      const browser = conversationSnapshotSchema.shape.browser.safeParse(payload.upgrade.browser);
       replaceSnapshot({
         ...current,
         conversation,
@@ -539,9 +537,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     }
     if (payload.kind === 'run') {
       if (sourceSequence <= runSequence) return;
-      const run = conversationSnapshotSchema
-        .innerType()
-        .shape.run.safeParse(normalizeRun(payload.run, current.run));
+      const run = conversationSnapshotSchema.shape.run.safeParse(
+        normalizeRun(payload.run, current.run)
+      );
       if (!run.success || !run.data) return;
       runSequence = sourceSequence;
       const { id, status, completedAt } = run.data;
@@ -684,9 +682,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     )
       throw responseInvalid();
     const conversation = conversationSummarySchema.safeParse(value.conversation);
-    const run = conversationSnapshotSchema
-      .innerType()
-      .shape.run.safeParse(includeRun ? value.run : context.snapshot.run);
+    const run = conversationSnapshotSchema.shape.run.safeParse(
+      includeRun ? value.run : context.snapshot.run
+    );
     if (
       !conversation.success ||
       !run.success ||

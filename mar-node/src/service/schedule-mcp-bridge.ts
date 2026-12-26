@@ -1,6 +1,5 @@
 import { AgentError } from '@myagentroam/agent';
 import { z } from 'zod';
-import type { ZodTypeAny } from 'zod/v3';
 import { scheduleToolInputs, type AutomationToolRequest } from '@myagentroam/protocol';
 import { BuiltinMcpEndpoint, mcpResult } from '../mcp/builtin-endpoint.js';
 import { NODE_MCP } from '../mcp/naming.js';
@@ -36,11 +35,11 @@ export class ScheduleMcpBridge {
     register: (server, context) => {
       for (const key of Object.keys(scheduleToolInputs) as (keyof typeof scheduleToolInputs)[]) {
         const tool = NODE_MCP.schedule.tools[key];
-        server.registerTool<ZodTypeAny, ZodTypeAny>(
+        server.registerTool<z.ZodType, z.ZodType>(
           tool,
           {
             description: scope + scheduleToolDescriptions[key],
-            inputSchema: scheduleToolInputs[key] as unknown as ZodTypeAny
+            inputSchema: scheduleToolInputs[key]
           },
           async (args, extra) => {
             const { claims, signal } = context();

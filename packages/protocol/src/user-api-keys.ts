@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 
 /** A key grants only named operations. Extending a business never broadens existing keys. */
@@ -21,9 +22,9 @@ export const userApiKeyCreateSchema = z
   .strict();
 export type UserApiKeyCreate = z.infer<typeof userApiKeyCreateSchema>;
 export const userApiKeySchema = userApiKeyCreateSchema.extend({
-  id: z.string().uuid(),
-  createdAt: z.number().int(),
-  revokedAt: z.number().int().nullable()
+  id: z.guid(),
+  createdAt: wireInteger,
+  revokedAt: wireInteger.nullable()
 });
 export type UserApiKey = z.infer<typeof userApiKeySchema>;
 export const issuedUserApiKeySchema = z.object({

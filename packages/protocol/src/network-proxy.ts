@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 import { resourceOwnershipSchema } from './enterprise.js';
 
@@ -51,12 +52,12 @@ export const networkProxyOptionSchema = z
   .object({ id: networkProxyIdSchema, name, ownership: resourceOwnershipSchema })
   .strict();
 export type NetworkProxyOption = z.infer<typeof networkProxyOptionSchema>;
-const referenceCount = z.number().int().nonnegative();
+const referenceCount = wireInteger.nonnegative();
 export const networkProxySummarySchema = networkProxyOptionSchema.extend({
   enabled: z.boolean(),
-  revision: z.number().int().positive(),
-  createdAt: z.number().int(),
-  updatedAt: z.number().int()
+  revision: wireInteger.positive(),
+  createdAt: wireInteger,
+  updatedAt: wireInteger
 });
 export type NetworkProxySummary = z.infer<typeof networkProxySummarySchema>;
 export const networkProxyImpactSchema = z
@@ -75,7 +76,7 @@ export const networkProxyImpactSchema = z
   })
   .strict();
 export type NetworkProxyImpact = z.infer<typeof networkProxyImpactSchema>;
-const revision = z.number().int().positive();
+const revision = wireInteger.positive();
 export const networkProxyCreateSchema = z
   .object({
     name,
@@ -88,7 +89,7 @@ export const networkProxyUpdateSchema = z
   .object({ name, enabled: z.boolean(), revision, socks5Url: modelSocks5UrlSchema.optional() })
   .strict();
 export const networkProxyDeleteSchema = z
-  .object({ revision, referenceCount: z.number().int().nonnegative() })
+  .object({ revision, referenceCount: wireInteger.nonnegative() })
   .strict();
 export const networkProxyTestSchema = z.union([
   z.object({ id: networkProxyIdSchema }).strict(),
@@ -105,5 +106,5 @@ export const networkProxyOptionsSchema = z
   .object({ items: z.array(networkProxyOptionSchema) })
   .strict();
 export const networkProxyTestResultSchema = z
-  .object({ durationMs: z.number().int().nonnegative() })
+  .object({ durationMs: wireInteger.nonnegative() })
   .strict();

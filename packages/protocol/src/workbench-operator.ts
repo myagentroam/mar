@@ -1,6 +1,7 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 const id = z.string().min(1).max(256);
-const uuid = z.string().uuid();
+const uuid = z.guid();
 export const operatorTargetSchema = z.union([
   z.strictObject({ nodeId: id, workspaceId: id, sessionId: id }),
   z.strictObject({ nodeId: id, conversationId: id })
@@ -8,7 +9,7 @@ export const operatorTargetSchema = z.union([
 export type OperatorTarget = z.infer<typeof operatorTargetSchema>;
 export const operatorBindingSchema = z.strictObject({
   bindingId: uuid,
-  userId: z.number().int().positive(),
+  userId: wireInteger.positive(),
   target: operatorTargetSchema
 });
 export type OperatorBinding = z.infer<typeof operatorBindingSchema>;

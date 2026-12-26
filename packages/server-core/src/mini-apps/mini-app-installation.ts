@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { createMiniAppIcons } from './mini-app-icon.js';
 import type { MiniAppSnapshotRepository } from './mini-app-snapshot-repository.js';
 
-const params = z.object({ appId: z.string().uuid() });
+const params = z.object({ appId: z.guid() });
 function escapeHtml(value: string) {
   return value
     .replaceAll('&', '&amp;')

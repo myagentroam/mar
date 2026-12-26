@@ -128,7 +128,7 @@ export const sessionMessageOriginSchema = z
   .object({
     sessionId: z.string().min(1).max(512).optional(),
     name: name.optional(),
-    sendId: z.string().uuid().optional(),
+    sendId: z.guid().optional(),
     delivery: z.enum(['start', 'continue']).optional(),
     relation: z.enum(['parent', 'child', 'descendant', 'other']).optional()
   })
@@ -242,7 +242,7 @@ export const composerTagSchemas = {
             z.strictObject({
               type: z.literal('secret'),
               name: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/u),
-              temporaryId: z.string().uuid().optional()
+              temporaryId: z.guid().optional()
             }),
             composerQuoteSchema
           ])

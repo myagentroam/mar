@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { execFileSync } from 'node:child_process';
 import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
 import { ConversationFileView } from '../../src/hosting/conversation-file-page.js';
@@ -2551,6 +2552,7 @@ describe('Node hosted conversation files', () => {
 });
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'model-1',
   name: 'Model',
   protocol: 'OPENAI_RESPONSES',

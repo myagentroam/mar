@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { WorkbenchOperatorControl } from '../../src/service/workbench-operator.js';
 import { ConversationTemplates } from '../../src/hosting/conversation-templates.js';
 import * as bundledCommands from '../../src/bundled-commands.js';
@@ -3837,6 +3838,7 @@ describe('Node hosted conversation watch', () => {
 });
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'model-1',
   name: 'Model One',
   protocol: 'OPENAI_RESPONSES',

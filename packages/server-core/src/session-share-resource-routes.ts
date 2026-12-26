@@ -89,7 +89,7 @@ export function registerSessionShareResourceRoutes(input: {
           descriptor.resumeOffset !== undefined ||
           descriptor.overwrite !== false ||
           resource.path !== descriptor.fileName ||
-          !z.string().uuid().safeParse(descriptor.composerAttachment.id).success ||
+          !z.guid().safeParse(descriptor.composerAttachment.id).success ||
           descriptor.composerAttachment.mime.length > 120 ||
           descriptor.size < 1 ||
           descriptor.size > 5 * 1024 * 1024)
@@ -182,7 +182,7 @@ export function registerSessionShareResourceRoutes(input: {
     app.post<{ Params: { uploadId: string } }>(
       '/uploads/:uploadId/cancel',
       async (request, reply) => {
-        if (!z.string().uuid().safeParse(request.params.uploadId).success)
+        if (!z.guid().safeParse(request.params.uploadId).success)
           return sendError(reply, 400, 'UPLOAD_INVALID');
         return reply.send(
           await call(request, 'workspace.files.upload.cancel', {
@@ -197,7 +197,7 @@ export function registerSessionShareResourceRoutes(input: {
     app.put<{ Body: unknown }>('/queue', async (request, reply) => {
       const value = z
         .object({
-          expectedVersion: z.number().int().nonnegative(),
+          expectedVersion: z.number().refine(Number.isInteger).nonnegative(),
           queueItemIds: z.array(z.string().min(1).max(128)).max(1000)
         })
         .strict()
@@ -279,7 +279,7 @@ export function registerSessionShareResourceRoutes(input: {
       '/runs/:runId/user-input/:requestId',
       async (request, reply) => {
         const value = z
-          .object({ answers: z.record(z.unknown()) })
+          .object({ answers: z.record(z.string(), z.unknown()) })
           .strict()
           .safeParse(request.body);
         if (!value.success) return sendError(reply, 400, 'USER_INPUT_INVALID');

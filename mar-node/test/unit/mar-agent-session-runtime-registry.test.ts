@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -87,6 +88,7 @@ async function fixture() {
     return use;
   });
   const model: MarAgentRuntimeRequest['model'] = {
+    ...runtimeModelDefaults,
     id: 'fixture',
     name: 'Fixture',
     protocol: 'ANTHROPIC_MESSAGES',

@@ -69,6 +69,13 @@ describe('MCP protocol', () => {
       mcpInstallationInputSchema.parse({
         catalogEntryId: 'mcp-1',
         enabled: true,
+        configuration: {}
+      }).configuration
+    ).toStrictEqual({});
+    expect(
+      mcpInstallationInputSchema.parse({
+        catalogEntryId: 'mcp-1',
+        enabled: true,
         configuration: {
           arguments: ['--browser=chromium'],
           environment: { TOKEN: { secretName: 'MCP_TOKEN' } }

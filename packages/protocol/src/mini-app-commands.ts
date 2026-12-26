@@ -1,8 +1,9 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 import { miniAppVersionSchema } from './mini-apps.js';
 export const miniAppsApiVersion = 2;
 export const marappEndpoint = '/api/node/mini-apps/command';
-const id = z.string().uuid();
+const id = z.guid();
 export const miniAppArtifactSchema = z.object({
   appId: id,
   snapshotId: id,
@@ -71,7 +72,7 @@ export const miniAppCommandSchema = z.union([
 ]);
 export type MiniAppCommand = z.infer<typeof miniAppCommandSchema>;
 export const marappRequestSchema = z.strictObject({
-  userId: z.number().int().positive(),
+  userId: wireInteger.positive(),
   conversationId: z.string().min(1).max(256),
   templateId: z.string().min(1).max(256),
   command: miniAppCommandSchema

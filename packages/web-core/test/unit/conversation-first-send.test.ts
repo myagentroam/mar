@@ -53,6 +53,11 @@ const snapshot: ConversationSnapshot = {
       inputCapabilities: ['TEXT'],
       outputCapabilities: ['TEXT'],
       reasoningEfforts: [],
+      conversationModel: true,
+      subagentModel: false,
+      unifiedCompact: false,
+      titleGeneration: false,
+      codeMode: false,
       hostedWebSearch: false,
       responsesPreviousResponseId: false,
       enabled: true,
@@ -330,13 +335,16 @@ describe('Hosted first message ownership', () => {
   );
 
   it('decodes the create response once and installs the accepted snapshot without decoding it again', async () => {
-    const decode = vi.spyOn(conversationSnapshotSchema, 'safeParse');
+    const decode = vi.spyOn(conversationSnapshotSchema, 'parse');
+    const safeDecode = vi.spyOn(conversationSnapshotSchema, 'safeParse');
     const f = fixture();
     const created = await f.entry.create('create-once');
     expect(decode).toHaveBeenCalledTimes(1);
+    expect(safeDecode).not.toHaveBeenCalled();
     f.workspace.selectConversation('n', 'c', created);
     expect(f.workspace.snapshot.value?.conversation.id).toBe('c');
     expect(decode).toHaveBeenCalledTimes(1);
+    expect(safeDecode).not.toHaveBeenCalled();
   });
 
   it('retries the same first-message creation after a stale catalog refresh arrives after an unknown result', async () => {

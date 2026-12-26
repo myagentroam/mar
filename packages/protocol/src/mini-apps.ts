@@ -1,3 +1,4 @@
+import { wireInteger } from './wire-values.js';
 import { z } from 'zod';
 
 /** A message carries design context, not the frame's theme or component state. */
@@ -34,7 +35,7 @@ export const miniAppColorSchema = z
   .max(64)
   .refine((value) => /^#(?:[a-f\d]{3,4}|[a-f\d]{6}|[a-f\d]{8})$/iu.test(value) || rgb.test(value));
 export const miniAppPaletteSchema = z
-  .record(z.enum(miniAppUiColorNames), miniAppColorSchema)
+  .partialRecord(z.enum(miniAppUiColorNames), miniAppColorSchema)
   .refine((colors) => Object.keys(colors).length > 0);
 export type MiniAppPalette = z.infer<typeof miniAppPaletteSchema>;
 
@@ -110,8 +111,8 @@ export const miniAppManifestSchema = z
     widget: z
       .strictObject({
         entry: path.optional(),
-        width: z.number().int().positive().optional(),
-        height: z.number().int().positive().optional()
+        width: wireInteger.positive().optional(),
+        height: wireInteger.positive().optional()
       })
       .optional(),
     chat: z.boolean().optional(),

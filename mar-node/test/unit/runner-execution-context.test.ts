@@ -1,3 +1,4 @@
+import { runtimeModelDefaults } from './support/runtime-model-defaults.js';
 import { executionActivity } from './support/execution-activity.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { NodeEnvelope, MarAgentRuntimeModelConfiguration } from '@myagentroam/protocol';
@@ -12,6 +13,7 @@ import {
 import { MarAgentManagedRunController } from '../../src/runner/mar-agent/managed-run-controller.js';
 
 const model: MarAgentRuntimeModelConfiguration = {
+  ...runtimeModelDefaults,
   id: 'coding',
   name: 'Coding',
   protocol: 'ANTHROPIC_MESSAGES',
@@ -61,10 +63,15 @@ describe('Runner execution input boundary', () => {
     });
   });
 
-  it('snapshots all MAR values without parsing and preserves model list precedence', () => {
+  it('snapshots all MAR values without parsing and keeps the selected row authoritative in catalog order', () => {
     const wire = {
       marAgentModel: structuredClone(model),
-      marAgentModels: [{ ...model, modelId: 'catalog-first' }, null, { id: 'invalid' }],
+      marAgentModels: [
+        { ...model, id: 'other', modelId: 'first' },
+        { ...model, modelId: 'stale' },
+        null,
+        { id: 'invalid' }
+      ],
       marAgentCompact: { model: { ...model, id: 'compact', modelId: 'coding' }, enabled: true },
       marAgentRuntimeScopeId: 'scope-before',
       searchBackendAvailable: false
@@ -77,12 +84,15 @@ describe('Runner execution input boundary', () => {
     const resolved = resolveMarAgentExecutionInput(marAgentEnvelopeInput(context), 'coding');
     expect(resolved).toMatchObject({
       model: { modelId: 'coding' },
-      models: [{ modelId: 'catalog-first' }],
+      models: [
+        { id: 'other', modelId: 'first' },
+        { id: 'coding', modelId: 'coding' }
+      ],
       compact: { model: { id: 'compact', modelId: 'coding' }, enabled: true },
       searchBackendAvailable: false,
       runtimeScopeId: 'scope-before'
     });
-    expect(resolved?.models).toHaveLength(1);
+    expect(resolved?.models).toHaveLength(2);
     const next = new MarAgentRunner().prepareExecutionContext(wire);
     expect(resolveMarAgentExecutionInput(marAgentEnvelopeInput(next), 'coding')).toMatchObject({
       model: { modelId: 'mutated' },

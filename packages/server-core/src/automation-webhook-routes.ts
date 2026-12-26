@@ -16,7 +16,7 @@ import {
 import { automationWebhookSignature } from './automation-webhook-signature.js';
 import type { AutomationWebhookScope, AutomationWebhookStore } from './automation-webhook-store.js';
 
-const uuid = z.string().uuid();
+const uuid = z.guid();
 const scopeSchema = z.object({
   nodeId: z.string().min(1).max(128),
   workspaceId: z.string().min(1).max(128)

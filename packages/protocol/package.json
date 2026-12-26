@@ -93,6 +93,6 @@
     "test:unit": "vitest run --config vitest.config.mts"
   },
   "dependencies": {
-    "zod": "^3.24.1"
+    "zod": "4.6.7"
   }
 }

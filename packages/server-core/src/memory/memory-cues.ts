@@ -89,7 +89,7 @@ export function reviewCandidates<T extends Pick<MemoryCue, 'keywords' | 'reviewe
   return [...oldest.slice(0, rotation), ...matches].slice(0, cueLimits.review);
 }
 
-const index = z.number().int().positive();
+const index = z.number().refine(Number.isInteger).positive();
 const details = {
   content: z.string().trim().min(1).max(cueLimits.content),
   keywords: z

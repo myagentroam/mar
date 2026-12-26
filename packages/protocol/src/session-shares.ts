@@ -1,3 +1,4 @@
+import { utcTimestamp } from './wire-values.js';
 import { z } from 'zod';
 import { channelDisplayNameSchema } from './composer-tags.js';
 
@@ -19,7 +20,7 @@ export const sessionShareCreateInputSchema = z
   .object({
     nodeId: id,
     workspaceId: id,
-    expiresAt: z.string().datetime().nullable().default(null)
+    expiresAt: utcTimestamp.nullable().default(null)
   })
   .strict();
 export const sessionSharePasswordSchema = z.string().regex(/^[0-9]{6}$/u);

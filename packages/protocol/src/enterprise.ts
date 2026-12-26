@@ -1,3 +1,4 @@
+import { wireInteger, wireUrl } from './wire-values.js';
 import { z } from 'zod';
 
 export const editionSchema = z.enum(['PERSONAL', 'ENTERPRISE']);
@@ -16,7 +17,7 @@ export const enterpriseCapabilitySchema = z
     edition: editionSchema,
     licenseState: licenseStateSchema,
     role: userRoleSchema.nullable(),
-    organizationId: z.number().int().positive().nullable(),
+    organizationId: wireInteger.positive().nullable(),
     managementWritable: z.boolean()
   })
   .strict();
@@ -24,20 +25,20 @@ export type EnterpriseCapability = z.infer<typeof enterpriseCapabilitySchema>;
 
 export const organizationSchema = z
   .object({
-    id: z.number().int().positive(),
+    id: wireInteger.positive(),
     name: z.string().trim().min(1).max(128),
-    parentOrganizationId: z.number().int().positive().nullable(),
-    createdAt: z.number().int().nonnegative(),
-    updatedAt: z.number().int().nonnegative()
+    parentOrganizationId: wireInteger.positive().nullable(),
+    createdAt: wireInteger.nonnegative(),
+    updatedAt: wireInteger.nonnegative()
   })
   .strict();
 
 export const resourceOwnershipSchema = z.discriminatedUnion('ownerType', [
-  z.object({ ownerType: z.literal('PERSONAL'), ownerUserId: z.number().int().positive() }).strict(),
+  z.object({ ownerType: z.literal('PERSONAL'), ownerUserId: wireInteger.positive() }).strict(),
   z
     .object({
       ownerType: z.literal('ORGANIZATION'),
-      ownerOrganizationId: z.number().int().positive()
+      ownerOrganizationId: wireInteger.positive()
     })
     .strict()
 ]);
@@ -54,11 +55,11 @@ export const resourceGrantSchema = z
     networkProxyId: z.string().min(1).max(128).optional(),
     templateId: z.string().min(1).max(128).optional(),
     targetType: z.enum(['USER', 'ORGANIZATION']),
-    targetUserId: z.number().int().positive().optional(),
-    targetOrganizationId: z.number().int().positive().optional(),
-    grantScopeOrganizationId: z.number().int().positive(),
-    createdByUserId: z.number().int().positive(),
-    createdAt: z.number().int().nonnegative()
+    targetUserId: wireInteger.positive().optional(),
+    targetOrganizationId: wireInteger.positive().optional(),
+    grantScopeOrganizationId: wireInteger.positive(),
+    createdByUserId: wireInteger.positive(),
+    createdAt: wireInteger.nonnegative()
   })
   .strict()
   .superRefine((grant, context) => {
@@ -124,9 +125,9 @@ export const oauthProviderInputSchema = z
     name: z.string().trim().min(1).max(128),
     clientId: z.string().min(1).max(512),
     clientSecret: z.string().min(1).max(4096).optional(),
-    authorizationEndpoint: z.string().url(),
-    tokenEndpoint: z.string().url(),
-    userinfoEndpoint: z.string().url(),
+    authorizationEndpoint: wireUrl,
+    tokenEndpoint: wireUrl,
+    userinfoEndpoint: wireUrl,
     scopes: z.array(z.string().min(1).max(128)).max(32),
     pkceMode: z.enum(['REQUIRED', 'SUPPORTED', 'DISABLED']),
     tokenAuthMethod: z.enum(['client_secret_basic', 'client_secret_post', 'client_secret_json']),
@@ -163,10 +164,10 @@ export const auditEventSchema = z
   .object({
     id: z.string().min(1).max(128),
     eventType: z.string().regex(/^[a-z0-9_.-]{1,80}$/),
-    occurredAt: z.number().int().nonnegative(),
+    occurredAt: wireInteger.nonnegative(),
     result: z.enum(['SUCCESS', 'DENIED', 'FAILED']),
     errorCode: z.string().max(80).nullable().optional(),
-    actorUserId: z.number().int().positive().nullable().optional(),
+    actorUserId: wireInteger.positive().nullable().optional(),
     actorUsername: z.string().max(128).nullable().optional(),
     authenticationMethod: z.enum(['PASSWORD', 'OAUTH2', 'SYSTEM']),
     providerId: z.string().max(128).nullable().optional(),
@@ -176,7 +177,7 @@ export const auditEventSchema = z
     targetType: z.string().max(80).nullable().optional(),
     targetId: z.string().max(128).nullable().optional(),
     targetName: z.string().max(256).nullable().optional(),
-    organizationId: z.number().int().positive().nullable().optional(),
+    organizationId: wireInteger.positive().nullable().optional(),
     nodeId: z.string().max(128).nullable().optional(),
     workspaceId: z.string().max(128).nullable().optional(),
     agentSessionId: z.string().max(128).nullable().optional(),

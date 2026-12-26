@@ -32,7 +32,7 @@ const nodeDirectoryResponseSchema = z.object({
         sessionId: z.string().min(1).max(256),
         title: z.string().min(1).max(160),
         runner: runnerNameSchema,
-        lastActivityAt: z.number().int().nonnegative()
+        lastActivityAt: z.number().refine(Number.isInteger).nonnegative()
       })
     )
     .max(MAX_LIMIT),
