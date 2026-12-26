@@ -43,6 +43,7 @@ test(
       'powershell.exe',
       [
         '-NoProfile',
+        '-NonInteractive',
         '-STA',
         '-ExecutionPolicy',
         'Bypass',
@@ -57,8 +58,8 @@ test(
     const fixtureClosed = once(fixture, 'close');
     void fixtureClosed.catch(() => {});
     const fixtureLog = join(fixtureDir, 'fixture-events.log');
-    const waitForLog = async (pattern) => {
-      const deadline = Date.now() + 30_000;
+    const waitForLog = async (pattern, timeoutMs = 30_000) => {
+      const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
         try {
           const text = await readFile(fixtureLog, 'utf8');
@@ -66,13 +67,16 @@ test(
         } catch (error) {
           if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
         }
+        if (fixture.exitCode !== null || fixture.signalCode !== null) break;
         await new Promise((done) => setTimeout(done, 100));
       }
       const events = (await readFile(fixtureLog, 'utf8').catch(() => ''))
         .split(/\r?\n/u)
-        .filter((line) => / POPUP_| TARGET_| FG /u.test(line))
+        .filter((line) => / STARTUP | POPUP_| TARGET_| FG /u.test(line))
         .slice(-10);
-      throw new Error(`fixture log never matched ${pattern}: ${events.join('; ')}`);
+      throw new Error(
+        `fixture log never matched ${pattern} (exit=${fixture.exitCode ?? fixture.signalCode ?? 'running'}): ${events.join('; ') || 'no fixture events'}`
+      );
     };
 
     // Element tokens belong to the snapshot that produced them and a window must
@@ -138,7 +142,9 @@ test(
     let journey, journeyClosed;
     try {
       await once(fixture, 'spawn');
-      const readyLog = await waitForLog(/FORM_READY/);
+      // Cold PowerShell startup and Add-Type compilation precede desktop
+      // input. Give only this phase its own budget, never retry a click.
+      const readyLog = await waitForLog(/FORM_READY/, 90_000);
       await testPopupClick(runtime, readyLog, waitForLog);
       const config = join(output, 'journey-config.json');
       await writeFile(

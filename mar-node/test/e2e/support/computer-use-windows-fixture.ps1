@@ -5,8 +5,18 @@
 # records activation changes and, inside the button handler, the real
 # GetForegroundWindow HWND at the instant the click is delivered. That is the
 # only reliable proof that a background click neither needed nor took focus.
+$ErrorActionPreference = 'Stop'
+$base = if ($env:MAR_CU_FIXTURE_DIR) { $env:MAR_CU_FIXTURE_DIR } else { $env:TEMP }
+$log = Join-Path $base 'fixture-events.log'
+$eventStream = [IO.File]::Open($log, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+$eventWriter = [IO.StreamWriter]::new($eventStream)
+$eventWriter.AutoFlush = $true
+function Note($m) { $eventWriter.WriteLine(("{0} {1}" -f (Get-Date -Format o), $m)) }
+
+Note ("STARTUP host={0} arch={1} interactive={2}" -f $PSVersionTable.PSVersion, $env:PROCESSOR_ARCHITECTURE, [Environment]::UserInteractive)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Note 'STARTUP assemblies-ready'
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -20,15 +30,9 @@ public static class Fg {
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
 }
 '@
+Note 'STARTUP interop-ready'
 # Report physical screen pixels, the units used by the Driver's desktop click.
 [void][Fg]::SetProcessDPIAware()
-$base = if ($env:MAR_CU_FIXTURE_DIR) { $env:MAR_CU_FIXTURE_DIR } else { $env:TEMP }
-$log = Join-Path $base 'fixture-events.log'
-$eventStream = [IO.File]::Open($log, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
-$eventWriter = [IO.StreamWriter]::new($eventStream)
-$eventWriter.AutoFlush = $true
-function Note($m) { $eventWriter.WriteLine(("{0} {1}" -f (Get-Date -Format o), $m)) }
-
 $sentinel = New-Object System.Windows.Forms.Form
 $sentinel.Text = 'mar-cua-sentinel'
 $sentinel.Width = 320; $sentinel.Height = 160
@@ -125,6 +129,7 @@ $form.Add_Deactivate({ Note 'TARGET_DEACTIVATED' })
 
 # Show the sentinel, then raise the target so the target is the active window
 # while the sentinel stays a distinct top-level window.
+Note 'STARTUP showing-windows'
 $sentinel.Show()
 $form.Show()
 $form.Activate()
