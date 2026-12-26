@@ -931,6 +931,22 @@ describe('Node hosted conversation files', () => {
           operations['conversation.runtime.file.describe']!({ ...base, path })
         ).resolves.toMatchObject({ logicalPath: path, displayName: 'a.txt' });
       }
+      for (const path of [
+        '/workspace',
+        '/workspace/files',
+        '/workspace/scratch',
+        '/workspace/output',
+        '/workspace/inbox',
+        '/tmp',
+        '/home/mar',
+        '/home/mar/' + images
+      ])
+        await expect(
+          operations['conversation.runtime.file.describe']!({ ...base, path })
+        ).rejects.toThrow('FILE_IS_DIRECTORY');
+      await expect(
+        read({ ...base, path: '/home/mar/.mar/agent/sessions/other/generated_images' })
+      ).rejects.toThrow('CONVERSATION_FILE_NOT_FOUND');
       for (const path of ['a.txt', 'files/a.txt', 'output/a.txt', 'inbox/a.txt'])
         await expect(read({ ...base, path })).resolves.toMatchObject({
           bytes: Buffer.from('/workspace/files/a.txt')

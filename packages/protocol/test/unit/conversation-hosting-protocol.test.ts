@@ -1425,6 +1425,9 @@ describe('conversation hosting protocol', () => {
         status: 'UPLOADING'
       })
     ).toMatchObject({ status: 'UPLOADING' });
+    expect(nodeErrorSchema.parse({ code: 'FILE_IS_DIRECTORY', extra: true })).toEqual({
+      code: 'FILE_IS_DIRECTORY'
+    });
     expect(nodeErrorSchema.parse({ code: 'CONVERSATION_FILE_NOT_FOUND' })).toEqual({
       code: 'CONVERSATION_FILE_NOT_FOUND'
     });

@@ -674,6 +674,7 @@ export function createWorkspaceFileWorkbenchController(options: {
             frame.worktreePath.value === undefined &&
             frame.repositoryPath === undefined &&
             frame.historySource === undefined &&
+            !frame.isDirectory.value &&
             frame.fileContent.value?.path === path
         )
       : undefined;

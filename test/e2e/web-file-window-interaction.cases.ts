@@ -503,8 +503,10 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
     return report;
   });
   await page.context().route('**/api/workspaces/workspace-1/files/direct-metadata?**', (route) => {
-    if (new URL(route.request().url()).searchParams.get('path') !== '/reports/missing.md')
-      return route.fallback();
+    const target = new URL(route.request().url()).searchParams.get('path');
+    if (target === '/reports')
+      return json(route, { error: { code: 'FILE_IS_DIRECTORY', message: 'Not a file.' } }, 400);
+    if (target !== '/reports/missing.md') return route.fallback();
     return json(route, { error: { code: 'FILE_NOT_FOUND', message: 'File not found.' } }, 404);
   });
   await page.locator('.session-list button').first().click();
@@ -518,7 +520,7 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
       segmentId: 'turn-1:segment:0',
       segmentIndex: 0,
       payload: {
-        text: `[Plain](${path}) [Section](${path}#${fragment}) [Encoded](${path}#${encodeURIComponent(fragment)}) [Unknown heading](${path}#not-found) [Missing](/reports/missing.md#missing) [Invalid](${path}?raw=1#${fragment}) [No destination]() [Jump within message](#local-heading)\n\n${'Body\n\n'.repeat(90)}## Local heading\n\nEnd of message.`,
+        text: `[Plain](${path}) [Section](${path}#${fragment}) [Encoded](${path}#${encodeURIComponent(fragment)}) [Unknown heading](${path}#not-found) [Folder](/reports) [Missing](/reports/missing.md#missing) [Invalid](${path}?raw=1#${fragment}) [No destination]() [Jump within message](#local-heading)\n\n${'Body\n\n'.repeat(90)}## Local heading\n\nEnd of message.`,
         format: 'markdown',
         model: null
       }
@@ -540,6 +542,13 @@ test('Agent Markdown opens absolute files and Chinese headings without browser f
   await message.getByRole('link', { name: 'Unknown heading' }).click();
   await expect(preview.getByRole('heading', { name: 'Report', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
+
+  await message.getByRole('link', { name: 'Folder' }).click();
+  const folder = page.getByRole('dialog', { name: 'reports 文件预览' });
+  await expect(folder.getByRole('status')).toHaveText('文件夹不支持文件预览。');
+  await expect(folder.getByRole('button', { name: /重试|下载/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(folder).toBeHidden();
 
   await message.getByRole('link', { name: 'Missing' }).click();
   const missing = page.getByRole('dialog', { name: 'missing.md 文件预览' });

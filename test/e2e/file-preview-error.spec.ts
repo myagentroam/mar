@@ -86,6 +86,28 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
+test('workspace directory targets offer neither retry nor file actions', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  try {
+    await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+    await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
+      route.fulfill({
+        status: 400,
+        json: { error: { code: 'FILE_IS_DIRECTORY', message: 'Not a file.' } }
+      })
+    );
+    await page.goto(fixture.url + 'file-tabs.html?html-handoff');
+    await page.locator('#open-html-source').click();
+    await expect(page.locator('.file-preview-state p')).toHaveText(
+      'Folders cannot be previewed as files.'
+    );
+    await expect(page.getByRole('button', { name: /Retry|Download file/ })).toHaveCount(0);
+    await expect(page.locator('.mar-ui-message')).toHaveCount(0);
+  } finally {
+    await fixture.close();
+  }
+});
+
 for (const theme of ['vscode-light-2026', 'dark']) {
   test(`file read failure stays inside its file page and retries: ${theme}`, async ({
     page

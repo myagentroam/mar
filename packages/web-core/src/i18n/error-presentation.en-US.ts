@@ -66,6 +66,7 @@ export const errorPresentationEnUS = {
     MAR_AGENT_AUTO_UNSUPPORTED:
       'This Node does not support MAR Agent Auto. Upgrade the Node or explicitly choose Full access.',
     attachmentExpired: 'File has expired',
+    FILE_IS_DIRECTORY: 'Folders cannot be previewed as files.',
     FILE_NOT_FOUND: 'File not found.',
     PERMISSION_DENIED: 'You do not have permission to access this resource.',
     CAPABILITY_UNAVAILABLE: 'This feature is unavailable on the current Node.',

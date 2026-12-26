@@ -5,7 +5,10 @@ import { ref, shallowRef, watch } from 'vue';
 import type { ScopedHttpService } from './scoped-http-service.js';
 import type { AdminState } from './admin-auth-service.js';
 import { createConversationFileDownloadService } from './conversation-file-download-service.js';
-import { createConversationFileReader } from './conversation-file-service.js';
+import {
+  createConversationFileReader,
+  describeConversationLink
+} from './conversation-file-service.js';
 import { createStandaloneFileConnection } from './standalone-file-connection.js';
 import {
   createConversationFileWindow,
@@ -170,7 +173,10 @@ export function createStandaloneConversationFiles(
   ) {
     const id = key(nodeId, conversationId);
     const reader = readers.get(id) ?? readerFor(http, nodeId, conversationId, activeWorker);
-    const file = await reader.describeFile(reference, signal);
+    const file = link
+      ? await describeConversationLink(reader, reference, signal)
+      : await reader.describeFile(reference, signal);
+    if (!file) return;
     signal.throwIfAborted();
     if (link && isHtmlFile(file.relativePath)) {
       windows.open(conversationPreviewUrl(nodeId, file, {}, 'html'));

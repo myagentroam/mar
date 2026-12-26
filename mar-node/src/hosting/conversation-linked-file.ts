@@ -29,7 +29,7 @@ export async function resolveConversationLink(
     : /^(files|output|inbox|scratch)\//u.test(logicalPath)
       ? '/workspace/' + logicalPath
       : '/workspace/files/' + logicalPath;
-  const canonical = absolute.replace(/^\/workspace\/(?:inbox|output)\//u, '/workspace/files/');
+  const canonical = absolute.replace(/^\/workspace\/(?:inbox|output)(?=\/|$)/u, '/workspace/files');
   // The common case (also every HTML site resource) needs no scratch setup or template query.
   const persistent = '/workspace/files/';
   if (canonical.startsWith(persistent)) {
@@ -60,6 +60,13 @@ export async function resolveConversationLink(
       physicalPath: paths.sandboxHomeDirectory,
       writable: true
     });
+  // Mount roots are directories in the sandbox, not children to resolve on the host.
+  if (
+    canonical === '/workspace' ||
+    canonical === sourceWorkspacePath ||
+    mounts.some((m) => canonical === m.logicalPath)
+  )
+    throw new Error('FILE_IS_DIRECTORY');
   const mount = mounts
     .filter((m) => canonical.startsWith(m.logicalPath + '/'))
     .sort((a, b) => b.logicalPath.length - a.logicalPath.length)[0];

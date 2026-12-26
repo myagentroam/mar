@@ -87,6 +87,7 @@ import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
 import { errorMessage } from '../../util/error-presentation.js';
+import { describeConversationLink } from '../../service/conversation-file-service.js';
 import type { ConversationFileReference } from '../../util/conversation-file-reference.js';
 import { useConversationAside } from './conversation-aside.js';
 import ConversationHtmlBrowser from './ConversationHtmlBrowser.vue';
@@ -1646,19 +1647,21 @@ async function openLinkedFile(
   const order = ++nextOpen;
   const attachmentId = conversationAttachmentId(path);
   const active = () => current() && (external || sequence === linkSequence);
-  const lookup = props.workspace
-    .describeFile(attachmentId ?? { path }, relatedFilesController.signal)
-    .catch((error: unknown) => {
-      if (active())
-        showMessage(
-          attachmentId && errorCode(error) === 'CONVERSATION_FILE_NOT_FOUND'
-            ? translate('errors.attachmentExpired')
-            : conversationErrorMessage(error),
-          'error',
-          error
-        );
-      return undefined;
-    });
+  const lookup = describeConversationLink(
+    props.workspace,
+    attachmentId ?? { path },
+    relatedFilesController.signal
+  ).catch((error: unknown) => {
+    if (active())
+      showMessage(
+        attachmentId && errorCode(error) === 'CONVERSATION_FILE_NOT_FOUND'
+          ? translate('errors.attachmentExpired')
+          : conversationErrorMessage(error),
+        'error',
+        error
+      );
+    return undefined;
+  });
   const present = async () => {
     const file = await lookup;
     if (file && active())

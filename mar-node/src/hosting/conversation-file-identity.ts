@@ -46,6 +46,8 @@ export async function openRegularFile(path: string) {
   try {
     // Hosted output can come from a sandbox; enforce its existing regular-file and link policy.
     const metadata = await handle.stat();
+    // Classify the opened handle, not a second path lookup that can race a replacement.
+    if (metadata.isDirectory()) throw new Error('FILE_IS_DIRECTORY');
     assertRegularFileMetadata(metadata);
     return { handle, metadata };
   } catch (error) {

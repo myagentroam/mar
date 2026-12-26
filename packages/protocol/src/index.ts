@@ -5109,6 +5109,7 @@ const FIXED_PUBLIC_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   COMPUTER_REMOTE_DISABLED: 'Remote Computer Use is disabled in the target Node configuration.',
   COMPUTER_USE_DISABLED:
     'Computer Use is off on the target Node. Enable Computer Use in Node details.',
+  FILE_IS_DIRECTORY: 'The requested path is a folder, not a file.',
   FILE_REVEAL_INVALID: 'The Workspace file manager target is invalid.',
   FILE_RELAY_UNAVAILABLE:
     'The Node file connection is unavailable. Check that the Node and Server run the same release.',
@@ -5306,6 +5307,7 @@ export const nodeErrorSchema = z.object({
     'RUNNER_PROFILE_INVALID',
     'RUNNER_COMMAND_UNSUPPORTED',
     'FILE_NOT_FOUND',
+    'FILE_IS_DIRECTORY',
     'FILE_NOT_REGULAR',
     'FILE_TOO_LARGE',
     'FILE_ENCODING_UNSUPPORTED',

@@ -17,8 +17,25 @@ import {
   type ConversationUploadPurpose,
   type ConversationUpload
 } from '@myagentroam/protocol';
+import { errorCode } from '../util/api-error.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import type { createConversationFileDownloadService } from './conversation-file-download-service.js';
+
+/** A link can name a directory; only file metadata can start a preview or popup. */
+export async function describeConversationLink(
+  reader: Pick<ReturnType<typeof createConversationFileReader>, 'describeFile'>,
+  reference: ConversationFileReference,
+  signal: AbortSignal
+) {
+  // Directory-only syntax is not a valid logical file request. Keep the original link intact.
+  if (typeof reference !== 'string' && /(?:^|\/)(?:\.{1,2})?$/u.test(reference.path)) return;
+  try {
+    return await reader.describeFile(reference, signal);
+  } catch (error) {
+    if (typeof reference !== 'string' && errorCode(error) === 'FILE_IS_DIRECTORY') return undefined;
+    throw error;
+  }
+}
 
 interface FileTarget {
   readonly nodeId: string;

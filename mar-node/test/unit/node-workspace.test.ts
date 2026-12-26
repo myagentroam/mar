@@ -937,7 +937,7 @@ describe('Node path and reconnection safety', () => {
       content: 'secret',
       encoding: 'utf-8'
     });
-    await expect(readAbsoluteTextFile(outside)).rejects.toThrow('FILE_NOT_REGULAR');
+    await expect(readAbsoluteTextFile(outside)).rejects.toThrow('FILE_IS_DIRECTORY');
     await expect(readAbsoluteTextFile('relative.txt')).rejects.toThrow('FILE_PATH_ESCAPE');
   });
 

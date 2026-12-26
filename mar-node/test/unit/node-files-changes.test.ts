@@ -275,6 +275,13 @@ describe('Node Files and Changes fixed operations', () => {
     const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
     const connector = connectorFor(database);
 
+    await mkdir(join(root, 'docs.v1'));
+    await expect(
+      operation(connector, 'workspace.file.direct.metadata', {
+        workspaceId: workspace.id,
+        path: 'docs.v1'
+      })
+    ).rejects.toThrow('FILE_IS_DIRECTORY');
     const metadata = (await operation(connector, 'workspace.file.direct.metadata', {
       workspaceId: workspace.id,
       path: 'payload.bin'
@@ -741,7 +748,7 @@ describe('Node Files and Changes fixed operations', () => {
         workspaceId: workspace.id,
         path: temporaryRoot
       })
-    ).rejects.toThrow('FILE_NOT_REGULAR');
+    ).rejects.toThrow('FILE_IS_DIRECTORY');
     await expect(
       operation(connector, 'workspace.file.content.read', {
         workspaceId: workspace.id,

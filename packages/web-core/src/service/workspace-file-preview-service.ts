@@ -1,6 +1,6 @@
 import type { WorkspaceDirectFileIdentity } from '../model/workspace-direct-file.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
-import { readonly, ref, shallowRef } from 'vue';
+import { computed, readonly, ref, shallowRef } from 'vue';
 import type { createWorkspaceFileAccessService } from './workspace-file-access-service.js';
 import type {
   WorkspaceFilePreviewContent,
@@ -75,6 +75,7 @@ export function createWorkspaceFilePreviewService(input: {
       contentUrl: readonly(state.contentUrl),
       loading: readonly(state.loading),
       error: readonly(state.error),
+      isDirectory: computed(() => errorCode(state.error.value) === 'FILE_IS_DIRECTORY'),
       downloading: readonly(state.downloading)
     };
   }

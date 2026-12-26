@@ -327,6 +327,11 @@ function isWorkspaceUploadTemporaryName(name: string): boolean {
   );
 }
 
+function assertPreviewFile(metadata: Stats): void {
+  if (metadata.isDirectory()) throw new Error('FILE_IS_DIRECTORY');
+  if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+}
+
 export async function readWorkspaceTextFile(
   workspaceRoot: string,
   requestedPath: string,
@@ -351,7 +356,7 @@ export async function readWorkspaceTextFile(
     throw new Error('FILE_RANGE_INVALID');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
   const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
-  if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+  assertPreviewFile(metadata);
   const source = await readTextFileBytes(file, metadata.size, 'FILE_TOO_LARGE');
   const revision = createHash('sha256').update(source).digest('hex');
   const binary = source.includes(0) || !isValidUtf8(source);
@@ -454,7 +459,7 @@ export async function readWorkspaceFileContentRange(
     throw new Error('FILE_RANGE_INVALID');
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
   const { path: file, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
-  if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+  assertPreviewFile(metadata);
   return {
     path: relative(root, file).split(sep).join('/'),
     ...(await readOpenedFileRange(file, offset, limit, revisionMode))
@@ -510,7 +515,7 @@ export async function readFileForImagePreview(
   const handle = await open(path, 'r');
   try {
     const metadata = await handle.stat();
-    if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+    assertPreviewFile(metadata);
     return await readImagePreviewBytes(handle, metadata.size, maxFileBytes);
   } finally {
     await handle.close();
@@ -524,7 +529,7 @@ async function resolveFileContentSource(requestedPath: string, workspaceRoot: st
   }
   const root = await resolveRegisteredWorkspaceRoot(workspaceRoot);
   const { path, metadata } = await resolveWorkspaceEntryMetadata(root, requestedPath);
-  if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+  assertPreviewFile(metadata);
   return { path, metadata };
 }
 
@@ -573,7 +578,7 @@ export async function readOpenedFileRange(
       )
         throw new Error('FILE_PREVIEW_UNAVAILABLE');
     }
-    if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+    assertPreviewFile(metadata);
     if (offset > metadata.size) throw new Error('FILE_RANGE_INVALID');
     const length = Math.min(limit, metadata.size - offset);
     const source = Buffer.allocUnsafe(length);
@@ -707,7 +712,7 @@ async function resolveAbsoluteFile(
     throw error;
   });
   const metadata = await lstat(file);
-  if (!metadata.isFile()) throw new Error('FILE_NOT_REGULAR');
+  assertPreviewFile(metadata);
   return { file, metadata };
 }
 

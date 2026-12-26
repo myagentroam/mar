@@ -486,11 +486,16 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
         <FilePreviewLoading v-else class="workspace-comparison-loading" />
       </WorkspaceFilePageFrame>
       <template v-for="preview in filePageFrames" :key="preview.id">
+        <FilePreviewState
+          v-if="tab.id === preview.id && preview.isDirectory.value"
+          v-show="active"
+          :message="translate('errors.FILE_IS_DIRECTORY')"
+        />
         <WorkspaceTextFilePage
           :quote-target="props.quoteTargetFor?.(tab)"
           :quote-origin="tab.kind === 'HISTORY_TEXT' ? 'HISTORY' : 'WORKING_TREE'"
           :quote-revision="tab.commit"
-          v-if="
+          v-else-if="
             tab.id === preview.id &&
             preview.fileContent.value !== undefined &&
             previewKindFor(preview) === 'text'

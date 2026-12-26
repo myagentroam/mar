@@ -1042,6 +1042,27 @@ describe('Node hosted conversation files', () => {
     await refreshed.done;
     expect(Buffer.concat(current).equals(bytes.subarray(0, 400_000))).toBe(true);
   });
+  it('distinguishes linked folders from extensionless files and unsafe links', async () => {
+    const fixture = await fileFixture();
+    try {
+      const conversationId = await createConversation(fixture);
+      const { filesDirectory } = fixture.store.pathsForConversation(7, conversationId);
+      await mkdir(join(filesDirectory, 'project.v1'));
+      await writeFile(join(filesDirectory, 'Makefile'), 'all:');
+      await symlink('project.v1', join(filesDirectory, 'alias'));
+      const describe = (path: string) =>
+        fixture.service.operations()['conversation.runtime.file.describe']!({
+          conversationId,
+          path: '/workspace/files/' + path,
+          __requestUserId: 7
+        });
+      await expect(describe('project.v1')).rejects.toThrow('FILE_IS_DIRECTORY');
+      await expect(describe('Makefile')).resolves.toMatchObject({ displayName: 'Makefile' });
+      await expect(describe('alias')).rejects.toThrow('CONVERSATION_FILE_INVALID');
+    } finally {
+      await fixture.service.dispose();
+    }
+  });
   it('reads the current regular file when its size changes after projection', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);

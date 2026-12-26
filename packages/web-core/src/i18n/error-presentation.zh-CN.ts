@@ -48,6 +48,7 @@ export const errorPresentationZhCN = {
     SESSION_PROMPT_INVALID: '会话提示词须为不超过 20000 个字符的文本；留空可清除。',
     MAR_AGENT_AUTO_UNSUPPORTED: '此 Node 不支持 MAR Agent Auto。请升级 Node，或明确选择完全访问。',
     attachmentExpired: '文件已过期',
+    FILE_IS_DIRECTORY: '文件夹不支持文件预览。',
     FILE_NOT_FOUND: '文件不存在。',
     PERMISSION_DENIED: '没有访问此资源的权限。',
     CAPABILITY_UNAVAILABLE: '当前 Node 暂不支持此功能。',

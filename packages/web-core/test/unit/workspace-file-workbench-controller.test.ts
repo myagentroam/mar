@@ -335,6 +335,22 @@ it('opens previews independently of a slow reveal and prevents its late failure 
     owner.dispose();
   }
 });
+it('rechecks a directory on a new open instead of caching it as file content', async () => {
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('FILE_IS_DIRECTORY'))
+    .mockResolvedValueOnce(markdownNavigationRange());
+  const { owner } = markdownNavigationFixture(read);
+  try {
+    await owner.openFile('report.md');
+    expect(owner.frames.value[0]?.isDirectory.value).toBe(true);
+    await owner.openFile('report.md');
+    expect(owner.frames.value).toHaveLength(1);
+    expect(owner.frames.value[0]?.fileContent.value?.content).toContain('## First');
+  } finally {
+    owner.dispose();
+  }
+});
 it('shows an unknown-extension tab while its bounded content read is pending', async () => {
   const target = { nodeId: 'node', workspaceId: 'workspace' };
   const bytes = new TextEncoder().encode('plain text');

@@ -282,6 +282,47 @@ downloadTest(
     expect(requests.at(-1)).toBe('');
   }
 );
+test('Hosted directory links skip previews without hiding invalid file errors', async ({
+  page
+}) => {
+  const turn = conversationHistoryTurn('session-1', 'Files');
+  turn.items.push({
+    ...turn.items[0]!,
+    id: 'folder-link',
+    kind: 'assistant_message',
+    payload: {
+      text: '[Folder](/workspace/files/endless-watch/) [Project](/workspace/files/endless-watch) [Invalid](/workspace/files/broken)',
+      format: 'markdown',
+      model: null
+    }
+  });
+  const metadata = '**/conversations/conversation-1/files/metadata?*';
+  const paths: (string | null)[] = [];
+  await page.route(metadata, (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path');
+    paths.push(path);
+    const code =
+      path === '/workspace/files/endless-watch' ? 'FILE_IS_DIRECTORY' : 'CONVERSATION_FILE_INVALID';
+    return route.fulfill({
+      status: 400,
+      json: { error: { code, message: 'Not a regular file.', requestId: 'folder-test' } }
+    });
+  });
+  await openHostedSend(page, { historyTurns: [turn] });
+  await page.getByRole('link', { name: 'Folder', exact: true }).click();
+  const project = page.getByRole('link', { name: 'Project', exact: true });
+  for (const external of [false, true]) {
+    const response = page.waitForResponse(metadata);
+    await project.click({ modifiers: external ? ['ControlOrMeta'] : [] });
+    await (await response).finished();
+  }
+  await page.getByRole('link', { name: 'Invalid', exact: true }).click();
+  await expect(page.locator('.mar-message--error')).toHaveCount(1);
+  await expect(page.locator('.mar-message--error')).toContainText('CONVERSATION_FILE_INVALID');
+  expect(paths).not.toContain('/workspace/files/endless-watch/');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(page.context().pages()).toHaveLength(1);
+});
 test('Hosted Markdown renders sibling images relative to its temporary directory', async ({
   page
 }) => {
