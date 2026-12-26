@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, open, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { benchmarkDesktop } from './support/computer-use-benchmark.mjs';
 
 // Opt-in real-desktop E2E on Linux. It starts its own Xvfb display, observes
 // root pointer events with xev, and uses xmessage windows as fixtures.
@@ -196,6 +197,7 @@ test(
       // Sizes come from the Driver itself.
       assert.equal(value.screen.width, value.desktop.width);
       assert.equal(value.screen.height, value.desktop.height);
+      await benchmarkDesktop('mar-cua-linux-fixture', { ...env, MAR_CUA_XVFB: env.DISPLAY });
     } finally {
       for (const child of children) child.kill();
     }

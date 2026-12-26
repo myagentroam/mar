@@ -31,9 +31,7 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
   }
   const skill = marctlHostSkill(environment)!;
   expect(skill.requiredTools).toEqual(['run_command']);
-  expect(skill.description).toContain(
-    'session settings (model, effort, title, and persistent prompts)'
-  );
+  expect(skill.description).toContain('manage MAR Agent session settings');
   expect(skill.description).toContain('Workspace scheduled tasks');
   expect(skill.description).toContain('discover authorized MAR Nodes');
   expect(skill.description).toContain('execute commands or transfer files on those Nodes');
@@ -45,9 +43,10 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     'Use native agent_* tools for Agent discovery, creation, communication, observation, waiting and stopping.',
     'Do not switch to marctl when a native operation fails.',
     'Use marctl agents show [<id>] --json to read model and effort',
+    'agents rename changes the title',
     'agents prompt get/set/clear manage persistent instructions',
     'Omit the Session ID to use the current Session',
-    'schedule list [--current | --session <session-id>]',
+    'marctl agents automation list [--current | --session <session-id>]',
     'marctl nodes lists authorized Nodes',
     'marctl computer <node> <existing-output-directory> for a remote Computer Use desktop',
     'code is an async JavaScript function body for the native Cua script engine',
@@ -103,8 +102,13 @@ it('documents native method signatures and resolved values on separate lines', a
     ['app.where()', '`{pid, window_id?}`'],
     ['app.click(on, {button?, count?', 'action receipt'],
     ['app.waitFor({role?, name?, text?, nth?}', '`{ok: true, observed, waited_ms}`'],
-    ['app.zoom([x1, y1, x2, y2]', 'JPEG attachment'],
-    ["cua.call('get_cursor_position')", '`{x, y, source?}`']
+    [
+      "cua.call('get_desktop_state', {metadata_only: 'display'})",
+      '`{width, height, scale_factor?}`'
+    ],
+    ["cua.call('get_desktop_state', {metadata_only: 'pointer'})", '`{x, y, source?}`'],
+    ["cua.call('click', {scope: 'desktop', button: 'none'", 'physical pointer'],
+    ["app.getState({include_screenshot: true, screenshot_format: 'jpeg'", 'JPEG attachment']
   ]) {
     const line = apiLines.find((entry) => entry.startsWith('- `' + signature));
     expect(line?.split(' → '), signature).toHaveLength(2);

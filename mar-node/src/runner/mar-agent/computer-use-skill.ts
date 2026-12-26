@@ -41,11 +41,11 @@ An exception that escapes the script stops it. Captures already made remain avai
 - \`app.query({role?, name?, text?} = {})\` → up to 50 matching rows with \`window: {window_id, title}\` and fields such as \`role\`, \`label\` and \`value\`; \`text\` searches display-only rows, not actionable elements. Only rows with \`element_token\` are actionable by token.
 - \`app.waitFor({role?, name?, text?, nth?}, {gone?, value?, value_contains?, enabled?, selected?, timeout_ms?} = {})\` → \`{ok: true, observed, waited_ms}\` when the condition holds; throws otherwise. \`observed\` is a string or null. Supply at least one of \`role\`, \`name\` or \`text\`; \`nth\` selects a zero-based match for value, enabled or selected checks, which cannot be combined with \`gone: true\`.
 - \`app.verify(predicate | predicates, {timeout_ms?, stable_samples?, include_screenshot?} = {})\` → \`{status, stable, elapsed_ms, samples, predicates}\`; \`status\` is \`'satisfied'\`, \`'unsatisfied'\` or \`'unknown'\`. Example predicate: \`{element: {selector: {role: 'button', label_contains: 'Save'}, exists: true}}\`.
-- \`app.zoom([x1, y1, x2, y2] | {x1, y1, x2, y2})\` → \`{width, height, format, mime_type}\` plus a JPEG attachment; corners are in the window's screenshot pixels, and the returned dimensions describe the output image, not the input rectangle.
+- \`app.getState({include_screenshot: true, screenshot_format: 'jpeg', max_image_dimension: 128})\` → window state plus a JPEG attachment on macOS only. On Linux and Windows omit \`screenshot_format\` for PNG. The size cap applies to the longer edge; use the returned screenshot dimensions.
 
 ### Window input
 \`on\` is a point \`[x, y]\` or \`{x, y}\` in the window screenshot, an \`element_token\` string, a row number from this App's last snapshot, or a selector \`{role?, name?, nth?}\`. Supported targets and delivery options depend on the action and OS. Pass \`undefined\` for an omitted target when passing a third argument.
-- \`app.click(on, {button?, count?, modifier?, from_zoom?} = {})\` → action receipt; \`button\` is \`'left'\`, \`'right'\` or \`'middle'\`; \`count\` is the number of clicks.
+- \`app.click(on, {button?, count?, modifier?, coordinate_space?} = {})\` → action receipt; \`button\` is \`'left'\`, \`'right'\` or \`'middle'\`; \`count\` is the number of clicks.
 - \`app.doubleClick(on, options = {})\` → action receipt for a double click.
 - \`app.rightClick(on, options = {})\` → action receipt for a right click.
 - \`app.typeText(text, on?, options = {})\` → action receipt; \`text\` is a string and \`on\` may be omitted for the focused target.
@@ -57,15 +57,15 @@ An exception that escapes the script stops it. Captures already made remain avai
 
 Where supported, input options accept \`delivery_mode\`: omit it for Cua's background-preferred default; \`'background'\` rules out escalation even if the operator enabled it, and \`'foreground'\` explicitly uses foreground input.
 
-The Driver requires a capture of the target window before accepting a window-coordinate click. Pin \`cua.getApp({pid, windowId})\` to the window you captured, then use a point from that window's screenshot, e.g. \`app.click({x, y})\`. Do not use coordinates from a desktop screenshot or from another window, even within the same app. If a dialog has its own window ID, target and capture that window. Refresh the screenshot if the frame is no longer valid or the layout changes. For a point picked from an \`app.zoom\` image, pass \`from_zoom: true\` to the click.
+The Driver requires a capture of the target window before accepting a window-coordinate click. Pin \`cua.getApp({pid, windowId})\` to the window you captured, then use a point from that window's screenshot, e.g. \`app.click({x, y})\`. Do not use coordinates from a desktop screenshot or from another window, even within the same app. If a dialog has its own window ID, target and capture that window. Refresh the screenshot if the frame is no longer valid or the layout changes. If the screenshot was resized after capture, pass \`coordinate_space: {width, height}\` with the dimensions of the image you used.
 
 Some background routes require accessibility. Rebuilding the accessibility snapshot of the same window invalidates the old element token; a screenshot-only read does not rebuild it. If an action replaces or closes a window, the window list can show that transition without reading the old window.
 
 ### Driver tools without a dedicated script method
 - \`cua.call(name, args = {})\` → the named, script-allowed Driver tool's native result; \`args\` is a JSON object.
-- \`cua.call('get_cursor_position')\` → desktop pointer \`{x, y, source?}\`.
-- \`cua.call('get_screen_size')\` → desktop size \`{width, height, scale_factor?}\`.
-- \`cua.call('move_cursor', {scope: 'desktop', x, y})\` → action receipt for moving the physical pointer to primary-display screenshot coordinates.
+- \`cua.call('get_desktop_state', {metadata_only: 'pointer'})\` → desktop pointer \`{x, y, source?}\`.
+- \`cua.call('get_desktop_state', {metadata_only: 'display'})\` → desktop size \`{width, height, scale_factor?}\`.
+- \`cua.call('click', {scope: 'desktop', button: 'none', x, y})\` → action receipt for moving the physical pointer without pressing a button. Use primary-display screenshot coordinates; omit \`count\` and \`capture_id\`.
 
 \`cua.computer.target\` is the platform string, not a function.
 

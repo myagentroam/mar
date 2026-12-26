@@ -286,7 +286,7 @@ async function toImages(
     const data = frame.dataBase64;
     if (typeof data !== 'string' || data.length === 0) continue;
     const bytes = Buffer.from(data, 'base64');
-    // Preserve the native format; zoom adds JPEGs rather than window PNGs.
+    // Preserve the native format; window screenshots may be JPEGs or PNGs.
     const size =
       frame.mimeType === 'image/jpeg'
         ? await sharp(bytes)
@@ -321,10 +321,6 @@ function objectOf(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
-}
-
-function stringOr(value: unknown, fallback: string): string {
-  return typeof value === 'string' && value.length > 0 ? value : fallback;
 }
 
 function nullableString(value: unknown): string | null {

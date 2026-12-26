@@ -27,6 +27,7 @@ import {
   unexpectedNpmPackageFiles
 } from '../../scripts/check-release-artifacts.mjs';
 import {
+  computerRuntimeFiles,
   stageAllComputerUseRuntimes,
   stageComputerUseRuntime
 } from '../../scripts/stage-computer-use-runtime.mjs';
@@ -475,6 +476,13 @@ test('Computer Use release staging copies a locked runtime and writes a hash man
       )
     );
     assert.deepEqual(persisted, manifest);
+    assert.deepEqual(await computerRuntimeFiles(staged), manifest.files);
+    await writeFile(join(staged, entry), 'changed');
+    assert.notDeepEqual(await computerRuntimeFiles(staged), manifest.files);
+    await writeFile(join(staged, entry), 'runtime');
+    await writeFile(join(staged, 'extra.node'), 'unexpected');
+    assert.notDeepEqual(await computerRuntimeFiles(staged), manifest.files);
+    await rm(join(staged, 'extra.node'));
 
     await writeFile(join(source, entry), 'replacement');
     await assert.rejects(stageComputerUseRuntime({ ...input, runtimeVersion: '' }, directory), {

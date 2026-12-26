@@ -1,6 +1,6 @@
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool.rs
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool.rs
-@@ -43,6 +43,9 @@
+@@ -41,6 +41,9 @@
  };
  
  mod engine;
@@ -10,33 +10,32 @@
  
  use engine::{FailureKind, HostCall, HostError, Limits};
  
-@@ -72,6 +75,8 @@
+@@ -70,6 +73,7 @@
      "launch_app",
      "list_apps",
      "list_windows",
-+    "get_cursor_position",
-+    "get_screen_size",
++    "get_desktop_state",
      "get_window_state",
      "verify_state",
-     "zoom",
-@@ -161,7 +166,7 @@
-                 the app shows, a retry); use run_steps for a fixed list of steps.\n\n\
-                 The script is the body of an async function: use `await`, and `return` a JSON \
-                 value. It runs in a sandbox with no filesystem, network, process, timers or \
--                environment; the only API is `cua`:\n\
-+                environment. Use `mar.screenshot()` for the primary display, or `cua`:\n\
-                 - `await cua.getApp(\"TextEdit\" | \"com.apple.TextEdit\" | {pid, windowId})` → \
-                 app (follows the app's frontmost window unless a windowId is given)\n\
-                 - `await cua.launch(nameOrBundleId)` → app; `cua.listApps()`, \
-@@ -212,6 +217,7 @@
-                         "maximum": MAX_TIMEOUT_MS,
-                         "description": "Wall-time limit. Default 30000."
-                     },
-+                    "mar_capture_directory": {"type": "string"},
-                     "max_calls": {
-                         "type": "integer",
-                         "minimum": 1,
-@@ -255,6 +261,7 @@
+ ];
+@@ -140,7 +144,7 @@
+         name: RUN_SCRIPT_TOOL.into(),
+         description: "Run an async JavaScript function body for loops, branches or checks between actions. For a \
+             fixed sequence use run_steps. Await calls and return a JSON value. The sandbox provides \
+-            `cua` only (no filesystem, network, process, timers or environment). Normal session, \
++            `cua` and `mar.screenshot()`, `mar.save()`, `mar.display()` (no filesystem, network, process, timers or environment). Normal session, \
+             permission and approval checks apply. Failed calls throw CuaError.\n\
+             \n\
+             `cua.getApp(nameOrBundleId | {pid,windowId})` follows the frontmost window unless pinned. \
+@@ -179,6 +183,7 @@
+                     "maximum": MAX_TIMEOUT_MS,
+                     "description": "Wall-time limit. Default 30000."
+                 },
++                "mar_capture_directory": {"type": "string"},
+                 "max_calls": {
+                     "type": "integer",
+                     "minimum": 1,
+@@ -222,6 +227,7 @@
      timeout: Duration,
      max_calls: u32,
      session: Option<String>,
@@ -44,7 +43,7 @@
  }
  
  impl Request {
-@@ -264,7 +271,7 @@
+@@ -231,7 +237,7 @@
              !key.starts_with('_')
                  && !matches!(
                      key.as_str(),
@@ -53,7 +52,7 @@
                  )
          }) {
              return Err(format!("unknown field `{key}`"));
-@@ -298,6 +305,11 @@
+@@ -265,6 +271,11 @@
              script: script.to_owned(),
              timeout: Duration::from_millis(timeout_ms),
              max_calls,
@@ -65,7 +64,7 @@
              session: object
                  .get("_public_session_label")
                  .and_then(Value::as_str)
-@@ -354,6 +366,7 @@
+@@ -321,6 +332,7 @@
      }
  
      let mut api = Api::new(registry, request.session.clone(), deadline);
@@ -73,7 +72,7 @@
      let mut log: Vec<CallRecord> = Vec::new();
      let hard_stop = deadline + SHUTDOWN_GRACE;
      let outcome = loop {
-@@ -386,13 +399,39 @@
+@@ -353,13 +365,39 @@
              }
          }
      };
@@ -115,7 +114,7 @@
  }
  
  /// Executes the script's operations through the registry.
-@@ -402,6 +441,7 @@
+@@ -369,6 +407,7 @@
      session: Option<String>,
      deadline: Instant,
      images: Vec<Content>,
@@ -123,7 +122,7 @@
  }
  
  impl<'a> Api<'a> {
-@@ -412,6 +452,7 @@
+@@ -379,6 +418,7 @@
              session,
              deadline,
              images: Vec::new(),
@@ -131,7 +130,7 @@
          }
      }
  
-@@ -423,7 +464,7 @@
+@@ -390,7 +430,7 @@
              ));
          };
          // Runtime-private fields are never reachable from a script.
@@ -140,7 +139,7 @@
              return Err(HostError::new(
                  format!("`{key}` is reserved and cannot be set"),
                  "invalid_args",
-@@ -456,6 +497,10 @@
+@@ -423,6 +463,10 @@
                  tokio::time::sleep_until(until.into()).await;
                  Ok(Value::Null)
              }
@@ -151,15 +150,15 @@
              "get_app" => self.get_app(args).await,
              "find" => self.find(args).await,
              "wait_for" => self.wait_for(args).await,
-@@ -492,6 +537,7 @@
-             crate::step_pacing::scope(pacing, self.registry.invoke(tool, Value::Object(args)))
-                 .await;
+@@ -457,6 +501,7 @@
+         let result =
+             crate::pacing::scope(pacing, self.registry.invoke(tool, Value::Object(args))).await;
          let mut text = String::new();
 +        let mut capture_id = None;
          for content in &result.content {
              match content {
                  Content::Text { text: part, .. } => {
-@@ -501,9 +547,13 @@
+@@ -466,9 +511,13 @@
                      text.push_str(part);
                  }
                  Content::Image { .. } => {
@@ -176,7 +175,7 @@
                      }
                  }
              }
-@@ -534,6 +584,9 @@
+@@ -499,6 +548,9 @@
          if !text.is_empty() && value.get("text").is_none() {
              value["text"] = json!(clip(&text, CALL_TEXT_LIMIT));
          }
@@ -188,7 +187,7 @@
  
 --- a/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool/prelude.js
 +++ b/libs/cua-driver/rust/crates/cua-driver-core/src/script_tool/prelude.js
-@@ -167,6 +167,20 @@
+@@ -164,6 +164,20 @@
  
    const appFrom = (info, pinned) => new App({ ...info, pinned });
  
@@ -315,45 +314,3 @@
 +        (json!(files), images, warning)
 +    }
 +}
---- a/libs/cua-driver/rust/crates/platform-windows/src/input/mouse.rs
-+++ b/libs/cua-driver/rust/crates/platform-windows/src/input/mouse.rs
-@@ -572,7 +572,9 @@ fn send_click_synthesized_mods_impl(
-     modifiers: &[&str],
-     mode: ClickMode,
- ) -> Result<()> {
--    let activate = mode != ClickMode::NonActivating;
-+    // Desktop clicks let Windows route the screen point without changing focus first.
-+    let activate = mode == ClickMode::Window;
-+    let restack = mode == ClickMode::NonActivating;
-     let target = HWND(target as *mut _);
-     if target.0.is_null() {
-         bail!("invalid target hwnd");
-@@ -695,8 +697,8 @@ fn send_click_synthesized_mods_impl(
-         } else {
-             None
-         };
--        let noactivate = (!activate).then(|| crate::input::NoActivateGuard::arm(target));
--        if !activate {
-+        let noactivate = restack.then(|| crate::input::NoActivateGuard::arm(target));
-+        if restack {
-             let _ = SetWindowPos(
-                 target,
-                 Some(HWND_TOPMOST),
-@@ -764,7 +766,7 @@ fn send_click_synthesized_mods_impl(
-         } else {
-             40
-         }));
--        if !was_topmost && !activate {
-+        if !was_topmost && restack {
-             let _ = SetWindowPos(
-                 target,
-                 Some(HWND_NOTOPMOST),
-@@ -775,7 +777,7 @@ fn send_click_synthesized_mods_impl(
-                 SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-             );
-         }
--        if !activate {
-+        if restack {
-             if !prev_fg.0.is_null() && prev_fg != target {
-                 let _ = SetWindowPos(
-                     prev_fg,

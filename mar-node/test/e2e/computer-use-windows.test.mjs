@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { benchmarkDesktop } from './support/computer-use-benchmark.mjs';
 import { pathToFileURL } from 'node:url';
 
 // Opt-in physical-desktop E2E. Never run alongside human desktop input.
@@ -62,7 +63,9 @@ test(
         try {
           const text = await readFile(fixtureLog, 'utf8');
           if (pattern.test(text)) return text;
-        } catch {}
+        } catch (error) {
+          if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error;
+        }
         await new Promise((done) => setTimeout(done, 100));
       }
       throw new Error(`fixture log never matched ${pattern}`);
@@ -102,10 +105,10 @@ test(
       "const arm = sentinelTree.elements.find((e) => e.role === 'Button' && e.label === 'Hold foreground');",
       "await cua.call('click', { pid: sentinel.pid, window_id: sentinel.window_id, element_token: arm.element_token, delivery_mode: 'background' });",
       'await cua.sleep(150);',
-      "const before = await cua.call('get_cursor_position', {});",
+      "const before = await cua.call('get_desktop_state', {metadata_only: 'pointer'});",
       "const background = await cua.call('click', { ...target, element_token: button.token, count: 1, delivery_mode: 'background' });",
       'await cua.sleep(500);',
-      "const after = await cua.call('get_cursor_position', {});",
+      "const after = await cua.call('get_desktop_state', {metadata_only: 'pointer'});",
       'return {',
       '  typed: typed.value,',
       '  route: background.route ?? null, effect: background.effect ?? null,',
@@ -265,6 +268,7 @@ test(
         ),
         'the dispatched script receipt was dropped on cancellation'
       );
+      await benchmarkDesktop('mar-cua-fixture');
     } finally {
       try {
         if (journey && journey.exitCode === null) {

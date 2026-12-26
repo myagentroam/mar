@@ -75,7 +75,7 @@ describe('Computer Use Session task flow', () => {
     adapter.run = {
       report: report({
         value: { moved: true },
-        calls: [call('move_cursor')],
+        calls: [call('click')],
         console: ['hello'],
         driverCalls: 1
       }),
@@ -84,7 +84,8 @@ describe('Computer Use Session task flow', () => {
     };
     const current = session(adapter);
     current.attach('run-1');
-    const code = 'await cua.call("move_cursor", { x: 10, y: 20 }); return { moved: true };';
+    const code =
+      'await cua.call("click", { scope: "desktop", button: "none", x: 10, y: 20 }); return { moved: true };';
     const result = await current.call({ code, timeoutMs: 2_000 }, signal());
     expect(result.status).toBe('COMPLETED');
     if (result.status !== 'COMPLETED') throw new Error('unreachable');

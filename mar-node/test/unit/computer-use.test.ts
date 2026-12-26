@@ -129,7 +129,7 @@ describe('Computer Use core', () => {
     adapter.run = {
       report: report({
         value: { ok: true },
-        calls: [{ call: 1, op: 'move_cursor', line: 2, ok: true, ms: 0, detail: 'moved' }],
+        calls: [{ call: 1, op: 'click', line: 2, ok: true, ms: 0, detail: 'moved' }],
         console: ['log'],
         driverCalls: 1
       }),
@@ -143,7 +143,7 @@ describe('Computer Use core', () => {
     expect(ran.script?.console).toEqual(['log']);
     // Native receipt rows survive unchanged: `call` is the sequence number.
     expect(ran.script?.calls).toEqual([
-      { call: 1, op: 'move_cursor', line: 2, ok: true, ms: 0, detail: 'moved' }
+      { call: 1, op: 'click', line: 2, ok: true, ms: 0, detail: 'moved' }
     ]);
     expect(ran.completed).toBe(true);
     expect(ran.images).toHaveLength(1);

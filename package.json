@@ -16,6 +16,8 @@
     "test:smoke": "node --import tsx scripts/test-e2e.mjs --smoke",
     "test": "pnpm test:unit && pnpm test:e2e",
     "check:versions": "node scripts/product-versions.mjs",
+    "computer-runtime:check": "pnpm check:versions && pnpm --filter @myagentroam/node typecheck && pnpm --filter @myagentroam/node exec vitest run --config vitest.config.mts test/unit/computer-use test/unit/remote-computer-pipe.test.ts test/unit/mar-agent-host-skills.test.ts && node --test --test-name-pattern=Computer.Use test/unit/product-build.test.mjs",
+    "computer-runtime:accept": "node scripts/accept-computer-runtime.mjs",
     "computer-runtime:prepare": "node scripts/prepare-computer-use-runtime.mjs",
     "test:discover": "node scripts/discover-tests.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",

@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { describe, expect, it, vi } from 'vitest';
 import { CuaDriverAdapter } from '../../src/computer-use/cua-adapter.js';
 import { ComputerUseProvider } from '../../src/computer-use/provider.js';
@@ -8,6 +9,37 @@ vi.mock('../../src/computer-use/indicator.js', () => ({
 }));
 
 describe('Computer Use Driver dispatch', () => {
+  it('preserves window JPEG bytes and reads their actual dimensions after a PNG', async () => {
+    const pixels = sharp({ create: { width: 13, height: 7, channels: 3, background: 'red' } });
+    const images = [
+      { mimeType: 'image/png', dataBase64: (await pixels.png().toBuffer()).toString('base64') },
+      {
+        mimeType: 'image/jpeg',
+        dataBase64: (await pixels.resize(8, 4).jpeg().toBuffer()).toString('base64')
+      }
+    ];
+    const fixture = await createTransientDriverFixture({ failFirst: false, images });
+    const adapter = new CuaDriverAdapter({ runtimeDirectory: fixture.directory });
+    try {
+      const result = await adapter.runScript({
+        code: 'return 1;',
+        timeoutMs: 1000,
+        signal: new AbortController().signal,
+        createCaptureDirectory: async () => fixture.directory
+      });
+      expect(result.images).toEqual([
+        { ...images[0], width: 13, height: 7 },
+        { ...images[1], width: 8, height: 4 }
+      ]);
+    } finally {
+      try {
+        await adapter.close();
+      } finally {
+        await fixture.remove();
+      }
+    }
+  });
+
   it.each(['win32', 'linux', 'darwin'] as const)(
     'dispatches repeated scripts on %s without probing and returns native failures',
     async (platformName) => {

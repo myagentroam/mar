@@ -47,14 +47,14 @@ const desktop = await mar.screenshot();
 const desktopFile = await mar.save(desktop);
 await mar.display(window);
 await mar.display(desktop);
-const screen = await cua.call('get_screen_size', {});
-const before = await cua.call('get_cursor_position', {});
+const screen = await cua.call('get_desktop_state', {metadata_only: 'display'});
+const before = await cua.call('get_desktop_state', {metadata_only: 'pointer'});
 // Physically click through the visible indicator's bottom edge onto the X11 root.
 await cua.call('click', {scope:'desktop', x:11, y:desktop.screenshot_height - 2});
 const goal = { x: 700, y: 240 };
-await cua.call('move_cursor', { ...goal, scope: 'desktop' });
+await cua.call('click', { ...goal, scope: 'desktop', button: 'none' });
 await cua.sleep(250);
-const after = await cua.call('get_cursor_position', {});
+const after = await cua.call('get_desktop_state', {metadata_only: 'pointer'});
 console.log('cursor', before.x, before.y, '->', after.x, after.y);
 return {
   desktopFile,
@@ -200,33 +200,35 @@ try {
       };
     })
   };
-  const zoomed = await binding.call(
+  const encoded = await binding.call(
     {
       name: 'mcp__mar_computer__exec',
       arguments: {
         code: `const app = await cua.getApp({title: 'mar-cua-linux-fixture'});
           await app.getState({include_screenshot: true});
-          return await app.zoom([10, 10, 80, 80]);`
+          return await app.getState({include_screenshot: true, include_accessibility_tree: false, max_image_dimension: 180});`
       }
     },
     signal
   );
-  assert.equal(zoomed.data.script?.ok, true, zoomed.content);
-  const zoom = zoomed.data.script.value;
+  assert.equal(encoded.data.script?.ok, true, encoded.content);
+  const frame = encoded.data.script.value;
   assert.deepEqual(
-    zoomed.images.map(({ mimeType }) => mimeType),
-    ['image/png', 'image/jpeg']
+    encoded.images.map(({ mimeType }) => mimeType),
+    ['image/png', 'image/png']
   );
-  const image = zoomed.images[1];
-  const jpeg = Buffer.from(image.dataBase64, 'base64');
-  assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+  const image = encoded.images[1];
+  const png = Buffer.from(image.dataBase64, 'base64');
+  assert.equal(png.readUInt32BE(0), 0x89504e47);
+  assert.ok(encoded.images[0].width > image.width);
   assert.ok(image.width > 0 && image.height > 0);
-  assert.deepEqual([image.width, image.height], [zoom.width, zoom.height]);
+  assert.deepEqual([image.width, image.height], [frame.screenshot_width, frame.screenshot_height]);
+  assert.deepEqual([image.width, image.height], [180, 65]);
   const timedOut = await binding.call(
     {
       name: 'mcp__mar_computer__exec',
       arguments: {
-        code: "await cua.call('get_cursor_position', {}); await cua.sleep(1500);",
+        code: "await cua.call('get_desktop_state', {metadata_only: 'pointer'}); await cua.sleep(1500);",
         timeoutMs: 500
       }
     },
@@ -234,7 +236,7 @@ try {
   );
   assert.equal(timedOut.data.outcome, 'OUTCOME_UNKNOWN', timedOut.content);
   assert.equal(timedOut.data.script?.error?.kind, 'timeout', timedOut.content);
-  assert.equal(timedOut.data.script.calls[0]?.op, 'get_cursor_position', timedOut.content);
+  assert.equal(timedOut.data.script.calls[0]?.op, 'get_desktop_state', timedOut.content);
   assert.equal(timedOut.images, undefined);
   report.timeout = timedOut.data;
 

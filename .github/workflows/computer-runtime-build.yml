@@ -7,6 +7,10 @@ on:
         description: Prepare and smoke-test only the two macOS candidates
         type: boolean
         default: false
+      baseline:
+        description: Exact previous Runtime version (X.Y.Z) to run desktop acceptance after a full build. Leave empty for build only.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -16,13 +20,14 @@ jobs:
     name: Prepare ${{ matrix.target }}
     # Match upstream Cua's macOS 26 SDK (required by the Swift Metal bridge).
     runs-on: ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","win32-x64":"windows-2025","win32-arm64":"windows-11-arm","darwin-x64":"macos-26-intel","darwin-arm64":"macos-26"}')[matrix.target] }}
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.baseline != '' && 60 || 35 }}
     strategy:
       fail-fast: false
       matrix:
         target: ${{ inputs.macos_only && fromJSON('["darwin-x64", "darwin-arm64"]') || fromJSON('["linux-x64", "linux-arm64", "win32-x64", "win32-arm64", "darwin-x64", "darwin-arm64"]') }}
     env:
       TARGET: ${{ matrix.target }}
+      MAR_TEST_RUN_ID: cua-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
       CARGO_BUILD_JOBS: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,6 +37,16 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+
+      - name: Check desktop acceptance inputs
+        if: inputs.baseline != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.baseline }}
+          MAC_ONLY: ${{ inputs.macos_only }}
+        run: |
+          [[ "$MAC_ONLY" == false ]] || { echo 'Desktop acceptance requires a full build'; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 
       - name: Prepare with the upstream Linux ABI baseline
         if: runner.os == 'Linux'
@@ -118,3 +133,47 @@ jobs:
           path: ${{ matrix.target }}.tgz
           if-no-files-found: error
           compression-level: 0
+
+      # Desktop acceptance is opt-in. Test the exact tarball already uploaded,
+      # never the mutable build directory or a second compilation.
+      - name: Unpack the candidate and exact published baseline
+        if: inputs.baseline != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.baseline }}
+        run: |
+          mkdir -p test/runs/candidate test/runs/baseline
+          tar -xzf "$TARGET.tgz" -C test/runs/candidate
+          cd test/runs/baseline
+          archive=$(npm pack --ignore-scripts --silent "@myagentroam/computer-runtime-$TARGET@$VERSION")
+          tar -xzf "$archive" package/runtime package/package.json
+          node -e "require('node:assert/strict').equal(require('./package/runtime/manifest.json').runtimeVersion,process.env.VERSION)"
+      - name: Prepare the isolated X11 desktop tools
+        if: inputs.baseline != '' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb x11-utils libxtst6 libxi6
+      - name: Build the consuming Node from the same commit
+        if: inputs.baseline != ''
+        shell: bash
+        run: |
+          npm install --global "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile
+          pnpm --filter @myagentroam/node... build
+          pnpm computer-runtime:check
+      - name: Exercise the managed desktop and compare native timings
+        if: inputs.baseline != ''
+        shell: bash
+        env:
+          MAR_CUA_BUILD_RUN: ${{ github.run_id }}
+          MAR_TEST_DESKTOP_EXCLUSIVE: '1'
+          MAR_COMPUTER_USE_RUNTIME_SOURCE_ROOT: test/runs/candidate
+        run: pnpm computer-runtime:accept -- --baseline test/runs/baseline/package/runtime
+      - name: Upload metrics only, never captures or desktop logs
+        if: ${{ always() && inputs.baseline != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: computer-accept-${{ matrix.target }}
+          path: mar-node/test/runs/cua-accept-*/summary.json
+          if-no-files-found: warn

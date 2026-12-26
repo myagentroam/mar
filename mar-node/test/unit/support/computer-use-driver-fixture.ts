@@ -4,7 +4,9 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CUA_DRIVER_ENTRY } from '../../../src/computer-use/cua-adapter.js';
 
-export async function createTransientDriverFixture(options: { failFirst?: boolean } = {}) {
+export async function createTransientDriverFixture(
+  options: { failFirst?: boolean; images?: { mimeType: string; dataBase64: string }[] } = {}
+) {
   const directory = await mkdtemp(join(tmpdir(), 'mar-cua-driver-'));
   const remove = () => rm(directory, { recursive: true, force: true });
   try {
@@ -29,7 +31,7 @@ export const CuaDriver = {
             structuredJson: JSON.stringify(failed
               ? { ok: false, error: { kind: 'exception', op: 'list_windows' } }
               : { ok: true, value: 1 }),
-            images: []
+            images: ${JSON.stringify(options.images ?? [])}
           };
         }
         throw new Error('Unexpected tool: ' + name);

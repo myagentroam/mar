@@ -63,7 +63,7 @@ describe('remote Computer Use pipe', () => {
     }));
     const f = fixture(call);
     f.pipe.write(Buffer.from('{"code":"first"}\n{"co'));
-    f.pipe.write(Buffer.from('de\":\"second\"}\n'));
+    f.pipe.write(Buffer.from('de":"second"}\n'));
     f.pipe.end();
     await expect(f.exit).resolves.toBe(0);
     expect(f.bind).toHaveBeenCalledOnce();
@@ -88,7 +88,7 @@ describe('remote Computer Use pipe', () => {
       expect(Buffer.from(frame.payload)).toEqual(png);
   });
 
-  it('normalizes a native zoom JPEG for the PNG-only CLI without changing capture order', async () => {
+  it('normalizes a native window JPEG for the PNG-only CLI without changing capture order', async () => {
     const jpeg = await sharp({ create: { width: 3, height: 2, channels: 3, background: 'red' } })
       .jpeg()
       .toBuffer();
