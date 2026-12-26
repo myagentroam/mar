@@ -2015,7 +2015,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     inset: var(--mar-sidebar-header-height) auto 0 0;
     width: min(300px, calc(100vw - 48px));
     border: 0;
-    border-right: 1px solid var(--mar-border-strong);
+    border-right: 1px solid var(--mar-workbench-divider);
     box-shadow: 10px 0 24px var(--mar-shadow-medium);
     transform: translateX(-104%);
     visibility: hidden;
