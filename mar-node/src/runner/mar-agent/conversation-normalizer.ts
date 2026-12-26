@@ -29,8 +29,31 @@ import {
   agentOperationAction,
   agentOperationPresentation
 } from '../../orchestration/agent-network/agent-operation-presentation.js';
-import { NODE_NOTIFICATION_TOOL_NAME, NODE_DELIVERY_TOOL_NAME } from '../../mcp/naming.js';
+import {
+  NODE_MCP,
+  NODE_NOTIFICATION_TOOL_NAME,
+  NODE_DELIVERY_TOOL_NAME
+} from '../../mcp/naming.js';
 import { whiteboardOperationPresentation } from '../../orchestration/whiteboard/whiteboard-presentation.js';
+
+/** Per hosted execution. Presentation hides Code Mode children, so classify before projection.
+ * A standalone computation counts, but a wrapper around a Goal read does not. */
+export class HostedGoalProgress {
+  private readonly cells = new Set<string>();
+  private worked = false;
+
+  observe(event: AgentEvent) {
+    if (this.worked || event.type !== 'tool.started') return;
+    if (event.toolName === 'run_code') this.cells.add(event.callId);
+    else if (event.toolName === NODE_MCP.goal.tools.get) {
+      if (event.parentCallId) this.cells.delete(event.parentCallId);
+    } else if (event.toolName !== 'thought' && event.toolName !== 'run_code_wait')
+      this.worked = true;
+  }
+  get progressed() {
+    return this.worked || this.cells.size > 0;
+  }
+}
 
 /** A live user item uses the same receipt as Catalog history, not event delivery time. */
 export function marInputTime(timestamp?: string): number | undefined {

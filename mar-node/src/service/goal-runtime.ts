@@ -304,14 +304,13 @@ const goalReadToolNames = new Set([
   `mcp__${NODE_MCP.goal.name}__${NODE_MCP.goal.tools.get}`
 ]);
 
-export function isGoalProgressItem(item: unknown, tools: 'mcp' | 'local' = 'mcp'): boolean {
+export function isGoalProgressItem(item: unknown): boolean {
   if (!isPlainRecord(item) || typeof item.kind !== 'string') return false;
   if (item.kind === 'command_execution' || item.kind === 'file_change') return true;
   if (item.kind !== 'tool_call' || !isPlainRecord(item.payload)) return false;
   const toolName = item.payload.toolName;
   return (
     typeof toolName === 'string' &&
-    !(tools === 'local' && toolName === NODE_MCP.goal.tools.get && !item.payload.namespace) &&
     !goalReadToolNames.has(toolName) &&
     !(item.payload.namespace === NODE_MCP.goal.name && toolName === NODE_MCP.goal.tools.get)
   );

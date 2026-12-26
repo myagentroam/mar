@@ -688,10 +688,7 @@ export class ConversationRuns {
             notificationId: `approval:${this.options.nodeId()}:${conversation.id}:${runId}:${id}`
           }),
         onPerformance: runtimeEvents.emit,
-        onEvent: (event) => {
-          goalTurn?.observe(event);
-          runtimeEvents.emit(event);
-        }
+        onEvent: runtimeEvents.emit
       };
       // Enforce reductions before the SDK can write. Increases wait for acceptance so a
       // failed start cannot spend space that the old template would not allow.
@@ -1582,10 +1579,7 @@ export class ConversationRuns {
     userId: number,
     conversationId: string,
     run: ConversationRuntimeRun,
-    completion: {
-      readonly status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
-      readonly completedAt: number;
-    },
+    completion: Awaited<ConversationRuntimeHandle['completion']>,
     unprojectedTitle: Promise<string | undefined> | undefined,
     memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = [],
     automation?: ConversationAutomation,
@@ -1593,7 +1587,8 @@ export class ConversationRuns {
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
     const continuingGoal = goalTurn?.finish(
-      expectedInterruption === 'replace' ? 'REPLACED' : completion.status
+      expectedInterruption === 'replace' ? 'REPLACED' : completion.status,
+      completion.goalProgress
     );
     if (completion.status === 'INTERRUPTED' && expectedInterruption === undefined) {
       this.goals.clear(conversationId);

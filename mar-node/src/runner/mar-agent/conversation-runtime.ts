@@ -64,6 +64,7 @@ import type {
 } from '../../hosting/runtime-contracts.js';
 import {
   marInputTime,
+  HostedGoalProgress,
   MarAgentConversationNormalizer,
   type MarAgentGeneratedImageArtifact,
   type MarAgentNormalizedItem
@@ -452,6 +453,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
     }
     const startedAt = this.#now();
     let settled = false;
+    const goalProgress = input.goal ? new HostedGoalProgress() : undefined;
     const normalizer = new MarAgentConversationNormalizer(
       hostedFilePolicy(input.sourceWorkspacePath)
     );
@@ -525,6 +527,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       let finished = false;
       try {
         for await (const event of execution) {
+          goalProgress?.observe(event);
           sandbox?.observe(event);
           if (this.#recordSystemStatus !== undefined)
             observeMarAgentCompactEvent(event, this.#compactStarts, this.#recordSystemStatus);
@@ -558,6 +561,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         titleInputCommitted.resolve(false);
         await automaticTitle;
         return {
+          ...(goalProgress ? { goalProgress: goalProgress.progressed } : {}),
           status:
             result.status === 'completed'
               ? ('SUCCEEDED' as const)

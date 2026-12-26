@@ -6,6 +6,7 @@ import {
   historyEntries,
   host
 } from './support/node-conversation-mar-agent-runtime-fixture.js';
+import { ConversationGoals } from '../../src/hosting/conversation-goals.js';
 import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { randomUUID } from 'node:crypto';
@@ -522,6 +523,85 @@ describe('MAR Agent hosted conversation runtime', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it.each([false, true])(
+    'retires a Goal after three read-only SDK runs with code mode %s',
+    async (codeMode) => {
+      const root = await mkdtemp(join(tmpdir(), 'mar-chat-goal-idle-'));
+      const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+      let round = 0;
+      const runtime = new MarAgentConversationRuntime({
+        generateTitle: async () => undefined,
+        createAgent: (options) =>
+          createAgentWithAdapter(options, (configuration) => ({
+            configuration,
+            async *start(request): AsyncIterable<ModelEvent> {
+              if (round++ % 2 === 0) {
+                const work = round === 5;
+                const command = { command: 'echo verified', login: false, permission: null };
+                const read = 'observe.result(await tools.get_goal({}));';
+                const code = work
+                  ? read + `observe.result(await tools.run_command(${JSON.stringify(command)}));`
+                  : read;
+                yield {
+                  type: 'client_tool.call',
+                  callId: 'check-' + round,
+                  name: codeMode ? 'run_code' : work ? 'run_command' : 'get_goal',
+                  arguments: codeMode ? { code, permission: null } : work ? command : {}
+                };
+                yield { type: 'completed', reason: 'tool_use' };
+                return;
+              }
+              expect(JSON.stringify(request.messages)).toContain(
+                round === 6 ? 'verified' : 'retryRequired'
+              );
+              yield { type: 'text.completed', itemId: 'answer-' + round, text: 'Still checking.' };
+              yield { type: 'completed', reason: 'completed' };
+            }
+          }))
+      });
+      try {
+        const workspaceDirectory = join(root, 'workspace');
+        await mkdir(workspaceDirectory);
+        const base = {
+          conversationId: 'chat',
+          workspaceDirectory,
+          homeDirectory: join(root, 'home'),
+          systemInstruction: 'Hosted.',
+          models: [{ ...model, codeMode }],
+          pathMounts: [],
+          processExecutor: directLocalProcessExecutor
+        };
+        const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+        goals.start('chat', randomUUID(), 'Check results', async (turn) => {
+          const handle = await runtime.startRun({
+            ...base,
+            sessionId,
+            clientMessageId: turn.clientMessageId,
+            prompt: turn.prompt,
+            userPrompt: turn.userPrompt,
+            attachmentIds: [],
+            access: 'auto',
+            modelId: model.id,
+            temporaryDirectory: root,
+            webAccess: false,
+            goal: turn.tools,
+            reserveExecution: turn.reserve
+          });
+          const result = await handle.completion;
+          expect(result.status).toBe('SUCCEEDED');
+          return turn.finish(result.status, result.goalProgress);
+        });
+        // Two idle runs, real work, then three idle runs. Only the last one retires the Goal.
+        for (let i = 0; i < 6; i++) expect(await goals.claim('chat')!.run()).toBe(i < 5);
+        expect(round).toBe(12);
+        expect(goals.active('chat')).toBe(false);
+      } finally {
+        goals.close();
+        await runtime.dispose();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  );
   it.each([false, true])('exposes scoped hosted Goal tools with code mode %s', async (codeMode) => {
     const root = await mkdtemp(join(tmpdir(), 'mar-chat-goal-'));
     let round = 0;

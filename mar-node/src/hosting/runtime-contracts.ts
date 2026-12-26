@@ -62,6 +62,7 @@ export interface ConversationRuntimeHandle {
   /** Resolves with the durable SDK title independently of the Run's terminal result. */
   readonly automaticTitle?: Promise<string | undefined>;
   readonly completion: Promise<{
+    readonly goalProgress?: boolean;
     readonly status: 'SUCCEEDED' | 'FAILED' | 'INTERRUPTED';
     readonly completedAt: number;
   }>;

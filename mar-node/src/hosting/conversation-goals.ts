@@ -1,14 +1,8 @@
-import { isPlainRecord } from '../util/records.js';
 import { randomUUID } from 'node:crypto';
 import { composerVisibleText } from '@myagentroam/protocol';
 import { composerResourceInputTags } from '../service/composer-message-input.js';
-import {
-  GoalRuntime,
-  goalCommandState,
-  publicGoalHistoryText,
-  isGoalProgressItem
-} from '../service/goal-runtime.js';
-import type { ConversationRuntimeEvent, ConversationRuntimeRunInput } from './runtime-contracts.js';
+import { GoalRuntime, goalCommandState, publicGoalHistoryText } from '../service/goal-runtime.js';
+import type { ConversationRuntimeRunInput } from './runtime-contracts.js';
 
 export interface HostedGoalTurn {
   readonly clientMessageId: string;
@@ -17,8 +11,10 @@ export interface HostedGoalTurn {
   readonly userPrompt: string;
   readonly tools: NonNullable<ConversationRuntimeRunInput['goal']>;
   reserve(): void;
-  observe(event: ConversationRuntimeEvent): void;
-  finish(status: 'SUCCEEDED' | 'INTERRUPTED' | 'FAILED' | 'REPLACED'): boolean;
+  finish(
+    status: 'SUCCEEDED' | 'INTERRUPTED' | 'FAILED' | 'REPLACED',
+    progressed?: boolean
+  ): boolean;
 }
 type Launch = (turn: HostedGoalTurn) => Promise<unknown>;
 interface Revision {
@@ -106,7 +102,6 @@ export class ConversationGoals {
       }, 15_000);
     };
     let reserved = false;
-    let progressed = false;
     const turn: HostedGoalTurn = {
       clientMessageId: first ? revision.clientMessageId : randomUUID(),
       first,
@@ -129,15 +124,7 @@ export class ConversationGoals {
         this.runtime.recordTurn(id);
         this.publish(id);
       },
-      observe(event) {
-        if (
-          event.kind === 'ITEM' &&
-          isPlainRecord(event.payload) &&
-          isGoalProgressItem(event.payload.item, 'local')
-        )
-          progressed = true;
-      },
-      finish: (status) => {
+      finish: (status, progressed = false) => {
         if (!current()) return false;
         delete revision.turn;
         if (status === 'REPLACED' && this.active(id)) return true;
