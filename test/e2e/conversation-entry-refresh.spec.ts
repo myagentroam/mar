@@ -1110,12 +1110,28 @@ test('folds user text after ten rendered lines and copies the entire message', a
   await expect.poll(lines).toBeGreaterThan(10);
   await expect(toggle).toHaveText('Show more');
   await expect(toggle).toBeInViewport();
-  const offset = await toggle.evaluate((el) => {
-    const button = el.getBoundingClientRect();
-    const preview = el.parentElement!.getBoundingClientRect();
-    return (button.left + button.right - preview.left - preview.right) / 2;
-  });
-  expect(Math.abs(offset)).toBeLessThan(1);
+  const checkToggle = async () => {
+    const layout = await toggle.evaluate((button) => {
+      const item = button.closest('.user_message')!;
+      const text = item.querySelector('.conversation-message')!;
+      const preview = item.querySelector('.detail-preview-window')!.getBoundingClientRect();
+      const actions = item.querySelector('.conversation-message-actions')!.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return {
+        above: rect.top - preview.bottom,
+        below: actions.top - rect.bottom,
+        offset: rect.left - text.getBoundingClientRect().left,
+        smaller:
+          parseFloat(getComputedStyle(button).fontSize) <
+          parseFloat(getComputedStyle(text).fontSize)
+      };
+    });
+    expect(Math.abs(layout.offset)).toBeLessThan(1);
+    expect(layout.smaller).toBe(true);
+    expect(layout.above).toBeCloseTo(0, 0);
+    expect(layout.below).toBeCloseTo(4, 0);
+  };
+  await checkToggle();
   const visibleLines = () =>
     message
       .locator('.detail-preview-window')
@@ -1128,6 +1144,7 @@ test('folds user text after ten rendered lines and copies the entire message', a
   await toggle.press('Enter');
   await expect(toggle).toHaveText('Show less');
   await expect.poll(visibleLines).toBe(await lines());
+  await checkToggle();
   await toggle.click();
   await expect.poll(visibleLines).toBe(8);
   await page.setViewportSize({ width: 1440, height: 900 });

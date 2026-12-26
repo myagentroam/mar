@@ -142,11 +142,12 @@ onBeforeUnmount(() => {
 .is-user-message .detail-preview-window.is-collapsed {
   max-height: 8lh;
 }
-.is-user-message {
-  display: grid;
-}
+/* Keep the message toggle on its own line without an extra inline baseline gap. */
 .is-user-message > .detail-preview-toggle {
-  justify-self: center;
+  display: flex;
+  width: fit-content;
+  margin-top: 0;
+  font-size: var(--mar-font-size-detail);
 }
 .detail-preview-toggle {
   --mar-ui-action-icon-size: 1em;
