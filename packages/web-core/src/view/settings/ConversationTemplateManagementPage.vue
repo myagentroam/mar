@@ -9,7 +9,6 @@ import { MarTag, type TagProps } from '@myagentroam/mar-ui/tag';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
-import { MarLink } from '@myagentroam/mar-ui/link';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createUuid } from '../../util/uuid.js';
@@ -891,13 +890,6 @@ onMounted(() => {
       </MarTable>
     </template>
     <div v-show="!sorting" class="mar-table-actions">
-      <MarLink
-        v-if="documentationAvailable"
-        :href="developmentGuidePath"
-        target="_blank"
-        rel="noopener noreferrer"
-        >{{ translate('conversationTemplates.developmentGuide') }}</MarLink
-      >
       <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load()">{{
         translate('conversationTemplates.refresh')
       }}</MarButton>
@@ -922,6 +914,16 @@ onMounted(() => {
         :disabled="eligibleNodes.length === 0"
         @click="openCreate"
         >{{ translate('conversationTemplates.add') }}</MarButton
+      >
+      <MarButton
+        v-if="documentationAvailable"
+        tag="a"
+        link
+        :href="developmentGuidePath"
+        icon="external-link"
+        target="_blank"
+        rel="noopener noreferrer"
+        >{{ translate('conversationTemplates.developmentGuide') }}</MarButton
       >
     </div>
     <MarAlert
@@ -1105,13 +1107,6 @@ onMounted(() => {
                 :value="workspace.id"
               />
             </MarSelect>
-            <MarLink
-              v-if="documentationAvailable"
-              :href="developmentGuidePath"
-              target="_blank"
-              rel="noopener noreferrer"
-              >{{ translate('conversationTemplates.developmentGuide') }}</MarLink
-            >
           </MarFormItem>
           <MarFormItem :label="translate('conversationTemplates.name')" prop="name">
             <MarInput v-model="draft.name" maxlength="128" show-word-limit />

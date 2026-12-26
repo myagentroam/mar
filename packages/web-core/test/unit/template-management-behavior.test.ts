@@ -85,6 +85,12 @@ function fixture() {
 function button(view: ReturnType<typeof renderComponent>, label: string) {
   return view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
 }
+function developmentGuidePaths(view: ReturnType<typeof renderComponent>, label: string) {
+  return view
+    .findAll('a')
+    .filter((link) => textContent(link).trim() === label)
+    .map((link) => link.props.href);
+}
 beforeEach(() => {
   i18n.global.locale.value = 'en-US';
   vi.stubGlobal('Document', class {});
@@ -105,18 +111,19 @@ afterEach(() => {
 });
 
 describe('Template management component behavior', () => {
-  it('links to the development guide from the list and source form in the current language', async () => {
+  it('links to the development guide in the current language from the list only', async () => {
     const view = renderComponent(Page, { request: fixture(), writable: true, nodes: [] });
     try {
       await flushComponent();
+      const label = 'Conversation Template Development Guide';
       const english = '/docs/en-US/administration/template-workspace-maintenance';
-      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([english]);
+      expect(developmentGuidePaths(view, label)).toEqual([english]);
       await trigger(button(view, 'Edit'), 'onClick');
-      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([english, english]);
+      expect(developmentGuidePaths(view, label)).toEqual([english]);
       i18n.global.locale.value = 'zh-CN';
       await flushComponent();
       const chinese = '/docs/administration/template-workspace-maintenance';
-      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([chinese, chinese]);
+      expect(developmentGuidePaths(view, '对话模板开发手册')).toEqual([chinese]);
     } finally {
       view.unmount();
     }
@@ -135,7 +142,9 @@ describe('Template management component behavior', () => {
     try {
       await flushComponent();
       await trigger(button(view, 'Edit'), 'onClick');
-      expect(view.findAll('MarLink')).toHaveLength(0);
+      expect(developmentGuidePaths(view, 'Conversation Template Development Guide')).toHaveLength(
+        0
+      );
     } finally {
       view.unmount();
     }

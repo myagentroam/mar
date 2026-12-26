@@ -77,20 +77,32 @@ test.beforeEach(async ({ page }) => {
   await page.goto(`${fixture.url}management-page.html?area=templates&locale=en-US`);
 });
 
-test('The development guide opens without closing the template form', async ({ page, context }) => {
+test('The development guide opens from the toolbar after New template, not from either form', async ({
+  page,
+  context
+}) => {
   const name = 'Conversation Template Development Guide';
   const path = '/docs/en-US/administration/template-workspace-maintenance';
   await context.route(`**${path}`, (route) =>
     route.fulfill({ contentType: 'text/html', body: `<h1>${name}</h1>` })
   );
-  await expect(page.getByRole('link', { name })).toHaveAttribute('href', path);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  const dialog = page.getByRole('dialog');
-  const link = dialog.getByRole('link', { name });
-  const [manual] = await Promise.all([page.waitForEvent('popup'), link.press('Enter')]);
+  const create = page.getByRole('button', { name: 'New template', exact: true });
+  const link = page.getByRole('link', { name });
+  await expect(link).toHaveAttribute('href', path);
+  await create.focus();
+  await page.keyboard.press('Tab');
+  await expect(link).toBeFocused();
+  const [manual] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('Enter')]);
   await expect(manual.getByRole('heading', { name })).toBeVisible();
-  await expect(dialog).toBeVisible();
   await manual.close();
+  await create.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('link', { name })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('link', { name })).toHaveCount(0);
 });
 
 test('Administrators reorder the full active directory, cancel or save', async ({ page }) => {
