@@ -1,11 +1,13 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Conversations, Tools, and Notifications
 
 ## Read messages and previews
+
+If your message takes up more than 10 lines, you’ll see the first 8. Select **Show more** to read the full message or **Show less** to collapse it. The copy button below the message copies the full text even when the message is collapsed.
 
 After a successful reply, finished files such as reports, slides, images and HTML pages can appear below the answer. Images appear as thumbnails. Select the title, icon, thumbnail or **Preview** for the same result as following the file link in the reply. Ctrl-click (⌘-click on macOS) to view it in a separate window.
 

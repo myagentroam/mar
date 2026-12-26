@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { nextTick, onBeforeUnmount, onMounted, ref, useId } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 
+const props = defineProps<{ userMessage?: boolean; historyMatch?: string | undefined }>();
 const contentId = useId();
 const viewport = ref<HTMLElement>();
 const content = ref<HTMLElement>();
-const expanded = ref(false);
+const expanded = ref(Boolean(props.historyMatch));
 const overflowing = ref(false);
 interface PreviewMotion {
   animation?: Animation;
@@ -18,7 +19,9 @@ let motion: PreviewMotion | undefined;
 
 function measure() {
   const element = content.value!;
-  const limit = Number.parseFloat(getComputedStyle(element).lineHeight) * 12;
+  // Keep nine- and ten-line messages intact instead of trading a line or two for a toggle.
+  const limit =
+    Number.parseFloat(getComputedStyle(element).lineHeight) * (props.userMessage ? 10 : 12);
   const height = element.getBoundingClientRect().height;
   overflowing.value = height > Math.ceil(limit);
   // Let the current layout take over if streamed text or reflow invalidates the measured endpoint.
@@ -71,6 +74,14 @@ async function revealFocusedContent(event: FocusEvent) {
   await nextTick();
   (event.target as Element).scrollIntoView({ block: 'nearest' });
 }
+watch(
+  () => props.historyMatch,
+  (match) => {
+    if (!match) return;
+    cancelMotion();
+    expanded.value = true;
+  }
+);
 onMounted(() => {
   observer = new ResizeObserver(measure);
   observer.observe(content.value!);
@@ -83,12 +94,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="detail-preview">
+  <div class="detail-preview" :class="{ 'is-user-message': userMessage }">
     <div
       :id="contentId"
       ref="viewport"
       class="detail-preview-window"
-      :class="{ 'is-collapsed': !expanded }"
+      :class="{ 'is-collapsed': overflowing && !expanded }"
       @focusin="revealFocusedContent"
     >
       <div ref="content" class="detail-preview-content"><slot /></div>
@@ -127,6 +138,15 @@ onBeforeUnmount(() => {
 .detail-preview-window.is-collapsed {
   max-height: calc(var(--mar-font-size-detail) * 1.65 * 12);
   overflow: hidden;
+}
+.is-user-message .detail-preview-window.is-collapsed {
+  max-height: 8lh;
+}
+.is-user-message {
+  display: grid;
+}
+.is-user-message > .detail-preview-toggle {
+  justify-self: center;
 }
 .detail-preview-toggle {
   --mar-ui-action-icon-size: 1em;

@@ -1332,7 +1332,7 @@ test('Search opens and focuses only the matching message in a folded Agent colla
         {
           ...segment,
           items: [
-            group('item-7', historyText(7), true),
+            group('item-7', 'Context\n'.repeat(11) + historyText(7), true),
             group('sibling', 'A different message', false)
           ]
         }
@@ -1353,6 +1353,7 @@ test('Search opens and focuses only the matching message in a folded Agent colla
   const hit = pane.locator('[data-history-item="item-7"]');
   await expect(hit).toBeFocused();
   await expect(hit.locator('.collaboration-message-content')).toContainText(historyText(7));
+  await expect(hit.locator('.detail-preview-toggle')).toHaveAttribute('aria-expanded', 'true');
   expect(await highlightedText(page)).toEqual([needle]);
   const sibling = pane.locator('details.agent-collaboration-message:not([data-history-item])');
   await expect(sibling.locator('summary')).toHaveText('receive');

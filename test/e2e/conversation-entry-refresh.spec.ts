@@ -1033,6 +1033,108 @@ test('Hosted HTML attachment opens without reading unrelated conversation assets
   expect(source.reads).toEqual(['one.html', 'one.html']);
 });
 
+test('reversing a user preview before it overflows keeps following the next reply', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const turn = conversationHistoryTurn('session-1', 'Context\n'.repeat(11) + 'Question');
+  const chat = await openHostedSend(page, { historyTurns: [turn] });
+  const toggle = page.getByRole('button', { name: 'Show more', exact: true });
+  await expect(toggle).toBeInViewport();
+  await toggle.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    button.click();
+  });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await chat.settle([
+    {
+      ...turn,
+      items: [
+        ...turn.items,
+        {
+          ...turn.items[0]!,
+          id: 'answer',
+          kind: 'assistant_message',
+          payload: {
+            text: 'Paragraph. '.repeat(500) + '\n\nLatest reply.',
+            format: 'markdown',
+            model: null
+          }
+        }
+      ]
+    }
+  ]);
+  await expect(page.getByText('Latest reply.', { exact: true })).toBeInViewport();
+});
+
+test('expanding a long user message at the live tail keeps its first lines in view', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const text = 'Review this report\n'.repeat(80) + 'End of report';
+  await openHostedSend(page, { historyTurns: [conversationHistoryTurn('session-1', text)] });
+  const message = page.locator('.conversation-item.user_message');
+  const toggle = message.getByRole('button', { name: 'Show more' });
+  await expect(toggle).toBeInViewport();
+  const body = message.locator('.conversation-message');
+  const top = (await body.boundingBox())!.y;
+  await toggle.click();
+  const preview = message.locator('.detail-preview-window');
+  await expect(preview).toHaveCSS('max-height', 'none');
+  await expect(preview).toBeInViewport();
+  expect(Math.abs((await body.boundingBox())!.y - top)).toBeLessThan(2);
+  const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
+  await expect(latest).toBeVisible();
+  await message.getByRole('button', { name: 'Show less' }).click();
+  await expect(toggle).toBeInViewport();
+  await expect(latest).toHaveCount(0);
+});
+
+test('folds user text after ten rendered lines and copies the entire message', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await grantClipboardPermissions(page.context());
+  const text = [
+    'Check the following paths before applying this change.',
+    ...Array.from({ length: 9 }, (_, i) => `Path ${i}`)
+  ].join('\n');
+  await openHostedSend(page, { historyTurns: [conversationHistoryTurn('session-1', text)] });
+  const message = page.locator('.conversation-item.user_message');
+  const body = message.locator('.conversation-message');
+  const lines = () =>
+    body.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
+    );
+  const toggle = message.locator('.detail-preview-toggle');
+  await expect.poll(lines).toBeGreaterThan(10);
+  await expect(toggle).toHaveText('Show more');
+  await expect(toggle).toBeInViewport();
+  const offset = await toggle.evaluate((el) => {
+    const button = el.getBoundingClientRect();
+    const preview = el.parentElement!.getBoundingClientRect();
+    return (button.left + button.right - preview.left - preview.right) / 2;
+  });
+  expect(Math.abs(offset)).toBeLessThan(1);
+  const visibleLines = () =>
+    message
+      .locator('.detail-preview-window')
+      .evaluate((el) =>
+        Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
+      );
+  await expect.poll(visibleLines).toBe(8);
+  await message.getByRole('button', { name: /Copy/ }).click();
+  await expect.poll(() => readCopiedText(page)).toBe(text);
+  await toggle.press('Enter');
+  await expect(toggle).toHaveText('Show less');
+  await expect.poll(visibleLines).toBe(await lines());
+  await toggle.click();
+  await expect.poll(visibleLines).toBe(8);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(toggle).toHaveCount(0);
+  await expect.poll(lines).toBe(10);
+});
+
 test('Hosted messages render video and image attachments in live and restored turns', async ({
   page
 }) => {

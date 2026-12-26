@@ -134,20 +134,40 @@ function onScroll(): void {
 }
 
 let collapseRevision = 0;
+let previewPauseRevision: number | undefined;
 // A deliberate collapse can return the reader to the live tail. Unlike a
 // generic resize, it may resume following unless a newer gesture intervenes.
 async function onDisclosureClick(event: MouseEvent): Promise<void> {
   if (!(event.target instanceof Element)) return;
-  const control = event.target.closest('summary, .process-heading');
+  const control = event.target.closest(
+    'summary, .process-heading, .is-user-message > .detail-preview-toggle'
+  );
   if (!control) return;
   const revision = ++collapseRevision;
   const current = element.value;
-  if (!current || !showLatest.value || props.readingHistory) return;
-  const body = control.matches('details[open] > summary')
-    ? control.parentElement
-    : control.matches('.process-heading[aria-expanded="true"]')
-      ? control.closest('[data-process-id]')?.querySelector('.process-body')
-      : undefined;
+  if (!current || props.readingHistory) return;
+  const preview = control.matches('.detail-preview-toggle') ? control.previousElementSibling : null;
+  const expanding = !!preview && control.getAttribute('aria-expanded') === 'false';
+  // Pause tail following before the first expansion frame so the reader sees line nine,
+  // not the end of the message. Resume only if the expanded text still fits.
+  if (expanding) {
+    if (!props.following) return;
+    previewPauseRevision = revision;
+    emit('scrollIntent');
+  } else if (!showLatest.value) {
+    // A quick reversal can cancel the expansion before there is any scroll range.
+    // Only undo our own pause, never a newer gesture or a history navigation.
+    if (preview && previewPauseRevision === revision - 1 && atConversationBottom(current))
+      emit('latest');
+    return;
+  }
+  const body =
+    preview ??
+    (control.matches('details[open] > summary')
+      ? control.parentElement
+      : control.matches('.process-heading[aria-expanded="true"]')
+        ? control.closest('[data-process-id]')?.querySelector('.process-body')
+        : undefined);
   if (!body) return;
   const height = current.scrollHeight;
   // Native details and process groups finish via different animations. With
@@ -166,12 +186,13 @@ async function onDisclosureClick(event: MouseEvent): Promise<void> {
     props.readingHistory ||
     props.following ||
     !current.clientHeight ||
-    current.scrollHeight >= height ||
+    (!expanding && current.scrollHeight >= height) ||
     (body instanceof HTMLDetailsElement
       ? body.open
-      : control.getAttribute('aria-expanded') !== 'false')
+      : control.getAttribute('aria-expanded') !== String(expanding))
   )
     return;
+  if (expanding) previewPauseRevision = undefined;
   updateScrollRange();
   if (!canScrollDown.value) emit('latest');
 }

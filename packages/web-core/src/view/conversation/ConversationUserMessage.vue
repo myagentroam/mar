@@ -4,6 +4,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { ComposerAttachmentFile } from '@myagentroam/protocol';
 import MessageAttachmentFiles from '../composer/MessageAttachmentFiles.vue';
 import MessageReferenceTags from '../composer/MessageReferenceTags.vue';
+import ConversationDetailPreview from './ConversationDetailPreview.vue';
 import ConversationImageThumbnail from './ConversationImageThumbnail.vue';
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -79,25 +80,31 @@ function openPlainUrl(event: MouseEvent, url: string): void {
       >
     </div>
     <MessageReferenceTags :references="message.references" />
-    <p
+    <ConversationDetailPreview
       v-if="text"
-      v-history-match="historyMatch"
-      class="conversation-message"
-      :data-history-match-body="historyMatch ? '' : undefined"
+      user-message
+      :history-match="historyMatch"
+      class="user-message-preview"
     >
-      <template v-if="openUrl"
-        ><template v-for="(part, index) in conversationUrlSegments(text)" :key="index"
-          ><a
-            v-if="part.url"
-            :href="part.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            @click="openPlainUrl($event, part.url)"
-            >{{ part.text }}</a
-          ><template v-else>{{ part.text }}</template></template
-        ></template
-      ><template v-else>{{ text }}</template>
-    </p>
+      <p
+        v-history-match="historyMatch"
+        class="conversation-message"
+        :data-history-match-body="historyMatch ? '' : undefined"
+      >
+        <template v-if="openUrl"
+          ><template v-for="(part, index) in conversationUrlSegments(text)" :key="index"
+            ><a
+              v-if="part.url"
+              :href="part.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              @click="openPlainUrl($event, part.url)"
+              >{{ part.text }}</a
+            ><template v-else>{{ part.text }}</template></template
+          ></template
+        ><template v-else>{{ text }}</template>
+      </p>
+    </ConversationDetailPreview>
     <MessageAttachmentFiles
       :files="message.files"
       :image-resource-url="props.imageResourceUrl"
@@ -195,11 +202,14 @@ function openPlainUrl(event: MouseEvent, url: string): void {
   gap: 0.35rem;
 }
 
+.user-message-preview {
+  font-size: var(--mar-font-size-body);
+  line-height: 1.65;
+}
+
 .conversation-message {
   margin: 0;
   white-space: pre-wrap;
-  font-size: var(--mar-font-size-body);
-  line-height: 1.65;
   word-break: break-word;
 }
 </style>
