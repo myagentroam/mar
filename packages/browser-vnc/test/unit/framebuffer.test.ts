@@ -700,3 +700,187 @@ test('avoids a full gray palette when a gradient compresses below the header alo
     inflateSync(data.subarray(offset), { finishFlush: constants.Z_SYNC_FLUSH }).equals(frame.rgb)
   ).toBe(true);
 });
+
+test.each([0, 6])(
+  'keeps scrolling exact beside video with a %i px static gutter and then repairs',
+  async (gap) => {
+    const width = 1280,
+      height = 768,
+      stride = width * 3;
+    let seed = 17;
+    const surface = (offset: number) => {
+      const frame = raster(width, height);
+      for (let y = 0; y < height; y++) {
+        frame.rgb.fill((y + offset) % 251, y * stride, y * stride + 768 * 3);
+        if (y >= 128 && y < 448)
+          for (let i = y * stride + (768 + gap) * 3; i < (y + 1) * stride; i++) {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            frame.rgb[i] = 128 + (seed >>> 28);
+          }
+      }
+      return frame;
+    };
+    const jpeg = vi.fn(
+      async (_rgb: Buffer, _size: { width: number; height: number }, _quality: number) =>
+        Buffer.alloc(1000)
+    );
+    const opts = { ...options, motion: true, jpeg, scroll: 24, motionPressure: true };
+    let base = surface(0);
+    let texture: ReadonlySet<string> = new Set();
+    const lossyTiles = new Map<number, number>();
+    for (let i = 1; i <= 4; i++) {
+      const frame = surface(i * 24);
+      const update = (await encodeBrowserVncUpdate(frame, base, {
+        ...opts,
+        texture,
+        lossyTiles,
+        repairThrough: i
+      }))!;
+      expect(update.copied).toBe(true);
+      expect(update.data.readUInt16BE(8)).toBe(768);
+      expect(update.lossy).toBe(i > 1);
+      if (i > 1) {
+        expect(update.data.length).toBeLessThan(12000);
+        expect(update.lossyTiles.every((tile) => tile % width >= 768)).toBe(true);
+        expect(update.restoredTiles).toHaveLength(0);
+      }
+      for (const tile of update.lossyTiles) lossyTiles.set(tile, i + 1);
+      texture = update.texture;
+      base = frame;
+    }
+    expect(
+      jpeg.mock.calls.every(([, size, quality]) => quality < 65 && size.width === 512 - gap)
+    ).toBe(true);
+    const still = surface(120);
+    for (let y = 128; y < 448; y++)
+      base.rgb.copy(still.rgb, y * stride + 768 * 3, y * stride + 768 * 3, (y + 1) * stride);
+    const repair = (await encodeBrowserVncUpdate(still, base, {
+      ...opts,
+      texture,
+      lossyTiles,
+      repairThrough: 10
+    }))!;
+    expect(repair).toMatchObject({ copied: true, lossy: false });
+    expect(new Set(repair.restoredTiles)).toEqual(new Set(lossyTiles.keys()));
+  }
+);
+
+test('repairs a stationary tile beside a non-aligned scroll without copying dirty pixels', async () => {
+  const width = 800,
+    height = 480,
+    stride = width * 3;
+  const base = raster(width, height);
+  for (let y = 0; y < height; y++) base.rgb.fill(y % 251, y * stride, (y + 1) * stride);
+  const frame = raster(width, height, Buffer.from(base.rgb));
+  for (let y = 0; y < 456; y++)
+    base.rgb.copy(frame.rgb, y * stride, (y + 24) * stride, (y + 24) * stride + 503 * 3);
+  const dirty = 128 * width + 512;
+  const opts = { ...options, motion: true, scroll: 24, repairThrough: 1 };
+  const side = (await encodeBrowserVncUpdate(frame, base, {
+    ...opts,
+    lossyTiles: new Map([[dirty, 1]])
+  }))!;
+  expect(side.copied).toBe(true);
+  expect(side.restoredTiles).toEqual([dirty]);
+  const overlapping = (await encodeBrowserVncUpdate(frame, base, {
+    ...opts,
+    lossyTiles: new Map([[dirty - 64, 10]])
+  }))!;
+  expect(overlapping.copied).toBe(false);
+  expect(overlapping.restoredTiles).toEqual([dirty - 64]);
+});
+
+test('uses local pressure before a global downgrade and recovers with headroom', () => {
+  const rate = new BrowserVncRate(false);
+  rate.observe(2, 300, true, 0);
+  expect(rate.motionPressure).toBe(false);
+  rate.observe(3, 60, false, 180000);
+  expect(rate.motionPressure).toBe(true);
+  expect(rate.profile).toMatchObject({ fps: 24, scale: 1 });
+  for (let i = 0; i < 6; i++) rate.observe(4, 60, true, 80000);
+  expect(rate.motionPressure).toBe(true);
+  for (let i = 0; i < 4; i++) rate.observe(3, 55, false, 10000);
+  expect(rate.motionPressure).toBe(false);
+  rate.observe(5, 240, true, 46000);
+  expect(rate.motionPressure).toBe(true);
+  rate.resetMotionPressure();
+  expect(rate.motionPressure).toBe(false);
+});
+
+test('uses the confirmed textured picture for the first video delta, not the first still or a popup', async () => {
+  const width = 512,
+    height = 256;
+  const picture = (phase: number) => {
+    const frame = raster(width, height);
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const index = 3 * (y * width + x);
+        frame.rgb[index] = 30 + (((x + phase) * 3 + y * 13) % 180);
+        frame.rgb[index + 1] = 35 + (((x + phase) * 5 + y * 17) % 185);
+        frame.rgb[index + 2] = 40 + (((x + phase) * 7 + y * 19) % 190);
+      }
+    return frame;
+  };
+  const jpeg = vi.fn(
+    async (_rgb: Buffer, _size: { width: number; height: number }, _quality: number) =>
+      Buffer.alloc(1024)
+  );
+  const moving = { ...options, motion: true, jpeg, copyRect: false };
+  const a = picture(0),
+    b = picture(9);
+  expect((await encodeBrowserVncUpdate(a, undefined, moving))?.lossy).toBe(false);
+  expect((await encodeBrowserVncUpdate(b, a, { ...moving, motion: false }))?.lossy).toBe(false);
+  expect((await encodeBrowserVncUpdate(b, a, { ...moving, tight: false }))?.lossy).toBe(false);
+  expect(jpeg).not.toHaveBeenCalled();
+  const delta = await encodeBrowserVncUpdate(b, a, moving);
+  expect(delta?.lossy).toBe(true);
+  expect(jpeg.mock.calls[0]![2]).toBeGreaterThanOrEqual(78);
+});
+
+test('never includes the stationary border of a large video in a lower-quality rectangle', async () => {
+  const width = 512,
+    height = 256;
+  let seed = 197;
+  const picture = () => {
+    const frame = raster(width, height);
+    for (let y = 9; y < height - 9; y++)
+      for (let i = (y * width + 17) * 3; i < ((y + 1) * width - 17) * 3; i++) {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        frame.rgb[i] = seed >>> 24;
+      }
+    return frame;
+  };
+  const a = picture(),
+    b = picture();
+  const jpeg = vi.fn(async (_rgb: Buffer, _size: { width: number; height: number }, _q: number) =>
+    Buffer.alloc(512)
+  );
+  for (const [quality, motionPressure, q] of [
+    ['high', true, 52],
+    ['medium', false, 78],
+    ['low', false, 65],
+    ['high', false, 80]
+  ] as const) {
+    const delta = (await encodeBrowserVncUpdate(b, a, {
+      ...options,
+      quality,
+      motion: true,
+      motionPressure,
+      jpeg
+    }))!;
+    expect(delta.lossy).toBe(true);
+    expect(jpeg.mock.calls.at(-1)![1]).toMatchObject({ width: 478, height: 238 });
+    expect(jpeg.mock.calls.at(-1)![2]).toBe(q);
+    expect(delta.data.readUInt16BE(4)).toBe(17);
+    expect(delta.data.readUInt16BE(6)).toBe(9);
+  }
+});
+
+test('avoids a full resize for small motion updates but backs off on persistent stalls', () => {
+  const rate = new BrowserVncRate(true);
+  rate.observe(5, 275, true, 38_000, 18);
+  for (let i = 0; i < 18; i++) rate.observe(4, 215, true, 23_000, 18);
+  expect(rate.profile).toMatchObject({ fps: 6, scale: 1 });
+  for (let i = 0; i < 3; i++) rate.observe(4, 400, true, 23_000, 18);
+  expect(rate.profile).toMatchObject({ fps: 4, scale: 0.65 });
+});

@@ -49,6 +49,7 @@ export class BrowserVncStream {
   private deadline: ReturnType<typeof setTimeout> | undefined;
   private captureAt = -Infinity;
   private lastOfferAt = -Infinity;
+  private motionBurst = 0;
   private movingUntil = -Infinity;
   private sentPng: Buffer | undefined;
   private texture: ReadonlySet<string> = new Set();
@@ -129,6 +130,7 @@ export class BrowserVncStream {
     this.motionResize =
       downscale && this.motionReadyAt !== -Infinity && performance.now() < this.movingUntil;
     this.rasterGeneration++;
+    this.rate.resetMotionPressure();
     this.allowOverlap = false;
     this.cheapScrolls = 0;
     this.wheel = 0;
@@ -158,9 +160,11 @@ export class BrowserVncStream {
       // A busy encoder can take longer than a frame interval at 1080p.
       if (now - this.lastOfferAt < 500) this.movingUntil = now + 500;
       else {
+        this.motionBurst++;
         this.allowOverlap = false;
         this.cheapScrolls = 0;
         this.texture = new Set();
+        this.rate.resetMotionPressure();
       }
       this.lastOfferAt = now;
     }
@@ -266,6 +270,7 @@ export class BrowserVncStream {
       scroll,
       motion,
       texture: this.texture,
+      motionPressure: this.rate.motionPressure,
       motionResize: this.motionResize && this.sentVersion === capture.viewVersion,
       ...(previous &&
         this.lossyTiles.size && {
@@ -289,6 +294,7 @@ export class BrowserVncStream {
   private async sendUpdate(capture: Capture, motion: boolean) {
     const signal = this.controller.signal;
     const generation = this.rasterGeneration;
+    const burst = this.motionBurst;
     const currentRaster = () => !signal.aborted && generation === this.rasterGeneration;
     const speculative = this.flights.length > 0;
     const processingStarted = performance.now();
@@ -371,20 +377,20 @@ export class BrowserVncStream {
         if (!currentRaster()) return;
         // Neither a repair timer nor a duplicate sample is waiting for fresh pixels.
         const superseded = this.pending !== undefined && !capture.png.equals(this.pending.png);
-        if (
-          this.rate.observe(
-            written - started,
-            performance.now() - started,
-            superseded,
-            motionBytes,
-            update.motion && !update.repairBytes ? work : undefined
-          )
-        )
-          this.options.changed(this.quality);
+        const changed = this.rate.observe(
+          written - started,
+          performance.now() - started,
+          superseded,
+          motionBytes,
+          update.motion && !update.repairBytes ? work : undefined
+        );
+        // A late ACK still measures link cost, not the new burst's texture load.
+        if (burst !== this.motionBurst) this.rate.resetMotionPressure();
+        if (changed) this.options.changed(this.quality);
       };
       const pipeline = lightweight && this.windowOpen && work <= WINDOW_WORK_MS;
       const observe = () => {
-        if (!currentRaster()) return;
+        if (!currentRaster() || burst !== this.motionBurst) return;
         const elapsed = performance.now() - processingStarted;
         const fast =
           lightweight &&
@@ -421,7 +427,7 @@ export class BrowserVncStream {
       this.sentVersion = capture.viewVersion;
       if (!currentRaster()) return;
       this.sentPng = capture.png;
-      this.texture = update.texture;
+      if (burst === this.motionBurst) this.texture = update.texture;
       this.sentRaster = frame;
       this.sentScroll = capture.scrollY;
       this.motionResize = false;

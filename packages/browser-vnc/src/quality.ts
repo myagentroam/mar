@@ -13,10 +13,21 @@ export class BrowserVncRate {
   // observed write, draw and encoding pressure still applies.
   readonly motionBudget: number;
   private level: number;
+  private pressure = false;
+  private headroom = 0;
   private slow = 0;
   private fast = 0;
   private cheap = 0;
   private ceiling = 0;
+
+  get motionPressure() {
+    return this.pressure;
+  }
+
+  resetMotionPressure() {
+    this.pressure = false;
+    this.headroom = 0;
+  }
 
   constructor(relay: boolean) {
     this.level = relay ? 1 : 0;
@@ -48,9 +59,34 @@ export class BrowserVncRate {
     const before = this.profile;
     const motionBudget = this.motionBudget;
     const motionBps = motionBytes * 8 * before.fps;
+    // Try a cheaper repeated texture before reducing cadence for the whole
+    // surface. A single high RTT or a large still is not a video signal.
+    if (
+      motionBps > motionBudget ||
+      (motionBytes >= 32_768 && (writeMs >= 100 || (superseded && confirmedMs >= 120)))
+    ) {
+      this.pressure = true;
+      this.headroom = 0;
+    } else if (this.pressure && motionBytes > 0) {
+      // Normal video quality may double the payload. Avoid toggling every frame.
+      this.headroom =
+        motionBps <= motionBudget * 0.45 && writeMs <= 45 && confirmedMs <= 80
+          ? this.headroom + 1
+          : 0;
+      if (this.headroom >= 4) this.resetMotionPressure();
+    }
+    // A resize discards the exact reference and forces a full frame. At the
+    // last native cadence that can cost more than many small video deltas.
+    // Only relax ACK pressure; stalls, write and CPU limits still win.
+    const keepNative =
+      before.fps === 6 &&
+      this.pressure &&
+      motionBytes > 0 &&
+      motionBytes <= 48 * 1024 &&
+      confirmedMs < 2_000 / before.fps;
     const slow =
       writeMs >= 100 ||
-      (superseded && confirmedMs >= 200) ||
+      (superseded && confirmedMs >= 200 && !keepNative) ||
       motionBps > motionBudget ||
       (motionWorkMs !== undefined && motionWorkMs * before.fps > 1_000);
     if (slow) {

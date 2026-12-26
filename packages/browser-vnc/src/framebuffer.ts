@@ -64,31 +64,33 @@ function changedAreas(
   frame: Raster,
   base?: Raster,
   copied: ReadonlyArray<Area> = [],
-  repairTile?: (area: Area, changed: boolean) => boolean
+  repairTile?: (area: Area, changed: boolean) => boolean,
+  leftEdge = 0,
+  rightEdge = frame.width
 ) {
   const areas: Delta[] = [];
   let changedPixels = 0;
   for (let y = 0, index = 0; y < frame.height;) {
     const copy = copied[index];
-    if (copy?.y === y && copy.width === frame.width) {
+    if (copy?.y === y && copy.width === rightEdge - leftEdge) {
       y += copy.height;
       index++;
       continue;
     }
     const band = copy && y >= copy.y ? copy : undefined;
     const height = Math.min(TILE, (band ? band.y + band.height : (copy?.y ?? frame.height)) - y);
-    for (let x = 0; x < frame.width;) {
+    for (let x = leftEdge; x < rightEdge;) {
       if (band && x === band.x) {
         x += band.width;
         continue;
       }
-      const right = band && x < band.x ? band.x : frame.width;
+      const right = band && x < band.x ? band.x : rightEdge;
       // Check quiet bands and stationary rails once, not once per tile.
       // Unchanged source pixels can still require a pending JPEG repair.
       if (
         base &&
         !repairTile &&
-        (x === 0 || (band && x === band.x + band.width)) &&
+        (x === leftEdge || (band && x === band.x + band.width)) &&
         identical(frame, base, { x, y, width: right - x, height })
       ) {
         x = right;
@@ -142,6 +144,34 @@ function stillMoving(frame: Raster, base: Raster, area: Area): boolean {
     }
   }
   return false;
+}
+
+// Keep an unchanged gutter out of the copied pane when that lets the side
+// panel start on a repair tile. Never round into columns that actually moved.
+function scrollPane(
+  frame: Raster,
+  base: Raster,
+  copy: Area,
+  reference?: ReadonlyMap<number, number>
+) {
+  let left = copy.x,
+    right = left + copy.width;
+  const innerLeft = Math.ceil(left / TILE) * TILE;
+  const innerRight = right - (right % TILE);
+  const quiet = (x: number, end: number) =>
+    x < end && identical(frame, base, { x, y: 0, width: end - x, height: frame.height });
+  if (innerRight - innerLeft >= TILE) {
+    if (quiet(left, innerLeft)) left = innerLeft;
+    if (right < frame.width && quiet(innerRight, right)) right = innerRight;
+  }
+  // Vertical copies read and write the same columns. Any JPEG tile touching
+  // them forces an exact refresh first, regardless of the sampled displacement.
+  if (reference)
+    for (const tile of reference.keys()) {
+      const x = tile % frame.width;
+      if (x < right && x + TILE > left) return;
+    }
+  return { ...copy, x: left, width: right - left };
 }
 
 function collectTileCoverage(
@@ -275,13 +305,19 @@ function findScroll(frame: Raster, base: Raster, hint: number) {
   if (
     frame.width >= 128 &&
     frame.height >= 96 &&
-    areas.reduce((sum, a) => sum + a.height, 0) < frame.height / 2
+    !areas.some((area) => area.height >= frame.height / 2)
   ) {
-    // Long samples distinguish repeated labels but can straddle both edges of
-    // a narrow scroller. Only retry short samples if wide voting was inconclusive.
+    // A moving inset can split otherwise reliable full-width matches. Keep
+    // their verified shift while searching for one taller scrolling pane.
+    // Retry short samples only when long ones fail to identify narrow content.
     const width = Math.min(96, Math.floor(frame.width / 8));
     const shift =
-      inferScroll(frame, base, dy, width) || (width > 16 && inferScroll(frame, base, dy, 16)) || dy;
+      (areas.length > 1 &&
+        areas.reduce((rows, a) => rows + a.height, 0) >= frame.height / 2 &&
+        dy) ||
+      inferScroll(frame, base, dy, width) ||
+      (width > 16 && inferScroll(frame, base, dy, 16)) ||
+      dy;
     if (shift) {
       const strip = movingStrip(frame, base, shift);
       // Wide matches fragmented by fixed labels can count more background
@@ -473,12 +509,40 @@ function grayText(rgb: Buffer) {
   if (flat >= indices.length / 2) return indices;
 }
 
+// A video may already be playing in the initial lossless capture. Require
+// texture in both pictures and widespread change before compressing its first
+// delta. A new image on a flat surface still needs a second costly update.
+function texturedTransition(frame: Raster, base: Raster, area: Area) {
+  if (area.height < 16) return false;
+  const offset = 8 * frame.width * 3;
+  let samples = 0;
+  for (let row = 0; row < 8; row++) {
+    const y = area.y + Math.floor(((row + 0.5) * (area.height - 8)) / 8);
+    for (let col = 0; col < 8; col++) {
+      const x = area.x + Math.floor(((col + 0.5) * area.width) / 8);
+      const at = (y * frame.width + x) * 3;
+      if (base.rgb.readUIntBE(at, 3) === frame.rgb.readUIntBE(at, 3)) continue;
+      if (contrast(base.rgb, at, at + offset) && contrast(frame.rgb, at, at + offset)) samples++;
+    }
+  }
+  return samples >= 36;
+}
+
+function contrast(rgb: Buffer, a: number, b: number) {
+  return (
+    Math.abs(rgb[a]! - rgb[b]!) +
+      Math.abs(rgb[a + 1]! - rgb[b + 1]!) +
+      Math.abs(rgb[a + 2]! - rgb[b + 2]!) >
+    36
+  );
+}
+
 async function rectangle(
   frame: Raster,
   area: Area,
   options: Parameters<typeof encodeBrowserVncUpdate>[2],
   motion: boolean,
-  track?: { key: string; next: Set<string> }
+  track?: { key: string; next: Set<string>; base: Raster }
 ): Promise<Rectangle & { lossy?: true }> {
   const rgb = pixels(frame, area);
   if (!options.tight) {
@@ -517,12 +581,19 @@ async function rectangle(
 
   const data = await compress(rgb, { level: 1, finishFlush: constants.Z_SYNC_FLUSH });
   // Fine texture can be expensive even when adjacent pixels have low contrast.
-  // Require a second costly update in the same region before treating it as video.
+  // Without strong texture evidence in both frames, wait for a repeated costly update.
   const dense = data.length > rgb.length * 0.28;
   if (dense && track) track.next.add(track.key);
-  const sustained = dense && track && options.texture?.has(track.key);
+  const sustained =
+    dense &&
+    track &&
+    (options.texture?.has(track.key) || texturedTransition(frame, track.base, area));
   if (sustained || (motion && data.length >= rgb.length / 8 && hasTexture(rgb, area.width))) {
-    const image = await jpeg(rgb, area, { high: 90, medium: 78, low: 65 }[options.quality]);
+    const normal = { high: 90, medium: 78, low: 65 }[options.quality];
+    // Cap only confirmed texture. The cheaper tier trades detail for shorter
+    // transfers; neither tier may exceed the selected profile or affect repairs.
+    const quality = sustained ? Math.min(normal, options.motionPressure ? 52 : 80) : normal;
+    const image = await jpeg(rgb, area, quality);
     if (image.length < data.length * 0.8)
       return {
         ...area,
@@ -567,6 +638,7 @@ export async function encodeBrowserVncUpdate(
     scroll?: number;
     motion?: boolean;
     motionResize?: boolean;
+    motionPressure?: boolean;
     texture?: ReadonlySet<string>;
     // Keys are 64px tile origins as pixel offsets in the confirmed raster.
     lossyTiles?: ReadonlyMap<number, number>;
@@ -586,12 +658,17 @@ export async function encodeBrowserVncUpdate(
     base && options.copyRect ? findScroll(frame, base, options.scroll ?? 0) : { dy: 0, areas: [] };
   const scrolling = scroll.reduce((rows, area) => rows + area.height, 0) >= frame.height / 2;
   const reference = base && options.lossyTiles?.size ? options.lossyTiles : undefined;
-  // Matching source pixels can identify a scroll even before the viewer is
-  // eligible for CopyRect. Send an exact refresh first so subsequent scrolls
-  // can reuse the framebuffer without propagating JPEG artifacts.
-  const repairScroll = scrolling && !!reference;
+  // A full-height column partition keeps the side panels on a stable tile grid
+  // even as the scroll offset changes. Never copy from or across a dirty column.
+  const partition = reference || (options.motion && options.tight && options.jpeg);
+  const candidate = partition && scrolling && scroll.length === 1 ? scroll[0] : undefined;
+  const pane =
+    base && candidate && candidate.width < frame.width
+      ? scrollPane(frame, base, candidate, reference)
+      : undefined;
+  const repairScroll = scrolling && !!reference && !pane;
   const rects: Rectangle[] = [];
-  const copied = reference ? [] : scroll;
+  const copied = pane ? [pane] : reference ? [] : scroll;
   if (copied.length) {
     // Move in source-safe order; an earlier rectangle must not overwrite the
     // source of a later one. Pixel rectangles follow all copies.
@@ -602,23 +679,42 @@ export async function encodeBrowserVncUpdate(
       rects.push({ ...area, encoding: RFB_COPY_RECT, payload });
     }
   }
-  const { areas: deltas, changedPixels: changed } = changedAreas(
-    frame,
-    base,
-    copied,
+  const repairTile =
     base &&
-      reference &&
-      ((area, changed) => {
-        const due = reference.get(area.y * frame.width + area.x);
-        return (
-          due !== undefined &&
-          (repairScroll ||
-            (due <= (options.repairThrough ?? -Infinity) &&
-              (!options.motion || !changed || !stillMoving(frame, base, area))))
-        );
-      })
-  );
+    reference &&
+    ((area: Area, changed: boolean) => {
+      const due = reference.get(area.y * frame.width + area.x);
+      return (
+        due !== undefined &&
+        (repairScroll ||
+          (due <= (options.repairThrough ?? -Infinity) &&
+            (!options.motion || !changed || !stillMoving(frame, base, area))))
+      );
+    });
+  const { areas: deltas, changedPixels: changed } = pane
+    ? changedAreas(frame, base, copied, undefined, pane.x, pane.x + pane.width)
+    : changedAreas(frame, base, copied, repairTile);
   let changedPixels = changed;
+  const leftGrid = pane ? pane.x - (pane.x % TILE) : 0;
+  const rightGrid = pane
+    ? Math.min(frame.width, Math.ceil((pane.x + pane.width) / TILE) * TILE)
+    : 0;
+  if (pane) {
+    // Partial tiles sharing the pane boundary stay lossless. Start each outer
+    // panel at a real tile origin so its pending repairs remain addressable.
+    const end = pane.x + pane.width;
+    for (const [left, right] of [
+      [0, leftGrid],
+      [leftGrid, pane.x],
+      [end, rightGrid],
+      [rightGrid, frame.width]
+    ] as const) {
+      if (left === right) continue;
+      const side = changedAreas(frame, base, [], repairTile, left, right);
+      deltas.push(...side.areas);
+      changedPixels += side.changedPixels;
+    }
+  }
   const band = copied.find((r) => r.height >= frame.height / 2);
   const areas: Delta[] = [];
   for (const area of deltas) {
@@ -654,11 +750,10 @@ export async function encodeBrowserVncUpdate(
     !repairScroll && options.motion === true && (!!base || options.motionResize === true) && broad;
   const texture = new Set<string>();
   const trackTexture =
-    base &&
     options.motion &&
     options.jpeg &&
     !repairScroll &&
-    !copied.length &&
+    (!copied.length || !!pane) &&
     changedPixels >= 65536;
   const lossyTiles: number[] = [];
   const restoredTiles: number[] = [];
@@ -666,12 +761,20 @@ export async function encodeBrowserVncUpdate(
   for (let i = 0; i < areas.length; i += 4) {
     const batch = await Promise.all(
       areas.slice(i, i + 4).map(async (area) => {
-        const bounds = base && !area.repair && !broad ? trim(frame, base, area) : area;
+        // Trim broad video too: the tile border may contain static controls.
+        const bounds =
+          base && !area.repair && (!broad || trackTexture) ? trim(frame, base, area) : area;
+        const outside = !pane || area.x >= rightGrid || area.x + area.width <= leftGrid;
+        const allowLossy = outside && !area.repair;
         const track =
-          trackTexture && !area.repair
-            ? { key: `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`, next: texture }
+          base && trackTexture && allowLossy
+            ? {
+                key: `${bounds.x}:${bounds.y}:${bounds.width}:${bounds.height}`,
+                next: texture,
+                base
+              }
             : undefined;
-        const rect = await rectangle(frame, bounds, options, motion && !area.repair, track);
+        const rect = await rectangle(frame, bounds, options, motion && allowLossy, track);
         return { rect, repair: area.repair };
       })
     );

@@ -651,3 +651,39 @@ it.each(['duplicate', 'newer'])(
     expect(encode).toHaveBeenCalledTimes(replacement === 'duplicate' ? 1 : 2);
   }
 );
+
+it('keeps the ordered raster but drops stale video pressure and texture after a capture pause', async () => {
+  const [a, b, c, d] = await Promise.all([capture(1), capture(2), capture(3), capture(4)]);
+  let clock = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  const real = vnc.encodeBrowserVncUpdate;
+  const encode = vi.spyOn(vnc, 'encodeBrowserVncUpdate');
+  const { stream, frames, next } = fixture();
+  stream.offer(a!);
+  await vi.waitFor(() => expect(frames).toHaveLength(1));
+  stream.acknowledge(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  encode.mockImplementationOnce(async (...args) => {
+    const result = await real(...args);
+    return (
+      result && { ...result, data: Buffer.alloc(150_000), motion: true, texture: new Set(['old']) }
+    );
+  });
+  clock = 80;
+  next();
+  stream.offer(b!);
+  await vi.waitFor(() => expect(frames).toHaveLength(2));
+  clock = 680;
+  stream.offer(c!);
+  clock += 40;
+  stream.offer(d!);
+  next();
+  expect(stream.acknowledge(2)).toBe(1);
+  await vi.waitFor(() => expect(frames).toHaveLength(3));
+  const [, base, options] = encode.mock.calls[2]!;
+  expect(base?.rgb[0]).toBe(2);
+  expect(options.motion).toBe(true);
+  expect(options.motionPressure).toBe(false);
+  expect(options.texture?.size).toBe(0);
+  stream.acknowledge(3);
+});
