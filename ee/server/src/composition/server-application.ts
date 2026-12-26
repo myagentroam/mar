@@ -113,7 +113,7 @@ import { RecentRunService } from '@myagentroam/server-core/recent-run-service';
 import { databaseError, type LoginRateRecord } from '../util/http-request.js';
 import { SystemStatus, registerSystemStatusRoutes } from '@myagentroam/server-core/system-status';
 import { createServerHttp } from './server-http.js';
-import { registerWebSearchRoutes } from '../route/web-search-routes.js';
+import { registerWebSearchRoutes, SearxngPreferences } from '../route/web-search-routes.js';
 import {
   createQuickStartNodeBootstrap,
   type QuickStartNodeBootstrap
@@ -836,13 +836,13 @@ export async function composeServerApplication(
       },
       onError: databaseError
     });
-    registerWebSearchRoutes({
-      app,
-      database,
+    const searchTarget = {
       endpoint: webSearchEndpoint,
       ...(options.canRequestWebSearch ? { canRequest: options.canRequestWebSearch } : {}),
       ...(options.webSearchFetch ? { request: options.webSearchFetch } : {})
-    });
+    };
+    const searchPreferences = new SearxngPreferences(database, searchTarget);
+    registerWebSearchRoutes({ app, database, ...searchTarget, preferences: searchPreferences });
     registerNodeRegistrationRoute({
       app,
       sessions: database,
@@ -1405,6 +1405,7 @@ export async function composeServerApplication(
       });
       registerSystemSettingsRoutes({
         app,
+        search: searchPreferences,
         resourceInput: new MarAgentResourceInputService(database),
         database,
         audits,

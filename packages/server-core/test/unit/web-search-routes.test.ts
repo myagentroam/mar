@@ -1,6 +1,8 @@
+import { hashOpaque } from '../../src/session-token.js';
+import { registerSystemSettingsRoutes } from '../../src/system-settings-routes.js';
 import Fastify from 'fastify';
-import { describe, expect, it, onTestFinished } from 'vitest';
-import { registerWebSearchRoutes } from '../../src/web-search-routes.js';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { registerWebSearchRoutes, SearxngPreferences } from '../../src/web-search-routes.js';
 
 describe('Server web search proxy', () => {
   it('authenticates but does not contact an upstream when search is disabled', async () => {
@@ -179,4 +181,134 @@ describe('Server web search proxy', () => {
       }
     }
   );
+});
+
+describe('Deployment-wide SearXNG preferences', () => {
+  it('limits configuration to admins, validates the catalog and applies persisted defaults across Nodes', async () => {
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    const session = {
+      userId: 1,
+      username: 'admin',
+      sessionHash: 'hash',
+      mustChangePassword: false,
+      isAdmin: true,
+      csrfTokenHash: hashOpaque('csrf')
+    };
+    const database = {
+      findCurrentUserSession: () => session,
+      authenticateNode: async () => ({}),
+      raw: {
+        execute: vi.fn(async (stmt: string, params: unknown[]) => {
+          if (stmt.startsWith('SELECT')) return [stored ? [{ setting_value: stored }] : []];
+          stored = String(params[1]);
+          return [{}];
+        })
+      }
+    };
+    let engineName = 'example',
+      running = true;
+    let stored = '',
+      offline = false;
+    const urls: URL[] = [];
+    const request: typeof fetch = async (url, init) => {
+      const target = new URL(String(url));
+      urls.push(target);
+      expect(init?.redirect).toBe('error');
+      expect(new Headers(init?.headers).has('cookie')).toBe(false);
+      if (target.pathname === '/config')
+        return offline
+          ? new Response(null, { status: 503 })
+          : Response.json({
+              engines: [{ name: engineName, languages: ['en', 'zh-CN'] }],
+              brand: { secret: 'not public' }
+            });
+      return Response.json({ results: [] });
+    };
+    const target = { endpoint: 'http://private:8080', request, canRequest: () => running };
+    const search = new SearxngPreferences(database as never, target);
+    registerSystemSettingsRoutes({
+      app,
+      database,
+      publicOrigin: 'https://console.test',
+      htmlPreviewOrigin: { read: async () => '', write: async () => {} },
+      search
+    });
+    registerWebSearchRoutes({ app, database, ...target, preferences: search });
+    const headers = {
+      cookie: 'mar_user_session=test',
+      'x-csrf-token': 'csrf',
+      origin: 'https://console.test'
+    };
+    const config = () => app.inject({ url: '/api/system-settings/searxng/options', headers });
+    const save = (prefs: unknown, h = headers) =>
+      app.inject({
+        url: '/api/system-settings/searxng',
+        method: 'PATCH',
+        headers: h,
+        payload: { config: JSON.stringify(prefs) }
+      });
+    const prefs = { language: 'zh-CN', safesearch: 2, engines: ['example'] };
+    session.isAdmin = false;
+    expect((await config()).statusCode).toBe(403);
+    expect((await save(prefs)).statusCode).toBe(403);
+    session.isAdmin = true;
+    expect((await save(prefs, { ...headers, 'x-csrf-token': 'wrong' })).statusCode).toBe(403);
+    expect(urls).toHaveLength(0);
+    const choices = await config();
+    expect(choices.json().engines).toEqual(['example']);
+    expect(choices.body).not.toContain('not public');
+    for (const invalid of [
+      { ...prefs, endpoint: 'http://other' },
+      { ...prefs, engines: ['missing'] },
+      { ...prefs, safesearch: 9 }
+    ])
+      expect((await save(invalid)).statusCode).toBe(400);
+    expect(stored).toBe('');
+    expect((await save(prefs)).statusCode).toBe(200);
+    expect(JSON.parse(stored)).toEqual(prefs);
+    const run = (node: string) =>
+      app.inject({
+        url: '/api/node-tools/web-search',
+        method: 'POST',
+        headers: { 'x-mar-node-id': node, authorization: 'Bearer token' },
+        payload: { query: 'text', engines: ['other'] }
+      });
+    for (const node of ['one', 'two']) {
+      expect((await run(node)).statusCode).toBe(200);
+      expect(Object.fromEntries(urls.at(-1)!.searchParams)).toMatchObject({
+        engines: 'example',
+        language: 'zh-CN',
+        safesearch: '2'
+      });
+    }
+    const requests = urls.length;
+    running = false;
+    expect((await run('one')).statusCode).toBe(503);
+    expect(urls).toHaveLength(requests);
+    running = true;
+    stored = JSON.stringify({ ...prefs, engines: ['retired', 'example'] });
+    expect((await run('one')).statusCode).toBe(200);
+    expect(urls.at(-1)!.searchParams.get('engines')).toBe('example');
+    expect(JSON.parse(stored).engines).toEqual(['retired', 'example']);
+    stored = JSON.stringify(prefs);
+    engineName = 'new-provider';
+    const before = urls.length;
+    const failed = await run('one');
+    expect(failed.statusCode).toBe(502);
+    expect(failed.json().error.code).toBe('WEB_SEARCH_UPSTREAM_FAILED');
+    expect(urls.slice(before).map((url) => url.pathname + url.search)).toEqual(['/config']);
+    engineName = 'example';
+    expect((await run('one')).statusCode).toBe(200);
+    expect(urls.at(-1)!.searchParams.get('engines')).toBe('example');
+    offline = true;
+    expect((await run('one')).statusCode).toBe(502);
+    expect(urls.at(-1)!.pathname).toBe('/config');
+    expect((await config()).statusCode).toBe(502);
+    expect((await save({ ...prefs, language: 'en' })).statusCode).toBe(502);
+    expect(JSON.parse(stored)).toEqual(prefs);
+    expect((await save({})).statusCode).toBe(200);
+    await run('one');
+    expect(urls.at(-1)!.search).toBe('?q=text&format=json');
+  });
 });

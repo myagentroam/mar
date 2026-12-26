@@ -9,6 +9,8 @@ import type { HtmlPreviewOrigin } from './html-preview-origin.js';
 import type { MailSmtpService } from './mail-smtp-service.js';
 import type { WebPushConfiguration } from './web-push-configuration.js';
 
+import { SearchCatalogUnavailable, type SearxngPreferences } from './searxng-preferences.js';
+
 export interface SystemSettingExtension {
   readonly key: string;
   readonly field: string;
@@ -24,6 +26,7 @@ export function registerSystemSettingsRoutes(input: {
   readonly webPush?: Pick<WebPushConfiguration, 'read' | 'setEnabled'>;
   readonly publicOrigin: string | undefined;
   readonly extensions?: readonly SystemSettingExtension[];
+  readonly search?: SearxngPreferences;
   readonly resourceInput?: Pick<MarAgentResourceInputService, 'read' | 'write'>;
   readonly nodeIdleUpgrade?: {
     read(): Promise<{ readonly enabled: boolean }>;
@@ -31,8 +34,29 @@ export function registerSystemSettingsRoutes(input: {
   };
 }): void {
   const { app, database, publicOrigin } = input;
+  const search = input.search;
+  if (search)
+    app.get('/api/system-settings/searxng/options', async (request, reply) => {
+      if (!protectedManagementAdmin(database, request, reply)) return;
+      reply.header('Cache-Control', 'no-store');
+      try {
+        return reply.send(await search.options());
+      } catch {
+        return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED');
+      }
+    });
   const settings: readonly SystemSettingExtension[] = [
     ...(input.extensions ?? []),
+    ...(search
+      ? [
+          {
+            key: 'searxng',
+            field: 'searxngConfiguration',
+            read: async () => JSON.stringify(await search.read()),
+            write: async (_userId: number, body: unknown) => search.write(body)
+          }
+        ]
+      : []),
     ...(input.nodeIdleUpgrade === undefined
       ? []
       : [
@@ -168,6 +192,8 @@ export function registerSystemSettingsRoutes(input: {
         });
         return reply.send(await snapshot(actor.userId));
       } catch (error) {
+        if (error instanceof SearchCatalogUnavailable)
+          return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED');
         return databaseError(reply, error);
       }
     }

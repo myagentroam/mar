@@ -1123,3 +1123,48 @@ test('A continuously visible boundary loads only once per new query context', as
   await drainObservers();
   expect(await count()).toBe(4);
 });
+
+// @test-covers packages/web-core/src/view/settings/SearxngPreferences.vue
+test('SearXNG global preferences save, reopen and reset on a narrow screen', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  const writes: unknown[] = [];
+  let config = '{}';
+  await page.route('**/api/system-settings**', (route) => {
+    const req = route.request();
+    if (req.url().endsWith('/options'))
+      return route.fulfill({
+        json: { engines: ['example', 'engine two'], languages: ['auto', 'en'] }
+      });
+    if (req.method() === 'PATCH') {
+      config = req.postDataJSON().config;
+      writes.push(JSON.parse(config));
+    }
+    return route.fulfill({ json: { searxngConfiguration: config } });
+  });
+  await page.goto(`${fixture.url}management-page.html?area=mail&locale=en-US`);
+  const open = page
+    .getByRole('row')
+    .filter({ hasText: 'SearXNG settings' })
+    .getByRole('button', { name: 'Configure' });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'SearXNG settings' });
+  await expect(dialog).toBeInViewport();
+  const fields = dialog.getByRole('combobox');
+  await fields.nth(0).click();
+  await page.getByRole('option', { name: 'engine two' }).click();
+  await page.keyboard.press('Escape');
+  await fields.nth(1).click();
+  await page.getByRole('option', { name: 'English (en)', exact: true }).click();
+  await fields.nth(2).click();
+  await page.getByRole('option', { name: 'Strict' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([{ engines: ['engine two'], language: 'en', safesearch: 2 }]);
+  await open.click();
+  await expect(dialog.getByText('engine two', { exact: true }).first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Restore defaults' }).click();
+  expect(writes).toHaveLength(1);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes[1]).toEqual({});
+});

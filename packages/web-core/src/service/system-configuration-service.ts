@@ -67,7 +67,17 @@ export function createSystemConfigurationService(
     },
     smtpSetting,
     webPushSetting,
-    htmlPreviewOriginSetting
+    htmlPreviewOriginSetting,
+    {
+      key: 'searxng',
+      field: 'searxngConfiguration',
+      payloadField: 'config',
+      type: 'json' as const,
+      initialValue: '{}',
+      placeholderKey: 'generated.systemConfigurationPage.searchDefault',
+      nameKey: 'generated.systemConfigurationPage.searchTitle',
+      descriptionKey: 'generated.systemConfigurationPage.searchDescription'
+    }
   ];
   const byKey = new Map(settings.map((setting) => [setting.key, setting]));
   if (byKey.size !== settings.length) throw new Error('WEB_SYSTEM_SETTING_DUPLICATE');

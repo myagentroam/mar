@@ -142,7 +142,8 @@ describe('Shared system configuration transactions', () => {
       'mar-agent-resource-input',
       'mail-smtp',
       'web-push',
-      'html-preview-origin'
+      'html-preview-origin',
+      'searxng'
     ]);
     service.beginEdit('example/window');
     service.setDraft('example/window', 30);

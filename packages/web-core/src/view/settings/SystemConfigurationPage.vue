@@ -24,6 +24,7 @@ import {
   type SystemSettingDefinition
 } from '../../service/system-configuration-service';
 import { errorMessage } from '../../util/workbench-presentation';
+import SearxngPreferences from './SearxngPreferences.vue';
 import MailTemplateManagement from './MailTemplateManagement.vue';
 const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -127,6 +128,26 @@ const { saving, submit, confirm, isActive } = createManagementFormService(
   () => loading.value || savingKey.value !== null
 );
 const pending = computed(() => saving.value || savingKey.value !== null);
+watch(
+  () => props.writable,
+  (allowed) => {
+    if (!allowed && editingKey.value === 'searxng') {
+      // Revocation invalidates the draft even when the submitted write is still settling.
+      editingKey.value = null;
+      drafts.value = { ...snapshot.value };
+    }
+  },
+  { flush: 'sync' }
+);
+async function saveSearch(config: string) {
+  if (!props.writable || pending.value || editingKey.value !== 'searxng') return;
+  service.setDraft('searxng', config);
+  if (drafts.value.searxngConfiguration !== config) {
+    showMessage(translate('generated.systemConfigurationPage.searchTooLarge'), 'error');
+    return;
+  }
+  await persist('searxng');
+}
 const initialized = ref(false);
 const originModel = computed(() => ({ origin: drafts.value.htmlPreviewOrigin }));
 const rows = computed(() =>
@@ -344,10 +365,18 @@ onMounted(() => {
       >
         <template #default="{ row }">
           <MarButton
-            v-if="editingKey !== row.key || row.type === 'json'"
+            v-if="row.key === 'searxng'"
             link
             :icon="marIcon('edit')"
-            :disabled="!writable || editingKey !== null"
+            :disabled="!writable || loading || pending || editingKey !== null"
+            @click="beginEdit(row.key)"
+            >{{ translate('generated.systemConfigurationPage.searchConfigure') }}</MarButton
+          >
+          <MarButton
+            v-else-if="editingKey !== row.key || row.type === 'json'"
+            link
+            :icon="marIcon('edit')"
+            :disabled="!writable || pending || editingKey !== null"
             @click="row.type === 'json' ? openSmtpDialog() : beginEdit(row.key)"
           >
             {{ translate('generated.systemConfigurationPage.edit') }}
@@ -375,6 +404,15 @@ onMounted(() => {
         </template>
       </MarTableColumn>
     </MarTable>
+    <SearxngPreferences
+      v-if="editingKey === 'searxng'"
+      :request="request"
+      :initial="String(snapshot.searxngConfiguration ?? '{}')"
+      :pending="pending"
+      :writable="writable"
+      @cancel="cancelEdit('searxng')"
+      @save="saveSearch"
+    />
     <MarDialog
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"

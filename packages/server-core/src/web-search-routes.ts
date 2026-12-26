@@ -1,5 +1,8 @@
+import { SearchCatalogUnavailable, type SearxngPreferences } from './searxng-preferences.js';
 import type { FastifyInstance } from 'fastify';
 import { sendError } from './http-errors.js';
+
+export { SearxngPreferences } from './searxng-preferences.js';
 
 export function registerWebSearchRoutes(input: {
   app: FastifyInstance;
@@ -7,6 +10,7 @@ export function registerWebSearchRoutes(input: {
   endpoint: string | null;
   canRequest?: () => boolean;
   request?: typeof fetch;
+  preferences?: Pick<SearxngPreferences, 'apply'>;
 }): void {
   input.app.post<{ Body: { query?: unknown; maxResults?: unknown } }>(
     '/api/node-tools/web-search',
@@ -34,12 +38,23 @@ export function registerWebSearchRoutes(input: {
         return sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
           message: 'The managed web search process is not running.'
         });
+      const signal = AbortSignal.timeout(25_000);
+      const params = new URLSearchParams({ q: query.trim(), format: 'json' });
+      try {
+        await input.preferences?.apply(params);
+      } catch (error) {
+        if (error instanceof SearchCatalogUnavailable)
+          return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
+            message: 'The configured search engines could not be verified.'
+          });
+        return sendError(reply, 500, 'INTERNAL_ERROR');
+      }
       try {
         const url = new URL('/search', input.endpoint);
-        url.searchParams.set('q', query.trim());
-        url.searchParams.set('format', 'json');
+        url.search = params.toString();
         const upstream = await (input.request ?? fetch)(url, {
-          signal: AbortSignal.timeout(25_000)
+          redirect: 'error',
+          signal
         });
         if (!upstream.ok)
           return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {

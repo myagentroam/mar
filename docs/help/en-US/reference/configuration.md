@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-26
 ---
 
 # Configuration Reference
@@ -54,6 +54,14 @@ Skill content is stored under `MAR_DATA_DIR/skills`, Server logs under `MAR_DATA
 `MAR_AGENT_WEB_FETCH_ALLOW_UNTRUSTED_TLS` defaults to `1`, so MAR Agent Web Fetch accepts self-signed or otherwise untrusted HTTPS certificates. Set it to `0` in the Node service environment to enforce certificate verification, then restart the Node. This setting is security-sensitive.
 
 Only formal deployments require a valid real host UUID. For formal deployments in containers, mount the host's `/sys/class/dmi/id/product_uuid` read-only at `/license-host/product_uuid`; the source file must exist. Native deployments can use `MAR_LICENSE_HOST_PATH` to select the UUID file. Linux npm Quick Start uses `/etc/machine-id` and supports License activation through the administrator APIs. Windows Quick Start is fixed to Community and does not read a host identity. See [License and authorization](../administration/license.md).
+
+## Global SearXNG preferences
+
+As a system administrator, go to **Management → System Configuration** and click **Configure** in the **SearXNG settings** row. Choose search engines, a search language and a SafeSearch level, then click **Save**. **The defaults apply to subsequent built-in searches across the deployment** without a restart. They do not affect model providers’ built-in web search. Engine selection affects which external services receive queries. SafeSearch support varies by engine.
+
+Reopen the dialog to verify the saved settings. Leave the engine selection empty to use SearXNG defaults. **Restore defaults** changes only the draft until you click **Save**. If the options fail to load, check that SearXNG is enabled and Server can reach its configuration endpoint, then click **Retry**.
+
+If you select engines, only those still listed are used. If the list is unavailable or all selected engines have been removed, built-in search stops sending queries. Retry when the list is available again or choose other engines. Even if the list fails to load, you can click **Restore defaults** and then **Save** to send future queries to the default engines.
 
 ## Per-conversation storage limits on Linux {#conversation-quota}
 

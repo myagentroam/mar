@@ -25,7 +25,8 @@ describe('Public system configuration page', () => {
       'mar-agent-resource-input',
       'mail-smtp',
       'web-push',
-      'html-preview-origin'
+      'html-preview-origin',
+      'searxng'
     ]);
   });
   it.each(['zh-CN', 'en-US'] as const)(
@@ -113,7 +114,8 @@ describe('Public system configuration page', () => {
         'mar-agent-resource-input',
         'mail-smtp',
         'web-push',
-        'html-preview-origin'
+        'html-preview-origin',
+        'searxng'
       ]);
       expect(textContent(view.root)).toContain('https://preview.example.com');
       expect(view.findAll('MarPagination')).toHaveLength(0);
@@ -286,3 +288,153 @@ vi.mock('../../src/service/mar-message-presenter.js', () => ({
   presentMessage: (message: string, type: keyof typeof feedback) => feedback[type](message),
   dismissMessages: vi.fn()
 }));
+
+it('opens global search options on demand and discards a cancelled draft', async () => {
+  i18n.global.locale.value = 'en-US';
+  const request = vi.fn(async (path: string) =>
+    path.endsWith('/options')
+      ? { engines: ['example'], languages: ['en'] }
+      : { searxngConfiguration: '{}' }
+  );
+  const view = renderComponent(Page, { request, writable: true });
+  const button = (label: string) =>
+    view.findAll('MarButton').find((n) => textContent(n).trim() === label)!;
+  try {
+    await flushComponent();
+    expect(request).toHaveBeenCalledTimes(1);
+    await trigger(button('Configure'), 'onClick');
+    await flushComponent();
+    expect(request.mock.calls[1]?.[0]).toBe('/api/system-settings/searxng/options');
+    expect(view.findAll('MarDialog')).toHaveLength(1);
+    await trigger(button('Cancel'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('retries a failed catalog lookup and closes the SearXNG draft on loss of write access', async () => {
+  i18n.global.locale.value = 'zh-CN';
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ searxngConfiguration: '{}' })
+    .mockRejectedValueOnce(new Error('unavailable'))
+    .mockResolvedValueOnce({ engines: ['one'], languages: ['zh'] });
+  const props = reactive({ request, writable: true });
+  const view = renderComponent(Page, props);
+  const button = (label: string) =>
+    view.findAll('MarButton').find((n) => textContent(n).trim() === label)!;
+  try {
+    await flushComponent();
+    await trigger(button('配置'), 'onClick');
+    await flushComponent();
+    expect(button('保存')).toBeUndefined();
+    await trigger(button('重试'), 'onClick');
+    await flushComponent();
+    expect(button('保存')).toBeDefined();
+    props.writable = false;
+    await flushComponent();
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('discards the search draft when access changes while a rejected save is pending', async () => {
+  i18n.global.locale.value = 'en-US';
+  const write = Promise.withResolvers<unknown>();
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ searxngConfiguration: '{"language":"en"}' })
+    .mockResolvedValueOnce({ engines: ['one'], languages: ['en'] })
+    .mockReturnValueOnce(write.promise);
+  const props = reactive({ request, writable: true });
+  const view = renderComponent(Page, props);
+  const button = (label: string) =>
+    view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+  try {
+    await flushComponent();
+    await trigger(button('Configure'), 'onClick');
+    await flushComponent();
+    await trigger(button('Restore defaults'), 'onClick');
+    await trigger(button('Save'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenCalledTimes(3);
+    props.writable = false;
+    await flushComponent();
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+    props.writable = true;
+    await flushComponent();
+    write.reject(new Error('Denied'));
+    await flushComponent();
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+    expect(button('Configure').props['disabled']).toBe(false);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('retains the search draft for retry after an ordinary save failure', async () => {
+  i18n.global.locale.value = 'en-US';
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ searxngConfiguration: '{"language":"en"}' })
+    .mockResolvedValueOnce({ engines: ['one'], languages: ['en'] })
+    .mockRejectedValueOnce(new Error('Temporary failure'))
+    .mockResolvedValueOnce({ searxngConfiguration: '{}' });
+  const view = renderComponent(Page, { request, writable: true });
+  const button = (label: string) =>
+    view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+  try {
+    await flushComponent();
+    await trigger(button('Configure'), 'onClick');
+    await flushComponent();
+    await trigger(button('Restore defaults'), 'onClick');
+    await trigger(button('Save'), 'onClick');
+    await flushComponent();
+    expect(view.findAll('MarDialog')).toHaveLength(1);
+    await trigger(button('Save'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls[3]).toEqual([
+      '/api/system-settings/searxng',
+      { method: 'PATCH', body: JSON.stringify({ config: '{}' }) }
+    ]);
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+  } finally {
+    view.unmount();
+  }
+});
+
+it('allows an explicit reset of an existing selection when discovery fails, without saving on reset', async () => {
+  i18n.global.locale.value = 'en-US';
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ searxngConfiguration: '{"engines":["retired"]}' })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ searxngConfiguration: '{}' });
+  const view = renderComponent(Page, { request, writable: true });
+  const button = (label: string) =>
+    view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+  try {
+    await flushComponent();
+    await trigger(button('Configure'), 'onClick');
+    await flushComponent();
+    expect(button('Save')).toBeUndefined();
+    expect(button('Restore defaults')).toBeDefined();
+    await trigger(button('Restore defaults'), 'onClick');
+    await flushComponent();
+    expect(request).toHaveBeenCalledTimes(2);
+    await trigger(button('Save'), 'onClick');
+    await flushComponent();
+    expect(request.mock.calls[2]).toEqual([
+      '/api/system-settings/searxng',
+      { method: 'PATCH', body: JSON.stringify({ config: '{}' }) }
+    ]);
+  } finally {
+    view.unmount();
+  }
+});

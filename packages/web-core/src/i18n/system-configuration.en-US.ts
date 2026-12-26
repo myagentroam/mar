@@ -1,6 +1,27 @@
 export const systemConfigurationEnUS = {
   generated: {
     systemConfigurationPage: {
+      searchTitle: 'SearXNG settings',
+      searchConfigure: 'Configure',
+      searchDescription: 'Set engines, language and SafeSearch for built-in search.',
+      searchScope:
+        'Changes apply to future built-in searches across this deployment. Model providers’ built-in web search is unaffected.',
+      searchEngines: 'Search engines',
+      searchLanguage: 'Search language',
+      searchSafety: 'SafeSearch',
+      searchDefault: 'Use defaults',
+      searchAuto: 'Auto-detect',
+      searchAll: 'All languages',
+      searchOff: 'Off',
+      searchModerate: 'Moderate',
+      searchStrict: 'Strict',
+      searchUnavailable:
+        'Could not load search options. Check that SearXNG is enabled and reachable.',
+      searchRetry: 'Retry',
+      searchResetNotice: 'Saving will restore the default built-in search settings for everyone.',
+      searchReset: 'Restore defaults',
+      searchTooLarge: 'Configuration too large. Select fewer engines.',
+      searchStale: 'A selection is no longer available. Choose another option or restore defaults.',
       manageRuntimeSettings: 'Manage runtime settings.',
       unableToLoadSystemConfiguration: 'Unable to load system configuration',
       systemConfigurationSaved: 'System configuration saved',
