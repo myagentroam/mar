@@ -647,7 +647,7 @@ test('Computer Use release accepts only a prepared runtime matching the source l
 });
 
 test('Computer Use timings refer only to compatible successful candidate reports', async () => {
-  const { comparePrevious } = await import('../../scripts/computer-use-runtime/history.mjs');
+  const { comparePrevious } = await import('../../scripts/computer-runtime-history.mjs');
   const sample = (p50) => ({ n: 80, p50, p95: p50 + 5 });
   const report = (p50) => ({
     target: 'linux-x64',

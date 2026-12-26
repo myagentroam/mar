@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { recentComparison } from './computer-use-runtime/history.mjs';
+import { recentComparison } from './computer-runtime-history.mjs';
 import { computerRuntimeTarget } from './computer-runtime-packages.mjs';
 import {
   computerUseRuntimeSourceRoot,
