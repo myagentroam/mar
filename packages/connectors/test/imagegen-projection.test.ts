@@ -114,7 +114,7 @@ describe('OPENAI_API image generation', () => {
           expect(toolNames.filter((name) => name.endsWith('_imagegen'))).toEqual(
             codeMode ? [] : ['openai_imagegen']
           );
-          expect(codeCatalog.includes('"name":"openai_imagegen"')).toBe(codeMode);
+          expect(codeCatalog.includes('\ntools.openai_imagegen(')).toBe(codeMode);
           expect(imageDescription).toBeTruthy();
           expect(catalog).not.toContain(imageDescription);
           expect(catalog).not.toContain('openai_imagegen');

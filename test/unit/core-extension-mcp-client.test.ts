@@ -223,7 +223,7 @@ describe('Core Extension with the existing application MCP Client', () => {
   );
 
   it.each(modes)(
-    'keeps the real Client caller policy through a nested native facade ($protocol, Code Mode: $codeMode)',
+    'preserves the physical caller through a nested native facade ($protocol, Code Mode: $codeMode)',
     async ({ protocol, codeMode }) => {
       let cwd = '';
       const bridge = mcpLeasePort(() => cwd);
@@ -270,14 +270,19 @@ describe('Core Extension with the existing application MCP Client', () => {
           protocol
         );
         cwd = f.home;
-        expect(await f.session.run({ prompt: 'call the proxy' }).result()).toHaveProperty(
-          'status',
-          'completed'
-        );
-        expect(bridge.calls).toHaveLength(codeMode ? 0 : 1);
-        expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain(
-          codeMode ? 'MAR_AGENT_TOOL_NOT_AVAILABLE' : 'PHYSICAL_CALLER'
-        );
+        const run = f.session.run({ prompt: 'call the proxy' });
+        expect(await run.result()).toHaveProperty('status', 'completed');
+        // Directory placement does not authorize calls or change their execution identity.
+        const catalog = f.adapter.requests[0]?.tools.find((tool) => tool.name === 'run_code');
+        expect(Boolean(catalog)).toBe(codeMode);
+        expect(catalog?.description ?? '').not.toContain(`tools.${ref.definition.name}(`);
+        expect(bridge.calls).toHaveLength(1);
+        expect(bridge.calls[0]?.operation).toMatchObject({
+          actor: 'extension',
+          entry: codeMode ? 'programmatic' : 'direct',
+          executionId: run.executionId
+        });
+        expect(JSON.stringify(f.adapter.requests.at(-1)?.messages)).toContain('PHYSICAL_CALLER');
         const before = bridge.calls.length;
         expect(
           await context.mcp!.call({ tool: ref, arguments: { value: 'TRUSTED_IDLE_NATIVE' } })

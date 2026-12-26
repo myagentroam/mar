@@ -74,6 +74,8 @@ patchedDependencies:
   '@novnc/novnc@1.7.0': patches/@novnc__novnc@1.7.0.patch
 
 overrides:
+  # Remove once OpenCode no longer pins the vulnerable Windows launcher.
+  '@opencode-ai/sdk@1.18.20>cross-spawn': '7.1.2'
   # VitePress 1.x still requires Vite 5. Keep this bridge local to the docs dependency.
   'vitepress@1.6.4>vite': '6.4.6'
   'express>body-parser': '^2.4.0'

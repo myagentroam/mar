@@ -25,8 +25,8 @@
     "@types/node": "^24.10.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
-    "undici": "7.30.2",
-    "vitest": "^4.0.14",
+    "undici": "7.30.5",
+    "vitest": "^4.1.12",
     "ws": "8.23.1",
     "@types/ws": "^8.18.1"
   }

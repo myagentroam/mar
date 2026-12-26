@@ -818,10 +818,10 @@
     "@myagentroam/protocol": "workspace:*",
     "fastify": "^5.12.8",
     "js-yaml": "4.3.2",
-    "mysql2": "^3.23.4",
-    "nodemailer": "^10.0.11",
+    "mysql2": "^3.27.0",
+    "nodemailer": "^10.6.11",
     "sharp": "0.35.5",
-    "undici": "7.30.2",
+    "undici": "7.30.5",
     "web-push": "^3.6.7",
     "ws": "^8.23.1",
     "zod": "4.6.7"

@@ -48,6 +48,11 @@ test('published entry points match the release line and expose only consumer fil
     node.files.toSorted(),
     [
       'dist/**/*.js',
+      'dist/mini-app-help/**/*.md',
+      'mar-workbench/mar-workbench',
+      'mar-workbench/mar-workbench.cmd',
+      'marapp/marapp',
+      'marapp/preview.cjs',
       'marpa/marpa',
       'marpa/SKILL.md',
       'dist/marpa-remote.mjs',

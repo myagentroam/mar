@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "@myagentroam-enterprise/server-implementation": "workspace:*",
-    "mysql2": "^3.23.4"
+    "mysql2": "^3.27.0"
   },
   "devDependencies": {
     "@myagentroam/web-console": "workspace:*"

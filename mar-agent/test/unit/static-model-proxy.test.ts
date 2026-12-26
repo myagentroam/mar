@@ -341,8 +341,15 @@ describe('static model SOCKS5 connections', () => {
                 : protocol === 'ANTHROPIC_MESSAGES'
                   ? anthropicEvents[0]
                   : responsesEvents[0];
-            const events = protocol === 'ANTHROPIC_MESSAGES' ? anthropicEvents : responsesEvents;
-            const body = (failureKind === 'INTERRUPTED' ? events.slice(0, -1) : [event])
+            // Responses releases its prelude on the first semantic event, before EOF.
+            const partial =
+              protocol === 'ANTHROPIC_MESSAGES'
+                ? anthropicEvents.slice(0, -1)
+                : [
+                    responsesEvents[0],
+                    { type: 'response.output_text.delta', item_id: 'message-1', delta: 'Proxied' }
+                  ];
+            const body = (failureKind === 'INTERRUPTED' ? partial : [event])
               .map((item) => `data: ${JSON.stringify(item)}\n\n`)
               .join('');
             response.writeHead(200, {
