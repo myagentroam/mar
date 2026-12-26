@@ -121,3 +121,41 @@ it.each(['success', 'failure'] as const)(
     }
   }
 );
+
+it('only reuses fresh Windows discovery for the matching preflight and invalidates on failure', async () => {
+  const screen = { name: 'DISPLAY1', primary: true, x: 0, y: 0, width: 800, height: 600 };
+  query.mockResolvedValue({ stdout: JSON.stringify([screen]) });
+  const signal = AbortSignal.timeout(3000);
+  const runtime = await WindowsRemoteDesktopRuntime.start(
+    { binaryPath: 'unused', maxPixels: 1000000, fence: vi.fn() },
+    signal
+  );
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+  try {
+    const generation = runtime.describe().desktopGeneration;
+    await runtime.refresh(signal);
+    await runtime.refresh(signal, generation);
+    expect(query).toHaveBeenCalledTimes(2);
+    await runtime.refresh(signal);
+    clock.mockReturnValue(3900);
+    await runtime.refresh(signal, generation);
+    expect(query).toHaveBeenCalledTimes(3);
+    clock.mockReturnValue(5100);
+    query.mockResolvedValueOnce({ stdout: JSON.stringify([{ ...screen, width: 900 }]) });
+    await runtime.refresh(signal, generation);
+    expect(runtime.describe().framebuffer.width).toBe(900);
+    await runtime.refresh(signal);
+    query.mockRejectedValueOnce(new Error('query failed'));
+    await expect(runtime.refresh(signal)).rejects.toThrow('query failed');
+    query.mockResolvedValueOnce({ stdout: JSON.stringify([{ ...screen, width: 1000 }]) });
+    await runtime.refresh(signal, generation);
+    expect(runtime.describe().framebuffer.width).toBe(1000);
+    await runtime.refresh(signal);
+    query.mockResolvedValueOnce({ stdout: JSON.stringify([{ ...screen, width: 1100 }]) });
+    await runtime.refresh(signal, 'different-generation');
+    expect(runtime.describe().framebuffer.width).toBe(1100);
+  } finally {
+    clock.mockRestore();
+    await runtime.dispose();
+  }
+});

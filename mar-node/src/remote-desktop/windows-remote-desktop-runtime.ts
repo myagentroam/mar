@@ -107,6 +107,7 @@ export class WindowsRemoteDesktopRuntime {
   #signature = '';
   #revision = 0;
   #disposed = false;
+  #preflightUntil = 0;
   #refreshTail: Promise<void> = Promise.resolve();
 
   private constructor(
@@ -128,8 +129,17 @@ export class WindowsRemoteDesktopRuntime {
     return runtime;
   }
 
-  refresh(signal: AbortSignal): Promise<void> {
-    const result = this.#refreshTail.then(() => this.#refresh(signal));
+  refresh(signal: AbortSignal, preflightGeneration?: string): Promise<void> {
+    const result = this.#refreshTail.then(async () => {
+      signal.throwIfAborted();
+      if (this.#disposed) throw new RemoteDesktopError('DESKTOP_BACKEND_CLOSED');
+      // Cover the Direct probe before preflight without extending freshness on cache hits.
+      if (preflightGeneration === this.#generation && performance.now() < this.#preflightUntil)
+        return;
+      this.#preflightUntil = 0;
+      await this.#refresh(signal);
+      if (!preflightGeneration) this.#preflightUntil = performance.now() + 4000;
+    });
     this.#refreshTail = result.catch(() => {});
     return result;
   }

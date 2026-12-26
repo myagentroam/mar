@@ -2399,10 +2399,9 @@ export class NodeConnector {
       const selection = parsed.data;
       const runtime = this.desktopRuntime;
       if (!runtime) throw new RemoteDesktopError('DESKTOP_UNAVAILABLE');
-      if (
-        runtime instanceof WindowsRemoteDesktopRuntime ||
-        runtime instanceof MacosRemoteDesktopRuntime
-      )
+      if (runtime instanceof WindowsRemoteDesktopRuntime)
+        await runtime.refresh(AbortSignal.timeout(10_000), selection.desktopGeneration);
+      else if (runtime instanceof MacosRemoteDesktopRuntime)
         await runtime.refresh(AbortSignal.timeout(10_000));
       const description = remoteDesktopDescriptionSchema.safeParse(
         runtime instanceof MacosRemoteDesktopRuntime

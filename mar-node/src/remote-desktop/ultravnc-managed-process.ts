@@ -18,6 +18,7 @@ interface UltraVncOptions {
 export class UltraVncManagedProcess {
   readonly #connections = new Set<Socket>();
   readonly #exited: Promise<void>;
+  #startup: { socket: Socket; init: Awaited<ReturnType<typeof handshakeRfbBackend>> } | undefined;
   #stopping = false;
   #ready = false;
   #didExit = false;
@@ -80,8 +81,10 @@ export class UltraVncManagedProcess {
       );
       while (!deadline.aborted && !backend.#didExit) {
         try {
-          const connection = await backend.connect(64 * 1024 * 1024, deadline);
-          connection.socket.destroy();
+          const connection = await backend.#dial(64 * 1024 * 1024, deadline);
+          // Keep the authenticated, paused stream for the first attachment only.
+          connection.socket.on('error', discardStartupSocket);
+          backend.#startup = connection;
           if (backend.#didExit || deadline.aborted)
             throw new RemoteDesktopError('DESKTOP_BACKEND_CLOSED');
           backend.#ready = true;
@@ -106,7 +109,26 @@ export class UltraVncManagedProcess {
 
   async connect(maxPixels: number, signal: AbortSignal) {
     if (this.#stopping || this.#didExit) throw new RemoteDesktopError('DESKTOP_BACKEND_CLOSED');
-    const socket = connect({ host: '127.0.0.1', port: this.port });
+    if (signal.aborted) throw new RemoteDesktopError('DESKTOP_SETUP_CANCELLED');
+    const startup = this.#startup;
+    this.#startup = undefined;
+    if (startup) {
+      const { socket, init } = startup;
+      if (socket.readable && socket.writable && !socket.destroyed) {
+        if (!Number.isSafeInteger(maxPixels) || init.width * init.height > maxPixels) {
+          socket.destroy();
+          throw new RemoteDesktopError('DESKTOP_RFB_INVALID');
+        }
+        socket.off('error', discardStartupSocket);
+        return startup;
+      }
+      socket.destroy();
+    }
+    return this.#dial(maxPixels, signal);
+  }
+
+  async #dial(maxPixels: number, signal: AbortSignal) {
+    const socket = connect({ noDelay: true, host: '127.0.0.1', port: this.port });
     this.#connections.add(socket);
     socket.once('close', () => this.#connections.delete(socket));
     try {
@@ -145,6 +167,7 @@ export class UltraVncManagedProcess {
   stop(): Promise<void> {
     if (this.#stopPromise) return this.#stopPromise;
     this.#stopping = true;
+    this.#startup = undefined;
     this.#stopPromise = (async () => {
       for (const socket of this.#connections) socket.destroy();
       if (!this.#didExit) this.child.kill();
@@ -161,6 +184,10 @@ export class UltraVncManagedProcess {
     });
     return this.#stopPromise;
   }
+}
+
+function discardStartupSocket(this: Socket) {
+  this.destroy();
 }
 
 async function availableLoopbackPort(): Promise<number> {
