@@ -47,7 +47,9 @@ On mobile, you can also slide up from **Send** and release inside the message bo
 
 You can also type `/` and select the only command, `/goal`, by clicking it or pressing `Enter` on desktop. When the **Goal** tag appears, enter your objective and send it. A new chat is created only when you send the objective. To cancel before sending, close the tag.
 
-Use the Goal card to **View** progress, **Edit** the objective, or **Remove** it. Regular messages wait in the queue until the Goal ends. **Remove** or `/goal --clear` prevents further turns without interrupting the current one. Choose **Stop** to interrupt it and pause the queue. A failed run can retry automatically up to three times. Goals do not resume after a node restart. Check the chat history and existing results before resubmitting.
+Use the Goal card to **View** progress, **Edit** the objective, or **Remove** it. Regular messages wait in the queue until the Goal ends. **Remove** or `/goal --clear` prevents further turns without interrupting the current one. Choose **Stop** to interrupt it and pause the queue.
+
+Background preparation and failed runs can each retry up to three times. If the first or a later turn still cannot start, the Goal ends and queued messages can proceed. Check the notification center for the reason and error code. Goals do not resume after a node restart. Before resubmitting, check the chat history and existing results to avoid repeating work.
 
 ## Schedule a task and handle approvals {#chat-automations}
 

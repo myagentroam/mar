@@ -1,5 +1,10 @@
 export const workbenchNotificationMessages = {
   'zh-CN': {
+    goal: {
+      stopped: '目标已终止',
+      reason: (code: string) =>
+        `重试后仍无法准备运行环境${code === 'CONNECTOR_VERSION_UNAVAILABLE' ? '：连接器版本不可用' : ''}（${code}）。`
+    },
     approval: { title: '需要确认', detail: '请打开' },
     plan: { title: '计划可实施', detail: '请打开' },
     userInput: { title: '需要你的回答', detail: '请打开' },
@@ -22,6 +27,11 @@ export const workbenchNotificationMessages = {
     titleSeparator: '：'
   },
   'en-US': {
+    goal: {
+      stopped: 'Goal stopped',
+      reason: (code: string) =>
+        `Run preparation failed after retries${code === 'CONNECTOR_VERSION_UNAVAILABLE' ? ': connector version unavailable' : ''} (${code}).`
+    },
     approval: { title: 'Approval required', detail: 'open it.' },
     plan: { title: 'Plan ready to implement', detail: 'open it.' },
     userInput: { title: 'Your answer is required', detail: 'open it.' },

@@ -15,6 +15,7 @@ import { workbenchNotificationMessages } from './i18n/workbench-notifications.js
 import {
   NOTIFICATION_TARGET_READ_ID_LIMIT,
   agentNotificationLabelSchema,
+  isPublicErrorCode,
   scheduledTaskNotificationPayloadSchema,
   serverNotificationSchema,
   type NotificationTarget as StoredWorkbenchNotificationTarget,
@@ -105,7 +106,13 @@ export class WorkbenchNotificationService {
     const outcome = 'outcome' in payload ? payload.outcome : undefined;
     const presentation = agent
       ? { kind: 'agent' as const, title: 'MyAgentRoam', detail: '' }
-      : present(payload.kind, outcome, locale, payload.targetType);
+      : present(
+          payload.kind,
+          outcome,
+          locale,
+          payload.targetType,
+          'goalError' in payload ? payload.goalError : undefined
+        );
     const message = agent
       ? payload.agentMessage!
       : notificationMessage(presentation.kind, presentation.title, presentation.detail, locale);
@@ -580,11 +587,12 @@ function mapRow(row: RowDataPacket): StoredWorkbenchNotification {
 function parsePayload(value: unknown, automation: boolean) {
   if (!record(value)) return undefined;
   const kind = value.kind;
+  if (typeof kind !== 'string') return undefined;
   // The generic Node event is not proof of a committed automation occurrence or proposal.
   if (automation) {
     if (kind !== 'SCHEDULE_TERMINAL' && kind !== 'SCHEDULE_PROPOSAL') return undefined;
     if (kind === 'SCHEDULE_PROPOSAL' && value.targetType !== 'SCHEDULED_TASK') return undefined;
-  } else if (value.targetType === 'SCHEDULED_TASK' || String(kind).startsWith('SCHEDULE_')) {
+  } else if (value.targetType === 'SCHEDULED_TASK' || kind.startsWith('SCHEDULE_')) {
     return undefined;
   }
   if (value.targetType === 'SCHEDULED_TASK') {
@@ -600,17 +608,24 @@ function parsePayload(value: unknown, automation: boolean) {
     (value.occurredAt as number) < 0 ||
     ![
       'RUN_TERMINAL',
+      'GOAL_PREPARATION_FAILED',
       'APPROVAL_REQUIRED',
       'PLAN_READY',
       'USER_INPUT_REQUIRED',
       'SCHEDULE_TERMINAL',
       'AGENT_MESSAGE'
-    ].includes(String(kind)) ||
+    ].includes(kind) ||
     (kind === 'RUN_TERMINAL' || kind === 'SCHEDULE_TERMINAL'
       ? !['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED'].includes(String(outcome))
       : outcome !== undefined)
   )
     return undefined;
+  let goalError: string | undefined;
+  if (kind === 'GOAL_PREPARATION_FAILED') {
+    if (value.targetType !== 'CONVERSATION' || !isPublicErrorCode(value.errorCode))
+      return undefined;
+    goalError = value.errorCode;
+  }
   const parsedLabel =
     value.label === undefined ? undefined : agentNotificationLabelSchema.safeParse(value.label);
   if (
@@ -634,6 +649,7 @@ function parsePayload(value: unknown, automation: boolean) {
     occurredAt: value.occurredAt as number,
     kind: kind as
       | 'RUN_TERMINAL'
+      | 'GOAL_PREPARATION_FAILED'
       | 'APPROVAL_REQUIRED'
       | 'PLAN_READY'
       | 'USER_INPUT_REQUIRED'
@@ -646,7 +662,10 @@ function parsePayload(value: unknown, automation: boolean) {
   };
   if (value.targetType === 'CONVERSATION') {
     if (
-      (kind !== 'RUN_TERMINAL' && kind !== 'AGENT_MESSAGE' && kind !== 'APPROVAL_REQUIRED') ||
+      (kind !== 'RUN_TERMINAL' &&
+        kind !== 'GOAL_PREPARATION_FAILED' &&
+        kind !== 'AGENT_MESSAGE' &&
+        kind !== 'APPROVAL_REQUIRED') ||
       !bounded(value.templateId, 128) ||
       !bounded(value.conversationId, 160)
     )
@@ -654,6 +673,7 @@ function parsePayload(value: unknown, automation: boolean) {
     return {
       ...base,
       targetType: 'CONVERSATION' as const,
+      goalError,
       attentionId: bounded(value.attentionId, 256) ? value.attentionId : undefined,
       templateId: value.templateId,
       conversationId: value.conversationId
@@ -689,9 +709,16 @@ function present(
   kind: string,
   outcome: string | undefined,
   locale: UserLocale,
-  targetType: StoredWorkbenchNotificationTarget['targetType']
+  targetType: StoredWorkbenchNotificationTarget['targetType'],
+  goalError?: string
 ) {
   const messages = workbenchNotificationMessages[locale];
+  if (goalError)
+    return {
+      kind: 'run' as const,
+      title: messages.goal.stopped,
+      detail: messages.goal.reason(goalError)
+    };
   if (kind === 'APPROVAL_REQUIRED') return { kind: 'approval' as const, ...messages.approval };
   if (kind === 'PLAN_READY') return { kind: 'plan' as const, ...messages.plan };
   if (kind === 'USER_INPUT_REQUIRED') return { kind: 'user-input' as const, ...messages.userInput };

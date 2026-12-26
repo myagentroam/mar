@@ -17,7 +17,9 @@ export interface HostedGoalTurn {
   ): boolean;
 }
 type Launch = (turn: HostedGoalTurn) => Promise<unknown>;
+type PreparationFailure = (goalId: string, revision: number, error: unknown) => void;
 interface Revision {
+  readonly onPreparationFailure: PreparationFailure | undefined;
   readonly clientMessageId: string;
   readonly launch: Launch;
   turn?: HostedGoalTurn;
@@ -66,11 +68,22 @@ export class ConversationGoals {
     this.revisions.delete(id);
     if (this.runtime.clear(id) || pending) this.publish(id);
   }
-  start(id: string, clientMessageId: string, content: string, launch: Launch) {
+  start(
+    id: string,
+    clientMessageId: string,
+    content: string,
+    launch: Launch,
+    onPreparationFailure?: PreparationFailure
+  ) {
     if (this.revisions.get(id)?.clientMessageId === clientMessageId) return;
     this.runtime.start(id, composerVisibleText(content), composerResourceInputTags(content));
     clearTimeout(this.revisions.get(id)?.retry);
-    this.revisions.set(id, { clientMessageId, launch, preparationFailures: 0 });
+    this.revisions.set(id, {
+      clientMessageId,
+      launch,
+      onPreparationFailure,
+      preparationFailures: 0
+    });
     this.publish(id);
   }
   /** Reserve exactly one turn. A clear, edit or settlement retires all its capabilities. */
@@ -151,9 +164,13 @@ export class ConversationGoals {
           // Only autonomous preparation is safe to replay, never a dispatched execution.
           if (current()) {
             delete revision.turn;
-            if (source === 'background' && !reserved && ++revision.preparationFailures <= 3)
-              retryLater();
-            else {
+            if (source === 'background' && !reserved) {
+              if (++revision.preparationFailures <= 3) retryLater();
+              else {
+                this.retire(id);
+                revision.onPreparationFailure?.(goal.id, goal.revision, error);
+              }
+            } else {
               if (source === 'direct' && !reserved && wasPending) this.pending.add(id);
               this.retire(id);
             }

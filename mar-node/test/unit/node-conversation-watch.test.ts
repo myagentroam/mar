@@ -13,6 +13,14 @@ import { describe, expect, it, vi } from 'vitest';
 import type { WorkbenchEvent } from '../../../packages/protocol/src/index.js';
 import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 
+function goalFailures(events: WorkbenchEvent[]) {
+  return events
+    .map((e) => e.payload as { kind: string; event?: { payload: { kind: string } } })
+    .filter(
+      (p) => p.kind === 'notification' && p.event?.payload.kind === 'GOAL_PREPARATION_FAILED'
+    );
+}
+
 describe('Node hosted conversation watch', () => {
   it('restores pending intent on direct rejection and never replays a reserved start', async () => {
     const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
@@ -158,6 +166,164 @@ describe('Node hosted conversation watch', () => {
       }
     }
   );
+  it('delivers a failed deferred Goal even when connector admission never reaches the runtime', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const ops = f.service.operations();
+    const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+    const send = ops['conversation.runtime.message']!;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await send({ ...target, clientMessageId: randomUUID(), prompt: 'Busy' });
+      await expect(
+        send({
+          ...target,
+          clientMessageId: randomUUID(),
+          prompt: 'Check',
+          goal: 'start',
+          __marAgentConnectors: [
+            {
+              packageId: 'missing',
+              instanceId: 'example',
+              version: '1',
+              configVersion: 1,
+              bindingRevision: 1,
+              config: {},
+              scenes: ['HOSTED']
+            }
+          ]
+        })
+      ).resolves.toMatchObject({ goalAccepted: true });
+      const snapshot = (await ops['conversation.runtime.get']!(
+        target
+      )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
+      const goal = snapshot.queue!.goal!.goal!;
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(async () => {
+        const current = (await ops['conversation.runtime.get']!(
+          target
+        )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
+        expect(current.conversation.activity.status).toBe('IDLE');
+      });
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(goalFailures(f.events)).toHaveLength(1);
+      expect(goalFailures(f.events)[0]).toMatchObject({
+        event: {
+          payload: {
+            conversationId,
+            runId: goal.id,
+            templateId: 'template-1',
+            errorCode: 'CONNECTOR_VERSION_UNAVAILABLE',
+            notificationId: expect.stringContaining(':' + goal.id + ':' + goal.revision)
+          }
+        }
+      });
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
+  it.each(['shutdown', 'remove', 'edit'])(
+    'ignores a stale final preparation failure after %s',
+    async (action) => {
+      vi.useFakeTimers();
+      const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+      const failed = vi.fn();
+      const late = Promise.withResolvers<void>();
+      let attempts = 0;
+      try {
+        goals.start(
+          'chat',
+          'original',
+          'Check',
+          async () => {
+            if (++attempts === 4) await late.promise;
+            throw new Error('CONNECTOR_VERSION_UNAVAILABLE');
+          },
+          failed
+        );
+        for (let i = 0; i < 3; i++) {
+          await expect(goals.claim('chat')!.run()).rejects.toThrow('CONNECTOR_VERSION_UNAVAILABLE');
+          vi.advanceTimersByTime(15_000);
+        }
+        const pending = goals.claim('chat')!.run();
+        if (action === 'edit') goals.start('chat', 'edited', 'Updated', vi.fn());
+        else if (action === 'shutdown') goals.close();
+        else goals.clear('chat');
+        late.resolve();
+        await expect(pending).rejects.toThrow('CONNECTOR_VERSION_UNAVAILABLE');
+        expect(failed).not.toHaveBeenCalled();
+        expect(goals.active('chat')).toBe(action === 'edit');
+      } finally {
+        goals.close();
+        vi.useRealTimers();
+      }
+    }
+  );
+  it.each([
+    ['deferred', new Error('CONNECTOR_VERSION_UNAVAILABLE'), 'CONNECTOR_VERSION_UNAVAILABLE'],
+    [
+      'continuation',
+      Object.assign(new Error('PRIVATE_IDENTIFIER'), { code: 'CONNECTOR_VERSION_UNAVAILABLE' }),
+      'CONNECTOR_VERSION_UNAVAILABLE'
+    ],
+    ['continuation', new Error('PRIVATE_IDENTIFIER'), 'CONVERSATION_START_FAILED']
+  ] as const)(
+    'notifies once after %s Goal preparation exhausts retries, then drains FIFO ($#)',
+    async (phase, failure, expectedCode) => {
+      const f = await watchFixture();
+      const conversationId = await createConversation(f);
+      const ops = f.service.operations();
+      const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      const send = (prompt: string, goal?: 'start') =>
+        ops['conversation.runtime.message']!({
+          ...target,
+          clientMessageId: randomUUID(),
+          prompt,
+          goal
+        });
+      const failures = () => goalFailures(f.events);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        if (phase === 'deferred') {
+          await send('Busy');
+          await expect(send('Private objective', 'start')).resolves.toMatchObject({
+            goalAccepted: true
+          });
+        } else await send('Private objective', 'start');
+        await send('Next');
+        for (let i = 0; i < 4; i++) f.runtime.startRun.mockRejectedValueOnce(failure);
+        f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+        for (let i = 0; i < 3; i++) {
+          await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(i + 2));
+          expect(failures()).toHaveLength(0);
+          await vi.advanceTimersByTimeAsync(15_000);
+        }
+        await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(6));
+        expect(f.runtime.startRun.mock.calls[5]![0].userPrompt).toBe('Next');
+        expect(failures()).toEqual([
+          expect.objectContaining({
+            event: expect.objectContaining({
+              payload: expect.objectContaining({
+                targetType: 'CONVERSATION',
+                conversationId,
+                userId: 7,
+                errorCode: expectedCode,
+                notificationId: expect.stringMatching(/^goal:/)
+              })
+            })
+          })
+        ]);
+        expect(JSON.stringify(failures())).not.toMatch(/Private objective|PRIVATE_IDENTIFIER/);
+      } finally {
+        vi.useRealTimers();
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
   it('pauses the backlog when Stop retires a Goal after the SDK has settled', async () => {
     const f = await watchFixture();
     const conversationId = await createConversation(f);
@@ -198,6 +364,7 @@ describe('Node hosted conversation watch', () => {
         expect((await read()).conversation.activity.status).toBe('IDLE')
       );
       expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+      expect(goalFailures(f.events)).toHaveLength(0);
     } finally {
       completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
       f.completeRun({ status: 'SUCCEEDED', completedAt: 2400 });

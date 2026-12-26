@@ -52,7 +52,11 @@ import {
   connectorBindingsForScene,
   hostedConnectorDirectory
 } from '../connectors/version-reference.js';
-import { conversationMessageInputSchema, steerComposerMessage } from '@myagentroam/protocol';
+import {
+  conversationMessageInputSchema,
+  nodeErrorSchema,
+  steerComposerMessage
+} from '@myagentroam/protocol';
 import type { ConversationUploads } from './conversation-uploads.js';
 import {
   type RunPerformance,
@@ -153,6 +157,14 @@ interface ConversationRunsOptions {
         usage: import('@myagentroam/agent').ModelUsageObservation
       ) => void)
     | undefined;
+}
+
+// Preparation may throw an SDK error or a bare Node code. Never forward arbitrary text.
+function goalPreparationCode(error: unknown): string {
+  const value = error instanceof Error || isPlainRecord(error) ? error : undefined;
+  const code = value && 'code' in value ? value.code : value?.message;
+  if (code === 'CONVERSATION_MODEL_NOT_AVAILABLE') return code;
+  return nodeErrorSchema.shape.code.safeParse(code).data ?? 'CONVERSATION_START_FAILED';
 }
 
 type InterruptionCause = 'interrupt' | 'replace' | 'shutdown';
@@ -1289,8 +1301,19 @@ export class ConversationRuns {
         this.drain(conversationId);
       } else if (goal === 'begin') this.goals.begin(conversationId);
       else {
-        this.goals.start(conversationId, clientMessageId, content, (turn) =>
-          begin(!turn.first || !idle || waiting, content, false, turn)
+        this.goals.start(
+          conversationId,
+          clientMessageId,
+          content,
+          (turn) => begin(!turn.first || !idle || waiting, content, false, turn),
+          (goalId, revision, error) => {
+            // No Run was created. Correlate the notification with the accepted Goal instead.
+            this.publishNotification(userId, conversation, goalId, this.options.now(), {
+              kind: 'GOAL_PREPARATION_FAILED',
+              notificationId: `goal:${this.options.nodeId()}:${conversationId}:${goalId}:${revision}`,
+              errorCode: goalPreparationCode(error)
+            });
+          }
         );
         if (idle) {
           const launched = this.launchGoal(conversationId, 'direct');
@@ -1787,7 +1810,9 @@ export class ConversationRuns {
     runId: string,
     occurredAt: number,
     detail: { notificationId: string } & (
-      { kind: 'RUN_TERMINAL'; outcome: string } | { kind: 'APPROVAL_REQUIRED'; attentionId: string }
+      | { kind: 'RUN_TERMINAL'; outcome: string }
+      | { kind: 'APPROVAL_REQUIRED'; attentionId: string }
+      | { kind: 'GOAL_PREPARATION_FAILED'; errorCode: string }
     )
   ) {
     this.options.publishWorkbenchEvent({

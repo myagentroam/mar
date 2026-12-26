@@ -1005,7 +1005,60 @@ describe('Server Workbench notification service', () => {
       })
     });
 
+    const failure = {
+      targetType: 'CONVERSATION',
+      userId: 7,
+      templateId: 'template-1',
+      conversationId: 'conversation-1',
+      notificationId: 'goal:chat:1',
+      kind: 'GOAL_PREPARATION_FAILED',
+      runId: 'goal-1',
+      occurredAt: 940,
+      errorCode: 'CONNECTOR_VERSION_UNAVAILABLE',
+      extra: 'not for display'
+    };
+    expect(await service.consume('node-1', { ...failure, errorCode: 'private details' })).toBe(
+      false
+    );
+    expect(
+      await service.consume('node-1', {
+        ...failure,
+        targetType: 'WORKSPACE_SESSION',
+        workspaceId: 'w',
+        sessionId: 's',
+        sessionTitle: 's'
+      })
+    ).toBe(false);
+    expect(
+      await service.consume('node-1', {
+        ...failure,
+        kind: [failure.kind],
+        targetType: 'WORKSPACE_SESSION',
+        workspaceId: 'w',
+        sessionId: 's',
+        sessionTitle: 's'
+      })
+    ).toBe(false);
+    expect(userCanRequestNode).not.toHaveBeenCalled();
+    expect(await service.consume('node-1', failure)).toBe(true);
+    expect(inserted).toMatchObject({
+      title: '托管研究',
+      kind: 'run',
+      message:
+        '目标已终止，重试后仍无法准备运行环境：连接器版本不可用（CONNECTOR_VERSION_UNAVAILABLE）。'
+    });
     locale = 'en-US';
+    expect(
+      await service.consume('node-1', {
+        ...failure,
+        notificationId: 'goal:chat:2',
+        errorCode: 'CONVERSATION_START_FAILED'
+      })
+    ).toBe(true);
+    expect(inserted).toMatchObject({
+      title: 'Hosted research',
+      message: 'Goal stopped. Run preparation failed after retries (CONVERSATION_START_FAILED).'
+    });
     await service.consume('node-1', {
       targetType: 'CONVERSATION',
       userId: 7,
