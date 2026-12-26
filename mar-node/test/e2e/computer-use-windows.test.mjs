@@ -72,7 +72,7 @@ test(
       }
       const events = (await readFile(fixtureLog, 'utf8').catch(() => ''))
         .split(/\r?\n/u)
-        .filter((line) => / STARTUP | POPUP_| TARGET_| FG /u.test(line))
+        .filter((line) => / STARTUP | FORM_| POPUP_| TARGET_| FG /u.test(line))
         .slice(-10);
       throw new Error(
         `fixture log never matched ${pattern} (exit=${fixture.exitCode ?? fixture.signalCode ?? 'running'}): ${events.join('; ') || 'no fixture events'}`
@@ -144,8 +144,8 @@ test(
       await once(fixture, 'spawn');
       // Cold PowerShell startup and Add-Type compilation precede desktop
       // input. Give only this phase its own budget, never retry a click.
-      const readyLog = await waitForLog(/FORM_READY/, 90_000);
-      await testPopupClick(runtime, readyLog, waitForLog);
+      await waitForLog(/FORM_SHOWN/, 90_000);
+      await testPopupClick(runtime, fixtureDir, waitForLog);
       const config = join(output, 'journey-config.json');
       await writeFile(
         config,
@@ -293,7 +293,7 @@ test(
   }
 );
 
-async function testPopupClick(runtime, readyLog, waitForLog) {
+async function testPopupClick(runtime, fixtureDir, waitForLog) {
   const entry = join(runtime, 'node_modules/@trycua/cua-driver/dist/index.js');
   const { CuaDriver } = await import(pathToFileURL(entry).href);
   const driver = CuaDriver.create({ embedded: true });
@@ -312,6 +312,9 @@ async function testPopupClick(runtime, readyLog, waitForLog) {
       assert.equal(report.value.effect, 'unverifiable');
     }
 
+    // Do not use a point recorded before native library initialization.
+    await writeFile(join(fixtureDir, 'prepare-popup'), '', { flag: 'wx' });
+    const readyLog = await waitForLog(/FORM_READY/);
     await click(readyLog, 'POPUP_TARGET', 'right');
     const opened = await waitForLog(/POPUP_ITEM /);
     await click(opened, 'POPUP_ITEM', 'left');

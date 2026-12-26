@@ -103,14 +103,32 @@ $form.Controls.Add($popupTarget)
 # Independent foreground evidence: sample the real GetForegroundWindow HWND.
 $sampler = New-Object System.Windows.Forms.Timer
 $sampler.Interval = 100
+$preparePopup = Join-Path $base 'prepare-popup'
+$script:prepared = $false
+$script:ready = $false
+$script:stablePoint = $null
 $sampler.Add_Tick({
+  if (-not $script:prepared) {
+    if (-not [IO.File]::Exists($preparePopup)) { return }
+    $script:prepared = $true
+    # Establish the fixture's initial state once on its UI thread. Never
+    # activate it again after the readiness check or during either click.
+    $form.BringToFront()
+    $form.Activate()
+    $requested = [Fg]::SetForegroundWindow($form.Handle)
+    Note ("POPUP_PREPARE foregroundRequested=$requested")
+    return
+  }
   if (-not $script:ready) {
     $point = $popupTarget.PointToScreen([Drawing.Point]::new(24, 16))
-    $visible = [Fg]::Hit($point.X, $point.Y) -eq $popupTarget.Handle
-    $active = [Fg]::GetForegroundWindow() -eq $form.Handle
-    $state = "POPUP_SETUP visible=$visible active=$active interactive=$([Environment]::UserInteractive)"
+    $hit = [Fg]::Hit($point.X, $point.Y)
+    $foreground = [Fg]::GetForegroundWindow()
+    $visible = $hit -eq $popupTarget.Handle
+    $active = $foreground -eq $form.Handle
+    $state = "POPUP_SETUP visible=$visible active=$active hit=$hit foreground=$foreground interactive=$([Environment]::UserInteractive)"
     if ($state -ne $script:lastSetup) { $script:lastSetup = $state; Note $state }
-    if (-not ($active -and $visible)) { return }
+    if (-not ($active -and $visible)) { $script:stablePoint = $null; return }
+    if ($null -eq $script:stablePoint -or -not $point.Equals($script:stablePoint)) { $script:stablePoint = $point; return }
     $script:ready = $true
     Note ("POPUP_TARGET {0} {1}" -f $point.X, $point.Y)
     Note 'FORM_READY'
@@ -122,7 +140,6 @@ $sampler.Add_Tick({
   $line = ("FG {0} {1}" -f $tag, $h.ToInt64())
   if ($script:lastFg -ne $line) { $script:lastFg = $line; Note $line }
 })
-$sampler.Start()
 
 $form.Add_Activated({ Note 'TARGET_ACTIVATED' })
 $form.Add_Deactivate({ Note 'TARGET_DEACTIVATED' })
@@ -132,7 +149,8 @@ $form.Add_Deactivate({ Note 'TARGET_DEACTIVATED' })
 Note 'STARTUP showing-windows'
 $sentinel.Show()
 $form.Show()
-$form.Activate()
+$sampler.Start()
+Note 'FORM_SHOWN'
 Note ("SENTINEL_HWND " + $sentinel.Handle.ToInt64())
 Note ("TARGET_HWND " + $form.Handle.ToInt64())
 try { [System.Windows.Forms.Application]::Run($form) }
