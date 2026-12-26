@@ -234,6 +234,9 @@ test('Personal usage baseline preserves boundary totals and covers metadata and 
       await upgrade.query('ALTER TABLE model_usage_records DROP INDEX model_usage_windows');
       await migration.up(upgrade);
       await migration.up(upgrade);
+      const access = CORE_MYSQL_MIGRATIONS.find((m) => m.version === 76)!;
+      await access.up(upgrade);
+      await access.up(upgrade);
     } finally {
       upgrade.release();
     }
@@ -528,6 +531,25 @@ test('Personal usage separates model configurations while preserving native Runn
       plans.push(`${plan[0]?.key}/${plan[0]?.type}/${plan[0]?.rows}`);
     }
     console.log(`Selective query EXPLAIN (key/type/estimated rows): ${plans.join(', ')}`);
+    calls.length = 0;
+    await service.overview('global', query, false);
+    await service.records('global', query, undefined, 1);
+    expect(calls.some((c) => c.sql.includes('MIN(started_at)'))).toBe(false);
+    const hot = calls.filter(
+      (c) => c.sql.includes('LIMIT 21') || c.sql.includes('GROUP BY recent')
+    );
+    expect(hot).toHaveLength(2);
+    for (const call of hot) {
+      const [plan] = await pool.execute<mysql.RowDataPacket[]>('EXPLAIN ' + call.sql, call.values);
+      expect(plan[0]?.key).toBe('model_usage_global_time');
+      expect(plan[0]?.Extra).not.toContain('filesort');
+    }
+    const [cleanup] = await pool.execute<mysql.RowDataPacket[]>(
+      'EXPLAIN DELETE FROM model_usage_records WHERE COALESCE(ended_at,started_at)<? LIMIT 1000',
+      [now - 90 * 86400000]
+    );
+    expect(cleanup[0]?.key).toBe('model_usage_expiry');
+    calls.length = 0;
     const durations: number[] = [];
     for (let i = 0; i < 5; i++) {
       const start = performance.now();
@@ -767,6 +789,11 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
       expect(totals.cacheWriteTokens).toBe('0');
     }
     expect(mine.json().lastReceivedAt).toBe(now);
+    const lean = await app.inject({
+      url,
+      headers: { cookie: SESSION_COOKIE_NAME + '=1', 'x-mar-usage-metadata': 'omit' }
+    });
+    expect(lean.json()).toEqual({ ...mine.json(), firstRecordedAt: null, lastReceivedAt: null });
     expect(
       (await app.inject({ url, headers: { cookie: `${SESSION_COOKIE_NAME}=2` } })).json().selected
         .requests
@@ -824,6 +851,25 @@ test('Personal usage carries SDK facts through durable delivery, MySQL revisions
     ).toBe(true);
     const firstPage = await readPage(1, '&purpose=compact');
     const lastPage = await readPage(3, '&purpose=compact');
+    const next = await app.inject({
+      url: `/api/me/usage/records?${query}&purpose=compact&cursor=${firstPage.nextCursor}`,
+      headers: { cookie: SESSION_COOKIE_NAME + '=1' }
+    });
+    expect(next.json().records).toEqual((await readPage(2, '&purpose=compact')).records);
+    expect(firstPage.records[0]).not.toHaveProperty('page_id');
+    expect(
+      JSON.parse(Buffer.from(firstPage.nextCursor, 'base64url').toString())
+    ).not.toHaveProperty('id');
+    const third = await app.inject({
+      url: `/api/me/usage/records?${query}&purpose=compact&cursor=${next.json().nextCursor}`,
+      headers: { cookie: SESSION_COOKIE_NAME + '=1' }
+    });
+    expect(third.json().records).toEqual(lastPage.records);
+    const foreign = await app.inject({
+      url: `/api/me/usage/records?${query}&purpose=compact&cursor=${firstPage.nextCursor}`,
+      headers: { cookie: SESSION_COOKIE_NAME + '=2' }
+    });
+    expect(foreign.statusCode).toBe(400);
     expect(firstPage).toMatchObject({ total: '60', page: 1 });
     expect(firstPage.records).toHaveLength(20);
     expect(lastPage).toMatchObject({ total: '60', page: 3 });

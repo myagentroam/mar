@@ -95,6 +95,28 @@ const usageWithWindows = usageWithColumns.replace(
 const addUsageColumns = `ALTER TABLE model_usage_records ADD COLUMN ${usageCacheColumns.join(', ADD COLUMN ')}, ALGORITHM=INPLACE`;
 const addUsageIndex = `ALTER TABLE model_usage_records ADD ${usageWindowIndex}, ALGORITHM=INPLACE`;
 
+// Keep external ledger identities stable while clustering on a narrow, append-only key.
+const usageId = '`id` bigint unsigned NOT NULL AUTO_INCREMENT';
+const usageKeys = [
+  'PRIMARY KEY (`id`)',
+  'UNIQUE KEY `model_usage_source` (`source_key`)',
+  'KEY `model_usage_user_model_time` (`user_id`,`purpose`,`model_key`(512),`ended_at`,`id`)',
+  'KEY `model_usage_user_time` (`user_id`,`purpose`,`ended_at`,`id`,`started_at`,`received_at`)',
+  'KEY `model_usage_global_time` (`purpose`,`ended_at`,`id`,`user_id`,`input_tokens`,`output_tokens`,`cache_read_tokens`,`cache_write_tokens`)',
+  'KEY `model_usage_expiry` ((coalesce(`ended_at`,`started_at`)))'
+];
+const usageWithGlobal = usageWithWindows.replace(
+  /  KEY `model_usage_user_model_time`[^]*?\n\) ENGINE/,
+  '  ' +
+    [...usageCacheColumns, usageId, usageWindowIndex, ...usageKeys].join(',\n  ') +
+    '\n) ENGINE'
+);
+const upgradeUsageIndexes =
+  'ALTER TABLE model_usage_records DROP PRIMARY KEY, DROP INDEX model_usage_user_time, DROP INDEX model_usage_user_model_time, DROP INDEX model_usage_retention, ADD COLUMN ' +
+  usageId +
+  ', ADD ' +
+  usageKeys.join(', ADD ') +
+  ', ALGORITHM=COPY';
 const accessBoundary = "`access_invalid_before` bigint unsigned NOT NULL DEFAULT '0'";
 const addAccessBoundary = 'ALTER TABLE users ADD COLUMN ' + accessBoundary;
 const dropTemplateNameIndex =
@@ -123,7 +145,9 @@ function coreSchemaAt(version: number): MysqlSchema {
         "  \x60release_generation\x60 int unsigned NOT NULL DEFAULT '0',\n  PRIMARY KEY"
       )
     }),
-    ...(version >= 72 && { model_usage_records: usageWithWindows }),
+    ...(version >= 72 && {
+      model_usage_records: version >= 76 ? usageWithGlobal : usageWithWindows
+    }),
     ...(version >= 73 && {
       mini_app_snapshots: miniAppMysqlSchema.mini_app_snapshots.replace(
         '  PRIMARY KEY',
@@ -138,7 +162,7 @@ function coreSchemaAt(version: number): MysqlSchema {
     })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(75);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(76);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -346,6 +370,22 @@ export const CORE_MYSQL_MIGRATIONS = [
       if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       if (!columns.length) await connection.query(addAccessBoundary);
       await validateMysqlSchema(connection, { users: CORE_MYSQL_SCHEMA.users! });
+    }
+  },
+  {
+    version: 76,
+    name: 'core_model_usage_global_time',
+    checksum: createHash('sha256').update(upgradeUsageIndexes).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query('SHOW CREATE TABLE model_usage_records');
+      const ddl = (rows as { 'Create Table': string }[])[0]?.['Create Table'];
+      if (!ddl) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      const current = normalizeMysqlTableDefinition(ddl);
+      if (current === normalizeMysqlTableDefinition(usageWithGlobal)) return;
+      if (current !== normalizeMysqlTableDefinition(usageWithWindows))
+        throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      await connection.query(upgradeUsageIndexes);
+      await validateMysqlSchema(connection, { model_usage_records: usageWithGlobal });
     }
   }
 ] as const;

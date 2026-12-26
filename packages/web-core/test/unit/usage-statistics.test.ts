@@ -151,6 +151,7 @@ describe('usage statistics service', () => {
       .mockResolvedValueOnce({ ...first, records: [record('second')], page: 2 });
     const service = new UsageStatisticsService(request as Requester, vi.fn());
     await service.load(query());
+    expect(request.mock.calls[0]?.[1]?.headers).toMatchObject({ 'x-mar-usage-metadata': 'omit' });
     await service.loadMore(true);
     const failure = service.pagination.failure.value;
     expect(failure?.page).toBe(2);

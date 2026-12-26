@@ -164,7 +164,8 @@ export class ModelUsageQueryService {
 
   async overview(
     userId: number | 'global',
-    query: AdminUsageQuery
+    query: AdminUsageQuery,
+    includeMetadata = true
   ): Promise<PersonalUsageOverview> {
     const asOf = this.now();
     const minimum = asOf - MODEL_USAGE_RETENTION_MS;
@@ -177,13 +178,13 @@ export class ModelUsageQueryService {
     );
     const connection = await this.pool.getConnection();
     try {
-      await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
       await connection.beginTransaction();
       const owner = userId === 'global' ? '' : 'user_id=? AND ';
       const ownerValues = userId === 'global' ? [] : [userId];
       // Only the rolling totals are covered; chart filters and paging need other indexes.
       const [periods] = await connection.execute<RowDataPacket[]>(
-        `SELECT ended_at>=? AS recent,${totalSql} FROM model_usage_records ${userId === 'global' ? '' : 'USE INDEX (model_usage_windows)'}
+        `SELECT /*+ MAX_EXECUTION_TIME(8000) */ ended_at>=? AS recent,${totalSql} FROM model_usage_records ${userId === 'global' ? 'USE INDEX (model_usage_global_time)' : 'USE INDEX (model_usage_windows)'}
         WHERE ${owner}purpose=? AND ended_at>=? AND ended_at<? GROUP BY recent`,
         [
           asOf - 86_400_000,
@@ -200,13 +201,15 @@ export class ModelUsageQueryService {
         add(last7Days, value);
         if (Number(row.recent) === 1) add(last24Hours, value);
       }
-      const [metadata] = await connection.execute<RowDataPacket[]>(
-        `SELECT MIN(started_at) AS firstRecordedAt,MAX(received_at) AS lastReceivedAt
+      const [metadata] = !includeMetadata
+        ? [[]]
+        : await connection.execute<RowDataPacket[]>(
+            `SELECT /*+ MAX_EXECUTION_TIME(8000) */ MIN(started_at) AS firstRecordedAt,MAX(received_at) AS lastReceivedAt
         FROM ${unfilteredTable} WHERE ${owner}purpose=? AND
         ((ended_at>=? AND ended_at<?) OR (ended_at IS NULL AND started_at>=? AND started_at<?))
         AND received_at<=?`,
-        [...ownerValues, query.purpose ?? 'conversation', minimum, asOf, minimum, asOf, asOf]
-      );
+            [...ownerValues, query.purpose ?? 'conversation', minimum, asOf, minimum, asOf, asOf]
+          );
       const buckets = ranges.map((range) => ({ ...emptyUsageTotals(), ...range }));
       const runners = new Map<string, UsageGroup>();
       const models = new Map<string, UsageGroup>();
@@ -215,7 +218,7 @@ export class ModelUsageQueryService {
       if (ranges.length) {
         const bucketSql = `CASE ${ranges.map((_, i) => `WHEN ended_at<? THEN ${i}`).join(' ')} ELSE -1 END`;
         const [rows] = await connection.execute<RowDataPacket[]>(
-          `SELECT ${bucketSql} AS bucket,runner,model_key,MAX(model_name) AS model_name,${totalSql}
+          `SELECT /*+ MAX_EXECUTION_TIME(8000) */ ${bucketSql} AS bucket,runner,model_key,MAX(model_name) AS model_name,${totalSql}
           FROM ${selected.table} WHERE ${selected.sql} AND ended_at<? GROUP BY bucket,runner,BINARY model_key,model_key`,
           [...ranges.map((range) => range.to), ...selected.values, asOf]
         );
@@ -239,7 +242,7 @@ export class ModelUsageQueryService {
         }
         if (userId === 'global') {
           const [accounts] = await connection.execute<RowDataPacket[]>(
-            `SELECT user_id,${totalSql} FROM ${selected.table} WHERE ${selected.sql} GROUP BY user_id`,
+            `SELECT /*+ MAX_EXECUTION_TIME(8000) */ user_id,${totalSql} FROM ${selected.table} WHERE ${selected.sql} GROUP BY user_id`,
             selected.values
           );
           const names = accounts.length
@@ -304,6 +307,7 @@ export class ModelUsageQueryService {
     const selected = filter(userId === 'global' ? query.userId : userId, effectiveQuery, minimum);
     const countValues = [...selected.values];
     let after = '';
+    let tieBreaker = 'id';
     if (cursor !== undefined) {
       if (userId === 'global' || cursor.length > 4096)
         throw new ModelUsageQueryError('USAGE_CURSOR_INVALID');
@@ -313,34 +317,45 @@ export class ModelUsageQueryService {
           query: PersonalUsageQuery;
           time: number;
           key: string;
+          version?: 2;
         };
         if (
           value.userId !== userId ||
           !value.query ||
           !sameQuery(value.query, query) ||
           !Number.isSafeInteger(value.time) ||
+          typeof value.key !== 'string' ||
           !/^[a-f0-9]{64}$/.test(value.key)
         )
           throw new Error();
-        after = ' AND (ended_at<? OR (ended_at=? AND source_key<?))';
-        selected.values.push(value.time, value.time, value.key);
+        // Resolve the private sequence through the caller's own ledger key, never on the wire.
+        if (value.version === 2) {
+          after =
+            ' AND (ended_at<? OR (ended_at=? AND id<(SELECT id FROM model_usage_records WHERE source_key=? AND user_id=?)))';
+          selected.values.push(value.time, value.time, value.key, userId);
+        } else if (value.version === undefined) {
+          // Preserve the original tie order across upgrades, including subsequent pages.
+          tieBreaker = 'source_key';
+          after = ' AND (ended_at<? OR (ended_at=? AND source_key<?))';
+          selected.values.push(value.time, value.time, value.key);
+        } else throw new ModelUsageQueryError('USAGE_CURSOR_INVALID');
       } catch {
         throw new ModelUsageQueryError('USAGE_CURSOR_INVALID');
       }
     }
     const connection = await this.pool.getConnection();
     try {
-      await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      await connection.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
       await connection.beginTransaction();
       const [counts] = await connection.execute<RowDataPacket[]>(
-        `SELECT CAST(COUNT(*) AS CHAR) AS total FROM ${selected.table} WHERE ${selected.sql}`,
+        `SELECT /*+ MAX_EXECUTION_TIME(8000) */ CAST(COUNT(*) AS CHAR) AS total FROM ${selected.table} WHERE ${selected.sql}`,
         countValues
       );
       const total = String(counts[0]?.total ?? '0');
       const pageNumber = Math.min(requestedPage ?? 1, Math.max(1, Math.ceil(Number(total) / 20)));
       const offset = requestedPage === undefined ? '' : ` OFFSET ${(pageNumber - 1) * 20}`;
       const [rows] = await connection.execute<RowDataPacket[]>(
-        `SELECT source_key,ended_at,mode,record${userId === 'global' ? ',user_id' : ''} FROM ${selected.table} WHERE ${selected.sql}${after} ORDER BY ended_at DESC,source_key DESC LIMIT 21${offset}`,
+        `SELECT /*+ MAX_EXECUTION_TIME(8000) */ source_key,ended_at,mode,record${userId === 'global' ? ',user_id' : ''} FROM ${selected.table} WHERE ${selected.sql}${after} ORDER BY ended_at DESC,${tieBreaker} DESC LIMIT 21${offset}`,
         selected.values
       );
       const page = rows.slice(0, 20);
@@ -379,6 +394,7 @@ export class ModelUsageQueryService {
                   userId,
                   query,
                   time: Number(last.ended_at),
+                  ...(tieBreaker === 'id' ? { version: 2 } : {}),
                   key: String(last.source_key)
                 })
               ).toString('base64url')

@@ -30,10 +30,12 @@ async function createApplication(
   const poolOptions = options.databaseUrl === undefined ? {} : { url: options.databaseUrl };
   const pool = createMysqlPool(poolOptions);
   let database: MysqlServerDatabase | undefined;
+  let usagePool: ReturnType<typeof createMysqlPool> | undefined;
   let auditPool: ReturnType<typeof createMysqlPool> | undefined;
   try {
     auditPool = createMysqlPool({ ...poolOptions, connectionLimit: 4 });
-    database = new MysqlServerDatabase(pool, options.now, auditPool);
+    usagePool = createMysqlPool({ ...poolOptions, connectionLimit: 4, connectTimeoutMs: 2000 });
+    database = new MysqlServerDatabase(pool, options.now, auditPool, usagePool);
     return await composeServerApplication(options, { database, pool }, quickStart);
   } catch (error) {
     try {
@@ -41,6 +43,7 @@ async function createApplication(
       else {
         const results = await Promise.allSettled([
           pool.end(),
+          ...(usagePool ? [usagePool.end()] : []),
           ...(auditPool ? [auditPool.end()] : [])
         ]);
         const failures = results.flatMap((result) =>

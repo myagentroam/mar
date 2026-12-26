@@ -24,6 +24,7 @@ const mysql = vi.hoisted(() => {
   return {
     createMysqlPool: vi.fn(() => ({
       ...connection,
+      query: connection.execute,
       getConnection: vi.fn(async () => connection),
       end: vi.fn(async () => undefined)
     })),

@@ -430,7 +430,10 @@ describe('ModelUsageQueryService', () => {
     expect(fixture.connection.release).toHaveBeenCalledTimes(1);
   });
   it('returns 20 records and anchors the next cursor to the last visible record', async () => {
-    const rows = Array.from({ length: 21 }, (_, index) => userRecord(index + 1));
+    const rows = Array.from({ length: 21 }, (_, index) => ({
+      ...userRecord(index + 1),
+      page_id: String(100 - index)
+    }));
     let reads = 0;
     const connection = {
       query: vi.fn(async () => [[], []]),
@@ -452,11 +455,15 @@ describe('ModelUsageQueryService', () => {
     expect(connection.execute.mock.calls[1]?.[0]).toContain('LIMIT 21');
     expect(first.total).toBe('21');
     expect(first.nextCursor).not.toBeNull();
+    const decoded = JSON.parse(Buffer.from(first.nextCursor!, 'base64url').toString());
+    expect(decoded).not.toHaveProperty('id');
+    expect(decoded.key).toBe(rows[19]!.source_key);
     const second = await service.records(USER_ID, query(), first.nextCursor!);
-    expect(connection.execute.mock.calls[3]?.[1].slice(-3)).toEqual([
+    expect(connection.execute.mock.calls[3]?.[1].slice(-4)).toEqual([
       rows[19]!.ended_at,
       rows[19]!.ended_at,
-      rows[19]!.source_key
+      rows[19]!.source_key,
+      USER_ID
     ]);
     expect(second.records.map((row) => row.recordId)).toEqual(['record-user-21']);
     expect(second.nextCursor).toBeNull();
@@ -540,7 +547,7 @@ describe('ModelUsageQueryService', () => {
     await service.records(USER_ID, query({ to: NOW + 7 * 86_400_000 }));
 
     const recordsCall = fixture.connection.execute.mock.calls.find(([sql]) =>
-      String(sql).includes('SELECT source_key,ended_at,mode,record')
+      String(sql).includes('source_key,ended_at,mode,record')
     );
     expect(recordsCall?.[1]).toEqual([USER_ID, NOW - 86_400_000, NOW, 'conversation']);
   });
@@ -559,7 +566,7 @@ describe('ModelUsageQueryService', () => {
     const records = await service.records(USER_ID, selected);
     expect(records).toMatchObject({ total: '0', records: [], nextCursor: null });
     const recordsCall = fixture.connection.execute.mock.calls.find(([sql]) =>
-      sql.includes('SELECT source_key,ended_at,mode,record')
+      sql.includes('source_key,ended_at,mode,record')
     );
     expect(recordsCall?.[1]).toEqual([USER_ID, selected.from, NOW, 'conversation']);
   });
@@ -582,6 +589,9 @@ describe('ModelUsageQueryService', () => {
     ).toString('base64url');
 
     await expect(service.records(USER_ID, query(), cursor)).resolves.toBeDefined();
+    expect(fixture.connection.execute.mock.calls.at(-1)?.[0]).toContain(
+      'ORDER BY ended_at DESC,source_key DESC'
+    );
   });
 
   it('filters records by user so one user cannot receive another user’s usage', async () => {
@@ -596,7 +606,7 @@ describe('ModelUsageQueryService', () => {
     expect(second.records.map((record) => record.recordId)).toEqual(['record-user-8']);
     expect(
       fixture.connection.execute.mock.calls
-        .filter(([sql]) => sql.includes('SELECT source_key'))
+        .filter(([sql]) => sql.includes('source_key'))
         .map(([, values]) => values?.[0])
     ).toEqual([7, 8]);
   });
@@ -813,7 +823,7 @@ class FakeQueryMysql {
       ];
     }
     if (sql.includes('CAST(COUNT(*) AS CHAR) AS total')) return [[{ total: '1' }], []];
-    if (sql.includes('SELECT source_key,ended_at,mode,record')) {
+    if (sql.includes('source_key,ended_at,mode,record')) {
       const userId = Number(values[0]);
       return [[userRecord(userId)], []];
     }

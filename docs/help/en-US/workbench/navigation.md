@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -92,6 +92,8 @@ Hover over or tap a bar for its time period and exact input, cache, output, and 
 Custom date ranges can span up to 90 days and may include future dates, such as the rest of the current month, or lie entirely in the future. Statistics include only data recorded by the current refresh; future periods have no data.
 
 Model rankings and filters distinguish Agent, provider, and configuration identity. MAR Agent lists personal, organization, and Fast configurations separately even when they share an upstream model ID; other agents use their native model IDs. Historical records without a configuration identity fall back to the recorded model without inferring configuration ownership. Usage from an organization configuration still belongs to the person who initiated it; this does not mean personal credentials were used.
+
+If usage statistics are busy, retry shortly. If a long time range repeatedly fails to load, try a shorter range.
 
 The visible page refreshes every 60 seconds and pauses when hidden or closed. Failed refreshes keep the existing data and retry later. While paging or expanding records, summaries keep updating but records remain in place; choose **Update records** or **Refresh** to return to the latest first page. Records appear in order of end time, newest first, and load in batches of 20. On desktop, the standard management pager shows the actual filtered record count and page count and supports direct page jumps. On mobile, more records load automatically near the bottom; if loading fails, retry in place. Changing filters or explicitly refreshing resets the loaded records. Custom date ranges stay fixed during automatic refreshes.
 

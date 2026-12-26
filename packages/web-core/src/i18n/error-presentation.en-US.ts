@@ -1,5 +1,6 @@
 export const errorPresentationEnUS = {
   errors: {
+    USAGE_BUSY: 'Usage statistics are busy. Please try again shortly.',
     NETWORK_PROXY_RESPONSE_INVALID: 'Invalid network proxy response. Refresh and try again.',
     NETWORK_PROXY_DELETED:
       'The network proxy was deleted. Choose another proxy or, if optional, select “No proxy”.',

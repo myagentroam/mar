@@ -127,9 +127,16 @@ export class UsageStatisticsService {
       throw error;
     };
     try {
-      const init = { signal: this.abort!.signal, cache: 'no-store' as const };
+      const init: RequestInit = {
+        signal: this.abort!.signal,
+        cache: 'no-store',
+        ...(automatic ? { priority: 'low' } : {})
+      };
       const [overview, records] = await Promise.all([
-        this.request<PersonalUsageOverview>(this.path('overview', query), init).catch(checkAccess),
+        this.request<PersonalUsageOverview>(this.path('overview', query), {
+          ...init,
+          headers: { 'x-mar-usage-metadata': 'omit' }
+        }).catch(checkAccess),
         preserve
           ? Promise.resolve(undefined)
           : this.request<PersonalUsageRecords>(this.path('records', query), init).catch(checkAccess)

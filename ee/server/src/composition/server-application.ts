@@ -628,7 +628,7 @@ export async function composeServerApplication(
     registerModelUsageRoutes({
       app,
       database,
-      usage: new ModelUsageQueryService(mysqlPool, now, async (db, ids) => {
+      usage: new ModelUsageQueryService(database.usageReads, now, async (db, ids) => {
         const [rows] = await db.query<RowDataPacket[]>(
           'SELECT id,username FROM users WHERE id IN (?)',
           [ids]

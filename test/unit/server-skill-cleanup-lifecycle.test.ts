@@ -29,6 +29,7 @@ const mysql = vi.hoisted(() => {
     };
     return {
       ...connection,
+      query: connection.execute,
       getConnection: vi.fn(async () => connection),
       end: vi.fn(async () => {
         closed = true;
@@ -92,13 +93,17 @@ async function ready(configure?: (app: ServerApplication) => void) {
   const errors = vi.spyOn(app.log, 'error');
   const intervals = vi.spyOn(globalThis, 'setInterval');
   await app.ready();
-  expect(mysql.createMysqlPool).toHaveBeenCalledTimes(2);
+  expect(mysql.createMysqlPool).toHaveBeenCalledTimes(3);
+  expect(mysql.createMysqlPool).toHaveBeenNthCalledWith(
+    3,
+    expect.objectContaining({ connectionLimit: 4 })
+  );
   const tick = intervals.mock.calls.at(-1)![0] as () => void;
   return { app, errors, tick };
 }
 
 describe('Server Skill cleanup lifecycle', () => {
-  it('drains credential maintenance, usage and audit jobs before either pool closes', async () => {
+  it('drains credential maintenance, usage and audit jobs before any pool closes', async () => {
     const pending = gate();
     const cleanup = vi.spyOn(SkillFavoriteService.prototype, 'cleanupCache').mockResolvedValue(0);
     const maintenance = vi
@@ -144,10 +149,10 @@ describe('Server Skill cleanup lifecycle', () => {
     expect(mysql.pools[0]!.execute).toHaveBeenCalledWith('SELECT credential_after_gate');
     expect(mysql.pools[0]!.execute).toHaveBeenCalledWith('SELECT usage_after_gate');
     expect(mysql.pools[1]!.execute).toHaveBeenCalledWith('SELECT audit_after_gate');
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
 
-  it('still releases both pools when admitted background jobs fail during shutdown', async () => {
+  it('still releases all pools when admitted background jobs fail during shutdown', async () => {
     const pending = gate();
     vi.spyOn(SkillFavoriteService.prototype, 'cleanupCache').mockResolvedValue(0);
     vi.spyOn(CodexCredentialService.prototype, 'maintain').mockImplementation(async () => {
@@ -172,14 +177,14 @@ describe('Server Skill cleanup lifecycle', () => {
     await nextTurn();
     pending.release();
     await expect(closing).resolves.toBeUndefined();
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
     expect(errors).toHaveBeenCalledWith(
       expect.objectContaining({ errorCode: 'AUDIT_CLEANUP_FAILED' }),
       'audit_cleanup_failed'
     );
   });
 
-  it('releases both pools and preserves a local cleanup failure', async () => {
+  it('releases all pools and preserves a local cleanup failure', async () => {
     vi.spyOn(SkillFavoriteService.prototype, 'cleanupCache').mockResolvedValue(0);
     const originalClose = ServerTrafficMetrics.prototype.close;
     const failure = new Error('traffic cleanup failed');
@@ -192,10 +197,10 @@ describe('Server Skill cleanup lifecycle', () => {
     const { app: instance } = await ready();
     await expect(instance.close()).rejects.toBe(failure);
     app = undefined;
-    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(2);
+    expect(mysql.events.filter((event) => event === 'pool-close')).toHaveLength(3);
   });
 
-  it('skips slow ticks, stops admission in preClose, and drains before both pools close', async () => {
+  it('skips slow ticks, stops admission in preClose, and drains before all pools close', async () => {
     const pending = gate();
     const cleanup = vi.spyOn(SkillFavoriteService.prototype, 'cleanupCache');
     cleanup.mockResolvedValueOnce(0).mockImplementation(async () => {
@@ -228,13 +233,14 @@ describe('Server Skill cleanup lifecycle', () => {
       'later-sql',
       'cleanup-settle',
       'pool-close',
+      'pool-close',
       'pool-close'
     ]);
     expect(vi.getTimerCount()).toBe(0);
     tick();
     expect(cleanup).toHaveBeenCalledTimes(2);
     await app.close();
-    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
   });
 
   it('stops queued ticks in preClose before HTTP draining reaches onClose', async () => {
@@ -280,7 +286,7 @@ describe('Server Skill cleanup lifecycle', () => {
     expect(errors.mock.calls).toEqual([
       [{ errorCode: 'SKILL_CACHE_CLEANUP_FAILED' }, 'skill_cache_cleanup_failed']
     ]);
-    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
     await app.shutdown();
     expect(cleanup).toHaveBeenCalledTimes(2);
   });
@@ -296,18 +302,18 @@ describe('Server Skill cleanup lifecycle', () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
     await app.close();
     expect(errors).not.toHaveBeenCalled();
-    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('propagates an initial audit retention failure and releases both pools on close', async () => {
+  it('propagates an initial audit retention failure and releases all pools on close', async () => {
     const failure = new Error('AUDIT_RETENTION_START_FAILED');
     const cleanup = vi.spyOn(AuditService.prototype, 'cleanupBatch').mockRejectedValue(failure);
     app = (await createServerApp({ dataDirectory: directory, productUuid: null })).app;
     await expect(app.ready()).rejects.toBe(failure);
     expect(cleanup).toHaveBeenCalledOnce();
     await app.close();
-    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -337,10 +343,10 @@ describe('Server Skill cleanup lifecycle', () => {
     await started.promise;
     // Fastify serializes ready/close. Invoke the captured production hook to
     // exercise a late first completion without replacing or copying app logic.
-    const preClose = hooks!.mock.calls.find(([name]) => name === 'preClose')![1] as (
-      this: ServerApplication
-    ) => Promise<void>;
-    await preClose.call(app);
+    for (const [name, hook] of hooks!.mock.calls) {
+      if (name === 'preClose' && typeof hook === 'function' && hook.length === 0)
+        await (hook as (this: ServerApplication) => Promise<void>).call(app);
+    }
     const count = intervals.mock.calls.length;
     expect(mysql.events).not.toContain('pool-close');
     pending.release();
@@ -365,6 +371,6 @@ describe('Server Skill cleanup lifecycle', () => {
     mysql.pools[0]!.end.mockRejectedValueOnce(failure);
     await expect(app.shutdown()).rejects.toBe(failure);
     expect(errors).toHaveBeenCalledTimes(1);
-    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1]);
+    expect(mysql.pools.map((pool) => pool.end.mock.calls.length)).toEqual([1, 1, 1]);
   });
 });

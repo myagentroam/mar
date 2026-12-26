@@ -82,7 +82,8 @@ export class MysqlServerDatabase {
   constructor(
     readonly raw: Pool,
     private readonly now: () => number = Date.now,
-    readonly auditRaw: Pool = raw
+    readonly auditRaw: Pool = raw,
+    readonly usageReads: Pool = raw
   ) {
     this.nodeIdentities = new MysqlNodeIdentityStorage(raw, {
       now,
@@ -149,7 +150,7 @@ export class MysqlServerDatabase {
 
   async close(): Promise<void> {
     this.stopLoginSessionExpiration();
-    const pools = this.auditRaw === this.raw ? [this.raw] : [this.auditRaw, this.raw];
+    const pools = [...new Set([this.auditRaw, this.usageReads, this.raw])];
     const errors: unknown[] = [];
     for (const pool of pools) {
       try {

@@ -38,3 +38,5 @@ Use the classified reason to check the related configuration or service. If Node
 The fixed administrator and Enterprise ADMIN can open **Admin → System Information → Usage statistics**. The 24-hour and 7-day summaries cover all accounts for the selected purpose. Conversation requests are selected by default. Select other purposes, such as compaction, separately.
 
 Filter by time range, Agent, model, mode, or user to review trends, user rankings, and request details. The user list shows accounts with recorded usage. Clear the user filter to return to all accounts. Filters do not change the two summaries. These figures reflect reported usage, not costs or remaining quota. Refresh later if data is incomplete. For your own usage, open **Settings → Usage statistics**.
+
+If usage statistics are busy, retry shortly. If a long time range repeatedly fails to load, try a shorter range.

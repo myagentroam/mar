@@ -1,5 +1,6 @@
 export const errorPresentationZhCN = {
   errors: {
+    USAGE_BUSY: '用量统计繁忙，请稍后重试。',
     NETWORK_PROXY_RESPONSE_INVALID: '网络代理响应无效，请刷新后重试。',
     NETWORK_PROXY_DELETED: '代理已删除。请选择其他代理；如代理为可选项，也可选择“不使用代理”。',
     NETWORK_PROXY_DISABLED: '代理已禁用。',
