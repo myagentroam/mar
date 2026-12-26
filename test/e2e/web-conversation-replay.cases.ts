@@ -1180,14 +1180,23 @@ test.describe('Streaming UI replay', () => {
     async ({ page }) => {
       const images = Promise.withResolvers<void>();
       const { scroll, gap, reply, append, complete } = await startReport(page, images.promise);
-      // Measure before releasing any response, even on a slow runner. Bottom
-      // following can mask layout shifts in viewport coordinates.
+      // Three placeholders can wrap into two lines, then fit on one once
+      // thumbnails shrink to their natural aspect ratios. Only that reflow may
+      // change the caption's document offset; following must keep it on screen.
       const caption = reply.getByText('依次为河岸、林荫、城区。');
       const position = () =>
-        caption.evaluate(
-          (el) => el.getBoundingClientRect().top + el.closest('.conversation-scroll')!.scrollTop
-        );
-      let baseline: number;
+        caption.evaluate((el) => {
+          const top = el.getBoundingClientRect().top;
+          const images = el.previousElementSibling!;
+          return {
+            top,
+            offset:
+              top +
+              el.closest('.conversation-scroll')!.scrollTop -
+              images.getBoundingClientRect().height
+          };
+        });
+      let baseline: Awaited<ReturnType<typeof position>>;
       try {
         for (const batch of inspectionReport) {
           await append(batch);
@@ -1205,7 +1214,10 @@ test.describe('Streaming UI replay', () => {
         images.resolve();
       }
       await expect(reply.locator('img[data-image-state="ready"]')).toHaveCount(3);
-      expect(await position()).toBeCloseTo(baseline, 0);
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      const loaded = await position();
+      expect(loaded.offset).toBeCloseTo(baseline.offset, 0);
+      expect(loaded.top).toBeCloseTo(baseline.top, 0);
       await append(panelStart);
       const button = reply.getByRole('button', { name: '复核下一站' });
       await button.click();

@@ -412,3 +412,70 @@ test('Long cached history remeasures at the destination column width', async ({ 
     expect(Math.abs(value.gap)).toBeLessThanOrEqual(1);
   }
 });
+
+for (const mode of ['paused', 'native', 'manual', 'selection'] as const) {
+  test(`Upward virtual reading across mixed rows stays steady during text deltas: ${mode}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&mixed-live`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await page.getByTestId('stream-reply').click();
+    const lines = region.getByText('Streaming line.', { exact: true });
+    await expect(lines).toBeInViewport();
+    const metrics = await region.evaluate(async (el, mode) => {
+      if (mode !== 'native') el.style.overflowAnchor = 'none';
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      for (let i = 0; i < 5; i++) await tick();
+      // Leave the premeasured tail. The next tall rows enter from above.
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      el.scrollTop = Math.round(el.scrollHeight * 0.55);
+      for (let i = 0; i < 8; i++) await tick();
+      const selection = window.getSelection()!;
+      if (mode === 'selection') {
+        const rect = el.getBoundingClientRect();
+        const row = document
+          .elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)!
+          .closest('[data-window-block]')!;
+        selection.selectAllChildren(row.querySelector('p')!);
+      }
+      const selected = selection.toString();
+      const thumb = () => (el.clientHeight * el.scrollTop) / el.scrollHeight;
+      let jump = 0,
+        reverse = 0,
+        blank = 0;
+      for (let i = 0; i < 70; i++) {
+        const step = i < 55 ? 80 : 0;
+        const rect = el.getBoundingClientRect();
+        const row = document
+          .elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+          ?.closest('[data-window-block]');
+        const prev = thumb();
+        const y = row?.getBoundingClientRect().top;
+        // Publish before native scroll delivery, then keep streaming after release.
+        if (step) el.scrollTop -= step;
+        if (mode !== 'paused') push.click();
+        await tick();
+        reverse = Math.max(reverse, thumb() - prev);
+        if (row?.isConnected && y !== undefined)
+          jump = Math.max(jump, Math.abs(row.getBoundingClientRect().top - y - step));
+        else blank++;
+      }
+      const preserved = selected.length > 0 && selected === selection.toString();
+      if (mode === 'selection') selection.removeAllRanges();
+      return { jump, reverse, blank, preserved };
+    }, mode);
+    if (mode === 'selection') expect(metrics.preserved).toBe(true);
+    expect(metrics.blank).toBe(0);
+    expect(metrics.jump).toBeLessThanOrEqual(1);
+    expect(metrics.reverse).toBeLessThan(0.1);
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await page.locator('.conversation-latest').click();
+    await expect(lines).toHaveCount(mode === 'paused' ? 1 : 71);
+    await expect(lines.last()).toBeInViewport();
+  });
+}

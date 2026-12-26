@@ -175,6 +175,10 @@ export function createConversationRenderWindow(options: {
     return keys;
   }
 
+  function readingUpward(top: number) {
+    return !dragging && !following && top < renderedTop;
+  }
+
   function render(top: number, force: boolean, compensate: boolean) {
     if (!index) return;
     const size = viewport?.clientHeight || 600;
@@ -193,7 +197,9 @@ export function createConversationRenderWindow(options: {
     const range = JSON.stringify([first, last, keep]);
     const travel = renderedTop - top;
     const reading = !following && !dragging;
-    const readingUp = reading && compensate && travel > 0 && (travel >= size || !keep.length);
+    // Pins preserve DOM identity, not scroll intent. settlePrefix already
+    // excludes isolated rows outside the incoming window.
+    const readingUp = compensate && readingUpward(top);
     // A large step can leave only the lower edge of the viewport mounted.
     // Measure up to that edge before restoring, not just above the viewport.
     const fast = readingUp && travel >= size;
@@ -380,7 +386,16 @@ export function createConversationRenderWindow(options: {
           : next.rows[position]!.top + oldTop - (row?.top ?? 0);
     windowed.value = true;
     index = next;
-    render(restore === undefined ? top : next.rows[restore]!.top, true, false);
+    // A streaming patch can observe upward travel before the native scroll
+    // event. Measure its incoming rows just like a scroll-driven render. A
+    // prepend or explicit restore has its own anchor and must not be rebased twice.
+    const readingUp =
+      readingUpward(top) &&
+      restore === undefined &&
+      row !== undefined &&
+      position !== undefined &&
+      next.rows[position]!.top === row.top;
+    render(restore === undefined ? top : next.rows[restore]!.top, true, readingUp);
   }
 
   function rowHeight(element: HTMLElement) {
@@ -442,7 +457,7 @@ export function createConversationRenderWindow(options: {
         : viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     // Do not wait another paint when the destination lies outside both overscan screens.
     if (dragging || Math.abs(top - renderedTop) > viewport.clientHeight * 2)
-      render(top, false, bottom || (!dragging && !following && top < renderedTop));
+      render(top, false, bottom || readingUpward(top));
     else schedule();
   }
   function schedule() {

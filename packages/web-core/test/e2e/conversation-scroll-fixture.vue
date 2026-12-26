@@ -86,6 +86,14 @@ function loadTimelineHistory(): void {
   );
 }
 let sequence = 0;
+function streamReply() {
+  conversation.projection.mergeTextDelta(
+    'running',
+    { itemId: 'stream', text: 'Streaming line.\n\n' },
+    ++sequence
+  );
+  conversation.projection.flushPendingTextDeltas();
+}
 function appendLiveRows(count = 500) {
   const current = turns.value.at(-1)!;
   const offset = current.items.length;
@@ -93,7 +101,14 @@ function appendLiveRows(count = 500) {
     id: 'live-' + (offset + i),
     kind: 'assistant_message',
     status: 'COMPLETED',
-    payload: { text: 'Live message ' + (offset + i) }
+    payload: {
+      text:
+        'Live message ' +
+        (offset + i) +
+        (parameters.has('mixed-live') && i % 9 === 0
+          ? '\n\nA longer historical paragraph.'.repeat(36)
+          : '')
+    }
   }));
   conversation.projection.mergeLiveSegments(
     [{ ...current, items: [...current.items, ...additions] }],
@@ -583,6 +598,9 @@ onMounted(async () => {
       Append live rows
     </button>
     <template v-if="parameters.has('live-history')">
+      <button v-if="parameters.has('mixed-live')" data-testid="stream-reply" @click="streamReply">
+        Stream
+      </button>
       <button data-testid="submit-message" @click="submitMessage">Submit</button>
       <button
         v-if="parameters.has('mixed-cache')"
