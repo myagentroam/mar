@@ -195,8 +195,12 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
   async function refresh(
     mode: FileTreeViewMode = 'tree'
   ): Promise<WorkspaceFileTreePage | undefined> {
-    const visibleRoot = root.value;
-    const expanded = new Set(expandedDirectories(visibleRoot).map(({ path }) => path));
+    // Refresh reads the live tree without subscribing to every cached descendant.
+    const visibleRoot = toRaw(root.value);
+    const loadedCounts = new Map<string, number>();
+    const expanded = new Set(
+      expandedDirectories(visibleRoot, loadedCounts).map(({ path }) => path)
+    );
     const chainStarts = new Set<string>();
     if (mode === 'compact') {
       // Request a chain only when it could satisfy at least one previously expanded child.
@@ -205,7 +209,6 @@ export function createWorkspaceFileTreeService(options: WorkspaceFileTreeOptions
         if (separator > 0) chainStarts.add(path.slice(0, separator));
       }
     }
-    const loadedCounts = directoryChildCounts(visibleRoot);
     const current = advanceGeneration();
     const readFirstPageDuringRefresh = (node: WorkspaceFileTreeNode) =>
       firstPageGeneration.get(toRaw(node)) === current;
@@ -580,26 +583,21 @@ function findNode(node: WorkspaceFileTreeNode, path: string): WorkspaceFileTreeN
   return undefined;
 }
 
-function expandedDirectories(root: WorkspaceFileTreeNode): WorkspaceFileTreeNode[] {
+function expandedDirectories(
+  root: WorkspaceFileTreeNode,
+  loadedCounts?: Map<string, number>
+): WorkspaceFileTreeNode[] {
   const directories: WorkspaceFileTreeNode[] = [];
-  const visit = (node: WorkspaceFileTreeNode) => {
+  const visit = (entry: WorkspaceFileTreeNode) => {
+    const node = toRaw(entry);
     if (node.kind !== 'DIRECTORY') return;
     if (node.expanded) directories.push(node);
-    node.children.forEach(visit);
+    const children = toRaw(node.children);
+    loadedCounts?.set(node.path, children.length);
+    children.forEach(visit);
   };
   visit(root);
   return directories;
-}
-
-function directoryChildCounts(node: WorkspaceFileTreeNode): Map<string, number> {
-  const counts = new Map<string, number>();
-  const visit = (current: WorkspaceFileTreeNode) => {
-    if (current.kind !== 'DIRECTORY') return;
-    counts.set(current.path, current.children.length);
-    current.children.forEach(visit);
-  };
-  visit(node);
-  return counts;
 }
 
 function preserveDirectoryView(

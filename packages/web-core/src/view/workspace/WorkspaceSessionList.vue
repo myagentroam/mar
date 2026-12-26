@@ -222,11 +222,15 @@ const sessionReorderSnapshot = computed(() => ({
     !props.refreshing &&
     !props.loadingMore &&
     draggingPinnedSessionId.value === undefined,
-  items: props.sessions.map((session) => ({
-    key: session.id,
-    lastActivityAt: session.lastActivityAt,
-    pin: session.pinOrder ?? null
-  }))
+  // Partial lists cannot animate. Build the baseline once, when all rows are present.
+  items:
+    restoredCount.value < props.sessions.length
+      ? []
+      : props.sessions.map((session) => ({
+          key: session.id,
+          lastActivityAt: session.lastActivityAt,
+          pin: session.pinOrder ?? null
+        }))
 }));
 const dragOverPinnedSessionId = ref<string>();
 const dragOverPinnedPosition = ref<'before' | 'after'>('before');

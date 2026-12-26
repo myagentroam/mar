@@ -695,6 +695,7 @@ test('Tab switching and manual refresh preserve session caches and reconcile new
     readonly body: string;
   }[] = [];
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], writes);
+  await mockEmptyWorkspaceFiles(page, ['workspace-2']);
   let initialWatchRequests = 0;
   let releaseRefresh: (() => void) | undefined;
   const delayedRefresh = new Promise<void>((resolve) => {
