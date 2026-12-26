@@ -886,6 +886,7 @@ test('A browser extension remains available when its standalone app is disabled'
   };
   const app = {
     appId: randomUUID(),
+    indicator: { text: '3' },
     draft: manifest,
     published: manifest,
     enabled: false,
@@ -936,11 +937,13 @@ test('A browser extension remains available when its standalone app is disabled'
   };
   const launcher = page.locator('.mini-app-launcher');
   const mixedTile = launcher.locator('.mini-app-tile').filter({ hasText: 'Mixed' });
-  const mixedExtension = launcher.getByRole('region', { name: '扩展', exact: true });
+  const extensions = launcher.getByRole('radio', { name: '扩展', exact: true });
   await openLauncher();
-  await expect(mixedExtension).toContainText('Mixed');
-  await expect(mixedExtension.locator('.release')).toHaveText('1.0.0');
   await expect(mixedTile).toHaveCount(0);
+  await extensions.check();
+  await expect(mixedTile).toHaveText('Mixed');
+  await expect(mixedTile.getByRole('button')).toHaveCount(0);
+  await expect(mixedTile.getByRole('link')).toHaveCount(0);
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
   await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   await expect(row).toBeVisible();
@@ -969,6 +972,16 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(account).toBeChecked();
   await expect(local).not.toBeChecked();
   await openLauncher();
-  await expect(mixedTile.locator('.release')).toHaveText('1.1.0');
-  await expect(mixedExtension).toHaveCount(0);
+  await expect(mixedTile.locator('small')).toHaveText('Mixed');
+  await expect(mixedTile.locator('.mar-count-badge')).toHaveText('3');
+  await launcher.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '进入编辑模式' }).click();
+  await launcher.getByRole('textbox').fill('Mixed');
+  await extensions.check();
+  await expect(launcher.getByRole('textbox')).toHaveValue('');
+  await expect(mixedTile).toHaveCount(0);
+  await expect(launcher.getByRole('status')).toHaveText('此浏览器没有已启用的扩展');
+  await extensions.press('ArrowLeft');
+  await expect(mixedTile.getByRole('link')).toBeVisible();
+  await expect(mixedTile.getByRole('button')).toHaveCount(0);
 });

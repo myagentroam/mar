@@ -25,7 +25,8 @@ import {
 } from '@myagentroam/mar-ui/dropdown';
 import MiniAppSettings from './MiniAppSettings.vue';
 import MiniAppIcon from './MiniAppIcon.vue';
-import MiniAppRelease from './MiniAppRelease.vue';
+import { MarTag } from '@myagentroam/mar-ui/tag';
+import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import {
   useExtensionActions,
   versions,
@@ -61,12 +62,23 @@ const { toggleExtension, updateDisabled, stateOf } = useExtensionActions();
 const enabledExtensions = computed(() =>
   catalog.apps.value.filter((a) => a.published?.extension && a.extensionEnabled)
 );
+const section = ref<'apps' | 'extensions'>('apps');
+const sections = computed(
+  () =>
+    [
+      { value: 'apps', label: t('miniApps.launcherApps') },
+      { value: 'extensions', label: t('miniApps.launcherExtensions') }
+    ] as const
+);
+const inApps = computed(() => section.value === 'apps');
 const searchLabel = computed(() =>
-  t(enabledExtensions.value.length ? 'miniApps.searchLauncher' : 'miniApps.search')
+  t(inApps.value ? 'miniApps.search' : 'miniApps.searchExtensions')
 );
-const noMatches = computed(() =>
-  t(enabledExtensions.value.length ? 'miniApps.noLauncherResults' : 'miniApps.noResults')
-);
+function resetSection() {
+  endDrag();
+  editing.value = false;
+  query.value = '';
+}
 const matchesSearch = (a: MiniAppSummary) =>
   [a.published?.name, a.published?.shortName, a.appId].some((s) =>
     s?.toLowerCase().includes(searchTerm.value)
@@ -94,7 +106,7 @@ const matches = computed(() =>
       const name = label(app);
       const caption = name === app.published?.name ? (app.published.shortName ?? name) : name;
       const hint = app.indicator?.title || (caption !== name ? name : null);
-      return { app, name, caption, hint, version: versions(app).latest };
+      return { app, name, caption, hint };
     })
 );
 
@@ -104,7 +116,7 @@ const extensionRows = computed(() =>
     return {
       app,
       name: label(app, enabledExtensions.value),
-      version: versions(app),
+      update: app.extensionUpdate && versions(app).latest,
       notice:
         releaseNotice(app) ??
         (state === 'skipped' || state === 'previewing'
@@ -304,8 +316,8 @@ watch(
       active.value = undefined;
     } else if (!active.value) {
       // Preserve the filtered grid throughout its fade, reset even on a quick reopen.
-      editing.value = false;
-      query.value = '';
+      section.value = 'apps';
+      resetSection();
       void catalog.refresh();
     }
   },
@@ -546,6 +558,14 @@ onBeforeUnmount(() => {
       class="mini-app-launcher"
       :aria-label="t('miniApps.title')"
     >
+      <MarSegmented
+        v-model="section"
+        block
+        class="launcher-sections mar-workbench-control"
+        :options="sections"
+        :label="t('miniApps.title')"
+        @change="resetSection"
+      />
       <header>
         <MarInput
           class="mar-quick-filter"
@@ -557,7 +577,7 @@ onBeforeUnmount(() => {
           :aria-label="searchLabel"
         />
         <MarDropdown
-          v-if="editing || launchable.length"
+          v-if="inApps && (editing || launchable.length)"
           placement="bottom-end"
           @command="toggleEditing"
         >
@@ -582,17 +602,23 @@ onBeforeUnmount(() => {
         <MarButton text @click="catalog.refresh">{{ t('miniApps.refresh') }}</MarButton>
       </p>
       <MarRegionStatus
-        v-else-if="!matches.length && !extensionRows.length"
+        v-else-if="inApps ? !matches.length : !extensionRows.length"
         class="mar-region-status--list"
         role="status"
       >
-        {{ loading ? t('miniApps.loading') : searchTerm ? noMatches : t('miniApps.none') }}
+        {{
+          loading
+            ? t('miniApps.loading')
+            : inApps
+              ? t(searchTerm ? 'miniApps.noResults' : 'miniApps.none')
+              : t(searchTerm ? 'miniApps.noExtensionsFound' : 'miniApps.noExtensions')
+        }}
       </MarRegionStatus>
-      <div v-if="matches.length" class="mini-app-grid" :class="{ editing }">
+      <div v-if="inApps && matches.length" class="mini-app-grid" :class="{ editing }">
         <div
           class="mini-app-tile"
           :data-pin-id="app.pinOrder !== null ? app.appId : undefined"
-          v-for="{ app, name, caption, hint, version } in matches"
+          v-for="{ app, name, caption, hint } in matches"
           :key="app.appId"
           :class="{ 'pin-target': dropTarget === app.appId }"
           @dragover="dragOver($event, app)"
@@ -624,7 +650,6 @@ onBeforeUnmount(() => {
               }"
               >{{ caption }}</small
             >
-            <MiniAppRelease :current="version" />
           </a>
 
           <span
@@ -687,34 +712,30 @@ onBeforeUnmount(() => {
           </MarDropdown>
         </div>
       </div>
-      <section
-        v-if="extensionRows.length"
-        class="launcher-extensions"
-        :aria-label="t('miniApps.launcherExtensions')"
-      >
-        <h3>{{ t('miniApps.launcherExtensions') }}</h3>
+      <div v-if="!inApps && extensionRows.length" class="mini-app-grid">
         <div
-          v-for="{ app, name, version, notice } in extensionRows"
+          v-for="{ app, name, update, notice } in extensionRows"
           :key="app.appId"
-          class="launcher-extension"
+          class="mini-app-tile extension-tile"
         >
-          <MiniAppIcon :app="app" :size="32" />
-          <div class="extension-info">
-            <span v-tooltip="{ content: name, overflowOnly: true }">{{ name }}</span>
-            <MiniAppRelease
-              :current="
-                app.extensionUpdate
-                  ? t('miniApps.currentExtension', { version: version.current })
-                  : version.current
-              "
-              :update="app.extensionUpdate && version.latest"
-              :disabled="updateDisabled(app.appId)"
-              @update="toggleExtension(app, true, true)"
-            />
-            <small v-if="notice">{{ notice }}</small>
-          </div>
+          <div class="tile-icon"><MiniAppIcon :app="app" :size="48" hide-indicator /></div>
+          <small v-tooltip="{ content: name, overflowOnly: true }">{{ name }}</small>
+          <MarButton
+            v-if="update"
+            link
+            class="version-badge"
+            :aria-label="name + ' · ' + t('miniApps.applyUpdate', { version: update })"
+            v-tooltip="t('miniApps.applyUpdate', { version: update })"
+            :disabled="updateDisabled(app.appId)"
+            @click="toggleExtension(app, true, true)"
+          >
+            <MarTag type="warning" compact
+              ><span>{{ update }}</span></MarTag
+            >
+          </MarButton>
+          <small v-if="notice" v-tooltip="notice">{{ notice }}</small>
         </div>
-      </section>
+      </div>
     </section>
   </MarPopover>
   <a
@@ -879,48 +900,34 @@ small {
   border: 0;
   display: block;
 }
-.mini-app-grid + .launcher-extensions {
-  border-top: 1px solid var(--mar-border-default);
-  margin-top: 12px;
+.launcher-sections {
+  margin-bottom: 12px;
 }
-.launcher-extensions h3 {
-  margin: 12px 0 4px;
-  font-size: var(--mar-font-size-meta);
-  color: var(--mar-text-secondary);
-}
-.launcher-extension {
+.extension-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding-block: 6px;
+  gap: 8px;
+  padding-top: var(--tile-inset);
 }
-.launcher-extension :deep(.symbol) {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: var(--mar-fill-muted);
-  flex: none;
+.version-badge {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: calc(var(--icon-edge) - 14px);
+  max-inline-size: calc(100% - var(--icon-edge) + 10px);
 }
-.extension-info {
-  flex: 1;
-  min-width: 0;
-}
-.extension-info > span {
-  display: block;
+.version-badge span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.extension-info small {
-  font-size: var(--mar-font-size-meta);
-  color: var(--mar-text-secondary);
+.version-badge:enabled:is(:hover, :focus-visible:not(:where([data-mar-quiet-focus]))) {
+  --mar-ui-tag-border-color: var(--mar-ui-color-warning-text);
 }
-.launcher-extension .release {
-  margin-top: 3px;
-}
-.mini-app-grid .release {
-  justify-content: center;
-  text-align: center;
+.version-badge::after {
+  content: '';
+  position: absolute;
+  inset: -3px -2px -6px;
 }
 .mini-app-grid {
   display: grid;
@@ -1031,17 +1038,14 @@ small {
     background: var(--tile-highlight);
   }
 }
-.mini-app-grid a {
-  gap: 3px;
-}
 .mini-app-grid small {
-  margin-top: 5px;
   font-size: var(--mar-font-size-detail);
   max-width: 100%;
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
 }
+.tile-icon,
 .mini-app-grid a > span {
   display: grid;
   place-items: center;

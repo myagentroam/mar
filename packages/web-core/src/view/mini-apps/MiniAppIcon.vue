@@ -3,7 +3,12 @@ import { computed, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { MiniAppSummary } from '../../service/mini-apps/mini-app-catalog-service.js';
 import { miniAppsRoot } from '../../service/mini-apps/mini-app-runtime-client.js';
-const props = defineProps<{ app: MiniAppSummary; snapshot?: string; size?: number }>();
+const props = defineProps<{
+  app: MiniAppSummary;
+  snapshot?: string;
+  size?: number;
+  hideIndicator?: boolean;
+}>();
 const image = ref<HTMLImageElement>();
 const failed = ref(false);
 const template = computed(() => {
@@ -61,9 +66,12 @@ function settled(event: Event) {
     />
     <MarIcon v-else name="mini-apps" class="fallback" />
     <span v-if="template && mask" class="mask" :style="{ maskImage: 'url(' + mask + ')' }" />
-    <b v-if="!snapshot && app.indicator" :data-status="app.indicator.status">{{
-      app.indicator.text
-    }}</b>
+    <b
+      v-if="!snapshot && !hideIndicator && app.indicator"
+      :class="{ 'mar-count-badge': app.indicator.text }"
+      :data-status="app.indicator.status"
+      ><span v-if="app.indicator.text">{{ app.indicator.text }}</span></b
+    >
   </span>
 </template>
 <style scoped>
@@ -100,17 +108,18 @@ b {
   position: absolute;
   inset: var(--indicator-inset, -3px -5px auto auto);
   max-width: 95%;
+  box-shadow: 0 0 0 1px var(--mar-ui-bg-panel);
+  background: var(--mar-ui-primary-button-bg);
+  color: var(--mar-ui-primary-button-fg);
+}
+b:empty {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+b > span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  line-height: 16px;
-  min-height: 9px;
-  min-width: 9px;
-  border-radius: 10px;
-  padding-inline: 3px;
-  background: var(--mar-color-accent);
-  color: var(--mar-bg-panel);
 }
 b[data-status='danger'],
 b[data-status='error'] {

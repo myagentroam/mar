@@ -17,7 +17,7 @@ Pinned apps appear first. The desktop rail shows only the first five pins and su
 
 Open **Settings → My apps**, find the app or extension, and select its switch. Sorting by name or owner does not reorder your pinned apps. **App** controls the standalone page and widget together for your account. Disabled items stay in the list so you can turn them back on.
 
-The launcher shows the published version under each app name and the version selected in this browser under each extension name. If no version is provided, you’ll see a release number such as `#3`. When the versions differ, **My apps** lists them separately as **App** and **Current extension**.
+When the versions differ, **My apps** shows the published version under **App** and the version selected in this browser under **Current extension**.
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
@@ -29,7 +29,7 @@ An extension runs in your signed-in workbench. It can read content, call APIs as
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
-The **Extensions** section in the launcher lists extensions you’ve enabled in this browser. Use the search field to find an extension. New releases don’t activate automatically. Review the source and version, then select the **Update** label next to the current version and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
+The launcher opens on **Apps**. Switch to **Extensions** to find extensions enabled in this browser. Switching sections clears the search and exits edit mode. When an update is available, a badge at the top right of the icon shows the new version. Check the source and version, then select the badge and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
 
 A red exclamation mark above **MAR Bot** means you have unread notifications. The blue number shows how many tasks are running. Select the exclamation mark or the robot to see the unread count and notification list. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides both indicators. The robot still opens unread notifications, or shows usage when none remain.
 

@@ -47,7 +47,8 @@ test('Launcher distinguishes an empty catalog from an unmatched search', async (
       if (!event.target.matches('[popover]:has(.mini-app-launcher)')) return;
       document.body.dataset.launcherMotion = event.target.inert ? 'exit' : 'enter';
       if (event.target.inert)
-        document.body.dataset.exitFilter = event.target.querySelector('input')?.value;
+        document.body.dataset.exitFilter =
+          event.target.querySelector<HTMLInputElement>('.mar-quick-filter input')?.value;
     });
   });
   const emptyLauncher = page.locator('.mini-app-launcher');
