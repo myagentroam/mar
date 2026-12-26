@@ -27,9 +27,32 @@ public static class Fg {
   [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
   [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
   public static IntPtr Hit(int x, int y) { return WindowFromPoint(new Point { X=x, Y=y }); }
-  [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint id);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder name, int size);
 }
 '@
+function DescribeWindow([IntPtr]$handle) {
+  if ($handle -eq [IntPtr]::Zero) { return 'none' }
+  $className = [Text.StringBuilder]::new(96)
+  [void][Fg]::GetClassName($handle, $className, $className.Capacity)
+  [uint32]$ownerId = 0
+  [void][Fg]::GetWindowThreadProcessId($handle, [ref]$ownerId)
+  # A window can disappear or belong to a protected process. Keep the
+  # original readiness failure and never collect titles or command lines.
+  $ownerName = 'unknown'
+  $session = 'unknown'
+  if ($ownerId -ne 0) {
+    $owner = $null
+    try {
+      $owner = [Diagnostics.Process]::GetProcessById($ownerId)
+      $ownerName = $owner.ProcessName
+      $session = $owner.SessionId
+    } catch { } finally { if ($owner) { $owner.Dispose() } }
+  }
+  $safeName = ($ownerName -replace '[^a-zA-Z0-9_.-]', '_') -replace '^(.{64}).+$', '$1'
+  $safeClass = $className.ToString() -replace '[^a-zA-Z0-9_.#-]', '_'
+  return "pid=$ownerId process=$safeName session=$session class=$safeClass"
+}
 Note 'STARTUP interop-ready'
 # Report physical screen pixels, the units used by the Driver's desktop click.
 [void][Fg]::SetProcessDPIAware()
@@ -104,6 +127,8 @@ $form.Controls.Add($popupTarget)
 $sampler = New-Object System.Windows.Forms.Timer
 $sampler.Interval = 100
 $preparePopup = Join-Path $base 'prepare-popup'
+$fixtureProcess = [Diagnostics.Process]::GetCurrentProcess()
+try { $fixtureSession = $fixtureProcess.SessionId } finally { $fixtureProcess.Dispose() }
 $script:prepared = $false
 $script:ready = $false
 $script:stablePoint = $null
@@ -126,7 +151,14 @@ $sampler.Add_Tick({
     $visible = $hit -eq $popupTarget.Handle
     $active = $foreground -eq $form.Handle
     $state = "POPUP_SETUP visible=$visible active=$active hit=$hit foreground=$foreground interactive=$([Environment]::UserInteractive)"
-    if ($state -ne $script:lastSetup) { $script:lastSetup = $state; Note $state }
+    if ($state -ne $script:lastSetup) {
+      $script:lastSetup = $state
+      Note $state
+      if (-not ($active -and $visible)) {
+        Note ("POPUP_OWNER fixtureSession={0} foreground={1} {2}" -f $fixtureSession, $foreground, (DescribeWindow $foreground))
+        if ($hit -ne $foreground) { Note ("POPUP_OWNER hit={0} {1}" -f $hit, (DescribeWindow $hit)) }
+      }
+    }
     if (-not ($active -and $visible)) { $script:stablePoint = $null; return }
     if ($null -eq $script:stablePoint -or -not $point.Equals($script:stablePoint)) { $script:stablePoint = $point; return }
     $script:ready = $true
