@@ -58,11 +58,22 @@ for (const [width, itemsPerSegment, running] of [
         }
       })
     );
+    const checkTabs = width === 1280 && itemsPerSegment === 200;
     await page.route('**/api/workspaces?nodeId=node-1', (route) =>
       route.fulfill({
         json: {
           workspaces: [
-            { id: 'workspace-1', displayName: 'Workspace A', path: '/project', kind: 'DIRECTORY' }
+            { id: 'workspace-1', displayName: 'Workspace A', path: '/project', kind: 'DIRECTORY' },
+            ...(checkTabs
+              ? [
+                  {
+                    id: 'workspace-2',
+                    displayName: 'Workspace B',
+                    path: '/second',
+                    kind: 'DIRECTORY'
+                  }
+                ]
+              : [])
           ]
         }
       })
@@ -79,7 +90,12 @@ for (const [width, itemsPerSegment, running] of [
       control: { level: 'MANAGED', capabilities: ['turn.start'] }
     }));
     await page.route('**/api/agent-sessions?*', (route) =>
-      route.fulfill({ json: { sessions, nextCursor: null } })
+      route.fulfill({
+        json: {
+          sessions: route.request().url().includes('workspaceId=workspace-2') ? [] : sessions,
+          nextCursor: null
+        }
+      })
     );
     await page.route('**/api/agent-sessions/*?nodeId=node-1', (route) => {
       const id = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -238,9 +254,16 @@ for (const [width, itemsPerSegment, running] of [
               : []),
             ...Array.from({ length: itemsPerSegment }, (_, item) => ({
               id: `${session.id}-${segment}-${item}`,
-              kind: 'assistant_message',
+              kind:
+                checkTabs && segment === 1 && item === 100 ? 'user_message' : 'assistant_message',
               status: 'COMPLETED',
-              payload: { text: `${session.id} generation ${generation} body ${segment}-${item}` }
+              payload: {
+                text:
+                  `${session.id} generation ${generation} body ${segment}-${item}` +
+                  (checkTabs && segment === 1 && item === 100
+                    ? '\n\nLong paragraph.'.repeat(30)
+                    : '')
+              }
             }))
           ]
         })),
@@ -580,6 +603,47 @@ for (const [width, itemsPerSegment, running] of [
       await expect(page.locator('.composer-send-button')).toHaveCount(0);
       await editor.press('Control+Enter');
       expect(sends).toHaveLength(4);
+    }
+    if (checkTabs) {
+      const region = page.locator('.conversation-scroll');
+      const measure = () =>
+        region.evaluate(async (el) => {
+          for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+          return { height: el.scrollHeight, gap: el.scrollHeight - el.clientHeight - el.scrollTop };
+        });
+      // Measure a tall user row outside the initial batch, then evict it from
+      // the DOM. A reply-only size cache cannot recover this correction.
+      const unseen = await measure();
+      await region.evaluate((el) => {
+        el.scrollTop = el.scrollHeight / 2;
+      });
+      await expect(region.locator('[data-entry-key$="cached-session-1-100"]')).toBeAttached();
+      await expect.poll(async () => (await measure()).height).toBeGreaterThan(unseen.height);
+      await region.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await expect(latest('cached', generation)).toBeInViewport();
+      const before = await measure();
+      expect(before.height).toBeGreaterThan(unseen.height);
+      await page.route('**/api/workspaces/workspace-2/files?*', (route) =>
+        route.fulfill({ json: { entries: [] } })
+      );
+      holdWatch = true;
+      pendingWatch = undefined;
+      await page.getByRole('button', { name: 'Workspace B', exact: true }).click();
+      await expect(latest('cached', generation)).toHaveCount(0);
+      await page.getByRole('tab', { name: /Workspace A/ }).click();
+      await expect.poll(() => pendingWatch !== undefined).toBe(true);
+      await expect(latest('cached', generation)).toBeInViewport();
+      const restored = await measure();
+      generation++;
+      await finishWatch(pendingWatch!);
+      await expect(latest('cached', generation)).toBeInViewport();
+      const confirmed = await measure();
+      for (const value of [restored, confirmed]) {
+        expect(Math.abs(value.height - before.height)).toBeLessThanOrEqual(1);
+        expect(Math.abs(value.gap)).toBeLessThanOrEqual(1);
+      }
     }
     expect(errors).toEqual([]);
   });

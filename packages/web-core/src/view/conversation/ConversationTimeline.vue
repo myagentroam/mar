@@ -133,6 +133,7 @@ const props = defineProps<{
   // Only the ordinary Workspace panes supply history navigation for assistant replies.
   readonly navigateSession?: OpenSessionReference | undefined;
   readonly turns: readonly ConversationTurn[];
+  readonly windowIdentity?: readonly ConversationTurn[];
   readonly performance?: RunPerformance | undefined;
   readonly runs?: readonly Pick<AgentRun, 'id' | 'status' | 'startedAt' | 'completedAt'>[];
   readonly sharerName?: string;
@@ -262,7 +263,7 @@ let renderFrame: number | undefined;
 let progressiveRenderPending = false;
 let renderGeneration = 0;
 let preparedInitialRenderVersion = 0;
-let renderedSessionId: string | undefined;
+const renderedSessionId = ref<string>();
 
 const renderedTurns = computed(() => latestConversationItems(props.turns, renderedItemCount.value));
 function isHistoryHit(turn: ConversationTurn, itemId: string): boolean {
@@ -374,14 +375,14 @@ watch(
     if (historyAnchor !== undefined || props.restoringEntry !== undefined) {
       // Resolve saved readers and search hits before the virtual window chooses its first rows.
       cancelProgressiveRender();
-      renderedSessionId = sessionId;
+      renderedSessionId.value = sessionId;
       renderedItemCount.value = total;
       return;
     }
-    const switching = sessionId !== renderedSessionId;
+    const switching = sessionId !== renderedSessionId.value;
     if (switching) {
       cancelProgressiveRender();
-      renderedSessionId = sessionId;
+      renderedSessionId.value = sessionId;
       renderedItemCount.value = initialConversationRenderItemCount(turns);
     }
     if (version > 0 && version !== preparedInitialRenderVersion) {
@@ -721,8 +722,17 @@ const {
 } = createConversationRenderWindow({
   root: timelineElement,
   itemCount: renderedItemCount,
+  windowIdentity: () => props.windowIdentity ?? props.turns,
+  finishPreview: () => {
+    if (!progressiveRenderPending) return;
+    cancelProgressiveRender();
+    renderedItemCount.value = conversationItemCount(props.turns);
+  },
   totalCount: computed(() => conversationItemCount(props.turns)),
-  blocks: processBlocks,
+  // A change to runs can schedule the window before the turns watcher resets
+  // the batch. Never project the new session with the outgoing session's budget.
+  blocks: () =>
+    renderedSessionId.value === props.turns[0]?.sessionId ? processBlocks.value : undefined,
   expanded: (block) => disclosure.isOpen(block.id) === true,
   hit: () => hitEntry.value?.key,
   restoringEntry: () => props.restoringEntry,

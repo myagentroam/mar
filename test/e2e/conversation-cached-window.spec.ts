@@ -268,3 +268,147 @@ for (const action of ['switch', 'return', 'release', 'reentry', 'stationary', 'u
     ).toBeLessThanOrEqual(1);
   });
 }
+
+for (const action of ['restore', 'refresh', 'rapid', 'wheel', 'thumb'] as const)
+  test(`Long mixed cached histories retain scroll coordinates across switches: ${action}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache&long-cache&mixed-cache`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(
+      region.locator('[data-windowed] [data-entry-key="previous-session:reply-99"]')
+    ).toBeInViewport();
+    const result = await region.evaluate(async (el, action) => {
+      await document.fonts.ready;
+      const frame = () => new Promise(requestAnimationFrame);
+      const change = () =>
+        document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      const sample = () => ({
+        height: el.scrollHeight,
+        gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+        count: el.querySelectorAll('[data-entry-key]').length
+      });
+      const hitAtCenter = () => {
+        const rect = el.getBoundingClientRect();
+        const hit = document
+          .elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+          ?.closest<HTMLElement>('[data-entry-key]');
+        return (
+          hit && { key: hit.dataset.entryKey, offset: hit.getBoundingClientRect().top - rect.top }
+        );
+      };
+      for (let i = 0; i < 4; i++) await frame();
+      const top = Math.round(el.scrollHeight / 3);
+      const seek = async () => {
+        el.scrollTop = top;
+        for (let i = 0; i < 5; i++) await frame();
+        return hitAtCenter();
+      };
+      const before = await seek();
+      el.scrollTop = el.scrollHeight;
+      for (let i = 0; i < 5; i++) await frame();
+      const initial = sample();
+      change();
+      for (let i = 0; i < 5; i++) await frame();
+      change();
+      const frames = [];
+      // Leave before either preview can consume its cached measurements.
+      if (action === 'rapid') {
+        await frame();
+        change();
+        await frame();
+        change();
+      }
+      const landings = [];
+      if (action === 'thumb' || action === 'wheel') {
+        await frame();
+        if (action === 'thumb') {
+          Object.defineProperty(el, 'offsetWidth', {
+            configurable: true,
+            value: el.clientWidth + 16
+          });
+          el.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              button: 0,
+              pointerType: 'mouse',
+              clientX: el.getBoundingClientRect().right - 8
+            })
+          );
+          Reflect.deleteProperty(el, 'offsetWidth');
+        } else el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+        el.scrollTop = top;
+        for (let i = 0; i < 4; i++) {
+          await frame();
+          landings.push(hitAtCenter());
+          if (action === 'thumb' && i === 0) window.dispatchEvent(new PointerEvent('pointerup'));
+        }
+        return { before, landings };
+      }
+      for (let i = 0; i < 6; i++) {
+        await frame();
+        frames.push(sample());
+        // Reconcile an edited reply between the preview and the full projection.
+        if (action === 'refresh' && i === 0)
+          document.querySelector<HTMLButtonElement>('[data-testid="confirm-tail"]')!.click();
+      }
+      const edited = el.textContent?.includes('edited 99');
+      return { initial, frames, before, edited, after: await seek() };
+    }, action);
+
+    expect(result.before).toBeTruthy();
+    if (result.landings) {
+      expect(result.landings).toEqual(Array(4).fill(result.before));
+      return;
+    }
+    expect(result.edited).toBe(action === 'refresh');
+    expect(result.after).toEqual(result.before);
+    for (const sample of result.frames) {
+      expect(Math.abs(sample.height - result.initial.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sample.gap)).toBeLessThanOrEqual(1);
+      expect(sample.count).toBeLessThan(10);
+    }
+  });
+
+test('Long cached history remeasures at the destination column width', async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache&long-cache&mixed-cache`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(
+    region.locator('[data-windowed] [data-entry-key="previous-session:reply-99"]')
+  ).toBeInViewport();
+  const result = await region.evaluate(async (el) => {
+    const pane = el.closest<HTMLElement>('.scroll-fixture')!;
+    const change = () =>
+      document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+    const measure = async () => {
+      for (let i = 0; i < 7; i++) await new Promise(requestAnimationFrame);
+      return {
+        height: el.scrollHeight,
+        gap: el.scrollHeight - el.clientHeight - el.scrollTop,
+        width: el.clientWidth
+      };
+    };
+    await document.fonts.ready;
+    const wide = await measure();
+    // The text fits both widths. Reflow must not turn a few oversized replies
+    // at the tail into the size estimate for all unmounted history.
+    pane.style.width = pane.clientWidth - 10 + 'px';
+    const narrow = await measure();
+    change();
+    await measure();
+    pane.style.width = '';
+    change();
+    return { wide, narrow, returned: await measure() };
+  });
+  expect(result.narrow.width).toBeLessThan(result.wide.width);
+  expect(result.returned.width).toBe(result.wide.width);
+  for (const value of [result.narrow, result.returned]) {
+    expect(value.height).toBe(result.wide.height);
+    expect(Math.abs(value.gap)).toBeLessThanOrEqual(1);
+  }
+});

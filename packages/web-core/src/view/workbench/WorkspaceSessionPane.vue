@@ -193,6 +193,9 @@ const timeline = computed<WindowTimeline>(() => {
     quoteTarget: controller.quoteTarget,
     runs: controller.conversationRuns.value,
     turns: displayedTurns.value,
+    // Presentation filters items into new arrays. Geometry follows the cached
+    // source window, not the lifetime of those display projections.
+    windowIdentity: anchoredHistory.turns.value ?? state.conversation.turns.value,
     historyAnchor: anchoredHistory.anchor.value,
     restoringEntry: anchoredHistory.restoringEntry.value,
     performance: performance.value,

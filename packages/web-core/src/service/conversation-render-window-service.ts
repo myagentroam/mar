@@ -12,7 +12,7 @@ import {
   type Ref
 } from 'vue';
 import { atConversationBottom, conversationJumpEvent } from './conversation-scroll-service.js';
-import type { ConversationItem } from '../model/workbench.js';
+import type { ConversationItem, ConversationTurn } from '../model/workbench.js';
 import { CONVERSATION_RENDER_BATCH_ITEMS } from '../util/conversation-history.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
 import {
@@ -29,6 +29,7 @@ export const conversationViewportKey: InjectionKey<{
   following: () => boolean;
 }> = Symbol('conversation-viewport');
 
+const DEFAULT_ROW_HEIGHT = 64;
 const rowSelector = '[data-window-block], .process-content > [data-entry-key]';
 
 /** One timeline owns its measurements and mounted range. Only the scroll service
@@ -37,7 +38,9 @@ export function createConversationRenderWindow(options: {
   root: Ref<HTMLElement | undefined>;
   itemCount: Ref<number>;
   totalCount: Ref<number>;
-  blocks: Ref<ConversationProcessBlock[]>;
+  windowIdentity: () => readonly ConversationTurn[];
+  finishPreview: () => void;
+  blocks: () => ConversationProcessBlock[] | undefined;
   expanded: (block: ConversationProcessBlock) => boolean;
   hit: () => string | undefined;
   restoringEntry: () => string | undefined;
@@ -47,8 +50,20 @@ export function createConversationRenderWindow(options: {
   const track = shallowRef<{ tailHeight: number } | CSSProperties>();
   const measuredHeight = shallowRef(0);
   const mounted = shallowRef<MountedBlock[]>([]);
-  const heights = new Map<string, number>();
-  const estimates = new Map<string, number>();
+  // A cached pane restores the same immutable window. Transfer its numeric
+  // geometry, never DOM or projected rows, without copying the history on switch.
+  type Geometry = {
+    width: number;
+    height: number;
+    estimate: number;
+    heights: Map<string, number>;
+    estimates: Map<string, number>;
+  };
+  const geometry = new WeakMap<readonly ConversationTurn[], Geometry>();
+  let activeTurns: readonly ConversationTurn[] | undefined;
+  let restoring: Geometry | undefined;
+  let heights = new Map<string, number>();
+  let estimates = new Map<string, number>();
   let entering: { first: number; end: number; top: number; travel: number } | undefined;
   let index: ConversationRowIndex | undefined;
   let viewport: HTMLElement | undefined;
@@ -57,7 +72,7 @@ export function createConversationRenderWindow(options: {
   let width = 0,
     blockGap = 0,
     recordGap = 4,
-    estimate = 64;
+    estimate = DEFAULT_ROW_HEIGHT;
   let lastRange = '';
   let renderedTop = 0;
   const scrollState = inject(conversationViewportKey, undefined);
@@ -217,43 +232,71 @@ export function createConversationRenderWindow(options: {
     if (restore) void nextTick(restore);
   }
 
-  // Seed estimates from the first real layout, not a fixed line height. Retain
-  // the estimate for this width so scrolling never rescales the entire history.
+  // Width invalidates measured heights, not the population sampled at entry.
+  // On resize, resample only rows that represented the previous median. If
+  // none remain mounted, keep the baseline rather than extrapolating a tall tail.
   function measureWidth(root: HTMLElement, seed?: ConversationRowIndex) {
     width = root.clientWidth;
-    heights.clear();
+    dirty.clear();
+    const previous = heights;
+    heights = new Map();
     estimates.clear();
     const style = getComputedStyle(root);
     blockGap = parseFloat(style.rowGap);
     recordGap = parseFloat(style.getPropertyValue('--conversation-record-gap'));
+    if (!seed) return;
     const sample: number[] = [];
-    for (const element of root.querySelectorAll<HTMLElement>(rowSelector)) {
+    for (const element of index ? observed : root.querySelectorAll<HTMLElement>(rowSelector)) {
       const { windowBlock, entryKey, processId } = element.dataset;
       const key = windowBlock ?? entryKey!;
       const ordinary = windowBlock && !processId;
-      const retain = seed?.positions.has(key);
-      if (!ordinary && !retain) continue;
+      if (!seed.positions.has(key)) continue;
       const height = rowHeight(element);
       if (height <= 0) continue;
-      if (ordinary) sample.push(height);
-      if (retain) heights.set(key, height);
+      if (ordinary && (!index || previous.get(key) === estimate)) sample.push(height);
+      heights.set(key, height);
     }
-    sample.sort((a, b) => a - b);
-    estimate = sample.length ? Math.min(240, sample[Math.floor(sample.length / 2)]!) : 64;
+    if (sample.length) {
+      sample.sort((a, b) => a - b);
+      estimate = Math.min(240, sample[Math.floor(sample.length / 2)]!);
+    }
   }
+  function switchWindow(turns: readonly ConversationTurn[]) {
+    // Never consume the outgoing frame against the incoming slice.
+    cancelFrame();
+    if (activeTurns && restoring) geometry.set(activeTurns, restoring);
+    else if (index && activeTurns && width) {
+      geometry.set(activeTurns, {
+        width,
+        height: index.rows.at(-1)!.end,
+        estimate,
+        heights,
+        estimates
+      });
+    }
+    // Take ownership once. A Watch snapshot may replace the source array
+    // between the preview and full projection without changing the session.
+    restoring = geometry.get(turns);
+    if (restoring) geometry.delete(turns);
+    estimate = DEFAULT_ROW_HEIGHT;
+    heights = new Map();
+    estimates = new Map();
+    index = undefined;
+    entering = undefined;
+  }
+
   function rebuild() {
     const root = options.root.value;
-    const blocks = options.blocks.value;
+    const blocks = options.blocks();
+    if (!blocks) return;
     const next = indexConversationRows(blocks, options.expanded);
     const nextSession = blocks[0]?.entries[0]?.turn.sessionId;
     const switching = session !== nextSession;
-    // A queued frame reads the current slice. Let the new session's first
-    // resize schedule its own fill instead of consuming the outgoing frame.
-    if (switching) cancelFrame();
+    const turns = options.windowIdentity();
+    if (switching) switchWindow(turns);
+    activeTurns = turns;
     session = nextSession;
     replies.clear();
-    for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
-    for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
     // Progressive rendering hands long histories to the viewport in one batch.
     // Collapsing a process must not mount all the remaining offscreen replies.
     if (
@@ -266,9 +309,18 @@ export function createConversationRenderWindow(options: {
       // the reader. Let the scroll owner compensate only a surviving anchor.
       const restore =
         index && !following && !dragging && next.rows.length ? options.capture() : undefined;
-      track.value = undefined;
+      // The first paint only projects the tail. Keep the missing prefix in
+      // the scroll range until the full index takes over on the next frame.
+      if (options.itemCount.value >= options.totalCount.value) restoring = undefined;
+      track.value = restoring
+        ? { minHeight: restoring.height + 'px', alignContent: 'end' }
+        : undefined;
       windowed.value = false;
-      index = undefined;
+      if (index) {
+        heights.clear();
+        estimates.clear();
+        index = undefined;
+      }
       prefix = root && viewport ? prepareShortWindow(next, switching) : undefined;
       mounted.value = prefix
         ? conversationRowWindow(next, prefix.first, next.rows.length - 1, prefix.keep).blocks
@@ -277,13 +329,31 @@ export function createConversationRenderWindow(options: {
       return;
     }
     prefix = undefined;
-    // Even at the live tail, replacing measured history with the median can
-    // collapse the scroll range when an append first enables windowing.
-    if (root && (!index || width !== root.clientWidth))
-      measureWidth(root, !index ? next : undefined);
-    // Seed the virtual tail from the same immutable replies as the first slice.
-    // Otherwise the estimated overscan mounts tall replies only to evict them on resize.
-    if (!index && width === Math.round(columnWidth)) collectReplies(next, heights);
+    // Only the full window has the settled column width. During the preview
+    // a newly mounted pane can still be negotiating its scrollbar gutter.
+    const retainedRange = restoring?.width === root?.clientWidth ? restoring : undefined;
+    if (retainedRange) {
+      // The mounted tail may consist of just one oversized reply. It is not
+      // a representative sample for re-estimating the entire unseen prefix.
+      ({ width, estimate, heights, estimates } = retainedRange);
+    } else if (root && (!index || width !== root.clientWidth)) {
+      // Only seed from this session's own first batch, never the outgoing DOM.
+      measureWidth(root, switching ? undefined : next);
+      // Seed the virtual tail from the same immutable replies as the first slice.
+      // Otherwise the estimated overscan mounts tall replies only to evict them on resize.
+      if (!index && width === Math.round(columnWidth)) collectReplies(next, heights);
+      // The first preview block was flush against the top. Once it has a
+      // predecessor, its cached border box lacks the leading separation.
+      if (!index && !switching) {
+        const first = root.querySelector<HTMLElement>('[data-window-block]');
+        const key = first?.dataset.windowBlock;
+        if (key && first.classList.contains('is-flush') && next.positions.get(key))
+          heights.delete(key);
+      }
+    }
+    restoring = undefined;
+    for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
+    for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
     next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
     const oldTop =
@@ -300,10 +370,14 @@ export function createConversationRenderWindow(options: {
     const position = key === undefined ? undefined : next.positions.get(key);
     // While pinned, the post-patch scroll targets the new tail, not the old
     // first visible row. A large append can separate them by many screens.
+    // The preview already spans the cached range. Its first mounted row is a
+    // tail sample, not the origin of a seek into the unmounted prefix.
     const top =
-      (following && !dragging) || position === undefined
-        ? next.rows.at(-1)!.end - (viewport?.clientHeight || 600)
-        : next.rows[position]!.top + oldTop - (row?.top ?? 0);
+      retainedRange && (!following || dragging)
+        ? oldTop
+        : (following && !dragging) || position === undefined
+          ? next.rows.at(-1)!.end - (viewport?.clientHeight || 600)
+          : next.rows[position]!.top + oldTop - (row?.top ?? 0);
     windowed.value = true;
     index = next;
     render(restore === undefined ? top : next.rows[restore]!.top, true, false);
@@ -329,9 +403,9 @@ export function createConversationRenderWindow(options: {
     const pinned = following && atConversationBottom(viewport);
     let top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
     const resized = width !== root.clientWidth;
-    if (resized) measureWidth(root);
+    if (resized) measureWidth(root, index);
     let from = resized ? 0 : index.rows.length;
-    for (const element of resized ? observed : dirty) {
+    for (const element of dirty) {
       const key = element.dataset.windowBlock ?? element.dataset.entryKey!;
       const height = rowHeight(element);
       if (height > 0 && heights.get(key) !== height) {
@@ -352,6 +426,10 @@ export function createConversationRenderWindow(options: {
     render(top, changed, true);
   }
   function onScroll() {
+    if (restoring && viewport && (!following || dragging) && !atConversationBottom(viewport)) {
+      options.finishPreview();
+      return;
+    }
     if (prefix && viewport && !atConversationBottom(viewport)) extendPrefix(true);
     const root = options.root.value;
     if (!index || !root || !viewport) return;
