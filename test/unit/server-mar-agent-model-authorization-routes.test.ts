@@ -1,3 +1,4 @@
+import { marAgentRuntimeModelConfigurationSchema } from '../../packages/protocol/src/index.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
 import type {
@@ -614,7 +615,7 @@ function routeFixture() {
 }
 
 function runtimeModel(id: string): MarAgentRuntimeModelConfiguration {
-  return {
+  return marAgentRuntimeModelConfigurationSchema.parse({
     id,
     name: id,
     protocol: 'OPENAI_RESPONSES',
@@ -630,5 +631,5 @@ function runtimeModel(id: string): MarAgentRuntimeModelConfiguration {
     hostedWebSearch: false,
     responsesPreviousResponseId: false,
     enabled: true
-  };
+  });
 }

@@ -1,3 +1,4 @@
+import { marAgentRuntimeModelConfigurationSchema } from '../../../packages/protocol/src/index.js';
 import { createHash } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -28,24 +29,25 @@ export async function cleanupConversationRuntimeFixtures(): Promise<void> {
   );
 }
 
-export const modelOne: MarAgentRuntimeModelConfiguration = {
-  id: 'model-1',
-  name: 'Model One',
-  protocol: 'OPENAI_RESPONSES',
-  baseUrl: 'https://models.example.test/v1',
-  credential: { type: 'INLINE_API_KEY', value: 'secret-1' },
-  modelId: 'model-one',
-  contextWindowTokens: 100_000,
-  maxOutputTokens: 4096,
-  inputCapabilities: ['TEXT'],
-  outputCapabilities: ['TEXT'],
-  reasoningEfforts: ['high'],
-  contextGcMode: 'auto',
-  hostedWebSearch: false,
-  responsesPreviousResponseId: false,
-  titleGeneration: false,
-  enabled: true
-};
+export const modelOne: MarAgentRuntimeModelConfiguration =
+  marAgentRuntimeModelConfigurationSchema.parse({
+    id: 'model-1',
+    name: 'Model One',
+    protocol: 'OPENAI_RESPONSES',
+    baseUrl: 'https://models.example.test/v1',
+    credential: { type: 'INLINE_API_KEY', value: 'secret-1' },
+    modelId: 'model-one',
+    contextWindowTokens: 100_000,
+    maxOutputTokens: 4096,
+    inputCapabilities: ['TEXT'],
+    outputCapabilities: ['TEXT'],
+    reasoningEfforts: ['high'],
+    contextGcMode: 'auto',
+    hostedWebSearch: false,
+    responsesPreviousResponseId: false,
+    titleGeneration: false,
+    enabled: true
+  });
 
 export const modelTwo: MarAgentRuntimeModelConfiguration = {
   ...modelOne,

@@ -4,7 +4,10 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { describe, expect, it, vi } from 'vitest';
-import { createEnvelope } from '../../packages/protocol/src/index.js';
+import {
+  createEnvelope,
+  marAgentStoredModelConfigurationSchema
+} from '../../packages/protocol/src/index.js';
 import { ServerDatabase } from '../../ee/server/src/database.js';
 import { createTestNodeControl } from '../support/create-test-node-control.js';
 import {
@@ -16,23 +19,23 @@ const NOW = 1_800_000_000_000;
 const KEY_FILE = 'runtime-credential-hmac.key';
 
 function storedModel(credentialId = 'credential-1') {
-  return {
+  return marAgentStoredModelConfigurationSchema.parse({
     id: 'model-codex',
     name: 'Codex',
-    protocol: 'OPENAI_RESPONSES' as const,
+    protocol: 'OPENAI_RESPONSES',
     baseUrl: 'https://chatgpt.com/backend-api/codex',
-    credential: { type: 'CREDENTIAL_REF' as const, credentialId },
+    credential: { type: 'CREDENTIAL_REF', credentialId },
     modelId: 'gpt-5.6-codex',
     contextWindowTokens: 200_000,
     maxOutputTokens: 32_000,
-    inputCapabilities: ['TEXT', 'IMAGE'] as const,
-    outputCapabilities: ['TEXT'] as const,
-    reasoningEfforts: ['high'] as const,
+    inputCapabilities: ['TEXT', 'IMAGE'],
+    outputCapabilities: ['TEXT'],
+    reasoningEfforts: ['high'],
     hostedWebSearch: true,
-    responsesTransport: { transport: 'WEBSOCKET' as const },
+    responsesTransport: { transport: 'WEBSOCKET' },
     responsesPreviousResponseId: true,
     enabled: true
-  };
+  });
 }
 
 function service(

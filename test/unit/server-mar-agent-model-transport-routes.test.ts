@@ -1,3 +1,4 @@
+import { marAgentRuntimeModelConfigurationSchema } from '../../packages/protocol/src/index.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
 import { hashOpaque } from '../../ee/server/src/database.js';
@@ -390,7 +391,7 @@ function routeFixture(
 }
 
 function runtimeModel() {
-  return {
+  return marAgentRuntimeModelConfigurationSchema.parse({
     id: 'model-1',
     name: 'Model One',
     protocol: 'OPENAI_RESPONSES',
@@ -399,6 +400,7 @@ function runtimeModel() {
       type: 'RUNTIME_TICKET',
       credentialId: 'credential-1',
       ticket: {
+        userId: 1,
         credentialId: 'credential-1',
         nodeId: 'node-1',
         workspaceId: 'workspace-1',
@@ -420,5 +422,5 @@ function runtimeModel() {
     responsesTransport: { transport: 'WEBSOCKET' },
     responsesPreviousResponseId: true,
     enabled: true
-  };
+  });
 }

@@ -1,4 +1,7 @@
-import { parseComposerTags } from '../../packages/protocol/src/index.js';
+import {
+  parseComposerTags,
+  marAgentRuntimeModelConfigurationSchema
+} from '../../packages/protocol/src/index.js';
 import { InboundChannel } from '../../packages/server-core/src/inbound-channel.js';
 import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
 import { directoryFixture, directoryItem } from './support/conversation-directory.js';
@@ -854,7 +857,9 @@ describe('Server conversation routes', () => {
         currentVersionId: 'office-v1'
       };
       const fixture = routeFixture();
-      fixture.models.runtimeConfigurationsForUser.mockResolvedValue([nodeModelOne, nodeModelTwo]);
+      // The live catalog, not legacy template references, controls conversation eligibility.
+      const catalog = [{ ...nodeModelOne, conversationModel: false }, nodeModelTwo];
+      fixture.models.runtimeConfigurationsForUser.mockResolvedValue(catalog);
       fixture.templates.requireForCreate.mockResolvedValue({
         template: target,
         nodeId: target.nodeId,
@@ -943,7 +948,7 @@ describe('Server conversation routes', () => {
         'conversation.runtime.get',
         { conversationId: original.id, __sourceTemplateId: target.id },
         expect.objectContaining({
-          preparedExecution: { model: { catalog: [nodeModelOne, nodeModelTwo] } },
+          preparedExecution: { model: { catalog } },
           userId: 7
         }),
         undefined
@@ -2011,7 +2016,7 @@ const template: ConversationTemplateSummary = {
   updatedAt: 2_000
 };
 
-const model: MarAgentRuntimeModelConfiguration = {
+const model: MarAgentRuntimeModelConfiguration = marAgentRuntimeModelConfigurationSchema.parse({
   id: 'model-1',
   name: 'Model One',
   protocol: 'OPENAI_RESPONSES',
@@ -2027,7 +2032,7 @@ const model: MarAgentRuntimeModelConfiguration = {
   hostedWebSearch: false,
   responsesPreviousResponseId: false,
   enabled: true
-};
+});
 
 function conversationSnapshot(
   overrides: {

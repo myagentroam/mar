@@ -3,7 +3,10 @@ import { createAgentWithAdapter } from '../../mar-agent/dist/sdk/agent.js';
 import type { ModelEvent } from '../../mar-agent/dist/model/contracts.js';
 import { MarAgentConversationRuntime } from '../../mar-node/src/runner/mar-agent/conversation-runtime.js';
 import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
-import { conversationTurnSchema } from '../../packages/protocol/src/index.js';
+import {
+  conversationTurnSchema,
+  marAgentStoredModelConfigurationSchema
+} from '../../packages/protocol/src/index.js';
 import { prepareConversationRuntimeResources } from '../../packages/server-core/src/conversation-context.js';
 import { MarAgentRuntimeModelService } from '../../packages/server-core/src/mar-agent-runtime-model-service.js';
 import {
@@ -27,11 +30,15 @@ it('keeps a streaming hosted final across independently scoped steer and catalog
   let authorized = true;
   const server = new MarAgentRuntimeModelService({
     models: {
-      storedConfigurationsForUser: vi.fn(async () =>
-        !authorized
-          ? [{ ...modelTwo, credential: { type: 'INLINE_API_KEY' as const, value: 'test' } }]
-          : [{ ...modelOne, credential: { type: 'INLINE_API_KEY' as const, value: 'test' } }]
-      )
+      storedConfigurationsForUser: vi.fn(async () => {
+        const { useResourceUrl: _runtimeOnly, ...model } = authorized ? modelOne : modelTwo;
+        return [
+          marAgentStoredModelConfigurationSchema.parse({
+            ...model,
+            credential: { type: 'INLINE_API_KEY', value: 'test' }
+          })
+        ];
+      })
     },
     tickets: { issue: vi.fn() },
     capability: () => undefined

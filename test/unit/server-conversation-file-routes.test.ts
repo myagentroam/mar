@@ -1,3 +1,4 @@
+import { marAgentRuntimeModelConfigurationSchema } from '../../packages/protocol/src/index.js';
 import { directoryFixture } from './support/conversation-directory.js';
 import Fastify from '../../ee/server/node_modules/fastify/fastify.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -906,7 +907,7 @@ const template: ConversationTemplateSummary = {
   updatedAt: 2_000
 };
 
-const model: MarAgentRuntimeModelConfiguration = {
+const model: MarAgentRuntimeModelConfiguration = marAgentRuntimeModelConfigurationSchema.parse({
   id: 'model-1',
   name: 'Model One',
   protocol: 'OPENAI_RESPONSES',
@@ -922,7 +923,7 @@ const model: MarAgentRuntimeModelConfiguration = {
   hostedWebSearch: false,
   responsesPreviousResponseId: false,
   enabled: true
-};
+});
 
 function conversationSnapshot(
   overrides: {
