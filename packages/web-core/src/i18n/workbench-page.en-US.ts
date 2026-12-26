@@ -47,7 +47,7 @@ export const workbenchPageEnUS = {
     skillSources: 'Skill sources',
     mcpSources: 'MCP sources',
     secrets: 'Environment secrets',
-    marAgentModels: 'MAR Agent Models',
+    marAgentModels: 'Models',
     configuration: 'System Configuration',
     system: 'System Information',
     nodes: 'Work',

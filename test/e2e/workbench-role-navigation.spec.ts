@@ -48,9 +48,7 @@ test('Real workbench roles isolate navigation and personal reads', async ({ brow
       await expect(
         nav.getByRole('group', { name: 'MAR Agent', exact: true }).getByRole('button')
       ).toHaveText(
-        ['ORG_ADMIN', 'MEMBER'].includes(role)
-          ? ['MAR Agent 模型', '连接器']
-          : ['MAR Agent 模型', '对话模板', '连接器']
+        ['ORG_ADMIN', 'MEMBER'].includes(role) ? ['模型', '连接器'] : ['模型', '对话模板', '连接器']
       );
       await expect(nav.getByRole('button', { name: '节点', exact: true })).toHaveAttribute(
         'aria-current',

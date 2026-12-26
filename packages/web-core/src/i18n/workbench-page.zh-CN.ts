@@ -47,7 +47,7 @@ export const workbenchPageZhCN = {
     skillSources: '技能源',
     mcpSources: 'MCP 源',
     secrets: '环境密钥',
-    marAgentModels: 'MAR Agent 模型',
+    marAgentModels: '模型',
     configuration: '系统配置',
     system: '系统信息',
     nodes: '工作',

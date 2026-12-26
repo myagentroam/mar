@@ -14,7 +14,7 @@ const menus = [
     items: [
       ['节点', 'node'],
       ['工作区', 'folder'],
-      ['MAR Agent 模型', 'model'],
+      ['模型', 'model'],
       ['对话模板', 'collection'],
       ['连接器', 'link'],
       ['技能与 MCP', 'skill'],
@@ -156,7 +156,7 @@ for (const theme of ['dark', 'daylight']) {
           if (id === 'management')
             await expect(
               menu.getByRole('group', { name: 'MAR Agent', exact: true }).getByRole('button')
-            ).toHaveText(['MAR Agent 模型', '对话模板', '连接器']);
+            ).toHaveText(['模型', '对话模板', '连接器']);
           const rows = menu.getByRole('button');
           await expect(rows).toHaveCount(items.length);
           const currentRow = menu.getByRole('button', { name: current, exact: true });
@@ -528,6 +528,7 @@ for (const mobile of [false, true])
       await page.goto('/console?view=management&management=mar-agent-models');
       await expect(button('我的模型顺序')).toBeVisible();
       await expect(button('我的模型顺序').locator('[data-mar-icon="external-link"]')).toBeVisible();
+      await expect(page.locator('.workbench-header .breadcrumb strong')).toHaveText('模型');
       await capture('models');
       const modelRead = Promise.withResolvers<void>();
       await page.route(
@@ -585,7 +586,10 @@ for (const mobile of [false, true])
       ).toBeVisible();
       const appManager = page.getByTestId('mini-app-management');
       const appFilters = appManager.locator('.mar-filter-field > span:first-child');
-      await expect(appFilters).toHaveText(['应用：', '归属：', '发布状态：']);
+      const appScope = appManager.getByRole('radiogroup', { name: '管理范围' });
+      await expect(appScope.getByRole('radio', { name: '我的应用' })).toBeChecked();
+      await expect(appScope.getByRole('radio', { name: '组织应用' })).toBeVisible();
+      await expect(appFilters).toHaveText(['应用：', '发布状态：']);
       await expect(
         appManager
           .getByRole('button', { name: '我的应用' })
@@ -622,6 +626,7 @@ for (const mobile of [false, true])
         destinations.resolve();
       }
       await expect(refreshApps).toBeEnabled();
+      await expect(appManager.locator('.management-scope')).toHaveCount(0);
       await expect(appFilters).toHaveText(['应用：', '发布状态：']);
       await expect(importDialog.getByText('draft.zip')).toBeVisible();
       await expect(submitZip).toBeDisabled();
