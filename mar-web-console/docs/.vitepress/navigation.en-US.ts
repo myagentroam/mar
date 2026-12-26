@@ -110,7 +110,7 @@ export const enSidebar = [
         link: '/en-US/administration/conversation-templates'
       },
       {
-        text: 'Maintain a Conversation Template Workspace',
+        text: 'Conversation Template Development Guide',
         link: '/en-US/administration/template-workspace-maintenance'
       },
       { text: 'Manage Environment Secrets', link: '/en-US/administration/secrets' },

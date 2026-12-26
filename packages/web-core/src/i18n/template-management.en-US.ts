@@ -1,6 +1,7 @@
 export const templateManagementEnUS = {
   title: 'Chat Templates',
   summary: 'Manage conversation template drafts and published versions.',
+  developmentGuide: 'Conversation Template Development Guide',
   adjustOrder: 'Adjust order',
   saveOrder: 'Save order',
   order: 'Order',
@@ -66,7 +67,7 @@ export const templateManagementEnUS = {
   publishFailedFallback: 'Unable to publish the template.',
   publishStillRunning: 'The template is still publishing. Refresh later to see the version.',
   testDraft: 'Test draft',
-  testSucceeded: 'Draft validation succeeded.',
+  testSucceeded: 'Draft files and configuration passed validation. The template was not run.',
   testFailed: 'Draft validation failed: {message}',
   testFailedFallback: 'Unable to test the template draft.',
   disable: 'Disable',
@@ -110,7 +111,7 @@ export const templateManagementEnUS = {
   errorSourceImmutable:
     'The template source cannot change after creation. Create a new template for another source.',
   errorReservedPath:
-    'The source Workspace root cannot contain the reserved inbox/ or output/ directories.',
+    'Rename any entry named files or scratch at the source Workspace root. These names are reserved for conversation directories.',
   errorModelInvalid:
     'The default model is no longer available to the source Node. Clear it or choose another.',
   errorConnectorInvalid: 'A selected connector is no longer available. Choose another connector.',

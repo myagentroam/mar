@@ -9,6 +9,7 @@ import { MarTag, type TagProps } from '@myagentroam/mar-ui/tag';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
+import { MarLink } from '@myagentroam/mar-ui/link';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createUuid } from '../../util/uuid.js';
@@ -19,6 +20,7 @@ import {
 import { createManagementOrderState } from '../../service/management-order-state.js';
 import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
+import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { managementDateTime } from '../../util/time-presentation.js';
@@ -42,7 +44,7 @@ import {
   type ConversationTemplateModelOption,
   type ConversationTemplateRequestContext
 } from '../../service/conversation-template-service.js';
-import { translate } from '../../service/locale-preference-service.js';
+import { i18n, localizedDocsPath, translate } from '../../service/locale-preference-service.js';
 import { errorCode } from '../../util/api-error.js';
 import { errorMessage, fileSizeLabel } from '../../util/workbench-presentation.js';
 import { createManagementPageService } from '../../service/management-page-service.js';
@@ -70,6 +72,10 @@ const props = defineProps<{
 }>();
 
 const service = createConversationTemplateService(props.request);
+const documentationAvailable = useDocumentationAvailability();
+const developmentGuidePath = computed(() =>
+  localizedDocsPath(i18n.global.locale.value, 'administration/template-workspace-maintenance')
+);
 const sortBy = ref<string>();
 const sortOrder = ref<string>();
 const pagination = createManagementPageService<AdminConversationTemplateSummary>({
@@ -885,6 +891,13 @@ onMounted(() => {
       </MarTable>
     </template>
     <div v-show="!sorting" class="mar-table-actions">
+      <MarLink
+        v-if="documentationAvailable"
+        :href="developmentGuidePath"
+        target="_blank"
+        rel="noopener noreferrer"
+        >{{ translate('conversationTemplates.developmentGuide') }}</MarLink
+      >
       <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load()">{{
         translate('conversationTemplates.refresh')
       }}</MarButton>
@@ -1092,6 +1105,13 @@ onMounted(() => {
                 :value="workspace.id"
               />
             </MarSelect>
+            <MarLink
+              v-if="documentationAvailable"
+              :href="developmentGuidePath"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ translate('conversationTemplates.developmentGuide') }}</MarLink
+            >
           </MarFormItem>
           <MarFormItem :label="translate('conversationTemplates.name')" prop="name">
             <MarInput v-model="draft.name" maxlength="128" show-word-limit />

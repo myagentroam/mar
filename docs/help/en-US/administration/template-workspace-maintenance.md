@@ -1,11 +1,46 @@
 ---
-title: Maintain a Conversation Template Workspace
-lastUpdated: 2026-12-19
+title: Conversation Template Development Guide
+lastUpdated: 2026-12-26
 ---
 
-# Maintain a Conversation Template Workspace
+<a id="maintain-a-conversation-template-workspace"></a>
 
-Use this guide to organize a template source Workspace and keep maintainer material separate from instructions for user conversations. Publication creates a read-only version; root files are excluded or renamed according to their roles, so do not put maintainer guidance in template instructions.
+# Conversation Template Development Guide
+
+This guide is for maintainers and Agents developing a template in its source Workspace. **The deliverable is a template that runs in a hosted conversation, not a project that only runs in a development terminal.** After publication, scripts run from read-only `/workspace` and cannot depend on the developer's home directory, global project dependencies, or login shell.
+
+## Tell the maintenance Agent that this is a template repository
+
+Link to this guide in the root `README.md` and add the following guidance to the **root `AGENTS.md`**. Replace the example URL with this page's full URL so the Agent can find it without a separate prompt. Keep this guidance out of `AGENTS.template.md`, which contains instructions for the Agent in end-user conversations.
+
+```md
+## MyAgentRoam conversation template development
+
+This is a conversation template source Workspace, not a regular application repository.
+Read the [Conversation Template Development Guide](https://your-mar.example/docs/en-US/administration/template-workspace-maintenance)
+before changing scripts, Skills, or dependencies.
+
+- Follow the README setup steps and check where interpreters, packages, and scripts actually load from. Do not rely on `.mar/`, the host HOME, or globally installed project dependencies.
+- Scripts run from read-only `/workspace`. Keep intermediate output in `/workspace/scratch` and user deliverables in `/workspace/files`.
+- Report source Workspace checks, **Test draft**, and validation in a new hosted conversation separately. If you cannot run a hosted conversation, report that runtime is unverified; do not substitute either of the other checks.
+```
+
+<a id="prepare-template-environment"></a>
+
+## Set up dependencies on the hosting Node
+
+1. In **Admin → Chat Templates**, confirm the Linux Node and source Workspace for the template. Run the repository's setup command from **that source Workspace root**. If it is not registered yet, see [Manage Conversation Templates](conversation-templates.md) to prepare the Node and source.
+2. Install pinned project dependencies into paths included in the snapshot, such as `.venv/` or `node_modules/`. Do not install them in the Workspace's `.mar/` directory or the host HOME, or depend on the developer's global packages. If the package manager creates symbolic links, check that they do not resolve to caches or neighboring repositories outside the snapshot. Documented read-only system runtime directories are the exception. Ask the hosting Node administrator to provide missing system commands, interpreters, or shared libraries; template publication does not install them.
+3. Record setup commands, required system command versions, the actual entry point, and a small test input and expected output in the root `README.md`. In the source check, use the same entry point as the conversation and verify where its interpreter and dependencies are loaded from. Even if the source check passes, run that entry point again in a new hosted conversation.
+
+For example, a Python template using `requirements.txt` can run the following from its source Workspace:
+
+```sh
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+```
+
+In a conversation, call `./.venv/bin/python scripts/render.py`, replacing `scripts/render.py` with your entry point. Do not rely on an activated virtual environment or bare `python` to find the right dependencies. Have the script write deliverables to `/workspace/files` rather than its own directory.
 
 ## Recommended layout
 
@@ -154,11 +189,11 @@ Do not treat publication exclusions as a secret-management system. The source Wo
 
 **Test draft** checks whether the template can be published. It does not run the Agent. To verify the actual behavior, [publish the template](conversation-templates.md) and [start a conversation](../workbench/hosted-conversations.md) with a non-sensitive sample file.
 
-1. Use `README.md` to record the template purpose, required inputs, expected deliverables, dependencies, and manual acceptance steps.
-2. Put maintenance constraints in root `AGENTS.md` and user-conversation behavior in `AGENTS.template.md`.
+1. Link to this guide in `README.md` and root `AGENTS.md`. Put user-conversation behavior in `AGENTS.template.md`.
+2. Install or update dependencies and use the real entry point to check where dependencies load from and how the script behaves. Record the results, but do not treat them as conversation validation.
 3. After changing reference material, Skills, scripts, or dependencies, run **Test draft** from template management.
-4. Resolve source-file, reserved-directory, symbolic-link, connector, capacity, or model problems before publishing.
-5. After publication, create a conversation as an authorized user and verify template instructions, input access, continuation in `/workspace/scratch` and `/tmp`, current deliverables and `files/bak/` archival under `/workspace/files`, and creation and later-Run loading of `files/AGENTS.md` after the user directly or indirectly expresses a continuing requirement.
+4. Resolve source-file, reserved-path, symbolic-link, connector, capacity, or model problems and test again. If you changed the form, save the draft before publishing.
+5. After publication, start a new conversation as an authorized user and run the primary task with a non-sensitive example. The entry point should load its dependencies, read the input, and produce the expected output in Related files. If you cannot risk disrupting users of a shared template, validate first with a separate test template before updating the shared one.
 6. Later source changes do not modify an immutable version. Test and publish another version; existing conversations attempt to upgrade when their next Run starts.
 
 See [Manage Conversation Templates](conversation-templates.md) for administration and [Choose an Environment and Start a Chat](../workbench/hosted-conversations.md) for user-side validation.

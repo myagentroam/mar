@@ -77,6 +77,22 @@ test.beforeEach(async ({ page }) => {
   await page.goto(`${fixture.url}management-page.html?area=templates&locale=en-US`);
 });
 
+test('The development guide opens without closing the template form', async ({ page, context }) => {
+  const name = 'Conversation Template Development Guide';
+  const path = '/docs/en-US/administration/template-workspace-maintenance';
+  await context.route(`**${path}`, (route) =>
+    route.fulfill({ contentType: 'text/html', body: `<h1>${name}</h1>` })
+  );
+  await expect(page.getByRole('link', { name })).toHaveAttribute('href', path);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const link = dialog.getByRole('link', { name });
+  const [manual] = await Promise.all([page.waitForEvent('popup'), link.press('Enter')]);
+  await expect(manual.getByRole('heading', { name })).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await manual.close();
+});
+
 test('Administrators reorder the full active directory, cancel or save', async ({ page }) => {
   const second = { ...template, id: 'second', name: 'Another' };
   const rows = [

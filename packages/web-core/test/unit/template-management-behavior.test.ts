@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { reactive } from 'vue';
+import { defineComponent, h, provide, reactive } from 'vue';
+import { DOCUMENTATION_AVAILABLE_KEY } from '../../src/service/documentation-availability.js';
 import { MarMessageBox } from '../../src/service/message-box-service.js';
 import Page from '../../src/view/settings/ConversationTemplateManagementPage.vue?unit-render';
 import { i18n } from '../../src/service/locale-preference-service.js';
@@ -104,6 +105,84 @@ afterEach(() => {
 });
 
 describe('Template management component behavior', () => {
+  it('links to the development guide from the list and source form in the current language', async () => {
+    const view = renderComponent(Page, { request: fixture(), writable: true, nodes: [] });
+    try {
+      await flushComponent();
+      const english = '/docs/en-US/administration/template-workspace-maintenance';
+      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([english]);
+      await trigger(button(view, 'Edit'), 'onClick');
+      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([english, english]);
+      i18n.global.locale.value = 'zh-CN';
+      await flushComponent();
+      const chinese = '/docs/administration/template-workspace-maintenance';
+      expect(view.findAll('MarLink').map((link) => link.props.href)).toEqual([chinese, chinese]);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('does not offer a broken development guide link when documentation is unavailable', async () => {
+    const request = fixture();
+    const view = renderComponent(
+      defineComponent({
+        setup() {
+          provide(DOCUMENTATION_AVAILABLE_KEY, false);
+          return () => h(Page, { request, writable: true, nodes: [] });
+        }
+      })
+    );
+    try {
+      await flushComponent();
+      await trigger(button(view, 'Edit'), 'onClick');
+      expect(view.findAll('MarLink')).toHaveLength(0);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it.each([
+    {
+      outcome: 'a passing preflight without claiming runtime validation',
+      inspection: { valid: true, code: null, message: 'OK', checkedAt: 1 },
+      message: 'Draft files and configuration passed validation. The template was not run.',
+      type: 'success'
+    },
+    {
+      outcome: 'a reserved path with actionable feedback',
+      inspection: {
+        valid: false,
+        code: 'CONVERSATION_TEMPLATE_RESERVED_PATH',
+        message: 'The conversation template source is invalid.',
+        checkedAt: 1
+      },
+      message:
+        'Draft validation failed: Rename any entry named files or scratch at the source Workspace root. These names are reserved for conversation directories.',
+      type: 'error'
+    }
+  ])('reports $outcome', async ({ inspection, message, type }) => {
+    const base = fixture();
+    const view = renderComponent(
+      Page,
+      {
+        request: (path: string, init?: RequestInit) =>
+          path.endsWith('/template-1/test') ? Promise.resolve({ inspection }) : base(path, init),
+        writable: true,
+        nodes: []
+      },
+      {},
+      { validate: async () => true }
+    );
+    try {
+      await flushComponent();
+      await trigger(button(view, 'Edit'), 'onClick');
+      await trigger(button(view, 'Test draft'), 'onClick');
+      expect(showMessage).toHaveBeenCalledWith(message, type);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('renders authoritative pages without slicing twice, opens version history and closes details', async () => {
     const request = fixture();
     const view = renderComponent(Page, { request, writable: true, nodes: [] });

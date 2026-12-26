@@ -1,6 +1,6 @@
 ---
 title: Manage Conversation Templates
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Manage Conversation Templates
@@ -23,7 +23,7 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 **Review the whole source Workspace before publishing.** Users can ask the Agent to read published files. The source is fixed when you create the template. Hidden files and dependencies may be included. Remove private material yourself; don't rely on automatic exclusions. See [what publication includes](template-workspace-maintenance.md#what-publication-includes).
 
 1. Open **Admin → Chat Templates** and select **New template**. Template names can repeat. Check the source Node and Workspace before editing a template with the same name.
-2. Choose the source Node and Workspace, then enter the name and description. The complete Workspace is published; there is no included-path field. The source is fixed after creation; create another template to use a different Node or Workspace. Follow [Maintain a Conversation Template Workspace](template-workspace-maintenance.md) to separate maintainer documents from runtime template instructions.
+2. Choose the source Node and Workspace, then enter the name and description. The complete Workspace is published; there is no included-path field. The source is fixed after creation; create another template to use a different Node or Workspace. Open the [Conversation Template Development Guide](template-workspace-maintenance.md) from the list or the source Workspace field, link it in the source repository's root `AGENTS.md`, and follow it to set up dependencies.
 3. **Default model** is optional. Choose a chat model from the list or leave it blank. Community shows your own models. Enterprise shows organization models granted to the source Node’s organization. If the list fails to load, retry. Clear or replace an unavailable default before saving. If an older hosting Node requires a default, select one or update and reconnect the Node.
 
    The default takes effect after publication. It neither grants nor restricts access. If there is no usable saved choice or default, Chat selects the first available chat model in the user’s catalog. Check that the instructions and files can be sent to the selected provider. Configurations with the same name remain distinct. Users choose reasoning effort in Chat. Templates do not configure tools, Skills, or output limits.
@@ -35,10 +35,10 @@ In the Community state, the fixed Admin can create, test, and publish templates 
 6. Set the following limits in MiB, then save the draft:
    - **Total storage limit** and **Per-file upload limit**: The per-file limit always applies. Total storage is enforced only on Nodes with [hard limits enabled](../reference/configuration.md#conversation-quota).
    - **Sandbox memory limit**: The default is 1024, including for older templates without a saved limit. Nodes without memory controls can still host conversations but do not enforce this limit. On supported Nodes, each conversation has its own limit shared by all its programs, including those still running after a reply. The system may stop programs that run out of memory. If this happens repeatedly, raise the limit and publish. Retry once the conversation uses the new version.
-7. While editing an existing draft, select **Test draft**. This validates the complete Workspace, exclusions, reserved paths, file types, symbolic links, models, connectors, network, and quotas without creating a test conversation, Agent session, or persistent directory.
+7. While editing an existing draft, select **Test draft**. This checks the current form and the entire source Workspace, including exclusions, reserved paths, file types, symbolic links, models, connectors, network settings, and quotas. It does not save the form, execute scripts, or create a test conversation. If you made changes, select **Save** after the check passes. Publication uses the saved draft.
 8. Select **Publish**, confirm the settings, and wait for the result. Each successful publication gets a new version number. If the response is interrupted, check **Details** for a new version before publishing again.
 
-If validation fails, check the path in the error. The root `AGENTS.template.md` must be a regular file. Fix broken links and links outside the allowed paths, remove unsupported files, and test again. [Check the file layout](template-workspace-maintenance.md#recommended-layout) if a published file is missing.
+If validation fails, use the error type to narrow down what to check in the source Workspace. For a reserved path error, rename any entry named `files` or `scratch` at the root. The root `AGENTS.template.md` must be a regular file. Fix broken links and links outside the allowed paths, remove unsupported files, and test again. [Check the file layout](template-workspace-maintenance.md#recommended-layout) if a published file is missing.
 
 ## Set the order of environments
 
@@ -58,6 +58,6 @@ After you confirm **Disable version**, **Archive**, or **Delete**, the dialog st
 
 **Success:** the template is shown as **Published**, and an authorized user can explicitly select it from the main **Chat** entry.
 
-Maintain the source directory: [Maintain a Conversation Template Workspace](template-workspace-maintenance.md).
+Set up and validate the runtime: [Conversation Template Development Guide](template-workspace-maintenance.md).
 
 Next: [Choose an environment and start a chat](../workbench/hosted-conversations.md).

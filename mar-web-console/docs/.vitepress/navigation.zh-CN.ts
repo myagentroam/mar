@@ -88,7 +88,7 @@ export const zhSidebar = [
       { text: '账户安全与登录会话', link: '/administration/account' },
       { text: '管理节点和工作区', link: '/administration/nodes-workspaces' },
       { text: '管理对话模板', link: '/administration/conversation-templates' },
-      { text: '维护对话模板工作区', link: '/administration/template-workspace-maintenance' },
+      { text: '对话模板开发手册', link: '/administration/template-workspace-maintenance' },
       { text: '管理环境密钥', link: '/administration/secrets' },
       { text: '配置 SMTP 邮件与通知模板', link: '/administration/email-notifications' },
       { text: '管理用户、组织与角色', link: '/administration/users-organizations' },

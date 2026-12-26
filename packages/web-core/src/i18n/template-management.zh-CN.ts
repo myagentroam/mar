@@ -1,6 +1,7 @@
 export const templateManagementZhCN = {
   title: '对话模板',
   summary: '管理对话模板草稿与发布版本。',
+  developmentGuide: '对话模板开发手册',
   adjustOrder: '调整排序',
   saveOrder: '保存排序',
   order: '顺序',
@@ -63,7 +64,7 @@ export const templateManagementZhCN = {
   publishFailedFallback: '无法发布模板。',
   publishStillRunning: '模板仍在发布，请稍后刷新查看发布版本。',
   testDraft: '测试草稿',
-  testSucceeded: '草稿检查通过。',
+  testSucceeded: '草稿文件和配置检查通过，未运行模板。',
   testFailed: '草稿检查失败：{message}',
   testFailedFallback: '无法测试模板草稿。',
   disable: '停用',
@@ -103,7 +104,8 @@ export const templateManagementZhCN = {
   errorSourceTypeInvalid: '源工作区包含不支持的文件类型。',
   errorSourceChanged: '源文件在发布期间发生变化，请重试。',
   errorSourceImmutable: '模板来源创建后不可修改；请新建模板以使用其他来源。',
-  errorReservedPath: '源工作区根目录不能包含保留的 inbox/ 或 output/ 目录。',
+  errorReservedPath:
+    '请将源工作区根目录下名为 files 或 scratch 的条目改名。这两个名称保留给对话目录。',
   errorModelInvalid: '来源节点已无法使用该默认模型，请清除或重新选择。',
   errorConnectorInvalid: '所选连接器已不可用，请重新选择。',
   errorHostNodeInvalid: '来源 Node 无法承载此模板，请选择其他来源 Node。',
