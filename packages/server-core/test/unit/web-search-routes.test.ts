@@ -184,6 +184,23 @@ describe('Server web search proxy', () => {
 });
 
 describe('Deployment-wide SearXNG preferences', () => {
+  it('keeps usable engines and languages when individual catalog entries are incomplete', async () => {
+    const preferences = new SearxngPreferences(
+      { raw: { execute: vi.fn() } },
+      {
+        endpoint: 'http://fixture.test',
+        request: async () =>
+          Response.json({
+            engines: [{ name: 'working', languages: ['en', null, 'zh'] }, { languages: [] }, null]
+          })
+      }
+    );
+    expect(await preferences.options()).toEqual({
+      engines: ['working'],
+      languages: ['all', 'auto', 'en', 'zh']
+    });
+  });
+
   it('limits configuration to admins, validates the catalog and applies persisted defaults across Nodes', async () => {
     const app = Fastify();
     onTestFinished(() => app.close());
@@ -210,17 +227,23 @@ describe('Deployment-wide SearXNG preferences', () => {
       running = true;
     let stored = '',
       offline = false;
+    let stopDuringDiscovery = false;
+    let incomplete = false;
     const urls: URL[] = [];
     const request: typeof fetch = async (url, init) => {
       const target = new URL(String(url));
       urls.push(target);
       expect(init?.redirect).toBe('error');
       expect(new Headers(init?.headers).has('cookie')).toBe(false);
+      if (stopDuringDiscovery) running = false;
       if (target.pathname === '/config')
         return offline
           ? new Response(null, { status: 503 })
           : Response.json({
-              engines: [{ name: engineName, languages: ['en', 'zh-CN'] }],
+              engines: [
+                { name: engineName, languages: ['en', 'zh-CN'] },
+                ...(incomplete ? [{ name: 'other', languages: null }] : [])
+              ],
               brand: { secret: 'not public' }
             });
       return Response.json({ results: [] });
@@ -267,12 +290,12 @@ describe('Deployment-wide SearXNG preferences', () => {
     expect(stored).toBe('');
     expect((await save(prefs)).statusCode).toBe(200);
     expect(JSON.parse(stored)).toEqual(prefs);
-    const run = (node: string) =>
+    const run = (node: string, query = 'text') =>
       app.inject({
         url: '/api/node-tools/web-search',
         method: 'POST',
         headers: { 'x-mar-node-id': node, authorization: 'Bearer token' },
-        payload: { query: 'text', engines: ['other'] }
+        payload: { query, engines: ['other'] }
       });
     for (const node of ['one', 'two']) {
       expect((await run(node)).statusCode).toBe(200);
@@ -282,6 +305,20 @@ describe('Deployment-wide SearXNG preferences', () => {
         safesearch: '2'
       });
     }
+    incomplete = true;
+    expect((await run('one')).statusCode).toBe(200);
+    incomplete = false;
+    for (const query of ['news !g today', '!images architecture', 'CSS !important']) {
+      expect((await run('one', query)).statusCode).toBe(200);
+      expect(Object.fromEntries(urls.at(-1)!.searchParams)).toMatchObject({
+        q: query,
+        engines: 'example'
+      });
+    }
+    stopDuringDiscovery = true;
+    expect((await run('one')).statusCode).toBe(503);
+    expect(urls.at(-1)!.pathname).toBe('/config');
+    stopDuringDiscovery = false;
     const requests = urls.length;
     running = false;
     expect((await run('one')).statusCode).toBe(503);
@@ -307,6 +344,13 @@ describe('Deployment-wide SearXNG preferences', () => {
     expect((await config()).statusCode).toBe(502);
     expect((await save({ ...prefs, language: 'en' })).statusCode).toBe(502);
     expect(JSON.parse(stored)).toEqual(prefs);
+    stored = JSON.stringify({ engines: 'retired' });
+    const snapshot = await app.inject({ url: '/api/system-settings', headers });
+    expect(snapshot.statusCode).toBe(200);
+    expect(snapshot.json()).toMatchObject({ htmlPreviewOrigin: '', searxngConfiguration: 'null' });
+    const count = urls.length;
+    expect((await run('one')).statusCode).toBe(502);
+    expect(urls).toHaveLength(count);
     expect((await save({})).statusCode).toBe(200);
     await run('one');
     expect(urls.at(-1)!.search).toBe('?q=text&format=json');

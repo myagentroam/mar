@@ -61,7 +61,9 @@ As a system administrator, go to **Management → System Configuration** and cli
 
 Reopen the dialog to verify the saved settings. Leave the engine selection empty to use SearXNG defaults. **Restore defaults** changes only the draft until you click **Save**. If the options fail to load, check that SearXNG is enabled and Server can reach its configuration endpoint, then click **Retry**.
 
-If you select engines, only those still listed are used. If the list is unavailable or all selected engines have been removed, built-in search stops sending queries. Retry when the list is available again or choose other engines. Even if the list fails to load, you can click **Restore defaults** and then **Save** to send future queries to the default engines.
+If the saved search settings cannot be read, choose new settings or keep the defaults, click **Save**, then try again.
+
+**Selected engines are deployment-wide defaults, not an access allowlist.** An explicit engine or category in a query (such as `!g` or `!images`) may override these defaults. Engines no longer listed are excluded from the default selection. If you selected specific engines, built-in search stops sending queries when the list is unavailable or all selected engines have been removed. Retry when the list is available again or choose other engines. Even if the list fails to load, you can click **Restore defaults** and then **Save** to send future queries to the default engines.
 
 ## Per-conversation storage limits on Linux {#conversation-quota}
 

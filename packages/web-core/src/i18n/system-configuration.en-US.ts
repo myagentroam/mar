@@ -5,7 +5,7 @@ export const systemConfigurationEnUS = {
       searchConfigure: 'Configure',
       searchDescription: 'Set engines, language and SafeSearch for built-in search.',
       searchScope:
-        'Changes apply to future built-in searches across this deployment. Model providers’ built-in web search is unaffected.',
+        'These defaults apply to built-in search across the deployment, not to model providers’ web search. Selected engines are not an access allowlist.',
       searchEngines: 'Search engines',
       searchLanguage: 'Search language',
       searchSafety: 'SafeSearch',
@@ -21,6 +21,8 @@ export const systemConfigurationEnUS = {
       searchResetNotice: 'Saving will restore the default built-in search settings for everyone.',
       searchReset: 'Restore defaults',
       searchTooLarge: 'Configuration too large. Select fewer engines.',
+      searchInvalidStored:
+        'The saved search settings could not be read. Choose new settings or keep the defaults, then save.',
       searchStale: 'A selection is no longer available. Choose another option or restore defaults.',
       manageRuntimeSettings: 'Manage runtime settings.',
       unableToLoadSystemConfiguration: 'Unable to load system configuration',

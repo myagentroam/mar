@@ -28,7 +28,11 @@ const loading = ref(false);
 const controller = new AbortController();
 onScopeDispose(() => controller.abort());
 function draft(json: string) {
-  const value = JSON.parse(json) as { engines?: string[]; language?: string; safesearch?: number };
+  const value = (JSON.parse(json) ?? {}) as {
+    engines?: string[];
+    language?: string;
+    safesearch?: number;
+  };
   return {
     engines: value.engines ?? [],
     language: value.language ?? 'default',
@@ -37,8 +41,12 @@ function draft(json: string) {
 }
 const form = ref(draft(props.initial));
 const offlineReset = ref(false);
+const invalidStored = props.initial === 'null';
 const hasSavedPreferences = Boolean(
-  form.value.engines.length || form.value.language !== 'default' || form.value.safesearch !== -1
+  invalidStored ||
+  form.value.engines.length ||
+  form.value.language !== 'default' ||
+  form.value.safesearch !== -1
 );
 function reset() {
   form.value = draft('{}');
@@ -131,6 +139,12 @@ onMounted(load);
         :title="translate('generated.systemConfigurationPage.searchScope')"
         type="info"
         :closable="false"
+      />
+      <MarAlert
+        v-if="invalidStored"
+        type="warning"
+        :closable="false"
+        :title="translate('generated.systemConfigurationPage.searchInvalidStored')"
       />
       <MarFormItem
         :label="translate('generated.systemConfigurationPage.searchEngines')"

@@ -34,10 +34,11 @@ export function registerWebSearchRoutes(input: {
         return sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
           message: 'Web search is not configured.'
         });
-      if (input.canRequest?.() === false)
-        return sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
+      const unavailable = () =>
+        sendError(reply, 503, 'WEB_SEARCH_UPSTREAM_FAILED', {
           message: 'The managed web search process is not running.'
         });
+      if (input.canRequest?.() === false) return unavailable();
       const signal = AbortSignal.timeout(25_000);
       const params = new URLSearchParams({ q: query.trim(), format: 'json' });
       try {
@@ -49,6 +50,8 @@ export function registerWebSearchRoutes(input: {
           });
         return sendError(reply, 500, 'INTERNAL_ERROR');
       }
+      // The managed process may exit while reading settings or fetching the catalog.
+      if (input.canRequest?.() === false) return unavailable();
       try {
         const url = new URL('/search', input.endpoint);
         url.search = params.toString();

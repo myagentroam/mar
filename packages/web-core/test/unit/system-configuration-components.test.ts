@@ -409,12 +409,45 @@ it('retains the search draft for retry after an ordinary save failure', async ()
   }
 });
 
-it('allows an explicit reset of an existing selection when discovery fails, without saving on reset', async () => {
+it.each(['null', '{"engines":["retired"]}'])(
+  'allows an explicit reset of %s when discovery fails, without saving on reset',
+  async (stored) => {
+    i18n.global.locale.value = 'en-US';
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ searxngConfiguration: stored })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ searxngConfiguration: '{}' });
+    const view = renderComponent(Page, { request, writable: true });
+    const button = (label: string) =>
+      view.findAll('MarButton').find((node) => textContent(node).trim() === label)!;
+    try {
+      await flushComponent();
+      await trigger(button('Configure'), 'onClick');
+      await flushComponent();
+      expect(button('Save')).toBeUndefined();
+      expect(button('Restore defaults')).toBeDefined();
+      await trigger(button('Restore defaults'), 'onClick');
+      await flushComponent();
+      expect(request).toHaveBeenCalledTimes(2);
+      await trigger(button('Save'), 'onClick');
+      await flushComponent();
+      expect(request.mock.calls[2]).toEqual([
+        '/api/system-settings/searxng',
+        { method: 'PATCH', body: JSON.stringify({ config: '{}' }) }
+      ]);
+    } finally {
+      view.unmount();
+    }
+  }
+);
+
+it('recovers incompatible search settings without an implicit write', async () => {
   i18n.global.locale.value = 'en-US';
   const request = vi
     .fn()
-    .mockResolvedValueOnce({ searxngConfiguration: '{"engines":["retired"]}' })
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ searxngConfiguration: 'null' })
+    .mockResolvedValueOnce({ engines: ['one'], languages: ['en'] })
     .mockResolvedValueOnce({ searxngConfiguration: '{}' });
   const view = renderComponent(Page, { request, writable: true });
   const button = (label: string) =>
@@ -423,17 +456,19 @@ it('allows an explicit reset of an existing selection when discovery fails, with
     await flushComponent();
     await trigger(button('Configure'), 'onClick');
     await flushComponent();
-    expect(button('Save')).toBeUndefined();
-    expect(button('Restore defaults')).toBeDefined();
-    await trigger(button('Restore defaults'), 'onClick');
-    await flushComponent();
     expect(request).toHaveBeenCalledTimes(2);
+    expect(
+      view
+        .findAll('MarAlert')
+        .some((node) => String(node.props.title).includes('could not be read'))
+    ).toBe(true);
     await trigger(button('Save'), 'onClick');
     await flushComponent();
     expect(request.mock.calls[2]).toEqual([
       '/api/system-settings/searxng',
       { method: 'PATCH', body: JSON.stringify({ config: '{}' }) }
     ]);
+    expect(view.findAll('MarDialog')).toHaveLength(0);
   } finally {
     view.unmount();
   }

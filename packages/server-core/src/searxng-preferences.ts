@@ -15,11 +15,8 @@ const schema = z
     safesearch: z.number().int().min(0).max(2).optional()
   })
   .strict();
-const catalog = z.object({
-  engines: z
-    .array(z.object({ name: z.string(), languages: z.array(z.string()).optional() }))
-    .max(2000)
-});
+const catalog = z.object({ engines: z.array(z.unknown()).max(2000) });
+const entry = z.object({ name: engine, languages: z.array(z.unknown()).catch([]) });
 export class SearchCatalogUnavailable extends Error {}
 
 /** The settings table owns global defaults. The upstream only supplies available choices. */
@@ -44,10 +41,12 @@ export class SearxngPreferences {
       const result = catalog.parse(await response.json());
       const engines = new Set<string>(),
         languages = new Set(['all', 'auto']);
-      for (const item of result.engines) {
-        if (!engine.safeParse(item.name).success) continue;
-        engines.add(item.name);
-        for (const value of item.languages ?? []) if (language.test(value)) languages.add(value);
+      for (const raw of result.engines) {
+        const item = entry.safeParse(raw);
+        if (!item.success) continue;
+        engines.add(item.data.name);
+        for (const value of item.data.languages)
+          if (typeof value === 'string' && language.test(value)) languages.add(value);
       }
       if (!engines.size) throw new SearchCatalogUnavailable();
       return { engines: [...engines].sort(), languages: [...languages].sort() };
@@ -60,9 +59,15 @@ export class SearxngPreferences {
       'SELECT setting_value FROM system_settings WHERE setting_key=?',
       [key]
     );
-    const value: unknown = rows[0]?.setting_value ?? {};
-    if (Buffer.isBuffer(value)) return schema.parse(JSON.parse(value.toString('utf8')));
-    return schema.parse(typeof value === 'string' ? JSON.parse(value) : value);
+    if (!rows.length) return {};
+    // An incompatible stored value must not block other settings or silently enable default engines.
+    const raw: unknown = rows[0]?.setting_value;
+    const value = Buffer.isBuffer(raw) ? raw.toString('utf8') : raw;
+    try {
+      return schema.safeParse(typeof value === 'string' ? JSON.parse(value) : value).data ?? null;
+    } catch {
+      return null;
+    }
   }
   async write(body: unknown) {
     const envelope = z
@@ -93,9 +98,10 @@ export class SearxngPreferences {
   }
   async apply(params: URLSearchParams) {
     const settings = await this.read();
+    if (settings === null) throw new SearchCatalogUnavailable();
     if (settings.engines?.length) {
       // SearXNG silently falls back to its default providers if no supplied name resolves.
-      // Check the current catalog without sending the query; never widen a stale selection.
+      // Validate the default selection without rewriting native query syntax.
       const catalog = await this.options();
       const active = settings.engines.filter((name) => catalog.engines.includes(name));
       if (!active.length) throw new SearchCatalogUnavailable();
