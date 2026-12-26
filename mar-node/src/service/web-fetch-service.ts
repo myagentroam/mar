@@ -461,6 +461,16 @@ export class WebFetchService {
         ? await page.evaluate((maxBytes) => {
             const original = document.body;
             if (!original) return { content: '', truncated: false };
+            // Spend the page-side byte budget on content and attributes read by Turndown/GFM.
+            const attributes = new Map<string, string[]>([
+              ['A', ['href', 'title']],
+              ['IMG', ['src', 'alt', 'title']],
+              ['OL', ['start']],
+              // GFM keeps tables without a heading row as HTML, including merged cells.
+              ['TH', ['align', 'rowspan', 'colspan']],
+              ['TD', ['align', 'rowspan', 'colspan']],
+              ['INPUT', ['type', 'checked']]
+            ]);
             const clone = original.cloneNode(true) as HTMLElement;
             const originals = [original, ...original.querySelectorAll('*')];
             const copies = [clone, ...clone.querySelectorAll('*')];
@@ -487,6 +497,22 @@ export class WebFetchService {
                   continue;
                 }
               }
+              // Walk bottom-up so SVG drawing primitives disappear but labels survive.
+              if (copy instanceof SVGElement && !copy.hasChildNodes()) {
+                copy.remove();
+                continue;
+              }
+              const keep = attributes.get(node.tagName);
+              const languageClass =
+                node.tagName === 'CODE'
+                  ? node.className.match(/language-\S+/u)?.[0]
+                  : node.tagName === 'DIV'
+                    ? node.className.match(/highlight-(?:text|source)-[a-z0-9]+/u)?.[0]
+                    : undefined;
+              for (const name of copy.getAttributeNames()) {
+                if (!keep?.includes(name)) copy.removeAttribute(name);
+              }
+              if (languageClass) copy.setAttribute('class', languageClass);
               for (const attribute of ['href', 'src']) {
                 const value = copy.getAttribute(attribute);
                 if (value) {

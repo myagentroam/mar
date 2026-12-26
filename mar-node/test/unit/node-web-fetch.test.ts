@@ -429,6 +429,62 @@ describe('Node web fetch service', () => {
     }
   }, 20_000);
 
+  it.each(['svg', 'highlight'])(
+    'keeps the snapshot tail after bulky %s markup',
+    async (kind) => {
+      const markup =
+        kind === 'svg'
+          ? `<svg><path d="M0 0${' L1 1'.repeat(210_000)}"/><text>Chart label</text></svg>`
+          : `<pre><code class="language-js">${`<span class="token" data-layout="${'x'.repeat(100)}">a</span>`.repeat(11_000)}</code></pre>`;
+      const url = await target((_request, response) => {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(`<body>Intro${markup}<p>Snapshot tail</p></body>`);
+      });
+      const tools = new WebToolService(() => undefined);
+      const signal = new AbortController().signal;
+      try {
+        const opened = await tools.webFetch(
+          { action: 'open', url, maxTokens: 512 },
+          signal,
+          'scope'
+        );
+        expect(opened.data).toMatchObject({ sourceTruncated: false });
+        expect(opened.content).toContain(kind === 'svg' ? 'Chart label' : '```js');
+        const { ref, nextCursor } = opened.data as { ref: string; nextCursor?: string };
+        const found = await tools.webFetch(
+          { action: 'find', ref, pattern: 'Snapshot tail', maxTokens: 512 },
+          signal,
+          'scope'
+        );
+        expect(found.content).toContain('Snapshot tail');
+        if (kind === 'highlight') {
+          expect(nextCursor).toBeTruthy();
+          const continued = await tools.webFetch(
+            { action: 'open', ref, cursor: nextCursor, maxTokens: 4000 },
+            signal,
+            'scope'
+          );
+          expect(continued.content).toContain('Snapshot tail');
+        }
+      } finally {
+        await tools.close();
+      }
+    },
+    20_000
+  );
+
+  it('still limits projected HTML when the text itself exceeds the byte budget', async () => {
+    const url = await target((_request, response) => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end('€'.repeat(340_000) + 'outside budget');
+    });
+    const result = await service().fetch({ url, mode: 'browser' }, new AbortController().signal);
+    expect(result.truncated).toBe(true);
+    expect(result.content).toBe(
+      '€'.repeat(Math.floor(WEB_FETCH_MAX_BYTES / Buffer.byteLength('€')))
+    );
+  }, 20_000);
+
   it('keeps visible descendants without copying hidden HTML text', async () => {
     const url = await target((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/html' });
@@ -472,6 +528,7 @@ describe('Node web fetch service', () => {
       response.writeHead(200, { 'content-type': 'text/html' });
       response.end(`<title>Fixture</title><h1>Heading</h1><a href="/relative">Link</a>
         <ul><li>First</li><li>Second</li></ul><table><thead><tr><th>Col</th></tr></thead><tbody><tr><td>Value</td></tr></tbody></table>
+        <table><tr><td rowspan="2">Team</td><td colspan="2">Score</td></tr><tr><td>A</td><td>B</td></tr></table>
         <pre><code>code block</code></pre><script>document.body.insertAdjacentHTML('beforeend','<p>dynamic target</p>')</script>
         <p style="display:none">hidden secret</p>`);
     });
@@ -484,6 +541,8 @@ describe('Node web fetch service', () => {
       expect(opened.content).toContain('# Heading');
       expect(opened.content).toContain(`[Link](${url}/relative)`);
       expect(opened.content).toContain('| Col |');
+      expect(opened.content).toContain('<td rowspan="2">Team</td>');
+      expect(opened.content).toContain('<td colspan="2">Score</td>');
       expect(opened.content).toContain('code block');
       expect(opened.content).not.toContain('hidden secret');
       expect(opened.content).not.toContain('insertAdjacentHTML');
