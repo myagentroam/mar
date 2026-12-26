@@ -943,16 +943,14 @@ test('folds user text after ten rendered lines and copies the entire message', a
         above: rect.top - preview.bottom,
         below: actions.top - rect.bottom,
         offset: rect.left - text.getBoundingClientRect().left,
-        toggleSize: getComputedStyle(button).fontSize,
-        timeSize: getComputedStyle(item.querySelector('.conversation-message-time')!).fontSize,
-        smaller:
-          parseFloat(getComputedStyle(button).fontSize) <
-          parseFloat(getComputedStyle(text).fontSize)
+        toggleSize: getComputedStyle(button.querySelector('.detail-preview-toggle-text')!).fontSize,
+        bodySize: getComputedStyle(text).fontSize,
+        timeSize: getComputedStyle(item.querySelector('.conversation-message-time')!).fontSize
       };
     });
     expect(Math.abs(layout.offset)).toBeLessThan(1);
-    expect(layout.smaller).toBe(true);
-    expect(layout.toggleSize).toBe(layout.timeSize);
+    expect(layout.toggleSize).toBe(layout.bodySize);
+    expect(parseFloat(layout.toggleSize)).toBeGreaterThan(parseFloat(layout.timeSize));
     expect(layout.above).toBeCloseTo(0, 0);
     expect(layout.below).toBeCloseTo(0, 0);
   };

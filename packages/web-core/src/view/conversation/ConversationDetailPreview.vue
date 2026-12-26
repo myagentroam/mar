@@ -147,7 +147,6 @@ onBeforeUnmount(() => {
   display: flex;
   width: fit-content;
   margin-top: 0;
-  font-size: var(--mar-font-size-meta);
 }
 .detail-preview-toggle {
   --mar-ui-action-icon-size: 1em;
