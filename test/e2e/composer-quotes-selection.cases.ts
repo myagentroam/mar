@@ -1139,7 +1139,11 @@ test('hosted quote preview and removal use the same independent actions', async 
   await expect(page.getByRole('status', { name: 'Submitted intents' })).toBeEmpty();
 });
 test.describe('touch quote actions', () => {
-  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test.use({
+    hasTouch: true,
+    isMobile: async ({ browserName }, use) => use(browserName !== 'firefox'),
+    viewport: { width: 390, height: 844 }
+  });
   for (const command of ['Copy', 'Quote']) {
     test(`touch menu uses the adjusted selection for ${command}`, async ({ page }) => {
       const paragraph = page.locator('[data-quote-message-id] p').first();
@@ -1312,6 +1316,45 @@ test.describe('touch quote actions', () => {
     );
   });
 
+  test('partial file selection offers Copy after adjusting without another contextmenu', async ({
+    page,
+    context
+  }) => {
+    const copied = await observeClipboardWrites(page, context);
+    await page.getByRole('button', { name: 'File', exact: true }).tap();
+    const body = page.locator('.cm-content');
+    await body.tap();
+    await body.press('Control+Home');
+    await body.press('Shift+ArrowRight');
+    const copy = page
+      .locator('[data-workspace-preview-quote-actions]')
+      .getByRole('button', { name: 'Copy', exact: true });
+    await expect(copy).toBeVisible();
+    await action(page, 'lock');
+    await expect(
+      page.locator('[data-workspace-preview-quote-actions]').getByRole('button', { name: 'Quote' })
+    ).toHaveCount(0);
+    await expect(copy).toBeVisible();
+    const frame = page.locator('.workspace-file-page-frame');
+    await startSelectionTouch(frame);
+    await body.press('Shift+ArrowRight');
+    await frame.evaluate((el) => el.dispatchEvent(new Event('touchend', { bubbles: true })));
+    await copy.tap();
+    await expect.poll(copied).toBe('co');
+    await expect(copy).toHaveCount(0);
+
+    // Closing the bubble only dismisses this selection, not the same text selected later.
+    await body.press('Control+Home');
+    await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
+    await body.evaluate((element) => {
+      const text = document
+        .createTreeWalker(element.querySelector('.cm-line')!, NodeFilter.SHOW_TEXT)
+        .nextNode()!;
+      window.getSelection()!.setBaseAndExtent(text, 0, text, 2);
+    });
+    await expect(copy).toBeVisible();
+  });
+
   test('file touch contextmenu reopens after Select all for Copy and Quote', async ({
     page,
     context
@@ -1325,15 +1368,37 @@ test.describe('touch quote actions', () => {
     expect(await dispatchTouchContextMenu(line)).toBe(true);
     await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeDisabled();
     await page.getByRole('menuitem', { name: 'Select all', exact: true }).tap();
-    await expect(page.getByRole('menuitem', { name: 'Select all', exact: true })).toHaveCount(0);
-
-    expect(await dispatchTouchContextMenu(line)).toBe(true);
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeFocused();
+    await expect(page.getByRole('menuitem', { name: 'Quote', exact: true })).toBeEnabled();
     await page.getByRole('menuitem', { name: 'Copy', exact: true }).tap();
     await expect.poll(copied).toBe(content);
 
     expect(await dispatchTouchContextMenu(line)).toBe(true);
     await page.getByRole('menuitem', { name: 'Quote', exact: true }).tap();
     expect(await result(page, 'references')).toMatchObject([{ source: 'file', text: content }]);
+  });
+
+  test('a Chromium touch hold in an editable file offers Copy immediately after Select all', async ({
+    browserName,
+    page,
+    context
+  }) => {
+    test.skip(browserName !== 'chromium', 'Uses Chromium touch input to generate contextmenu');
+    const copied = await observeClipboardWrites(page, context);
+    await page.getByRole('button', { name: 'File', exact: true }).tap();
+    await page.getByRole('button', { name: 'Edit file', exact: true }).tap();
+    const editor = page.locator('.cm-content');
+    await editor.press('Control+End');
+    await editor.press('X');
+    await editor.press('Control+Home');
+    await editor.press('Shift+End');
+    const line = editor.locator('.cm-line').first();
+    const bounds = (await line.boundingBox())!;
+    await chromiumTouchHold(page, { x: bounds.x + 25, y: bounds.y + bounds.height / 2 });
+    await expect(page.getByRole('menuitem', { name: 'Select all', exact: true })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Select all', exact: true }).tap();
+    await page.getByRole('menuitem', { name: 'Copy', exact: true }).tap();
+    await expect.poll(copied).toBe('const first = 1;\nconst second = 2;\nreturn first + second;X');
   });
 
   test('a Chromium touch hold can reopen the file menu after Select all', async ({
@@ -1350,6 +1415,8 @@ test.describe('touch quote actions', () => {
     expect(await dispatchTouchContextMenu(line)).toBe(true);
     const selectAll = page.getByRole('menuitem', { name: 'Select all', exact: true });
     await selectAll.tap();
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
     await expect(selectAll).toHaveCount(0);
 
     const bounds = (await line.boundingBox())!;

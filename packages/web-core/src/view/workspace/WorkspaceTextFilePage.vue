@@ -199,10 +199,13 @@ const quoteAction = ref<() => void>();
 const copiedSelection = ref('');
 const contextMenuOpen = ref(false);
 const quoteBubbleVisible = ref(false);
+const bubbleCopyEnabled = ref(false);
+let reopenTouchMenu: (() => void) | undefined;
 const quoteBubbleAnchor = shallowRef<DOMRect>();
 const activePasteRequest = shallowRef<FilePasteRequest>();
 let dismissedSelection: FileSelectionIdentity | undefined;
 let selectionPointer: number | undefined;
+let selectionFrame: number | undefined;
 let interactionEpoch = 0;
 let disposed = false;
 
@@ -359,7 +362,9 @@ function refreshQuoteBubble(): void {
     return;
   }
   const selected = selectedFileText();
-  if (!selected || !selected.text.trim()) {
+  if (!selected) {
+    // A later selection of the same offsets is a new interaction.
+    dismissedSelection = undefined;
     hideQuoteBubble();
     return;
   }
@@ -371,7 +376,11 @@ function refreshQuoteBubble(): void {
     dismissedSelection = undefined;
   }
   const action = quoteActionFor(selected, quoteReceiver.value);
-  if (!action) {
+  // Native handle adjustments need not deliver a second contextmenu. Keep Copy
+  // available independently of whether there is a writable quote destination.
+  bubbleCopyEnabled.value =
+    clipboardWriteAvailable() && window.matchMedia('(pointer: coarse)').matches;
+  if (!action && !bubbleCopyEnabled.value) {
     quoteAction.value = undefined;
     hideQuoteBubble();
     return;
@@ -413,7 +422,18 @@ function finishSelectionPointer(event: PointerEvent): void {
 }
 
 function selectionChanged(): void {
-  if (selectionPointer === undefined) refreshQuoteBubble();
+  if (selectionPointer !== undefined || props.active === false) return;
+  if (!codeEditorEnabled.value || window.getSelection()?.isCollapsed) {
+    refreshQuoteBubble();
+    return;
+  }
+  // The document event may reach us before the editor imports native handle
+  // changes. Read the settled model once per frame, not the previous offsets.
+  if (selectionFrame !== undefined) return;
+  selectionFrame = requestAnimationFrame(() => {
+    selectionFrame = undefined;
+    if (selectionPointer === undefined) refreshQuoteBubble();
+  });
 }
 
 function windowBlurred(): void {
@@ -453,8 +473,15 @@ function openPreviewMenu(event: MouseEvent): void {
   }
   const point = { clientX: event.clientX, clientY: event.clientY };
   const receive = quoteReceiver.value;
-  touch.open(() => {
-    if (!origin.isConnected || !fileTextSurfaceReady()) return;
+  const epoch = interactionEpoch;
+  const fromTouch =
+    touch.active ||
+    ('pointerType' in event
+      ? event.pointerType === 'touch'
+      : window.matchMedia('(pointer: coarse)').matches);
+  const showMenu = () => {
+    if (!sourceIsCurrent(epoch) || !origin.isConnected || !previewMenuTarget(origin)) return;
+    reopenTouchMenu = fromTouch ? showMenu : undefined;
     hideQuoteBubble(true);
     const selected = selectedFileText();
     copiedSelection.value = selected?.text ?? '';
@@ -463,16 +490,23 @@ function openPreviewMenu(event: MouseEvent): void {
       selected && quoteReceiver.value ? quoteActionFor(selected, receive) : undefined;
     contextMenuOpen.value = true;
     void menu.openAt(point, origin);
-  });
+  };
+  touch.open(showMenu);
 }
 
 function contextMenuVisibilityChanged(visible: boolean): void {
   contextMenuOpen.value = visible;
-  if (!visible) void nextTick(refreshQuoteBubble);
+  if (!visible) {
+    reopenTouchMenu = undefined;
+    void nextTick(refreshQuoteBubble);
+  }
 }
 
 function invalidatePreviewInteraction(): void {
   touch.cancel();
+  if (selectionFrame !== undefined) cancelAnimationFrame(selectionFrame);
+  selectionFrame = undefined;
+  reopenTouchMenu = undefined;
   interactionEpoch += 1;
   // The previous source no longer owns Paste, even if the browser is still reading.
   activePasteRequest.value = undefined;
@@ -486,6 +520,7 @@ function invalidatePreviewInteraction(): void {
 }
 
 function selectAllFromMenu(): void {
+  const reopen = reopenTouchMenu;
   if (codeEditorEnabled.value) {
     codeEditor.value?.focus();
     codeEditor.value?.selectAll();
@@ -493,6 +528,10 @@ function selectAllFromMenu(): void {
     fallbackTextArea.value.focus();
     fallbackTextArea.value.select();
   }
+  // Dropdown commands run before dismissal. Reopen only after that close, with
+  // the full model selection and the original menu's draft and anchor.
+  if (reopen && (codeEditor.value?.selectionOffsets() || fallbackTextArea.value?.value.length))
+    void nextTick(reopen);
 }
 const fallbackFindBar = ref<InstanceType<typeof InlineFindBar>>();
 const fallbackFindOpen = ref(false);
@@ -656,10 +695,8 @@ watch(
   (receive) => {
     if (!receive) {
       quoteAction.value = undefined;
-      hideQuoteBubble();
-    } else {
-      refreshQuoteBubble();
     }
+    refreshQuoteBubble();
   },
   { flush: 'sync' }
 );
@@ -1093,8 +1130,14 @@ const windowInteraction = createFilePreviewWindowInteractionService({
   closeTab: closeFullscreenPreview
 });
 
-async function copySelection(): Promise<void> {
-  const text = copiedSelection.value;
+function copyBubbleSelection(): void {
+  const selected = selectedFileText();
+  if (!selected) return;
+  hideQuoteBubble(true);
+  void copySelection(selected.text);
+}
+
+async function copySelection(text: string): Promise<void> {
   if (!text) return;
   try {
     await navigator.clipboard.writeText(text);
@@ -1757,6 +1800,9 @@ defineExpose({
     <WorkspacePreviewQuoteButton
       :visible="quoteBubbleVisible"
       :anchor="quoteBubbleAnchor"
+      :copy-enabled="bubbleCopyEnabled"
+      :quote-enabled="quoteAction !== undefined"
+      @copy="copyBubbleSelection"
       @quote="quoteAction?.()"
     />
     <WorkspacePreviewContextMenu
@@ -1769,7 +1815,7 @@ defineExpose({
       @visible-change="contextMenuVisibilityChanged"
       @select-all="selectAllFromMenu"
       @quote="quoteAction?.()"
-      @copy="copySelection"
+      @copy="copySelection(copiedSelection)"
       @paste="pasteSelection"
       @reload="reloadContent"
     />

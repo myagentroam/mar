@@ -4,11 +4,16 @@ import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { computed } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 
-const props = defineProps<{
-  readonly visible: boolean;
-  readonly anchor: DOMRect | undefined;
-}>();
-const emit = defineEmits<{ quote: [] }>();
+const props = withDefaults(
+  defineProps<{
+    readonly visible: boolean;
+    readonly copyEnabled?: boolean;
+    readonly quoteEnabled?: boolean;
+    readonly anchor: DOMRect | undefined;
+  }>(),
+  { quoteEnabled: true }
+);
+const emit = defineEmits<{ quote: []; copy: [] }>();
 
 const virtualReference = computed(() => ({
   getBoundingClientRect: () => props.anchor ?? new DOMRect()
@@ -35,11 +40,16 @@ const virtualReference = computed(() => ({
       class="workspace-preview-quote-actions"
       data-workspace-preview-quote-actions
       role="group"
-      :aria-label="translate('composer.quote')"
+      :aria-label="
+        props.quoteEnabled ? translate('composer.quote') : translate('filePreviewContext.copy')
+      "
       :inert="!props.visible"
       @pointerdown.prevent
     >
-      <MarButton text icon="quote" @click="emit('quote')">
+      <MarButton v-if="props.copyEnabled" text icon="copy" @click="emit('copy')">
+        {{ translate('filePreviewContext.copy') }}
+      </MarButton>
+      <MarButton v-if="props.quoteEnabled" text icon="quote" @click="emit('quote')">
         {{ translate('composer.quote') }}
       </MarButton>
     </div>
