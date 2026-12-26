@@ -9,6 +9,7 @@ import {
 } from '../../../packages/protocol/src/index.js';
 import type { NodeAgentSession } from '../../src/database.js';
 import type { OpenCodeServerClient } from '../../src/runner/opencode/opencode-server.js';
+import { projectMessages } from '../../src/runner/opencode/native-projection.js';
 import { OpenCodeRunner } from '../../src/runner/opencode-runner.js';
 import { homedir } from 'node:os';
 import { openCodeConversationPage } from '../../src/runner/opencode/conversation-parser.js';
@@ -773,6 +774,30 @@ describe('OpenCode Runner', () => {
     );
   });
 
+  it('restores failed V2 compaction and keeps the real idle message as the rewind tip', () => {
+    const rows = projectMessages('native', [
+      {
+        type: 'compaction',
+        id: 'compact',
+        time: { created: 1 },
+        reason: 'manual',
+        status: 'failed',
+        error: { type: 'error', message: 'failed' }
+      },
+      { type: 'idle', id: 'end', time: { created: 2 }, outcome: 'succeeded' }
+    ]);
+    const page = openCodeConversationPage(
+      { id: 'local', externalSessionId: 'native' } as NodeAgentSession,
+      rows,
+      { limit: 30 },
+      () => undefined
+    );
+    expect(page?.turns[0]).toMatchObject({
+      status: 'FAILED',
+      rewind: { after: 'tip:end' },
+      items: [{ kind: 'context_compaction', status: 'FAILED' }]
+    });
+  });
   it('restores a completed context-compaction card from a user-side compaction Part', () => {
     const session = {
       id: 'session-compaction',
@@ -2546,6 +2571,62 @@ describe('OpenCode Runner', () => {
     expect(fakeClient.stop).toHaveBeenCalledOnce();
   });
 });
+
+it.each(['permission', 'question'])(
+  'fails the active run when the native %s reply is rejected',
+  async (kind) => {
+    const subscriptions = createControlledSubscriptions();
+    const reply = vi.fn(async () => {
+      throw new Error('REPLY_FAILED');
+    });
+    const fake = {
+      configureEnvironment: vi.fn(),
+      createSession: async () => ({ id: 'native' }),
+      subscribe: subscriptions.subscribe,
+      prompt: vi.fn(async () => undefined),
+      replyQuestion: reply,
+      replyPermission: reply,
+      stop: async () => undefined
+    } as unknown as OpenCodeServerClient;
+    const runner = new OpenCodeRunner(fake, () => fake),
+      active = new Set<string>(),
+      events: string[] = [],
+      items: string[] = [];
+    const controller = new OpenCodeManagedRunController(runner, {
+      ...host(active, events),
+      emitItem: (_, item) => items.push(item.kind + ':' + item.status)
+    });
+    try {
+      controller.start(envelope());
+      await vi.waitFor(() => expect(subscriptions.attempts).toHaveLength(1));
+      const stream = subscriptions.attempts[0]!;
+      stream.ready();
+      await vi.waitFor(() => expect(fake.prompt).toHaveBeenCalledOnce());
+      stream.event({
+        type: kind + '.asked',
+        properties: { sessionID: 'native', id: 'req', questions: [{ question: 'Why?' }] }
+      });
+      if (kind === 'question')
+        expect(controller.respondUserInput('run-1', 'req', { 'question-1': ['answer'] })).toBe(
+          true
+        );
+      else
+        expect(
+          controller.decideApproval({
+            runId: 'run-1',
+            approvalId: 'opencode:req',
+            decision: 'APPROVED'
+          })
+        ).toBe(true);
+      await vi.waitFor(() => expect(events).toContain('run.failed'));
+      expect(items).not.toContain('user_input_request:COMPLETED');
+      expect(active.size).toBe(0);
+      expect(reply).toHaveBeenCalledOnce();
+    } finally {
+      await runner.stop();
+    }
+  }
+);
 
 type ControlledSubscription = {
   readonly event: (value: unknown) => void;

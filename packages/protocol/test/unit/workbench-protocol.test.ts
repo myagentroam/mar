@@ -1086,7 +1086,7 @@ describe('Workbench protocol contracts', () => {
         nodeVersion: 'v24.0.0',
         codex: { available: false },
         claudeCode: { available: false },
-        openCode: { available: true, version: '1.18.20' }
+        openCode: { available: true, version: '2.6.7' }
       }).success
     ).toBe(true);
     expect(

@@ -1,6 +1,6 @@
 ---
 title: 安装、配置和使用 OpenCode
-lastUpdated: 2026-12-12
+lastUpdated: 2026-12-26
 ---
 
 # 安装、配置和使用 OpenCode
@@ -9,10 +9,10 @@ lastUpdated: 2026-12-12
 
 ## 安装
 
-必须以 **节点实际运行的服务账号** 安装；只在其他登录账号安装不会让节点找到它。安装前先运行 `opencode --version`：MyAgentRoam 当前只支持 `1.18.x`。若已有版本正在使用，不要直接覆盖；先与管理员确认。新装或已确认更新时，使用：
+必须以 **节点实际运行的服务账号** 安装；只在其他登录账号安装不会让节点找到它。安装前先运行 `opencode --version`：MyAgentRoam 当前只支持 `2.x`。若已有版本正在使用，不要直接覆盖；先与管理员确认。新装或已确认更新时，使用：
 
 ```bash
-npm install -g opencode-ai@1.18
+npm install -g @opencode/cli@2
 opencode --version
 ```
 
@@ -20,7 +20,7 @@ Windows 可通过 npm 安装，并在节点服务账号的 PowerShell 中运行 
 
 ## 配置模型
 
-在节点服务账号的 OpenCode 全局配置中声明服务提供商和模型；仅写在工作区配置中的模型不会出现在选择器。第三方兼容服务也按 OpenCode Provider 配置，不会从 Claude Code 配置自动转换。
+在节点服务账号的 `~/.config/opencode/opencode.json` 或 `opencode.jsonc` 中声明服务提供商和模型；仅写在工作区配置中的模型不会出现在选择器。第三方兼容服务也按 OpenCode Provider 配置，不会从 Claude Code 配置自动转换。
 
 更换节点服务账号时，只迁移其必需的全局配置和凭据文件（通常在 `~/.config/opencode/`），并限制为该账号可读。不要复制 `~/.local/share/opencode/` 中的日志、会话数据库或缓存。迁移后，在服务实际的 `HOME`、`PATH` 下运行 `opencode --version`，重启节点，并确认节点详情列出 OpenCode。
 
@@ -37,17 +37,17 @@ Windows 可通过 npm 安装，并在节点服务账号的 PowerShell 中运行 
 
 ```jsonc
 {
-  "provider": {
+  "providers": {
     "mar": {
-      "npm": "@ai-sdk/openai-compatible",
-      "options": {
+      "package": "@ai-sdk/openai-compatible",
+      "env": ["MAR_PROVIDER_API_KEY"],
+      "settings": {
         "baseURL": "https://api.example.com/v1",
         "apiKey": "{env:MAR_PROVIDER_API_KEY}"
       },
       "models": {
         "your-model": {
-          "attachment": true,
-          "modalities": {
+          "capabilities": {
             "input": ["text", "image"],
             "output": ["text"]
           }
@@ -64,15 +64,14 @@ Windows 可通过 npm 安装，并在节点服务账号的 PowerShell 中运行 
 
 ```jsonc
 {
-  "attachment": true,
-  "modalities": {
+  "capabilities": {
     "input": ["text", "image"],
     "output": ["text"]
   }
 }
 ```
 
-`attachment` 允许 OpenCode 接收消息附件，`modalities.input` 声明模型可接收图片。两项应与模型服务的真实能力一致；不支持图片的模型不要填写。修改全局配置后，应让正在运行的 OpenCode 服务实例退出并重新建立，再开始新的验证消息。
+`capabilities.input` 声明模型可接收图片。该声明应与模型服务的真实能力一致；不支持图片的模型不要填写。修改全局配置后，应让正在运行的 OpenCode 服务实例退出并重新建立，再开始新的验证消息。
 
 可以先在节点服务账号下直接验证 OpenCode 原生附件链路。该命令会发出真实模型请求，只应使用获授权的测试图片和服务：
 
@@ -91,7 +90,8 @@ MyAgentRoam 发送图片时会保留 OpenCode 原生附件。没有可复用工�
 
 - 没有模型：检查节点服务账号的全局配置是否明确列出模型，以及模型所需的密钥环境变量是否可用；仅在工作区配置的模型不会显示。
 - 模型名称不符合预期：检查模型配置中的 `name`；选择器优先显示这个名称，否则显示模型 ID。
-- 模型实际支持识图，但消息附件提示不支持图片：检查对应模型是否同时声明 `attachment: true` 和包含 `image` 的 `modalities.input`，然后重建 OpenCode 服务实例。该问题与 PNG、JPG 格式无关。
+- 模型实际支持识图，但消息附件提示不支持图片：检查对应模型是否声明包含 `image` 的 `capabilities.input`，然后重建 OpenCode 服务实例。该问题与 PNG、JPG 格式无关。
+- 请求失败：检查选中的模型、凭据、网络和节点日志。若请求可能已修改文件，先核对结果再重试，避免重复执行。
 - `SESSION_INVALID`：刷新会话并重新选择当前可用模型；仍失败时新建 OpenCode 会话。
 
 下一步：[Agent 不可用或模型缺失](runner-troubleshooting.md)。

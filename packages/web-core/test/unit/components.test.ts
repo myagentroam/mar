@@ -86,6 +86,7 @@ describe('independently composed public pages', () => {
         const tabs = view.findAll('button').filter((node) => node.props['role'] === 'tab');
         expect(tabs.map((tab) => textContent(tab).trim())).toEqual([
           'Runtime status',
+          ...(isAdmin ? ['Usage statistics'] : []),
           'Version and license'
         ]);
         expect(tabs[0]!.props['aria-selected']).toBe(true);
@@ -97,8 +98,8 @@ describe('independently composed public pages', () => {
         } else {
           expect(textContent(view.root)).toContain('1/2');
         }
-        await trigger(tabs[1]!, 'onClick');
-        expect(tabs[1]!.props['aria-selected']).toBe(true);
+        await trigger(tabs.at(-1)!, 'onClick');
+        expect(tabs.at(-1)!.props['aria-selected']).toBe(true);
         expect(textContent(view.root)).toContain('0.9.63');
         expect(mounted).toHaveBeenCalledTimes(isAdmin ? 1 : 0);
         expect(request).toHaveBeenCalledTimes(isAdmin ? 1 : 0);

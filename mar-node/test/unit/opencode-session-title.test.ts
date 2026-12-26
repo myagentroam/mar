@@ -205,24 +205,23 @@ describe('OpenCode Session title recovery', () => {
     expect(await runner.readManagedRunnerTitle(session)).toBe('First input');
   });
 
-  it('forwards official message cursors and reads the response next-cursor header', async () => {
+  it('forwards official message cursors and reads the next cursor from the page', async () => {
     const messages = vi.fn(async () => ({
       data: [],
-      response: new Response(null, { headers: { 'X-Next-Cursor': 'opaque-before' } })
+      cursor: { next: 'opaque-before' }
     }));
     const client = new OpenCodeServerClient();
-    (client as unknown as { client: unknown }).client = { session: { messages } };
+    (client as unknown as { client: unknown }).client = { message: { list: messages } };
     expect(
       await client.messagePage('/workspace', 'native', { limit: 100, before: 'older' })
     ).toEqual({ messages: [], nextCursor: 'opaque-before' });
     expect(messages).toHaveBeenCalledWith(
       {
-        directory: '/workspace',
         sessionID: 'native',
         limit: 100,
-        before: 'older'
+        cursor: 'older'
       },
-      { signal: null }
+      {}
     );
   });
 });

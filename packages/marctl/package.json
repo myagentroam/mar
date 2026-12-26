@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@myagentroam/protocol": "workspace:*",
-    "node-datachannel": "0.33.4",
-    "ws": "8.23.1"
+    "node-datachannel": "0.33.7",
+    "ws": "8.23.4"
   }
 }

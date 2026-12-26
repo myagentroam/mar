@@ -81,7 +81,7 @@ test('Public documentation requires no login and supports stable deep links', as
 
   await page.goto('/docs/runners/opencode');
   await expect(page.getByRole('heading', { name: '安装、配置和使用 OpenCode' })).toBeVisible();
-  await expect(page.getByText('npm install -g opencode-ai@1.18', { exact: true })).toBeVisible();
+  await expect(page.getByText('npm install -g @opencode/cli@2', { exact: true })).toBeVisible();
 
   await page.goto('/docs/runners/codex');
   await expect(page.getByRole('heading', { name: '安装、配置和使用 Codex' })).toBeVisible();

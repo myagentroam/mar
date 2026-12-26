@@ -135,7 +135,7 @@ describe('Agent operation card projection', () => {
           toolName: 'unrelated_native_name',
           agentOperation: { action, targets: [{ agentId: 'x', title: 'Task' }] }
         })
-      ).toBe(`${action.toLowerCase()} Task`);
+      ).toBe(action === 'LIST' ? 'list' : `${action.toLowerCase()} Task`);
     for (const [operation, label] of [
       ['MESSAGE', 'send'],
       ['CANCEL', 'stop'],

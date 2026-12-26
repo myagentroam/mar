@@ -206,10 +206,17 @@ export class OpenCodeManagedRunController {
     this.host.emit(runId, 'run.running', { command: 'compact' }, 'RUNNING');
     try {
       await execution.client.summarize(execution.cwd, execution.nativeSessionId, model);
+      if (this.cancelling.has(runId)) return;
       this.host.emitItem(runId, openCodeCompactionItem('opencode-compact', runId, true));
       this.finish(runId, 'SUCCEEDED', 'run.completed', { status: 'SUCCEEDED' });
     } catch (error) {
-      this.finish(runId, 'FAILED', 'run.failed', error, 'OPENCODE_COMPACT_FAILED');
+      if (!this.cancelling.has(runId) && this.runner.execution.get(runId) === execution) {
+        this.host.emitItem(runId, {
+          ...openCodeCompactionItem('opencode-compact', runId, true),
+          status: 'FAILED'
+        });
+        this.finish(runId, 'FAILED', 'run.failed', error, 'OPENCODE_COMPACT_FAILED');
+      }
     }
   }
 
@@ -285,6 +292,7 @@ export class OpenCodeManagedRunController {
     if (execution === undefined) return false;
     if (this.cancelling.has(runId)) return true;
     this.cancelling.add(runId);
+    execution.abort.abort();
     void execution.client.abort(execution.cwd, execution.nativeSessionId).then(
       () =>
         this.finish(runId, intent === 'INTERRUPT' ? 'INTERRUPTED' : 'CANCELLED', 'run.completed', {
@@ -304,7 +312,10 @@ export class OpenCodeManagedRunController {
     if (pending === undefined || pending.runId !== input.runId) return false;
     clearTimeout(pending.timer);
     this.permissions.delete(input.approvalId);
-    void pending.client.replyPermission(pending.cwd, pending.requestId, input.decision);
+    this.settleInteraction(
+      input.runId,
+      pending.client.replyPermission(pending.cwd, pending.requestId, input.decision)
+    );
     return true;
   }
 
@@ -324,15 +335,32 @@ export class OpenCodeManagedRunController {
     });
     clearTimeout(pending.timer);
     this.questions.delete(requestId);
-    void pending.client.replyQuestion(pending.cwd, pending.requestId, normalized);
-    this.host.emitItem(runId, {
-      itemId: boundedConversationItemId('opencode-input', requestId),
-      kind: 'user_input_request',
-      status: 'COMPLETED',
-      payload: {},
-      merge: true
-    });
+    this.settleInteraction(
+      runId,
+      pending.client.replyQuestion(pending.cwd, pending.requestId, normalized),
+      () =>
+        this.host.emitItem(runId, {
+          itemId: boundedConversationItemId('opencode-input', requestId),
+          kind: 'user_input_request',
+          status: 'COMPLETED',
+          payload: {},
+          merge: true
+        })
+    );
     return true;
+  }
+
+  private settleInteraction(runId: string, reply: Promise<unknown>, accepted?: () => void): void {
+    const execution = this.runner.execution.get(runId);
+    void reply.then(
+      () => {
+        if (execution && !execution.abort.signal.aborted) accepted?.();
+      },
+      (error) => {
+        if (execution && !execution.abort.signal.aborted)
+          this.finish(runId, 'FAILED', 'run.failed', error, 'OPENCODE_INTERACTION_FAILED');
+      }
+    );
   }
 
   private async run(input: {
@@ -411,7 +439,8 @@ export class OpenCodeManagedRunController {
           input.cwd,
           abort.signal,
           (event) => this.event(input.runId, nativeSessionId, event),
-          ready
+          ready,
+          nativeSessionId
         )
         .then(() => {
           throw new Error('OPENCODE_EVENT_STREAM_ENDED');
@@ -456,6 +485,7 @@ export class OpenCodeManagedRunController {
       execution.generationTiming = new GenerationTimingTracker();
       const system = withIntelligentUi(input.personalInstructions, input.intelligentUi);
       await client.prompt({
+        signal: abort.signal,
         directory: input.cwd,
         sessionID: nativeSessionId,
         text: openCodeImageInput(input.input, attachmentPaths),
@@ -535,7 +565,10 @@ export class OpenCodeManagedRunController {
                     type: 'message.part.updated',
                     properties: { part }
                   });
-              if (info?.role === 'assistant' && info.error !== undefined) {
+              if (
+                (info?.role === 'assistant' || info?.role === 'idle') &&
+                info.error !== undefined
+              ) {
                 this.finish(runId, 'FAILED', 'run.failed', info.error);
                 return;
               }
@@ -551,7 +584,8 @@ export class OpenCodeManagedRunController {
             else if (status?.type !== 'busy' && status?.type !== 'retry')
               throw new Error('OPENCODE_SESSION_STATUS_INVALID');
           })().catch(fail);
-        }
+        },
+        nativeSessionId
       );
       await reconciliation;
       fail(new Error('OPENCODE_EVENT_STREAM_ENDED'));
@@ -582,6 +616,11 @@ export class OpenCodeManagedRunController {
       this.usage.set(runId, usage);
     }
     usage.observe(value, execution?.responseStartedAt);
+    if (
+      this.cancelling.has(runId) &&
+      (event?.type === 'session.idle' || event?.type === 'session.error')
+    )
+      return;
     if (event?.type === 'session.idle') {
       if (!this.promptAdmitted.has(runId)) {
         this.pendingIdle.add(runId);
@@ -592,6 +631,15 @@ export class OpenCodeManagedRunController {
     }
     if (event?.type === 'session.error') {
       this.finish(runId, 'FAILED', 'run.failed', properties?.error ?? properties);
+      return;
+    }
+    if (event?.type === 'compaction.failed' && typeof properties?.messageID === 'string') {
+      const id = this.compactionPartIds.get(runId)?.get(properties.messageID);
+      if (id)
+        this.host.emitItem(runId, {
+          ...openCodeCompactionItem('opencode', id, true),
+          status: 'FAILED'
+        });
       return;
     }
     if (event?.type === 'message.updated') {
@@ -673,6 +721,18 @@ export class OpenCodeManagedRunController {
         this.messageRoles.get(runId)?.get(part.messageID) === 'user'
       ) {
         const partIds = this.compactionPartIds.get(runId) ?? new Map<string, string>();
+        if (part.failed === true) {
+          this.host.emitItem(runId, {
+            ...openCodeCompactionItem(
+              'opencode',
+              part.id,
+              true,
+              openCodeCompactionTrigger(part.auto)
+            ),
+            status: 'FAILED'
+          });
+          return;
+        }
         if (partIds.get(part.messageID) === part.id) return;
         partIds.set(part.messageID, part.id);
         this.compactionPartIds.set(runId, partIds);
@@ -835,10 +895,14 @@ export class OpenCodeManagedRunController {
     const requestId = typeof properties?.id === 'string' ? properties.id : undefined;
     if (execution === undefined || requestId === undefined) return;
     if (execution.access === 'auto') {
-      void execution.client.replyPermission(execution.cwd, requestId, 'APPROVED');
+      this.settleInteraction(
+        runId,
+        execution.client.replyPermission(execution.cwd, requestId, 'APPROVED')
+      );
       return;
     }
     const approvalId = `opencode:${requestId}`;
+    if (this.permissions.has(approvalId)) return;
     const expiresAt = Date.now() + this.interactionTimeoutMs;
     const payload = {
       toolName:
@@ -848,7 +912,10 @@ export class OpenCodeManagedRunController {
     try {
       this.host.createApproval({ runId, approvalId, payload, expiresAt });
     } catch {
-      void execution.client.replyPermission(execution.cwd, requestId, 'REJECTED');
+      this.settleInteraction(
+        runId,
+        execution.client.replyPermission(execution.cwd, requestId, 'REJECTED')
+      );
       return;
     }
     const expire = () => {
@@ -865,7 +932,10 @@ export class OpenCodeManagedRunController {
       }
       this.permissions.delete(approvalId);
       this.host.emit(runId, 'approval.expired', { approvalId });
-      void execution.client.replyPermission(execution.cwd, requestId, 'REJECTED');
+      this.settleInteraction(
+        runId,
+        execution.client.replyPermission(execution.cwd, requestId, 'REJECTED')
+      );
     };
     const timer = setTimeout(expire, this.interactionTimeoutMs);
     this.permissions.set(approvalId, {
@@ -889,7 +959,7 @@ export class OpenCodeManagedRunController {
       const pending = this.questions.get(requestId);
       if (pending === undefined) return;
       this.questions.delete(requestId);
-      void pending.client.rejectQuestion(pending.cwd, pending.requestId);
+      this.settleInteraction(runId, pending.client.rejectQuestion(pending.cwd, pending.requestId));
       this.host.emitItem(runId, {
         itemId: boundedConversationItemId('opencode-input', requestId),
         kind: 'user_input_request',

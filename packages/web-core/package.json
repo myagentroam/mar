@@ -283,6 +283,6 @@
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.8",
     "vue-tsc": "^3.3.9",
-    "dompurify": "^3.5.1"
+    "dompurify": "^3.5.2"
   }
 }

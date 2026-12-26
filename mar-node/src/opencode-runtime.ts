@@ -60,11 +60,14 @@ export async function probeOpenCodeAsync(command = 'opencode'): Promise<OpenCode
     : { available: false, compatible: false };
 }
 
-function openCodeProbeResult(output: string): OpenCodeProbe {
-  const version = output.trim().replace(/^v/i, '').slice(0, 128);
+export function openCodeProbeResult(output: string): OpenCodeProbe {
+  const version = output
+    .trim()
+    .replace(/^(?:opencode\s+)?v?/i, '')
+    .slice(0, 128);
   return {
     available: version.length > 0,
-    compatible: /^1\.18\./.test(version),
+    compatible: /^2\.\d+\.\d+$/.test(version),
     ...(version.length === 0 ? {} : { version })
   };
 }

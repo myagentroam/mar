@@ -1,8 +1,16 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:net';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
-import type { McpLocalConfig, McpRemoteConfig } from '@opencode-ai/sdk/v2';
+import {
+  OpenCode,
+  isMessageNotFoundError,
+  type OpenCodeClient,
+  type SessionMessageInfo,
+  type ExperimentalMcpAddInput,
+  type FormInfo1
+} from '@opencode/client';
+import { join } from 'node:path';
+import { projectMessages, projectEvents } from './native-projection.js';
 import { minimalRunnerEnvironment, platformCliInvocation } from '../../operational.js';
 import { terminateProcessTree } from '../../process-tree.js';
 import type { OpenCodeProviderCatalog } from '../../opencode-runtime.js';
@@ -20,7 +28,7 @@ export interface OpenCodeServerOptions {
  */
 export class OpenCodeServerClient {
   private child: ChildProcess | undefined;
-  private client: OpencodeClient | undefined;
+  private client: OpenCodeClient | undefined;
   private starting: Promise<void> | undefined;
   private startingController: AbortController | undefined;
   private environment: Readonly<Record<string, string>> = {};
@@ -50,7 +58,7 @@ export class OpenCodeServerClient {
   }
 
   private async startServer(signal: AbortSignal): Promise<void> {
-    const { createOpencodeClient } = await import('@opencode-ai/sdk/v2/client');
+    await Promise.resolve();
     signal.throwIfAborted();
     const port = await availablePort();
     signal.throwIfAborted();
@@ -77,14 +85,13 @@ export class OpenCodeServerClient {
     });
     this.child = child;
     const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
-    const client = createOpencodeClient({
+    const client = OpenCode.make({
       baseUrl: `http://127.0.0.1:${port}`,
-      headers: { authorization },
-      throwOnError: true
+      headers: { authorization }
     });
     try {
       await waitUntilHealthy(
-        `http://127.0.0.1:${port}/global/health`,
+        `http://127.0.0.1:${port}/api/info`,
         authorization,
         child,
         this.options.startTimeoutMs ?? START_TIMEOUT_MS,
@@ -100,21 +107,55 @@ export class OpenCodeServerClient {
 
   async providers(directory: string): Promise<OpenCodeProviderCatalog> {
     const client = await this.requireClient();
-    return unwrap<OpenCodeProviderCatalog>(await client.provider.list({ directory }));
-  }
-
-  async configureMcp(directory: string, mcp: unknown): Promise<void> {
-    const client = await this.requireClient();
-    if (typeof mcp !== 'object' || mcp === null || Array.isArray(mcp)) return;
-    for (const [name, config] of Object.entries(mcp)) {
-      await client.mcp.add({
-        directory,
-        name,
-        config: config as McpLocalConfig | McpRemoteConfig
-      });
+    const location = { directory };
+    const configs = await client.config.get({ location });
+    const files = new Set(
+      ['opencode.json', 'opencode.jsonc'].map((name) =>
+        join(directory, '.config', 'opencode', name)
+      )
+    );
+    const configured = new Set<string>();
+    for (const doc of configs)
+      if (doc.type === 'document' && doc.path && files.has(doc.path))
+        for (const [provider, config] of Object.entries(doc.info.providers ?? {}))
+          for (const id of Object.keys(config.models ?? {})) configured.add(provider + '/' + id);
+    if (!configured.size) return { all: [], connected: [] };
+    // The V2 catalog is populated asynchronously after location initialization.
+    const list = () => client.model.list({ location, types: ['chat'] });
+    let models = await list();
+    for (const delay of [100, 250, 500, 1000, 2000]) {
+      if (models.data.some((m) => configured.has(m.providerID + '/' + m.id))) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      models = await list();
     }
+    // Do not cache an uninitialized catalog as a successful empty profile.
+    if (!models.data.length) throw new Error('OPENCODE_MODEL_CATALOG_UNAVAILABLE');
+    const all = models.data
+      .filter((m) => m.enabled && configured.has(m.providerID + '/' + m.id))
+      .map((m) => ({
+        id: m.providerID,
+        source: 'config' as const,
+        models: {
+          [m.id]: {
+            id: m.id,
+            name: m.name,
+            limit: m.limit,
+            variants: Object.fromEntries(m.variants.map((v) => [v.id, {}]))
+          }
+        }
+      }));
+    return { all, connected: all.map((p) => p.id) };
   }
-
+  async configureMcp(directory: string, mcp: unknown) {
+    if (!mcp || typeof mcp !== 'object' || Array.isArray(mcp)) return;
+    const client = await this.requireClient();
+    for (const [server, config] of Object.entries(mcp))
+      await client.experimental.mcp.add({
+        location: { directory },
+        server,
+        config: config as ExperimentalMcpAddInput['config']
+      });
+  }
   async sessions(
     directory: string,
     limit = 100,
@@ -123,60 +164,54 @@ export class OpenCodeServerClient {
     signal?.throwIfAborted();
     const client = await this.requireClient();
     signal?.throwIfAborted();
-    return unwrap<readonly unknown[]>(
-      await client.session.list({ directory, limit }, { signal: signal ?? null })
-    );
-  }
-
-  async session(directory: string, sessionID: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(await client.session.get({ directory, sessionID }));
-  }
-
-  async sessionStatus(
-    directory: string,
-    sessionID: string,
-    signal?: AbortSignal
-  ): Promise<unknown> {
-    const client = await this.requireClient();
-    const statuses = unwrap<Record<string, unknown>>(
-      await client.session.status({ directory }, { signal: signal ?? null })
-    );
-    return statuses[sessionID] ?? { type: 'idle' };
-  }
-
-  async createSession(directory: string, title?: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(
-      await client.session.create({ directory, ...(title === undefined ? {} : { title }) })
-    );
-  }
-
-  async forkSession(directory: string, sessionID: string, boundary: string): Promise<unknown> {
-    const exclusive = boundary.startsWith('before:');
-    const messageID = exclusive
-      ? boundary.slice('before:'.length)
-      : boundary.startsWith('tip:')
-        ? boundary.slice('tip:'.length)
-        : '';
-    if (!messageID) throw new Error('SESSION_REWIND_TARGET_INVALID');
-    const client = await this.requireClient();
-    // OpenCode otherwise treats a missing exclusive boundary as a request to fork everything.
-    if (exclusive) {
-      const result = await client.session.message(
-        { directory, sessionID, messageID },
-        { throwOnError: false }
-      );
-      if (result.response.status === 404) throw new Error('SESSION_REWIND_TARGET_INVALID');
-      if (!result.response.ok) throw new Error('OPENCODE_REQUEST_FAILED');
-      return unwrap(await client.session.fork({ directory, sessionID, messageID }));
+    try {
+      const { data } = await client.session.list({ directory, limit }, signal ? { signal } : {});
+      return data.map((s) => ({
+        id: s.id,
+        parentID: s.parentID,
+        time: s.time,
+        directory: s.location.directory,
+        title: s.title ?? ''
+      }));
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw error;
     }
-    const { messages } = await this.messagePage(directory, sessionID, { limit: 1 });
-    const latest = messages[0] as { readonly info?: { readonly id?: string } } | undefined;
-    if (latest?.info?.id !== messageID) throw new Error('SESSION_REWIND_TARGET_INVALID');
-    return unwrap(await client.session.fork({ directory, sessionID }));
   }
-
+  async session(_directory: string, sessionID: string) {
+    const s = await (await this.requireClient()).session.get({ sessionID });
+    return { ...s, directory: s.location.directory, title: s.title ?? '' };
+  }
+  async sessionStatus(_directory: string, sessionID: string, signal?: AbortSignal) {
+    const client = await this.requireClient();
+    const active = await client.session.active(signal ? { signal } : {});
+    return { type: active[sessionID]?.type === 'running' ? 'busy' : 'idle' };
+  }
+  async createSession(directory: string, title?: string) {
+    return (await this.requireClient()).session.create({ location: { directory }, title });
+  }
+  async forkSession(_directory: string, sessionID: string, boundary: string) {
+    const match = /^(before|tip):(.+)$/.exec(boundary);
+    if (!match) throw new Error('SESSION_REWIND_TARGET_INVALID');
+    const kind = match[1],
+      messageID = match[2]!;
+    const client = await this.requireClient();
+    if (kind === 'before') {
+      try {
+        await client.session.message.get({ sessionID, messageID });
+      } catch (error) {
+        throw new Error(
+          isMessageNotFoundError(error)
+            ? 'SESSION_REWIND_TARGET_INVALID'
+            : 'OPENCODE_REQUEST_FAILED'
+        );
+      }
+      return client.session.fork({ sessionID, before: messageID });
+    }
+    const latest = await client.message.list({ sessionID, order: 'desc', limit: 1 });
+    if (latest.data[0]?.id !== messageID) throw new Error('SESSION_REWIND_TARGET_INVALID');
+    return client.session.fork({ sessionID });
+  }
   async messages(
     directory: string,
     sessionID: string,
@@ -209,90 +244,106 @@ export class OpenCodeServerClient {
   }
 
   async messagePage(
-    directory: string,
+    _directory: string,
     sessionID: string,
     input: { readonly limit: number; readonly before?: string },
     signal?: AbortSignal
   ): Promise<{ readonly messages: readonly unknown[]; readonly nextCursor: string | null }> {
     const client = await this.requireClient();
-    const result = await client.session.messages(
-      { directory, sessionID, ...input },
-      { signal: signal ?? null }
-    );
-    return {
-      messages: unwrap<readonly unknown[]>(result),
-      nextCursor: result.response.headers.get('x-next-cursor') || null
-    };
+    // V2 caps requests at 200 and the cursor already encodes the sort order.
+    // Join native rows first: a user and its assistant can straddle two pages.
+    const rows: SessionMessageInfo[] = [];
+    let cursor = input.before;
+    const seen = new Set<string>();
+    const list = (limit: number) =>
+      client.message.list(
+        { sessionID, limit, ...(cursor === undefined ? { order: 'desc' } : { cursor }) },
+        signal ? { signal } : {}
+      );
+    do {
+      if (cursor !== undefined) seen.add(cursor);
+      const page = await list(Math.min(200, input.limit - rows.length));
+      rows.push(...page.data);
+      cursor = page.cursor.next ?? undefined;
+      if (cursor !== undefined && seen.has(cursor))
+        throw new Error('OPENCODE_MESSAGE_CURSOR_REPEATED');
+      if (input.limit <= 200 || !page.data.length) break;
+    } while (cursor !== undefined && rows.length < input.limit);
+    // Even the last nonempty V2 page can have a cursor. Only mark a bounded
+    // history window truncated when there is an actual older row.
+    if (input.limit > 200 && cursor !== undefined && !(await list(1)).data.length)
+      cursor = undefined;
+    return { messages: projectMessages(sessionID, rows.reverse()), nextCursor: cursor ?? null };
   }
-
-  async updateSession(directory: string, sessionID: string, title: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(await client.session.update({ directory, sessionID, title }));
+  async updateSession(_directory: string, sessionID: string, title: string) {
+    return (await this.requireClient()).session.update({ sessionID, title });
   }
-
-  async deleteSession(directory: string, sessionID: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(await client.session.delete({ directory, sessionID }));
+  async deleteSession(_directory: string, sessionID: string) {
+    return (await this.requireClient()).session.remove({ sessionID });
   }
-
-  async abort(directory: string, sessionID: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(await client.session.abort({ directory, sessionID }));
+  async abort(_directory: string, sessionID: string) {
+    const result = await (await this.requireClient()).session.interrupt({ sessionID });
+    if (!result.interrupted) throw new Error('OPENCODE_NOT_INTERRUPTED');
   }
-
-  async summarize(directory: string, sessionID: string, model: string): Promise<unknown> {
+  async summarize(_directory: string, sessionID: string, _model: string) {
     const client = await this.requireClient();
-    const separator = model.indexOf('/');
-    if (separator <= 0 || separator === model.length - 1) throw new Error('OPENCODE_MODEL_INVALID');
-    return unwrap(
-      await client.session.summarize({
-        directory,
-        sessionID,
-        providerID: model.slice(0, separator),
-        modelID: model.slice(separator + 1)
+    // Compact only enqueues work. A successful execution can still contain a failed compaction.
+    const { id: messageID } = await client.session.compact({ sessionID });
+    await client.session.wait({ sessionID });
+    const result = await client.session.message.get({ sessionID, messageID });
+    if (result.type !== 'compaction' || result.status !== 'completed')
+      throw new Error('OPENCODE_COMPACT_FAILED');
+  }
+  private readonly requests = new Map<string, string>();
+  private readonly forms = new Map<string, FormInfo1>();
+  async replyPermission(_directory: string, requestID: string, decision: 'APPROVED' | 'REJECTED') {
+    const sessionID = this.requests.get(requestID);
+    if (!sessionID) throw new Error('OPENCODE_PERMISSION_UNKNOWN');
+    await (
+      await this.requireClient()
+    ).permission.reply({
+      sessionID,
+      requestID,
+      decision: decision === 'APPROVED' ? 'once' : 'reject'
+    });
+    this.requests.delete(requestID);
+  }
+  async replyQuestion(_directory: string, formID: string, answers: readonly (readonly string[])[]) {
+    const form = this.forms.get(formID);
+    if (!form) throw new Error('OPENCODE_FORM_UNKNOWN');
+    const answer = Object.fromEntries(
+      form.fields.map((f, i) => {
+        const values = (answers[i] ?? []).map(
+          (v) => ('options' in f ? f.options?.find((o) => o.label === v)?.value : undefined) ?? v
+        );
+        return [
+          f.key,
+          f.type === 'multiselect'
+            ? values
+            : f.type === 'boolean'
+              ? values[0] === 'true'
+              : f.type === 'integer' || f.type === 'number'
+                ? Number(values[0])
+                : (values[0] ?? '')
+        ];
       })
     );
+    await (
+      await this.requireClient()
+    ).session.form.reply({ sessionID: form.sessionID, formID, answer });
+    this.forms.delete(formID);
   }
-
-  async replyPermission(
-    directory: string,
-    requestID: string,
-    decision: 'APPROVED' | 'REJECTED'
-  ): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(
-      await client.permission.reply({
-        directory,
-        requestID,
-        reply: decision === 'APPROVED' ? 'once' : 'reject'
-      })
-    );
+  async rejectQuestion(_directory: string, formID: string) {
+    const form = this.forms.get(formID);
+    if (!form) return;
+    await (await this.requireClient()).session.form.cancel({ sessionID: form.sessionID, formID });
+    this.forms.delete(formID);
   }
-
-  async replyQuestion(
-    directory: string,
-    requestID: string,
-    answers: readonly (readonly string[])[]
-  ): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(
-      await client.question.reply({
-        directory,
-        requestID,
-        answers: answers.map((answer) => [...answer])
-      })
-    );
-  }
-
-  async rejectQuestion(directory: string, requestID: string): Promise<unknown> {
-    const client = await this.requireClient();
-    return unwrap(await client.question.reject({ directory, requestID }));
-  }
-
   async prompt(input: {
     readonly directory: string;
     readonly sessionID: string;
     readonly text: string;
+    readonly signal?: AbortSignal;
     readonly model: string;
     readonly variant?: string;
     readonly agent?: 'plan' | 'build';
@@ -307,37 +358,40 @@ export class OpenCodeServerClient {
     const separator = input.model.indexOf('/');
     if (separator <= 0 || separator === input.model.length - 1)
       throw new Error('OPENCODE_MODEL_INVALID');
-    return unwrap(
-      await client.session.promptAsync({
-        directory: input.directory,
-        sessionID: input.sessionID,
-        model: {
-          providerID: input.model.slice(0, separator),
-          modelID: input.model.slice(separator + 1)
-        },
-        ...(input.variant === undefined || input.variant.length === 0
-          ? {}
-          : { variant: input.variant }),
-        ...(input.agent === undefined ? {} : { agent: input.agent }),
-        ...(input.system === undefined ? {} : { system: input.system }),
-        parts: [
-          { type: 'text', text: input.text },
-          ...(input.attachments ?? []).map((attachment) => ({
-            type: 'file' as const,
-            mime: attachment.mime,
-            filename: attachment.name,
-            url: `data:${attachment.mime};base64,${attachment.dataBase64}`
-          }))
-        ]
-      })
-    );
+    const { sessionID, signal } = input;
+    signal?.throwIfAborted();
+    if (input.agent) await client.session.switchAgent({ sessionID, agent: input.agent });
+    signal?.throwIfAborted();
+    await client.session.switchModel({
+      sessionID,
+      model: {
+        providerID: input.model.slice(0, separator),
+        id: input.model.slice(separator + 1),
+        ...(input.variant ? { variant: input.variant } : {})
+      }
+    });
+    signal?.throwIfAborted();
+    await client.session.instructions.entry.put({
+      sessionID,
+      key: 'mar',
+      value: input.system ?? ''
+    });
+    signal?.throwIfAborted();
+    return client.session.prompt({
+      sessionID,
+      text: input.text,
+      files: input.attachments?.map((a) => ({
+        name: a.name,
+        uri: `data:${a.mime};base64,${a.dataBase64}`
+      }))
+    });
   }
-
   async subscribe(
     directory: string,
     signal: AbortSignal,
     onEvent: (event: unknown) => void,
-    onReady?: () => void
+    onReady?: () => void,
+    sessionID?: string
   ): Promise<void> {
     const client = await this.requireClient();
     const connection = new AbortController();
@@ -346,26 +400,23 @@ export class OpenCodeServerClient {
       this.options.startTimeoutMs ?? START_TIMEOUT_MS
     );
     try {
-      const stream = await client.event.subscribe(
-        { directory },
-        {
-          signal: AbortSignal.any([signal, connection.signal]),
-          // The SDK starts its SSE request only when the iterator is consumed.
-          fetch: async (request, init) => {
-            const response = await fetch(request, init);
-            if (response.ok && response.body !== null) {
-              clearTimeout(timeout);
-              onReady?.();
-            }
-            return response;
-          },
-          // The Run controller owns bounded reconnection and authoritative reconciliation.
-          onSseError: (error) => {
-            throw error;
-          }
+      const stream = client.event.subscribe({
+        signal: AbortSignal.any([signal, connection.signal])
+      });
+      for await (const event of projectEvents(
+        stream,
+        directory,
+        this.requests,
+        this.forms,
+        sessionID
+      )) {
+        if (event.type === 'server.connected') {
+          clearTimeout(timeout);
+          onReady?.();
         }
-      );
-      for await (const event of stream.stream) onEvent(event);
+        onEvent(event);
+      }
+      connection.signal.throwIfAborted();
     } finally {
       clearTimeout(timeout);
     }
@@ -374,6 +425,8 @@ export class OpenCodeServerClient {
   async stop(): Promise<void> {
     this.startingController?.abort(new Error('OPENCODE_SERVER_STOPPED'));
     const starting = this.starting;
+    this.requests.clear();
+    this.forms.clear();
     this.client = undefined;
     await this.stopChild(this.child);
     if (starting !== undefined) await Promise.allSettled([starting]);
@@ -396,7 +449,7 @@ export class OpenCodeServerClient {
     }
   }
 
-  private async requireClient(): Promise<OpencodeClient> {
+  private async requireClient(): Promise<OpenCodeClient> {
     await this.start();
     return this.client!;
   }
@@ -437,7 +490,10 @@ async function waitUntilHealthy(
           AbortSignal.timeout(Math.min(1_000, Math.max(1, deadline - Date.now())))
         ])
       });
-      if (response.ok) return;
+      if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
+        const info = (await response.json()) as { version?: string };
+        if (/^2\.\d+\.\d+$/.test(info.version ?? '')) return;
+      }
     } catch {
       signal.throwIfAborted();
       // The child may still be binding its loopback socket.
@@ -446,12 +502,4 @@ async function waitUntilHealthy(
   }
   signal.throwIfAborted();
   throw new Error('OPENCODE_SERVER_START_TIMEOUT');
-}
-
-function unwrap<T = unknown>(result: unknown): T {
-  if (typeof result !== 'object' || result === null || !('data' in result)) return result as T;
-  const wrapped = result as { readonly data?: T; readonly error?: unknown };
-  if (wrapped.error !== undefined) throw new Error('OPENCODE_REQUEST_FAILED');
-  if (wrapped.data === undefined) throw new Error('OPENCODE_RESPONSE_INVALID');
-  return wrapped.data;
 }

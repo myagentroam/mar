@@ -72,7 +72,7 @@ describe('Workbench recent session groups', () => {
       runTime: () => 'now'
     });
     mountedApps.push(mounted.app);
-    expect(mounted.container.textContent).toContain('Chat: Release');
+    expect(mounted.container.textContent).toContain('ChatRelease');
     expect(conversationUnreadKind).toHaveBeenCalledWith('n', 'c');
     expect(sessionUnreadKind).not.toHaveBeenCalled();
   });

@@ -56,21 +56,21 @@
     "test:e2e:remote-desktop:macos": "node --test test/e2e/remote-desktop-macos.test.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.233",
+    "@anthropic-ai/claude-agent-sdk": "0.3.358",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@myagentroam/agent": "workspace:*",
     "@myagentroam/binaries": "workspace:0.10.6",
     "@myagentroam/protocol": "workspace:*",
-    "@opencode-ai/sdk": "1.18.20",
+    "@opencode/client": "2.6.7",
     "js-yaml": "4.3.2",
     "minimatch": "^10.2.6",
-    "node-datachannel": "0.33.4",
+    "node-datachannel": "0.33.7",
     "node-pty": "1.2.0-beta.18",
-    "playwright": "1.65.1",
-    "sharp": "0.35.5",
-    "turndown": "^7.2.4",
+    "playwright": "1.66.1",
+    "sharp": "0.35.6",
+    "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
-    "ws": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -79,7 +79,7 @@
     "@myagentroam/marctl": "workspace:*",
     "@types/js-yaml": "^4.0.9",
     "@types/turndown": "^5.0.6",
-    "@types/ws": "^8.18.1"
+    "@types/ws": "^8.18.2"
   },
   "exports": {
     "./config": {

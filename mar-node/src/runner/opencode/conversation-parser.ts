@@ -170,11 +170,16 @@ export function openCodeConversationPage(
     const userId = entry.info.role === 'user' ? entry.id : entry.info.parentID;
     if (
       typeof userId !== 'string' ||
-      (entry.info.role !== 'assistant' && entry.info.role !== 'user')
+      (entry.info.role !== 'assistant' && entry.info.role !== 'user' && entry.info.role !== 'idle')
     )
       continue;
     const membership = memberships.get(userId);
     if (membership === undefined) continue;
+    if (entry.info.role === 'idle') {
+      membership.turn.lastIndex = index;
+      if (entry.info.error !== undefined) membership.turn.timeline.push(entry);
+      continue;
+    }
     membership.turn.lastIndex = index;
     if (
       entry.info.role === 'user'
@@ -291,7 +296,9 @@ function openCodeTurn(
       )
     );
   const assistants = timeline.flatMap((entry) =>
-    entry.info.role === 'assistant' ? [entry] : (assistantsByParent.get(entry.id) ?? [])
+    entry.info.role === 'assistant' || entry.info.role === 'idle'
+      ? [entry]
+      : (assistantsByParent.get(entry.id) ?? [])
   );
   for (const assistant of timeline) {
     if (assistant.info.role === 'user') {
@@ -357,7 +364,11 @@ function openCodeTurn(
     sessionId: session.id,
     runId,
     userItemId: items.find((value) => value.kind === 'user_message')?.id ?? null,
-    status: assistants.some(({ info }) => info.error !== undefined) ? 'FAILED' : 'SUCCEEDED',
+    status:
+      assistants.some(({ info }) => info.error !== undefined) ||
+      items.some((item) => item.kind === 'context_compaction' && item.status === 'FAILED')
+        ? 'FAILED'
+        : 'SUCCEEDED',
     model:
       (assistants.find(({ info }) => typeof info.modelID === 'string')?.info.modelID as
         string | undefined) ?? null,
@@ -448,9 +459,9 @@ function partItem(
       turnId,
       part.id,
       'context_compaction',
-      completedAt === null ? 'IN_PROGRESS' : 'COMPLETED',
+      part.failed === true ? 'FAILED' : completedAt === null ? 'IN_PROGRESS' : 'COMPLETED',
       {
-        phase: completedAt === null ? 'STARTED' : 'COMPLETED',
+        phase: completedAt === null && part.failed !== true ? 'STARTED' : 'COMPLETED',
         summary: null,
         ...(trigger === undefined ? {} : { trigger })
       },

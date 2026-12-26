@@ -37,8 +37,8 @@
   },
   "devDependencies": {
     "@myagentroam/web-core": "workspace:*",
-    "@playwright/mcp": "0.0.83",
-    "@playwright/test": "1.65.1",
+    "@playwright/mcp": "0.0.88",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.10.1",
     "prettier": "^3.6.2",
     "tsx": "^4.20.6",

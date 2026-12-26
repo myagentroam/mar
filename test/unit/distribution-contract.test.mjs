@@ -99,7 +99,7 @@ test('release inventories include Node runtime dependencies without local paths'
   const sbom = await generate('create-sbom', 'sbom.json');
   const notices = await generate('create-third-party-notices', 'THIRD_PARTY_NOTICES.txt');
   const names = new Set(JSON.parse(sbom).components.map((component) => component.name));
-  for (const name of ['node-pty', '@opencode-ai/sdk', '@anthropic-ai/claude-agent-sdk']) {
+  for (const name of ['node-pty', '@opencode/client', '@anthropic-ai/claude-agent-sdk']) {
     assert.ok(names.has(name), name);
     assert.ok(notices.includes(`${name}@`), name);
   }

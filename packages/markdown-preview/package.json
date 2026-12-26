@@ -15,10 +15,10 @@
   "dependencies": {
     "@myagentroam/mar-ui": "workspace:*",
     "@myagentroam/streaming-ui": "workspace:*",
-    "dompurify": "^3.5.1",
+    "dompurify": "^3.5.2",
     "katex": "^0.19.1",
     "lucide-react": "1.94.0",
-    "markdown-it": "^15.1.0",
+    "markdown-it": "^15.2.1",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "13.0.0",
     "morphdom": "2.7.8",
@@ -30,7 +30,7 @@
     "vue": "^3.5.46"
   },
   "devDependencies": {
-    "@types/markdown-it": "^14.1.2",
+    "@types/markdown-it": "^14.2.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "^0.28.2"
