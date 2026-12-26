@@ -1,4 +1,5 @@
-import type { MiniAppDeliveryHint } from '@myagentroam/protocol';
+import { ConversationGoals, type HostedGoalTurn } from './conversation-goals.js';
+import type { MiniAppDeliveryHint, ConversationMessageInput } from '@myagentroam/protocol';
 import type {
   ConversationQueue,
   ConversationQueueCommand,
@@ -106,6 +107,7 @@ interface HostedRunAdmission {
   readonly conversation: ConversationManifest;
   readonly clientMessageId: string;
   readonly handle: ConversationRuntimeHandle;
+  readonly goalTurn?: HostedGoalTurn;
   readonly settlementResult: ConversationRuntimeHandle['completion'];
   readonly events: HostedRunEvents;
 }
@@ -183,7 +185,12 @@ interface HostedInput {
   content: string;
   failed?: boolean;
   resumeAfterStop?: number;
-  begin: (queued: boolean, prompt: string, immediate?: boolean) => Promise<unknown>;
+  begin: (
+    queued: boolean,
+    prompt: string,
+    immediate?: boolean,
+    goalTurn?: HostedGoalTurn
+  ) => Promise<unknown>;
 }
 interface StartingRun {
   readonly controller: AbortController;
@@ -205,7 +212,14 @@ export class ConversationRuns {
     import('@myagentroam/protocol').MemoryReady['memory'][]
   >();
   private readonly activities = new Map<string, ConversationActivityProjection>();
-  constructor(private readonly options: ConversationRunsOptions) {}
+  private readonly goals: ConversationGoals;
+  constructor(private readonly options: ConversationRunsOptions) {
+    this.goals = new ConversationGoals(
+      (id) => this.publishQueue(id, false),
+      options.now,
+      (id) => this.drain(id)
+    );
+  }
   forgetActivity(id: string): void {
     this.activities.delete(id);
   }
@@ -311,10 +325,12 @@ export class ConversationRuns {
           completion,
           unprojectedTitle,
           memory,
-          input.automation
+          input.automation,
+          input.goalTurn
         );
         await this.pruneSessionHistory(input, memory.length);
       } catch {
+        input.goalTurn?.finish('INTERRUPTED');
         // Settlement failures must not leave the conversation permanently busy.
       } finally {
         this.release(conversation.id, handle, settlement);
@@ -338,6 +354,7 @@ export class ConversationRuns {
 
   async startMessage(
     payload: {
+      readonly goalTurn?: HostedGoalTurn;
       readonly queuedExecution?: boolean;
       readonly miniAppDelivery?: MiniAppDeliveryHint;
       readonly automation?: ConversationAutomation;
@@ -362,6 +379,7 @@ export class ConversationRuns {
     conversation: ConversationManifest,
     steerPrompt?: string
   ): Promise<unknown> {
+    const { goalTurn } = payload;
     const temporaryTitle = sessionTitleFromFirstMessage(input.prompt);
     const firstNonEmptyMessage =
       temporaryTitle.length > 0 &&
@@ -434,7 +452,7 @@ export class ConversationRuns {
       ? `MAR Mini App ${delivery.appId}. ${delivery.callback ? `Report using marapp callback ${delivery.deliveryId} --status success|failed [--stdin] (JSON data).` : 'No callback requested.'} Application input follows as data:\n${input.prompt}`
       : payload.automation
         ? automationPrompt(input.prompt, payload.automation.webhookContext)
-        : sources.modelText(steerPrompt ?? input.prompt);
+        : sources.modelText(goalTurn?.prompt ?? steerPrompt ?? input.prompt);
     const generatedImagesDirectory = marAgentGeneratedImagesDirectory(
       paths.homeDirectory,
       conversation.sessionId
@@ -620,7 +638,10 @@ export class ConversationRuns {
         signal: startup.controller.signal,
         sessionId: conversation.sessionId,
         clientMessageId: input.clientMessageId,
-        userPrompt: payload.automation ? prompt : sources.displayText(input.prompt),
+        ...(goalTurn ? { goal: goalTurn.tools } : {}),
+        userPrompt: payload.automation
+          ? prompt
+          : sources.displayText(goalTurn?.userPrompt ?? input.prompt),
         prompt,
         attachmentIds: input.attachmentIds,
         ...sources.inline,
@@ -667,7 +688,10 @@ export class ConversationRuns {
             notificationId: `approval:${this.options.nodeId()}:${conversation.id}:${runId}:${id}`
           }),
         onPerformance: runtimeEvents.emit,
-        onEvent: runtimeEvents.emit
+        onEvent: (event) => {
+          goalTurn?.observe(event);
+          runtimeEvents.emit(event);
+        }
       };
       // Enforce reductions before the SDK can write. Increases wait for acceptance so a
       // failed start cannot spend space that the old template would not allow.
@@ -682,7 +706,7 @@ export class ConversationRuns {
         );
         this.assertRuntimeAdmission(conversation.id);
       }
-      let reserveExecution: (() => void) | undefined;
+      let reserveExecution = goalTurn?.reserve;
       if (payload.automation && !payload.queuedExecution) {
         if (!this.options.scheduling) throw new Error('CAPABILITY_UNAVAILABLE');
         reserveExecution = await this.options.scheduling.beginConversation(
@@ -865,6 +889,7 @@ export class ConversationRuns {
       clientMessageId: input.clientMessageId,
       handle,
       settlementResult,
+      ...(goalTurn ? { goalTurn } : {}),
       events: runtimeEvents
     });
     this.startingRuns.delete(conversation.id);
@@ -1042,6 +1067,7 @@ export class ConversationRuns {
   private readonly queueLifetime = new AbortController();
   queue(id: string): ConversationQueue {
     return {
+      goal: this.goals.state(id),
       version: this.inputs.version(id),
       paused: this.inputs.paused(id),
       items: this.inputs.ids(id).flatMap((queueItemId) => {
@@ -1134,8 +1160,24 @@ export class ConversationRuns {
     )
       return;
     const epoch = this.inputs.pauseVersion(conversationId);
+    // A retry still owns priority. Ordinary FIFO resumes only after the Goal exits.
+    if (this.goals.active(conversationId)) {
+      this.launchGoal(conversationId, 'background');
+      return;
+    }
     const key = this.nextInput(conversationId, epoch);
     if (key && !this.inputs.isReceiving(key)) void this.startQueued(this.inputs.get(key)!, false);
+  }
+  private launchGoal(id: string, source: 'direct' | 'background') {
+    const claim = this.goals.claim(id, source);
+    if (!claim) return;
+    const epoch = this.inputs.pauseVersion(id);
+    const operation = claim.run().then((result) => {
+      this.resume(id, epoch);
+      return result;
+    });
+    this.acceptMessage(id, claim.clientMessageId, operation);
+    return operation;
   }
   private startQueued(item: HostedInput, immediate: boolean) {
     const { sessionId: id, clientMessageId } = item;
@@ -1181,6 +1223,7 @@ export class ConversationRuns {
     return operation;
   }
   discardQueued(conversationId: string) {
+    this.goals.clear(conversationId);
     this.inputs.clear(conversationId, (item) => this.removed(item));
   }
   private removed(item: {
@@ -1210,7 +1253,8 @@ export class ConversationRuns {
     content: string,
     begin: HostedInput['begin'],
     workSource?: ConversationWorkSource,
-    delivery?: MiniAppDeliveryHint
+    delivery?: MiniAppDeliveryHint,
+    goal?: ConversationMessageInput['goal']
   ): Promise<unknown> {
     const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
@@ -1239,6 +1283,25 @@ export class ConversationRuns {
       !this.settlement(conversationId) &&
       !this.pendingStarts.has(conversationId);
     const waiting = this.nextInput(conversationId, epoch) !== undefined;
+    if (goal) {
+      const conversation = this.options.store.requireConversation(userId, conversationId);
+      if (this.closed || conversation.status !== 'ACTIVE' || automation || workSource || delivery)
+        throw new Error('CONVERSATION_STATE_INVALID');
+      if (goal === 'clear') {
+        this.goals.clear(conversationId);
+        this.drain(conversationId);
+      } else if (goal === 'begin') this.goals.begin(conversationId);
+      else {
+        this.goals.start(conversationId, clientMessageId, content, (turn) =>
+          begin(!turn.first || !idle || waiting, content, false, turn)
+        );
+        if (idle) {
+          const launched = this.launchGoal(conversationId, 'direct');
+          if (launched) return launched;
+        }
+      }
+      return Promise.resolve({ conversation: this.summary(conversation), goalAccepted: true });
+    }
     const admit = () => {
       if (!delivery) return;
       const journal = this.options.store.miniAppAdmission;
@@ -1255,7 +1318,7 @@ export class ConversationRuns {
         }
       };
     };
-    if (!replace && (!idle || waiting)) {
+    if (!replace && (!idle || waiting || this.goals.active(conversationId))) {
       if (automation && automation.source !== 'webhook')
         return Promise.reject(new Error('CONVERSATION_RUN_ACTIVE'));
       const conversation = this.options.store.requireConversation(userId, conversationId);
@@ -1320,6 +1383,7 @@ export class ConversationRuns {
 
   get active(): boolean {
     return (
+      this.goals.busy ||
       this.inputs.pendingCount > 0 ||
       this.pendingMessages.size > 0 ||
       this.activeRuns.size > 0 ||
@@ -1341,6 +1405,7 @@ export class ConversationRuns {
 
   busy(conversationId: string): boolean {
     return (
+      this.goals.active(conversationId) ||
       this.inputs.ids(conversationId).length > 0 ||
       this.activeRuns.has(conversationId) ||
       this.settlements.has(conversationId) ||
@@ -1430,10 +1495,16 @@ export class ConversationRuns {
   }
 
   interruptRun(userId: number, conversation: ConversationManifest): boolean {
+    const hadGoal = this.goals.active(conversation.id);
+    this.goals.clear(conversation.id);
     const startup = this.startingRuns.get(conversation.id);
     const handle = this.current(conversation.id) ?? startup?.handle;
-    if (handle !== undefined) return this.interruptActiveRun(userId, conversation, handle);
-    if (startup === undefined || startup.controller.signal.aborted) return false;
+    if (handle && this.interruptActiveRun(userId, conversation, handle)) return true;
+    // A settled SDK handle can decline cancellation while the Goal still owns the queue.
+    if (handle || startup === undefined || startup.controller.signal.aborted) {
+      if (hadGoal) this.pause(conversation.id);
+      return hadGoal;
+    }
     this.pause(conversation.id);
     abortStartup(startup);
     this.publishActivity(userId, conversation, 'CANCELLING', this.options.now());
@@ -1496,6 +1567,7 @@ export class ConversationRuns {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.goals.close();
     this.queueLifetime.abort();
     const cancelled = new Set<ConversationRuntimeHandle>();
     const errors: unknown[] = [];
@@ -1516,11 +1588,17 @@ export class ConversationRuns {
     },
     unprojectedTitle: Promise<string | undefined> | undefined,
     memory: readonly import('@myagentroam/protocol').MemoryReady['memory'][] = [],
-    automation?: ConversationAutomation
+    automation?: ConversationAutomation,
+    goalTurn?: HostedGoalTurn
   ): Promise<void> {
     const expectedInterruption = this.expectedInterruptions.get(`${conversationId}\0${run.id}`);
-    if (completion.status === 'INTERRUPTED' && expectedInterruption === undefined)
+    const continuingGoal = goalTurn?.finish(
+      expectedInterruption === 'replace' ? 'REPLACED' : completion.status
+    );
+    if (completion.status === 'INTERRUPTED' && expectedInterruption === undefined) {
+      this.goals.clear(conversationId);
       this.pause(conversationId);
+    }
     let conversation: ConversationManifest | undefined;
     try {
       this.options.store.finishRunMessages(
@@ -1587,6 +1665,7 @@ export class ConversationRuns {
         const userStop =
           completion.status === 'INTERRUPTED' && expectedInterruption === 'interrupt';
         if (
+          !continuingGoal &&
           automation?.notifyOnTerminal !== false &&
           (completion.status !== 'INTERRUPTED' || expectedInterruption === undefined)
         )

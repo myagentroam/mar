@@ -991,7 +991,7 @@ export class ConversationNodeService {
       payload.automation,
       input.deliveryIntent === 'REPLACE_CURRENT',
       input.prompt,
-      async (queuedExecution, prompt, immediate) => {
+      async (queuedExecution, prompt, immediate, goalTurn) => {
         // Queued inputs cross another lifecycle boundary before acquiring resources.
         if (queuedExecution) this.options.assertCanStartWork?.();
         const models = runtimeModels(payload.models);
@@ -1011,10 +1011,20 @@ export class ConversationNodeService {
           models,
           connectors,
           connectorReferences,
+          ...(goalTurn ? { goalTurn } : {}),
           queuedExecution
         };
         try {
-          const message = { ...input, prompt };
+          const message = {
+            ...input,
+            prompt,
+            ...(goalTurn
+              ? {
+                  clientMessageId: goalTurn.clientMessageId,
+                  attachmentIds: goalTurn.first ? input.attachmentIds : []
+                }
+              : {})
+          };
           return immediate || input.deliveryIntent === 'REPLACE_CURRENT'
             ? await this.replaceCurrentMessage(admittedPayload, message)
             : await this.startMessage(admittedPayload, message);
@@ -1024,7 +1034,8 @@ export class ConversationNodeService {
         }
       },
       payload.queueSource,
-      payload.miniAppDelivery
+      payload.miniAppDelivery,
+      input.goal
     );
   }
 

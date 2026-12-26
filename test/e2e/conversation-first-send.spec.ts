@@ -3,7 +3,12 @@ import { conversationSnapshotSchema } from '../../packages/protocol/src/index.js
 import { encodeUploadOffset } from '../../packages/protocol/src/file-upload-stream.js';
 import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
-import { fulfillMockConversationWatch, json, mockConsoleApi } from './support/web-console-api.js';
+import {
+  emitMockConversationEvent,
+  fulfillMockConversationWatch,
+  json,
+  mockConsoleApi
+} from './support/web-console-api.js';
 import { makeConversationDirectoryPage } from './support/conversation-directory-fixture.js';
 
 const template = {
@@ -179,6 +184,8 @@ async function openDraft(
       await json(route, upload(true));
     } else if (path.endsWith('/messages')) {
       await options.messageGate;
+      if (body['goal'])
+        return json(route, { conversation: created.conversation, goalAccepted: true });
       await json(route, {
         conversation: created.conversation,
         run: { id: 'first-run', status: 'RUNNING', startedAt: 2, completedAt: null }
@@ -362,6 +369,101 @@ for (const [name, stale] of [
     expect(f.messages()).toHaveLength(0);
   });
 }
+
+test('Hosted Goal picker, pending tag and card use the same message route without clearing drafts', async ({
+  page
+}) => {
+  const f = await openDraft(page);
+  const editor = page.locator('.conversation-main textarea').first();
+  await expect(editor).toHaveValue('');
+  await editor.fill('/');
+  const options = page.locator('.command-picker [role=option]');
+  await expect(options).toHaveCount(1);
+  await options.click();
+  await expect(editor).toHaveValue('');
+  await expect.poll(() => f.messages()[1]?.body).toMatchObject({ goal: 'begin' });
+  const goal = {
+    commandId: 'goal',
+    active: true,
+    label: 'Goal',
+    detail: null,
+    closable: true,
+    closeInput: '/goal --clear'
+  };
+  const project = (version: number, state?: object) =>
+    emitMockConversationEvent(page, {
+      kind: 'queue',
+      conversationId: 'created',
+      queue: { version, items: [], paused: false, goal: state }
+    });
+  await project(1, goal);
+  await expect(page.locator('.composer-command-state')).toHaveText('目标');
+  await editor.fill('Check the report');
+  await editor.press('Enter');
+  await expect
+    .poll(() => f.messages()[2]?.body)
+    .toMatchObject({ goal: 'start', prompt: 'Check the report' });
+  await expect(editor).toHaveValue('');
+  await editor.fill('Unsent draft');
+  await project(2, {
+    ...goal,
+    goal: {
+      id: 'ab134129-11ee-451b-8723-0ac756272114',
+      status: 'active',
+      objective: 'Check the report',
+      revision: 1,
+      turns: 1
+    }
+  });
+  const card = page.locator('.goal-card');
+  await expect(card).toContainText('Check the report');
+  await card.getByText('编辑').click();
+  await card.locator('textarea').fill('Review again');
+  await card.getByText('更新').click();
+  await expect
+    .poll(() => f.messages()[3]?.body)
+    .toMatchObject({ goal: 'start', prompt: 'Review again' });
+  await card.getByText('移除').click();
+  await expect.poll(() => f.messages()[4]?.body).toMatchObject({ goal: 'clear' });
+  await project(3);
+  await expect(card).toHaveCount(0);
+  await expect(editor).toHaveValue('Unsent draft');
+  await editor.fill('/plan plain text');
+  await editor.press('Enter');
+  await expect.poll(() => f.messages()[5]?.body).toMatchObject({ prompt: '/plan plain text' });
+  expect(f.messages()[5]!.body).not.toHaveProperty('goal');
+  await expect(editor).toHaveValue('');
+  await editor.fill('/goal Check again');
+  await editor.press('Enter');
+  await expect
+    .poll(() => f.messages()[6]?.body)
+    .toMatchObject({ goal: 'start', prompt: 'Check again' });
+  await expect(editor).toHaveValue('');
+  await editor.fill('/goal --clear');
+  await editor.press('Enter');
+  await expect.poll(() => f.messages()[7]?.body).toMatchObject({ goal: 'clear' });
+});
+
+test('Hosted first send submits a Goal with its attachments', async ({ page }) => {
+  const f = await openDraft(page, {
+    beforeSend: async () => {
+      const editor = page.locator('.conversation-create-panel textarea').first();
+      await editor.fill('/go');
+      await editor.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+      await expect(editor).toHaveValue('/go');
+      await editor.press('Enter');
+      await expect(page.locator('.composer-command-state')).toHaveText('目标');
+      await expect(editor).toHaveValue('');
+      await expect(
+        page.locator('.conversation-create-panel .conversation-send-button')
+      ).toBeDisabled();
+      await editor.fill('Check the report');
+    }
+  });
+  await expect
+    .poll(() => f.messages()[0]?.body)
+    .toMatchObject({ goal: 'start', prompt: 'Check the report', attachmentIds: ['original-file'] });
+});
 
 test('Hosted Composer send uses the conversation activity fill', async ({ page }) => {
   await openDraft(page, {

@@ -3459,6 +3459,9 @@ const conversationQueueSourceSchema = z.union([
 ]);
 export type ConversationQueueSource = z.infer<typeof conversationQueueSourceSchema>;
 export const conversationQueueSchema = z.object({
+  goal: runnerCommandStateSchema
+    .extend({ startedAt: wireInteger.nonnegative().optional() })
+    .optional(),
   version: wireInteger.nonnegative(),
   paused: z.boolean(),
   items: z.array(
@@ -3855,6 +3858,7 @@ export type ConversationDeleteResult = z.infer<typeof conversationDeleteResultSc
 
 export const conversationMessageInputSchema = z
   .object({
+    goal: z.enum(['begin', 'start', 'clear']).optional(),
     miniAppPalette: miniAppPaletteSchema.optional(),
     conversationId: protocolIdSchema,
     clientMessageId: protocolIdSchema,
@@ -3868,6 +3872,14 @@ export const conversationMessageInputSchema = z
   .superRefine((input, context) => {
     if (input.prompt.trim().length === 0 && input.attachmentIds.length === 0)
       context.addIssue({ code: 'custom', message: 'message requires text or attachments' });
+    if (
+      input.goal &&
+      (input.deliveryIntent ||
+        (input.goal === 'start'
+          ? !input.prompt.trim() || input.prompt.trim().length > 20_000
+          : input.attachmentIds.length > 0))
+    )
+      context.addIssue({ code: 'custom', message: 'Invalid conversation Goal input' });
     uniqueProtocolIds(input.attachmentIds, context, ['attachmentIds']);
   });
 export type ConversationMessageInput = z.infer<typeof conversationMessageInputSchema>;

@@ -3,6 +3,7 @@ import {
   watchFixture,
   createConversation
 } from './support/node-conversation-watch-fixture.js';
+import { ConversationGoals } from '../../src/hosting/conversation-goals.js';
 import * as bundledCommands from '../../src/bundled-commands.js';
 import { serializeComposerTag } from '@myagentroam/protocol';
 import { execFile } from 'node:child_process';
@@ -13,6 +14,263 @@ import type { WorkbenchEvent } from '../../../packages/protocol/src/index.js';
 import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 
 describe('Node hosted conversation watch', () => {
+  it('restores pending intent on direct rejection and never replays a reserved start', async () => {
+    const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+    goals.begin('chat');
+    goals.start('chat', 'first', 'Check', async () => {
+      throw new Error('not ready');
+    });
+    await expect(goals.claim('chat', 'direct')!.run()).rejects.toThrow('not ready');
+    expect(goals.state('chat')).toMatchObject({ closeInput: '/goal --clear' });
+    expect(goals.busy).toBe(false);
+    goals.start('chat', 'second', 'Check', async (turn) => {
+      turn.reserve();
+      throw new Error('unconfirmed');
+    });
+    await expect(goals.claim('chat')!.run()).rejects.toThrow('unconfirmed');
+    expect(goals.state('chat')).toBeUndefined();
+    expect(goals.busy).toBe(false);
+  });
+  it('retries a deferred first start with the original message identity', async () => {
+    vi.useFakeTimers();
+    const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+    try {
+      goals.start('chat', 'original', 'Check', async () => {
+        throw new Error('not ready');
+      });
+      await expect(goals.claim('chat')!.run()).rejects.toThrow('not ready');
+      expect(goals.state('chat')?.goal?.turns).toBe(0);
+      vi.advanceTimersByTime(15_000);
+      expect(goals.claim('chat')?.clientMessageId).toBe('original');
+    } finally {
+      goals.close();
+      vi.useRealTimers();
+    }
+  });
+  it('bounds continuation preparation retries without counting rejected turns', async () => {
+    vi.useFakeTimers();
+    const wake = vi.fn();
+    const goals = new ConversationGoals(vi.fn(), Date.now, wake);
+    try {
+      goals.start('chat', 'original', 'Check', async (turn) => {
+        if (!turn.first) throw new Error('unavailable');
+        turn.reserve();
+        return turn.finish('SUCCEEDED');
+      });
+      await goals.claim('chat')!.run();
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await expect(goals.claim('chat')!.run()).rejects.toThrow('unavailable');
+        expect(goals.claim('chat')).toBeUndefined();
+        if (attempt < 3) expect(goals.state('chat')?.goal?.turns).toBe(1);
+        vi.advanceTimersByTime(15_000);
+      }
+      expect(wake).toHaveBeenCalledTimes(3);
+      expect(goals.busy).toBe(false);
+    } finally {
+      goals.close();
+      vi.useRealTimers();
+    }
+  });
+  it('keeps a new pending Goal when the completed turn settles', async () => {
+    const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+    goals.start('chat', 'original', 'Check', async (turn) => {
+      turn.reserve();
+      turn.tools.update('completed');
+      goals.begin('chat');
+      turn.finish('SUCCEEDED');
+    });
+    await goals.claim('chat')!.run();
+    expect(goals.state('chat')).toMatchObject({ commandId: 'goal', closeInput: '/goal --clear' });
+    expect(goals.busy).toBe(false);
+  });
+  it('delays hosted Goal retries and revokes the timer on edit', async () => {
+    vi.useFakeTimers();
+    const wake = vi.fn();
+    const goals = new ConversationGoals(vi.fn(), Date.now, wake);
+    try {
+      const fail = async (
+        turn: import('../../src/hosting/conversation-goals.js').HostedGoalTurn
+      ) => {
+        turn.reserve();
+        return turn.finish('FAILED');
+      };
+      goals.start('chat', 'first', 'Verify', fail);
+      await goals.claim('chat')!.run();
+      vi.advanceTimersByTime(14_999);
+      expect(goals.claim('chat')).toBeUndefined();
+      expect(wake).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(wake).toHaveBeenCalledExactlyOnceWith('chat');
+      await goals.claim('chat')!.run();
+      goals.start('chat', 'second', 'Verify again', fail);
+      vi.advanceTimersByTime(15_000);
+      expect(wake).toHaveBeenCalledTimes(1);
+      expect(goals.claim('chat')?.clientMessageId).toBe('second');
+    } finally {
+      goals.close();
+      vi.useRealTimers();
+    }
+  });
+  it.each(['clear', 'stop'])(
+    'retires edited hosted Goals on %s without leaking queue entries',
+    async (action) => {
+      const f = await watchFixture();
+      const conversationId = await createConversation(f);
+      const ops = f.service.operations();
+      const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+      const send = (prompt: string, goal: string) =>
+        ops['conversation.runtime.message']!({
+          ...target,
+          prompt,
+          goal,
+          clientMessageId: randomUUID()
+        });
+      const read = async () =>
+        (
+          (await ops['conversation.runtime.get']!(
+            target
+          )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot
+        ).queue!;
+      try {
+        await send('/goal', 'begin');
+        expect((await read()).goal).toMatchObject({ commandId: 'goal', active: true });
+        await send('first', 'start');
+        const first = f.runtime.startRun.mock.calls[0]![0];
+        await send('changed', 'start');
+        expect(() => first.goal!.update('completed')).toThrow('GOAL_CAPABILITY_STALE');
+        expect(await read()).toMatchObject({
+          items: [],
+          goal: { goal: { objective: 'changed', revision: 2, turns: 0 } }
+        });
+        if (action === 'clear') await send('/goal --clear', 'clear');
+        else await ops['conversation.runtime.interrupt']!(target);
+        expect((await read()).goal).toBeUndefined();
+        expect((await read()).paused).toBe(action === 'stop');
+        f.completeRun({
+          status: action === 'stop' ? 'INTERRUPTED' : 'SUCCEEDED',
+          completedAt: 2300
+        });
+        await vi.waitFor(() => expect(f.service.active).toBe(false));
+        expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+      } finally {
+        await f.service.dispose();
+        f.database.close();
+      }
+    }
+  );
+  it('pauses the backlog when Stop retires a Goal after the SDK has settled', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const ops = f.service.operations();
+    const target = { conversationId, __requestUserId: 7, __marAgentModels: [model] };
+    const completion = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+    f.runtime.startRun.mockImplementationOnce(async (input) => {
+      input.reserveExecution!();
+      return {
+        run: { id: 'settling', status: 'RUNNING', startedAt: 2000, completedAt: null },
+        completion: completion.promise,
+        cancel: () => false
+      };
+    });
+    try {
+      await ops['conversation.runtime.message']!({
+        ...target,
+        clientMessageId: randomUUID(),
+        goal: 'start',
+        prompt: 'Review'
+      });
+      await ops['conversation.runtime.message']!({
+        ...target,
+        clientMessageId: randomUUID(),
+        prompt: 'Publish later'
+      });
+      completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
+      const result = await ops['conversation.runtime.interrupt']!(target);
+      const read = async () =>
+        (await ops['conversation.runtime.get']!(
+          target
+        )) as import('@myagentroam/protocol').ConversationRuntimeSnapshot;
+      const snapshot = await read();
+      expect(snapshot.queue).toMatchObject({ paused: true, items: [{ content: 'Publish later' }] });
+      expect(snapshot.queue?.goal).toBeUndefined();
+      expect(result).toEqual({ interrupted: true });
+      await vi.waitFor(async () =>
+        expect((await read()).conversation.activity.status).toBe('IDLE')
+      );
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(1);
+    } finally {
+      completion.resolve({ status: 'SUCCEEDED', completedAt: 2300 });
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2400 });
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
+  it('runs a hosted Goal across turns and invalidates its tools on completion', async () => {
+    const f = await watchFixture();
+    const conversationId = await createConversation(f);
+    const send = (goal: string, prompt: string) =>
+      f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: randomUUID(),
+        goal,
+        prompt,
+        attachmentIds: [],
+        __requestUserId: 7,
+        __marAgentModels: [model]
+      });
+    try {
+      await expect(send('begin', '/goal')).resolves.toMatchObject({ goalAccepted: true });
+      expect(f.runtime.startRun).not.toHaveBeenCalled();
+      await send('start', 'Verify the report');
+      await f.service.operations()['conversation.runtime.message']!({
+        conversationId,
+        clientMessageId: randomUUID(),
+        prompt: '/goal is plain text without a command intent',
+        __requestUserId: 7,
+        __marAgentModels: [model]
+      });
+      const first = f.runtime.startRun.mock.calls[0]![0];
+      expect(first.userPrompt).toContain('Verify the report');
+      expect(first.userPrompt).not.toContain('update_goal');
+      expect(first.prompt).toContain('update_goal');
+      const next = Promise.withResolvers<{ status: 'SUCCEEDED'; completedAt: number }>();
+      f.runtime.startRun.mockImplementationOnce(async (input) => {
+        input.reserveExecution!();
+        return {
+          run: { id: 'second', status: 'RUNNING', startedAt: 2400, completedAt: null },
+          completion: next.promise,
+          cancel: () => true
+        };
+      });
+      f.completeRun({ status: 'SUCCEEDED', completedAt: 2300 });
+      await vi.waitFor(() => expect(f.runtime.startRun).toHaveBeenCalledTimes(2));
+      const second = f.runtime.startRun.mock.calls[1]![0];
+      expect(second.clientMessageId).not.toBe(first.clientMessageId);
+      expect(second.prompt).toContain('mar_goal_continue');
+      expect(() => first.goal!.update('completed')).toThrow('GOAL_CAPABILITY_STALE');
+      expect(second.goal!.get()).toMatchObject({ turns: 2, objective: 'Verify the report' });
+      expect(second.goal!.update('completed')).toMatchObject({
+        status: 'completed',
+        elapsedWallMs: expect.any(Number)
+      });
+      f.runtime.startRun.mockImplementationOnce(async () => ({
+        run: { id: 'ordinary', status: 'RUNNING', startedAt: 2600, completedAt: null },
+        completion: Promise.resolve({ status: 'SUCCEEDED' as const, completedAt: 2700 }),
+        cancel: () => true
+      }));
+      next.resolve({ status: 'SUCCEEDED', completedAt: 2500 });
+      await vi.waitFor(() => expect(f.service.active).toBe(false));
+      expect(f.runtime.startRun).toHaveBeenCalledTimes(3);
+      expect(f.runtime.startRun.mock.calls[2]![0].goal).toBeUndefined();
+      expect(f.runtime.startRun.mock.calls[2]![0].prompt).toBe(
+        '/goal is plain text without a command intent'
+      );
+    } finally {
+      await f.service.dispose();
+      f.database.close();
+    }
+  });
+
   it.each([
     [128, 0],
     [127, 1],

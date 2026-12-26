@@ -1,3 +1,4 @@
+import { conversationGoalTools } from './conversation-goal-tools.js';
 import { workbenchDebugSkill } from './workbench-debug-skill.js';
 import { miniAppSkill } from './mini-app-skill.js';
 import {
@@ -760,6 +761,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       }
       const webAccess = 'webAccess' in input && input.webAccess;
       const combinedExtensions = combineExecutionExtensions(
+        ...(runInput?.goal ? [conversationGoalTools(runInput.sessionId, runInput.goal)] : []),
         ...(runInput?.guaranteedCommands?.['playwright-cli']
           ? [conversationBrowserExtensions(runInput.browserUse)]
           : []),

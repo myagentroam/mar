@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # Choose an Environment and Start a Chat
@@ -28,7 +28,7 @@ This browser remembers your last environment and the model and reasoning effort 
 
 If you lose access to a chat’s saved model, requests that don’t specify a model (including scheduled tasks) use the fallback order above. **The provider may change.** If you explicitly request an unavailable model, the message won’t send. Choose another model and try again.
 
-Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, run slash commands, or reference Workspace files directly.
+Chat uses MAR Agent. You can't change the Agent or permission mode, select Skills, or reference Workspace files directly.
 
 After sending, select a file name or image thumbnail in your message to preview it. A file name in the conversation history doesn’t mean the file is still available.
 
@@ -40,6 +40,14 @@ After sending, select a file name or image thumbnail in your message to preview 
 - **Stop a task.** Select **Stop** or press `Esc` in the message box. You can stop during preparation as soon as the control is available. If the message hasn't been accepted, the draft stays in place. Wait for the task to stop before sending again. Stopping pauses the queue. A new message or external event, including a Webhook, gets priority once the task stops. The original queue resumes only if the new input starts successfully. You can also select **Steer** on a waiting message.
 
 On mobile, you can also slide up from **Send** and release inside the message box to submit. Release above the top edge to cancel and keep your draft. Move back inside before releasing to submit after all.
+
+## Keep working toward a Goal
+
+**A Goal can continue across turns and use model credits even after you close the page.** Define the scope and how to verify completion. For example, send `/goal Compare each entry in the attached statements, list discrepancies, and verify the totals`.
+
+You can also type `/` and select the only command, `/goal`, by clicking it or pressing `Enter` on desktop. When the **Goal** tag appears, enter your objective and send it. A new chat is created only when you send the objective. To cancel before sending, close the tag.
+
+Use the Goal card to **View** progress, **Edit** the objective, or **Remove** it. Regular messages wait in the queue until the Goal ends. **Remove** or `/goal --clear` prevents further turns without interrupting the current one. Choose **Stop** to interrupt it and pause the queue. A failed run can retry automatically up to three times. Goals do not resume after a node restart. Check the chat history and existing results before resubmitting.
 
 ## Schedule a task and handle approvals {#chat-automations}
 

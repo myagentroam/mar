@@ -1,6 +1,11 @@
+import { isPlainRecord } from '../util/records.js';
 import { NODE_MCP } from '../mcp/naming.js';
 import { randomUUID } from 'node:crypto';
-import { parseComposerTags, serializeComposerTag } from '@myagentroam/protocol';
+import {
+  type RunnerCommandState,
+  parseComposerTags,
+  serializeComposerTag
+} from '@myagentroam/protocol';
 
 export type GoalStatus = 'active' | 'completed' | 'blocked';
 
@@ -242,15 +247,19 @@ export class GoalRuntime {
     return removed;
   }
 
-  prompt(sessionId: string, kind: 'start' | 'continue'): string {
+  prompt(sessionId: string, kind: 'start' | 'continue', tools: 'mcp' | 'local' = 'mcp'): string {
     const goal = this.goals.get(sessionId);
     if (goal?.status !== 'active') throw new Error('GOAL_NOT_ACTIVE');
     const heading =
       kind === 'start' ? 'A Goal has started or changed.' : 'Continue the active Goal.';
+    const owner =
+      tools === 'local'
+        ? `- Use ${NODE_MCP.goal.tools.update} to complete this Goal. Do not claim completion based only on a final message.`
+        : `- This Goal is owned by the Node's ${NODE_MCP.goal.name} MCP server. Prefer ${NODE_MCP.goal.name}.${NODE_MCP.goal.tools.update} to complete it. In Codex, a runner-native Goal created during this Goal may also complete it when Codex reports that native Goal complete; native Goal state from another task or turn does not count. Do not claim completion based only on a final message or an unrelated Goal.`;
     const instruction = `${heading}
 
 Continue executing this Goal across turns:
-- This Goal is owned by the Node's ${NODE_MCP.goal.name} MCP server. Prefer ${NODE_MCP.goal.name}.${NODE_MCP.goal.tools.update} to complete it. In Codex, a runner-native Goal created during this Goal may also complete it when Codex reports that native Goal complete; native Goal state from another task or turn does not count. Do not claim completion based only on a final message or an unrelated Goal.\n- Work on the objective now. If it is incomplete, use tools to finish a coherent unit or obtain decisive evidence; do not stop at an acknowledgement, status, plan, or promise.\n- Preserve the original scope. Before completion, review the full objective and verify it with real evidence, then call ${NODE_MCP.goal.tools.update} with status=completed when available.\n- Adapt and retry after individual failures. Request blocked only after the same blocker persists for three turns and the required additional retry.\n- Use ${NODE_MCP.goal.tools.get} only when you need to reread the authoritative objective or status.\n- After ${NODE_MCP.goal.tools.update} confirms completed or finally blocked, summarize the completed work, verification evidence, remaining issues, and the tool-reported elapsedWallMs converted from milliseconds into a concise readable duration in your final user-facing response. If Codex instead confirms completion with its native Goal, summarize the work without claiming a MAR elapsedWallMs value. Name whether the Goal completed or is finally blocked. MAR elapsedWallMs includes waiting and retries through the status update, not tool execution time or the final response. If blocked returns active for the required retry, continue work instead of claiming a final summary.`;
+${owner}\n- Work on the objective now. If it is incomplete, use tools to finish a coherent unit or obtain decisive evidence; do not stop at an acknowledgement, status, plan, or promise.\n- Preserve the original scope. Before completion, review the full objective and verify it with real evidence, then call ${NODE_MCP.goal.tools.update} with status=completed when available.\n- Adapt and retry after individual failures. Request blocked only after the same blocker persists for three turns and the required additional retry.\n- Use ${NODE_MCP.goal.tools.get} only when you need to reread the authoritative objective or status.\n- After ${NODE_MCP.goal.tools.update} confirms completed or finally blocked, summarize the completed work, verification evidence, remaining issues, and the tool-reported elapsedWallMs converted from milliseconds into a concise readable duration in your final user-facing response.${tools === 'mcp' ? ' If Codex instead confirms completion with its native Goal, summarize the work without claiming a MAR elapsedWallMs value.' : ''} Name whether the Goal completed or is finally blocked. MAR elapsedWallMs includes waiting and retries through the status update, not tool execution time or the final response. If blocked returns active for the required retry, continue work instead of claiming a final summary.`;
     const marker = serializeComposerTag(kind === 'start' ? 'mar_goal_start' : 'mar_goal_continue', {
       objective: goal.objective,
       instruction
@@ -265,4 +274,45 @@ Continue executing this Goal across turns:
     if (current.status !== 'active') throw new Error('GOAL_NOT_ACTIVE');
     return current;
   }
+}
+
+/** The same pending tag and active card are used in both composers. */
+export function goalCommandState(goal?: GoalState): RunnerCommandState {
+  return {
+    commandId: 'goal',
+    active: true,
+    label: 'Goal',
+    detail: goal?.objective.slice(0, 500) ?? null,
+    closable: true,
+    closeInput: goal ? '/goal' : '/goal --clear',
+    ...(goal
+      ? {
+          goal: {
+            id: goal.id,
+            objective: goal.objective,
+            revision: goal.revision,
+            status: goal.status,
+            turns: goal.turns
+          }
+        }
+      : {})
+  };
+}
+const goalReadToolNames = new Set([
+  `${NODE_MCP.goal.name}.${NODE_MCP.goal.tools.get}`,
+  `${NODE_MCP.goal.name}_${NODE_MCP.goal.tools.get}`,
+  `mcp__${NODE_MCP.goal.name}__${NODE_MCP.goal.tools.get}`
+]);
+
+export function isGoalProgressItem(item: unknown, tools: 'mcp' | 'local' = 'mcp'): boolean {
+  if (!isPlainRecord(item) || typeof item.kind !== 'string') return false;
+  if (item.kind === 'command_execution' || item.kind === 'file_change') return true;
+  if (item.kind !== 'tool_call' || !isPlainRecord(item.payload)) return false;
+  const toolName = item.payload.toolName;
+  return (
+    typeof toolName === 'string' &&
+    !(tools === 'local' && toolName === NODE_MCP.goal.tools.get && !item.payload.namespace) &&
+    !goalReadToolNames.has(toolName) &&
+    !(item.payload.namespace === NODE_MCP.goal.name && toolName === NODE_MCP.goal.tools.get)
+  );
 }

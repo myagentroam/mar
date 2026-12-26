@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ComposerCommandPicker from '../composer/ComposerCommandPicker.vue';
+import {
+  createConversationCommands,
+  conversationGoalInput
+} from '../../service/conversation-goal.js';
 import ComposerReferencePicker from '../composer/ComposerReferencePicker.vue';
 import {
   createComposerReferenceService,
@@ -226,16 +231,20 @@ const activeRun = computed(() => {
     ? run
     : undefined;
 });
+const goalStartedAt = computed(() =>
+  props.draft ? undefined : snapshot.value?.queue?.goal?.startedAt
+);
 const clockRun = computed(() => {
   const run = activeRun.value;
   const conversation = snapshot.value?.conversation;
-  if (run === undefined || conversation === undefined) return undefined;
+  const startedAt = goalStartedAt.value ?? run?.startedAt;
+  if (startedAt === undefined || conversation === undefined) return undefined;
   return {
     sessionId: conversation.sessionId,
-    startedAt: run.startedAt
+    startedAt
   };
 });
-const authoritativeWorking = computed(() => activeRun.value !== undefined);
+const authoritativeWorking = computed(() => clockRun.value !== undefined);
 const {
   working: clockWorking,
   workingNow,
@@ -274,7 +283,7 @@ const stopStatus = computed(() => {
     return 'IDLE';
   if (conversation.activity.status === 'CANCELLING' || activeRun.value?.status === 'CANCELLING')
     return 'CANCELLING';
-  return activeRun.value === undefined ? conversation.activity.status : 'RUNNING';
+  return authoritativeWorking.value ? 'RUNNING' : conversation.activity.status;
 });
 // The activity update can confirm Stop before Watch changes the Run status.
 const canReplaceCurrent = computed(
@@ -305,6 +314,21 @@ const inputReadonly = computed(
 const composerReadonly = computed(
   () => inputReadonly.value || actionsBlocked.value || submitting.value
 );
+const queue = computed(() => (props.draft ? undefined : snapshot.value?.queue));
+const commands = createConversationCommands(
+  input,
+  computed(() => !!props.draft),
+  queue
+);
+const { runner } = commands;
+const goalPicker = runner.commandPickerOpen;
+function selectGoal() {
+  runner.acceptPicker({ send: () => void changeGoal('begin') });
+}
+function dismissPickers() {
+  referencePicker.close();
+  runner.dismissPicker();
+}
 const referencePicker = createComposerReferenceService(
   input,
   {
@@ -315,11 +339,13 @@ const referencePicker = createComposerReferenceService(
   references
 );
 watch(composerReadonly, (locked) => {
-  if (locked) referencePicker.close();
+  if (locked) dismissPickers();
 });
 function updateReference(cursor: number) {
   if (composerReadonly.value) return;
+  commands.update(cursor);
   referencePicker.update(cursor);
+  if (referencePicker.open.value) runner.dismissPicker();
   referencePicker.scheduleSearch();
 }
 function selectReference(candidate: ComposerReferenceCandidate) {
@@ -339,6 +365,7 @@ const sendDisabled = computed(
     pendingAttachments.value ||
     failedAttachments.value ||
     !inputHasContent.value ||
+    (runner.activeCommandStates.value.length > 0 && !input.value.trim()) ||
     configurationUpdating.value ||
     modelUnavailable.value
 );
@@ -679,9 +706,25 @@ async function confirmDroppedAttachments(files: readonly File[]): Promise<boolea
 async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
   if (sendDisabled.value) return;
   sentHistory?.reset();
+  const { goal, prompt } = conversationGoalInput(
+    input.value,
+    runner.activeCommandStates.value.length > 0
+  );
+  if (goal === 'begin' || goal === 'clear') {
+    const original = input.value;
+    if ((await changeGoal(goal)) && input.value === original) input.value = '';
+    return;
+  }
   if (props.draft && props.entry) {
     try {
-      if (await props.entry.submit(effortOverride.value, references.value)) emit('started');
+      if (
+        await props.entry.submit(
+          effortOverride.value,
+          references.value,
+          goal === 'start' ? prompt : undefined
+        )
+      )
+        emit('started');
     } catch (error) {
       if (errorCode(error) !== 'CONVERSATION_START_CANCELLED')
         showMessage(conversationErrorMessage(error), 'error', error);
@@ -695,14 +738,15 @@ async function send(intent: ComposerDeliveryIntent = 'SEND'): Promise<void> {
     const clearSubmittedText = chatDraft!.captureSubmission();
     const submittedMessage = messageFingerprint();
     const submittedAttachments = attachments.value;
-    const fingerprint = JSON.stringify({ intent, message: submittedMessage });
+    const fingerprint = JSON.stringify({ intent, goal, message: submittedMessage });
     if (messageIntent?.fingerprint !== fingerprint)
       messageIntent = { fingerprint, clientMessageId: createUuid() };
     submittedIntent = messageIntent;
     emit('submittingMessage');
     await props.workspace.sendMessage({
       historyBody: input.value,
-      prompt: serializeComposerMessage([], input.value, references.value),
+      ...(goal ? { goal } : {}),
+      prompt: serializeComposerMessage([], prompt, references.value),
       attachmentIds: completedAttachmentIds.value,
       clientMessageId: submittedIntent.clientMessageId,
       modelId: selectedModelId.value,
@@ -742,8 +786,8 @@ onMounted(() => {
   );
   unregisterComposerActions = registerComposerShortcuts({
     owner: () => composer.value?.editorElement,
-    canSend: () => !props.mobileViewport && !referencePicker.open.value,
-    canStop: () => canStopCurrent.value && !referencePicker.open.value,
+    canSend: () => !props.mobileViewport && !referencePicker.open.value && !goalPicker.value,
+    canStop: () => canStopCurrent.value && !referencePicker.open.value && !goalPicker.value,
     send: (intent) => {
       void send(intent);
     },
@@ -788,7 +832,33 @@ async function stop(): Promise<void> {
   }
 }
 
-const queue = computed(() => (props.draft ? undefined : snapshot.value?.queue));
+async function changeGoal(goal: 'begin' | 'clear' | 'start', objective?: string) {
+  if (composerReadonly.value) return false;
+  runner.dismissPicker();
+  if (goal === 'begin' && (queue.value?.goal || runner.activeCommandStates.value.length)) {
+    showMessage(translate('goal.alreadyActive'), 'info');
+    return true;
+  }
+  if (props.draft) {
+    if (goal === 'begin') runner.stageDraftCommand(commands.command.value, '/goal');
+    else runner.reset();
+    return true;
+  }
+  try {
+    await props.workspace.sendMessage({
+      goal,
+      prompt: objective ?? (goal === 'clear' ? '/goal --clear' : '/goal'),
+      attachmentIds: [],
+      clientMessageId: createUuid(),
+      modelId: selectedModelId.value,
+      ...(effortOverride.value ? { reasoningEffort: effortOverride.value } : {})
+    });
+    return true;
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+    return false;
+  }
+}
 const editor = createComposerQueueService();
 const { editingContent, editingQueueItemId, draggingQueueItemId } = editor;
 watch(
@@ -871,6 +941,7 @@ function conversationErrorMessage(error: unknown): string {
   switch (errorCode(error)) {
     case 'NODE_OFFLINE':
       return translate('conversationActivity.nodeOffline');
+    case 'COMPOSER_MESSAGE_TOO_LARGE':
     case 'SECRET_NOT_FOUND':
     case 'UPLOAD_CANCELLED':
     case 'COMPOSER_IMAGE_CONVERSION_FAILED':
@@ -932,13 +1003,26 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     input: input.value,
     onInput: (cursor, source) => {
       sentHistory?.reset();
-      if (source === 'paste') referencePicker.close();
+      if (source === 'paste') dismissPickers();
       else updateReference(cursor);
     },
     onCursor: updateReference,
-    onDismissPickers: referencePicker.close,
+    onDismissPickers: dismissPickers,
     onKeydown: (event, replace) => {
       if (event.defaultPrevented) return;
+      if (goalPicker.value) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          runner.dismissPicker();
+          return;
+        }
+        runner.onKeydown(event);
+        if (event.key === 'Enter' && !props.mobileViewport && !event.shiftKey && !event.altKey) {
+          event.preventDefault();
+          selectGoal();
+          return;
+        }
+      }
       if (referencePicker.open.value) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -975,7 +1059,8 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     readonly: inputReadonly.value,
     dropTarget: draggingAttachments.value,
     mobileViewport: props.mobileViewport,
-    commandStates: [],
+    commandStates: runner.activeCommandStates.value,
+    onCloseCommand: () => void changeGoal('clear'),
     loading: configurationUpdating.value || props.workspace.templateChanging.value,
     submitting: submitting.value,
     skillTokens: [],
@@ -1018,6 +1103,23 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     :composer="composerBindings"
   >
     <template #picker>
+      <ComposerCommandPicker
+        v-if="goalPicker"
+        open
+        :commands="runner.visibleCommands.value"
+        :skills="[]"
+        :quick-prompts="[]"
+        :quick-prompts-loading="false"
+        :quick-prompts-failed="false"
+        picker-kind="runner"
+        :skills-enabled="false"
+        :skills-loading="false"
+        :skills-failed="false"
+        :active-index="0"
+        :loading="false"
+        :failed="false"
+        @select="selectGoal"
+      />
       <ComposerReferencePicker
         :open="referencePicker.open.value"
         :candidates="referencePicker.candidates.value"
@@ -1035,12 +1137,14 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     </template>
     <template #queue>
       <ComposerQueue
-        v-if="queue?.items.length"
+        v-if="queue && (queue.items.length || queue.goal?.goal)"
         :key="selectedSubmissionContext ?? ''"
         :items="queue.items"
         :paused="queue.paused"
         :loading="composerReadonly"
-        :goal="undefined"
+        :goal="queue.goal"
+        @save-goal="changeGoal('start', $event)"
+        @clear-goal="changeGoal('clear')"
         :editing-queue-item-id="editingQueueItemId"
         :editing-content="editingContent"
         @drag-start="draggingQueueItemId = $event"

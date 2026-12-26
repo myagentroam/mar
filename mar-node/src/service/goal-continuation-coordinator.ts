@@ -1,6 +1,6 @@
 import type { RunnerExecutionContext } from '../runner/execution-context.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
-import { composerVisibleText, type RunnerCommandState } from '@myagentroam/protocol';
+import { composerVisibleText } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../session/contracts.js';
 import type { NodeDatabase } from '../database.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
@@ -8,8 +8,14 @@ import type { CommandStateStore } from '../runner-command-engine.js';
 import { nodeLog } from '../operational.js';
 import { isPlainRecord } from '../util/records.js';
 import { safeErrorCode } from '../util/safe-error.js';
-import { NODE_MCP } from '../mcp/naming.js';
-import { type GoalRuntime, type GoalExitSummary, type GoalState } from './goal-runtime.js';
+
+import {
+  goalCommandState,
+  isGoalProgressItem,
+  type GoalRuntime,
+  type GoalExitSummary,
+  type GoalState
+} from './goal-runtime.js';
 import type {
   ContinuousRunCoordinator,
   ExecutionStop,
@@ -276,7 +282,7 @@ export class GoalContinuationCoordinator {
     }
     const prepared = this.prepareGoalSession(session);
     this.options.queue().removeGoalQueue(session.id);
-    this.options.commands.set(session.id, this.pendingGoalCommandState());
+    this.options.commands.set(session.id, goalCommandState());
     this.options.emitSession(prepared.session);
     return {
       session: this.options.present(prepared.session),
@@ -686,7 +692,7 @@ export class GoalContinuationCoordinator {
     if (!activated || !this.goalGenerationCurrent(session.id, goal)) return;
     this.options.goals.clear(session.id);
     this.finishIdleGoalRun(session.id, 'FAILED');
-    this.options.commands.set(session.id, this.pendingGoalCommandState());
+    this.options.commands.set(session.id, goalCommandState());
     this.options.emitSession(session);
   }
 
@@ -750,56 +756,13 @@ export class GoalContinuationCoordinator {
     return { session: prepared, changed };
   }
 
-  private pendingGoalCommandState(): RunnerCommandState {
-    return {
-      commandId: 'goal',
-      active: true,
-      label: 'Goal',
-      detail: null,
-      closable: true,
-      closeInput: '/goal --clear'
-    };
-  }
-
   publishGoalState(session: NodeAgentSession, goal: GoalState): void {
     if (goal.status !== 'active') {
       this.options.commands.clear(session.id, 'goal');
       this.options.emitSession(session);
       return;
     }
-    this.options.commands.set(session.id, {
-      commandId: 'goal',
-      active: goal.status === 'active',
-      label: 'Goal',
-      detail: goal.objective.slice(0, 500),
-      closable: true,
-      closeInput: '/goal',
-      goal: {
-        id: goal.id,
-        objective: goal.objective,
-        revision: goal.revision,
-        status: goal.status,
-        turns: goal.turns
-      }
-    });
+    this.options.commands.set(session.id, goalCommandState(goal));
     this.options.emitSession(session);
   }
-}
-
-const goalReadToolNames = new Set([
-  `${NODE_MCP.goal.name}.${NODE_MCP.goal.tools.get}`,
-  `${NODE_MCP.goal.name}_${NODE_MCP.goal.tools.get}`,
-  `mcp__${NODE_MCP.goal.name}__${NODE_MCP.goal.tools.get}`
-]);
-
-function isGoalProgressItem(item: unknown): boolean {
-  if (!isPlainRecord(item) || typeof item.kind !== 'string') return false;
-  if (item.kind === 'command_execution' || item.kind === 'file_change') return true;
-  if (item.kind !== 'tool_call' || !isPlainRecord(item.payload)) return false;
-  const toolName = item.payload.toolName;
-  return (
-    typeof toolName === 'string' &&
-    !goalReadToolNames.has(toolName) &&
-    !(item.payload.namespace === NODE_MCP.goal.name && toolName === NODE_MCP.goal.tools.get)
-  );
 }

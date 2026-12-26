@@ -739,6 +739,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     }
   }
   async function sendMessage(input: {
+    readonly goal?: 'begin' | 'start' | 'clear';
     readonly historyBody?: string;
     readonly prompt: string;
     readonly attachmentIds: readonly string[];
@@ -746,9 +747,13 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     readonly modelId?: string;
     readonly reasoningEffort?: MarAgentReasoningEffort;
     readonly deliveryIntent?: ComposerDeliveryIntent;
-  }): Promise<NonNullable<ConversationSnapshot['run']> | { queueItemId: string }> {
+  }): Promise<
+    NonNullable<ConversationSnapshot['run']> | { queueItemId: string } | { goalAccepted: true }
+  > {
     const context = requireWriteContext();
     // Both first and subsequent sends bind to the original chat, never the selection at reply time.
+    if (input.goal === 'start' && input.prompt.length > 20_000)
+      throw new Error('COMPOSER_MESSAGE_TOO_LARGE');
     const recordSend = options.composerSendHistory?.captureConversationSubmission(context);
     function accepted<T>(result: T): T {
       if (input.historyBody !== undefined) recordSend?.(input.clientMessageId, input.historyBody);
@@ -764,16 +769,26 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
         body: JSON.stringify({
           clientMessageId: input.clientMessageId,
           prompt: input.prompt,
+          goal: input.goal,
           miniAppPalette: miniAppPalette(),
           attachmentIds: [...input.attachmentIds],
           ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
           reasoningEffort: input.reasoningEffort,
           // Ordinary sends leave the start-or-queue decision to Node.
-          ...(input.deliveryIntent === 'REPLACE_CURRENT'
+          ...(!input.goal && input.deliveryIntent === 'REPLACE_CURRENT'
             ? { deliveryIntent: input.deliveryIntent }
             : {})
         })
       });
+      if (
+        input.goal &&
+        record(response) &&
+        exactKeys(response, ['conversation', 'goalAccepted']) &&
+        response.goalAccepted === true
+      ) {
+        parseConversationResponse({ conversation: response.conversation }, context, false);
+        return accepted({ goalAccepted: true as const });
+      }
       if (record(response) && exactKeys(response, ['conversation', 'queueItemId'])) {
         parseConversationResponse({ conversation: response.conversation }, context, false);
         if (typeof response.queueItemId !== 'string' || !response.queueItemId)

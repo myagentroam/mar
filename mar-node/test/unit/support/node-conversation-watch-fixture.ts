@@ -112,11 +112,14 @@ export async function watchFixture(
     rollback: vi.fn<ConversationRuntime['rollback']>(async () => ({
       lastActivityAt: 2_000
     })),
-    startRun: vi.fn<ConversationRuntime['startRun']>(async () => ({
-      run: { id: 'run-1', status: 'RUNNING', startedAt: 2_000, completedAt: null },
-      completion,
-      cancel: vi.fn(() => true)
-    })),
+    startRun: vi.fn<ConversationRuntime['startRun']>(async (input) => {
+      if (input.goal) input.reserveExecution?.();
+      return {
+        run: { id: 'run-1', status: 'RUNNING', startedAt: 2_000, completedAt: null },
+        completion,
+        cancel: vi.fn(() => true)
+      };
+    }),
     releaseSession: vi.fn<ConversationRuntime['releaseSession']>(async () => undefined)
   } satisfies ConversationRuntime;
   const frames: Array<Record<string, unknown>> = [];

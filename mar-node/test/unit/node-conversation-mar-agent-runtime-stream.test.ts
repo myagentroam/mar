@@ -522,6 +522,77 @@ describe('MAR Agent hosted conversation runtime', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+  it.each([false, true])('exposes scoped hosted Goal tools with code mode %s', async (codeMode) => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-chat-goal-'));
+    let round = 0;
+    const updates: string[] = [];
+    const runtime = new MarAgentConversationRuntime({
+      generateTitle: async () => undefined,
+      createAgent: (options) =>
+        createAgentWithAdapter(options, (configuration) => ({
+          configuration,
+          async *start(request): AsyncIterable<ModelEvent> {
+            if (round++ === 0) {
+              const input = { status: 'completed' };
+              yield {
+                type: 'client_tool.call',
+                callId: 'goal-finish',
+                name: codeMode ? 'run_code' : 'update_goal',
+                arguments: codeMode
+                  ? {
+                      code: `observe.result(await tools.update_goal(${JSON.stringify(input)}));`,
+                      permission: null
+                    }
+                  : input
+              };
+              yield { type: 'completed', reason: 'tool_use' };
+              return;
+            }
+            expect(JSON.stringify(request.messages)).toContain('elapsedWallMs');
+            yield { type: 'text.completed', itemId: 'answer', text: 'Done.' };
+            yield { type: 'completed', reason: 'completed' };
+          }
+        }))
+    });
+    try {
+      const workspaceDirectory = join(root, 'workspace');
+      await mkdir(workspaceDirectory);
+      const base = {
+        conversationId: 'chat',
+        workspaceDirectory,
+        homeDirectory: join(root, 'home'),
+        systemInstruction: 'Hosted.',
+        models: [{ ...model, codeMode }],
+        pathMounts: [],
+        processExecutor: directLocalProcessExecutor
+      };
+      const { sessionId } = await runtime.createSession({ ...base, defaultModelId: model.id });
+      const handle = await runtime.startRun({
+        ...base,
+        sessionId,
+        clientMessageId: 'goal',
+        prompt: 'Verify.',
+        userPrompt: 'Verify.',
+        attachmentIds: [],
+        access: 'auto',
+        modelId: model.id,
+        temporaryDirectory: root,
+        webAccess: false,
+        goal: {
+          get: () => ({ status: 'active' }),
+          update: (status) => {
+            updates.push(status);
+            return { status, elapsedWallMs: 12 };
+          }
+        }
+      });
+      await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
+      expect(updates).toEqual(['completed']);
+    } finally {
+      await runtime.dispose();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('keeps work-shaped JSON as ordinary user input without changing tools', async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-review-'));
     const rounds: { tools: string[]; messages: string[] }[] = [];

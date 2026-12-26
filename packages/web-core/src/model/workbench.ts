@@ -50,22 +50,7 @@ export interface Workspace {
   readonly gitSummary?: { readonly branch: string | null };
 }
 
-export interface RunnerCommandState {
-  readonly commandId: string;
-  readonly active: boolean;
-  readonly label: string;
-  readonly detail: string | null;
-  readonly closable: boolean;
-  readonly closeInput: string | null;
-  readonly goal?: {
-    readonly id: string;
-    readonly objective: string;
-    readonly revision: number;
-    readonly status: 'active' | 'completed' | 'blocked';
-    readonly turns?: number;
-  };
-  readonly continuation?: { readonly label: string; readonly prompt: string } | null;
-}
+export type RunnerCommandState = Readonly<import('@myagentroam/protocol').RunnerCommandState>;
 
 export interface GoalExitSummary {
   readonly status: 'removed' | 'stopped';

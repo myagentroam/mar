@@ -40,8 +40,8 @@ export function removeSlashCommandAtCursor(value: string, cursor = value.length)
 export function createRunnerInteractionService(options: {
   readonly input: Ref<string>;
   readonly draftSessionOpen: Readonly<Ref<boolean>>;
-  readonly selectedSession: Readonly<Ref<Session | undefined>>;
-  readonly profile: Readonly<Ref<RunnerProfile | undefined>>;
+  readonly selectedSession: Readonly<Ref<Pick<Session, 'commandStates'> | undefined>>;
+  readonly profile: Readonly<Ref<Pick<RunnerProfile, 'commands'> | undefined>>;
   readonly commandAvailable?: (command: RunnerCommand) => boolean;
   readonly skills?: Readonly<Ref<readonly EffectiveWorkspaceSkill[]>>;
   readonly quickPrompts?: Readonly<Ref<readonly QuickPrompt[]>>;

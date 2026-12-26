@@ -40,6 +40,7 @@ interface FirstMessageSubmission {
     rememberConversation(conversation: ConversationSnapshot['conversation']): void;
     readonly uploadFile: UploadConversationFile;
     sendMessage(input: {
+      readonly goal?: 'start';
       readonly historyBody: string;
       readonly prompt: string;
       readonly attachmentIds: readonly string[];
@@ -87,7 +88,8 @@ export interface ConversationEntryService {
   retryAttachment(id: string): Promise<void>;
   submit(
     reasoningEffort?: MarAgentReasoningEffort,
-    references?: readonly ComposerReference[]
+    references?: readonly ComposerReference[],
+    objective?: string
   ): Promise<boolean>;
   suspend(): void;
   resume(): void;
@@ -242,7 +244,8 @@ export function createConversationEntryService(
 
   async function submit(
     reasoningEffort?: MarAgentReasoningEffort,
-    references: readonly ComposerReference[] = []
+    references: readonly ComposerReference[] = [],
+    objective?: string
   ): Promise<boolean> {
     if (
       submitting.value ||
@@ -278,10 +281,10 @@ export function createConversationEntryService(
       requireCurrent();
       const current = submission.workspace.snapshot.value!;
       if (current.models.length === 0) throw new Error('CONVERSATION_MODEL_REQUIRED');
+      const body = objective ?? submittedPrompt;
       const input = {
-        prompt: references.length
-          ? serializeComposerMessage([], submittedPrompt, references)
-          : submittedPrompt,
+        ...(objective !== undefined ? { goal: 'start' as const } : {}),
+        prompt: references.length ? serializeComposerMessage([], body, references) : body,
         attachmentIds: attachments.value.flatMap((attachment) =>
           attachment.fileId === undefined ? [] : [attachment.fileId]
         ),
