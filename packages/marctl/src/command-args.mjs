@@ -17,13 +17,16 @@ export async function withCommandSignals(run) {
 }
 
 export async function resolveNodeId(client, reference, translate = createTranslator()) {
-  const nodes = await client.listNodes();
+  return matchNode(await client.listNodes(), reference, translate).id;
+}
+
+export function matchNode(nodes, reference, translate) {
   const byId = nodes.find((node) => node.id === reference);
-  if (byId) return byId.id;
+  if (byId) return byId;
   const matches = nodes.filter((node) => node.displayName === reference);
   if (matches.length > 1) throw new MarctlError(translate('errors.nodeNameAmbiguous'));
   if (matches.length === 0) throw new MarctlError(translate('errors.nodeNotFound'));
-  return matches[0].id;
+  return matches[0];
 }
 
 export function parseArgs(argv, translate = createTranslator()) {
@@ -35,6 +38,10 @@ export function parseArgs(argv, translate = createTranslator()) {
   let help = false;
   let version = false;
   let preserve = false;
+  let recursive = false;
+  let noStdin = false;
+  let noPty = false;
+  let connectionTimeoutMs;
   let noReuse = false;
   let forward;
   let forwardOnly = false;
@@ -54,7 +61,7 @@ export function parseArgs(argv, translate = createTranslator()) {
       version = true;
       continue;
     }
-    if (!separator && argument === '--') {
+    if (!separator && argument === '--' && !(command === 'ssh' && remoteArgs.length)) {
       separator = true;
       continue;
     }
@@ -78,10 +85,21 @@ export function parseArgs(argv, translate = createTranslator()) {
       continue;
     }
     if (command === 'ssh' && !separator && nodeId === undefined) {
+      if (argument.startsWith('-o')) {
+        const value = argument.slice(2) || argv[++index];
+        if (/^BatchMode=yes$/iu.test(value)) continue;
+        const timeout = /^ConnectTimeout=(\d+)$/iu.exec(value);
+        if (!timeout || Number(timeout[1]) < 1 || Number(timeout[1]) > 2147483)
+          throw unsupportedSshOption(argument, translate);
+        connectionTimeoutMs = Number(timeout[1]) * 1000;
+        continue;
+      }
       // Like SSH, options without a value can be grouped before an option that takes one.
-      const options = argument.length > 1 && /^-([fN]*)(?:([LR])(.*))?$/u.exec(argument);
+      const options = argument.length > 1 && /^-([fNTn]*)(?:([LR])(.*))?$/u.exec(argument);
       if (options) {
         const [, flags, direction, inline] = options;
+        noStdin ||= flags.includes('n');
+        noPty ||= flags.includes('T');
         background ||= flags.includes('f');
         forwardOnly ||= flags.includes('N');
         if (direction !== undefined) {
@@ -94,8 +112,9 @@ export function parseArgs(argv, translate = createTranslator()) {
     }
     if (command === 'scp') {
       if (!separator && argument.startsWith('-') && argument !== '-') {
-        if (!/^-[pq]+$/u.test(argument))
+        if (!/^-[pqr]+$/u.test(argument))
           throw new MarctlError(translate('errors.scpOptionsUnsupported'));
+        if (argument.includes('r')) recursive = true;
         if (argument.includes('p')) preserve = true;
         continue;
       }
@@ -117,7 +136,14 @@ export function parseArgs(argv, translate = createTranslator()) {
   if (help) return { help: true, ...(command === undefined ? {} : { command }) };
   if (version || command === 'version') return { version: true };
   if (forwardOnly || forward !== undefined || background) {
-    if (!forwardOnly || !forward || !nodeId || remoteArgs.length !== 0 || noReuse)
+    if (
+      !forwardOnly ||
+      !forward ||
+      !nodeId ||
+      remoteArgs.length !== 0 ||
+      noReuse ||
+      connectionTimeoutMs !== undefined
+    )
       throw new MarctlError(translate('errors.tcpForwardArguments'));
     return { command, nodeId, forward, ...(background ? { background } : {}) };
   }
@@ -125,19 +151,25 @@ export function parseArgs(argv, translate = createTranslator()) {
   const relayOptions = noReuse ? { noReuse: true } : {};
   if (command === 'computer' && nodeId && remoteArgs.length === 1 && remoteArgs[0])
     return { command, nodeId, directory: remoteArgs[0], ...relayOptions };
-  if (command === 'scp' && nodeId !== undefined && remoteArgs.length === 1)
+  if (command === 'scp' && nodeId !== undefined && remoteArgs.length >= 1)
     return {
       command,
       source: nodeId,
-      destination: remoteArgs[0],
+      destination: remoteArgs.at(-1),
+      ...(remoteArgs.length > 1 ? { additionalSources: remoteArgs.slice(0, -1) } : {}),
+      ...(recursive ? { recursive } : {}),
       preserve,
       ...relayOptions
     };
+  if ((noPty || noStdin) && !remoteArgs.length)
+    throw new MarctlError(translate('errors.sshCommandRequired'));
   if (command === 'ssh' && nodeId !== undefined && nodeId !== '')
     return {
       command,
       nodeId,
       ...relayOptions,
+      ...(noStdin ? { noStdin } : {}),
+      ...(connectionTimeoutMs ? { connectionTimeoutMs } : {}),
       ...(remoteArgs.length === 0
         ? {}
         : { remoteCommand: remoteArgs.length === 1 ? remoteArgs[0] : remoteArgs.join(' ') })

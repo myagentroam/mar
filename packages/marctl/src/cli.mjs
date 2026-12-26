@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { readFile } from 'node:fs/promises';
 import { MarctlClient } from './client.mjs';
 import { loadConfig } from './config.mjs';
@@ -8,7 +9,7 @@ import { startBackgroundTcpForward } from './tcp-forward-background.mjs';
 import { runTcpForward, tcpForwardAddress } from './tcp-forward.mjs';
 import { runScp } from './scp.mjs';
 import { runComputer } from './computer.mjs';
-import { parseArgs, resolveNodeId, withCommandSignals } from './command-args.mjs';
+import { parseArgs, resolveNodeId, matchNode, withCommandSignals } from './command-args.mjs';
 export { parseArgs, resolveNodeId };
 import { runSessionCommand, sessionExitCode } from './sessions.mjs';
 
@@ -52,6 +53,7 @@ export async function main(
       client ??
       new MarctlClient({
         ...config,
+        requestTimeoutMs: args.connectionTimeoutMs,
         translate,
         reuseTerminalConnections: WebSocketClass === undefined && !args.noReuse
       });
@@ -89,13 +91,19 @@ export async function main(
       return 0;
     }
     if (args.command === 'scp') {
+      // Resolve the entire batch from one consistent view, including offline names.
+      let nodes;
       return await withCommandSignals((signal) =>
         runScp({
           source: args.source,
+          localNodeId: env.MAR_CTL_NODE_ID,
+          additionalSources: args.additionalSources,
+          recursive: args.recursive,
           destination: args.destination,
           preserve: args.preserve,
           client: marctlClient,
-          resolveNodeId: (reference) => resolveNodeId(marctlClient, reference, translate),
+          resolveNode: async (reference) =>
+            matchNode(await (nodes ??= marctlClient.listNodes()), reference, translate),
           translate,
           signal
         })
@@ -149,7 +157,8 @@ export async function main(
         client: marctlClient,
         nodeId,
         command: args.remoteCommand,
-        stdin,
+        connectionTimeoutMs: args.connectionTimeoutMs,
+        stdin: args.noStdin ? Readable.from([]) : stdin,
         stdout,
         stderr,
         translate,
@@ -202,13 +211,13 @@ export async function main(
         .filter(Boolean)
         .join(', ');
       writeLine(stderr, `${program}: ${error.message}${diagnostics ? ` [${diagnostics}]` : ''}`);
-      return 1;
+      return 255;
     }
     writeLine(
       stderr,
       `${program}: ${error instanceof MarctlError ? error.message : translate('errors.commandFailed')}`
     );
-    return 1;
+    return argv[0] === 'ssh' && !args?.forward ? 255 : 1;
   }
 }
 

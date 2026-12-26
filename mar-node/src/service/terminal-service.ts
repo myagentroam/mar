@@ -1,4 +1,3 @@
-import { isAbsolute } from 'node:path';
 import { terminalCopySchema } from '@myagentroam/protocol';
 import type { NodeDatabase } from '../database.js';
 import type { NodeOperationHandler } from '../application/node-operation-contracts.js';
@@ -36,7 +35,8 @@ export class TerminalService {
     private readonly terminalManager: TerminalManager,
     private readonly retainEnvironment?: (
       environment: Readonly<Record<string, string>>
-    ) => () => void
+    ) => () => void,
+    private readonly localNodeId?: () => string | undefined
   ) {
     this.streams = new TerminalStreamService(terminalManager);
     terminalManager.onSummary((summary) => {
@@ -95,7 +95,7 @@ export class TerminalService {
     const userId = requireUserId(data);
     const { copy } = data as Record<string, unknown>;
     const parsed = terminalCopySchema.safeParse(copy);
-    if (!parsed.success || !isAbsolute(parsed.data.path)) throw new Error('SCP_OPEN_INVALID');
+    if (!parsed.success) throw new Error('SCP_OPEN_INVALID');
     const terminal = this.terminalManager.openCopy(parsed.data);
     this.terminalOwners.set(terminal.id, { userId });
     return { terminal };
@@ -129,12 +129,18 @@ export class TerminalService {
     }
     const release = this.retainEnvironment?.(secretEnvironment);
     try {
+      // The CLI needs the actual local Node for self-copy detection, not for authorization.
+      const nodeId = this.localNodeId?.();
       const options = {
         rows: input.rows,
         cols: input.cols,
         profileId: input.profileId,
         workspaceId: typeof input.workspaceId === 'string' ? input.workspaceId : null,
-        environment: { ...secretEnvironment, MAR_CTL_CONTEXT_REQUIRED: '1' },
+        environment: {
+          ...secretEnvironment,
+          MAR_CTL_CONTEXT_REQUIRED: '1',
+          ...(nodeId ? { MAR_CTL_NODE_ID: nodeId } : {})
+        },
         ...(cwd === undefined ? {} : { cwd })
       };
       const terminal = commandMode

@@ -21,16 +21,18 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { resolveNodeId } from '../../src/cli.mjs';
+import { main, resolveNodeId } from '../../src/cli.mjs';
 import { MarctlClient } from '../../src/client.mjs';
+import { copyTree } from '../../src/scp-copy.mjs';
 import { runScp } from '../../src/scp.mjs';
-import { parseScpEndpoint, scpSourceBasename } from '../../src/scp-endpoint.mjs';
+import { parseScpEndpoint, scpSourceSelection } from '../../src/scp-endpoint.mjs';
 import { createTranslator } from '../../src/i18n/index.mjs';
 
 const translate = createTranslator();
 const workerPath = fileURLToPath(new URL('../../src/scp-worker.cjs', import.meta.url));
 
 function fakeNodeClient({
+  cwd,
   corrupt = false,
   closeAfterExit = false,
   onCreate,
@@ -67,6 +69,7 @@ function fakeNodeClient({
     start() {
       started += 1;
       const child = spawn(process.execPath, [workerPath, JSON.stringify(this.terminal.copy)], {
+        cwd,
         stdio: ['pipe', 'pipe', 'pipe']
       });
       this.terminal.child = child;
@@ -154,13 +157,14 @@ function fakeNodeClient({
   };
 }
 
-function copy(client, source, destination) {
+function copy(client, source, destination, options = {}) {
   return runScp({
+    ...options,
     source,
     destination,
     client,
     WebSocketClass: class {},
-    resolveNodeId: (host) => resolveNodeId(client, host, translate),
+    resolveNode: async (host) => ({ id: await resolveNodeId(client, host, translate) }),
     translate
   });
 }
@@ -198,14 +202,17 @@ test('parses absolute Node paths and local paths without interpreting commands',
 });
 
 test('resolves source basenames using POSIX and Windows path syntax', () => {
-  assert.equal(scpSourceBasename('/var/tmp/artifact.bin'), 'artifact.bin');
-  assert.equal(scpSourceBasename('C:\\Users\\vito\\artifact.bin'), 'artifact.bin');
-  assert.equal(scpSourceBasename('\\\\server\\share\\folder\\artifact.bin'), 'artifact.bin');
-  assert.equal(scpSourceBasename('/tmp/linux\\filename.bin'), 'linux\\filename.bin');
-  assert.throws(() => scpSourceBasename('\\\\server\\share\\folder\\'), /Invalid source filename/);
-  assert.equal(scpSourceBasename('C:/Users/vito/artifact.bin'), 'artifact.bin');
-  assert.throws(() => scpSourceBasename('/var/tmp/'), /Invalid source filename/);
-  assert.throws(() => scpSourceBasename('C:\\Users\\vito\\'), /Invalid source filename/);
+  assert.equal(scpSourceSelection('/var/tmp/artifact.bin').basename, 'artifact.bin');
+  assert.equal(scpSourceSelection('C:\\Users\\vito\\artifact.bin').basename, 'artifact.bin');
+  assert.equal(
+    scpSourceSelection('\\\\server\\share\\folder\\artifact.bin').basename,
+    'artifact.bin'
+  );
+  assert.equal(scpSourceSelection('/tmp/linux\\filename.bin').basename, 'linux\\filename.bin');
+  assert.throws(() => scpSourceSelection('\\\\server\\share\\folder\\'), /Invalid source filename/);
+  assert.equal(scpSourceSelection('C:/Users/vito/artifact.bin').basename, 'artifact.bin');
+  assert.throws(() => scpSourceSelection('/var/tmp/'), /Invalid source filename/);
+  assert.throws(() => scpSourceSelection('C:\\Users\\vito\\'), /Invalid source filename/);
 });
 
 test('copies binary files local-to-Node, Node-to-local and Node-to-Node with default overwrite', async () => {
@@ -483,7 +490,7 @@ test('preserves source mode and timestamps with standard -p semantics', async ()
         preserve: true,
         client,
         WebSocketClass: class {},
-        resolveNodeId: (host) => resolveNodeId(client, host, translate),
+        resolveNode: async (host) => ({ id: await resolveNodeId(client, host, translate) }),
         translate
       }),
       0
@@ -550,7 +557,7 @@ test(
           destination: target,
           client,
           WebSocketClass: class {},
-          resolveNodeId: async (host) => host,
+          resolveNode: async (host) => ({ id: host }),
           translate,
           signal: controller.signal
         }),
@@ -723,7 +730,7 @@ test('cancels Node resolution promptly and ignores its late result', async () =>
     destination: '/tmp/marctl-scp-destination',
     client,
     WebSocketClass: class {},
-    resolveNodeId: () => {
+    resolveNode: () => {
       markResolutionStarted();
       return new Promise((resolve) => {
         releaseResolution = resolve;
@@ -770,7 +777,7 @@ for (const remoteSide of ['source', 'target'])
           destination: remoteSide === 'target' ? `linux://${destination}` : destination,
           client,
           WebSocketClass: class {},
-          resolveNodeId: async (host) => host,
+          resolveNode: async (host) => ({ id: host }),
           translate,
           signal: signals.signal
         }),
@@ -812,7 +819,7 @@ test(
         destination: `linux://${path.join(dir, 'destination')}`,
         client,
         WebSocketClass: class {},
-        resolveNodeId: async (host) => host,
+        resolveNode: async (host) => ({ id: host }),
         translate,
         signal: signals.signal
       });
@@ -1375,5 +1382,275 @@ test(
       await new Promise((resolve) => server.close(resolve));
       await rm(dir, { recursive: true, force: true });
     }
+  }
+);
+
+test('distinguishes explicit single-letter Nodes, home paths and local colon names', () => {
+  for (const [value, host, file] of [
+    ['a:///tmp/a', 'a', '/tmp/a'],
+    ['dev:', 'dev', '.'],
+    ['dev:~/a', 'dev', '~/a'],
+    ['dev:./a', 'dev', './a']
+  ])
+    assert.deepEqual(parseScpEndpoint(value), { host, path: file });
+  assert.equal(parseScpEndpoint('./local:name').host, undefined);
+  assert.equal(parseScpEndpoint('C:/tmp/a').host, undefined);
+});
+
+test('streams a directory including empty entries, multiple sources and remote leaf matches', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-tree-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const src = path.join(root, 'source dir'),
+    dest = path.join(root, 'out'),
+    nested = path.join(src, 'empty');
+  await mkdir(nested, { recursive: true });
+  const file = path.join(src, 'one.log'),
+    other = path.join(src, 'two.log');
+  await writeFile(file, Buffer.alloc(500000, 9));
+  await writeFile(other, 'two');
+  await writeFile(path.join(src, '.hidden'), 'secret');
+  const client = fakeNodeClient();
+  await copy(client, src + '/', `linux:${dest}`, { recursive: true, preserve: true });
+  assert.deepEqual(await readdir(path.join(dest, 'empty')), []);
+  assert.deepEqual(await readFile(path.join(dest, 'one.log')), await readFile(file));
+  assert.equal(await readFile(path.join(dest, '.hidden'), 'utf8'), 'secret');
+  await copy(client, `linux:${dest}/*.log`, nested);
+  assert.deepEqual((await readdir(nested)).sort(), ['one.log', 'two.log']);
+  await copy(client, file, `linux:${dest}/empty`, { additionalSources: [other] });
+  assert.deepEqual((await readdir(path.join(dest, 'empty'))).sort(), ['one.log', 'two.log']);
+  await assert.rejects(copy(client, file, `linux:${other}`, { additionalSources: [other] }));
+  assert.equal(await readFile(other, 'utf8'), 'two');
+  await assert.rejects(copy(client, `linux:${dest}/*.missing`, nested));
+  await assert.rejects(copy(client, `linux:${src}`, `linux:${nested}`, { recursive: true }));
+  await symlink(dest, path.join(src, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(copy(client, src, `linux:${dest}`, { recursive: true }));
+});
+
+test('rejects nested target links and preserves previously published files on partial failure', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-links-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const tree = path.join(root, 'tree'),
+    out = path.join(root, 'out'),
+    child = path.join(tree, 'child');
+  await mkdir(child, { recursive: true });
+  await mkdir(path.join(out, 'tree'), { recursive: true });
+  await writeFile(path.join(child, 'test'), 'test');
+  await symlink(
+    root,
+    path.join(out, 'tree', 'child'),
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  const client = fakeNodeClient();
+  await assert.rejects(copy(client, tree, 'linux:' + out, { recursive: true }));
+  await assert.rejects(readFile(path.join(root, 'test')), { code: 'ENOENT' });
+  await assert.rejects(
+    copy(client, path.join(child, 'test'), 'linux:' + out, {
+      additionalSources: [path.join(root, 'missing')]
+    }),
+    /ENOENT/
+  );
+  assert.equal(await readFile(path.join(out, 'test'), 'utf8'), 'test');
+});
+
+test('does not recursively upload a directory into its own local Node subtree', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'marscp-self-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'inside');
+  await assert.rejects(
+    copy(fakeNodeClient(), dir, `linux:${target}`, { recursive: true, localNodeId: 'node-linux' })
+  );
+  assert.deepEqual(await readdir(dir), []);
+});
+
+test('rejects a peer-supplied parent path before creating a tree entry', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'marscp-entry-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'root');
+  await mkdir(root);
+  const child = spawn(process.execPath, [
+    workerPath,
+    JSON.stringify({ mode: 'receive', path: root, directory: true, preserve: false })
+  ]);
+  const errors = [];
+  child.stderr.on('data', (chunk) => errors.push(chunk));
+  const record = Buffer.from(
+    JSON.stringify({ type: 'directory', name: '../outside', atime: 0, mtime: 0, mode: 448 })
+  );
+  const header = Buffer.alloc(2);
+  header.writeUInt16BE(record.length);
+  child.stdin.end(Buffer.concat([header, record]));
+  const [code] = await once(child, 'close');
+  assert.equal(code, 1);
+  assert.match(Buffer.concat(errors).toString(), /SCP_SOURCE_FILENAME_INVALID/);
+  assert.deepEqual(await readdir(dir), ['root']);
+});
+
+test('interprets relative source names using the source Node platform', () => {
+  assert.equal(scpSourceSelection('reports\\part.txt', false, 'windows').basename, 'part.txt');
+  assert.equal(
+    scpSourceSelection('reports\\part.txt', false, 'linux').basename,
+    'reports\\part.txt'
+  );
+  assert.equal(scpSourceSelection('reports\\logs\\', true, 'win32').basename, 'logs');
+});
+
+test('rejects unrequested directory records before forwarding or creating files', async () => {
+  const body = Buffer.from(
+    JSON.stringify({ type: 'directory', name: 'one.log', mode: 448, atime: 0, mtime: 0 })
+  );
+  const header = Buffer.alloc(2);
+  header.writeUInt16BE(body.length);
+  const source = { read: async (n) => (n === 2 ? header : body) };
+  const target = { send: () => assert.fail('forwarded an unrequested directory') };
+  await assert.rejects(
+    copyTree(source, target, '*.log', { pattern: true, recursive: false }),
+    /Unexpected copy directory/
+  );
+});
+
+test('keeps recursive paths through existing parents but rejects missing parents before dot-dot', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-parent-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = path.join(root, 'src');
+  await mkdir(source);
+  await writeFile(path.join(source, 'ok'), 'data');
+  const client = fakeNodeClient();
+  await assert.rejects(copy(client, source, `linux:${root}/missing/../out`, { recursive: true }));
+  await assert.rejects(lstat(path.join(root, 'out')), { code: 'ENOENT' });
+  await assert.rejects(copy(client, `linux:${root}/missing/../src/ok`, path.join(root, 'misread')));
+  await copy(client, source, `linux:${root}/src/../out`, { recursive: true });
+  assert.equal(await readFile(path.join(root, 'out', 'ok'), 'utf8'), 'data');
+});
+
+test('accepts Windows case-insensitive remote matches without allowing unrelated names', async () => {
+  const firstRecord = async (name) => {
+    const body = Buffer.from(JSON.stringify({ type: 'file', name }));
+    const header = Buffer.alloc(2);
+    header.writeUInt16BE(body.length);
+    const source = { read: async (n) => (n === 2 ? header : body) };
+    const target = {
+      send: () => {
+        throw new Error('accepted record');
+      }
+    };
+    return copyTree(source, target, '*.log', {
+      pattern: true,
+      recursive: false,
+      platform: 'windows'
+    });
+  };
+  await assert.rejects(firstRecord('APP.LOG'), /accepted record/);
+  await assert.rejects(firstRecord('APP.TXT'), /Unexpected copy source name/);
+});
+
+test('copies relative files and patterns from the advertised Node platform through the CLI', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-rel-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const windows = process.platform === 'win32';
+  const client = fakeNodeClient({
+    cwd: root,
+    nodes: [
+      { id: 'target', displayName: 'dev', platform: windows ? 'windows' : 'linux', connected: true }
+    ]
+  });
+  const input = path.join(root, 'reports');
+  const out = path.join(root, 'out');
+  await mkdir(input);
+  await mkdir(out);
+  await writeFile(path.join(input, 'one.txt'), 'one');
+  await writeFile(path.join(input, 'APP.LOG'), 'two');
+  const env = {
+    MAR_CTL_CONTEXT_REQUIRED: '1',
+    MAR_CTL_SERVER_URL: 'https://server.test',
+    MAR_CTL_USER_TOKEN: 'marctl_user_fixture.' + 'a'.repeat(43)
+  };
+  for (const name of ['one.txt', windows ? '*.log' : '*.LOG']) {
+    let errors = '';
+    const status = await main(['scp', `dev:reports${path.sep}${name}`, out], {
+      client,
+      env,
+      stderr: { write: (s) => (errors += s) }
+    });
+    assert.equal(status, 0, errors);
+  }
+  assert.equal(await readFile(path.join(out, 'one.txt'), 'utf8'), 'one');
+  assert.equal(await readFile(path.join(out, 'APP.LOG'), 'utf8'), 'two');
+});
+
+test('a trailing slash restricts a remote pattern to directories without overwriting files', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-glob-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const out = path.join(root, 'out');
+  await mkdir(out);
+  const client = fakeNodeClient();
+  await writeFile(path.join(root, 'file.log'), 'source');
+  await writeFile(path.join(out, 'file.log'), 'keep');
+  await assert.rejects(copy(client, `linux:${root}/*.log/`, out, { recursive: true }));
+  await mkdir(path.join(root, 'folder.log'));
+  await writeFile(path.join(root, 'folder.log', 'child'), 'nested');
+  await copy(client, `linux:${root}/*.log/`, out, { recursive: true });
+  assert.deepEqual(await readdir(path.join(out, 'folder.log')), ['child']);
+  assert.equal(await readFile(path.join(out, 'file.log'), 'utf8'), 'keep');
+});
+
+test('a valid long filename survives recursive publication and overwrite', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-name-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const src = path.join(root, 'src'),
+    out = path.join(root, 'out'),
+    leaf = 'x'.repeat(220);
+  await mkdir(src);
+  await writeFile(path.join(src, leaf), 'first');
+  const client = fakeNodeClient();
+  await copy(client, src, `linux:${out}`, { recursive: true });
+  await writeFile(path.join(src, leaf), 'second');
+  await copy(client, path.join(src, leaf), `linux:${out}/`);
+  assert.deepEqual(await readdir(out), [leaf]);
+  assert.equal(await readFile(path.join(out, leaf), 'utf8'), 'second');
+});
+
+test('keeps directory-only source scope across dot suffixes and peer records', async () => {
+  assert.equal(scpSourceSelection('reports/*.log/./.', true, 'linux').basename, '*.log');
+  assert.equal(scpSourceSelection('reports\\*.log\\.', true, 'windows').basename, '*.log');
+  assert.equal(scpSourceSelection('reports/*.log/', true, 'linux').directoryOnly, true);
+  for (const value of ['~/', '~/.', './', '~\\'])
+    assert.deepEqual(scpSourceSelection(value, true, 'windows'), { directoryOnly: true });
+  const body = Buffer.from(JSON.stringify({ type: 'file', name: 'one.log' }));
+  const header = Buffer.alloc(2);
+  header.writeUInt16BE(body.length);
+  const source = { read: async (n) => (n === 2 ? header : body) };
+  const target = { send: () => assert.fail('forwarded an unrequested file') };
+  await assert.rejects(
+    copyTree(source, target, '*.log', { pattern: true, recursive: true, directoryOnly: true }),
+    /Unexpected copy file/
+  );
+});
+
+test(
+  'does not silently alias invalid UTF-8 filenames to a different file',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'marscp-bytes-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const src = path.join(root, 'source'),
+      out = path.join(root, 'target');
+    await mkdir(src);
+    await mkdir(out);
+    const real = path.join(src, '\uFFFD.log');
+    await writeFile(real, 'valid');
+    const invalid = Buffer.concat([Buffer.from(src + '/'), Buffer.of(255), Buffer.from('.log')]);
+    await writeFile(invalid, 'other');
+    const client = fakeNodeClient();
+    await assert.rejects(
+      copy(client, src, `linux:${out}`, { recursive: true }),
+      /SCP_SOURCE_FILENAME_INVALID/
+    );
+    await assert.rejects(copy(client, `linux:${src}/*.log`, out));
+    await writeFile(path.join(src, 'ok.txt'), 'ok');
+    await copy(client, `linux:${src}/*.txt`, out);
+    assert.equal(await readFile(path.join(out, 'ok.txt'), 'utf8'), 'ok');
+    await rm(invalid);
+    await copy(client, `linux:${src}/*.log`, out);
+    assert.equal(await readFile(path.join(out, '\uFFFD.log'), 'utf8'), 'valid');
   }
 );

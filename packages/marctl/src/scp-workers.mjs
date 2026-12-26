@@ -16,7 +16,6 @@ async function withLocalWorker(copy, use, controller) {
     windowsHide: true
   });
   child.stdin.on('error', () => undefined);
-  child.stderr.resume();
   const channel = new ByteChannel(
     (bytes) =>
       new Promise((resolve, reject) => {
@@ -24,6 +23,7 @@ async function withLocalWorker(copy, use, controller) {
       }),
     controller
   );
+  child.stderr.on('data', (bytes) => channel.diagnostic(bytes));
   child.stdout.on('data', (bytes) => channel.feed(bytes));
   child.once('error', (error) => channel.fail(error));
   const closed = new Promise((resolve) => {
@@ -59,7 +59,8 @@ async function withRemoteWorker({ client, nodeId, copy, translate, controller },
             if (frame.sequence !== sequence + 1)
               throw new MarctlError('Copy output sequence is invalid.');
             sequence = frame.sequence;
-            if (frame.stream !== 'stderr') channel.feed(Buffer.from(frame.data));
+            if (frame.stream === 'stderr') channel.diagnostic(Buffer.from(frame.data));
+            else channel.feed(Buffer.from(frame.data));
           } else if (frame.type === 'exit') channel.finish(frame.exitCode ?? 1);
           else if (frame.type === 'error')
             channel.fail(new MarctlError(translate('errors.terminalRemoteError')));
@@ -93,20 +94,8 @@ async function withRemoteWorker({ client, nodeId, copy, translate, controller },
   });
 }
 
-export async function withWorker(endpoint, mode, size, metadata, context, use) {
-  const descriptor =
-    mode === 'read'
-      ? { mode, path: endpoint.path }
-      : {
-          mode,
-          path: endpoint.path,
-          size,
-          sourceMode: metadata.readUInt32BE(0),
-          atimeMs: metadata.readDoubleBE(4),
-          mtimeMs: metadata.readDoubleBE(12),
-          preserve: context.preserve,
-          sourceBasename: context.sourceBasename
-        };
+export async function withWorker(endpoint, options, context, use) {
+  const descriptor = { path: endpoint.path, ...options };
   const parsed = terminalCopySchema.safeParse(descriptor);
   if (!parsed.success)
     throw new MarctlError(context.translate('errors.scpOpenInvalid'), { code: 'SCP_OPEN_INVALID' });

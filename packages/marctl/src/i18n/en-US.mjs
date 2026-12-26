@@ -15,7 +15,7 @@ Commands:
   nodes    List accessible Nodes and their connection status.
   ssh      Open a Node terminal or execute a remote command.
   computer Run a JavaScript desktop script on an authorized Node desktop and save PNG results.
-  scp      Copy a regular file between this machine and Nodes, or between Nodes.
+  scp      Copy files and directories between this machine and Nodes, or between Nodes.
   version  Print the installed CLI package version.
   help     Show help for the CLI or a command.
 
@@ -26,7 +26,7 @@ Options:
 Examples:
   marctl nodes
   marctl ssh <node> uname -a
-  marctl scp ./artifact.bin <node>:///tmp/artifact.bin
+  marctl scp ./artifact.bin <node>:/tmp/artifact.bin
   marctl --version
   marctl help ssh
 
@@ -194,6 +194,10 @@ Arguments:
 
 Options (before <node>):
   --no-reuse       Bypass the connection pool for this invocation; keep direct connections enabled.
+  -T               Disable PTY for commands (the default).
+  -n               Send EOF instead of reading stdin for commands.
+  -o BatchMode=yes Use noninteractive authentication (the default).
+  -o ConnectTimeout=N  Timeout in seconds per setup request and attachment, not command runtime.
   -N               Do not run a command; required for port forwarding.
   -f               Run forwarding in the background and print its PID when ready.
   -L [bind:]port:host:hostport  Listen here; connect to the target from the Node.
@@ -210,7 +214,7 @@ Examples:
 Notes:
   Names must be unique across accessible Nodes, including offline Nodes; use an ID on conflict.
   Remote arguments are joined with spaces. Quote shell expressions for your local shell.
-  Remote --help, -h, and --version are not local options. The remote exit code is preserved.
+  Remote --help, -h, and --version are not local options. Remote status is preserved. Client connection errors return 255.
   Commands run as the Node service account; login accounts, privilege escalation, and SSH
   connection options such as -t, -p, and -i are unsupported. No SSH port is required.
   Connection setup has a timeout, but attached commands have no runtime or output-idle timeout.
@@ -219,40 +223,44 @@ Notes:
   Forwarding uses Node Relay and the same Node access as remote commands.
 
 ${configurationHelp}`,
-    scp: `{program} — Copy a regular file
+    scp: `{program} — Copy files and directories
 
 Usage:
-  {program} [options] <source> <destination>
+  {program} [options] <source>... <destination>
 
 Arguments:
-  <source>        A local file or an authorized Node file endpoint.
+  <source>        Local or authorized Node files or directories.
   <destination>   A local file/directory or an authorized Node endpoint.
-  Node endpoints: <node>://<absolute-path> or <node>:<absolute-path>.
+  Node endpoints: <node>:<path> (relative to the service account home) or <node>://<absolute-path>.
   <node> is an ID or an exact, unique name, including offline Nodes.
   At least one endpoint must be a Node. Linux and Windows paths are supported.
 
 Options:
+  -r              Copy directories recursively, without following symlinks.
   -p              Preserve source permissions and access/modification times.
   -q              Suppress progress output (already the default).
   --no-reuse       Bypass the connection pool for this copy; place before the first endpoint.
   -h, --help       Show help and exit; place before the first endpoint.
   -V, --version    Print the CLI package version and exit; place before the first endpoint.
-  --              Treat remaining arguments as literal paths.
+  --              Stop parsing options; remote filename patterns still apply.
 
 Examples:
-  {program} ./artifact.bin ubuntu-develop:///tmp/artifact.bin
-  {program} ubuntu-develop:///tmp/artifact.bin ./
-  {program} -p linux:///tmp/artifact.bin "windows://C:/Artifacts/"
+  {program} -r ./dist dev:~/
+  {program} 'dev:/tmp/*.log' ./
+  {program} a.txt b.txt dev:
+  {program} ./artifact.bin ubuntu-develop:/tmp/artifact.bin
+  {program} ubuntu-develop:/tmp/artifact.bin ./
+  {program} -p linux:/tmp/artifact.bin "windows://C:/Artifacts/"
 
 Notes:
-  Existing directories receive the source filename; directory paths must already exist.
-  Existing regular files are overwritten, retaining their permissions unless -p is used.
-  Directory sources, symlinks, invalid destination filenames, and directory final targets
-  are rejected. Recursive -r, multiple sources, and SSH connection options are unsupported.
+  Multiple sources and remote filename patterns require an existing directory.
+  Use an ID or explicit URI for a one-letter Node. Symlinks and SSH options are rejected.
+  Existing directories receive the source name. Files overwrite atomically one by one;
+  check for partial results before retrying. Use -p to replace existing permissions.
   Upgrade this CLI, Server and Node together for structured copy tasks and binary transfer.
   This is not system SCP.
   File access uses the Node service account's permissions. Checksums are verified before
-  atomic publication; failed transfers leave the original unchanged. Forced termination
+  atomic publication; pre-publication failures leave that file unchanged. Forced termination
   may leave a temporary file. Transfers are not retried.
 
 ${configurationHelp}`,
@@ -351,7 +359,8 @@ No configuration, authorization, or Server connection is required.`
       'Direct terminal setup could not be safely canceled after OPEN; relay fallback was skipped.',
     invalidArguments: 'Invalid command arguments.',
     sessionDeliveryRequired: 'Send requires exactly one of --steer or --queue, even when idle.',
-    sshOptionsUnsupported: 'SSH options are not supported; use marssh <host>.',
+    sshCommandRequired: 'Specify a command with -T or -n.',
+    sshOptionsUnsupported: 'This SSH option is not supported. See marssh --help.',
     tcpForwardArguments:
       'Use -N and optionally -f with one -L or -R [bind:]port:host:hostport before the Node, without a command or --no-reuse.',
     tcpForwardFailed: 'TCP forwarding failed or disconnected.',

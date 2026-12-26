@@ -2311,7 +2311,8 @@ export class NodeConnector {
     this.terminalService = new TerminalService(
       requireDatabase,
       this.terminalManager,
-      (environment) => this.gitExecution().retain(environment)
+      (environment) => this.gitExecution().retain(environment),
+      () => this.config?.nodeId
     );
     const completionWorkspace = new PromptCompletionWorkspaceSource({
       requireWorkspace: (workspaceId) => this.workspaceCoordinator.require(workspaceId),

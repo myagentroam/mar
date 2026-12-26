@@ -10,6 +10,19 @@ const nonNullString = (max: number) =>
 const path = nonNullString(4096);
 
 export const terminalCopySchema = z.discriminatedUnion('mode', [
+  // Separate modes keep older peers from treating a tree as a single file.
+  z
+    .object({
+      mode: z.literal('send'),
+      path,
+      recursive: z.boolean(),
+      pattern: z.boolean(),
+      sameNodeTarget: path.optional()
+    })
+    .strict(),
+  z
+    .object({ mode: z.literal('receive'), path, preserve: z.boolean(), directory: z.boolean() })
+    .strict(),
   z.object({ mode: z.literal('read'), path }).strict(),
   z
     .object({

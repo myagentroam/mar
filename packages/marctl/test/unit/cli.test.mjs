@@ -58,7 +58,7 @@ test('parses internal commands and rejects removed configuration options', () =>
     /SCP option is not supported/
   );
   assert.throws(
-    () => parseArgs(['scp', '-r', 'linux:/tmp/dir', 'win:C:\\dir']),
+    () => parseArgs(['scp', '-z', 'linux:/tmp/dir', 'win:C:\\dir']),
     /SCP option is not supported/
   );
   assert.throws(() => parseArgs(['scp', 'linux:///tmp/file']), /Invalid command arguments/);
@@ -79,9 +79,27 @@ test('parses internal commands and rejects removed configuration options', () =>
   });
   assert.deepEqual(parseArgs(['--help']), { help: true });
   assert.throws(() => parseArgs(['nodes', 'extra']), /Invalid command arguments/);
-  assert.throws(() => parseArgs(['ssh', '-t', 'node-1']), /SSH options are not supported/);
-  assert.throws(() => parseArgs(['ssh', '-T', 'node-1']), /SSH options are not supported/);
-  assert.throws(() => parseArgs(['ssh', '-p', '22', 'node-1']), /SSH options are not supported/);
+  assert.throws(() => parseArgs(['ssh', '-t', 'node-1']), /SSH option is not supported/);
+  assert.deepEqual(
+    parseArgs(['ssh', '-Tn', '-o', 'BatchMode=yes', '-oConnectTimeout=4', 'dev', 'cat']),
+    {
+      command: 'ssh',
+      nodeId: 'dev',
+      noStdin: true,
+      connectionTimeoutMs: 4000,
+      remoteCommand: 'cat'
+    }
+  );
+  assert.throws(() => parseArgs(['ssh', '-oConnectTimeout=0', 'dev', 'cat']));
+  assert.deepEqual(parseArgs(['scp', '-rpq', 'a', 'b', 'dev:']), {
+    command: 'scp',
+    source: 'a',
+    additionalSources: ['b'],
+    recursive: true,
+    preserve: true,
+    destination: 'dev:'
+  });
+  assert.throws(() => parseArgs(['ssh', '-p', '22', 'node-1']), /SSH option is not supported/);
 });
 
 test('dispatches the friendly executable names without changing marctl invocation', () => {
@@ -487,7 +505,7 @@ test('standalone aliases keep their command when a Windows shim resolves its scr
         MAR_CTL_USER_TOKEN: ''
       }
     });
-    assert.equal(result.status, 1, result.stderr);
+    assert.equal(result.status, alias === 'marssh' ? 255 : 1, result.stderr);
     assert.match(result.stderr, /This Node session has no valid marctl user authorization/);
   }
 });
@@ -591,7 +609,7 @@ test('rejects ambiguous node names before creating a terminal connection', async
       }
     }
   });
-  assert.equal(result, 1);
+  assert.equal(result, 255);
   assert.match(errors, /Multiple accessible nodes share that name/);
   assert.equal(created, false);
 });
@@ -642,7 +660,7 @@ test('reports terminal creation rejections on stderr without attaching or retryi
     ['marssh', ['--no-reuse', 'node-1']]
   ]) {
     await assert.rejects(invoke(program, args), {
-      code: 1,
+      code: 255,
       stdout: '',
       stderr: `${program}: Terminal creation is not authorized. [RESOURCE_ACCESS_DENIED, requestId=server-request, upstreamRequestId=node-request]\n`
     });
@@ -650,7 +668,7 @@ test('reports terminal creation rejections on stderr without attaching or retryi
   }
   structured = false;
   await assert.rejects(invoke('marssh', ['node-1', 'hostname']), {
-    code: 1,
+    code: 255,
     stdout: '',
     stderr: 'marssh: The marctl server rejected the request. [MARCTL_SERVER_REJECTED]\n'
   });
@@ -683,4 +701,32 @@ test('localizes help and node status from LC_ALL', async () => {
     0
   );
   assert.match(output, /离线/);
+});
+
+test('keeps command flags intact and distinguishes SSH setup failures from status 1', async () => {
+  assert.equal(parseArgs(['ssh', 'dev', 'grep', '--', '-v']).remoteCommand, 'grep -- -v');
+  assert.throws(() => parseArgs(['ssh', '-T', 'dev']), /command/);
+  assert.throws(() => parseArgs(['ssh', '-o', 'BatchMode=no', 'dev', 'ls']));
+  assert.equal(await main(['ssh', '-t', 'dev'], { stderr: { write() {} }, env: {} }), 255);
+});
+
+test('resolves all batch Nodes from one list before opening any workers', async () => {
+  let requests = 0,
+    opened = 0,
+    errors = '';
+  const status = await main(['scp', 'first:one', 'missing:two', 'third:'], {
+    env: context,
+    stderr: { write: (text) => (errors += text) },
+    client: {
+      listNodes: async () => {
+        requests++;
+        return [{ id: 'first' }, { id: 'third' }];
+      },
+      createTerminal: () => opened++
+    }
+  });
+  assert.equal(status, 1);
+  assert.match(errors, /No accessible node matches/);
+  assert.equal(requests, 1);
+  assert.equal(opened, 0);
 });

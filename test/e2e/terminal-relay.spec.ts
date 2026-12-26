@@ -246,13 +246,6 @@ test('marctl executes and copies through isolated Server and Node, with real dir
     await new Promise<void>((resolve, reject) =>
       listener.close((error) => (error ? reject(error) : resolve()))
     );
-    const udp = createSocket('udp4');
-    await new Promise<void>((resolve, reject) => {
-      udp.once('error', reject);
-      udp.bind(0, '127.0.0.1', resolve);
-    });
-    const udpPort = udp.address().port;
-    await new Promise<void>((resolve) => udp.close(() => resolve()));
     app = (
       await createServerApp({
         databaseUrl: target.databaseUrl,
@@ -335,7 +328,7 @@ test('marctl executes and copies through isolated Server and Node, with real dir
       config: {
         serverUrl: origin,
         dataDirectory: join(directory, 'node'),
-        directTransfer: { udpPortRangeBegin: udpPort, udpPortRangeEnd: udpPort },
+        // Pooled and independent direct connections coexist; use the normal UDP range.
         allowedRoots: [directory],
         registrationToken: registration.json<{ token: string }>().token
       },
@@ -394,10 +387,15 @@ test('marctl executes and copies through isolated Server and Node, with real dir
     const remote = join(directory, "remote 'quoted' 字节.bin");
     const copied = join(directory, 'copied.bin');
     const copiedWithoutPool = join(directory, 'copied-without-pool.bin');
+    const tree = join(directory, 'input tree');
+    const download = join(directory, 'download');
+    await mkdir(join(tree, 'nested'), { recursive: true });
+    await mkdir(download);
     const starts = join(directory, 'starts.txt');
     const slowStdin = join(directory, 'slow-stdin.cjs');
     const bytes = Buffer.from(Array.from({ length: 384 * 1024 + 7 }, (_, index) => index % 256));
     await writeFile(source, bytes);
+    await writeFile(join(tree, 'nested', 'payload.bin'), bytes);
     await writeFile(
       slowStdin,
       `let size = 0;
@@ -431,6 +429,7 @@ setTimeout(() => {
         const cli = ${JSON.stringify(join(product, 'packages/marctl/bin/marssh.mjs'))};
         const scp = ${JSON.stringify(join(product, 'packages/marctl/bin/marscp.mjs'))};
         const run = (bin, args) => exec(process.execPath, [bin, ...args], { timeout: 30000, maxBuffer: 1024 * 1024 });
+        result.localIdentity = process.env.MAR_CTL_NODE_ID === node;
         result.cli = (await run(cli, [node, ${JSON.stringify(`printf x >> ${JSON.stringify(starts)}; printf cli-ok`)}])).stdout;
         const deadline = Date.now() + 15000;
         while (!(await readFile(${JSON.stringify(connectedPath)}, 'utf8').catch(() => ''))) {
@@ -445,6 +444,9 @@ setTimeout(() => {
         await run(scp, [${JSON.stringify(source)}, node + '://' + ${JSON.stringify(remote)}]);
         await run(scp, [node + '://' + ${JSON.stringify(remote)}, ${JSON.stringify(copied)}]);
         await run(scp, ['--no-reuse', node + '://' + ${JSON.stringify(remote)}, ${JSON.stringify(copiedWithoutPool)}]);
+        result.emptyInput=(await run(cli,['-Tn','-o','BatchMode=yes','-oConnectTimeout=10',node,'cat; printf EOF'])).stdout;
+        await run(scp,['-rp',${JSON.stringify(tree)},node+':~/remote tree']);
+        await run(scp,[node+':./remote tree/nested/*.bin',${JSON.stringify(download)}]);
         result.afterPrivate = (await run(cli, [node, 'printf after-private'])).stdout;
         const single = new MarctlClient({ serverUrl: process.env.MAR_CTL_SERVER_URL, key: process.env.MAR_CTL_USER_TOKEN });
         const abandoned = await single.createTerminal({ nodeId: node, rows: 24, cols: 80, command: 'printf "single-ready:%s;" "$$"; exec sleep 300' });
@@ -538,9 +540,11 @@ setTimeout(() => {
       .toBe(true);
     const result = JSON.parse(await readFile(resultPath, 'utf8'));
     expect(result).toEqual({
+      localIdentity: true,
       cli: 'cli-ok',
       warm: 'warm',
       slowStdin: String(6 * 1024 * 1024),
+      emptyInput: 'EOF',
       afterPrivate: 'after-private',
       abandoned: expect.any(String),
       abandonedPid: expect.any(Number),
@@ -572,6 +576,7 @@ setTimeout(() => {
     expect(new Set(directConnections[0]?.streams).size).toBe(1);
     expect(await readFile(starts, 'utf8')).toBe('x');
     expect(await readFile(copied)).toEqual(bytes);
+    expect(await readFile(join(download, 'payload.bin'))).toEqual(bytes);
     expect(await readFile(copiedWithoutPool)).toEqual(bytes);
     expect(await readFile(remote)).toEqual(bytes);
     stream.close();

@@ -14,7 +14,7 @@ export default Object.freeze({
   nodes    列出有权限的节点及连接状态。
   ssh      打开节点终端或执行远程命令。
   computer 在已授权的 Node 桌面运行 JavaScript 桌面脚本并保存 PNG。
-  scp      在当前机器与节点之间、节点之间复制普通文件。
+  scp      在当前机器与节点之间、节点之间复制文件和目录。
   version  显示已安装的 CLI 包版本。
   help     显示工具或指定子命令的帮助。
 
@@ -25,7 +25,7 @@ export default Object.freeze({
 示例：
   marctl nodes
   marctl ssh <节点> uname -a
-  marctl scp ./artifact.bin <节点>:///tmp/artifact.bin
+  marctl scp ./artifact.bin <节点>:/tmp/artifact.bin
   marctl --version
   marctl help ssh
 
@@ -181,6 +181,10 @@ ${configurationHelp}`,
 
 选项（放在节点前）：
   --no-reuse       仅本次调用绕过连接池，不禁用直连。
+  -T               执行命令时禁用 PTY（默认）。
+  -n               执行命令时不读取本地输入，直接发送 EOF。
+  -o BatchMode=yes 非交互认证（默认）。
+  -o ConnectTimeout=N  每次建连请求及附着的超时秒数，不限制命令运行时长。
   -N               不执行远端命令；端口转发时必填。
   -f               在后台运行转发，监听就绪后打印 PID。
   -L [监听地址:]端口:主机:目标端口  本机监听，由 Node 连接目标。
@@ -197,44 +201,48 @@ ${configurationHelp}`,
 说明：
   名称须在可访问节点中唯一（包括离线节点），重名时使用 ID。
   远程参数以空格拼接；Shell 表达式须按本机 Shell 语法引用。
-  远端 --help、-h、--version 不作为本机选项处理；保留远程命令的真实退出码。
+  远端 --help、-h、--version 不作为本机选项处理；保留远程命令的真实退出码，客户端连接失败返回 255。
   命令以 Node 服务账号运行，不支持登录账号、提权及 -t、-p、-i 等 SSH 连接选项；无需 SSH 端口。
   建连有超时，附着后的命令没有运行时长或输出空闲超时。命令不自动重试。
   退出或连接无法恢复时关闭终端，不提供后台任务托管。
   端口转发使用 Node Relay，与远程命令使用相同的 Node 权限。
 
 ${configurationHelp}`,
-    scp: `{program} — 复制普通文件
+    scp: `{program} — 复制文件和目录
 
 用法：
-  {program} [选项] <源> <目标>
+  {program} [选项] <源>... <目标>
 
 参数：
-  <源>            本机文件或有权限的节点文件端点。
+  <源>            本机或获授权节点上的文件或目录。
   <目标>          本机文件、目录或有权限的节点端点。
-  节点端点：<节点>://<绝对路径> 或 <节点>:<绝对路径>。
+  节点端点：<节点>:<路径>（相对路径基于服务账号主目录）或 <节点>://<绝对路径>。
   节点须使用 ID 或精确、唯一的名称（包括离线节点）。
   至少一端必须为节点，支持 Linux 和 Windows 路径。
 
 选项：
+  -r              递归复制目录，不跟随符号链接。
   -p              保留源文件权限及访问、修改时间。
   -q              不显示进度（默认已不显示）。
   --no-reuse       仅本次复制绕过连接池，须放在首个文件端点前。
   -h, --help       显示帮助后退出，须放在第一个文件端点前。
   -V, --version    显示 CLI 包版本后退出，须放在第一个文件端点前。
-  --              后续参数按字面路径处理。
+  --              停止解析选项，远端文件名通配符仍会生效。
 
 示例：
-  {program} ./artifact.bin ubuntu-develop:///tmp/artifact.bin
-  {program} ubuntu-develop:///tmp/artifact.bin ./
-  {program} -p linux:///tmp/artifact.bin "windows://C:/Artifacts/"
+  {program} -r ./dist dev:~/
+  {program} 'dev:/tmp/*.log' ./
+  {program} a.txt b.txt dev:
+  {program} ./artifact.bin ubuntu-develop:/tmp/artifact.bin
+  {program} ubuntu-develop:/tmp/artifact.bin ./
+  {program} -p linux:/tmp/artifact.bin "windows://C:/Artifacts/"
 
 说明：
-  已有目标目录自动追加源文件名；目录路径必须已存在。
-  已有普通文件默认覆盖，未使用 -p 时保留其权限。
-  拒绝源目录、符号链接、接收平台不合法的文件名及最终目标目录；不支持递归 -r、多源及 SSH 连接选项。
+  多源或远端文件名通配符要求已有目标目录。单字母节点名请用 ID 或显式 URI。
+  拒绝符号链接和 SSH 连接选项。已有目录追加源名称；文件逐个原子覆盖，
+  默认保留目标权限，使用 -p 改为源权限。重试前检查已完成部分。
   请一起更新 CLI、Server 和 Node，以支持结构化复制任务和二进制传输；这不是系统 SCP。
-  文件访问遵循 Node 服务账号权限。完整校验后原子发布，失败不替换原文件；
+  文件访问遵循 Node 服务账号权限。完整校验后原子发布，发布前失败不替换该文件；
   强制终止可能留下临时文件，传输不自动重试。
 
 ${configurationHelp}`,
@@ -326,7 +334,8 @@ ${configurationHelp}`,
     terminalDirectUnsafeFallback: 'OPEN 后无法安全取消直连终端，已跳过 relay 回退。',
     invalidArguments: '命令参数无效。',
     sessionDeliveryRequired: 'send 必须且只能选择 --steer 或 --queue，即使目标空闲也需指定。',
-    sshOptionsUnsupported: '不支持 SSH 选项，请使用 marssh <节点>。',
+    sshCommandRequired: '使用 -T 或 -n 时请指定远端命令。',
+    sshOptionsUnsupported: '不支持该 SSH 选项，请查看 marssh --help。',
     tcpForwardArguments:
       '在节点前指定 -N、可选的 -f 和一组 -L 或 -R [监听地址:]端口:主机:目标端口，不附带远端命令或 --no-reuse。',
     tcpForwardFailed: 'TCP 端口转发失败或已断开。',

@@ -58,7 +58,25 @@ async function optionalDestinationMetadata(target) {
   }
 }
 
-async function resolveDestination(target, sourceBasename) {
+function validateLeaf(sourceBasename) {
+  const targetPath = process.platform === 'win32' ? path.win32 : path.posix;
+  if (
+    typeof sourceBasename !== 'string' ||
+    !sourceBasename ||
+    sourceBasename === '.' ||
+    sourceBasename === '..' ||
+    sourceBasename.includes('\0') ||
+    targetPath.basename(sourceBasename) !== sourceBasename ||
+    (process.platform === 'win32' &&
+      // eslint-disable-next-line no-control-regex -- Reject control characters explicitly at the input boundary.
+      (/[<>:"/\\|?*\x00-\x1f]/u.test(sourceBasename) ||
+        /[. ]$/u.test(sourceBasename) ||
+        /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(sourceBasename)))
+  )
+    throw new Error('SCP_SOURCE_FILENAME_INVALID');
+}
+
+async function inspectTarget(target) {
   const targetPath = process.platform === 'win32' ? path.win32 : path.posix;
   const directoryIntent = (
     process.platform === 'win32' ? /(?:^|[\\/])\.{0,2}$/u : /(?:^|\/)\.{0,2}$/u
@@ -71,21 +89,13 @@ async function resolveDestination(target, sourceBasename) {
     if (trimmed === inspected || trimmed.length < targetPath.parse(inspected).root.length) break;
     inspected = trimmed;
   }
-  const previous = await optionalDestinationMetadata(inspected);
+  return { inspected, directoryIntent, previous: await optionalDestinationMetadata(inspected) };
+}
+
+async function resolveDestination(target, sourceBasename) {
+  const { directoryIntent, previous } = await inspectTarget(target);
   if (previous?.isDirectory() && !previous.isSymbolicLink()) {
-    if (
-      !sourceBasename ||
-      sourceBasename === '.' ||
-      sourceBasename === '..' ||
-      sourceBasename.includes('\0') ||
-      targetPath.basename(sourceBasename) !== sourceBasename ||
-      (process.platform === 'win32' &&
-        // eslint-disable-next-line no-control-regex -- Reject control characters explicitly at the input boundary.
-        (/[<>:"/\\|?*\x00-\x1f]/u.test(sourceBasename) ||
-          /[. ]$/u.test(sourceBasename) ||
-          /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(sourceBasename)))
-    )
-      throw new Error('SCP_SOURCE_FILENAME_INVALID');
+    validateLeaf(sourceBasename);
     const finalPath = appendFilename(target, sourceBasename);
     return { path: finalPath, previous: await optionalDestinationMetadata(finalPath) };
   }
@@ -162,11 +172,8 @@ async function destination({
   const { path: destinationTarget, previous } = await resolveDestination(target, sourceBasename);
   if (previous !== undefined && (!previous.isFile() || previous.isSymbolicLink()))
     throw new Error('SCP_TARGET_INVALID');
-  const filename = path.basename(destinationTarget);
-  const temporary = appendFilename(
-    path.dirname(destinationTarget),
-    `.${filename}.marctl-${randomUUID()}.tmp`
-  );
+  // Do not extend a leaf that may already occupy the filesystem name limit.
+  const temporary = appendFilename(path.dirname(destinationTarget), `.marctl-${randomUUID()}.tmp`);
   const handle = await open(temporary, 'wx', 0o600);
   let published = false;
   try {
@@ -244,19 +251,51 @@ async function destination({
   }
 }
 
+// Only the endpoint knows the service account home and native path syntax.
+function resolvePath(value, home = process.cwd()) {
+  if (path.isAbsolute(value)) return value;
+  if (value === '~' || value === '.') return home;
+  if (value.startsWith('~/') || (process.platform === 'win32' && value.startsWith('~\\')))
+    value = value.slice(2);
+  return appendFilename(home, value);
+}
+
 async function main() {
   const copy = JSON.parse(process.argv[2] ?? 'null');
-  const target = copy?.path;
-  if (typeof target !== 'string' || !path.isAbsolute(target) || target.includes('\0'))
-    throw new Error('SCP_PATH_INVALID');
+  if (typeof copy?.path !== 'string' || !copy.path) throw new Error('SCP_PATH_INVALID');
+  copy.path = resolvePath(copy.path);
+  const target = copy.path;
+  // Win32 collapses missing/.. before the filesystem lookup. Never redirect
+  // reads or writes to a different existing directory through a missing parent.
+  if (process.platform === 'win32') {
+    for (const match of target.matchAll(/[\\/]\.\.(?=[\\/]|$)/gu)) {
+      const parent = await lstat(target.slice(0, match.index + 1));
+      if (!parent.isDirectory()) throw new Error('SCP_PATH_INVALID');
+    }
+  }
+  if (!path.isAbsolute(target) || target.includes('\0')) throw new Error('SCP_PATH_INVALID');
   if (copy.mode === 'read') await source(target);
   else if (copy.mode === 'write') await destination(copy);
-  else throw new Error('SCP_MODE_INVALID');
+  else if (copy.mode === 'send' || copy.mode === 'receive') {
+    const { transferTree } = require('./scp-tree.cjs');
+    await transferTree(copy, {
+      source,
+      destination,
+      readExact,
+      send,
+      inspectTarget,
+      validateLeaf,
+      appendFilename,
+      resolvePath,
+      optionalDestinationMetadata
+    });
+  } else throw new Error('SCP_MODE_INVALID');
 }
 
 void main()
   .catch((error) => {
-    process.stderr.write(`${error instanceof Error ? error.message : 'SCP_FAILED'}\n`);
+    const code = error.code ?? error.message;
+    process.stderr.write(`${/^(?:SCP_[A-Z_]+|E[A-Z]+)$/u.test(code) ? code : 'SCP_FAILED'}\n`);
     process.exitCode = 1;
   })
   .finally(() => process.stdin.destroy());

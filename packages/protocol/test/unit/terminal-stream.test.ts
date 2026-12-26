@@ -1,3 +1,4 @@
+import { terminalCopySchema } from '../../src/terminal-copy.js';
 import { describe, expect, it } from 'vitest';
 import { decodeTerminalMessage, encodeTerminalMessage } from '../../src/byte-frame.js';
 import { readTerminalRecords, writeTerminalRecord } from '../../src/terminal-stream.js';
@@ -42,3 +43,20 @@ async function collect(values: Uint8Array[]): Promise<Record<string, unknown>[]>
 async function* chunks(values: Uint8Array[]): AsyncGenerator<Uint8Array> {
   yield* values;
 }
+
+it('distinguishes closed tree operations from file descriptors and rejects invalid copy metadata', () => {
+  for (const descriptor of [
+    { mode: 'send', path: '~/logs', recursive: true, pattern: false },
+    { mode: 'receive', path: '.', preserve: false, directory: true }
+  ]) {
+    expect(terminalCopySchema.parse(descriptor)).toEqual(descriptor);
+    for (const invalid of [
+      { path: '' },
+      { path: 'a\0b' },
+      { command: 'echo' },
+      { mode: 'read' },
+      { mode: 'write' }
+    ])
+      expect(terminalCopySchema.safeParse({ ...descriptor, ...invalid }).success).toBe(false);
+  }
+});

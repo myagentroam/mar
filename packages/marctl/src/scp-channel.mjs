@@ -8,6 +8,8 @@ export class ByteChannel {
   #waiting = [];
   #sending = new Map();
   #ended;
+  #diagnostic = '';
+  #onAbort;
   #failure;
   #controller;
 
@@ -35,10 +37,10 @@ export class ByteChannel {
     };
     if (signal) {
       if (signal.aborted) this.fail(signal.reason);
-      else
-        signal.addEventListener('abort', () => this.fail(signal.reason), {
-          once: true
-        });
+      else {
+        this.#onAbort = () => this.fail(signal.reason);
+        signal.addEventListener('abort', this.#onAbort, { once: true });
+      }
     }
   }
 
@@ -50,9 +52,18 @@ export class ByteChannel {
     this.#wake();
   }
 
+  diagnostic(bytes) {
+    if (this.#diagnostic.length < 64) this.#diagnostic += bytes.subarray(0, 64).toString();
+  }
+
   finish(code) {
+    if (this.#onAbort) this.#controller.signal.removeEventListener('abort', this.#onAbort);
     this.#ended = code;
-    if (code !== 0) return this.fail(new MarctlError('Remote copy command failed.'));
+    if (code !== 0) {
+      const reason = this.#diagnostic.trim();
+      const suffix = /^(?:SCP_[A-Z_]+|E[A-Z]+)$/u.test(reason) ? ` [${reason}]` : '';
+      return this.fail(new MarctlError(`Remote copy command failed.${suffix}`));
+    }
     // A successful exit confirms the worker consumed its final protocol input.
     for (const resolve of this.#sending.values()) resolve();
     this.#sending.clear();

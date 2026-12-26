@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-17
+lastUpdated: 2026-12-26
 ---
 
 # Manage Nodes with marctl
@@ -26,7 +26,7 @@ marssh --help
 marscp --help
 ```
 
-Each command also supports `-h`. Help needs no configuration or Server connection. Use `marctl help` to browse commands, or `marctl help ssh` / `marctl ssh --help` for one operation. `marnodes`, `marssh`, and `marscp` are separate entrypoints for the corresponding commands, and each shows only its own usage. Note: `--help` in `marssh <node> tool --help` is passed to the remote command; arguments after `marscp --` are treated literally as paths.
+Each command also supports `-h`. Help needs no configuration or Server connection. Use `marctl help` to browse commands, or `marctl help ssh` / `marctl ssh --help` for one operation. `marnodes`, `marssh`, and `marscp` are separate entrypoints for the corresponding commands, and each shows only its own usage. Note: `--help` in `marssh <node> tool --help` is passed to the remote command; `marscp --` ends option parsing but still matches remote filename patterns.
 
 ## Check the CLI version
 
@@ -199,6 +199,8 @@ Sessions in one Workspace share files and the Git index; `marctl` does not creat
 
 ## List Nodes and run commands
 
+In a Workspace, you can ask the Agent directly: “On the MAR Node dev, check the build number in build.txt and bring the reports directory back to this Workspace.” Replace `dev` with the exact Node name or ID. To do this yourself, start with `marnodes` and confirm the platform and online status.
+
 The examples below show command syntax. Replace placeholders with actual IDs, names, or paths; do not type the angle brackets or `|`. **Copying overwrites an existing destination file.** Check the target and back up any files you need before using `scp` or `marscp`.
 
 ```text
@@ -215,17 +217,31 @@ marscp <node-id|node-name>:///absolute/path/artifact.bin ./artifact.bin
 marctl scp linux:///absolute/path/artifact.bin windows://C:\absolute\path\artifact.bin
 ```
 
-`nodes` lists only Nodes the current account may use for terminals, with their IDs, names, online status, and platform. `ssh` accepts a Node ID or a unique exact name among accessible Nodes. Duplicate names (including offline Nodes) require an ID; an ID takes precedence over a matching name. Without a command, it opens an interactive terminal. With a command, it sends it to the remote shell and returns the actual exit code. The command is limited to 64 KiB of UTF-8; the target system may impose a lower limit. An argument beginning with `-` after the Node name is part of the remote command; no extra `--` is needed. System SSH options for TTY, account, port, or identity are unsupported, and `marctl` does not elevate privileges. Do not put secrets in commands.
+`nodes` lists only Nodes the current account may use for terminals, with their IDs, names, online status, and platform. `ssh` accepts a Node ID or a unique exact name among accessible Nodes. Duplicate names (including offline Nodes) require an ID; an ID takes precedence over a matching name. Without a command, it opens an interactive terminal. With a command, it sends it to the remote shell and returns the actual exit code. The command is limited to 64 KiB of UTF-8; the target system may impose a lower limit. An argument beginning with `-` after the Node name is part of the remote command; no extra `--` is needed. System SSH options for forcing a TTY (`-t`), account, port, or identity are unsupported, and `marctl` does not elevate privileges. Do not put secrets in commands.
 
 Both interactive shells and single commands use your personal environment variables and applicable organization and Node variables. Git selects your credentials by remote address. Changing directories does not load workspace variables or change Git policy. Reconnect after updating settings. Avoid printing credentials or the full environment.
 
 The CLI uses a ready direct connection or the Server relay. It can switch paths before connecting without running the command twice. Both paths require Server authorization, and remote commands always run as the **Node service account**. An Enterprise ADMIN can use their own personal Nodes and organization Nodes, but not another user's personal Node terminal.
 
-If the Server refuses to create a terminal, `marctl ssh` and `marssh` exit with status 1 without retrying. For troubleshooting, keep the error code and any `requestId` or `upstreamRequestId` shown on stderr. If the error response is unstructured or exceeds the size limit, the CLI shows only a generic rejection.
+If the Server refuses to create a terminal, `marctl ssh` and `marssh` exit with status 255 without retrying. For troubleshooting, keep the error code and any `requestId` or `upstreamRequestId` shown on stderr. If the error response is unstructured or exceeds the size limit, the CLI shows only a generic rejection.
 
-`scp` copies one ordinary file between this computer and an authorized Node, or between two authorized Nodes. Write a Node path as `<node-id|node-name>://<absolute-path>` or `node:<absolute-path>`. Names must be unique; use an ID if they are not. A path without a Node prefix refers to this computer.
+For scripts, put options before the Node name: `marssh -Tn -o BatchMode=yes -o ConnectTimeout=10 dev 'cat build.txt'`. Commands already run without a terminal (`-T`) or a login prompt. `-n` closes standard input; omit it to pipe in a script. The timeout applies to each setup request and attachment, not the running command. Status 255 can also come from the command itself. Check stderr before retrying.
 
-An existing regular destination file is overwritten, keeping its permissions. Use `-p` to preserve source permissions and access/modify times; `-q` hides progress (already hidden by default). Directory recursion (`-r`) and system SCP connection options are unsupported; other unsupported options are rejected. If the destination is an existing directory, the source filename is appended. A directory path ending in a separator must already exist—directories are not created automatically. The source must be a regular file, not a directory or symlink. The destination cannot be a symlink. After appending the source filename, the final path cannot be a directory or symlink either. The filename must be valid on the receiving system.
+### Copy files and directories
+
+**Check the target first.** Existing files are overwritten one by one, not as a single transaction. A failure can leave a partial directory. Inspect the destination before retrying. In these examples, replace `dev` with an authorized Linux Node. `./` refers to your current local directory.
+
+```bash
+marscp -r dev:reports ./
+marscp first.txt second.txt dev:inbox/
+marscp 'dev:/tmp/*.log' ./
+```
+
+The first command creates or updates `./reports`, including nested files. The second sends both files to an existing `inbox` under the service account’s home. The third downloads matching logs. Quote remote patterns so your local shell leaves them intact. Use `*`, `?` or bracket patterns in the last component only. Multiple sources and patterns require an existing directory.
+
+`dev:`, `dev:~/` and `dev:./` refer to the service account’s home. Use `dev:/tmp/file` for an absolute path. With a one-letter Node name, use its ID or `a:///tmp/file` because `a:/tmp/file` is a local drive path. Copies also work between two authorized Nodes.
+
+An existing directory receives the source name. With `-r`, a new target directory can be created under an existing parent. Symlink entries and names invalid on the receiver are rejected. If a directory or pattern selects a filename that is not valid UTF-8, rename that entry on the source before retrying. Existing file permissions are retained unless you use `-p` to copy source permissions and access and modification times. `-q` hides progress (already hidden by default). System SCP connection options are unsupported.
 
 The Node uses its built-in copy process; no remote shell is started. File contents travel over the authorized terminal binary connection, **not** the system SCP protocol. Upgrade CLI, Server, and Node together; there is no fallback to the old transfer method. Each Node service account must have access to its files. Quote local paths containing spaces for your shell. For Windows Node paths, use `C:\\absolute\\path` after `://`. The destination is atomically replaced only after verification. Failures before publication leave the old file intact, though forced termination may leave a temporary file. Once both copy processes exit successfully, the remote terminal ending is not an error. If the command returns nonzero after publication (for example, because final confirmation or cleanup failed), inspect the destination before retrying.
 

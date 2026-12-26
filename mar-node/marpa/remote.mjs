@@ -1,3 +1,4 @@
+import { parseScpEndpoint, hasScpPattern } from '@myagentroam/marctl/src/scp-endpoint.mjs';
 import { request } from 'node:http';
 import { EventEmitter } from 'node:events';
 import {
@@ -43,7 +44,26 @@ class RunEndpoint extends EventEmitter {
 export async function remote(argv, call, socketPath) {
   const translate = createTranslator();
   const args = parseArgs(argv, translate);
-  if (args.forward || args.help || args.version) throw new Error('Unsupported marpa option.');
+  // The personal assistant sandbox ships the single-file worker only.
+  if (
+    args.recursive ||
+    args.additionalSources ||
+    args.noStdin ||
+    args.connectionTimeoutMs ||
+    args.forward ||
+    args.help ||
+    args.version
+  )
+    throw new Error('Unsupported marpa option.');
+  if (args.command === 'scp')
+    for (const value of [args.source, args.destination]) {
+      const endpoint = parseScpEndpoint(value);
+      if (
+        endpoint.host &&
+        (!/^(?:\/|[a-z]:[\\/])/iu.test(endpoint.path) || hasScpPattern(endpoint.path))
+      )
+        throw new Error('Use an absolute Node file path.');
+    }
   const endpoints = new Map();
   return withCommandSignals(async (signal) => {
     const client = {
@@ -57,7 +77,9 @@ export async function remote(argv, call, socketPath) {
                 let response = '';
                 try {
                   for await (const chunk of res) response += chunk;
-                } catch {}
+                } catch {
+                  /* The rejected request may already be closed. */
+                }
                 req.destroy();
                 reject({ response: response || undefined });
                 return;
@@ -93,7 +115,13 @@ export async function remote(argv, call, socketPath) {
       return id;
     };
     if (args.command === 'scp')
-      return runScp({ ...args, client, resolveNodeId: resolveHost, translate, signal });
+      return runScp({
+        ...args,
+        client,
+        resolveNode: async (reference) => ({ id: await resolveHost(reference) }),
+        translate,
+        signal
+      });
     return runTerminalSession({
       client,
       nodeId: await resolveHost(args.nodeId),
