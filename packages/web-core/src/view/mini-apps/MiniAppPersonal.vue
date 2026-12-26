@@ -26,86 +26,14 @@ const emit = defineEmits<{
   settings: [app: MiniAppSummary];
   share: [app: MiniAppSummary];
 }>();
-import { useExtensions } from '../../service/mini-apps/workbench-extensions.js';
-import { MarMessageBox } from '../../service/message-box-service.js';
-import { showMessage } from '../../service/message-feedback-service.js';
+import {
+  useExtensionActions,
+  versions,
+  releaseNotice
+} from '../../service/mini-apps/extension-actions.js';
 const catalog = useMiniAppCatalog();
 const { apps, ownerLabel, refreshPersonal: refresh, loading, error } = catalog;
-const extensions = useExtensions();
-const changing = ref(new Set<string>());
-async function toggleExtension(app: MiniAppSummary, enabled: boolean, update = false) {
-  if (changing.value.has(app.appId)) return;
-  changing.value.add(app.appId);
-  try {
-    const action = t(update ? 'miniApps.updateExtension' : 'miniApps.enableExtension');
-    const confirm = (signal: AbortSignal) =>
-      MarMessageBox.confirm(
-        t('miniApps.enableRisk', {
-          name: [app.published?.name ?? app.appId, app.published?.version].filter(Boolean).join(' ')
-        }),
-        action,
-        { signal, confirmButtonText: action }
-      ).then(
-        () => true,
-        () => false
-      );
-    const changed =
-      update && extensions
-        ? await extensions.update(app, confirm)
-        : await catalog.setExtension(app, enabled, confirm);
-    if (changed === false) showMessage(t('miniApps.releaseChanged'), 'warning');
-  } catch (e) {
-    showMessage(
-      t(update ? 'miniApps.updateFailed' : 'miniApps.extensionStorageFailed'),
-      'error',
-      e
-    );
-  } finally {
-    changing.value.delete(app.appId);
-  }
-}
-function stateOf(id: string) {
-  return extensions?.safe
-    ? 'skipped'
-    : extensions?.previews.value.some((p) => p.appId === id)
-      ? 'previewing'
-      : (extensions?.status.value.get(id) ?? 'loading');
-}
-function updateDisabled(id: string) {
-  return !extensions || extensions.safe || stateOf(id) === 'previewing' || changing.value.has(id);
-}
-function releaseNotice(app: MiniAppSummary) {
-  switch (app.extensionUpdate?.status) {
-    case 'pending':
-      return t('miniApps.versionPending');
-    case 'unavailable':
-      return t('miniApps.versionUnavailable');
-  }
-}
-function versions(app: MiniAppSummary) {
-  const update = app.extensionUpdate;
-  const latest = app.published?.version;
-  const old = app.retainedExtension?.version;
-  const same = !!update && old === latest;
-  const label = (version: string | undefined, release: number | undefined) =>
-    version && !same
-      ? version
-      : [version, release === undefined ? '—' : `#${release}`].filter(Boolean).join(' ');
-  return {
-    latest: label(latest, app.releaseGeneration),
-    current: update ? label(old, update.current) : label(latest, app.releaseGeneration),
-    caption:
-      update && app.published && miniAppSurface(app.published)
-        ? t('miniApps.appEntry') +
-          ' ' +
-          label(latest, app.releaseGeneration) +
-          ' · ' +
-          t('miniApps.currentExtension', { version: label(old, update.current) })
-        : update
-          ? t('miniApps.currentExtension', { version: label(old, update.current) })
-          : label(latest, app.releaseGeneration)
-  };
-}
+const { extensions, changing, toggleExtension, stateOf, updateDisabled } = useExtensionActions();
 const query = ref('');
 const sort = ref('original');
 // Only published identities belong here, even for a manager editing a renamed draft.

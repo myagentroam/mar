@@ -247,13 +247,19 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await expect(more).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(marked.first().getByRole('link')).toBeVisible();
-    const edit = page.locator('.mini-app-launcher').getByRole('button', { name: '编辑' });
+    const launcherMore = page
+      .locator('.mini-app-launcher')
+      .getByRole('button', { name: '更多操作', exact: true });
+    const edit = page.getByRole('menuitem', { name: '进入编辑模式', exact: true });
     const filter = page.locator('.mini-app-launcher .mar-quick-filter');
     const height = (await filter.boundingBox())!.height;
-    expect((await edit.boundingBox())!.height).toBe(height);
+    expect((await launcherMore.boundingBox())!.height).toBe(height);
+    await launcherMore.press('Enter');
+    await expect(edit).toBeFocused();
     await edit.press('Enter');
-    const done = page.locator('.mini-app-launcher').getByRole('button', { name: '完成' });
-    expect((await done.boundingBox())!.height).toBe(height);
+    const exitEdit = page.getByRole('menuitem', { name: '退出编辑模式', exact: true });
+    await expect(launcherMore).toBeFocused();
+    expect((await launcherMore.boundingBox())!.height).toBe(height);
     await expect(marked.getByRole('button')).toHaveCount(names.length);
     await expect(grid.getByRole('button')).toHaveCount(
       await grid.locator('.mini-app-tile').count()
@@ -301,12 +307,28 @@ test('Only the first five pins appear on desktop; mobile fits pins and reorders 
     await overflow.click();
     await expect(grid).toBeHidden();
     await overflow.press('Enter');
-    await edit.focus();
+    await launcherMore.focus();
     await page.keyboard.press('Escape');
     await expect(overflow).toBeFocused();
     await overflow.click();
     await expect(marked.locator('small')).toHaveText(names);
     await expect(more).toHaveCount(0);
+    await launcherMore.click();
+    await edit.click();
+    await expect(more).toBeVisible();
+    const search = page.locator('.mini-app-launcher').getByRole('textbox');
+    await search.fill('no-match');
+    await expect(marked).toHaveCount(0);
+    await launcherMore.click();
+    await expect(exitEdit).toBeVisible();
+    await expect(edit).toHaveCount(0);
+    await exitEdit.click();
+    await expect(search).toHaveValue('no-match');
+    await expect(launcherMore).toBeFocused();
+    await search.clear();
+    await expect(marked.locator('small')).toHaveText(names);
+    await expect(more).toHaveCount(0);
+    await launcherMore.click();
     await edit.click();
     await more.click();
     await expect(page.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
@@ -867,6 +889,7 @@ test('A browser extension remains available when its standalone app is disabled'
     draft: manifest,
     published: manifest,
     enabled: false,
+    pinOrder: null,
     organizationId: null,
     releaseGeneration: 1,
     publishedSnapshotId: randomUUID()
@@ -904,6 +927,23 @@ test('A browser extension remains available when its standalone app is disabled'
       getComputedStyle(document.documentElement).getPropertyValue('--mixed-active')
     );
   await expect.poll(style).toBe('yes');
+  const openLauncher = async () => {
+    await page.goto(owner.origin + '/console');
+    await page
+      .locator('.activity-rail')
+      .getByRole('button', { name: 'MAR 应用', exact: true })
+      .click();
+  };
+  const launcher = page.locator('.mini-app-launcher');
+  const mixedTile = launcher.locator('.mini-app-tile').filter({ hasText: 'Mixed' });
+  const mixedExtension = launcher.getByRole('region', { name: '扩展', exact: true });
+  await openLauncher();
+  await expect(mixedExtension).toContainText('Mixed');
+  await expect(mixedExtension.locator('.release')).toHaveText('1.0.0');
+  await expect(mixedTile).toHaveCount(0);
+  await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+  await manager.getByRole('button', { name: '我的应用', exact: true }).click();
+  await expect(row).toBeVisible();
   const prior = app.publishedSnapshotId;
   await page.route('**' + root + '/*/extension-releases/*', (r) =>
     r.fulfill({
@@ -928,4 +968,7 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(details).not.toBeVisible();
   await expect(account).toBeChecked();
   await expect(local).not.toBeChecked();
+  await openLauncher();
+  await expect(mixedTile.locator('.release')).toHaveText('1.1.0');
+  await expect(mixedExtension).toHaveCount(0);
 });

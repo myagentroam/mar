@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-25
+lastUpdated: 2026-12-26
 ---
 
 # MAR Mini Apps
@@ -11,13 +11,13 @@ When you reopen a widget in the same tab, you can usually pick up where you left
 
 On desktop, drag the top-right or bottom-right corner to resize a widget. You can also press Tab to focus **Resize widget** in the title bar, then use the arrow keys. Your browser remembers the size for that app.
 
-Select **Edit** next to the search field. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Select **Done** to open apps normally again. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
+Next to the search field, select **… → Enter edit mode**. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Pinning and reordering take effect immediately. To open apps normally again, select **… → Exit edit mode** beside the search field. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
 
 Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **MAR Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
 
 Open **Settings → My apps**, find the app or extension, and select its switch. Sorting by name or owner does not reorder your pinned apps. **App** controls the standalone page and widget together for your account. Disabled items stay in the list so you can turn them back on.
 
-When the versions differ, **App** shows the published version and **Current extension** shows the version selected in this browser.
+The launcher shows the published version under each app name and the version selected in this browser under each extension name. If no version is provided, you’ll see a release number such as `#3`. When the versions differ, **My apps** lists them separately as **App** and **Current extension**.
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
@@ -25,11 +25,11 @@ Personal apps are enabled by default when published. Organization managers can c
 
 ## Enable an extension {#extensions}
 
-An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Settings → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. Extension-only packages have no launcher icon. Sharing, installation and opening a full page require a standalone entry.
+An extension runs in your signed-in workbench. It can read content, call APIs as you and send data elsewhere. Check the source before previewing or enabling. In **Settings → My apps**, turn on **Extension** and confirm. This affects only this account in the current browser, including its other tabs. The **App** and **Extension** switches work independently. If loading fails, select **Retry**. You can’t open or pin an extension-only package as an app. Sharing, installation and opening a full page require a standalone entry.
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
-In **My apps**, enabled extensions keep their current version when a new one is published. Review the source before selecting **Update** next to the version or **Update extension** in the details. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
+The **Extensions** section in the launcher lists extensions you’ve enabled in this browser. Use the search field to find an extension. New releases don’t activate automatically. Review the source and version, then select the **Update** label next to the current version and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
 
 A red exclamation mark above **MAR Bot** means you have unread notifications. The blue number shows how many tasks are running. Select the exclamation mark or the robot to see the unread count and notification list. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides both indicators. The robot still opens unread notifications, or shows usage when none remain.
 

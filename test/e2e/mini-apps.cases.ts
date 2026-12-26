@@ -590,8 +590,10 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   const tiles = grid.locator('.mini-app-tile');
   const appMenu = async (name: string, action: string) => {
     const menuButton = grid.getByRole('button', { name: name + '的更多操作' });
-    if (!(await menuButton.count()))
-      await grid.getByRole('button', { name: '编辑', exact: true }).click();
+    if (!(await menuButton.count())) {
+      await grid.getByRole('button', { name: '更多操作', exact: true }).click();
+      await page.getByRole('menuitem', { name: '进入编辑模式', exact: true }).click();
+    }
     await menuButton.click();
     await page.getByRole('menuitem', { name: action, exact: true }).press('Enter');
   };
@@ -741,7 +743,9 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await details.getByText('关闭', { exact: true }).click();
   await launcher.click();
   const actions = grid.getByRole('button', { name: 'Example的更多操作' });
-  await grid.getByRole('button', { name: '编辑', exact: true }).press('Enter');
+  await grid.getByRole('button', { name: '更多操作', exact: true }).press('Enter');
+  await page.getByRole('menuitem', { name: '进入编辑模式', exact: true }).press('Enter');
+  await expect(grid.getByRole('button', { name: '更多操作', exact: true })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(actions).toBeFocused();
   await actions.press('Enter');
@@ -750,7 +754,8 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(actions).toBeVisible();
-  await grid.getByRole('button', { name: '完成' }).click();
+  await grid.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '退出编辑模式' }).click();
   await expect(actions).toHaveCount(0);
   await grid.getByRole('link', { name: 'Example', exact: true }).click();
   await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
