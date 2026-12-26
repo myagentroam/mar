@@ -423,7 +423,7 @@ test('Playwright runtime skips mark only their owning test without losing a stat
   const { cases } = parseCases(
     `import {test as check} from '@playwright/test';
     check('linux', async () => {check.skip(process.platform !== 'linux', 'Linux only')});
-    check('normal', async () => {page.skip();});
+    check('normal', async () => {page.skip();check.skip(false,'enabled');});
     check.skip('disabled',async()=>{});`,
     'platform.spec.ts'
   );
@@ -435,4 +435,72 @@ test('Playwright runtime skips mark only their owning test without losing a stat
       ['disabled', 'skip', false, false]
     ]
   );
+});
+
+test('Playwright file and suite skip policies stay scoped, including aliases and nested suites', () => {
+  const parse = (source) =>
+    parseCases(
+      `import {test as check} from '@playwright/test';${source}`,
+      'scope.spec.ts'
+    ).cases.map((c) => [c.title, c.status, Boolean(c.conditional), c.dynamic]);
+  assert.deepEqual(
+    parse(
+      `check.skip(({browserName})=>browserName!=='chromium','Blink only');check('file',()=>{});`
+    ),
+    [['file', 'declared', true, false]]
+  );
+  assert.deepEqual(
+    parse(`check.describe('mobile',()=>{
+    check.describe('touch',()=>{check('inside',()=>{})});
+    check.skip(({browserName})=>browserName!=='chromium','touch');
+  });check.skip('disabled',()=>{});check('desktop',()=>{});`),
+    [
+      ['mobile > touch > inside', 'declared', true, false],
+      ['disabled', 'skip', false, false],
+      ['desktop', 'declared', false, false]
+    ]
+  );
+});
+
+test('Node context skips mark the owning case without widening its title filter', () => {
+  const { cases } = parseCases(
+    `import { test } from 'node:test';
+    test('platform',async (ctx)=>{if(disabled) return ctx.skip('unsupported')});
+    test('normal',async (ctx)=>{other.skip();ctx.after(()=>{});});`,
+    'native.test.mjs'
+  );
+  assert.deepEqual(
+    cases.map((c) => [c.title, Boolean(c.conditional), c.dynamic]),
+    [
+      ['platform', true, false],
+      ['normal', false, false]
+    ]
+  );
+});
+
+test('local fixture policies follow Playwright boolean and callback semantics', () => {
+  const { cases } = parseCases(
+    `import {test as base} from '@playwright/test';
+const local=base.extend({});
+local.describe('later',()=>{local('inside',()=>{});local.skip(true)});
+local.describe('false',()=>{local.skip(false,'off');local('enabled',()=>{})});
+local.describe('condition',()=>{local.skip(({browserName})=>browserName==='chromium','not chromium');local('inside',()=>{})});
+local.skip('single',()=>{});local('outside',()=>{});`,
+    'scope.spec.ts'
+  );
+  assert.deepEqual(
+    cases.map((c) => [c.title, c.status, Boolean(c.conditional)]),
+    [
+      ['later > inside', 'skip', false],
+      ['false > enabled', 'declared', false],
+      ['condition > inside', 'declared', true],
+      ['single', 'skip', false],
+      ['outside', 'declared', false]
+    ]
+  );
+  const file = parseCases(
+    `import {test} from '@playwright/test'; const local=test.extend({}); local.skip(({browserName})=>browserName==='webkit');local('file',()=>{})`,
+    'local.spec.ts'
+  );
+  assert.equal(file.cases[0].conditional, true);
 });

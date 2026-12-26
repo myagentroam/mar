@@ -106,19 +106,63 @@ export function parseCases(text, path, fixtures = new Set()) {
     }
     return null;
   }
-  function hasRuntimeSkip(node) {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-      const { expression, name } = node.expression;
-      if (
-        name.text === 'skip' &&
-        ts.isIdentifier(expression) &&
-        names.get(expression.text) === 'test'
-      )
-        return true;
+  function isSkipCall(node, context) {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+    const { expression, name } = node.expression;
+    if (name.text !== 'skip' || !ts.isIdentifier(expression)) return false;
+    return runner === 'playwright'
+      ? names.get(expression.text) === 'test'
+      : expression.text === context;
+  }
+  function skipPolicy(call) {
+    if (!isSkipCall(call)) return;
+    const [first, second] = call.arguments;
+    if (!first || first.kind === ts.SyntaxKind.TrueKeyword) return 'skip';
+    if (first.kind === ts.SyntaxKind.FalseKeyword) return;
+    // A title and callback register a single skipped test, not a suite modifier.
+    if (
+      !second ||
+      ts.isStringLiteralLike(second) ||
+      ts.isArrowFunction(first) ||
+      ts.isFunctionExpression(first)
+    )
+      return 'conditional';
+  }
+  function hasRuntimeSkip(callback) {
+    if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return false;
+    const param = callback.parameters[0]?.name;
+    const context = param && ts.isIdentifier(param) ? param.text : undefined;
+    if (runner !== 'playwright' && !(runner === 'node' && context)) return false;
+    function scan(node) {
+      if (isSkipCall(node, context)) {
+        return runner === 'node' || node.arguments[0]?.kind !== ts.SyntaxKind.FalseKeyword;
+      }
+      return ts.forEachChild(node, scan);
     }
-    return ts.forEachChild(node, hasRuntimeSkip);
+    return scan(callback.body);
   }
   function visit(node, suites = [], inherited = []) {
+    // Apply suite modifiers after visiting the local fixtures, including earlier cases.
+    if (runner === 'playwright' && (ts.isSourceFile(node) || ts.isBlock(node))) {
+      const start = cases.length;
+      let policy;
+      for (const statement of node.statements) {
+        if (ts.isExpressionStatement(statement)) {
+          const modifier = skipPolicy(statement.expression);
+          if (modifier) {
+            if (policy !== 'skip') policy = modifier;
+            continue;
+          }
+        }
+        visit(statement, suites, inherited);
+      }
+      if (policy)
+        for (const item of cases.slice(start)) {
+          if (policy === 'skip') item.status = 'skip';
+          else if (item.status !== 'skip') item.conditional = true;
+        }
+      return;
+    }
     if (
       ts.isForStatement(node) ||
       ts.isForOfStatement(node) ||
@@ -175,15 +219,6 @@ export function parseCases(text, path, fixtures = new Set()) {
         )
       ) {
         const first = node.arguments[0];
-        if (
-          runner === 'playwright' &&
-          info.modifiers.includes('skip') &&
-          first &&
-          (ts.isArrowFunction(first) ||
-            ts.isFunctionExpression(first) ||
-            ts.isStringLiteral(node.arguments[1] ?? node))
-        )
-          return;
         const literal =
           first && (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first));
         if (
@@ -217,16 +252,11 @@ export function parseCases(text, path, fixtures = new Set()) {
           return;
         }
         if (!info.modifiers.includes('each') || info.modifiers.includes('dynamic')) {
+          const conditional =
+            flags.some((m) => ['runIf', 'skipIf'].includes(m)) ||
+            node.arguments.some(hasRuntimeSkip);
           cases.push({
-            ...(flags.some((m) => m === 'runIf' || m === 'skipIf') ||
-            (runner === 'playwright' &&
-              node.arguments.some(
-                (arg) =>
-                  (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) &&
-                  hasRuntimeSkip(arg.body)
-              ))
-              ? { conditional: true }
-              : {}),
+            ...(conditional ? { conditional: true } : {}),
             ...([...suites, title].some((name) => name.includes(' > '))
               ? { runnerTitle: [...suites, title].join(' ') }
               : {}),
