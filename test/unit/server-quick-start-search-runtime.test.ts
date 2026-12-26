@@ -16,9 +16,24 @@ const previous = {
   directory: 'components/searxng-57ff753ad-linux-x64'
 };
 
-it.skipIf(!managedSearchSupported())(
-  'restores or refreshes candidate settings from the selected installation on retry',
-  async () => {
+const november = {
+  ...previous,
+  version: 'd96f0ec9bbb8555bd379334a4adcbd1dc06575d5',
+  directory: 'components/searxng-d96f0ec9b-linux-x64'
+};
+
+it('pins Compose and managed search to the same upstream revision', async () => {
+  const compose = await readFile(new URL('../../compose.yaml', import.meta.url), 'utf8');
+  const image = compose.match(
+    /image: searxng\/searxng:\d{4}\.\d{2}\.\d{2}-([a-f0-9]{9})@sha256:[a-f0-9]{64}\s/u
+  );
+  expect(image?.[1]).toBe(current.version.slice(0, 9));
+});
+
+it.skipIf(!managedSearchSupported()).each([previous, november])(
+  'restores or refreshes candidate settings from $version on retry',
+  async (previous) => {
+    expect(current.version).not.toBe(previous.version);
     const root = await mkdtemp(join(tmpdir(), 'mar-search-settings-'));
     const oldTarget = join(root, previous.directory);
     const candidate = join(root, current.directory);
@@ -63,6 +78,7 @@ it.skipIf(!managedSearchSupported())(
 it.skipIf(!managedSearchSupported()).each([
   { installation: current, requireGracefulExit: true },
   { installation: current, requireGracefulExit: false },
+  { installation: november, requireGracefulExit: false },
   { installation: previous, requireGracefulExit: false }
 ])(
   'reclaims owned search workers after leader exit ($installation.version, strict stop: $requireGracefulExit)',

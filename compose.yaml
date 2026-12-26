@@ -1,6 +1,6 @@
 services:
   searxng:
-    image: searxng/searxng:2026.11.28-d96f0ec9b@sha256:cf1291dbfb8f21585ebbaeb2665d5ecd10431c62cbbcf6503301f362a9c3f6db
+    image: searxng/searxng:2026.12.25-9d6818d9a@sha256:a49d5072fcdf5a5b3e907815e65103e44a155be986a8d92d617a5f6f38b39cf2
     environment:
       SEARXNG_BASE_URL: http://searxng:8080/
       SEARXNG_SECRET: ${MAR_SEARXNG_SECRET:?MAR_SEARXNG_SECRET is required}

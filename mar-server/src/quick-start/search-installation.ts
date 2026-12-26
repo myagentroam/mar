@@ -6,9 +6,13 @@ import { downloadPinnedFile } from './download.js';
 import { runChild } from './owned-preparation.js';
 import { SEARCH_REQUIREMENTS } from './search-requirements.js';
 
-const previousSourceVersion = '57ff753ad416b7bf27e59d72ae8c7cac93b56be4';
-const sourceVersion = 'd96f0ec9bbb8555bd379334a4adcbd1dc06575d5';
-const sourceDigest = '3e71f4d170a39216f9f4365a376b9ae2792875a546d890488857dbd41f010fda';
+// Previously shipped installations remain valid for startup and settings migration.
+const previousSourceVersions = new Set([
+  '57ff753ad416b7bf27e59d72ae8c7cac93b56be4',
+  'd96f0ec9bbb8555bd379334a4adcbd1dc06575d5'
+]);
+const sourceVersion = '9d6818d9a54aaea9a11f0f47c67cc3e2574aa02e';
+const sourceDigest = '6baf36ce8a053e41cb130f7c07628da33f64bc54ef54b8f5bf14f911249c3af7';
 const uvVersion = '0.13.7';
 const uvDigest = 'c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83';
 const pythonVersion = '3.12.12';
@@ -203,7 +207,7 @@ function assertSearchPackage(installation: SearchInstallation): void {
   )
     throw new Error('QUICK_START_SEARCH_PLATFORM_UNSUPPORTED');
   if (
-    (installation.version !== sourceVersion && installation.version !== previousSourceVersion) ||
+    (installation.version !== sourceVersion && !previousSourceVersions.has(installation.version)) ||
     installation.uvVersion !== uvVersion ||
     installation.pythonVersion !== pythonVersion
   )

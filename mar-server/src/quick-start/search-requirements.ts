@@ -1,30 +1,30 @@
 /** Locked Linux x64 wheels for the pinned SearXNG and its Granian entrypoint. */
 export const SEARCH_REQUIREMENTS = `annotated-doc==0.0.5
 annotated-types==0.8.0
-babel==2.18.0
+babel==2.19.0
 blinker==1.9.0
 certifi==2026.11.20
 cffi==2.1.1
 click==8.5.1
-curl-cffi==0.17.0
+curl-cffi==0.17.1
 flask==3.1.3
 flask-babel==4.0.0
 granian==2.8.9
 isodate==0.7.2
 itsdangerous==2.2.0
 jinja2==3.1.6
-lxml==6.1.3
-markdown-it-py==4.3.0
+lxml==6.2.1
+markdown-it-py==4.4.0
 markupsafe==3.0.4
 mdurl==0.1.2
-msgspec==0.22.0
+msgspec==0.23.0
 pycparser==3.12
 pydantic==2.14.4
 pydantic-core==2.50.5
 pygments==2.21.0
 python-dateutil==3.0.0
 pytz==2026.6
-pyyaml==6.0.4
+pyyaml==6.0.5
 rich==15.0.0
 setproctitle==1.3.8
 shellingham==1.5.4
