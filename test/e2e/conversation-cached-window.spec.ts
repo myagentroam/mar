@@ -129,6 +129,51 @@ for (const width of [390, 1280]) {
   });
 }
 
+for (const count of [41, 80]) {
+  test(`A cached window of ${count} rich replies keeps its range without rebuilding the prefix`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&direct-switch&dense-cache&reply-count=${count}`
+    );
+    const region = page.locator('.conversation-scroll');
+    const tail = `[data-entry-key="previous-session:reply-${count - 1}"]`;
+    await expect(region.locator(tail)).toBeInViewport();
+    const result = await region.evaluate(async (el, tail) => {
+      const frame = () => new Promise(requestAnimationFrame);
+      const change = () =>
+        document.querySelector<HTMLButtonElement>('[data-testid="switch-cached"]')!.click();
+      await document.fonts.ready;
+      // Observe long enough for even the old four-row batches to finish.
+      const frames = 24;
+      for (let i = 0; i < frames; i++) await frame();
+      const height = el.scrollHeight;
+      change();
+      for (let i = 0; i < 4; i++) await frame();
+      change();
+      const samples = [];
+      for (let i = 0; i < frames; i++) {
+        await frame();
+        const row = el.querySelector(tail)!.getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        samples.push({
+          count: el.querySelectorAll('[data-entry-key]').length,
+          height: el.scrollHeight,
+          gap: el.scrollHeight - el.scrollTop - el.clientHeight,
+          visible: row.top < bounds.bottom && row.bottom > bounds.top
+        });
+      }
+      return { height, samples };
+    }, tail);
+    expect(Math.max(...result.samples.map((sample) => sample.count))).toBeLessThan(10);
+    for (const sample of result.samples) {
+      expect(sample.visible).toBe(true);
+      expect(Math.abs(sample.height - result.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sample.gap)).toBeLessThanOrEqual(1);
+    }
+  });
+}
+
 test('Returning to long cached replies does not build a temporary full first batch', async ({
   page
 }) => {

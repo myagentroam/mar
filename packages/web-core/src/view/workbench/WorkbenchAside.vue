@@ -134,8 +134,8 @@ const entries = computed<AsideTab[]>(() => [
     active: false
   }))
 ]);
-const tabItems = computed<MarTabsTab<string>[]>(() =>
-  entries.value.map(({ id, label, tooltip, closeLabel, separatorBefore }) => ({
+const tabItems = computed<MarTabsTab<string>[]>((previous) => {
+  const tabs = entries.value.map(({ id, label, tooltip, closeLabel, separatorBefore }) => ({
     name: id,
     label,
     tooltip,
@@ -143,8 +143,26 @@ const tabItems = computed<MarTabsTab<string>[]>(() =>
     closeTooltip:
       closeLabel && shortcutTooltip(closeLabel, id === activeId.value ? closeTabKeys : []),
     separatorBefore
-  }))
-);
+  }));
+  // Rebuilding equivalent tab descriptors would reobserve the strip and scroll it
+  // back to the selection. Live activity is rendered separately in the label slot.
+  if (
+    previous?.length === tabs.length &&
+    tabs.every((tab, index) => {
+      const old = previous[index]!;
+      return (
+        tab.name === old.name &&
+        tab.label === old.label &&
+        tab.tooltip === old.tooltip &&
+        tab.closeLabel === old.closeLabel &&
+        tab.closeTooltip === old.closeTooltip &&
+        tab.separatorBefore === old.separatorBefore
+      );
+    })
+  )
+    return previous;
+  return tabs;
+});
 const activeId = computed(() => {
   const target = props.state.active;
   return target?.kind === 'tool'

@@ -37,7 +37,7 @@ import {
 } from 'vue';
 import { createConversationDisclosure } from '../../service/conversation-disclosure-service.js';
 import { createConversationRenderWindow } from '../../service/conversation-render-window-service.js';
-import { entryKey, WINDOW_THRESHOLD } from '../../util/conversation-render-window.js';
+import { entryKey } from '../../util/conversation-render-window.js';
 import { animateContent, revealBatchLimit } from '@myagentroam/markdown-preview/reveal';
 import AgentMarkdown from './AgentMarkdown.vue';
 import {
@@ -66,6 +66,7 @@ import RunnerApprovalCard from './RunnerApprovalCard.vue';
 import type { ComposerAttachmentFile, RunPerformance } from '@myagentroam/protocol';
 import type { FileChangeEntry } from '../../util/conversation-presentation.js';
 import {
+  CONVERSATION_INITIAL_RENDER_ITEMS,
   CONVERSATION_RENDER_BATCH_ITEMS,
   conversationPayload,
   conversationItemCount,
@@ -338,7 +339,8 @@ function scheduleProgressiveRender(switching = false): void {
     const restoreAnchor = props.captureRenderAnchor();
     // The virtual window bounds DOM work; do not re-project a long history for each small batch.
     renderedItemCount.value =
-      total > WINDOW_THRESHOLD && timelineElement.value?.closest('.conversation-scroll')
+      total > CONVERSATION_INITIAL_RENDER_ITEMS &&
+      timelineElement.value?.closest('.conversation-scroll')
         ? total
         : nextConversationRenderItemCount(
             props.turns,

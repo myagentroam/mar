@@ -331,6 +331,11 @@ for (const [language, theme, width] of [
         probe.remove();
         return result;
       });
+      if (theme === 'custom') {
+        expect(colors.primary).toBe('rgb(244, 238, 252)');
+        expect(colors.secondary).toBe('rgb(176, 162, 194)');
+        expect(colors.selectedTab).toBe('rgb(67, 52, 79)');
+      }
       await expect(session).toHaveCSS('color', colors.primary);
       const aside = page.locator('.workbench-aside');
       await expect(aside).toHaveCSS('border-inline-start-width', '1px');
@@ -708,6 +713,32 @@ test('MarTabs strip keeps the focused tab visible during external selection', as
 
     await external.focus();
     await expect(first).toHaveAttribute('tabindex', '0');
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('An unrelated update preserves the manually scrolled Aside tab strip', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/workbench-aside.html');
+  try {
+    await page.goto(`${fixture.url}workbench-aside.html?active-child`);
+    const tabs = page.getByRole('tablist', { name: 'Workbench Aside' });
+    const child = tabs.getByRole('tab', { name: 'Child' });
+    await expect(child).toBeInViewport();
+    await tabs.evaluate(async (el) => {
+      await document.fonts.ready;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      el.scrollLeft = 0;
+    });
+    await expect(child).not.toBeInViewport();
+    await page
+      .getByRole('tablist', { name: 'Generic tabs' })
+      .getByRole('tab', { name: 'Last' })
+      .click();
+    await expect(page.locator('#changes')).toHaveText('1');
+    await expect(child).toHaveAttribute('aria-selected', 'true');
+    expect(await tabs.evaluate((el) => el.scrollLeft)).toBe(0);
   } finally {
     await fixture.close();
   }

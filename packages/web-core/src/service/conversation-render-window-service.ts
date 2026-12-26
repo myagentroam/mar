@@ -13,7 +13,10 @@ import {
 } from 'vue';
 import { atConversationBottom, conversationJumpEvent } from './conversation-scroll-service.js';
 import type { ConversationItem, ConversationTurn } from '../model/workbench.js';
-import { CONVERSATION_RENDER_BATCH_ITEMS } from '../util/conversation-history.js';
+import {
+  CONVERSATION_INITIAL_RENDER_ITEMS,
+  CONVERSATION_RENDER_BATCH_ITEMS
+} from '../util/conversation-history.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
 import {
   WINDOW_THRESHOLD,
@@ -310,7 +313,8 @@ export function createConversationRenderWindow(options: {
     // Collapsing a process must not mount all the remaining offscreen replies.
     if (
       !next.rows.length ||
-      (next.rows.length <= WINDOW_THRESHOLD && options.itemCount.value <= WINDOW_THRESHOLD) ||
+      (next.rows.length <= WINDOW_THRESHOLD &&
+        options.itemCount.value <= CONVERSATION_INITIAL_RENDER_ITEMS) ||
       (root && !viewport) ||
       typeof document === 'undefined'
     ) {
@@ -331,9 +335,15 @@ export function createConversationRenderWindow(options: {
         index = undefined;
       }
       prefix = root && viewport ? prepareShortWindow(next, switching) : undefined;
-      mounted.value = prefix
-        ? conversationRowWindow(next, prefix.first, next.rows.length - 1, prefix.keep).blocks
-        : blocks.map((block) => ({ block, entries: block.entries, style: {} }));
+      if (prefix) {
+        const slice = conversationRowWindow(next, prefix.first, next.rows.length - 1, prefix.keep);
+        // The bottom-aligned track already reserves the cached range. A measured prefix
+        // can exceed that estimate and briefly push the tail past its restored position.
+        if (restoring) delete slice.blocks[0]?.style.marginBlockStart;
+        mounted.value = slice.blocks;
+      } else {
+        mounted.value = blocks.map((block) => ({ block, entries: block.entries, style: {} }));
+      }
       if (restore) void nextTick(restore);
       return;
     }
@@ -412,7 +422,7 @@ export function createConversationRenderWindow(options: {
     // Long restores replace the first slice with the virtual range next frame.
     // Do not build a batch that the range will immediately discard.
     if (prefix) {
-      if (options.totalCount.value <= WINDOW_THRESHOLD) extendPrefix(false);
+      if (options.totalCount.value <= CONVERSATION_INITIAL_RENDER_ITEMS) extendPrefix(false);
       return;
     }
     const root = options.root.value;

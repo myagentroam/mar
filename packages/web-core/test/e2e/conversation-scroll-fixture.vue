@@ -161,6 +161,7 @@ const denseSessions = new Map<string, ConversationTurn[]>();
 function denseSession(sessionId: string): ConversationTurn[] {
   let windowTurns = denseSessions.get(sessionId);
   if (!windowTurns) {
+    const count = Number(parameters.get('reply-count'));
     windowTurns = [
       {
         sessionId,
@@ -168,7 +169,16 @@ function denseSession(sessionId: string): ConversationTurn[] {
         runId: null,
         status: 'SUCCEEDED',
         items: Array.from(
-          { length: parameters.has('long-cache') ? 100 : sessionId === 'cached' ? 8 : 16 },
+          {
+            length:
+              count === 41 || count === 80
+                ? count
+                : parameters.has('long-cache')
+                  ? 100
+                  : sessionId === 'cached'
+                    ? 8
+                    : 16
+          },
           (_, i) => ({
             id: `reply-${i}`,
             kind: 'assistant_message',
