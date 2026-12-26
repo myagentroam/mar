@@ -13,6 +13,7 @@ import {
   type MarAgentRuntimeModelConfiguration,
   type RuntimeCredentialTicket
 } from '@myagentroam/protocol';
+import { nodeLog } from '../../operational.js';
 import type { RuntimeCredentialControlService } from '../../service/runtime-credential-control-service.js';
 
 export interface MarAgentRuntimeModel extends AgentModelConfiguration {
@@ -46,7 +47,7 @@ class PendingCredentialResolution {
 
   constructor(
     readonly abort: AbortController,
-    readonly initialReason: ModelCredentialAcquireReason
+    public reason: ModelCredentialAcquireReason
   ) {}
 }
 
@@ -59,7 +60,9 @@ interface TicketState {
   released: boolean;
 }
 
-const CREDENTIAL_REFRESH_WINDOW_MS = 60_000;
+// Refresh while the cached credential still has a useful offline lifetime.
+const CREDENTIAL_REFRESH_WINDOW_MS = 5 * 60_000;
+const EXPIRY_MARGIN_MS = 60_000;
 const CREDENTIAL_REFRESH_RETRY_MS = 30_000;
 
 export class MarAgentRuntimeModelFactory {
@@ -269,7 +272,7 @@ class ServerRuntimeCredentialProvider implements ModelCredentialProvider {
         'The runtime credential provider is closed.'
       );
     if (isReusableCredential(this.state.credential, this.now())) {
-      if (isWithinRefreshWindow(this.state.ticket.expiresAt, this.now()))
+      if (isWithinExpiryMargin(this.state.ticket.expiresAt, this.now()))
         this.refreshAutomatically();
       return this.state.credential;
     }
@@ -299,19 +302,22 @@ class ServerRuntimeCredentialProvider implements ModelCredentialProvider {
       delete this.state.credential;
       clearRefreshTimer(this.state);
       this.state.pending?.abort.abort();
-    } else scheduleRefresh(this.state, this.now);
+    }
   }
 
   refreshAutomatically(): void {
     if (this.#closed || this.state.released) return;
-    const pending = this.pendingResolution('REQUEST');
+    const pending = this.pendingResolution('REQUEST', true);
     void pending.promise.catch(() => undefined);
   }
 
-  private pendingResolution(reason: ModelCredentialAcquireReason): PendingCredentialResolution {
+  private pendingResolution(
+    reason: ModelCredentialAcquireReason,
+    automatic = false
+  ): PendingCredentialResolution {
     const current = this.state.pending;
     if (current !== undefined) {
-      if (reason === 'UNAUTHORIZED' && current.initialReason !== 'UNAUTHORIZED')
+      if (reason === 'UNAUTHORIZED' && current.reason !== 'UNAUTHORIZED')
         current.forceUnauthorized = true;
       return current;
     }
@@ -327,10 +333,21 @@ class ServerRuntimeCredentialProvider implements ModelCredentialProvider {
         delete this.state.pending;
         scheduleRefresh(this.state, this.now, CREDENTIAL_REFRESH_RETRY_MS);
       },
-      () => {
+      (error: unknown) => {
         if (this.state.pending !== pending) return;
         delete this.state.pending;
         scheduleRefresh(this.state, this.now, CREDENTIAL_REFRESH_RETRY_MS);
+        if (!this.state.released) {
+          nodeLog('runner.mar-agent.credential.resolve_failed', {
+            executionId: this.executionId,
+            automatic,
+            reason: pending.reason,
+            remainingMs: this.state.credential
+              ? this.state.credential.expiresAt - this.now()
+              : null,
+            code: error instanceof AgentError ? error.code : 'UNKNOWN'
+          });
+        }
       }
     );
     return pending;
@@ -340,10 +357,11 @@ class ServerRuntimeCredentialProvider implements ModelCredentialProvider {
     pending: PendingCredentialResolution,
     signal: AbortSignal
   ): Promise<ModelCredential> {
-    const credential = await this.resolveFromServer(pending.initialReason, signal);
-    if (pending.initialReason === 'UNAUTHORIZED' || !pending.forceUnauthorized) return credential;
+    const credential = await this.resolveFromServer(pending.reason, signal);
+    if (pending.reason === 'UNAUTHORIZED' || !pending.forceUnauthorized) return credential;
     if (this.state.credential?.revision === credential.revision) delete this.state.credential;
-    return this.resolveFromServer('UNAUTHORIZED', signal);
+    pending.reason = 'UNAUTHORIZED';
+    return this.resolveFromServer(pending.reason, signal);
   }
 
   private async resolveFromServer(
@@ -390,11 +408,11 @@ function isReusableCredential(
   credential: ModelCredential | undefined,
   now: number
 ): credential is ModelCredential {
-  return credential !== undefined && !isWithinRefreshWindow(credential.expiresAt, now);
+  return credential !== undefined && !isWithinExpiryMargin(credential.expiresAt, now);
 }
 
-function isWithinRefreshWindow(expiresAt: number, now: number): boolean {
-  return expiresAt - now <= CREDENTIAL_REFRESH_WINDOW_MS;
+function isWithinExpiryMargin(expiresAt: number, now: number): boolean {
+  return expiresAt - now <= EXPIRY_MARGIN_MS;
 }
 
 function sameRuntimeCredentialTicket(
@@ -423,11 +441,11 @@ function scheduleRefresh(state: TicketState, now: () => number, minimumDelayMs =
   if (state.released || state.pending !== undefined || state.providers.size === 0) return;
   const timestamp = now();
   if (state.ticket.expiresAt <= timestamp) return;
-  const expiresAt = Math.min(
-    state.ticket.expiresAt,
-    state.credential?.expiresAt ?? Number.POSITIVE_INFINITY
+  const refreshAt = Math.min(
+    state.ticket.expiresAt - EXPIRY_MARGIN_MS,
+    (state.credential?.expiresAt ?? Number.POSITIVE_INFINITY) - CREDENTIAL_REFRESH_WINDOW_MS
   );
-  const delay = Math.max(minimumDelayMs, expiresAt - timestamp - CREDENTIAL_REFRESH_WINDOW_MS, 0);
+  const delay = Math.max(minimumDelayMs, refreshAt - timestamp);
   if (timestamp + delay > state.ticket.expiresAt) return;
   const timer = setTimeout(() => {
     if (state.refreshTimer === timer) delete state.refreshTimer;

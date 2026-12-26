@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { SecretValue } from '@myagentroam/agent';
+import * as operational from '../../src/operational.js';
+import { AgentError, SecretValue } from '@myagentroam/agent';
 import { LocalAgentHost } from '@myagentroam/agent/host';
 import type { AgentModelConfiguration } from '@myagentroam/agent';
 import { createAgentWithAdapter } from '../../../mar-agent/dist/sdk/agent.js';
@@ -668,13 +669,13 @@ describe('Node MAR Agent runtime credentials', () => {
     }
   });
 
-  it('resolves automatically when a cached credential enters the expiry window', async () => {
+  it('resolves automatically when a cached credential has five minutes left', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     const resolve = vi
       .fn()
       .mockResolvedValueOnce({
-        credential: resolvedCredential(1, 121_000),
+        credential: resolvedCredential(1, 361_000),
         nextTicket: ticket('ticket-2', 1_000)
       })
       .mockResolvedValueOnce({
@@ -688,7 +689,9 @@ describe('Node MAR Agent runtime credentials', () => {
 
     try {
       await expect(provider.acquire('REQUEST')).resolves.toMatchObject({ revision: 1 });
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
 
       expect(resolve).toHaveBeenCalledTimes(2);
       expect(resolve).toHaveBeenLastCalledWith(
@@ -708,33 +711,90 @@ describe('Node MAR Agent runtime credentials', () => {
   it('backs off when automatic renewal returns an unchanged near-expiry credential', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
+    const shared = ticket('ticket-1', 1_000, ['model-1', 'model-2']);
     const resolve = vi
       .fn()
       .mockResolvedValueOnce({
-        credential: resolvedCredential(1, 121_000),
-        nextTicket: ticket('ticket-2', 1_000)
+        credential: resolvedCredential(1, 361_000),
+        nextTicket: ticket('ticket-2', 1_000, shared.allowedModelIds)
       })
       .mockResolvedValueOnce({
-        credential: resolvedCredential(1, 121_000),
-        nextTicket: ticket('ticket-3', 61_000)
+        credential: resolvedCredential(1, 361_000),
+        nextTicket: ticket('ticket-3', 61_000, shared.allowedModelIds)
       })
       .mockResolvedValue({
         credential: resolvedCredential(2, 7_200_000),
-        nextTicket: ticket('ticket-4', 91_000)
+        nextTicket: ticket('ticket-4', 91_000, shared.allowedModelIds)
       });
-    const provider = new MarAgentRuntimeModelFactory({ resolve }).create(
-      [runtimeModel(ticket('ticket-1', 1_000))],
+    const models = new MarAgentRuntimeModelFactory({ resolve }).create(
+      [
+        runtimeModel(shared),
+        { ...runtimeModel(shared), id: 'model-2', modelId: 'upstream-model-2' }
+      ],
       { runtimeScopeId: 'scope-1', executionId: 'execution-1' }
-    )[0]!.credentialProvider!;
+    );
+    const provider = models[0]!.credentialProvider!;
+    const other = models[1]!.credentialProvider!;
 
     try {
       await provider.acquire('REQUEST');
       await vi.advanceTimersByTimeAsync(60_001);
       expect(resolve).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(29_999);
+      await other.close();
+      await vi.advanceTimersByTimeAsync(29_998);
+      expect(resolve).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
       expect(resolve).toHaveBeenCalledTimes(3);
       await expect(provider.acquire('REQUEST')).resolves.toMatchObject({ revision: 2 });
     } finally {
+      await other.close();
+      await provider.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the cached credential during an offline refresh only until the safety margin', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    const log = vi.spyOn(operational, 'nodeLog').mockImplementation(() => {});
+    const code = 'MAR_AGENT_RUNTIME_CREDENTIAL_CONNECTION_INVALID';
+    const offline = new AgentError(code, 'private failure details');
+    const resolve = vi
+      .fn()
+      .mockResolvedValueOnce({
+        credential: resolvedCredential(1, 361_000),
+        nextTicket: ticket('ticket-2', 1_000)
+      })
+      .mockRejectedValue(offline);
+    const provider = new MarAgentRuntimeModelFactory({ resolve }).create(
+      [runtimeModel(ticket('ticket-1', 1_000))],
+      { runtimeScopeId: 'scope-1', executionId: 'execution-1' }
+    )[0]!.credentialProvider!;
+    try {
+      await provider.acquire('REQUEST');
+      expect(log).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(log.mock.calls).toEqual([
+        [
+          'runner.mar-agent.credential.resolve_failed',
+          {
+            executionId: 'execution-1',
+            automatic: true,
+            reason: 'REQUEST',
+            remainingMs: 300_000,
+            code
+          }
+        ]
+      ]);
+      await vi.advanceTimersByTimeAsync(239_999);
+      const calls = resolve.mock.calls.length;
+      await expect(provider.acquire('RECONNECT')).resolves.toMatchObject({ revision: 1 });
+      expect(resolve).toHaveBeenCalledTimes(calls);
+      vi.setSystemTime(301_000);
+      await expect(provider.acquire('REQUEST')).rejects.toBe(offline);
+      expect(log.mock.calls.at(-1)?.[1]).toMatchObject({ automatic: false, remainingMs: 60_000 });
+    } finally {
+      log.mockRestore();
       await provider.close();
       vi.useRealTimers();
     }
