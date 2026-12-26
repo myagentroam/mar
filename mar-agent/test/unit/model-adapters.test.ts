@@ -1456,7 +1456,7 @@ describe('model adapters', () => {
           phase: 'commentary',
           text: 'Preparing the document structure.'
         },
-        {
+        ...Array(2).fill({
           type: 'response.output_item.done',
           item: {
             id: 'msg_commentary',
@@ -1466,7 +1466,7 @@ describe('model adapters', () => {
             status: 'completed',
             content: [{ type: 'output_text', text: 'Preparing the document structure.' }]
           }
-        },
+        }),
         {
           type: 'response.output_item.added',
           item: {

@@ -684,8 +684,9 @@ describe('MCP discovery runtime', () => {
         expect(failed).toEqual([]);
         expect(f.calls).toEqual([externalName, externalName]);
         expect(
-          f.adapter.requests.at(-1)!.messages.find((message) => message.mcpDiscovery)?.content
+          f.adapter.requests.at(-1)!.messages.findLast((message) => message.mcpDiscovery)?.content
         ).toContain('Fresh lookup definition.');
+        expect(f.adapter.requests.at(-1)!.messages.find((m) => m.mcpDiscovery)).toEqual(receipt[0]);
       } finally {
         await reopened?.dispose();
         await f.agent.dispose();
@@ -1058,8 +1059,11 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       )!.description;
       expect(recoveredDescription).not.toContain('Recovered programmatic resolver.');
       expect(recoveredRequest.messages.find((m) => m.toolSearchTools)?.content).toContain(
-        'Recovered programmatic resolver.'
+        'Programmatic-only internal resolver.'
       );
+      expect(
+        recoveredRequest.messages.findLast((m) => m.content.startsWith('<mcp_discovery>'))?.content
+      ).toContain('Recovered programmatic resolver.');
       expect(
         recoveredRequest.messages
           .find((message) => message.role === 'tool' && message.callId === 'call-1-0')
@@ -1067,6 +1071,186 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
       ).toBe(true);
     } finally {
       await resumed?.dispose();
+      await f.agent.dispose();
+    }
+  });
+
+  it('compares only visible navigation and never re-sends sibling names for a server summary update', async () => {
+    const f = await fixture(true);
+    try {
+      const base = catalog();
+      const navigation = () =>
+        f.adapter.requests.at(-1)!.messages.filter((m) => m.content.startsWith('<mcp_catalog>'));
+      await f.session.run({ prompt: 'first' }).result();
+      const first = navigation();
+      expect(first).toHaveLength(1);
+      expect(first[0]!.content).toContain(externalName);
+      f.update({
+        ...base,
+        revision: 'changed',
+        tools: base.tools.map((t) => ({
+          ...t,
+          definitionRevision: 'hidden',
+          definition: { ...t.definition, description: 'New hidden description' }
+        }))
+      });
+      await f.session.run({ prompt: 'metadata unchanged' }).result();
+      expect(navigation()).toEqual(first);
+      f.update({
+        ...base,
+        revision: 'summary',
+        servers: base.servers.map((s) => ({ ...s, description: 'Updated summary' }))
+      });
+      await f.session.run({ prompt: 'summary changed' }).result();
+      expect(navigation()).toHaveLength(2);
+      expect(navigation().at(-1)!.content).toContain('Updated summary');
+      expect(navigation().at(-1)!.content).not.toContain(externalName);
+      expect(navigation().at(-1)!.content).not.toContain(programmaticOnlyName);
+      await f.session.compact({}).result();
+      await f.session.run({ prompt: 'current snapshot' }).result();
+      expect(navigation()).toHaveLength(1);
+      expect(navigation()[0]!.content).toContain('Updated summary');
+      expect(navigation()[0]!.content).toContain(externalName);
+    } finally {
+      await f.agent.dispose();
+    }
+  });
+
+  it('keeps the first discovery prefix across repeated and overlapping Code Mode searches', async () => {
+    const f = await fixture(true);
+    try {
+      const a = externalName;
+      const b = programmaticOnlyName;
+      const c = 'mcp__external__third';
+      const base = catalog();
+      const tools = [a, b, c].map((name, index) => ({
+        ...base.tools[0]!,
+        rawName: name.split('__').at(-1)!,
+        sourceIdentity: name,
+        definition: {
+          ...base.tools[0]!.definition,
+          name,
+          description: ['alpha', 'alpha beta', 'beta'][index]!
+        }
+      }));
+      f.update({ ...base, tools });
+      const search = (query: string) => ({
+        name: 'run_code',
+        arguments: {
+          code: `observe.text((await tools.tool_search({query:'${query}'})).data.tools)`
+        }
+      });
+      f.adapter.batches.push([search('alpha')], [search('alpha')], [search('beta')]);
+      expect((await f.session.run({ prompt: 'Overlapping searches' }).result()).status).toBe(
+        'completed'
+      );
+      const [, first, repeat, overlap] = f.adapter.requests;
+      const names = (request: ModelRequest) =>
+        request.messages.flatMap((m) => m.mcpDiscovery?.names ?? []);
+      expect(names(first!)).toEqual([a, b]);
+      expect(repeat!.messages.slice(0, first!.messages.length)).toEqual(first!.messages);
+      expect(names(repeat!)).toEqual([a, b]);
+      expect(overlap!.messages.slice(0, repeat!.messages.length)).toEqual(repeat!.messages);
+      expect(names(overlap!)).toEqual([a, b, c]);
+      expect(overlap!.messages.filter((m) => m.role === 'tool').at(-1)!.content).toContain(b);
+      const changed = tools.map((tool, index) =>
+        index === 1
+          ? {
+              ...tool,
+              definitionRevision: 'updated',
+              definition: {
+                ...tool.definition,
+                description: 'Updated beta',
+                inputSchema: { type: 'object', properties: { current: { type: 'number' } } }
+              }
+            }
+          : tool
+      );
+      f.update({ ...base, revision: 'changed', tools: changed });
+      await f.session.run({ prompt: 'New metadata' }).result();
+      const updated = f.adapter.requests.at(-1)!;
+      expect(updated.messages.slice(0, overlap!.messages.length)).toEqual(overlap!.messages);
+      expect(names(updated)).toEqual([a, b, c, b]);
+      expect(updated.messages.findLast((m) => m.mcpDiscovery)?.content).toContain('Updated beta');
+      expect(updated.messages.findLast((m) => m.mcpDiscovery)?.content).toContain('current');
+      f.update({
+        ...base,
+        revision: 'removed',
+        tools: changed.filter((t) => t.definition.name !== b)
+      });
+      f.adapter.batches.push([
+        { name: 'run_code', arguments: { code: `await tools.${b}({record:'denied'})` } }
+      ]);
+      await f.session.run({ prompt: 'Revoked' }).result();
+      const removed = f.adapter.requests.at(-1)!;
+      expect(removed.messages.slice(0, updated.messages.length)).toEqual(updated.messages);
+      expect(
+        removed.messages
+          .slice(updated.messages.length)
+          .some((m) => m.content.includes(`Removed: ${b}`))
+      ).toBe(true);
+      expect(f.calls).toEqual([]);
+    } finally {
+      await f.agent.dispose();
+    }
+  });
+
+  it('preserves paired native search metadata but never advertises an obsolete executable schema', async () => {
+    const f = await fixture(false, undefined, { protocol: 'OPENAI_RESPONSES' });
+    try {
+      const base = catalog();
+      f.adapter.batches.push([{ name: 'tool_search', arguments: { query: externalName } }]);
+      await f.session.run({ prompt: 'Find it.' }).result();
+      const first = f.adapter.requests.at(-1)!;
+      const update = (schema: boolean) =>
+        f.update({
+          ...base,
+          revision: schema ? 'schema' : 'description',
+          tools: base.tools.map((t) =>
+            t.definition.name !== externalName
+              ? t
+              : {
+                  ...t,
+                  definitionRevision: schema ? 'new shape' : 'new prose',
+                  definition: {
+                    ...t.definition,
+                    description: 'Updated native lookup',
+                    ...(schema
+                      ? {
+                          inputSchema: {
+                            type: 'object',
+                            properties: { newField: { type: 'string' } }
+                          }
+                        }
+                      : {})
+                  }
+                }
+          )
+        });
+      update(false);
+      await f.session.run({ prompt: 'Check documentation.' }).result();
+      const changed = f.adapter.requests.at(-1)!;
+      expect(changed.messages.slice(0, first.messages.length)).toEqual(first.messages);
+      expect(
+        changed.messages.filter((m) => m.content.includes('Updated native lookup'))
+      ).toHaveLength(1);
+      update(true);
+      await f.session.run({ prompt: 'Check parameters.' }).result();
+      const current = f.adapter.requests.at(-1)!;
+      const wire = openAiInput(current.messages, undefined, model.id, false);
+      expect(wire.filter((m) => m.type === 'tool_search_output')).toEqual([
+        expect.objectContaining({
+          call_id: 'call-1-0',
+          tools: [
+            expect.objectContaining({
+              parameters: expect.objectContaining({
+                properties: expect.objectContaining({ newField: expect.any(Object) })
+              })
+            })
+          ]
+        })
+      ]);
+    } finally {
       await f.agent.dispose();
     }
   });
@@ -1114,7 +1298,11 @@ await tools.tool_search({query:${JSON.stringify(externalName)}});`
           .at(-1)!
           .messages.flatMap((message) => message.toolSearchTools ?? [])
           .find((tool) => tool.name === externalName)?.description
-      ).toBe('Updated lookup documentation');
+      ).toBe('Private detailed lookup documentation');
+      expect(
+        f.adapter.requests.at(-1)?.messages.findLast((m) => m.content.startsWith('<mcp_discovery>'))
+          ?.content
+      ).toContain('Updated lookup documentation');
     } finally {
       await f.agent.dispose();
     }
@@ -1319,6 +1507,19 @@ it.each([false, true])(
         )
       ).toBe(true);
       expect(calls).toEqual([name]);
+      if (codeMode) {
+        const original = second!.messages.find((m) => m.mcpDiscovery)?.mcpDiscovery;
+        f.adapter.batches.push([searchInCell(name)]);
+        await f.session.run({ prompt: 'Discover in the next execution.' }).result();
+        const request = f.adapter.requests.at(-1)!;
+        const deliveries = request.messages.flatMap((m) =>
+          m.mcpDiscovery ? [m.mcpDiscovery] : []
+        );
+        expect(deliveries).toHaveLength(2);
+        expect(deliveries[0]).toEqual(original);
+        expect(deliveries[1]!.id).not.toBe(original!.id);
+        expect(deliveries[1]!.names).toEqual([name]);
+      }
       expect(f.calls).toEqual([]);
     } finally {
       await f.agent.dispose();

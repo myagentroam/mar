@@ -331,7 +331,10 @@ describe('background Skill load recovery', () => {
       await expect(restored.run({ prompt: 'Continue.' }).result()).resolves.toMatchObject({
         status: 'completed'
       });
-      expect(guidance(reopened.requests[0]!)).toEqual([expect.stringContaining(secondBody)]);
+      expect(guidance(reopened.requests[0]!)).toEqual([
+        expect.stringContaining(firstBody),
+        expect.stringContaining(secondBody)
+      ]);
       expect(noReload).not.toHaveBeenCalled();
       await expectPrivateHistory(reopened, session.id);
     } finally {

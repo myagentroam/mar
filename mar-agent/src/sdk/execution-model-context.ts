@@ -1,6 +1,11 @@
+import { discoveryChange, type DiscoveryCatalog } from '../runtime/context/discovery.js';
+import { TOOL_SEARCH_LIMITS } from '../tools/mcp/tool-search.js';
 import { isDeepStrictEqual } from 'node:util';
 import { restoreMessages } from '../runtime/context/restore.js';
 import {
+  activeSkillEntries,
+  revokeUnavailableSkills,
+  type SkillBindings,
   contextualInstructionInsertIndex,
   latestContextualWorldStateGeneration,
   resetContextualWorldState,
@@ -41,8 +46,10 @@ interface ExecutionModelContextPorts {
   instructionSnapshot(): string | undefined;
   renderInstructions(previous: boolean): string | undefined;
   retainedResourceSnapshot(): Promise<string | undefined>;
-  mcpNavigation(): string | undefined;
-  skillNavigation(): string | undefined;
+  mcpNavigation(): DiscoveryCatalog | undefined;
+  skillNavigation(): DiscoveryCatalog | undefined;
+  skillBindings(): SkillBindings;
+  pendingSkills(): ReadonlyMap<string, string>;
   reportSidecarFailure(): void;
   resetGc(): void;
   restoreMcp(): void;
@@ -119,41 +126,33 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
     recordedEnvironment = ports.environment();
   };
   const syncCatalogWorldState = async (index = instructionInsertIndex) => {
-    const skillSnapshot = ports.skillNavigation();
-    const mcpSnapshot = ports.mcpNavigation();
-    const catalogs = [
-      {
-        kind: 'skills' as const,
-        previous: worldState.skillSnapshot,
-        current: skillSnapshot,
-        empty: 'No skills remain available.'
-      },
-      {
-        kind: 'mcp' as const,
-        previous: worldState.mcpSnapshot,
-        current: mcpSnapshot,
-        empty: '<mcp_catalog>No deferred MCP tools remain.</mcp_catalog>'
-      }
-    ];
-    const changes = catalogs.filter((catalog) => catalog.previous !== catalog.current);
-    if (!changes.length) return;
-    // A template or authorization change must not replay withdrawn capabilities as available.
-    const replaceSkills =
-      changes.some(({ kind }) => kind === 'skills') &&
-      worldState.entries.some(({ kind }) => kind === 'skills');
-    const next: ContextualWorldState = {
+    const skills = ports.skillNavigation();
+    const mcp = ports.mcpNavigation();
+    const skillChange = discoveryChange(worldState.skillSnapshot, skills, 'skills');
+    const mcpChange = discoveryChange(
+      worldState.mcpSnapshot,
+      mcp,
+      'mcp',
+      TOOL_SEARCH_LIMITS.catalogBytes
+    );
+    const current = revokeUnavailableSkills(worldState, index, ports.skillBindings());
+    if (
+      current === worldState &&
+      !skillChange &&
+      !mcpChange &&
+      typeof worldState.skillSnapshot !== 'string' &&
+      typeof worldState.mcpSnapshot !== 'string'
+    )
+      return;
+    const entries = [...current.entries];
+    if (skillChange) entries.push({ index, kind: 'skills', content: skillChange });
+    if (mcpChange) entries.push({ index, kind: 'mcp', content: mcpChange });
+    await commitWorldState({
       ...worldState,
-      skillSnapshot,
-      mcpSnapshot,
-      entries: [
-        ...(replaceSkills
-          ? worldState.entries.filter((entry) => entry.kind !== 'skills')
-          : worldState.entries),
-        ...changes.map(({ kind, current, empty }) => ({ index, kind, content: current ?? empty }))
-      ]
-    };
-    await commitWorldState(next);
-    if (replaceSkills) ports.resetContinuation();
+      entries,
+      skillSnapshot: skills?.items,
+      mcpSnapshot: mcp?.items
+    });
   };
   return {
     messages,
@@ -291,9 +290,10 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       // GC replaces durable history, not the current Skill guidance. Re-anchor
       // the private entries in the new generation, outside any tool batch.
       next.entries.push(
-        ...worldState.entries
-          .filter((entry) => entry.kind === 'loaded-skill')
-          .map((entry) => ({ ...entry, index: messages.length }))
+        ...activeSkillEntries(worldState.entries, ports.pendingSkills()).map((entry) => ({
+          ...entry,
+          index: messages.length
+        }))
       );
       await commitWorldState(next);
       rollouts.reset(refreshed.rolloutBoundaries, worldState);

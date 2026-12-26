@@ -521,6 +521,7 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
     const functionCalls = new Map<string, PendingCall>();
     const customCalls = new Map<string, PendingCall & { input: string }>();
     const textProjection = new ResponsesTextProjection();
+    const emittedMessages = new Set<string>();
     const emittedReasoning = new Set<string>();
     const emittedFunctionCalls = new Set<string>();
     const hostedWebCalls = new Map<
@@ -561,6 +562,12 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
         for (const value of items) {
           const item = responseItem(value);
           if (!item) continue;
+          // Native replay is recorded independently of text completion. Only
+          // deduplicate an identified message in this attempt, never its text.
+          if (item.type === 'message' && typeof item.id === 'string' && item.id) {
+            if (emittedMessages.has(item.id)) continue;
+            emittedMessages.add(item.id);
+          }
           const native = videoCall(item.type) && item.execution !== 'server';
           const callId = native ? text(item.call_id) : undefined;
           if (native && (!callId || emittedFunctionCalls.has(callId))) continue;
@@ -827,7 +834,7 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           const responseData = record(event.response);
           if (type === 'response.completed')
             turn.captureCompletedResponseId(responseEventId(event));
-          for (const output of textProjection.finish())
+          for (const output of textProjection.finish(responseData.output))
             yield observeModelStreamEvent(output, modelStreamEventObservedAt(raw));
           for (const citation of responseCitations(responseData))
             yield observeModelStreamEvent(
@@ -867,6 +874,10 @@ export class OpenAiResponsesAdapter implements ModelAdapter {
           type === 'response.failed' ||
           (event.type === undefined && event.error !== undefined)
         ) {
+          // A terminal error closes the output too. Completed text blocks are
+          // semantic output: report them before deciding whether to retry.
+          for (const output of textProjection.finish())
+            yield observeModelStreamEvent(output, modelStreamEventObservedAt(raw));
           const topLevel = record(event.error);
           const nested = record(record(event.response).error);
           const redact = responseRedactor(diagnosticSecrets);

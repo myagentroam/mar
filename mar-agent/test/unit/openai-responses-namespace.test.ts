@@ -760,6 +760,45 @@ describe('OpenAI Responses tool namespace on STANDARD transport', () => {
     }
   );
 
+  it.each([true, false])(
+    'only suppresses the matching assistant alias within one output (native first: %s)',
+    (nativeFirst) => {
+      const native = (id: string) => ({
+        type: 'message',
+        id,
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'OK' }]
+      });
+      const assistant = { role: 'assistant' as const, content: 'OK' };
+      const user = { role: 'user' as const, content: 'next' };
+      const pair = (id: string, model: string) => {
+        const provider = providerMessage(native(id), model);
+        return nativeFirst ? [provider, assistant] : [assistant, provider];
+      };
+      const prefix = [...pair('old', 'previous'), user];
+      const input = openAiInput(
+        [...prefix, ...pair('new', 'standard'), user, assistant],
+        undefined,
+        'standard',
+        true
+      );
+      expect(input).toEqual([
+        ...openAiInput(prefix, undefined, 'standard', true),
+        native('new'),
+        user,
+        assistant
+      ]);
+      expect(
+        openAiInput(
+          [...pair('a', 'standard'), user, ...pair('b', 'standard')],
+          undefined,
+          'standard',
+          true
+        )
+      ).toEqual([native('a'), user, native('b')]);
+    }
+  );
+
   it('limits native call aliases to their pending pair in the request history', () => {
     const callId = 'reused-id';
     const native = {

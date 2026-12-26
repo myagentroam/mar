@@ -90,7 +90,7 @@ import { ContextGcRuntime } from '../runtime/context/gc-runtime.js';
 import {
   loadAgentInstructions,
   renderAgentInstructions,
-  skillContextKey
+  skillBindings
 } from '../runtime/context/instructions.js';
 import { normalizeMessagesForModel } from '../runtime/context/normalize.js';
 import { compactSummaryFromCheckpoint } from '../session/record-projection.js';
@@ -466,8 +466,13 @@ export function createSessionExecutionFactory(ports: {
           renderInstructions: (previous) => renderAgentInstructions(instructionEntries, previous),
           retainedResourceSnapshot: async () =>
             retainedSessionResourcesSnapshot(await loadRetainedSessionResources()),
-          mcpNavigation: () => mcpRegistry.navigation(),
-          skillNavigation: () => instructionContext?.skillCatalog || undefined,
+          mcpNavigation: () => mcpRegistry.discovery(),
+          pendingSkills: () => sessionRuntime.pendingSkillContext(),
+          skillBindings: () => skillSources,
+          skillNavigation: () =>
+            instructionContext.skillCatalog
+              ? { content: instructionContext.skillCatalog, items: instructionContext.skillItems }
+              : undefined,
           reportSidecarFailure: () =>
             coreExtensions.diagnose({
               code: 'MAR_AGENT_COMPACT_SIDECAR_PERSIST_FAILED',
@@ -724,31 +729,12 @@ export function createSessionExecutionFactory(ports: {
             ? {}
             : { workspaceDisplayPath: logicalWorkspace })
         });
-        const instructionEntries = instructionContext?.entries ?? [];
+        const instructionEntries = instructionContext.entries;
         const currentInstructionSnapshot = renderAgentInstructions(instructionEntries, false);
-        // An old catalog must not lend guidance to another version, owner or execution scope.
-        const catalogKeys = new Set<string>();
-        for (const skill of instructionContext.skills.values()) {
-          const key = skillContextKey(skill);
-          if (key) catalogKeys.add(key);
-          if (skill.source === 'host' || !skill.catalog?.loader) hasSkills = true;
-        }
-        const stale = (key: string) => {
-          if (key.startsWith('catalog/')) return !catalogKeys.has(key);
-          // Upgrading a Host skill to revisions also retires its old name-only body.
-          const current = instructionContext.skills.get(key);
-          return current?.source === 'host' && current.revision !== undefined;
-        };
-        const world = modelContext.worldState;
-        const entries = world.entries.filter(
-          (entry) =>
-            entry.kind !== 'loaded-skill' ||
-            !stale(entry.block!.id.slice('runtime:loaded-skill:'.length))
+        const skillSources = skillBindings(instructionContext.skills);
+        hasSkills = [...instructionContext.skills.values()].some(
+          (skill) => skill.source === 'host' || !skill.catalog?.loader
         );
-        if (entries.length !== world.entries.length) {
-          await modelContext.commitWorldState({ ...world, entries });
-          selected.resetContinuation?.();
-        }
         const baseTools = () => toolCatalog.base();
         const residentRequestTools = () => {
           const resident = mcpRegistry.projectDirect(baseTools());
@@ -841,7 +827,7 @@ export function createSessionExecutionFactory(ports: {
           selectedModel,
           permissionPolicy,
           waitInterrupt,
-          skills: instructionContext?.skills ?? new Map(),
+          skills: instructionContext.skills,
           publishSkillContext: (name, content, signal) =>
             sessionRuntime.publishSkillContext(store, name, content, signal),
           withRecordProjection,
@@ -1114,12 +1100,15 @@ export function createSessionExecutionFactory(ports: {
             projectRequest: (history, tools, worldEntries) => ({
               messages: projectSessionRequestMessages(
                 history,
-                worldEntries.filter(({ kind }) => kind !== 'provided-context'),
+                worldEntries.filter(
+                  ({ kind, discovery }) => kind !== 'provided-context' && !discovery
+                ),
                 selectedModel.inputCapabilities.includes('IMAGE'),
                 tools.some((tool) => tool.name === 'run_code'),
                 permissionPolicy.mode === 'auto',
-                [],
-                mediaEnabled(selectedModel, 'video_read')
+                tools,
+                mediaEnabled(selectedModel, 'video_read'),
+                []
               ),
               tools: projectSessionRequestTools(selectedModel, tools, residentRequestTools())
             }),
@@ -1204,7 +1193,11 @@ export function createSessionExecutionFactory(ports: {
           }
           const preparedAcknowledgements = new WeakMap<
             ModelRequest['messages'],
-            { request?: () => Promise<void>; skills?: () => Promise<void> }
+            {
+              request?: () => Promise<void>;
+              skills?: () => Promise<void>;
+              discovery?: () => Promise<void>;
+            }
           >();
           // A rebuilt candidate must not select context on the basis of input removed by a request hook.
           const excludedContextInputs = new Set<string>();
@@ -1217,10 +1210,10 @@ export function createSessionExecutionFactory(ports: {
               request: ModelRequest;
               toolScope: RoundToolScope;
               discoveryRevision: number;
-              replacesSkillContext: boolean;
               acceptRequestContext: ExtensionRequestContext['accept'];
               acknowledgeRequestContext: (() => Promise<void>) | undefined;
               acknowledgeSkillContext: (() => Promise<void>) | undefined;
+              acknowledgeDiscovery: (() => Promise<void>) | undefined;
             },
             PreparedExecutionRound<RoundToolScope>
           >({
@@ -1259,7 +1252,7 @@ export function createSessionExecutionFactory(ports: {
                 : sessionRuntime.pendingSkillContext();
               const withdrawn = new Map<string, string>();
               for (const [key, content] of skillLoads) {
-                if (!stale(key)) continue;
+                if (skillSources.has(key)) continue;
                 withdrawn.set(key, content);
                 skillLoads.delete(key);
               }
@@ -1273,7 +1266,9 @@ export function createSessionExecutionFactory(ports: {
                       (message, index) => index < discoveryBoundary || !message.mcpDiscovery
                     )
                   : messages,
+                outputsOnly,
                 skillLoads,
+                skillBindings: skillSources,
                 ...(!outputsOnly && provider?.requestContext
                   ? {
                       requestContext: async () =>
@@ -1333,10 +1328,10 @@ export function createSessionExecutionFactory(ports: {
               request,
               toolScope,
               discoveryRevision: capturedDiscoveryRevision,
-              replacesSkillContext,
               acceptRequestContext,
               acknowledgeRequestContext,
-              acknowledgeSkillContext
+              acknowledgeSkillContext,
+              acknowledgeDiscovery
             }) => {
               if (!outputsOnly && capturedDiscoveryRevision !== sessionRuntime.mcpDiscoveryRevision)
                 return { retry: true as const };
@@ -1375,11 +1370,11 @@ export function createSessionExecutionFactory(ports: {
               )
                 return { retry: true as const };
               excludedContextInputs.clear();
-              if (replacesSkillContext) selected.resetContinuation?.();
-              if (acknowledgeRequestContext || acknowledgeSkillContext)
+              if (acknowledgeRequestContext || acknowledgeSkillContext || acknowledgeDiscovery)
                 preparedAcknowledgements.set(prepared.messages, {
                   ...(acknowledgeRequestContext && { request: acknowledgeRequestContext }),
-                  ...(acknowledgeSkillContext && { skills: acknowledgeSkillContext })
+                  ...(acknowledgeSkillContext && { skills: acknowledgeSkillContext }),
+                  ...(acknowledgeDiscovery && { discovery: acknowledgeDiscovery })
                 });
               return { round: { request: prepared, toolScope } };
             }
@@ -1433,7 +1428,8 @@ export function createSessionExecutionFactory(ports: {
                 if (acknowledgements) {
                   for (const [acknowledge, code] of [
                     [acknowledgements.request, 'MAR_AGENT_REQUEST_CONTEXT_ACK_PERSIST_FAILED'],
-                    [acknowledgements.skills, 'MAR_AGENT_SKILL_CONTEXT_ACK_PERSIST_FAILED']
+                    [acknowledgements.skills, 'MAR_AGENT_SKILL_CONTEXT_ACK_PERSIST_FAILED'],
+                    [acknowledgements.discovery, 'MAR_AGENT_MCP_DISCOVERY_ACK_PERSIST_FAILED']
                   ] as const) {
                     if (!acknowledge) continue;
                     try {

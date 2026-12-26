@@ -203,7 +203,8 @@ export class SessionRuntime {
 
   publishMcpDiscovery(record: SessionRecord, message: SessionModelMessage): void {
     const receipt = message.mcpDiscovery!;
-    for (const name of receipt.names) this.#pendingMcpDiscovery.set(name, receipt.id);
+    for (const name of receipt.names)
+      if (!this.#pendingMcpDiscovery.has(name)) this.#pendingMcpDiscovery.set(name, receipt.id);
     this.execution?.appendedMessages?.append(record, message);
     this.#mcpDiscoveryRevision++;
   }
@@ -301,7 +302,11 @@ export class SessionRuntime {
               entries:
                 checkpoint?.type === 'compact.completed'
                   ? recoverCompactWorldTail(persisted, checkpoint)
-                  : recoverLoadedSkillEntries(persisted, state.contextRecords)
+                  : recoverLoadedSkillEntries(
+                      persisted,
+                      state.contextRecords,
+                      this.#pendingSkillContext
+                    )
             };
     this.#contextualWorldState = world;
     return { contextRecords: state.contextRecords, generation, world };

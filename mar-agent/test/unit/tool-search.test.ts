@@ -166,6 +166,21 @@ describe('deferred tool search', () => {
     expect(registry.project([]).map((tool) => tool.name)).toEqual([direct.definition.name]);
   });
 
+  it('merges concurrent successful publications instead of restoring stale selection', async () => {
+    const registry = new DeferredMcpRegistry([]);
+    registry.update(catalog(), () => true);
+    const delay = Promise.withResolvers<void>();
+    const context = exposureContext();
+    const first = registry.expose(
+      { query: 'mcp__sentry__get_trace' },
+      { ...context, publish: () => delay.promise }
+    );
+    await registry.expose({ query: 'mcp__sentry__search_errors' }, context);
+    delay.resolve();
+    await first;
+    expect(registry.snapshot()).toEqual(['mcp__sentry__search_errors', 'mcp__sentry__get_trace']);
+  });
+
   it('appends selection once and preserves it when publishing a new discovery fails', async () => {
     const registry = new DeferredMcpRegistry([]);
     registry.update(catalog(), () => true);

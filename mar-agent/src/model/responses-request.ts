@@ -387,6 +387,34 @@ function acceptsNull(value: unknown): boolean | undefined {
   return branches.includes(true) ? true : branches.includes(undefined) ? undefined : false;
 }
 
+/** Native and generic events can arrive in either order. Pair only within the
+ * same assistant output, consuming one counterpart at most once. */
+function assistantAliases(messages: ModelRequest['messages']): Set<number> {
+  const aliases = new Set<number>();
+  const unmatched = new Map<string, number[]>();
+  for (const [index, message] of messages.entries()) {
+    const native = message.role === 'provider' && message.item?.type === 'message';
+    if (!native && message.role !== 'assistant') {
+      if (message.role !== 'provider') unmatched.clear();
+      continue;
+    }
+    const content = message.item?.content;
+    const value =
+      native && Array.isArray(content)
+        ? content.map((part) => text(record(part).text) ?? '').join('')
+        : message.content;
+    if (!value) continue;
+    const pending = unmatched.get(value) ?? [];
+    const other = pending.at(-1);
+    if (other !== undefined && messages[other]!.role !== message.role) {
+      aliases.add(native ? other : index);
+      pending.pop();
+    } else pending.push(index);
+    unmatched.set(value, pending);
+  }
+  return aliases;
+}
+
 export function openAiInput(
   messages: ModelRequest['messages'],
   images: ModelRequest['images'] | undefined,
@@ -414,7 +442,7 @@ export function openAiInput(
   );
   const lastUser = compatibleMessages.findLast(isRealUserMessage);
   const pendingCalls = new Map<string, { type: ResponsesClientCallType; provider: boolean }>();
-  const providerMessageTexts = new Set<string>();
+
   const rememberCall = (item: Record<string, unknown>, provider: boolean) => {
     const { call_id: callId, type } = item;
     if (typeof callId !== 'string' || !callId) return;
@@ -431,21 +459,10 @@ export function openAiInput(
   };
   // The logical suffix can include a generic call already held by the WebSocket response.
   for (const item of previousOutputItems) rememberCall(item, true);
-  for (const message of compatibleMessages) {
-    if (message.role !== 'provider' || !message.item) continue;
-    if (message.item.type === 'message') {
-      const content = Array.isArray(message.item.content) ? message.item.content : [];
-      const value = content
-        .map((part) => {
-          const item = record(part);
-          return text(item.text) ?? '';
-        })
-        .join('');
-      if (value) providerMessageTexts.add(value);
-    }
-  }
+  const aliases = assistantAliases(compatibleMessages);
   const orderedMessages: typeof compatibleMessages = [];
-  for (const message of compatibleMessages) {
+  for (const [index, message] of compatibleMessages.entries()) {
+    if (aliases.has(index)) continue;
     if (message.role === 'provider' && message.item?.type === 'configuration_update') {
       const userIndex = orderedMessages.findLastIndex(isRealUserMessage);
       if (userIndex >= 0) {
@@ -485,7 +502,6 @@ export function openAiInput(
       resultType = pendingCalls.get(message.callId)?.type;
       pendingCalls.delete(message.callId);
     }
-    if (message.role === 'assistant' && providerMessageTexts.has(message.content)) continue;
     if (message.role !== 'tool') flushSearchDiagnostics();
     else if (
       message.callId &&

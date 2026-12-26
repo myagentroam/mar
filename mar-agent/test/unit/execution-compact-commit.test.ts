@@ -95,6 +95,27 @@ describe('execution compact commit', () => {
     expect(restorePendingMcpDiscovery([checkpoint, delivered('current', 2)]).size).toBe(0);
   });
 
+  it('does not let a later overlapping receipt clear the pending owner on cold restore', async () => {
+    const { result } = await commitMessages(
+      [
+        { role: 'user', content: '', mcpDiscovery: { id: 'first', names: ['shared'] } },
+        { role: 'user', content: '', mcpDiscovery: { id: 'second', names: ['shared', 'other'] } }
+      ],
+      1,
+      undefined,
+      new Map([
+        ['shared', 'first'],
+        ['other', 'second']
+      ])
+    );
+    expect(restorePendingMcpDiscovery([result!.record])).toEqual(
+      new Map([
+        ['shared', 'first'],
+        ['other', 'second']
+      ])
+    );
+  });
+
   it('retains delivered definitions in the live tail without marking them as pending', async () => {
     const receipt = { id: 'current', names: ['one', 'two'] };
     const { result } = await commitMessages(

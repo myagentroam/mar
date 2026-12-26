@@ -1395,6 +1395,9 @@ describe('Execution tool sources outside model tool handlers', () => {
             cellId = (result.data as { cellId: string }).cellId;
             expect(result.data).toMatchObject({ status: 'running' });
           } else if (wait) {
+            // Admit the joining execution while the cell still owns its generation.
+            // Releasing before session.run races the next generation's activation.
+            gate.resolve();
             wait = false;
             const result = await value.tools.invoke({
               name: 'run_code_wait',
@@ -1430,7 +1433,6 @@ describe('Execution tool sources outside model tool handlers', () => {
       expect(agent.extensionDiagnostics()).toContainEqual(
         expect.objectContaining({ code: 'MAR_AGENT_EXTENSION_UPDATE_PENDING', revision: '2' })
       );
-      gate.resolve();
       wait = true;
       expect((await session.run({ prompt: 'join retained cell' }).result()).status).toBe(
         'completed'

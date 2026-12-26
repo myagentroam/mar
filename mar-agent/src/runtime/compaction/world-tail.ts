@@ -1,4 +1,4 @@
-import type { ContextualWorldState } from '../context/world-state.js';
+import { activeSkillEntries, type ContextualWorldState } from '../context/world-state.js';
 import type { SessionRecord, CompactWorldTail } from '../../session/record-contract.js';
 
 type Entry = ContextualWorldState['entries'][number];
@@ -32,7 +32,9 @@ export function projectCompactWorldTail(
 ): Entry[] {
   if ((previous.generation ?? null) !== tail.generation) return [];
   const anchors = new Map(tail.entries.map(({ deliveryId, index }) => [deliveryId, index]));
+  const active = new Set(activeSkillEntries(previous.entries));
   return previous.entries.flatMap((entry) => {
+    if (entry.kind === 'loaded-skill' && entry.block && !active.has(entry)) return [];
     const index = entry.deliveryId === undefined ? undefined : anchors.get(entry.deliveryId);
     return index === undefined ? [] : [{ ...entry, index }];
   });

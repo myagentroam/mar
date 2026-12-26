@@ -48,9 +48,54 @@ describe('Responses attempt text projection', () => {
       )
     ).toEqual({ handled: true });
     expect(retry.project({ item_id: 'a', text: 'retry' }, 'response.output_text.done')).toEqual({
-      handled: true,
-      event: { type: 'text.completed', itemId: 'a', phase: 'commentary', text: 'retry' }
+      handled: true
     });
+    expect([...retry.finish()]).toEqual([
+      { type: 'text.completed', itemId: 'a', phase: 'commentary', text: 'retry' }
+    ]);
+  });
+
+  it.each([true, false])(
+    'assembles indexed blocks once in content order (early phase: %s)',
+    (early) => {
+      const projection = new ResponsesTextProjection();
+      if (early)
+        projection.project(
+          { item: { id: 'm', type: 'message', phase: 'commentary' } },
+          'response.output_item.added'
+        );
+      for (const index of [1, 0, 1])
+        expect(
+          projection.project(
+            { item_id: 'm', content_index: index, text: index ? 'B' : 'A' },
+            'response.output_text.done'
+          )
+        ).toEqual({ handled: true });
+      const message = { item: { id: 'm', type: 'message', phase: 'final_answer', content: [] } };
+      expect(projection.project(message, 'response.output_item.done').event).toEqual({
+        type: 'text.completed',
+        itemId: 'm',
+        phase: 'final_answer',
+        text: 'AB'
+      });
+      expect(projection.project(message, 'response.output_item.done')).toEqual({ handled: true });
+      expect([...projection.finish()]).toEqual([]);
+    }
+  );
+
+  it('fills missing blocks from a full response snapshot without repeating a completed item', () => {
+    const projection = new ResponsesTextProjection();
+    const item = {
+      id: 'm',
+      type: 'message',
+      phase: 'commentary',
+      content: ['A', 'B'].map((text) => ({ type: 'output_text', text }))
+    };
+    projection.project({ item_id: 'm', content_index: 1, text: 'B' }, 'response.output_text.done');
+    expect([...projection.finish([item, item])]).toEqual([
+      { type: 'text.completed', itemId: 'm', phase: 'commentary', text: 'AB' }
+    ]);
+    expect([...projection.finish([item])]).toEqual([]);
   });
 
   it('passes through unrelated events and preserves the fallback id for a message', () => {

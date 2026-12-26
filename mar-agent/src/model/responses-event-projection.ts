@@ -5,18 +5,23 @@ import { record, text } from './sse.js';
 /** Per-attempt text assembly; provider events may report final phase after text.done. */
 export class ResponsesTextProjection {
   readonly #phases = new Map<string, 'commentary' | 'final_answer'>();
-  readonly #pending = new Map<string, string>();
+  readonly #pending = new Map<string, Map<number, string>>();
   readonly #emitted = new Set<string>();
 
-  *finish(): Iterable<ModelEvent> {
-    for (const [itemId, completedText] of this.#pending) {
-      if (this.#emitted.has(itemId)) continue;
+  *finish(output?: unknown): Iterable<ModelEvent> {
+    // A transport may omit output_item.done but include the complete message here.
+    if (Array.isArray(output))
+      for (const item of output) {
+        const completed = this.project({ item }, 'response.output_item.done').event;
+        if (completed) yield completed;
+      }
+    for (const [itemId, parts] of this.#pending) {
       this.#emitted.add(itemId);
       yield {
         type: 'text.completed',
         itemId,
         phase: this.#phases.get(itemId) ?? 'final_answer',
-        text: completedText
+        text: joinParts(parts)
       };
     }
     this.#pending.clear();
@@ -43,8 +48,16 @@ export class ResponsesTextProjection {
       const id = itemId ?? text(event.item_id) ?? 'text';
       const phase = messagePhase(item.phase) ?? this.#phases.get(id) ?? 'final_answer';
       this.#phases.set(id, phase);
-      const completedText = this.#pending.get(id) ?? responseMessageText(item);
-      if (completedText === undefined || this.#emitted.has(id)) return { handled: true };
+      if (this.#emitted.has(id)) return { handled: true };
+      const parts = this.#pending.get(id) ?? new Map<number, string>();
+      if (Array.isArray(item.content))
+        item.content.forEach((part, index) => {
+          const block = record(part);
+          if (block.type === 'output_text' && typeof block.text === 'string')
+            parts.set(index, block.text);
+        });
+      if (!parts.size) return { handled: true };
+      const completedText = joinParts(parts);
       this.#emitted.add(id);
       this.#pending.delete(id);
       return {
@@ -67,18 +80,17 @@ export class ResponsesTextProjection {
       };
     if (type === 'response.output_text.done') {
       const itemId = text(event.item_id) ?? 'text';
-      const completedText = text(event.text) ?? '';
-      const phase = messagePhase(event.phase) ?? this.#phases.get(itemId);
       if (this.#emitted.has(itemId)) return { handled: true };
-      if (!phase) {
-        this.#pending.set(itemId, completedText);
-        return { handled: true };
-      }
-      this.#emitted.add(itemId);
-      return {
-        handled: true,
-        event: { type: 'text.completed', itemId, phase, text: completedText }
-      };
+      const phase = messagePhase(event.phase);
+      if (phase) this.#phases.set(itemId, phase);
+      const parts = this.#pending.get(itemId) ?? new Map<number, string>();
+      const index = event.content_index;
+      parts.set(
+        typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? index : 0,
+        text(event.text) ?? ''
+      );
+      this.#pending.set(itemId, parts);
+      return { handled: true };
     }
     return { handled: false };
   }
@@ -88,13 +100,11 @@ function messagePhase(value: unknown): 'commentary' | 'final_answer' | undefined
   return value === 'commentary' || value === 'final_answer' ? value : undefined;
 }
 
-function responseMessageText(item: Record<string, unknown>): string | undefined {
-  const content = Array.isArray(item.content) ? item.content : [];
-  const parts = content
-    .map(record)
-    .filter((part) => text(part.type) === 'output_text')
-    .map((part) => text(part.text) ?? '');
-  return parts.length ? parts.join('') : undefined;
+function joinParts(parts: ReadonlyMap<number, string>): string {
+  return [...parts]
+    .sort(([a], [b]) => a - b)
+    .map(([, part]) => part)
+    .join('');
 }
 
 const RESPONSE_ITEM_TYPES = new Set([

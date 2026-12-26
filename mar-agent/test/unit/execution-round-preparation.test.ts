@@ -169,6 +169,58 @@ describe('execution round preparation', () => {
     }
   );
 
+  it('acknowledges only the current discovery, not an identical historical revision', async () => {
+    let world = resetContextualWorldState(undefined, 0, {
+      instructionSnapshot: undefined,
+      instructionContent: undefined
+    });
+    const prepare = (description: string, filter = false, hidden = false) =>
+      prepareExecutionRoundRequest({
+        messages: [
+          { role: 'user', content: '', mcpDiscovery: { id: 'receipt', names: ['lookup'] } },
+          { role: 'user', content: 'Continue.' }
+        ],
+        model: { protocol: 'OPENAI_RESPONSES', inputCapabilities: ['TEXT'] },
+        requestBase: {},
+        residentTools: () => [],
+        autoPermission: false,
+        signal: new AbortController().signal,
+        capture: () => ({
+          roundTools: hidden
+            ? []
+            : [{ name: 'lookup', description, inputSchema: { type: 'object' } }],
+          roundBindings: undefined,
+          toolScope: undefined,
+          composeSystemPrompt: async () => ({ text: 'System' })
+        }),
+        bind: () => {},
+        world: () => world,
+        commitWorld: async (next) => {
+          world = next;
+        },
+        preparing: () => {},
+        transform: async (request) =>
+          filter ? { ...request, messages: request.messages.slice(0, -1) } : request
+      });
+    const hidden = await prepare('A', false, true);
+    const first = await prepare('A');
+    expect(first.request.messages.slice(0, hidden.request.messages.length)).toEqual(
+      hidden.request.messages
+    );
+    await first.acknowledgeDiscovery!();
+    await (
+      await prepare('B')
+    ).acknowledgeDiscovery!();
+    const filtered = await prepare('A', true);
+    expect(filtered.request.messages.filter((m) => m.mcpDiscovery)).toHaveLength(2);
+    await filtered.acknowledgeDiscovery?.();
+    expect(world.entries.filter((e) => e.discovery)).toHaveLength(2);
+    const retry = await prepare('A');
+    expect(retry.request.messages.at(-1)?.content).toContain('"description":"A"');
+    await retry.acknowledgeDiscovery!();
+    expect(world.entries.filter((e) => e.discovery)).toHaveLength(3);
+  });
+
   it('only anchors Skill guidance after the prepared request is acknowledged', async () => {
     const skillId = 'runtime:loaded-skill:workflow';
     let world = resetContextualWorldState(undefined, 0, {
@@ -204,16 +256,21 @@ describe('execution round preparation', () => {
     );
     expect(world.entries.some((entry) => entry.block?.id === skillId)).toBe(false);
     const accepted = await prepare('Accepted guidance.');
-    expect(accepted.replacesSkillContext).toBe(false);
+    expect(accepted.request.messages.filter((m) => m.contextualBlock?.id === skillId)).toHaveLength(
+      1
+    );
     expect(world.entries.some((entry) => entry.block?.id === skillId)).toBe(false);
     await accepted.acknowledgeSkillContext!();
     expect(
       world.entries.filter((entry) => entry.block?.id === skillId).map((entry) => entry.content)
     ).toEqual(['Accepted guidance.']);
     const unchanged = await prepare('Accepted guidance.');
-    expect(unchanged.replacesSkillContext).toBe(false);
+    expect(unchanged.request.messages).toEqual(accepted.request.messages);
     const replacement = await prepare('Replacement guidance.');
-    expect(replacement.replacesSkillContext).toBe(true);
+    expect(replacement.request.messages.slice(0, accepted.request.messages.length)).toEqual(
+      accepted.request.messages
+    );
+    expect(replacement.request.messages.at(-1)?.content).toBe('Replacement guidance.');
     expect(world.entries.find((entry) => entry.block?.id === skillId)?.content).toBe(
       'Accepted guidance.'
     );

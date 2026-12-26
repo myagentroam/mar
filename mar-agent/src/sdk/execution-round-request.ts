@@ -1,9 +1,11 @@
+import { discoveryDeliveries } from './discovery-projection.js';
 import { splitContextualPrompt } from '../runtime/context/contextual-blocks.js';
 import {
   PROVIDED_CONTEXT_ID_PREFIX,
   updateLoadedSkillWorldState,
   updatePromptWorldState,
   updateProvidedContextWorldState,
+  type SkillBindings,
   type ContextualWorldState
 } from '../runtime/context/world-state.js';
 import type { AgentModelConfiguration } from '../model/configuration.js';
@@ -20,6 +22,8 @@ export async function prepareExecutionRoundRequest<Bindings, Scope>(input: {
   residentTools(): readonly ClientToolDefinition[];
   readonly autoPermission: boolean;
   readonly signal: AbortSignal;
+  readonly outputsOnly?: boolean;
+  readonly skillBindings?: SkillBindings;
   readonly skillLoads?: ReadonlyMap<string, string>;
   requestContext?(): Promise<ExtensionRequestContext>;
   capture(): {
@@ -51,13 +55,17 @@ export async function prepareExecutionRoundRequest<Bindings, Scope>(input: {
       : updateProvidedContextWorldState(promptWorld, skillAnchor, context.items);
   const loads = input.skillLoads;
   const world = loads?.size
-    ? updateLoadedSkillWorldState(requestWorld, skillAnchor, loads)
+    ? updateLoadedSkillWorldState(requestWorld, skillAnchor, loads, input.skillBindings)
     : requestWorld;
-  // Append-only changes retain the existing entries by reference. A Skill replacement
-  // removes an earlier anchor and invalidates the provider's committed message count.
-  const replacesSkillContext =
-    world !== requestWorld &&
-    requestWorld.entries.some((entry, index) => entry !== world.entries[index]);
+  const discoveries = input.outputsOnly
+    ? []
+    : discoveryDeliveries(
+        input.messages,
+        world.entries,
+        roundTools,
+        roundTools.some((t) => t.name === 'run_code'),
+        input.autoPermission
+      );
   const candidateRequest = prepareSessionModelRequest(
     {
       ...input.requestBase,
@@ -69,7 +77,8 @@ export async function prepareExecutionRoundRequest<Bindings, Scope>(input: {
     input.model,
     world.entries,
     residentTools,
-    input.autoPermission
+    input.autoPermission,
+    discoveries
   );
   input.preparing(candidateRequest.messages, input.messages.length);
   let request: SessionModelRequest;
@@ -101,7 +110,6 @@ export async function prepareExecutionRoundRequest<Bindings, Scope>(input: {
     candidateRequest,
     request,
     toolScope,
-    replacesSkillContext,
     acceptRequestContext: context?.accept?.bind(context),
     acknowledgeRequestContext:
       deliveredIds.size && (requestWorld !== promptWorld || context?.acknowledge)
@@ -129,8 +137,28 @@ export async function prepareExecutionRoundRequest<Bindings, Scope>(input: {
           const next =
             current === requestWorld
               ? world
-              : updateLoadedSkillWorldState(current, skillAnchor, loads);
+              : updateLoadedSkillWorldState(current, skillAnchor, loads, input.skillBindings);
           await input.commitWorld(next, loads);
+        }
+      : undefined,
+    acknowledgeDiscovery: discoveries.length
+      ? async () => {
+          // A -> B -> A reuses both receipt and content. Only the new candidate
+          // row can acknowledge this delivery, not an older copy kept by a Hook.
+          const sent = new Set(request.messages);
+          const delivered = discoveries.filter((entry) => {
+            const captured = candidateRequest.messages.findLast(
+              (m) =>
+                m.contextualBlock?.kind === 'mcp' &&
+                m.mcpDiscovery?.id === entry.discovery!.id &&
+                m.content === entry.content
+            );
+            return captured && sent.has(captured);
+          });
+          if (delivered.length) {
+            const current = input.world();
+            await input.commitWorld({ ...current, entries: [...current.entries, ...delivered] });
+          }
         }
       : undefined
   };

@@ -103,7 +103,8 @@ export function createSessionExtensionMessages(ports: {
           requestModel.codeMode,
           false,
           [],
-          mediaEnabled(requestModel, 'video_read')
+          mediaEnabled(requestModel, 'video_read'),
+          []
         ),
         selection
       );

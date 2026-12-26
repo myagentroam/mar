@@ -31,7 +31,8 @@ export function restorePendingMcpDiscovery(records: readonly SessionRecord[]): M
     if (!isRecord(payload)) continue;
     if (type === 'model.context' && payload.role === 'user') {
       const receipt = parseMcpDiscoveryReceipt(payload.mcpDiscovery);
-      if (receipt) for (const name of receipt.names) pending.set(name, receipt.id);
+      if (receipt)
+        for (const name of receipt.names) if (!pending.has(name)) pending.set(name, receipt.id);
     } else if (type === MCP_DISCOVERY_DELIVERED && Array.isArray(payload.receipts)) {
       for (const value of payload.receipts) {
         const receipt = parseMcpDiscoveryReceipt(value);
@@ -50,8 +51,9 @@ export function restorePendingMcpDiscovery(records: readonly SessionRecord[]): M
           ? message.mcpDiscoveryPendingNames
           : receipt.names;
         for (const name of receipt.names) {
-          if (saved.includes(name)) pending.set(name, receipt.id);
-          else pending.delete(name);
+          // Pending names are receipt-local. Another retained receipt for the
+          // same tool cannot clear the owner already restored from the prefix.
+          if (saved.includes(name) && !pending.has(name)) pending.set(name, receipt.id);
         }
       }
     }

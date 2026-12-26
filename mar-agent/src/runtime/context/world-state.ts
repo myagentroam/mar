@@ -1,3 +1,4 @@
+import { discoverySnapshot, type DiscoverySnapshot } from './discovery.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
@@ -5,13 +6,18 @@ import { AgentError } from '../../error.js';
 import { contextualBlock, contextualChanges, type ContextualPart } from './contextual-blocks.js';
 import type { ModelContextualBlock, ModelTextBlock } from '../../model/contracts.js';
 import { compactSummaryFromCheckpoint } from '../../session/record-projection.js';
+export type SkillBindings = ReturnType<typeof import('./instructions.js').skillBindings>;
+const discoveryDelivery = z
+  .object({ id: z.string().max(128).optional(), items: discoverySnapshot })
+  .strict();
+const skillOrigin = z.object({ name: z.string(), source: z.string(), key: z.string() }).strict();
 export interface ContextualWorldState {
   generation: string | undefined;
   initialized: boolean;
   instructionSnapshot: string | undefined;
   resourceSnapshot: string | undefined;
-  mcpSnapshot?: string | undefined;
-  skillSnapshot?: string | undefined;
+  mcpSnapshot?: DiscoverySnapshot | string | undefined;
+  skillSnapshot?: DiscoverySnapshot | string | undefined;
   promptSnapshot?: readonly ContextualPart[];
   entries: Array<{
     index: number;
@@ -26,6 +32,8 @@ export interface ContextualWorldState {
     content: string;
     /** Identifies a delivered historical revision, not a projection rebuilt from current state. */
     deliveryId?: string;
+    skill?: z.infer<typeof skillOrigin>;
+    discovery?: z.infer<typeof discoveryDelivery>;
     block?: ModelContextualBlock;
     textBlocks?: readonly ModelTextBlock[];
   }>;
@@ -48,6 +56,14 @@ export function insertContextualWorldState(
       role: 'user',
       content: entry.content,
       contextKind: 'contextual',
+      ...(entry.discovery?.id
+        ? {
+            mcpDiscovery: {
+              id: entry.discovery.id,
+              names: entry.discovery.items.flatMap(([name, revision]) => (revision ? [name] : []))
+            }
+          }
+        : {}),
       contextualBlock:
         entry.block ??
         contextualBlock(
@@ -72,7 +88,8 @@ export { latestModelContextGeneration as latestContextualWorldStateGeneration } 
  * that case recover only loaded Skills, and only from the same Compact epoch. */
 export function recoverLoadedSkillEntries(
   previous: ContextualWorldState | undefined,
-  records: readonly import('../../session/record-contract.js').SessionRecord[]
+  records: readonly import('../../session/record-contract.js').SessionRecord[],
+  pending?: ReadonlyMap<string, string>
 ): ContextualWorldState['entries'] {
   if (!previous) return [];
   const latestGc = records.findLastIndex((record) => record.type === 'context.gc.completed');
@@ -89,7 +106,7 @@ export function recoverLoadedSkillEntries(
           .some((record) => record.recordId === previousGeneration)
   )
     return [];
-  return previous.entries.filter((entry) => entry.kind === 'loaded-skill');
+  return activeSkillEntries(previous.entries, pending);
 }
 
 const textBlocksSchema = z
@@ -173,6 +190,55 @@ function loadedSkillContentBytes(bodies: Iterable<string>): number {
   return bytes;
 }
 
+/** Read the materialized view without changing any previously delivered anchor. */
+export function activeSkillEntries(
+  entries: readonly ContextualWorldState['entries'][number][],
+  pending?: ReadonlyMap<string, string>
+) {
+  const active = new Map<string, ContextualWorldState['entries'][number]>();
+  for (const entry of entries) {
+    if (entry.kind !== 'loaded-skill' || !entry.block) continue;
+    active.delete(entry.block.id);
+    if (entry.block.operation === 'replace') active.set(entry.block.id, entry);
+  }
+  // A new generation has no delivered prefix. A pending read for the same binding
+  // will be delivered on its own, not alongside the superseded pre-GC body.
+  return [...active.values()].filter(
+    (entry) =>
+      !pending?.has(entry.skill?.key ?? entry.block!.id.slice(LOADED_SKILL_ID_PREFIX.length))
+  );
+}
+
+export function revokeUnavailableSkills(
+  state: ContextualWorldState,
+  index: number,
+  bindings: SkillBindings
+): ContextualWorldState {
+  const owners = new Map(Array.from(bindings.values(), (item) => [item.id, item.source]));
+  const removed: ContextualWorldState['entries'] = [];
+  for (const entry of activeSkillEntries(state.entries)) {
+    const id = entry.block!.id;
+    const key = id.slice(LOADED_SKILL_ID_PREFIX.length);
+    const source = owners.get(key);
+    if (source !== undefined && source === entry.skill?.source) continue;
+    // Legacy entries lack a trusted source binding. Never infer ownership from the body.
+    const label = entry.skill ? `${entry.skill.name} (${entry.skill.source})` : key;
+    const content = `Previously loaded Skill guidance for ${JSON.stringify(label)} no longer applies. Reload if available and needed.`;
+    removed.push({
+      index,
+      kind: 'loaded-skill',
+      content,
+      deliveryId: randomUUID(),
+      block: contextualBlock(
+        { id, source: 'runtime', authority: 'context', content },
+        'loaded-skill',
+        'remove'
+      )
+    });
+  }
+  return removed.length ? { ...state, entries: [...state.entries, ...removed] } : state;
+}
+
 /** Check both accepted loads and delivered guidance before admitting a new load. */
 export function assertLoadedSkillCapacity(
   entries: readonly ContextualWorldState['entries'][number][],
@@ -181,9 +247,11 @@ export function assertLoadedSkillCapacity(
   content: string
 ): void {
   const selected = new Map<string, string>();
-  for (const entry of entries)
-    if (entry.kind === 'loaded-skill')
-      selected.set(entry.block!.id.slice(LOADED_SKILL_ID_PREFIX.length), entry.content);
+  for (const entry of activeSkillEntries(entries))
+    selected.set(
+      entry.skill?.key ?? entry.block!.id.slice(LOADED_SKILL_ID_PREFIX.length),
+      entry.content
+    );
   for (const [pendingName, body] of pending) selected.set(pendingName, body);
   selected.set(name, content);
   if (
@@ -199,18 +267,19 @@ export function assertLoadedSkillCapacity(
 export function updateLoadedSkillWorldState(
   state: ContextualWorldState,
   index: number,
-  loads: ReadonlyMap<string, string>
+  loads: ReadonlyMap<string, string>,
+  bindings?: SkillBindings
 ): ContextualWorldState {
   const entries = new Map(
-    state.entries
-      .filter((entry) => entry.kind === 'loaded-skill')
-      .map((entry) => [entry.block!.id, entry] as const)
+    activeSkillEntries(state.entries).map((entry) => [entry.block!.id, entry])
   );
   const replacements: ContextualWorldState['entries'] = [];
-  for (const [name, content] of loads) {
-    const id = `${LOADED_SKILL_ID_PREFIX}${name}`;
+  for (const [key, content] of loads) {
+    const binding = bindings?.get(key);
+    const id = `${LOADED_SKILL_ID_PREFIX}${binding?.id ?? key}`;
     if (entries.get(id)?.content === content) continue;
     replacements.push({
+      ...(binding ? { skill: { name: binding.name, source: binding.source, key } } : {}),
       index,
       kind: 'loaded-skill',
       content,
@@ -222,16 +291,7 @@ export function updateLoadedSkillWorldState(
     });
   }
   if (!replacements.length) return state;
-  const replaced = new Set(replacements.map((entry) => entry.block!.id));
-  return {
-    ...state,
-    entries: [
-      ...state.entries.filter(
-        (entry) => entry.kind !== 'loaded-skill' || !replaced.has(entry.block!.id)
-      ),
-      ...replacements
-    ]
-  };
+  return { ...state, entries: [...state.entries, ...replacements] };
 }
 
 export const PROVIDED_CONTEXT_ID_PREFIX = 'request:';
@@ -323,6 +383,11 @@ export function parsePersistedContextualWorldState(
       return undefined;
     contentBytes += Buffer.byteLength(entry.content);
     if (contentBytes > MAX_CONTEXTUAL_WORLD_STATE_CONTENT_BYTES) return undefined;
+    const discovery =
+      entry.discovery === undefined ? undefined : discoveryDelivery.safeParse(entry.discovery);
+    if (discovery && (!discovery.success || entry.kind !== 'mcp')) return undefined;
+    const skill = entry.skill === undefined ? undefined : skillOrigin.safeParse(entry.skill);
+    if (skill && (!skill.success || entry.kind !== 'loaded-skill')) return undefined;
     const block = entry.block === undefined ? undefined : blockSchema.safeParse(entry.block);
     const textBlocks =
       entry.textBlocks === undefined ? undefined : textBlocksSchema.safeParse(entry.textBlocks);
@@ -335,8 +400,7 @@ export function parsePersistedContextualWorldState(
           block.data.kind !== 'loaded-skill' ||
           !block.data.id.startsWith(LOADED_SKILL_ID_PREFIX) ||
           block.data.source !== 'runtime' ||
-          block.data.authority !== 'context' ||
-          block.data.operation !== 'replace'))
+          block.data.authority !== 'context'))
     )
       return undefined;
     entries.push({
@@ -346,6 +410,8 @@ export function parsePersistedContextualWorldState(
       ...(historical
         ? { deliveryId: (entry.deliveryId as string | undefined) ?? `legacy:${position}` }
         : {}),
+      ...(discovery?.success ? { discovery: discovery.data } : {}),
+      ...(skill?.success ? { skill: skill.data } : {}),
       ...(block?.success ? { block: block.data } : {}),
       ...(textBlocks?.success ? { textBlocks: textBlocks.data } : {})
     });
@@ -371,8 +437,14 @@ export function parsePersistedContextualWorldState(
     initialized: true,
     instructionSnapshot,
     resourceSnapshot,
-    mcpSnapshot: typeof record.mcpSnapshot === 'string' ? record.mcpSnapshot : undefined,
-    skillSnapshot: typeof record.skillSnapshot === 'string' ? record.skillSnapshot : undefined,
+    mcpSnapshot:
+      typeof record.mcpSnapshot === 'string'
+        ? record.mcpSnapshot
+        : discoverySnapshot.safeParse(record.mcpSnapshot).data,
+    skillSnapshot:
+      typeof record.skillSnapshot === 'string'
+        ? record.skillSnapshot
+        : discoverySnapshot.safeParse(record.skillSnapshot).data,
     entries
   };
 }

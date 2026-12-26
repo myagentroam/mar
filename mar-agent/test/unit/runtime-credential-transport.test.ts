@@ -920,7 +920,37 @@ describe('MAR Agent runtime credentials', () => {
     const server = await startResponsesWebSocketServer([], {
       responsesByRequest: [
         toolResponseEvents(),
-        finalResponseEvents('response-agent-final', 'Tool completed'),
+        [
+          { type: 'response.created', response: { id: 'response-agent-final' } },
+          ...['Tool ', 'completed'].flatMap((text, content_index) => [
+            {
+              type: 'response.output_text.delta',
+              item_id: 'answer',
+              content_index,
+              phase: 'final_answer',
+              delta: text
+            },
+            {
+              type: 'response.output_text.done',
+              item_id: 'answer',
+              content_index,
+              phase: 'final_answer',
+              text
+            }
+          ]),
+          {
+            type: 'response.output_item.done',
+            item: {
+              type: 'message',
+              id: 'answer',
+              role: 'assistant',
+              phase: 'final_answer',
+              status: 'completed',
+              content: ['Tool ', 'completed'].map((text) => ({ type: 'output_text', text }))
+            }
+          },
+          finalResponseEvents('response-agent-final').at(-1)!
+        ],
         [invalidContinuation]
       ]
     });
@@ -1078,10 +1108,9 @@ describe('MAR Agent runtime credentials', () => {
         expect(JSON.stringify(retryDelivery.input)).toContain('Original workflow guidance.');
       }
       const replay = server.requests[3]!;
-      expect(replay).not.toHaveProperty('previous_response_id');
+      expect(replay.previous_response_id).toBe('response-load-3');
       expect(replay.input).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ type: 'function_call', call_id: 'load-3' }),
           expect.objectContaining({ type: 'function_call_output', call_id: 'load-3' })
         ])
       );

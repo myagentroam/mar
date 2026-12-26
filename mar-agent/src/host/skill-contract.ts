@@ -19,7 +19,7 @@ export interface HostSkillCatalog {
 }
 
 export interface HostSkill {
-  /** Opt into catalog invalidation when guidance changes or leaves the execution. */
+  /** Bind pending reads to this revision. Delivered snapshots change only on explicit reload. */
   readonly revision?: string;
   readonly name: string;
   readonly description: string;

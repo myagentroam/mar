@@ -11,7 +11,7 @@ import type {
 } from '../tools/contracts.js';
 import { assertMcpToolCatalog } from '../tools/mcp/catalog.js';
 import { DeferredMcpRegistry } from '../tools/mcp/tool-search.js';
-import { discoveredMcpToolNames, rebindMcpToolSearchOutputs } from '../tools/mcp/history.js';
+import { discoveredMcpToolNames } from '../tools/mcp/history.js';
 import { projectVideoDefinition } from '../tools/local/media.js';
 import { BUILTIN_TOOL_DEFINITIONS } from '../tools/registry.js';
 import { toolCallers } from '../tools/callers.js';
@@ -155,7 +155,6 @@ export class ExecutionToolCatalog {
   }
   restore(): void {
     this.input.registry.restore(discoveredMcpToolNames(this.input.messages));
-    rebindMcpToolSearchOutputs(this.input.messages, this.input.registry);
     this.refresh();
   }
 }
