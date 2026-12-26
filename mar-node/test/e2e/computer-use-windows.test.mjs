@@ -68,7 +68,11 @@ test(
         }
         await new Promise((done) => setTimeout(done, 100));
       }
-      throw new Error(`fixture log never matched ${pattern}`);
+      const events = (await readFile(fixtureLog, 'utf8').catch(() => ''))
+        .split(/\r?\n/u)
+        .filter((line) => / POPUP_| TARGET_| FG /u.test(line))
+        .slice(-10);
+      throw new Error(`fixture log never matched ${pattern}: ${events.join('; ')}`);
     };
 
     // Element tokens belong to the snapshot that produced them and a window must

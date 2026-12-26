@@ -1,6 +1,7 @@
-// Run only while the owning journey's isolated fixture is alive. Use a fresh
-// process per block: the FFI loader caches the first native library it loads.
+// Run only while the journey's isolated fixture is alive. Each block has its
+// own Driver. On macOS keep the process that proved capture and AX access.
 import assert from 'node:assert/strict';
+import { sampleBlock } from './computer-use-samples.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -12,16 +13,18 @@ export async function benchmarkDesktop(window, env = process.env) {
   const blocks = [];
   for (let index = 0; index < 4; index++) {
     const path = join(output, `samples-${index}.json`);
-    await promisify(execFile)(
-      process.execPath,
-      [
-        join(import.meta.dirname, 'computer-use-samples.mjs'),
-        env.MAR_TEST_COMPUTER_USE_RUNTIME,
-        JSON.stringify(typeof window === 'string' ? { title: window } : window),
-        path
-      ],
-      { env, timeout: 60000, killSignal: 'SIGKILL' }
-    );
+    const args = [
+      env.MAR_TEST_COMPUTER_USE_RUNTIME,
+      JSON.stringify(typeof window === 'string' ? { title: window } : window),
+      path
+    ];
+    if (process.platform === 'darwin') await sampleBlock(...args);
+    else
+      await promisify(execFile)(
+        process.execPath,
+        [join(import.meta.dirname, 'computer-use-samples.mjs'), ...args],
+        { env, timeout: 60000, killSignal: 'SIGKILL' }
+      );
     const block = JSON.parse(await readFile(path, 'utf8'));
     if (index) {
       assert.deepEqual(block.screen, blocks[0].screen, 'Different desktop sizes');

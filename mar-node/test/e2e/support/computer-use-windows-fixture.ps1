@@ -14,6 +14,9 @@ public static class Fg {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
+  [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+  public static IntPtr Hit(int x, int y) { return WindowFromPoint(new Point { X=x, Y=y }); }
   [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr h);
 }
 '@
@@ -85,6 +88,8 @@ $popup.Add_Opened({
   $point = $popup.PointToScreen([Drawing.Point]::new($item.X + 24, $item.Y + [int]($item.Height / 2)))
   Note ("POPUP_ITEM {0} {1}" -f $point.X, $point.Y)
 })
+$popupTarget.Add_MouseDown({ param($sender, $e) Note ("POPUP_DOWN " + $e.Button) })
+$popupTarget.Add_MouseUp({ param($sender, $e) Note ("POPUP_UP " + $e.Button) })
 $popupTarget.ContextMenuStrip = $popup
 $form.Controls.Add($popupTarget)
 # Independent foreground evidence: sample the real GetForegroundWindow HWND.
@@ -92,8 +97,13 @@ $sampler = New-Object System.Windows.Forms.Timer
 $sampler.Interval = 100
 $sampler.Add_Tick({
   if (-not $script:ready) {
-    $script:ready = $true
     $point = $popupTarget.PointToScreen([Drawing.Point]::new(24, 16))
+    $visible = [Fg]::Hit($point.X, $point.Y) -eq $popupTarget.Handle
+    $active = [Fg]::GetForegroundWindow() -eq $form.Handle
+    $state = "POPUP_SETUP visible=$visible active=$active interactive=$([Environment]::UserInteractive)"
+    if ($state -ne $script:lastSetup) { $script:lastSetup = $state; Note $state }
+    if (-not ($active -and $visible)) { return }
+    $script:ready = $true
     Note ("POPUP_TARGET {0} {1}" -f $point.X, $point.Y)
     Note 'FORM_READY'
   }
