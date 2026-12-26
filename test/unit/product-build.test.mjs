@@ -665,6 +665,11 @@ test('Computer Use timings refer only to compatible successful candidate reports
   assert.equal(comparePrevious(current, { ...old, status: 'failed' }), undefined);
   assert.equal(comparePrevious(current, { ...old, target: 'darwin-x64' }), undefined);
   assert.equal(comparePrevious(current, null), undefined);
+  for (const bad of [{ n: 1 }, { p95: 4 }, { p50: 0 }]) {
+    const incomplete = report(10);
+    Object.assign(incomplete.benchmark.metrics.window.candidate, bad);
+    assert.equal(comparePrevious(current, incomplete), undefined);
+  }
   old.benchmark.blocks[0].screen = [1280, 720];
   assert.equal(comparePrevious(current, old), undefined);
   assert.equal(current.benchmark.metrics.window.candidate.p50, 15);

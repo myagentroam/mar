@@ -10,6 +10,8 @@ import { promisify } from 'node:util';
 export async function benchmarkDesktop(window, env = process.env) {
   const output = env.MAR_CUA_BENCHMARK;
   if (!output) return;
+  // The parent also needs this boundary when a sample process times out.
+  await writeFile(join(output, 'benchmark.started'), '', { flag: 'wx' });
   const blocks = [];
   for (let index = 0; index < 4; index++) {
     const path = join(output, `samples-${index}.json`);

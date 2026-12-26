@@ -77,12 +77,16 @@ $form.Controls.Add($label); $form.Controls.Add($box); $form.Controls.Add($count)
 
 # A real popup menu, separate from the form's HWND. Capture its item geometry
 # while open and log the item's command, not merely whether the menu closed.
-$popupTarget = New-Object System.Windows.Forms.Label
+# A static label can be skipped by WindowFromPoint even when unobscured.
+$popupTarget = New-Object System.Windows.Forms.Button
+$popupTarget.TabStop = $false
 $popupTarget.Text = 'Open fixture context menu'
 $popupTarget.SetBounds(20, 175, 190, 32)
 $popup = New-Object System.Windows.Forms.ContextMenuStrip
 $popupItem = $popup.Items.Add('Run fixture menu command')
 $popupItem.Add_Click({ Note 'POPUP_COMMAND' })
+# Restore the original typing target only after the real menu has closed.
+$popup.Add_Closed({ [void]$box.Focus() })
 $popup.Add_Opened({
   $item = $popupItem.Bounds
   $point = $popup.PointToScreen([Drawing.Point]::new($item.X + 24, $item.Y + [int]($item.Height / 2)))

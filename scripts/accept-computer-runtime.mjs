@@ -1,6 +1,7 @@
 // Opt-in migration gate. Stage only in this run, verify through the production
 // loader, then delegate desktop ownership to the platform journey.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -102,6 +103,8 @@ try {
   report.status = 'passed';
   report.phase = 'complete';
 } finally {
+  if (report.phase === 'desktop' && existsSync(join(output, 'benchmark.started')))
+    report.phase = 'benchmark';
   if (platform === 'darwin') {
     report.permissions = await json(join(output, 'permissions.json')).catch((error) => {
       if (error.code !== 'ENOENT') throw error;

@@ -105,9 +105,9 @@ try {
     assert.equal((await readFile(path)).subarray(1, 4).toString('ascii'), 'PNG');
   }
   for (const [index, image] of result.images.entries())
-    assert.deepEqual(
-      Buffer.from(image.dataBase64, 'base64'),
-      await readFile(saved[4 + index].path)
+    assert(
+      Buffer.from(image.dataBase64, 'base64').equals(await readFile(saved[4 + index].path)),
+      `Saved PNG differs from attachment ${index}`
     );
 
   // Copy the Node-local file to the fixture workspace and embed it in a document.

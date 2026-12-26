@@ -19,7 +19,14 @@ export function comparePrevious(current, previous) {
   const metrics = {};
   for (const [name, { candidate }] of Object.entries(now.metrics)) {
     const reference = before.metrics?.[name]?.candidate;
-    if (![reference?.p50, reference?.p95].every((v) => Number.isFinite(v) && v > 0)) continue;
+    if (
+      reference?.n !== candidate.n ||
+      !Number.isFinite(reference.p50) ||
+      reference.p50 <= 0 ||
+      !Number.isFinite(reference.p95) ||
+      reference.p95 < reference.p50
+    )
+      continue;
     metrics[name] = Object.fromEntries(
       ['p50', 'p95'].map((k) => [k, (100 * (candidate[k] - reference[k])) / reference[k]])
     );

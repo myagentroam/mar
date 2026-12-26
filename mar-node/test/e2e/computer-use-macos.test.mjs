@@ -97,7 +97,10 @@ test(
       assert.deepEqual(report.value.slice(1, 3), [images[0].width, images[0].height]);
       assert.equal(report.savedImages.length, 2);
       assert.equal(report.value[0], report.savedImages[1].path);
-      assert.equal((await readFile(report.value[0])).toString('base64'), images[0].dataBase64);
+      assert(
+        (await readFile(report.value[0])).equals(Buffer.from(images[0].dataBase64, 'base64')),
+        'Saved window JPEG differs from the attachment'
+      );
       await adapter.close();
       const windowId = report.value[3];
       assert(Number.isSafeInteger(windowId) && windowId > 0);
