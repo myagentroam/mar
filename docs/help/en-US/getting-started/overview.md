@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-27
 ---
 
 # What Is MyAgentRoam?
@@ -30,6 +30,16 @@ Use the **Web** console to sign in to the **Server**, which manages access and m
 ## Interface Language
 
 Console and the documentation center default to the language saved in your browser. Opening documentation from Console uses that language; a direct documentation link takes precedence. Signing in or changing the Console language synchronizes it to your account and affects future notifications. Existing notifications are not rewritten when you change languages.
+
+## Windows x64 desktop workbench
+
+If your team uses MAR Desktop, find the Windows x64 installer under **MAR Desktop** in the project's [GitHub Releases](https://github.com/myagentroam/mar/releases). Check the source and digital signature before installing. You don't need a local Node. On mobile, continue using the browser's app installation option.
+
+**Use a trusted network only.** HTTP is unencrypted. Desktop accepts self-signed certificates and does not validate the configured MAR server's certificate, so it cannot confirm the server's identity that way. Verify the address and port with your administrator before signing in. Other HTTPS ports on the same host are blocked. Contact your administrator if sign-in redirects fail. Enter the full HTTP or HTTPS address without credentials, query parameters or a fragment. Select **Connect** and sign in. If the connection fails, check the address and network, then select **Retry**.
+
+After signing in, select **Quick Open** in the center of the top toolbar to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
+
+Select **More** (···) on the right of the top toolbar or press Alt to open the application menu. A green dot on **Downloads** means a download is in progress. If a red dot appears, open **Downloads** to check interrupted transfers and clear the alert. You can also cancel a download or locate a saved file there. Right-click an empty area to reload or open Downloads, or right-click an input to edit text. Toggle **Always on top** under **Window**. If the toolbar is hidden, choose **MAR Desktop → Downloads** from the menu. Save changes and finish downloads before choosing **Change server**. Sign-in and extension approvals are separate from your browser. Enable system notifications separately in Desktop; check in-app notifications if unavailable. Console updates come from the server. Install new Desktop versions separately.
 
 ## Installation, interface caching, and updates
 

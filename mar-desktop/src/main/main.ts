@@ -1,0 +1,203 @@
+import { contextMenu } from './context-menu.ts';
+import { app, BrowserWindow, Menu, session, type WebContents } from 'electron';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { localPages } from './local-pages.ts';
+import { installBridge } from './bridge.ts';
+import { messages } from '../messages.ts';
+import { workbench, serverAddress, serverRoot, type Palette } from './policy.ts';
+import { guardNavigation, permissions, confirm, configureTransport } from './navigation.ts';
+import { preferences } from './preferences.ts';
+import { downloads } from './downloads.ts';
+import { createFrame } from './frame.ts';
+
+// Composition root: only one active server and one owning workbench at a time.
+if (!app.isPackaged)
+  app.setPath(
+    'userData',
+    join(app.getPath('appData'), 'mar-desktop-dev', process.env.MAR_TEST_RUN_ID || 'default')
+  );
+app.setAppUserModelId('org.myagentroam.desktop');
+if (!app.requestSingleInstanceLock()) app.quit();
+else void app.whenReady().then(start);
+function start() {
+  const prefs = preferences();
+  const locale = app.getLocale().startsWith('zh') ? 'zh-CN' : 'en-US';
+  const t = messages[locale];
+  let address = serverAddress(prefs.address ?? '') ?? '',
+    failed = false;
+  let main: ReturnType<typeof createFrame> | undefined,
+    files: ReturnType<typeof downloads> | undefined,
+    colors: Palette | undefined;
+
+  const children = new Set<BrowserWindow>();
+  const pages = localPages(
+    locale,
+    t,
+    () => ({ address, failed, files, colors }),
+    (value) => stop(() => connect(value))
+  );
+  const { local, update } = pages;
+  function publishAppearance(value?: Palette) {
+    colors = value;
+    for (const child of children) child.setBackgroundColor(value?.page ?? '#1a1a1a');
+    update();
+  }
+  function showDownloads() {
+    local('downloads');
+    files?.acknowledge();
+  }
+  const publishDownloads = installBridge(
+    () => ({ main, address, colors, files }),
+    publishAppearance,
+    showDownloads
+  );
+  app.on('second-instance', () => pages.focus(pages.setup ?? main?.win));
+  app.on('window-all-closed', () => app.quit());
+  let closing = false,
+    afterClose: (() => void) | undefined;
+  function stop(next?: () => void) {
+    if (!main) {
+      next?.();
+      return;
+    }
+    if (closing) return;
+    if (files?.busy() && !confirm(t, t.active)) return;
+    closing = true;
+    afterClose = next;
+    closeNext();
+  }
+  function closeNext() {
+    const child = children.values().next().value;
+    if (child) child.close();
+    else main?.web.close({ waitForBeforeUnload: true });
+  }
+  function attach(web: WebContents, key: string) {
+    contextMenu(web, t, showDownloads);
+    guardNavigation(web, address, t, (win, kind) => {
+      children.add(win);
+      if (colors) win.setBackgroundColor(colors.page);
+      prefs.track(win, key + kind);
+      attach(win.webContents, key);
+      win.on('close', (e) => {
+        if (!closing && files?.busy(win.webContents.id) && !confirm(t, t.active))
+          e.preventDefault();
+      });
+      win.once('closed', () => {
+        children.delete(win);
+        if (closing) closeNext();
+      });
+    });
+    web.on('will-prevent-unload', (event) => {
+      if (!event.defaultPrevented) {
+        closing = false;
+        afterClose = undefined;
+      }
+    });
+  }
+  function connect(value: string) {
+    address = value;
+    failed = false;
+    const key = createHash('sha256').update(serverRoot(address).href).digest('hex');
+    const ses = session.fromPartition('persist:mar-' + key);
+
+    configureTransport(ses, address);
+    files = downloads(ses, update, publishDownloads);
+    const frame = (main = createFrame(address, ses));
+    const { win, web } = frame;
+    permissions(ses, address, t, web);
+    const remember = prefs.track(win, key + 'main');
+    attach(web, key);
+    function resetDocument() {
+      frame.layout(false);
+      publishAppearance();
+    }
+    web.on('did-navigate', resetDocument);
+    web.on('did-navigate-in-page', (_, url, isMainFrame) => {
+      if (isMainFrame && !workbench(address, url)) resetDocument();
+    });
+    web.on('did-finish-load', () => {
+      if (workbench(address, web.getURL())) {
+        prefs.remember(address);
+        failed = false;
+      }
+    });
+    web.on('render-process-gone', () => {
+      if (!closing) {
+        failed = true;
+        local('setup');
+      }
+    });
+    web.on('page-title-updated', (_, title) => win.setTitle(title + ' — MAR Desktop'));
+    web.on('destroyed', () => {
+      if (!win.isDestroyed()) {
+        remember();
+        win.destroy();
+      }
+    });
+    win.on('close', (e) => {
+      if (!web.isDestroyed()) {
+        e.preventDefault();
+        stop();
+      }
+    });
+    win.once('closed', () => {
+      main = undefined;
+      files?.dispose();
+      files = undefined;
+      colors = undefined;
+      pages.list?.close();
+      const next = afterClose;
+      afterClose = undefined;
+      closing = false;
+      next?.();
+    });
+    win.show();
+    web.focus();
+    pages.setup?.close();
+    void web.loadURL(address).catch((error) => {
+      if (main === frame && !closing && error.code !== 'ERR_ABORTED') {
+        failed = true;
+        local('setup');
+      }
+    });
+  }
+  const edits = ['cut', 'copy', 'paste', 'selectAll'] as const;
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'MAR Desktop',
+        submenu: [
+          { label: t.change, click: () => local('setup') },
+          { label: t.downloads, click: showDownloads },
+          { label: t.quit, click: () => stop(() => app.quit()) }
+        ]
+      },
+      {
+        label: t.edit,
+        submenu: edits.map((role) => ({ label: role === 'selectAll' ? t.all : t[role], role }))
+      },
+      {
+        label: t.window,
+        submenu: [
+          {
+            label: t.pin,
+            click: () => {
+              const win = BrowserWindow.getFocusedWindow();
+              if (win) win.setAlwaysOnTop(!win.isAlwaysOnTop());
+            }
+          },
+          { label: t.close, click: () => BrowserWindow.getFocusedWindow()?.close() }
+        ]
+      }
+    ])
+  );
+  app.on('before-quit', (event) => {
+    if (main) {
+      event.preventDefault();
+      stop(() => app.quit());
+    }
+  });
+  if (address) connect(address);
+  else local('setup');
+}

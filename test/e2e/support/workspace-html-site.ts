@@ -2,6 +2,11 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 export async function mockWorkspaceSite(page: Page) {
   const grants: string[] = [];
+  await page
+    .context()
+    .route('**/workspaces/*/preview-links', (route) =>
+      route.fulfill({ json: { ticket: 'a'.repeat(64) } })
+    );
   const bridge = await readFile(
     'packages/web-core/src/view/workspace/html-frame-bridge.js',
     'utf8'

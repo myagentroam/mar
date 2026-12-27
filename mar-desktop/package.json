@@ -1,0 +1,52 @@
+{
+  "name": "@myagentroam/desktop",
+  "version": "0.20.0",
+  "type": "module",
+  "private": true,
+  "productName": "MAR Desktop",
+  "description": "Desktop workbench for MyAgentRoam",
+  "author": "MyAgentRoam",
+  "license": "Apache-2.0",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "dev": "pnpm build && electron .",
+    "test:e2e": "node --test test/journey.mjs",
+    "test:unit": "node --test test/*.test.mjs",
+    "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "@myagentroam/mar-ui": "workspace:*",
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.myagentroam.desktop",
+    "icon": "../packages/web-core/src/assets/logo-icon.png",
+    "files": [
+      "dist/**"
+    ],
+    "extraResources": [
+      "LICENSE",
+      "NOTICE",
+      {
+        "from": "../NOTICE",
+        "to": "NOTICE.mar-ui"
+      }
+    ],
+    "directories": {
+      "output": "out"
+    },
+    "artifactName": "MAR-Desktop-${version}-${os}-${arch}.${ext}",
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "runAfterFinish": false
+    }
+  }
+}

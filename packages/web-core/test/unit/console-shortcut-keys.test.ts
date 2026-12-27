@@ -48,3 +48,20 @@ describe('console shortcut presentation', () => {
     }
   );
 });
+
+import { applyShortcutDelta, desktopHost } from '../../src/service/desktop-host.js';
+describe('desktop mappings', () => {
+  it('inherits, deduplicates, replaces or disables without mutating the browser defaults', () => {
+    const base = workspaceKeys.newSession;
+    expect(desktopHost()).toBeUndefined();
+    expect(applyShortcutDelta(base)).toBe(base);
+    const extra = { key: 'n', meta: true };
+    expect(applyShortcutDelta(base, { mode: 'append', keys: [...base, extra] })).toEqual([
+      ...base,
+      extra
+    ]);
+    expect(applyShortcutDelta(base, { mode: 'replace', keys: [extra] })).toEqual([extra]);
+    expect(applyShortcutDelta(base, { mode: 'disable' })).toEqual([]);
+    expect(base).toHaveLength(2);
+  });
+});

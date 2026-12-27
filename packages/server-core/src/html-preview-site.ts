@@ -3,8 +3,14 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { FILE_RELAY_CHUNK_BYTES } from '@myagentroam/protocol';
 import { databaseError } from './domain-errors.js';
 import { sendError } from './http-errors.js';
-import { parseCookies, SESSION_COOKIE_NAME } from './auth.js';
-import { protectedAdmin, type SessionLookup, type CurrentUserSession } from './session.js';
+import { previewGrants, previewLinkPath, recordPreviewReferences } from './preview-grants.js';
+import { isAllowedOrigin, parseCookies, SESSION_COOKIE_NAME } from './auth.js';
+import {
+  validCsrf,
+  protectedAdmin,
+  type SessionLookup,
+  type CurrentUserSession
+} from './session.js';
 import { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 import {
   openFileContentStream,
@@ -13,7 +19,9 @@ import {
   type FileContentChunk
 } from './file-content-stream.js';
 
+type LinkScope = { allowed: Set<string>; expiresAt: number };
 type PageContext = {
+  link?: LinkScope | undefined;
   nodeId: string;
   session: string;
   origin: string;
@@ -54,6 +62,8 @@ if(window===window.top){
       const next=new URL(link,location.href);
       const root=location.pathname.split('/').slice(0,7).join('/')+'/';
       if(next.origin!==location.origin || !next.pathname.startsWith(root) || !/\\.html?$/i.test(next.pathname))return;
+      const ticket=new URL(location.href).searchParams.get('__mar_preview');
+      if(ticket)next.searchParams.set('__mar_preview',ticket);
       location.assign(next.href);
     };
     frame.contentWindow.postMessage('mar-html-preview','*',[channel.port2]);
@@ -77,9 +87,9 @@ function frame(
 ) {
   const nonce = randomBytes(16).toString('base64');
 
-  const search = new URL(request.url, root).search
-    .replaceAll('&', '&amp;')
-    .replaceAll('"', '&quot;');
+  const outer = new URL(request.url, root);
+  outer.searchParams.delete('__mar_preview');
+  const search = outer.search.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
   const src = root + path.split('/').map(encodeURIComponent).join('/') + search;
   return reply
     .type('text/html; charset=utf-8')
@@ -122,6 +132,10 @@ export function registerHtmlPreviewSite<T extends object>(
   const prefix = `/api/html-preview/${adapter.collection}/`;
   const { app, database, publicOrigin } = input;
   const pages = new Map<string, PageContext>();
+  const links = previewGrants<
+    PageContext & { previewId: string; allowed: Set<string>; kind: 'html' | 'markdown' }
+  >();
+  const base = `/api/nodes/:nodeId/${adapter.collection}/:${adapter.id}`;
   // The initial request establishes ownership. Reuse that identity on later
   // requests, but check current template access once per operation, not per chunk.
   async function scope(
@@ -145,66 +159,134 @@ export function registerHtmlPreviewSite<T extends object>(
       configured || publicOrigin || new URL(`${request.protocol}://${request.headers.host}`).origin
     );
   }
-  app.get<{ Params: Record<string, string> }>(
-    `/api/nodes/:nodeId/${adapter.collection}/:${adapter.id}/html-preview/*`,
+  // A transferable link is distinct from the disposable page id and never carries a login cookie.
+  app.post<{ Params: Record<string, string>; Body: { path?: unknown } }>(
+    base + '/preview-links',
     async (request, reply) => {
-      reply
-        .header('cache-control', 'private, no-store')
-        .header('referrer-policy', 'no-referrer')
-        .header('x-content-type-options', 'nosniff');
+      reply.header('cache-control', 'private, no-store');
+      if (!isAllowedOrigin(request, publicOrigin))
+        return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
       const actor = protectedAdmin(database, request, reply);
       if (!actor) return;
-      const nodeId = request.params.nodeId!,
-        id = request.params[adapter.id]!;
-      const path = htmlPreviewResourcePath(request.params['*']);
-      if (!path || !/\.html?$/iu.test(path)) return sendError(reply, 400, 'FILE_RANGE_INVALID');
+      if (!validCsrf(request, actor)) return sendError(reply, 403, 'CSRF_INVALID');
+      const path = previewLinkPath(request.body?.path);
+      if (!path || !/\.(html?|md|markdown)$/iu.test(path))
+        return sendError(reply, 400, 'FILE_RANGE_INVALID');
       try {
-        const session = parseCookies(request)[SESSION_COOKIE_NAME]!;
-        const subscription = request.headers['x-mar-preview'];
-        if (typeof subscription === 'string') {
-          const page = pages.get(subscription);
-          // If a server restart discarded the rendering context, reload through
-          // the authenticated path. Never treat a permission denial as a restart.
-          if (!page) return { changed: true };
-          if (
-            page.session !== session ||
-            page.target !== id ||
-            page.nodeId !== nodeId ||
-            page.path !== path
-          )
-            return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
-          const close = request.headers['x-mar-preview-close'] === '1';
-          if (close) pages.delete(subscription);
-          return await adapter.send(actor, nodeId, 'preview', {
-            ...(await scope(actor, page, subscription, close)),
-            ...(close ? { close: true } : {})
-          });
-        }
-        const site = await origin(request);
-        const ticket = randomBytes(32).toString('hex');
-        const context = {
-          nodeId,
-          target: id,
-          origin: site,
-          session,
+        const page = {
+          nodeId: request.params.nodeId!,
+          target: request.params[adapter.id]!,
           path,
+          session: parseCookies(request)[SESSION_COOKIE_NAME]!,
+          origin: await origin(request),
           templateId: undefined
         };
-        // Check the entry once before showing a frame so errors still expose Retry.
-        await adapter.send(actor, nodeId, 'read', {
-          ...(await scope(actor, context, ticket)),
+        const probe = randomBytes(32).toString('hex');
+        await adapter.send(actor, page.nodeId, 'read', {
+          ...(await scope(actor, page, probe)),
           path,
           offset: 0,
           limit: 1
         });
-        if (pages.size >= 1024) pages.delete(pages.keys().next().value!);
-        pages.set(ticket, context);
-        return frame(reply, site + prefix + ticket + '/files/', path, request, ticket);
+        return {
+          ticket: links.issue({
+            ...page,
+            previewId: probe,
+            kind: /\.html?$/iu.test(path) ? 'html' : 'markdown',
+            allowed: new Set([path])
+          })
+        };
       } catch (error) {
         return databaseError(reply, error);
       }
     }
   );
+  for (const kind of ['html', 'markdown'] as const)
+    app.get<{ Params: Record<string, string> }>(
+      base + '/' + kind + '-preview/*',
+      async (request, reply) => {
+        reply
+          .header('cache-control', 'private, no-store')
+          .header('referrer-policy', 'no-referrer')
+          .header('x-content-type-options', 'nosniff');
+        const nodeId = request.params.nodeId!,
+          id = request.params[adapter.id]!;
+        const path = htmlPreviewResourcePath(request.params['*']);
+        const params = new URL(request.url, 'http://localhost').searchParams;
+        const ticket = params.get('__mar_preview');
+        const link = ticket !== null ? links.get(ticket) : undefined;
+        if (ticket !== null || kind === 'markdown') {
+          if (
+            !link ||
+            params.getAll('__mar_preview').length !== 1 ||
+            link.kind !== kind ||
+            link.nodeId !== nodeId ||
+            link.target !== id ||
+            !path ||
+            !link.allowed.has(path)
+          )
+            return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
+        }
+        if (!path || (kind === 'html' && !/\.html?$/iu.test(path)))
+          return sendError(reply, 400, 'FILE_RANGE_INVALID');
+        const actor = link
+          ? database.findCurrentUserSession(link.session)
+          : protectedAdmin(database, request, reply);
+        if (!actor || actor.mustChangePassword)
+          return link ? sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE') : undefined;
+        try {
+          const session = link?.session ?? parseCookies(request)[SESSION_COOKIE_NAME]!;
+          if (link && link.origin !== (await origin(request)))
+            return sendError(reply, 403, 'ORIGIN_NOT_ALLOWED');
+          if (kind === 'markdown' && link)
+            return await serve(request, reply, actor, link, link.previewId, path, link);
+          const subscription = request.headers['x-mar-preview'];
+          if (typeof subscription === 'string') {
+            const page = pages.get(subscription);
+            // If a server restart discarded the rendering context, reload through
+            // the authenticated path. Never treat a permission denial as a restart.
+            if (!page) return { changed: true };
+            if (
+              page.link !== link ||
+              page.session !== session ||
+              page.target !== id ||
+              page.nodeId !== nodeId ||
+              page.path !== path
+            )
+              return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
+            const close = request.headers['x-mar-preview-close'] === '1';
+            if (close) pages.delete(subscription);
+            return await adapter.send(actor, nodeId, 'preview', {
+              ...(await scope(actor, page, subscription, close)),
+              ...(close ? { close: true } : {})
+            });
+          }
+          const site = link?.origin ?? (await origin(request));
+          const pageId = randomBytes(32).toString('hex');
+          const context = {
+            nodeId,
+            target: id,
+            origin: site,
+            link,
+            session,
+            path,
+            templateId: link?.templateId
+          };
+          // Check the entry once before showing a frame so errors still expose Retry.
+          await adapter.send(actor, nodeId, 'read', {
+            ...(await scope(actor, context, pageId)),
+            path,
+            offset: 0,
+            limit: 1
+          });
+          if (pages.size >= 1024) pages.delete(pages.keys().next().value!);
+          pages.set(pageId, context);
+          return frame(reply, site + prefix + pageId + '/files/', path, request, pageId);
+        } catch (error) {
+          return databaseError(reply, error);
+        }
+      }
+    );
   app.get<{ Params: { ticket: string; '*': string } }>(
     prefix + ':ticket/*',
     async (request, reply) => {
@@ -229,62 +311,96 @@ export function registerHtmlPreviewSite<T extends object>(
           reply.header('access-control-allow-origin', 'null').header('vary', 'Origin');
         const path = resource.startsWith('files/') && htmlPreviewResourcePath(resource.slice(6));
         if (!path) return sendError(reply, 400, 'FILE_RANGE_INVALID');
-        const resourceScope = await scope(actor, page, ticket);
-        const type = resourceContentType(path);
-        const read = async (offset: number, limit: number) => {
-          const chunk = (await adapter.send(actor, page.nodeId, 'read', {
-            ...resourceScope,
-            path,
-            offset,
-            limit
-          })) as FileContentChunk & { revision: number };
-          if (
-            !Number.isSafeInteger(chunk?.size) ||
-            chunk.offset !== offset ||
-            !Number.isSafeInteger(chunk.revision) ||
-            !(chunk.bytes instanceof Uint8Array) ||
-            chunk.bytes.length !== Math.min(limit, chunk.size - offset)
-          )
-            throw new Error('NODE_RESPONSE_INVALID');
-          return chunk;
-        };
-        const first = await read(
-          0,
-          request.method === 'HEAD' || request.headers.range ? 1 : FILE_RELAY_CHUNK_BYTES
-        );
-        const { size } = first;
-        const range = parseHttpByteRange(request.headers.range, size);
-        if (range === null) return sendError(reply, 416, 'FILE_RANGE_INVALID');
-        const start = range?.start ?? 0,
-          end = range?.end ?? size - 1;
-        const stream =
-          request.method === 'HEAD'
-            ? undefined
-            : await openFileContentStream(
-                async (offset, limit) => {
-                  if (!offset && limit === first.bytes.length) return first;
-                  const next = await read(offset, limit);
-                  if (next.size !== size || next.revision !== first.revision)
-                    throw new Error('FILE_PREVIEW_UNAVAILABLE');
-                  return next;
-                },
-                start,
-                end,
-                FILE_RELAY_CHUNK_BYTES
-              );
-        reply.type(type).header('accept-ranges', 'bytes');
-        reply.header(
-          'content-security-policy',
-          type.startsWith('text/html')
-            ? `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' data: ${root}; style-src 'unsafe-inline' data: ${root}; img-src data: blob: ${root}; media-src data: blob: ${root}; font-src data: ${root}; connect-src ${root}`
-            : 'sandbox'
-        );
-        if (range) reply.code(206).header('content-range', `bytes ${start}-${end}/${size}`);
-        if (!stream) return sendFileContentHead(reply, end - start + 1);
-        return reply.header('content-length', String(end - start + 1)).send(stream);
+        if (page.link && (page.link.expiresAt <= Date.now() || !page.link.allowed.has(path)))
+          return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
+        return await serve(request, reply, actor, page, ticket, path, page.link, root);
       } catch (error) {
         return databaseError(reply, error);
       }
     }
   );
+  async function serve(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    actor: CurrentUserSession,
+    page: PageContext,
+    ticket: string,
+    path: string,
+    link?: LinkScope,
+    root?: string
+  ) {
+    const resourceScope = await scope(actor, page, ticket);
+    const type = root
+      ? resourceContentType(path)
+      : path === page.path
+        ? 'text/plain; charset=utf-8'
+        : resourceContentType(path);
+    const read = async (offset: number, limit: number) => {
+      const chunk = (await adapter.send(actor, page.nodeId, 'read', {
+        ...resourceScope,
+        path,
+        offset,
+        limit
+      })) as FileContentChunk & { revision: number };
+      if (
+        !Number.isSafeInteger(chunk?.size) ||
+        chunk.offset !== offset ||
+        !Number.isSafeInteger(chunk.revision) ||
+        !(chunk.bytes instanceof Uint8Array) ||
+        chunk.bytes.length !== Math.min(limit, chunk.size - offset)
+      )
+        throw new Error('NODE_RESPONSE_INVALID');
+      return chunk;
+    };
+    const first = await read(
+      0,
+      request.method === 'HEAD' || request.headers.range ? 1 : FILE_RELAY_CHUNK_BYTES
+    );
+    const { size } = first;
+    const collect =
+      link &&
+      request.method === 'GET' &&
+      !request.headers.range &&
+      /\.(?:html?|m?js|css|md|markdown)$/iu.test(path);
+    // A reference can straddle two relay chunks. Do not buffer an entire site.
+    const decoder = new TextDecoder();
+    let carry = '';
+    function inspect(chunk: FileContentChunk) {
+      if (collect && link) {
+        const text = carry + decoder.decode(chunk.bytes, { stream: true });
+        recordPreviewReferences(link.allowed, path, text);
+        carry = text.slice(-4096);
+      }
+      return chunk;
+    }
+    const range = parseHttpByteRange(request.headers.range, size);
+    if (range === null) return sendError(reply, 416, 'FILE_RANGE_INVALID');
+    const start = range?.start ?? 0,
+      end = range?.end ?? size - 1;
+    const stream =
+      request.method === 'HEAD'
+        ? undefined
+        : await openFileContentStream(
+            async (offset, limit) => {
+              if (!offset && limit === first.bytes.length) return inspect(first);
+              const next = await read(offset, limit);
+              if (next.size !== size || next.revision !== first.revision)
+                throw new Error('FILE_PREVIEW_UNAVAILABLE');
+              return inspect(next);
+            },
+            start,
+            end,
+            FILE_RELAY_CHUNK_BYTES
+          );
+    reply.type(type).header('accept-ranges', 'bytes');
+    reply.header(
+      'content-security-policy',
+      type.startsWith('text/html')
+        ? `sandbox allow-scripts; default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline' data: ${root}; style-src 'unsafe-inline' data: ${root}; img-src data: blob: ${root}; media-src data: blob: ${root}; font-src data: ${root}; connect-src ${root}`
+        : 'sandbox'
+    );
+    if (range) reply.code(206).header('content-range', `bytes ${start}-${end}/${size}`);
+    if (!stream) return sendFileContentHead(reply, end - start + 1);
+    return reply.header('content-length', String(end - start + 1)).send(stream);
+  }
 }

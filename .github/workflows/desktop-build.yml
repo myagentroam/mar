@@ -1,0 +1,84 @@
+name: Build MAR Desktop candidate
+run-name: desktop-${{ inputs.target }}-${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: string
+        required: true
+      request:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'myagentroam/mar' && startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-24.04
+    outputs:
+      runner: ${{ steps.check.outputs.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: check
+        env:
+          TARGET: ${{ inputs.target }}
+          REQUEST: ${{ inputs.request }}
+        run: |
+          node - <<'JS'
+          const target = require('./mar-desktop/targets.json')[process.env.TARGET];
+          if (!target?.enabled || !/^[a-f0-9-]{36}$/.test(process.env.REQUEST) ||
+              process.env.GITHUB_REF_NAME !== 'desktop-v' + require('./mar-desktop/package.json').version) process.exit(1);
+          require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'runner='+target.runner+'\n');
+          JS
+  candidate:
+    needs: plan
+    runs-on: ${{ needs.plan.outputs.runner }}
+    environment: desktop-signing
+    timeout-minutes: 35
+    env:
+      TARGET: ${{ inputs.target }}
+      MAR_TEST_RUN_ID: desktop-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Install locked build tools without product install hooks
+        shell: bash
+        run: |
+          npm install --global "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Test the selected Electron runtime
+        working-directory: mar-desktop
+        shell: bash
+        run: |
+          node -e "if(process.platform+'-'+process.arch!==process.env.TARGET)process.exit(1)"
+          pnpm exec install-electron
+          pnpm run typecheck
+          pnpm run test:unit
+          pnpm run build
+          node --test test/journey.mjs
+      - name: Sign the Windows installer
+        if: runner.os == 'Windows'
+        working-directory: mar-desktop
+        env:
+          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (!$env:WIN_CSC_LINK) { throw 'Missing Windows signing certificate' }
+          pnpm exec electron-builder --win nsis --x64 --publish never -c.forceCodeSigning=true
+      - name: Check signatures and installed application
+        if: runner.os == 'Windows'
+        working-directory: mar-desktop
+        run: ./scripts/verify-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: desktop-${{ inputs.target }}-${{ github.run_attempt }}
+          path: mar-desktop/out/candidate/*
+          if-no-files-found: error
+          compression-level: 0

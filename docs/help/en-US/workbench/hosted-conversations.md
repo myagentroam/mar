@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 ---
 
 # Choose an Environment and Start a Chat
@@ -94,7 +94,11 @@ You can preview files yourself even if the environment has no browser.
 
 Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
 
-On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The new tab reloads when the page or a loaded resource changes, even after you close the side panel. Reloading discards unsaved input on the page. The address bar link has no separate expiration date. Anyone opening it must sign in and have access to the file. If images or styles are missing, check the relative paths and files, then refresh. Temporary files and attachments have no **Open in browser** button.
+**Only share the full preview URL with people you trust.** Anyone with the link can view the saved file and its preview resources without signing in for up to one hour, including changes saved during that time. Copying or refreshing the link does not extend it. If access ends or the link expires, reopen the preview from the original Workspace or chat.
+
+Standalone HTML and Markdown previews of saved files open in your current browser on the web and in the installed web app. MAR Desktop uses your system’s default browser.
+
+On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The new tab reloads when the page or a loaded resource changes, even after you close the side panel. Reloading discards unsaved input on the page. If images or styles are missing, check the relative paths and files, then refresh. Temporary files and attachments have no **Open in browser** button.
 
 Save your input before switching tabs at the top of the workbench. When you return to the chat, the same side panel tab stays selected. If it was the HTML preview, the page reloads from the original file and **you lose unsaved input**. A preview you closed stays closed.
 

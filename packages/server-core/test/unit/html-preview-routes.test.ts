@@ -69,8 +69,16 @@ describe('Executable HTML preview', () => {
     let relayBusy = false;
     const seen: string[] = [];
     const content: Record<string, string> = {
-      'pages/demo/index.html': '<script type="module" src="./js/app.mjs"></script>',
+      'pages/demo/index.html':
+        '<script type="module" src="./js/app.mjs"></script><p>from "logo.png"</p><area href="next.html?view=1#start"><a href="plain.txt">Plain</a><a href="notes.txt?return=next.html">Download</a><video poster="cover.png" src="demo.mp4"></video>',
       'pages/demo/js/app.mjs': "import '../css/style.css';",
+      'pages/demo/readme.md': '# Hello\n![logo](logo.png)',
+      'pages/demo/logo.png': 'picture',
+      'pages/demo/notes.txt': 'notes',
+      'pages/demo/plain.txt': 'plain',
+      'pages/demo/next.html': 'Next',
+      'pages/demo/cover.png': 'cover',
+      'pages/demo/demo.mp4': 'media',
       'shared/style.css': 'body { color: blue; }',
       'pages/demo/css/style.css': 'body { color: red; }'
     };
@@ -121,6 +129,108 @@ describe('Executable HTML preview', () => {
       const navigate = () =>
         app.inject({ url: address, headers: { cookie: 'mar_user_session=session' } });
       expect((await app.inject({ url: address })).statusCode).toBe(401);
+      const clock = vi.spyOn(Date, 'now');
+      const now = Date.now();
+      clock.mockReturnValue(now);
+      const issue = (path: string, csrf = 'csrf') =>
+        app.inject({
+          method: 'POST',
+          url: '/api/nodes/node/workspaces/workspace/preview-links',
+          headers: { cookie: 'mar_user_session=session', 'x-csrf-token': csrf },
+          payload: { path }
+        });
+      expect((await issue('pages/demo/index.html', 'wrong')).statusCode).toBe(403);
+      expect((await issue('.mar/temp-files/demo.html')).statusCode).toBe(400);
+      const link = await issue('pages/demo/index.html');
+      expect(link.statusCode).toBe(200);
+      const urlWithTicket = address + '?view=demo&__mar_preview=' + link.json().ticket;
+      const md = await issue('pages/demo/readme.md');
+      const mdUrl =
+        '/api/nodes/node/workspaces/workspace/markdown-preview/pages/demo/readme.md?__mar_preview=' +
+        md.json().ticket;
+      clock.mockReturnValue(now + 3599999);
+      expect((await app.inject({ url: mdUrl })).body).toBe(content['pages/demo/readme.md']);
+      expect((await app.inject({ url: mdUrl.replace('readme.md', 'logo.png') })).body).toBe(
+        'picture'
+      );
+      expect((await app.inject({ url: mdUrl.replace('readme.md', 'index.html') })).statusCode).toBe(
+        403
+      );
+      expect((await app.inject({ url: mdUrl.replace('/workspace/', '/other/') })).statusCode).toBe(
+        403
+      );
+      expect(
+        nodeControl.requestNode.mock.calls.map(
+          ([, , data]) => (data as { previewId: string }).previewId
+        )
+      ).not.toContain(md.json().ticket);
+      const copied = await app.inject({ url: urlWithTicket });
+      expect(copied.statusCode).toBe(200);
+      const inner = new URL(copied.body.match(/src="([^"]+)"/u)![1]!);
+      expect(inner.search).toBe('?view=demo');
+      expect(
+        (await app.inject({ headers: { host: inner.host }, url: inner.pathname })).statusCode
+      ).toBe(200);
+      expect(
+        (
+          await app.inject({
+            headers: { host: inner.host },
+            url: inner.pathname.replace('index.html', 'js/app.mjs')
+          })
+        ).statusCode
+      ).toBe(200);
+      expect(
+        (
+          await app.inject({
+            headers: { host: inner.host },
+            url: inner.pathname.replace('index.html', 'readme.md')
+          })
+        ).statusCode
+      ).toBe(403);
+      expect(
+        (await app.inject({ url: urlWithTicket.replace('index.html', 'other.html') })).statusCode
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            headers: { host: inner.host },
+            url: inner.pathname.replace('index.html', 'logo.png')
+          })
+        ).statusCode
+      ).toBe(403);
+      const innerResource = (name: string) =>
+        app.inject({
+          headers: { host: inner.host },
+          url: inner.pathname.replace('index.html', name)
+        });
+      expect((await innerResource('plain.txt')).statusCode).toBe(403);
+      expect((await innerResource('notes.txt')).statusCode).toBe(403);
+      expect((await innerResource('cover.png')).statusCode).toBe(200);
+      expect((await innerResource('demo.mp4')).statusCode).toBe(200);
+      expect(
+        (await app.inject({ url: urlWithTicket.replace('index.html', 'next.html') })).statusCode
+      ).toBe(200);
+      const another = await app.inject({ url: urlWithTicket });
+      expect(another.statusCode).toBe(200);
+      expect(another.body).not.toContain(inner.pathname);
+      expect(another.body).not.toContain(link.json().ticket);
+      active = false;
+      expect((await app.inject({ url: urlWithTicket })).statusCode).toBe(403);
+      active = true;
+      clock.mockReturnValue(now + 3600000);
+      for (const url of [mdUrl, urlWithTicket, inner.pathname])
+        expect(
+          (
+            await app.inject({
+              url,
+              headers: {
+                ...(url === inner.pathname ? { host: inner.host } : {}),
+                cookie: 'mar_user_session=session'
+              }
+            })
+          ).statusCode
+        ).toBe(403);
+      clock.mockRestore();
       const granted = await navigate();
       expect(granted.statusCode).toBe(200);
       const url = new URL(granted.body.match(/src="([^"]+)"/u)![1]!);
@@ -197,6 +307,7 @@ describe('Executable HTML preview', () => {
       expect((await app.inject({ method: 'GET', url: url.pathname })).statusCode).toBe(403);
       expect(seen).toContain('pages/demo/js/app.mjs');
     } finally {
+      vi.restoreAllMocks();
       await app.close();
     }
   });
@@ -258,6 +369,8 @@ describe('Executable HTML preview', () => {
         sendError(reply, 404, error instanceof Error ? error.message : 'FILE_NOT_FOUND')
     });
     try {
+      const start = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
       const grant = await app.inject({
         method: 'POST',
         url: '/api/session-shares/' + created.share.id + '/html-preview/grants',
@@ -270,6 +383,7 @@ describe('Executable HTML preview', () => {
       expect(grant.statusCode).toBe(200);
       const grantPath = new URL(grant.json().url as string).pathname;
       expect(grantPath).toMatch(/\/files\/pages\/a%20%23\/index\.html$/u);
+      clock.mockReturnValue(start + 3599999);
       const beforeRead = authorize.mock.calls.length;
       const range = await app.inject({
         url: grantPath,
@@ -280,15 +394,26 @@ describe('Executable HTML preview', () => {
       expect(range.rawPayload).toEqual(bytes.subarray(0, 524289));
       expect(authorize.mock.calls.length - beforeRead).toBe(4);
 
+      const renewed = await app.inject({
+        method: 'POST',
+        url: '/api/session-shares/' + created.share.id + '/html-preview/grants',
+        headers: { origin: 'http://localhost', cookie: SESSION_SHARE_COOKIE + '=' + credential },
+        payload: { path: 'pages/a #/index.html' }
+      });
+      expect(renewed.statusCode).toBe(200);
+      clock.mockReturnValue(start + 3600000);
+      expect((await app.inject({ url: grantPath })).statusCode).toBe(403);
+      clock.mockRestore();
       await shares.delete(7, target, created.share.id);
       const afterDelete = await app.inject({
-        url: grantPath,
+        url: new URL(renewed.json().url).pathname,
         headers: { cookie: 'mar_user_session=account' }
       });
       expect(afterDelete.statusCode).toBe(404);
       expect(afterDelete.json().error.code).toBe('SESSION_SHARE_NOT_FOUND');
       expect(findCurrentUserSession).not.toHaveBeenCalled();
     } finally {
+      vi.restoreAllMocks();
       await app.close();
     }
   });

@@ -148,6 +148,19 @@ export async function previewFiles(page: Page) {
   await page.context().route(site + '/**', async (route) => {
     await route.fulfill({ response: await route.fetch() });
   });
+  await page.context().route('**/conversations/conversation-1/preview-links', async (route) => {
+    const result = await app.inject({
+      method: 'POST',
+      url: new URL(route.request().url()).pathname,
+      headers: { host: new URL(site).host, 'x-csrf-token': 'fixture' },
+      payload: route.request().postDataJSON()
+    });
+    await route.fulfill({
+      status: result.statusCode,
+      contentType: 'application/json',
+      body: result.rawPayload
+    });
+  });
   await page.context().route('**/conversations/conversation-1/html-preview/**', async (route) => {
     const url = new URL(route.request().url());
     if (route.request().headers()['x-mar-preview']) {

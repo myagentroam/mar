@@ -210,6 +210,40 @@ async function fixture(
 }
 
 describe('Workbench system notifications', () => {
+  it('projects once on Desktop and closes the local toast without accessing the Worker store', async () => {
+    vi.stubGlobal('marDesktop', {
+      version: 1,
+      platform: 'win32',
+      overlay: vi.fn(),
+      appearance: vi.fn(),
+      pageNotifications: true
+    });
+    const f = await fixture({ enabled: true });
+    const toast = { close: vi.fn(), onclick: null as null | (() => void) };
+    const create = vi.fn();
+    vi.stubGlobal(
+      'Notification',
+      class {
+        static permission = 'granted';
+        constructor() {
+          create();
+          return toast;
+        }
+      }
+    );
+    Object.assign(window, { focus: vi.fn() });
+    f.browser.focused = false;
+    await f.system.show(notification());
+    await f.system.show(notification());
+    expect(create).toHaveBeenCalledOnce();
+    expect(f.registration.showNotification).not.toHaveBeenCalled();
+    toast.onclick?.();
+    expect(window.focus).toHaveBeenCalledOnce();
+    await f.system.setEnabled(false);
+    expect(toast.close).toHaveBeenCalledOnce();
+    expect(toast.onclick).toBeNull();
+  });
+
   it('deduplicates simultaneous PC system requests in the existing Worker', async () => {
     const f = await fixture({ enabled: true });
     f.browser.focused = false;

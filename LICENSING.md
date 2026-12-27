@@ -4,6 +4,7 @@ The public repository contains one product, not separate Community and Enterpris
 builds. Its unactivated state is Community; an Enterprise license activates the
 corresponding Enterprise features in the same installation.
 
+- The standalone `mar-desktop/` client source is Apache-2.0 licensed (see `mar-desktop/LICENSE`). Its installer does not bundle the Console or EE. The included MAR UI stylesheet and document icon remain under Apache-2.0.
 - The independent public core, including Agent, Node, Protocol, Server Core, Web
   Core and marctl, retains its Apache-2.0 license. The Apache text is in `LICENSE`.
 - `ee/`, the product composition in `mar-server/` and `mar-web-console/`, and

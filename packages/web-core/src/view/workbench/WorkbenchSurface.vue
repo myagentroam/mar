@@ -1944,8 +1944,8 @@ onBeforeUnmount(mobileToolsFocus.dispose);
 @media (min-width: 768px) {
   .workbench {
     box-sizing: border-box;
-    height: calc(100vh - 18px);
-    height: calc(100dvh - 18px);
+    height: calc(100vh - 18px - var(--mar-titlebar-height, 0px));
+    height: calc(100dvh - 18px - var(--mar-titlebar-height, 0px));
     min-height: 0;
     margin: 9px 9px 9px var(--workbench-leading-offset);
     border: 0;

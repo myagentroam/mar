@@ -22,7 +22,9 @@ export function conversationPreviewUrl(
   location: ConversationFileLocation = {},
   render?: 'html' | 'markdown'
 ) {
-  const reference = fileReference(file);
+  // Only the Node projection can identify a persistent site; keep temporary mounts on their original path.
+  const reference =
+    render && file.sitePath ? { path: '/workspace/files/' + file.sitePath } : fileReference(file);
   const query = new URLSearchParams({
     standaloneFile: '1',
     source: 'conversation',

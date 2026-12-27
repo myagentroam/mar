@@ -412,6 +412,11 @@ export const workbenchShellEnUS = {
     }
   },
   navigation: {
+    desktopMenu: 'More',
+    desktopDownloading: 'Downloading',
+    desktopDownloadFailed: 'Download failed',
+    desktopDownloadComplete: 'Download complete',
+    desktopDownloads: 'Downloads',
     conversations: 'Chat',
     management: 'Admin',
     settings: 'Settings',

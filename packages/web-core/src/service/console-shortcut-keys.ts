@@ -1,3 +1,4 @@
+import { desktopKeys } from './desktop-host.js';
 import type { ConsoleShortcutKey } from './console-keyboard-shortcut-service.js';
 import { translate } from './locale-preference-service.js';
 
@@ -41,13 +42,13 @@ export const closeAllTabsKeys = [
   { key: 'w', code: 'KeyW', ctrl: true, shift: true }
 ] as const satisfies readonly ConsoleShortcutKey[];
 
-export const quickOpenKeys = controlOrMetaShift('o');
+export const quickOpenKeys = desktopKeys('global.quickOpen', controlOrMetaShift('o'));
 export const workspaceKeys = {
   close: [...closeTabKeys, ...closeAllTabsKeys],
-  newSession: [
+  newSession: desktopKeys('workspace.newSession', [
     { key: 'n', code: 'KeyN', alt: true },
     { key: 'n', code: 'KeyN', ctrl: true }
-  ],
+  ]),
   cycle: [
     { key: 'ArrowLeft', alt: true },
     { key: 'ArrowRight', alt: true },

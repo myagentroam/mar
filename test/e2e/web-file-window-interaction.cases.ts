@@ -142,7 +142,11 @@ test('Workspace HTML conversation links and Files preview use a single site with
   const opened = page.waitForEvent('popup');
   await browser.getByRole('button', { name: '在浏览器中打开' }).click();
   const site = await opened;
-  expect(site.url() === address).toBe(true);
+  await site.waitForURL((url) => url.searchParams.has('__mar_preview'));
+  const original = new URL(site.url());
+  expect(original.searchParams.get('__mar_preview')).toBe('a'.repeat(64));
+  original.searchParams.delete('__mar_preview');
+  expect(original.href).toBe(address);
   await expect(site.frameLocator('iframe').getByText('saved workspace-1')).toBeVisible();
   await site.close();
   await page.screenshot({
@@ -184,7 +188,8 @@ test('Workspace HTML conversation links and Files preview use a single site with
         .getByText('saved workspace-1')
     ).toBeVisible();
     const src = await popup.locator('.html-preview-frame').getAttribute('src');
-    expect(decodeURIComponent(src!.split('/html-preview/')[1]!)).toBe(path);
+    expect(new URL(src!).searchParams.get('__mar_preview')).toBe('a'.repeat(64));
+    expect(decodeURIComponent(new URL(src!).pathname.split('/html-preview/')[1]!)).toBe(path);
     await popup.close();
     await expectSharedSite('second.htm');
   }

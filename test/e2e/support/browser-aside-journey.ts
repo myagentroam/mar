@@ -532,7 +532,7 @@ export async function browserAsideJourney(
           response.url().endsWith('/watch')
       );
       await page.context().route(
-        '**/html-preview/workspace-preview.html',
+        '**/html-preview/workspace-preview.html?**',
         async (route) => {
           await page.evaluate(() => {
             Object.defineProperty(document, 'visibilityState', {
@@ -549,6 +549,7 @@ export async function browserAsideJourney(
       const popup = page.waitForEvent('popup');
       await panel.getByRole('button', { name: /^(Open in browser|在浏览器中打开)$/u }).click();
       const external = await popup;
+      await external.waitForURL((url) => url.searchParams.has('__mar_preview'));
       expect((await stopped).ok()).toBe(true);
       expect(new URL(external.url()).pathname).toMatch(
         /\/workspaces\/[^/]+\/html-preview\/workspace-preview\.html$/u

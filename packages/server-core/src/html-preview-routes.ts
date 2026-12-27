@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { previewGrants } from './preview-grants.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isAllowedOrigin, parseCookies } from './auth.js';
 import { type SessionLookup } from './session.js';
@@ -19,7 +19,7 @@ import { SESSION_SHARE_COOKIE } from './session-share-routes.js';
 import { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 export { htmlPreviewResourcePath, resourceContentType } from './html-preview-resource.js';
 import { registerHtmlPreviewSite } from './html-preview-site.js';
-const GRANT_LIFETIME_MS = 30 * 60 * 1000;
+
 const CHUNK_BYTES = 512 * 1024;
 
 interface Grant {
@@ -27,7 +27,6 @@ interface Grant {
   readonly nodeId: string;
   readonly workspaceId: string;
   readonly origin: string;
-  readonly expiresAt: number;
 }
 
 // An explicit empty directory asks Node to enforce the physical Workspace root.
@@ -58,7 +57,7 @@ export function registerHtmlPreviewRoutes(input: {
         })
     }
   );
-  const grants = new Map<string, Grant>();
+  const grants = previewGrants<Grant>();
   async function grantActor(grant: Grant): Promise<UserNodeAuthorization> {
     if (!input.shares) throw new Error('SESSION_SHARE_NOT_FOUND');
     return (await input.shares.resolvePreview(grant.shareId)).context.user;
@@ -86,15 +85,7 @@ export function registerHtmlPreviewRoutes(input: {
     if (configured !== '' && publicOrigin === undefined)
       throw new Error('HTML_PREVIEW_ORIGIN_INVALID');
     const origin = configured || publicOrigin || `${request.protocol}://${request.headers.host}`;
-    for (const [key, grant] of grants) if (grant.expiresAt <= Date.now()) grants.delete(key);
-    const ticket = randomBytes(32).toString('hex');
-    grants.set(ticket, {
-      shareId,
-      nodeId,
-      workspaceId,
-      origin,
-      expiresAt: Date.now() + GRANT_LIFETIME_MS
-    });
+    const ticket = grants.issue({ shareId, nodeId, workspaceId, origin });
     return reply.header('cache-control', 'private, no-store').send({
       url: `${origin}/api/html-preview/grants/${ticket}/files/${path.split('/').map(encodeURIComponent).join('/')}`
     });
@@ -154,8 +145,7 @@ export function registerHtmlPreviewRoutes(input: {
     '/api/html-preview/grants/:ticket/files/*',
     async (request, reply) => {
       const grant = grants.get(request.params.ticket);
-      if (grant === undefined || grant.expiresAt <= Date.now()) {
-        grants.delete(request.params.ticket);
+      if (grant === undefined) {
         return sendError(reply, 403, 'FILE_PREVIEW_UNAVAILABLE');
       }
       try {

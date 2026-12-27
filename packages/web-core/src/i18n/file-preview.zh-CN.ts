@@ -124,6 +124,7 @@ export const filePreviewZhCN = {
     watermarkRequired: '启用水印时请输入水印文本。'
   },
   htmlPreview: {
+    linkUnavailable: '预览链接已失效或文件不可用。请从原工作区或对话重新打开预览。',
     browser: '浏览器',
     preview: '预览',
     back: '后退',

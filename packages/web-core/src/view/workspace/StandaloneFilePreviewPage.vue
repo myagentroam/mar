@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { linkedPreview } from '../../service/preview-link.js';
 import { resolveConversationMarkdownPath } from '../../util/markdown-preview.js';
 import {
   conversationFileUrl,
@@ -102,6 +103,8 @@ const standaloneWindows = createStandaloneFileWindowService(
 const markdownPreviewMode = !query.has('repositoryPath') && query.get('markdownPreview') === '1';
 const htmlPreviewMode = !query.has('repositoryPath') && query.get('htmlPreview') === '1';
 const renderedPreviewMode = markdownPreviewMode || htmlPreviewMode;
+const link =
+  renderedPreviewMode && !props.share ? linkedPreview(new URL(location.href)) : undefined;
 const conversationMode = query.get('source') === 'conversation';
 const chatTabs = conversationMode && !renderedPreviewMode;
 const storageScope =
@@ -364,6 +367,16 @@ restoreStandaloneTabs();
 
 onMounted(async () => {
   if (chatTabs) return;
+  // Reopening the same saved file replaces just its fragment in a named tab.
+  // Remount only for a new grant, not for normal anchor scrolling.
+  if (renderedPreviewMode)
+    window.addEventListener(
+      'hashchange',
+      () => {
+        if (location.hash.startsWith('#preview=')) location.reload();
+      },
+      { signal: conversationLifetime.signal }
+    );
   if (renderedPreviewMode) windowInteraction.mount();
   else window.addEventListener('mar-before-standalone-navigation', captureDirtyDrafts);
   const nodeId = query.get('nodeId');
@@ -371,6 +384,35 @@ onMounted(async () => {
   const path = query.get('path');
   if (nodeId === null || workspaceId === null || path === null) {
     errorKey.value = 'generated.standaloneFilePreviewPage.theFilePreviewURLIsInvalid';
+    return;
+  }
+  if (link === null) {
+    errorKey.value = 'htmlPreview.linkUnavailable';
+    return;
+  }
+  if (link && !link.html) {
+    try {
+      const response = await fetch(link.resource(link.path), {
+        credentials: 'omit',
+        redirect: 'error',
+        referrerPolicy: 'no-referrer',
+        cache: 'no-store'
+      });
+      if (!response.ok) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+      const bytes = await response.arrayBuffer();
+      file.value = {
+        path: link.chat ? query.get('logicalPath')! : link.path,
+        content: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+        encoding: 'utf-8',
+        size: bytes.byteLength,
+        truncated: false,
+        nextOffset: null
+      };
+    } catch {
+      errorKey.value = 'htmlPreview.linkUnavailable';
+    } finally {
+      loading.value = false;
+    }
     return;
   }
   if (htmlPreviewMode) {
@@ -472,6 +514,9 @@ function conversationTarget(nodeId: string): ConversationFileTarget | undefined 
   if (fileId && path === null) return { nodeId, conversationId, fileId };
 }
 
+async function loadLinkedHtml(path: string) {
+  return { url: link!.resource(path) };
+}
 // Only temporary attachments render as single documents.
 async function loadConversationHtml(path: string, signal: AbortSignal) {
   const entry = htmlTarget.value;
@@ -681,6 +726,7 @@ const windowInteraction = createFilePreviewWindowInteractionService({
 });
 
 function workspaceResourceUrl(path: string): string {
+  if (link) return link.resource(path);
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
   if (nodeId === null || workspaceId === null) return '';
@@ -690,6 +736,16 @@ function workspaceResourceUrl(path: string): string {
 }
 
 function openMarkdown(path: string): void {
+  if (link) {
+    // Following a file link is a separate action and needs the reader's own authorization.
+    const next = new URL(location.href);
+    next.hash = '';
+    next.searchParams.set('path', path);
+    if (conversationMode) next.searchParams.set('logicalPath', path);
+    if (!isMarkdownFile(path)) next.searchParams.delete('markdownPreview');
+    location.assign(next.href);
+    return;
+  }
   const nodeId = query.get('nodeId');
   const workspaceId = query.get('workspaceId');
   if (nodeId === null || workspaceId === null) return;
@@ -706,7 +762,9 @@ function openMarkdown(path: string): void {
     }
     if (isMarkdownFile(path)) parameters.set('markdownPreview', '1');
     else parameters.delete('markdownPreview');
-    location.assign('/console?' + parameters.toString());
+    if (!markdownPreviewMode && isMarkdownFile(path))
+      standaloneWindows.open('/console?' + parameters.toString());
+    else location.assign('/console?' + parameters.toString());
     return;
   }
   const parameters = new URLSearchParams({
@@ -717,8 +775,9 @@ function openMarkdown(path: string): void {
     path
   });
   const url = `${shareAccess === undefined ? '/console' : '/share/' + encodeURIComponent(shareAccess.session.value!.share.id)}?${parameters.toString()}`;
-  if (shareAccess !== undefined) standaloneWindows.open(url);
-  else location.assign(url);
+  if (shareAccess !== undefined || (!markdownPreviewMode && isMarkdownFile(path))) {
+    if (!standaloneWindows.open(url)) errorKey.value = readFailureKey;
+  } else location.assign(url);
 }
 
 function openHtml(path: string): void {
@@ -760,7 +819,14 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
     <p v-if="error" class="standalone-error">{{ error }}</p>
     <template v-else-if="htmlPreviewMode">
       <HtmlPreviewBrowser
-        v-if="htmlTarget && conversationMode"
+        v-if="htmlTarget && link"
+        :path="link.path"
+        :load="loadLinkedHtml"
+        standalone
+        @close="closeRenderedPreview"
+      />
+      <HtmlPreviewBrowser
+        v-else-if="htmlTarget && conversationMode"
         :path="htmlTarget.path"
         :load="loadConversationHtml"
         standalone

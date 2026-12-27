@@ -1,3 +1,4 @@
+import { desktopHost } from './desktop-host.js';
 import { computed, ref, type Ref } from 'vue';
 import { unboundAccountStorage } from './account-storage-service.js';
 import { isMobileNotificationClient } from '../util/notification-capability.js';
@@ -21,6 +22,10 @@ export function createWorkbenchSystemNotificationService(
   let storage: Storage = typeof localStorage === 'undefined' ? unboundAccountStorage : localStorage;
   let physicalKey: (key: string) => string = (key) => key;
   const mode = isMobileNotificationClient() ? 'mobile-push' : 'desktop-system';
+  // The Windows host has one workbench per partition. Its Worker's persistent
+  // notification store does not resolve, so select a single page-bound projection.
+  const pageMode = mode === 'desktop-system' && desktopHost()?.pageNotifications === true;
+  const displayed = new Map<string, { toast: Notification; expiresAt: number }>();
   const pendingDisplays = new Map<string, () => boolean>();
   const enabled = ref(false);
   const permission = ref<NotificationPermission>('default');
@@ -35,7 +40,7 @@ export function createWorkbenchSystemNotificationService(
     return (
       typeof Notification !== 'undefined' &&
       typeof navigator !== 'undefined' &&
-      'serviceWorker' in navigator
+      (pageMode || 'serviceWorker' in navigator)
     );
   }
 
@@ -51,7 +56,10 @@ export function createWorkbenchSystemNotificationService(
   }
 
   function refreshPermission(): void {
-    if (supported()) permission.value = Notification.permission;
+    if (supported()) {
+      const value = Notification.permission;
+      permission.value = pageMode && value === 'denied' ? 'default' : value;
+    }
   }
 
   function onFocus(): void {
@@ -68,6 +76,14 @@ export function createWorkbenchSystemNotificationService(
   }
 
   async function closeNotifications(account: string): Promise<void> {
+    if (pageMode) {
+      for (const { toast } of displayed.values()) {
+        toast.onclick = null;
+        toast.close();
+      }
+      displayed.clear();
+      return;
+    }
     if (!supported()) return;
     const currentGeneration = generation;
     try {
@@ -113,8 +129,13 @@ export function createWorkbenchSystemNotificationService(
         ? await push.enable().then(() => Notification.permission)
         : await Notification.requestPermission();
       if (!current()) return;
-      permission.value = result;
+      permission.value = pageMode && result === 'denied' ? 'default' : result;
       if (result !== 'granted') return;
+      if (pageMode) {
+        enabled.value = true;
+        save(account);
+        return;
+      }
       const registration = await navigator.serviceWorker.getRegistration('/console');
       if (!current()) return;
       if (registration?.active == null || registration.showNotification === undefined) {
@@ -150,6 +171,33 @@ export function createWorkbenchSystemNotificationService(
       isCurrent();
     if (!canShow()) return;
     try {
+      if (pageMode) {
+        for (const [id, entry] of displayed)
+          if (entry.expiresAt <= Date.now()) {
+            entry.toast.close();
+            displayed.delete(id);
+          }
+        if (displayed.has(notification.id) || displayed.size >= 2048) return;
+        const toast = new Notification(notification.title, {
+          body: notification.message,
+          tag: 'mar.workbench:' + account + ':' + notification.id
+        });
+        displayed.set(notification.id, { toast, expiresAt: notification.expiresAt });
+        toast.onclick = () => {
+          if (
+            generation !== currentGeneration ||
+            activeAccount !== account ||
+            username.value !== account ||
+            !enabled.value ||
+            notification.expiresAt <= Date.now()
+          )
+            return;
+          window.focus();
+          void openNotification(notification.id).catch(() => undefined);
+        };
+        return;
+      }
+
       const registration = await navigator.serviceWorker.getRegistration('/console');
       if (!canShow() || registration?.active == null) return;
       const projectionId = `${projectionOwner}:${++projectionSequence}`;
@@ -263,7 +311,7 @@ export function createWorkbenchSystemNotificationService(
     } catch {
       enabled.value = false;
     }
-    if (supported()) navigator.serviceWorker.addEventListener('message', onMessage);
+    if (!pageMode && supported()) navigator.serviceWorker.addEventListener('message', onMessage);
     void push.refresh(enabled.value);
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus);
@@ -276,7 +324,7 @@ export function createWorkbenchSystemNotificationService(
     pendingDisplays.clear();
     enabled.value = false;
     requesting.value = false;
-    if (supported()) navigator.serviceWorker.removeEventListener('message', onMessage);
+    if (!pageMode && supported()) navigator.serviceWorker.removeEventListener('message', onMessage);
     if (typeof window !== 'undefined') {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('storage', onStorage);

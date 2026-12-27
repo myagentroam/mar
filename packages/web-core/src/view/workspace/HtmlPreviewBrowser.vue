@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openSitePreview } from '../../service/preview-link.js';
 import { apiErrorFromResponse } from '../../util/api-error.js';
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -30,7 +31,7 @@ const downloading = ref(false);
 function openExternal(url: string) {
   const site = new URL(url);
   site.hash = encodeURIComponent(current.value.hash);
-  window.open(site.href, '_blank', 'noopener,noreferrer');
+  openSitePreview(site);
 }
 async function downloadCurrent() {
   if (!props.download || downloading.value) return;
@@ -106,7 +107,10 @@ async function reload() {
     if (controller.signal.aborted) return;
     if ('url' in next) {
       const site = new URL(next.url, location.href);
+      const ticket = site.searchParams.get('__mar_preview');
       site.search = current.value.search;
+      site.searchParams.delete('__mar_preview');
+      if (ticket) site.searchParams.set('__mar_preview', ticket);
       page.value = { url: site.href };
     } else {
       page.value = { document: htmlPreviewShell(next, current.value.path), icon: next.icon };

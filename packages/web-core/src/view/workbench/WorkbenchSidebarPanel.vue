@@ -19,7 +19,8 @@ defineExpose({ element });
     position: fixed;
     z-index: 3;
     box-sizing: border-box;
-    inset: 9px auto 9px calc(var(--mar-activity-rail-width) + 9px);
+    inset: calc(9px + var(--mar-titlebar-height, 0px)) auto 9px
+      calc(var(--mar-activity-rail-width) + 9px);
     width: calc(var(--mar-workbench-sidebar-width) - 9px);
     border: 0;
     border-right: 1px solid var(--mar-workbench-divider);

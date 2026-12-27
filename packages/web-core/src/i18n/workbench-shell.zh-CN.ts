@@ -401,6 +401,11 @@ export const workbenchShellZhCN = {
     }
   },
   navigation: {
+    desktopMenu: '更多',
+    desktopDownloading: '下载中',
+    desktopDownloadFailed: '有下载失败',
+    desktopDownloadComplete: '下载完成',
+    desktopDownloads: '下载管理',
     conversations: '对话',
     management: '管理',
     settings: '设置',

@@ -1,0 +1,6 @@
+{
+  "win32-x64": { "enabled": true, "runner": "windows-2025", "extension": "exe" },
+  "win32-arm64": { "enabled": false, "extension": "exe" },
+  "darwin-x64": { "enabled": false, "extension": "dmg" },
+  "darwin-arm64": { "enabled": false, "extension": "dmg" }
+}

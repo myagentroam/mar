@@ -1,0 +1,122 @@
+body {
+  font: 14px/1.5 system-ui;
+  background: var(--mar-ui-bg-page);
+  color: var(--mar-ui-text-primary);
+  margin: 0;
+}
+main {
+  max-width: 38rem;
+  margin: auto;
+  padding: 2rem;
+}
+h1 {
+  font-size: 1.35rem;
+  margin: 0 0 1.2rem;
+}
+label {
+  font-weight: 600;
+}
+input,
+button {
+  font: inherit;
+  color: inherit;
+  border: 1px solid var(--mar-ui-border-default);
+  background: var(--mar-ui-bg-panel);
+  border-radius: 6px;
+  padding: 0.45rem 0.8rem;
+}
+input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 0.4rem;
+}
+button {
+  cursor: pointer;
+}
+button:hover {
+  border-color: var(--mar-ui-control-primary-bg);
+}
+:focus-visible {
+  outline: 2px solid var(--mar-ui-control-focus);
+  outline-offset: 2px;
+}
+button[type='submit'] {
+  background: var(--mar-ui-control-primary-bg);
+  color: var(--mar-ui-control-primary-fg);
+}
+article {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--mar-ui-border-subtle);
+}
+article div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-top: 8px;
+  border-radius: 5px;
+  overflow: hidden;
+  appearance: none;
+  accent-color: var(--mar-ui-control-primary-bg);
+}
+#help {
+  color: var(--mar-ui-text-secondary);
+}
+
+article i,
+article img {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+}
+article i {
+  background: var(--mar-ui-text-secondary);
+  mask: center / 28px no-repeat;
+}
+article strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 550;
+}
+article small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mar-ui-text-secondary);
+}
+article button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+article[data-state='interrupted'] small {
+  color: var(--mar-ui-color-danger-text);
+}
+section {
+  border-top: 1px solid var(--mar-ui-border-subtle);
+}
+section:not(:has(article)) {
+  padding-block: 3rem;
+  text-align: center;
+  color: var(--mar-ui-text-secondary);
+}
+#status:empty {
+  margin: 0;
+}
+progress::-webkit-progress-bar {
+  background: var(--mar-ui-border-default);
+}
+progress::-webkit-progress-value {
+  background: var(--mar-ui-control-primary-bg);
+}

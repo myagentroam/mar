@@ -1873,6 +1873,7 @@ export function createWorkbenchPageController<
   });
   const {
     closeQuickOpen,
+    showQuickOpen,
     quickOpenVisible,
     workspaceShortcuts,
     openAgentWorkspaceFile,
@@ -3134,6 +3135,7 @@ export function createWorkbenchPageController<
       attachmentPreview,
       attachmentPreviewOpen,
       closeQuickOpen,
+      showQuickOpen,
       conversationImagePreview,
       conversationImagePreviewOpen,
       invalidateConversationFilePreview: () => imagePreviewOwner.value.invalidateFilePreview(),

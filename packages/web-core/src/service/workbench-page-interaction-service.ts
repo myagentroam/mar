@@ -193,7 +193,11 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     void options.fileWorkbench.openFile(workspacePath, line, column, quotePane);
   }
 
-  function showQuickOpen(): void {
+  function canShowQuickOpen(): boolean {
+    return !quickOpenVisible.value && options.canQuickOpen();
+  }
+
+  function openQuickOpenDialog(): void {
     quickOpenOrigin =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     quickOpenVisible.value = true;
@@ -204,7 +208,11 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     if (!selected) void nextTick(() => quickOpenOrigin?.focus());
   }
 
-  const workspaceShortcuts = createWorkbenchPageShortcuts(options, showQuickOpen, quickOpenVisible);
+  const workspaceShortcuts = createWorkbenchPageShortcuts(options, {
+    visible: quickOpenVisible,
+    canShow: canShowQuickOpen,
+    show: openQuickOpenDialog
+  });
   const copyConversationMessage = (text: string, onSuccess: () => void): Promise<void> =>
     copyMessage(text, onSuccess, options.notice);
 
@@ -216,7 +224,9 @@ export function createWorkbenchPageInteractionService(options: WorkbenchPageInte
     workspaceShortcuts,
     openAgentWorkspaceFile,
     openQuickWorkspaceFile,
-    showQuickOpen,
+    showQuickOpen() {
+      if (canShowQuickOpen()) openQuickOpenDialog();
+    },
     runnerBrandIcon,
     sessionActivityTitle: sessionActivityTooltip,
     sessionRelativeActivity,
@@ -234,6 +244,7 @@ export interface WorkbenchInteractionsView {
   handleConversationImagePreviewError: (url: string) => Promise<void>;
   openQuickTarget: (entry: QuickOpenCandidate, external?: boolean) => Promise<boolean | void>;
   openAttachmentPreview: (attachment: ComposerAttachment) => void;
+  showQuickOpen: () => void;
   quickOpenVisible: boolean;
 }
 

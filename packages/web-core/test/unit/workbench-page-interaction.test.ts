@@ -1,5 +1,5 @@
 import { workspaceTargetRef } from './support/workspace-fixture.js';
-import { ref, type Ref } from 'vue';
+import { nextTick, ref, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createWorkbenchPageInteractionService } from '../../src/service/workbench-page-interaction-service.js';
 import {
@@ -856,8 +856,24 @@ describe('Workbench page file interaction', () => {
     expect(second.quickOpenVisible.value).toBe(false);
   });
 
+  it('preserves the original focus target when Quick Open is requested twice', async () => {
+    const { service } = fixture();
+    const origin = Object.assign(new HTMLElement(), { focus: vi.fn() });
+    const dialog = Object.assign(new HTMLElement(), { focus: vi.fn() });
+    vi.stubGlobal('document', { activeElement: origin });
+    service.showQuickOpen();
+    vi.stubGlobal('document', { activeElement: dialog });
+    service.showQuickOpen();
+    service.closeQuickOpen();
+    await nextTick();
+    expect(origin.focus).toHaveBeenCalledOnce();
+    expect(dialog.focus).not.toHaveBeenCalled();
+  });
+
   it('does not open Quick Open while the account is gated', () => {
     const f = fixture(false);
+    f.service.showQuickOpen();
+    expect(f.quickOpenVisible.value).toBe(false);
     const event = { key: 'o', shiftKey: true, ctrlKey: true, metaKey: false } as KeyboardEvent;
     f.view.value = 'settings';
     expect(dispatch(f.service, event)).toBe('IGNORED');

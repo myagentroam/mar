@@ -786,7 +786,11 @@ downloadTest(
     const popup = page.waitForEvent('popup');
     await preview.getByRole('button', { name: 'Open in browser' }).click();
     const external = await popup;
-    expect(external.url()).toBe(address);
+    await external.waitForURL((url) => url.searchParams.has('__mar_preview'));
+    const opened = new URL(external.url());
+    expect(opened.searchParams.get('__mar_preview')).toMatch(/^[a-f0-9]{64}$/u);
+    opened.searchParams.delete('__mar_preview');
+    expect(opened.href).toBe(address);
     expect(new URL(external.url()).pathname).toBe(
       '/api/nodes/node-1/conversations/conversation-1/html-preview/two.htm'
     );

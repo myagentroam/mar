@@ -1,3 +1,4 @@
+import { navigatePreview, previewTarget } from './preview-link.js';
 import type { WorkspaceFileOpenIntent } from '../util/workspace-file-tab.js';
 
 export interface StandaloneFileWindowService {
@@ -162,16 +163,26 @@ export function createStandaloneFileWindowService(
       return false;
     }
   }
-  let markdownWindow: Window | undefined;
-  let htmlWindow: Window | undefined;
+  function rendered(url: string) {
+    if (context !== 'workbench' || typeof location === 'undefined') return;
+    const parsed = new URL(url, location.href);
+    if (parsed.origin !== location.origin) return;
+    const target = previewTarget(parsed);
+    if (target) return { parsed, target };
+  }
+  // Never reuse a local attachment window for a transferable preview: the
+  // desktop host handles only the initial navigation, and issuance is async.
+  const previews = new Map<string, Window>();
   return {
     openNew(url) {
       if (standaloneFileContext(url) !== context) return undefined;
       const opener =
         openWindow ?? (typeof window === 'undefined' ? undefined : window.open.bind(window));
-      const popup = opener?.(url, '_blank');
+      const link = rendered(url);
+      const popup = opener?.(link ? '' : url, '_blank');
       if (popup == null) return undefined;
       popup.opener = null;
+      if (link) navigatePreview(popup, link.parsed, link.target);
       popup.focus();
       return popup;
     },
@@ -188,16 +199,16 @@ export function createStandaloneFileWindowService(
         query.get('source') === 'conversation' &&
         !htmlPreview &&
         !markdownPreview;
-      const existing = htmlPreview
-        ? htmlWindow
-        : markdownPreview
-          ? markdownWindow
-          : chat
-            ? chatWindow
-            : fileWindow;
+      const link = rendered(url);
+      const previewName =
+        htmlPreview || markdownPreview
+          ? `mar-${htmlPreview ? 'html' : 'markdown'}-preview${link ? ':linked' : context === 'workbench' ? '' : ':' + context}`
+          : undefined;
+      const existing = previewName ? previews.get(previewName) : chat ? chatWindow : fileWindow;
       const isNew = existing === undefined || existing.closed;
       if (chat && isNew) chatStartup = undefined;
       const standalone =
+        !link &&
         isNew &&
         typeof window !== 'undefined' &&
         window.matchMedia?.('(display-mode: standalone)').matches === true;
@@ -206,19 +217,21 @@ export function createStandaloneFileWindowService(
           ? existing
           : opener(
               standalone ? url : '',
-              htmlPreview
-                ? `mar-html-preview${context === 'workbench' ? '' : ':' + context}`
-                : markdownPreview
-                  ? `mar-markdown-preview${context === 'workbench' ? '' : ':' + context}`
-                  : chat
-                    ? 'mar-chat-file-preview'
-                    : `mar-file-preview${context === 'workbench' ? '' : ':' + context}`
+              previewName ??
+                (chat
+                  ? 'mar-chat-file-preview'
+                  : `mar-file-preview${context === 'workbench' ? '' : ':' + context}`)
             );
       if (popup === null) return undefined;
-      if (htmlPreview) htmlWindow = popup;
-      else if (markdownPreview) markdownWindow = popup;
+      if (previewName) previews.set(previewName, popup);
       else if (chat) chatWindow = popup;
       else fileWindow = popup;
+      if (link) {
+        popup.opener = null;
+        navigatePreview(popup, link.parsed, link.target);
+        popup.focus();
+        return popup;
+      }
       if (standalone) {
         if (chat) chatStartup = { popup, pending: [] };
         popup.opener = null;

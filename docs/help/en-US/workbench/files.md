@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 ---
 
 # Browse, Search, and Manage Files
@@ -40,7 +40,11 @@ The Workspace must be online and readable. Creating, renaming, moving, or deleti
 9. In **Read only** mode, complete Markdown files in the Workspace display the formatted document. Find searches the displayed text. If you have write access, select **Edit** to change the source, browse symbols, or quote source text. Switch back to **Read only** to preview your draft without saving it. You’ll see the source if you set **Edit** as your default or follow a search result or link to a specific line. To open the **saved version** in a separate window, select **Preview** on desktop or **More file actions > Open Markdown preview** on mobile. The independent page always uses a light appearance, regardless of the console theme, with a print-friendly A4 body; refresh the browser to update its content. On desktop, open **More > Markdown Preview Settings** to enable a browser-wide text watermark; its enabled state and text are stored only in this browser. There is no theme selector. Mermaid diagrams are supported; relative links and images remain limited to the current Workspace, while `http`/`https` images load directly in the browser.
 10. Selecting an HTML or HTM file in the file tree opens its source. Selecting a link to it in a reply previews the page. **Preview only trusted files:** scripts can read other files in the Workspace. Choose **Preview** in the file menu or the source toolbar, or press `Ctrl/Cmd+Shift+V` outside the find and replace fields. Wait for any save to finish first. The side pane shows the **saved version** without saving your draft. To resume editing, reopen the file from **Files**.
 
-On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The new tab reloads when the page or a loaded resource changes, even after you close the side panel. Reloading discards unsaved input on the page. The address bar link has no separate expiration date. Anyone opening it must sign in and have access to the file. If images or styles are missing, check the relative paths and files, then refresh.
+**Only share the full preview URL with people you trust.** Anyone with the link can view the saved file and its preview resources without signing in for up to one hour, including changes saved during that time. Copying or refreshing the link does not extend it. If access ends or the link expires, reopen the preview from the original Workspace or chat.
+
+Standalone HTML and Markdown previews of saved files open in your current browser on the web and in the installed web app. MAR Desktop uses your system’s default browser.
+
+On the preview toolbar, **Download file** saves only the current HTML file, not separate images, stylesheets or unsaved input. **Open in browser** opens the same preview in a new tab. The new tab reloads when the page or a loaded resource changes, even after you close the side panel. Reloading discards unsaved input on the page. If images or styles are missing, check the relative paths and files, then refresh.
 
 Each Workspace has one HTML preview tab. Opening another page replaces it. The preview updates when the page or a loaded resource changes. If the tab is hidden, it updates when you return. Previews opened from a separate source window also update automatically.
 

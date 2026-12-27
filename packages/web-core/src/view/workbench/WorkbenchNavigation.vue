@@ -897,6 +897,7 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .activity-rail {
+    top: calc(var(--mar-sidebar-header-height) + var(--mar-titlebar-height, 0px));
     --mar-rail-item-height: calc(var(--mar-activity-rail-width) - 8px);
     box-sizing: border-box;
     width: calc(var(--mar-activity-rail-width) + 9px);
@@ -906,7 +907,7 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .workbench-brand {
-    inset: 8px auto auto 0;
+    inset: calc(8px + var(--mar-titlebar-height, 0px)) auto auto 0;
     width: calc(var(--mar-activity-rail-width) + 9px);
     justify-content: center;
     border-right: 0;
@@ -916,7 +917,10 @@ function runBlankMenuCommand(command: string): void {
   }
 
   .documentation-link {
-    top: calc(9px + (var(--mar-workbench-header-height) - var(--mar-workbench-control-size)) / 2);
+    top: calc(
+      9px + var(--mar-titlebar-height, 0px) +
+        (var(--mar-workbench-header-height) - var(--mar-workbench-control-size)) / 2
+    );
     right: 16px;
   }
 }

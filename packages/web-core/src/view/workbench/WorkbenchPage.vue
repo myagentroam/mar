@@ -1,8 +1,13 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
+import { quickOpenKeys, shortcutKeysLabel } from '../../service/console-shortcut-keys.js';
+import { desktopHost, publishAppearance } from '../../service/desktop-host.js';
+import { paletteRevision } from '../../service/theme-preference-service.js';
 import { settingsNavigationKey } from '../../service/settings-navigation.js';
+import DesktopDownloads from './DesktopDownloads.vue';
 import OperatorStatus from './OperatorStatus.vue';
 import ExtensionPreviewBar from '../mini-apps/ExtensionPreviewBar.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import LoginPage from '../../view/LoginPage.vue';
 import AuthenticationUnavailable from '../../view/AuthenticationUnavailable.vue';
@@ -47,6 +52,32 @@ const gated = computed(
     !props.page.identity.admin.authenticated ||
     props.page.identity.locked
 );
+const host = desktopHost();
+const integrated = computed(
+  () =>
+    host?.platform === 'win32' &&
+    !gated.value &&
+    !props.page.layout.mobileViewport &&
+    !props.page.files.standaloneFileMode
+);
+if (host) {
+  watchEffect(() => host.overlay(integrated.value), { flush: 'post' });
+  watchEffect(
+    () => {
+      if (gated.value) {
+        host.appearance(null);
+        return;
+      }
+      void paletteRevision.value;
+      publishAppearance(host);
+    },
+    { flush: 'post' }
+  );
+  onBeforeUnmount(() => {
+    host.overlay(false);
+    host.appearance(null);
+  });
+}
 watchEffect((cleanup) => {
   if (shell.value && !gated.value && props.page.layout.mobileViewport) {
     cleanup(observeWorkbenchViewport(shell.value));
@@ -144,7 +175,7 @@ function closeStandaloneFileWindow(): void {
     :inert="page.identity.signingOut"
     class="console-shell"
     :style="panelStyle"
-    :class="{ 'console-shell--gate': gated }"
+    :class="{ 'console-shell--gate': gated, 'desktop-frame': integrated }"
   >
     <div
       v-if="!page.identity.adminLoaded"
@@ -189,6 +220,37 @@ function closeStandaloneFileWindow(): void {
         :aria-label="t('workbench.recoverUpload')"
         @change="page.uploads.recoverWorkspaceUpload"
       />
+      <div v-if="integrated" class="desktop-titlebar" role="toolbar" aria-label="MAR Desktop">
+        <MarButton
+          text
+          class="desktop-quick-open"
+          aria-haspopup="dialog"
+          @click="page.interactions.showQuickOpen"
+        >
+          <MarIcon class="desktop-search-icon" name="search" aria-hidden="true" />
+          <span class="desktop-quick-label">{{ t('generated.quickOpenDialog.quickOpen') }}</span>
+          <kbd v-if="quickOpenKeys.length" aria-hidden="true">{{
+            shortcutKeysLabel(quickOpenKeys)
+          }}</kbd>
+        </MarButton>
+        <div class="desktop-actions">
+          <DesktopDownloads
+            v-if="host?.showDownloads"
+            :watch-downloads="host.watchDownloads"
+            @open="host.showDownloads()"
+          />
+          <MarButton
+            v-if="host?.showMenu"
+            text
+            icon="more"
+            class="desktop-menu mar-icon-action"
+            aria-haspopup="menu"
+            :aria-label="t('navigation.desktopMenu')"
+            v-tooltip="t('navigation.desktopMenu')"
+            @click="host.showMenu()"
+          />
+        </div>
+      </div>
       <WorkbenchNavigation
         :aria-hidden="page.files.standaloneFileMode || undefined"
         :inert="page.files.standaloneFileMode"
@@ -437,7 +499,8 @@ function closeStandaloneFileWindow(): void {
     content: '';
     position: fixed;
     z-index: -1;
-    inset: 8px 8px 8px calc(var(--mar-activity-rail-width) + 8px);
+    inset: calc(8px + var(--mar-titlebar-height, 0px)) 8px 8px
+      calc(var(--mar-activity-rail-width) + 8px);
     border: 1px solid var(--mar-border-subtle);
     border-radius: var(--mar-radius-surface);
     background: var(--mar-bg-panel);
@@ -504,6 +567,66 @@ function closeStandaloneFileWindow(): void {
     background: var(--mar-overlay-scrim);
     cursor: pointer;
   }
+}
+/* Reserve one row on the existing theme canvas. The native caption buttons own the right edge. */
+.desktop-frame {
+  /* The toolbar occupies the existing top gutter, not an extra row above it. */
+  --desktop-gutter: 8px;
+  --mar-titlebar-height: calc(40px - var(--desktop-gutter));
+}
+.desktop-frame :deep(.workbench-header) {
+  background: transparent;
+}
+.desktop-titlebar {
+  height: calc(var(--mar-titlebar-height) + var(--desktop-gutter));
+  margin-block-end: calc(-1 * var(--desktop-gutter));
+  display: grid;
+  grid-template-columns: 1fr min(36vw, 420px) 1fr;
+  align-items: center;
+  color: var(--mar-text-primary);
+  -webkit-app-region: drag;
+}
+.desktop-titlebar button {
+  -webkit-app-region: no-drag;
+}
+.desktop-actions {
+  grid-column: 3;
+  justify-self: end;
+  display: flex;
+  gap: 4px;
+  /* Keep the native caption buttons interactive. */
+  margin-inline-end: 146px;
+}
+.desktop-actions .mar-icon-action {
+  margin: 0;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+}
+.desktop-titlebar .desktop-quick-open {
+  grid-column: 2;
+  position: relative;
+  width: 100%;
+  height: 24px;
+  font-size: 12px;
+  border: 1px solid var(--mar-border-subtle);
+  border-radius: var(--mar-radius-control);
+  background-color: color-mix(in srgb, var(--mar-bg-panel) 65%, transparent);
+}
+.desktop-search-icon,
+.desktop-quick-open kbd {
+  position: absolute;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+}
+.desktop-search-icon {
+  inset-inline-start: 10px;
+}
+.desktop-quick-open kbd {
+  inset-inline-end: 10px;
+  color: var(--mar-text-secondary);
+  font: inherit;
 }
 </style>
 

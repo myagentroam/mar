@@ -4,6 +4,7 @@ packages:
   - 'mar-node'
   - 'mar-server'
   - 'mar-web-console'
+  - 'mar-desktop'
   - 'packages/*'
   - 'ee/*'
 

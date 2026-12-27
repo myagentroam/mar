@@ -8,8 +8,7 @@ import { quickOpenKeys, workspaceKeys } from './console-shortcut-keys.js';
 
 export function createWorkbenchPageShortcuts(
   options: WorkbenchPageInteractionOptions,
-  showQuickOpen: () => void,
-  quickOpenVisible: Readonly<Ref<boolean>>
+  quickOpen: { visible: Readonly<Ref<boolean>>; canShow(): boolean; show(): void }
 ): readonly ConsoleShortcutBinding[] {
   const workspaceReady = (event: KeyboardEvent): boolean => {
     const target = event.target;
@@ -23,7 +22,7 @@ export function createWorkbenchPageShortcuts(
     return (
       (options.view.value === 'conversations' ||
         (options.view.value === 'nodes' && options.workspaceStartupReady.value)) &&
-      !quickOpenVisible.value &&
+      !quickOpen.visible.value &&
       !blocked
     );
   };
@@ -101,9 +100,9 @@ export function createWorkbenchPageShortcuts(
       priority: 10,
       scope: 'global',
       keys: quickOpenKeys,
-      when: () => !quickOpenVisible.value && options.canQuickOpen(),
+      when: quickOpen.canShow,
       execute: (event) => {
-        if (!event.repeat) showQuickOpen();
+        if (!event.repeat) quickOpen.show();
         return 'HANDLED';
       }
     },

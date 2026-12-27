@@ -27,7 +27,7 @@ const sidebarInset = 9;
 .workbench-sidebar-resize {
   position: fixed;
   z-index: 6;
-  top: 9px;
+  top: calc(9px + var(--mar-titlebar-height, 0px));
   bottom: 9px;
   left: calc(var(--mar-workbench-sidebar-total-width) - 4px);
 }

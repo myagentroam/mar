@@ -130,6 +130,8 @@ export const filePreviewEnUS = {
     watermarkRequired: 'Enter watermark text when the watermark is enabled.'
   },
   htmlPreview: {
+    linkUnavailable:
+      'This preview link has expired or the file is unavailable. Reopen the preview from the original Workspace or chat.',
     open: 'Run HTML preview',
     browser: 'Browser',
     preview: 'Preview',

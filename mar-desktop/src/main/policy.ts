@@ -1,0 +1,105 @@
+/** Only the local connection form can select a persistent server partition. */
+export function serverAddress(input: string) {
+  if (!URL.canParse(input) || /[?#]/.test(input)) return;
+  const u = new URL(input);
+  if (u.username || u.password || !['https:', 'http:'].includes(u.protocol)) return;
+  return u.href;
+}
+/** Root, index and Console are entry aliases, not distinct login or window profiles. */
+export function serverRoot(address: string) {
+  const base = new URL(address);
+  base.pathname = base.pathname.replace(/\/(console|index\.html)\/?$/, '/').replace(/\/?$/, '/');
+  return base;
+}
+export function inside(address: string, input: string) {
+  if (!URL.canParse(input)) return false;
+  const base = serverRoot(address),
+    url = new URL(input);
+  const path = base.pathname;
+  return (
+    !url.username &&
+    !url.password &&
+    url.origin === base.origin &&
+    (url.pathname === path.slice(0, -1) || url.pathname.startsWith(path))
+  );
+}
+export function workbench(address: string, input: string) {
+  if (!inside(address, input)) return false;
+  const url = new URL(input);
+  const root = serverRoot(address).pathname.slice(0, -1);
+  return (
+    [
+      root,
+      root + '/',
+      root + '/console',
+      root + '/console/',
+      root + '/index.html',
+      root + '/index.html/'
+    ].includes(url.pathname) &&
+    ![...url.searchParams.keys()].some((key) =>
+      /^(standalone|share|htmlPreview|markdownPreview)/i.test(key)
+    )
+  );
+}
+type Bounds = { x: number; y: number; width: number; height: number };
+export function restoreBounds(bounds: Bounds, areas: Bounds[]) {
+  const area =
+    areas.find(
+      (a) =>
+        bounds.x >= a.x && bounds.y >= a.y && bounds.x < a.x + a.width && bounds.y < a.y + a.height
+    ) ?? areas[0];
+  const width = Math.min(area.width, Math.max(420, bounds.width)),
+    height = Math.min(area.height, Math.max(300, bounds.height));
+  return {
+    width,
+    height,
+    x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height))
+  };
+}
+export interface Palette {
+  page: string;
+  chrome: string;
+  text: string;
+  panel: string;
+  accent: string;
+  dark: boolean;
+}
+export function palette(value: unknown): Palette | undefined {
+  if (!value || typeof value !== 'object') return;
+  const { page, chrome, text, panel, accent, dark } = value as Palette;
+  if (
+    typeof dark !== 'boolean' ||
+    ![page, chrome, text, panel, accent].every(
+      (color) => typeof color === 'string' && /^#[a-f\d]{6}$/i.test(color)
+    )
+  )
+    return;
+  return { page, chrome, text, panel, accent, dark };
+}
+/** Exceptions belong only to the configured MAR endpoint, never to SSO or external content. */
+export function isMarCertificate(address: string, url: string) {
+  if (!URL.canParse(url)) return false;
+  const peer = new URL(url);
+  if (peer.protocol === 'wss:') peer.protocol = 'https:';
+  return peer.protocol === 'https:' && peer.origin === new URL(address).origin;
+}
+
+/** Only the two link-bearing preview routes may leave the selected MAR partition. */
+export function browserPreview(address: string, input: string) {
+  if (!inside(address, input)) return false;
+  const u = new URL(input),
+    q = u.searchParams;
+  const relative = u.pathname.slice(serverRoot(address).pathname.length);
+  if (relative === 'console')
+    return (
+      q.get('standaloneFile') === '1' &&
+      (q.get('markdownPreview') === '1' || q.get('htmlPreview') === '1') &&
+      /^#preview=[a-f0-9]{64}$/u.test(u.hash)
+    );
+  return (
+    /^api\/nodes\/[^/]+\/(workspaces|conversations)\/[^/]+\/html-preview\/.+\.html?$/iu.test(
+      relative
+    ) && /^[a-f0-9]{64}$/u.test(q.get('__mar_preview') ?? '')
+  );
+}
