@@ -11,6 +11,8 @@ packages:
 injectWorkspacePackages: true
 
 allowBuilds:
+  # Desktop targets NSIS, not Squirrel.Windows; no need to stage its 7-Zip binaries.
+  electron-winstaller: false
   ffmpeg-static: true
   # Server images prepare Chromium explicitly after deploying the workspace packages.
   '@myagentroam/node': false
