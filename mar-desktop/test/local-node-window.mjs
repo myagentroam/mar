@@ -374,7 +374,7 @@ test('Desktop owns local node shortcuts without a Web hook', async (t) => {
   }
 });
 
-test('Windows bootstrap fits below the caption before the workbench CSS loads', async (t) => {
+test('Windows bootstrap fits below the caption and fused bars follow the workbench palette', async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({
@@ -415,25 +415,41 @@ test('Windows bootstrap fits below the caption before the workbench CSS loads', 
   await page.evaluate(() => {
     window.caption(40);
     document.getElementById('mar-bootstrap').remove();
-    document.getElementById('app').innerHTML =
-      `<div class="console-shell desktop-frame" style="--mar-bg-page:rgb(22, 31, 62);background-image:radial-gradient(white 2px,transparent 2px)">
-      <div class="desktop-titlebar">Desktop</div><header class="workbench-header">Tabs</header></div>`;
+    document.getElementById('app').innerHTML = `<style>
+        .workbench .workbench-header { background: var(--mar-bg-panel); }
+        .desktop-frame .workbench-header { background: transparent; }
+      </style>
+      <div class="console-shell desktop-frame" style="--mar-bg-page:rgb(11, 16, 34);--mar-bg-chrome:rgb(22, 31, 62);--mar-bg-panel:rgb(26, 33, 63);background-image:radial-gradient(white 2px,transparent 2px)">
+      <div class="desktop-titlebar">Desktop</div><div class="workbench"><header class="workbench-header">Tabs</header></div></div>`;
   });
-  for (const selector of ['.desktop-titlebar', '.workbench-header']) {
-    await expect(page.locator(selector)).toHaveCSS('background-color', 'rgb(22, 31, 62)', {
-      timeout: 1000
-    });
-  }
+  await expect(page.locator('.desktop-titlebar')).toHaveCSS('background-color', 'rgb(22, 31, 62)');
+  await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgb(26, 33, 63)');
   await page.locator('.console-shell').evaluate((shell) => {
-    shell.style.setProperty('--mar-bg-page', 'rgb(245, 245, 255)');
+    shell.style.setProperty('--mar-bg-panel', 'rgb(255, 255, 255)');
+    shell.style.setProperty('--mar-bg-chrome', 'rgb(245, 245, 255)');
   });
   await expect(page.locator('.desktop-titlebar')).toHaveCSS(
     'background-color',
     'rgb(245, 245, 255)'
   );
+  await expect(page.locator('.workbench-header')).toHaveCSS(
+    'background-color',
+    'rgb(255, 255, 255)'
+  );
   await expect(page.locator('.console-shell')).not.toHaveCSS('background-image', 'none');
   await page.locator('.console-shell').evaluate((shell) => shell.classList.remove('desktop-frame'));
+  await expect(page.locator('.desktop-titlebar')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(page.locator('.workbench-header')).toHaveCSS(
+    'background-color',
+    'rgb(255, 255, 255)'
+  );
+  await page.locator('#app > style').evaluate((style) => style.remove());
   await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.locator('.console-shell').evaluate((shell) => {
+    shell.style.setProperty('--mar-bg-panel', 'rgb(30, 40, 50)');
+    shell.classList.add('desktop-frame');
+  });
+  await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgb(30, 40, 50)');
   await page.evaluate(() => {
     document.body.style.margin = '0';
     document.getElementById('app').style.height = '150vh';
