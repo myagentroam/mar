@@ -1080,6 +1080,82 @@ test('Theme action hints do not replace dropdown semantics', async ({ page }) =>
   await page.getByRole('menuitem', { name: /duplicate/i }).press('Escape');
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
+for (const motion of ['no-preference', 'reduce'] as const) {
+  test(`Workspace tab paints the latest intent before switching content: ${motion}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion });
+    await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic`);
+    const tabs = page.getByRole('tablist').getByRole('tab');
+    await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+    const firstFrame = await tabs.evaluateAll(async (buttons) => {
+      (buttons[1] as HTMLElement).click();
+      (buttons[2] as HTMLElement).click();
+      await new Promise(requestAnimationFrame);
+      return {
+        active: buttons.findIndex((button) => button.getAttribute('aria-selected') === 'true'),
+        highlighted: buttons.findIndex((button) =>
+          button.parentElement!.classList.contains('highlighted')
+        ),
+        animating: buttons[2]!
+          .parentElement!.getAnimations({ subtree: true })
+          .some(
+            (animation) =>
+              animation instanceof CSSAnimation &&
+              animation.animationName.includes('workspace-tab-select')
+          )
+      };
+    });
+    expect(firstFrame).toEqual({
+      active: 0,
+      highlighted: 2,
+      animating: motion === 'no-preference'
+    });
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'false');
+  });
+}
+
+test('Workspace tab commits a pending selection before the next key command', async ({ page }) => {
+  await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic`);
+  const tabs = page.getByRole('tablist').getByRole('tab');
+  await tabs.nth(2).evaluate((button) => {
+    (button as HTMLElement).click();
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', bubbles: true }));
+  });
+  await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+});
+
+test('Workspace tab keeps a completed tap when a subsequent touch is cancelled', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic`);
+  const tabs = page.getByRole('tablist').getByRole('tab');
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await tabs.evaluateAll((buttons) => {
+    (buttons[1] as HTMLElement).click();
+    for (const type of ['pointerdown', 'pointercancel']) {
+      buttons[2]!.dispatchEvent(
+        new PointerEvent(type, { pointerType: 'touch', button: 0, bubbles: true })
+      );
+    }
+  });
+  await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+});
+
+test('Workspace tab drops a pending switch when the destination closes', async ({ page }) => {
+  await page.goto(`${fixture.url}workspace-tabs.html?locale=en-US&layout=dynamic`);
+  const tabs = page.getByRole('tablist').getByRole('tab');
+  await tabs.nth(2).evaluate(async (button) => {
+    (button as HTMLElement).click();
+    button.parentElement!.querySelector<HTMLButtonElement>('.tab-close')!.click();
+    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+  });
+  await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.workspace-tab.highlighted')).toHaveText(/Workspace one/);
+});
+
 test('Workspace tab drag shows the insertion edge on the hovered half', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.goto(`${fixture.url}workbench-style.html?locale=en-US&theme=daylight`);

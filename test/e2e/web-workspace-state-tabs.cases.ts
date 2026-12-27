@@ -670,6 +670,7 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       });
     await tab(2).click();
     await tab(3).click();
+    await expect(tab(3)).toHaveAttribute('aria-selected', 'true');
     const originalActivity = await activity();
     await tab(1).click({ button: 'right' });
     await expect(previous).toHaveAttribute('aria-disabled', 'true');

@@ -442,6 +442,28 @@ describe('Workspace file tree state', () => {
     expect(tree.root.value.children.map((node) => node.path)).toEqual(['src', 'README.md']);
   });
 
+  it('resolves a cached selection without scanning unrelated directory contents', async () => {
+    const tree = createWorkspaceFileTreeService({
+      workspaceName: () => 'project',
+      list: async (path) => ({ entries: [file(`${path}/main.ts`)], nextCursor: null })
+    });
+    tree.applyRootPage({ entries: [directory('src'), directory('src2')], nextCursor: null });
+    for (const child of tree.root.value.children) await tree.toggle(child);
+    tree.restore(tree.snapshot());
+    const [first, second] = tree.root.value.children;
+    await tree.toggle(second!);
+    const descendants = first!.children;
+    const readChildren = vi.fn(() => descendants);
+    Object.defineProperty(first!, 'children', { get: readChildren });
+
+    tree.selectPath('src2/main.ts');
+    expect(tree.selectedPath.value).toBe('src2/main.ts');
+    expect(tree.uploadDirectory()).toBe('src2');
+    tree.selectPath('src20/main.ts');
+    expect(tree.selectedPath.value).toBe('src2/main.ts');
+    expect(readChildren).not.toHaveBeenCalled();
+  });
+
   it('constructs and expands ancestors for quick reveal, then selects a file by path', async () => {
     const list = vi.fn(async (path: string): Promise<WorkspaceFileTreePage> => {
       if (path === '.') return { entries: [directory('docs')], nextCursor: null };

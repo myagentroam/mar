@@ -46,6 +46,9 @@ const emit = defineEmits<{
 const draggingTabId = ref<string | undefined>();
 const tabDrop = ref<{ id: string; edge: 'before' | 'after' }>();
 const suppressActivation = ref(false);
+const pendingId = ref<string>();
+const highlightedId = computed(() => pendingId.value ?? props.activeTabId);
+let cancelPending: (() => void) | undefined;
 const tabStrip = useTemplateRef<HTMLElement>('tabStrip');
 // Pinning does not reserve space in the scroll viewport shared by all tabs.
 const tabList = useTemplateRef<HTMLElement>('tabList');
@@ -238,6 +241,7 @@ let unregisterContextMenuShortcut: (() => void) | undefined;
 watch(
   () => props.activeTabId,
   () => {
+    cancelPending?.();
     if (contextMenu.value === undefined) closeTabActions();
   },
   { flush: 'sync' }
@@ -247,6 +251,7 @@ watch(
   [tabList, () => props.tabs, () => props.activeTabId],
   ([list, tabs, activeId], [previousList, previousTabs, previousActiveId]) => {
     if (contextTabIndex.value < 0) closeTabActions();
+    if (pendingId.value && !tabs.some((tab) => tab.id === pendingId.value)) cancelPending?.();
     // Tab records also change when session selection is saved; only order changes affect the list.
     const listChanged =
       list !== previousList ||
@@ -277,6 +282,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  cancelPending?.();
   mobileContextMenuHistory.dispose();
   resizeObserver?.disconnect();
   unregisterContextMenuShortcut?.();
@@ -391,8 +397,54 @@ function handlePointerCancel(event: PointerEvent): void {
 
 function activate(tab: WorkbenchTab): void {
   if (suppressActivation.value) return;
-  if (tab.id === props.activeTabId) scrollTabIntoView(tab.id);
-  emit('activate', tab);
+  cancelPending?.();
+  if (tab.id === props.activeTabId || document.hidden) {
+    if (tab.id === props.activeTabId) scrollTabIntoView(tab.id);
+    emit('activate', tab);
+    return;
+  }
+
+  // Give the strip one paint before mounting the workspace. Only the workbench
+  // can commit selection, so shortcuts and aria-selected still describe the live view.
+  const id = tab.id;
+  pendingId.value = id;
+  const controller = new AbortController();
+  const frame = requestAnimationFrame(() => {
+    timer = window.setTimeout(commit, 0);
+  });
+  let timer: number | undefined;
+  function cancel() {
+    cancelAnimationFrame(frame);
+    window.clearTimeout(timer);
+    controller.abort();
+    pendingId.value = undefined;
+    cancelPending = undefined;
+  }
+  function commit() {
+    const current = props.tabs.find((candidate) => candidate.id === id);
+    cancel();
+    if (current) emit('activate', current);
+  }
+  cancelPending = cancel;
+  const options = { capture: true, signal: controller.signal };
+  // Only a completed activation supersedes the click. A new press may become
+  // a drag or a cancelled touch. Other commands need the selection immediately.
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (
+        event.button === 0 &&
+        event.target instanceof Element &&
+        event.target.closest('.workspace-tab [role="tab"]')
+      )
+        return;
+      commit();
+    },
+    options
+  );
+  window.addEventListener('keydown', commit, options);
+  window.addEventListener('popstate', cancel, options);
+  document.addEventListener('visibilitychange', commit, options);
 }
 </script>
 
@@ -443,6 +495,7 @@ function activate(tab: WorkbenchTab): void {
         :data-type="'conversationId' in tab ? 'chat' : 'workspace'"
         :class="{
           active: activeTabId === tab.id,
+          highlighted: highlightedId === tab.id,
           'menu-open': contextMenu?.tabId === tab.id,
           pinned: tab.pinned === true,
           dragging: draggingTabId === tab.id
@@ -830,10 +883,34 @@ function activate(tab: WorkbenchTab): void {
   border-right: 1px solid var(--mar-drop-indicator);
 }
 
-.workspace-tab.active {
+.workspace-tab.highlighted,
+.workspace-tab-placeholder {
   background:
     linear-gradient(var(--mar-fill-selection), var(--mar-fill-selection)),
     var(--workspace-tab-base-bg);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .workspace-tab.highlighted {
+    isolation: isolate;
+  }
+  .workspace-tab.highlighted::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+    background: var(--workspace-tab-base-bg);
+    opacity: 0;
+    animation: workspace-tab-select calc(var(--mar-motion-duration-fast) * 0.6) ease-out;
+  }
+}
+
+@keyframes workspace-tab-select {
+  from {
+    opacity: 0.35;
+  }
 }
 
 .workspace-tab-placeholder {
@@ -856,7 +933,7 @@ function activate(tab: WorkbenchTab): void {
   cursor: pointer;
 }
 
-.workspace-tab > button[aria-selected='true'] {
+.workspace-tab.highlighted > button:first-child {
   color: var(--mar-text-primary);
 }
 
@@ -864,7 +941,7 @@ function activate(tab: WorkbenchTab): void {
   outline-offset: -2px;
 }
 
-.workspace-tab:not(.active):hover {
+.workspace-tab:not(.highlighted):not(.workspace-tab-placeholder):hover {
   background:
     linear-gradient(var(--mar-fill-row-hover), var(--mar-fill-row-hover)),
     var(--workspace-tab-base-bg);
@@ -1023,7 +1100,8 @@ function activate(tab: WorkbenchTab): void {
   }
 }
 @media (forced-colors: active) {
-  .workspace-tab.active {
+  .workspace-tab.highlighted,
+  .workspace-tab-placeholder {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
   }

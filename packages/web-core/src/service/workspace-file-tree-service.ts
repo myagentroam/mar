@@ -571,16 +571,22 @@ function sortNodes(nodes: WorkspaceFileTreeNode[]): WorkspaceFileTreeNode[] {
 }
 
 function findChild(node: WorkspaceFileTreeNode, path: string): WorkspaceFileTreeNode | undefined {
-  return node.children.find((child) => child.path === path);
+  // Compare immutable paths without wrapping every sibling, but return the live node.
+  const children = node.children;
+  const index = toRaw(children).findIndex((child) => child.path === path);
+  return index < 0 ? undefined : children[index];
 }
 
-function findNode(node: WorkspaceFileTreeNode, path: string): WorkspaceFileTreeNode | undefined {
-  if (node.path === path) return node;
-  for (const child of node.children) {
-    const found = findNode(child, path);
-    if (found !== undefined) return found;
+function findNode(root: WorkspaceFileTreeNode, path: string): WorkspaceFileTreeNode | undefined {
+  if (path === root.path) return root;
+  // Refresh resolves every expanded path. Never rewalk unrelated loaded subtrees.
+  let parent = root;
+  for (let slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+    const child = findChild(parent, path.slice(0, slash));
+    if (!child) return undefined;
+    parent = child;
   }
-  return undefined;
+  return findChild(parent, path);
 }
 
 function expandedDirectories(
