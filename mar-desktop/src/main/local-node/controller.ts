@@ -18,7 +18,7 @@ export function localNodes(
   const available =
     process.platform === 'win32' && process.arch === 'x64' && !process.env.MAR_TEST_RUN_ID;
   const native = available ? windows(root) : undefined;
-  const remote = native && registration(current, native.task);
+  const remote = native && registration(current);
   let directoryRevision = 0;
   function resetOwners() {
     directoryRevision++;

@@ -12,14 +12,20 @@ const input = {
   auto: true,
   admin: false
 };
+const org = { id: 12, name: 'QA', parentOrganizationId: null };
+const context = {
+  userId: 3,
+  username: 'Sam',
+  serverVersion: '0.20.10',
+  managementWritable: true
+};
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'mar-local-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const tasks = new Map(),
     events = [];
   const host = {
-    account: async () => ({ userId: 3, version: '0.20.10', username: 'Sam' }),
-    checkOrganization: async () => {},
+    context: async () => context,
     token: async () => 'private-token',
     online: async () => true,
     remove: async () => {},
@@ -53,7 +59,7 @@ test('discover all local instances independently of active server; remove one wi
   assert.ok(
     !(await readFile(join(host.root, id, 'instance.json'), 'utf8')).includes('private-token')
   );
-  host.account = async () => {
+  host.context = async () => {
     throw Error('offline');
   };
   await restored.action(id, 'remove');
@@ -156,7 +162,7 @@ test('connection retry does not start an intact but server-incompatible installa
   await manager.idle();
   assert.equal(manager.list()[0].issue, 'connect');
   host.online = async () => assert.fail('incompatible node must not connect');
-  host.account = async () => ({ userId: 3, version: '0.20.9', username: 'Sam' });
+  host.context = async () => ({ ...context, userId: 3, serverVersion: '0.20.9', username: 'Sam' });
   tasks.set(id, { running: false, nodeId: id });
   const task = host.task;
   host.task = async (...args) => {
@@ -189,7 +195,7 @@ test('connection retry remains connection-only after a transient preflight failu
   assert.equal(manager.list()[0].issue, 'connect');
   const registeredId = manager.list()[0].nodeId;
   tasks.set(id, { running: false, nodeId: registeredId });
-  host.account = async () => {
+  host.context = async () => {
     throw Error('OFFLINE');
   };
   await manager.action(id, 'retry');
@@ -199,7 +205,7 @@ test('connection retry remains connection-only after a transient preflight failu
   const restored = createManager(host);
   await restored.restore();
   assert.equal(restored.list()[0].connectionPending, true);
-  host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+  host.context = async () => ({ ...context, userId: 3, serverVersion: '0.20.11', username: 'Sam' });
   host.published = async () => {
     packageLookups++;
     return '0.20.11';
@@ -250,7 +256,12 @@ for (const event of ['late registration', 'failed repair stop']) {
       await restored.restore();
     }
     tasks.set(id, { running: false, nodeId: id });
-    host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+    host.context = async () => ({
+      ...context,
+      userId: 3,
+      serverVersion: '0.20.11',
+      username: 'Sam'
+    });
     host.published = async () => assert.fail('unexpected package lookup');
     host.online = async () => true;
     await restored.action(id, 'retry');
@@ -297,13 +308,28 @@ test('cancel during environment preparation leaves other queued jobs intact', as
   assert.equal(manager.list()[0].name, 'next');
 });
 test('login change does not transfer installation to a different identity', async (t) => {
-  const { host, manager } = await fixture(t);
+  const { host, manager, events } = await fixture(t);
+  let actor = context;
+  const calls = [];
+  const session = {
+    async fetch(url) {
+      calls.push(new URL(url).pathname);
+      if (url.endsWith('/csrf')) return Response.json({ csrfToken: 'csrf' });
+      return Response.json(actor);
+    }
+  };
+  const remote = registration(() => ({ address: input.server, session }));
+  host.context = remote.context;
+  host.token = remote.token;
   host.prepare = async () => {
-    host.account = async () => ({ userId: 8, username: 'Other', version: '0.20.10' });
+    actor = { ...context, userId: 8, username: 'Other' };
   };
   await manager.install(input);
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'failed');
+  assert.equal(manager.list()[0].issue, 'account');
+  assert.ok(!calls.includes('/api/node-registration-tokens'));
+  assert.ok(!events.includes('start'));
   assert.equal((await readdir(host.root)).length, 1);
 });
 import { selected, published } from '../src/main/local-node/runtime.ts';
@@ -314,12 +340,13 @@ test('select the latest published stable version at or below the server, never a
     '0.20.11'
   );
   assert.equal(selected(['0.20.10'], '0.20.10'), '0.20.10');
+  assert.equal(selected(['0.20.11', '0.20.12', '0.20.13'], '0.20.12'), '0.20.12');
   assert.throws(() => selected(['1.0.0', '0.20.9', '0.16.9'], '0.20.10'), /NO_COMPATIBLE_VERSION/);
   assert.throws(() => selected(['0.20.10'], '0.20.11-beta'), /NO_COMPATIBLE_VERSION/);
 });
 test('an old server cannot bootstrap a Desktop node even if a newer package exists', async (t) => {
   const { manager, host, events } = await fixture(t);
-  host.account = async () => ({ userId: 3, username: 'Sam', version: '0.20.9' });
+  host.context = async () => ({ ...context, userId: 3, username: 'Sam', serverVersion: '0.20.9' });
   host.published = published;
   host.prepare = async () => assert.fail('runtime download');
   await manager.install(input);
@@ -457,7 +484,7 @@ test('failed package installation retains the old manifest version and retries a
   await restored.idle();
   assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
   host.prepare = async () => {};
-  host.account = async () => ({ userId: 3, username: 'Sam', version: '0.20.11' });
+  host.context = async () => ({ ...context, userId: 3, username: 'Sam', serverVersion: '0.20.11' });
   await restored.action(id, 'retry');
   await restored.idle();
   assert.equal(restored.list()[0].stage, 'ready');
@@ -468,6 +495,8 @@ test('registration never sends session data to another server or follows redirec
   const session = {
     fetch: async (url, init) => {
       requests.push({ url, init });
+      if (url.endsWith('workbench-capabilities'))
+        return Response.json({ serverVersion: context.serverVersion });
       return Response.json(
         url.endsWith('/me')
           ? { userId: 7, username: 'Sam' }
@@ -477,15 +506,12 @@ test('registration never sends session data to another server or follows redirec
       );
     }
   };
-  const api = registration(
-    () => ({ address: 'https://one/console', session }),
-    async () => ({ running: false })
-  );
+  const api = registration(() => ({ address: 'https://one/console', session }));
   await assert.rejects(api.token({ ...input, server: 'https://other/', userId: 7 }));
   assert.equal(requests.length, 0);
-  await assert.rejects(api.token({ ...input, userId: 8 }));
-  assert.equal(requests.length, 2);
-  assert.equal(await api.token({ ...input, userId: 7 }), 'once');
+  await assert.rejects(api.token({ ...input, userId: 8 }), /ACCOUNT_CHANGED/);
+  assert.ok(!requests.some((r) => r.url.endsWith('registration-tokens')));
+  assert.equal(await api.token({ ...input, userId: 7, version: context.serverVersion }), 'once');
   assert.equal(requests.at(-1).init.headers['x-csrf-token'], 'csrf');
   assert.ok(requests.every((x) => x.init.redirect === 'error'));
 });
@@ -540,35 +566,43 @@ test('a bodyless DELETE does not declare an empty JSON document', async () => {
       return Response.json(url.endsWith('/me') ? { userId: 7 } : { csrfToken: 'test' });
     }
   };
-  const api = registration(
-    () => ({ address: 'https://one/console', session }),
-    async () => ({ running: false })
-  );
+  const api = registration(() => ({ address: 'https://one/console', session }));
   await api.remove({ ...input, userId: 7, nodeId: 'n1' });
   assert.equal(actual.headers['content-type'], undefined);
 });
 test('explicit retry replaces only a still pending registration after stopping the old attempt', async (t) => {
   const { host, manager } = await fixture(t);
+  const operations = [];
+  let issued = 0;
+  host.token = async () => {
+    operations.push('grant');
+    return 'grant-' + ++issued;
+  };
   let started = 0;
   let running = false;
   let registered = false;
   host.task = async (r, op, token) => {
     if (op === 'start') {
-      assert.equal(token, 'private-token');
+      operations.push(token);
       started++;
       running = true;
       registered = started === 2;
     }
-    if (op === 'stop') running = false;
+    if (op === 'stop') {
+      operations.push('stop');
+      running = false;
+    }
     return { running, nodeId: registered ? r.id : undefined, pending: started > 0 && !registered };
   };
   host.online = async () => registered;
   const id = await manager.install(input);
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'failed');
+  assert.deepEqual(operations, ['grant', 'grant-1']);
   await manager.action(id, 'retry');
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'ready');
+  assert.deepEqual(operations, ['grant', 'grant-1', 'stop', 'grant', 'grant-2']);
 });
 test('cancelling a queued admin job removes only the manifest, without waiting for another installation or requesting UAC', async (t) => {
   const { manager, host, events } = await fixture(t);
@@ -616,11 +650,11 @@ test('an online observation for a different signed-in user is not registration c
         url.endsWith('/me') ? { userId: 8 } : { nodes: [{ id: 'abc', connected: true }] }
       )
   };
-  const api = registration(
-    () => ({ address: 'https://one/', session }),
-    async () => ({ running: true, nodeId: 'abc' })
+  const api = registration(() => ({ address: 'https://one/', session }));
+  await assert.rejects(
+    api.online({ ...input, userId: 7 }, async () => 'abc'),
+    /ACCOUNT_CHANGED/
   );
-  await assert.rejects(api.online({ ...input, userId: 7 }), /ACCOUNT_CHANGED/);
 });
 test('a failed restart reports actual stop rather than leaving stale running feedback', async (t) => {
   const { manager, host } = await fixture(t);
@@ -637,7 +671,7 @@ test('edit registration roots and login option offline without rebuilding or cha
   const { manager, host, tasks, events } = await fixture(t);
   const id = await manager.install(input);
   await manager.idle();
-  host.account = async () => assert.fail('no server request');
+  host.context = async () => assert.fail('no server request');
   host.settings = async (r, patch) => {
     assert.equal(r.id, id);
     assert.equal(r.server, input.server);
@@ -718,20 +752,21 @@ test('a refresh never rebinds an installed instance to a different registration'
   await manager.refresh();
   assert.equal(row.issue, undefined);
 });
-test('an online node with a different id cannot confirm an existing registration', async () => {
-  const session = {
-    fetch: async (url) =>
-      Response.json(
-        url.endsWith('/me') ? { userId: 7 } : { nodes: [{ id: 'other', connected: true }] }
-      )
+test('an online node with a different id cannot confirm an existing registration', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  let observation;
+  const session = { fetch: async () => assert.fail('mismatched identity cannot reach the server') };
+  const api = registration(() => ({ address: input.server, session }));
+  host.online = async (row, registeredId) => {
+    tasks.set(row.id, { nodeId: 'other', running: true });
+    observation = api.online(row, registeredId);
+    return observation;
   };
-  const api = registration(
-    () => ({ address: input.server, session }),
-    async () => ({ nodeId: 'other', running: true })
-  );
-  const row = { ...input, nodeId: 'original', userId: 7 };
-  await assert.rejects(api.online(row), /IDENTITY_CHANGED/);
-  assert.equal(row.nodeId, 'original');
+  const id = await manager.install(input);
+  await manager.idle();
+  await assert.rejects(observation, /IDENTITY_CHANGED/);
+  assert.equal(manager.list()[0].nodeId, id);
+  assert.equal(manager.list()[0].stage, 'failed');
 });
 test('editing one option preserves concurrent changes to the other option', async (t) => {
   const { manager, host, tasks } = await fixture(t);
@@ -814,10 +849,10 @@ for (const change of ['account', 'server version']) {
   test(`repair leaves the original node running when the ${change} changes during version lookup`, async (t) => {
     const { restored, host, events, file, id } = await legacy(t);
     host.published = async () => {
-      host.account = async () => ({
+      host.context = async () => ({
         userId: change === 'account' ? 5 : 3,
         username: 'Sam',
-        version: change === 'account' ? '0.20.10' : '0.20.9'
+        serverVersion: change === 'account' ? '0.20.10' : '0.20.9'
       });
       return '0.20.10';
     };
@@ -848,7 +883,7 @@ test('registration completed during stop resumes without installing the selected
   const id = await manager.install(input);
   await manager.idle();
   assert.equal(manager.list()[0].issue, 'connect');
-  host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+  host.context = async () => ({ ...context, userId: 3, serverVersion: '0.20.11', username: 'Sam' });
   host.prepare = async () => assert.fail('registered during stop');
   await manager.action(id, 'retry');
   await manager.idle();
@@ -955,56 +990,60 @@ test('registration checkpoint failures identify storage, not registration, and k
 });
 
 test('registration offers only the scoped organization tree and never falls back after a denied grant', async () => {
-  const user = { userId: 3, username: 'Sam', edition: 'COMMUNITY', role: 'ADMIN' };
-  let reads = 0,
-    denied = false;
-  const grants = [];
+  const reads = [],
+    grants = [];
+  let denied = false;
   const session = {
     async fetch(url, init) {
-      switch (new URL(url).pathname) {
+      const path = new URL(url).pathname + new URL(url).search;
+      reads.push(path);
+      switch (path) {
         case '/api/auth/me':
-          return Response.json(user);
-        case '/api/auth/csrf':
-          return Response.json({ csrfToken: 'csrf' });
+          return Response.json({ userId: 3, username: 'Sam', managementWritable: true });
+        case '/api/workbench-capabilities':
+          return Response.json({ serverVersion: context.serverVersion });
         case '/api/organizations':
-          reads++;
           return denied
-            ? new Response(null, { status: 403 })
+            ? new Response(null, { status: 503 })
             : Response.json({
                 organizations: [
-                  { id: 12, name: 'QA', parentOrganizationId: 11 },
+                  { ...org, parentOrganizationId: 11 },
                   { id: 11, name: 'Team', parentOrganizationId: 9 }
                 ]
               });
-        case '/api/node-registration-tokens':
-          grants.push(JSON.parse(init.body).ownership);
+        case '/api/auth/csrf':
+          return Response.json({ csrfToken: 'csrf' });
+        case '/api/node-registration-tokens': {
+          const grant = JSON.parse(init.body);
+          assert.deepEqual(Object.keys(grant).sort(), ['displayName', 'ownership']);
+          grants.push(grant.ownership);
           return denied ? new Response(null, { status: 403 }) : Response.json({ token: 'grant' });
+        }
         default:
-          throw Error('Unexpected request');
+          throw Error('Unexpected request: ' + path);
       }
     }
   };
-  const remote = registration(
-    () => ({ address: input.server, session }),
-    async () => ({ running: false })
-  );
-  assert.deepEqual((await remote.owners(input.server)).organizations, []);
-  Object.assign(user, { edition: 'ENTERPRISE', role: 'MEMBER' });
-  assert.deepEqual((await remote.owners(input.server)).organizations, []);
-  assert.equal(reads, 0);
-  user.role = 'ORG_ADMIN';
+  const remote = registration(() => ({ address: input.server, session }));
   assert.deepEqual((await remote.owners(input.server)).organizations, [
     { value: 11, label: 'Team', children: [{ value: 12, label: 'QA', children: [] }] }
   ]);
-  const row = { ...input, userId: 3 };
-  await remote.checkOrganization({ ...row, ownerOrganizationId: 12 });
-  await assert.rejects(
-    remote.checkOrganization({ ...row, ownerOrganizationId: 9 }),
-    /ORGANIZATION_UNAVAILABLE/
-  );
+  assert.deepEqual(reads.splice(0), ['/api/auth/me', '/api/organizations', '/api/auth/me']);
+  assert.deepEqual(await remote.context(input.server), context);
+  assert.deepEqual(reads.splice(0), ['/api/auth/me', '/api/workbench-capabilities']);
+  const row = { ...input, userId: 3, version: context.serverVersion };
   await remote.token(row);
   await remote.token({ ...row, ownerOrganizationId: 12 });
-  user.role = 'ADMIN';
+  assert.deepEqual(reads, [
+    '/api/auth/csrf',
+    '/api/auth/me',
+    '/api/workbench-capabilities',
+    '/api/node-registration-tokens',
+    '/api/auth/csrf',
+    '/api/auth/me',
+    '/api/workbench-capabilities',
+    '/api/node-registration-tokens'
+  ]);
   denied = true;
   assert.equal((await remote.owners(input.server)).unavailable, true);
   await assert.rejects(remote.token({ ...row, ownerOrganizationId: 11 }), { status: 403 });
@@ -1063,31 +1102,54 @@ test('a delayed directory cannot cross an account or session change', async () =
         });
       }
     };
-    const remote = registration(
-      () => ({ address: input.server, session }),
-      async () => ({ running: false })
-    );
+    const remote = registration(() => ({ address: input.server, session }));
     await assert.rejects(remote.owners(input.server));
+  }
+});
+
+test('a queued organization registration refreshes its actor and server version before download', async (t) => {
+  for (const change of [{ userId: 8 }, { serverVersion: '0.20.9' }]) {
+    const { manager, host } = await fixture(t);
+    const block = Promise.withResolvers();
+    const calls = [];
+    host.prepare = async (row) => {
+      calls.push(row.name);
+      await block.promise;
+    };
+    await manager.install(input);
+    const id = await manager.install({ ...input, name: 'queued', ownerOrganizationId: 12 }, 3);
+    host.context = async () => ({ ...context, ...change });
+    block.resolve();
+    await manager.idle();
+    assert.deepEqual(calls, ['PC']);
+    assert.match(
+      manager
+        .list()
+        .find((r) => r.id === id)
+        .history.at(-1),
+      change.userId ? /failed account/ : /failed incompatible/
+    );
   }
 });
 
 test('frozen registration blocks new installs and retries before package lookup but not registered reconnects', async (t) => {
   const { manager, host } = await fixture(t);
-  const account = host.account;
+  const account = host.context;
   const frozen = async () => ({ ...(await account()), managementWritable: false });
-  host.account = frozen;
+  host.context = frozen;
   await assert.rejects(manager.install(input, 3), /READ_ONLY/);
   assert.equal(manager.list().length, 0);
-  host.account = account;
+  host.context = account;
   host.online = async () => false;
   const registered = await manager.install(input);
   await manager.idle();
   host.token = async () => {
     throw Error('offline');
   };
-  const pending = await manager.install({ ...input, ownerOrganizationId: 11 });
+  const pending = await manager.install({ ...input, ownerOrganizationId: org.id });
   await manager.idle();
-  host.account = frozen;
+  assert.equal(manager.list().find((r) => r.id === pending).issue, 'register');
+  host.context = frozen;
   host.online = async () => true;
   let lookups = 0;
   host.published = async () => {
@@ -1109,40 +1171,31 @@ test('frozen registration blocks new installs and retries before package lookup 
   assert.equal(manager.list().find((r) => r.id === registered).stage, 'ready');
 });
 
-test('a withdrawn organization stops before download and can be retried without changing ownership', async (t) => {
+test('a withdrawn organization is rejected at issuance; retry preserves it and repair needs no grant', async (t) => {
   const { host, manager, tasks } = await fixture(t);
   const task = host.task;
   host.task = async (row, op, token) => {
     if (op === 'stop') tasks.set(row.id, { running: false, nodeId: row.id });
     return task(row, op, token);
   };
-  let allowed = false,
-    downloads = 0,
-    checks = 0;
-  host.checkOrganization = async (row) => {
-    checks++;
-    assert.equal(row.ownerOrganizationId, 12);
-    if (!allowed) throw Error('ORGANIZATION_UNAVAILABLE');
-  };
-  host.prepare = async () => {
-    downloads++;
+  const grants = [];
+  host.token = async (row) => {
+    grants.push(row.ownerOrganizationId);
+    if (grants.length === 1) throw Object.assign(Error('denied'), { status: 403 });
+    return 'private-token';
   };
   const id = await manager.install({ ...input, ownerOrganizationId: 12 }, 3);
   await manager.idle();
-  assert.equal(downloads, 0);
-  assert.match(manager.list()[0].history.at(-1), /failed organizationCheck/);
-  allowed = true;
+  assert.match(manager.list()[0].history.at(-1), /failed registrationCheck HTTP=403/);
+  assert.equal(tasks.size, 0);
   await manager.action(id, 'retry');
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'ready');
-  assert.equal(downloads, 1);
-  allowed = false;
   await manager.action(id, 'repair');
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'ready');
-  assert.equal(checks, 2);
+  assert.deepEqual(grants, [12, 12]);
 });
-
 test('an organization lookup cannot complete on a different server in the same session', async () => {
   let address = input.server;
   const session = {
@@ -1151,9 +1204,92 @@ test('an organization lookup cannot complete on a different server in the same s
       return Response.json({ organizations: [{ id: 12, name: 'QA' }] });
     }
   };
-  const remote = registration(
-    () => ({ address, session }),
-    async () => ({ running: false })
-  );
-  await assert.rejects(remote.checkOrganization({ ...input, ownerOrganizationId: 12 }));
+  const remote = registration(() => ({ address, session }));
+  await assert.rejects(remote.owners(input.server), /WRONG_SERVER/);
+});
+
+test('an organization grant is used once; reconnect reuses the registered node without another grant', async (t) => {
+  const { manager, host } = await fixture(t);
+  const calls = [];
+  host.context = async () => {
+    calls.push('account');
+    return context;
+  };
+  host.token = async () => {
+    calls.push('grant');
+    return 'private-token';
+  };
+  host.online = async () => false;
+  const id = await manager.install({ ...input, ownerOrganizationId: 12 }, 3);
+  await manager.idle();
+  assert.deepEqual(calls, ['account', 'grant']);
+  calls.length = 0;
+  host.online = async () => true;
+  await manager.action(id, 'retry');
+  await manager.idle();
+  assert.deepEqual(calls, ['account']);
+  assert.equal(manager.list()[0].stage, 'ready');
+});
+
+test('a pending registration completed during account lookup resumes even after a freeze', async (t) => {
+  for (const managementWritable of [true, false]) {
+    const { manager, host, tasks, events } = await fixture(t);
+    host.token = async () => {
+      throw Error('LOST_RECEIPT');
+    };
+    const id = await manager.install({ ...input, ownerOrganizationId: 12 }, 3);
+    await manager.idle();
+    tasks.set(id, { running: true, pending: true });
+    host.context = async () => {
+      tasks.set(id, { running: true, nodeId: id });
+      return { ...context, managementWritable };
+    };
+    events.length = 0;
+    let lookups = 0;
+    host.published = async () => {
+      lookups++;
+      return context.serverVersion;
+    };
+    await manager.action(id, 'retry');
+    await manager.idle();
+    assert.equal(manager.list()[0].stage, 'ready');
+    assert.equal(lookups, 0);
+    assert.ok(events.every((event) => event === 'status'));
+  }
+});
+
+test('a registration grant returned after switching server or partition cannot start the node', async () => {
+  for (const change of ['server', 'partition']) {
+    const active = {
+      address: input.server,
+      session: {
+        async fetch(url) {
+          if (url.endsWith('/csrf')) return Response.json({ csrfToken: 'csrf' });
+          if (url.endsWith('/me') || url.endsWith('workbench-capabilities'))
+            return Response.json(context);
+          if (change === 'server') active.address = 'https://two/';
+          else active.session = {};
+          return Response.json({ token: 'once' });
+        }
+      }
+    };
+    const api = registration(() => active);
+    await assert.rejects(
+      api.token({ ...input, userId: 3, version: context.serverVersion }),
+      change === 'server' ? /WRONG_SERVER/ : /SESSION_CHANGED/
+    );
+  }
+});
+
+test('an unprivileged directory is an empty choice, not a service outage', async () => {
+  const session = {
+    fetch: async (url) =>
+      url.endsWith('/me')
+        ? Response.json({ userId: 3, username: 'Sam' })
+        : Response.json({ error: { code: 'RBAC_DENIED' } }, { status: 403 })
+  };
+  const api = registration(() => ({ address: input.server, session }));
+  const options = await api.owners(input.server);
+  assert.deepEqual(options.organizations, []);
+  assert.ok(!options.unavailable);
 });

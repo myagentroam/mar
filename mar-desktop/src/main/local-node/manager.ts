@@ -11,15 +11,26 @@ export class RegistrationReadOnly extends Error {
     super('REGISTRATION_READ_ONLY');
   }
 }
+export class InstallationAccountChanged extends Error {
+  constructor() {
+    super('ACCOUNT_CHANGED');
+  }
+}
+interface RegistrationContext {
+  userId: number;
+  username: string;
+  serverVersion: string;
+  managementWritable: boolean;
+}
 export interface Platform {
   root: string;
   changed(): void;
-  account(
-    server: string
-  ): Promise<{ username: string; userId: number; version: string; managementWritable?: boolean }>;
-  checkOrganization(row: Instance): Promise<void>;
+  context(server: string): Promise<RegistrationContext>;
   token(row: Instance): Promise<string>;
-  online(row: Instance): Promise<boolean>;
+  online(
+    row: Readonly<Instance>,
+    registeredId: () => Promise<string | undefined>
+  ): Promise<boolean>;
   remove(row: Instance): Promise<void>;
   published(serverVersion: string, signal: AbortSignal): Promise<string>;
   prepare(
@@ -45,7 +56,7 @@ export interface Platform {
   }>;
 }
 // Registration can finish after a timeout. It can fill an empty identity, never replace one.
-export function bindRegistration(
+function bindRegistration(
   row: Instance,
   { nodeId, server }: { nodeId?: string; server?: string | null }
 ) {
@@ -176,7 +187,7 @@ export function createManager(host: Platform) {
     await forget(r);
     if (remote) await host.remove(r);
   }
-  function schedule(r: Instance, repair = false) {
+  function schedule(r: Instance, repair = false, initial?: RegistrationContext) {
     const startingStage = r.stage;
     let repairTouched = false,
       existingVerified = false;
@@ -202,17 +213,10 @@ export function createManager(host: Platform) {
     }
     r.issue = undefined;
     report('queued');
-    let readOnly = false;
-    async function serverVersion() {
-      step = 'sessionCheck';
-      const account = await host.account(r.server);
-      if (account.userId !== r.userId) {
-        r.issue = 'account';
-        throw Error('ACCOUNT_CHANGED');
-      }
-      readOnly = account.managementWritable === false;
-      step = r.stage;
-      return account.version;
+    async function readContext() {
+      const context = await host.context(r.server);
+      if (context.userId !== r.userId) throw new InstallationAccountChanged();
+      return context;
     }
     async function checkpoint() {
       step = 'saveState';
@@ -222,7 +226,8 @@ export function createManager(host: Platform) {
     async function confirmConnection() {
       report('connect');
       await checkpoint();
-      if (!(await host.online(r))) throw Error('UNCONFIRMED');
+      if (!(await host.online(r, async () => (await inspect(r)).nodeId)))
+        throw Error('UNCONFIRMED');
       await inspect(r);
       if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
       r.connectionConfirmedAt = new Date().toISOString();
@@ -253,20 +258,16 @@ export function createManager(host: Platform) {
         signal.throwIfAborted();
         report('check');
         if (!r.connectionPending || repair) await checkpoint();
-        const ceiling = await serverVersion();
+        step = 'sessionCheck';
+        const context = initial ?? (await readContext());
+        const ceiling = context.serverVersion;
         if (validVersion(ceiling)) r.history[r.history.length - 1] += ' server=' + ceiling;
+        // A previous launch may have persisted its identity during the server request.
         step = 'taskCheck';
         let fact = await inspect(r);
         if (shouldResume()) return await resumeConnection(ceiling, fact);
-        // An interrupted launch can already have registered. Only new grants require writes.
-        if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
-        // A queued choice may have left the managed subtree. Never apply the original
-        // registration intent to a node whose live ownership is already server-managed.
-        if (!r.nodeId && r.ownerOrganizationId !== undefined) {
-          step = 'organizationCheck';
-          await host.checkOrganization(r);
-          signal.throwIfAborted();
-        }
+        if (!r.nodeId && !context.managementWritable) throw new RegistrationReadOnly();
+        signal.throwIfAborted();
         existingVerified = !!r.nodeId && !fact.missing;
         // The manifest describes the bootstrap, not the current server ceiling.
         step = 'registry';
@@ -277,12 +278,13 @@ export function createManager(host: Platform) {
         signal.throwIfAborted();
         if (target && (repair || fact.pending || r.nodeId || r.connectionPending)) {
           // Registry lookup can outlive the session or a pending registration.
-          const current = await serverVersion();
+          step = 'sessionCheck';
+          const current = await readContext();
           step = 'taskCheck';
           fact = await inspect(r);
-          if (shouldResume()) return await resumeConnection(current, fact);
-          if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
-          if (!compatible(target, current)) throw new NoCompatibleVersion();
+          if (shouldResume()) return await resumeConnection(current.serverVersion, fact);
+          if (!r.nodeId && !current.managementWritable) throw new RegistrationReadOnly();
+          if (!compatible(target, current.serverVersion)) throw new NoCompatibleVersion();
         }
         if (!repair && fact.running && !fact.pending) requirePrivateRuntime(r.version);
         // A one-time registration can expire while Desktop is closed. On explicit
@@ -293,7 +295,10 @@ export function createManager(host: Platform) {
           await host.task(r, 'stop');
           fact = await inspect(r);
           if (fact.running) throw Error('STOP_UNCONFIRMED');
-          if (shouldResume()) return await resumeConnection(await serverVersion(), fact);
+          if (shouldResume()) {
+            step = 'sessionCheck';
+            return await resumeConnection((await readContext()).serverVersion, fact);
+          }
         }
         signal.throwIfAborted();
         if (target && !fact.running) {
@@ -310,11 +315,17 @@ export function createManager(host: Platform) {
         r.connectionPending = true;
         report('register');
         await checkpoint();
-        const current = await serverVersion();
-        if (!fact.running && !compatible(r.version, current)) throw new NoCompatibleVersion();
         if (!fact.running) {
-          if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
-          const token = r.nodeId ? undefined : await host.token(r);
+          // Request one short-lived grant at launch, not before a long download.
+          // Only an explicit retry without a persisted identity needs another one.
+          let token: string | undefined;
+          if (r.nodeId) {
+            step = 'sessionCheck';
+            const current = await readContext();
+            if (!compatible(r.version, current.serverVersion)) throw new NoCompatibleVersion();
+          } else {
+            token = await host.token(r);
+          }
           if (r.admin) report('launchPermission');
           const result = await host.task(r, 'start', token);
           r.running = result.running;
@@ -322,6 +333,7 @@ export function createManager(host: Platform) {
         }
         await confirmConnection();
       } catch (error) {
+        if (error instanceof InstallationAccountChanged) r.issue = 'account';
         if (error instanceof NoCompatibleVersion) r.issue = 'incompatible';
         detail =
           error instanceof RegistrationReadOnly ? 'readOnly' : failureDetail(step, error, r.issue);
@@ -371,9 +383,11 @@ export function createManager(host: Platform) {
   }
   async function install(x: Selection, expectedUserId?: number) {
     check(x);
-    const { username, userId, version, managementWritable } = await host.account(x.server);
+    const context = await host.context(x.server);
+    const { username, userId, serverVersion: version, managementWritable } = context;
     if (managementWritable === false) throw new RegistrationReadOnly();
-    if (expectedUserId !== undefined && userId !== expectedUserId) throw Error('ACCOUNT_CHANGED');
+    if (expectedUserId !== undefined && userId !== expectedUserId)
+      throw new InstallationAccountChanged();
     if (!validVersion(version)) throw Error('INVALID_VERSION');
     const r: Instance = {
       ownerOrganizationId: x.ownerOrganizationId,
@@ -392,7 +406,9 @@ export function createManager(host: Platform) {
     };
     await save(r);
     rows.set(r.id, r);
-    schedule(r);
+    // Reuse admission for immediate work only. A job behind another install must
+    // refresh its own account and ceiling when it actually starts.
+    schedule(r, false, jobs.size ? undefined : context);
     return r.id;
   }
   // Settings are local operations. Never merge an IPC object into identity, installation or privilege fields.

@@ -58,7 +58,7 @@ Installation and repair require server version 0.20.10 or later and a published 
 2. Check the server and account, name the node and select at least one folder for workspace registration. The node is personal by default. In Enterprise, system and organization administrators can also search for an organization they manage under **Owner**. Choose whether to start it at Windows sign-in and select **Install and connect**. Check the owner before confirming: other authorized users can use this host if you choose an organization. You do not need a system installation of Node.js.
 3. Closing the Local nodes dialog keeps installation running while Desktop remains open. Select the node to check progress. Cancellation before registration takes effect at a safe stopping point. If interrupted, sign in to the original server and account, check **Installation details** and select **Retry**. After the server confirms the connection, [register a workspace](register-workspace.md).
 
-If the selected organization cannot be verified, installation stops before download. Check that you can access the organization list and still manage that organization, then select **Retry**. Retrying keeps the original organization rather than switching to a personal node.
+If the server denies registration, check your account and permission to manage the selected organization. Once you have access again, select **Retry**. The node stays assigned to the original organization rather than switching to a personal node.
 
 When server management is read-only, new node registration is paused. Once writes are allowed, reopen the installation form or select **Retry** on the unfinished node. Registered nodes can still retry the connection.
 

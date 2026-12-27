@@ -1,14 +1,15 @@
 import type { Session } from 'electron';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { Instance, InstallOwners, OwnerOption } from '../../local-node.ts';
+import type { InstallOwners, OwnerOption } from '../../local-node.ts';
+import { compatible, NoCompatibleVersion } from './runtime.ts';
 import { serverRoot } from '../policy.ts';
-import { bindRegistration, RegistrationReadOnly, type Platform } from './manager.ts';
+import { RegistrationReadOnly, InstallationAccountChanged, type Platform } from './manager.ts';
 
 /** Keep the authenticated session inside the host. Neither renderer receives the grant. */
-export function registration(
-  current: () => { address: string; session?: Session },
-  status: Platform['task']
-): Pick<Platform, 'checkOrganization' | 'token' | 'account' | 'online' | 'remove'> & {
+export function registration(current: () => { address: string; session?: Session }): Pick<
+  Platform,
+  'context' | 'token' | 'online' | 'remove'
+> & {
   owners(server: string): Promise<InstallOwners>;
 } {
   function api(server: string) {
@@ -34,17 +35,20 @@ export function registration(
         },
         body: body ? JSON.stringify(body) : undefined
       });
-      if (!response.ok)
+      if (!response.ok) {
+        const failure = await response.json().catch(() => undefined);
+        const code = failure?.error?.code;
+        if (path === 'organizations' && code === 'RBAC_DENIED') {
+          checkContext();
+          return { organizations: [] };
+        }
         throw Object.assign(Error('SERVER_REQUEST_FAILED'), { status: response.status });
+      }
       const data = response.status === 204 ? {} : await response.json();
-      if (method === 'GET') checkContext();
+      // A grant is consumed by a later local launch, unlike a completed deletion.
+      if (method === 'GET' || path === 'node-registration-tokens') checkContext();
       return data;
     };
-  }
-  async function directory(request: ReturnType<typeof api>) {
-    const { organizations } = await request('organizations');
-    if (!Array.isArray(organizations)) throw Error('INVALID_DIRECTORY');
-    return organizations;
   }
   async function identity(request: ReturnType<typeof api>) {
     const user = await request('auth/me');
@@ -56,25 +60,18 @@ export function registration(
       throw Error('LOGIN_REQUIRED');
     return user;
   }
-  async function account(server: string) {
-    const request = api(server);
-    const user = await identity(request);
+  async function context(request: ReturnType<typeof api>) {
+    const { userId, username, managementWritable } = await identity(request);
     const { serverVersion } = await request('workbench-capabilities');
-    return {
-      userId: user.userId,
-      username: user.username,
-      version: serverVersion,
-      managementWritable: user.managementWritable
-    };
+    return { userId, username, serverVersion, managementWritable: managementWritable !== false };
   }
-  async function mutation(row: Instance, path: string, body?: object) {
-    const request = api(row.server);
-    const { csrfToken } = await request('auth/csrf', 'POST', {});
-    if ((await request('auth/me')).userId !== row.userId) throw Error('ACCOUNT_CHANGED');
-    return request(path, body ? 'POST' : 'DELETE', body, csrfToken);
+  // Online confirmation follows an asynchronous wait. Deletion is a separate operation.
+  // Neither needs a directory or can rely on a previous registration grant.
+  async function checkAccount(request: ReturnType<typeof api>, userId: number) {
+    if ((await request('auth/me')).userId !== userId) throw new InstallationAccountChanged();
   }
   return {
-    account,
+    context: (server) => context(api(server)),
     async owners(server) {
       const request = api(server);
       const user = await identity(request);
@@ -84,11 +81,11 @@ export function registration(
         username: user.username,
         organizations: []
       };
-      if (user.edition !== 'ENTERPRISE' || !['ADMIN', 'ORG_ADMIN'].includes(user.role))
-        return result;
       // The server scopes the directory to the actor. A subtree root may have an invisible parent.
       try {
-        const organizations = await directory(request);
+        const { organizations } = await request('organizations');
+        if (!Array.isArray(organizations)) throw Error('INVALID_DIRECTORY');
+        if (!organizations.length) return result;
         const choices = new Map<number, OwnerOption>();
         for (const { id, name } of organizations) {
           if (
@@ -119,40 +116,46 @@ export function registration(
         latest.edition !== user.edition ||
         latest.organizationId !== user.organizationId
       )
-        throw Error('ACCOUNT_CHANGED');
+        throw new InstallationAccountChanged();
       return result;
     },
-    async checkOrganization(row) {
-      const organizations = await directory(api(row.server));
-      if (!organizations.some(({ id }) => id === row.ownerOrganizationId))
-        throw Error('ORGANIZATION_UNAVAILABLE');
-    },
     async token(row) {
-      const { token } = await mutation(row, 'node-registration-tokens', {
-        displayName: row.name,
-        ownership:
-          row.ownerOrganizationId === undefined
-            ? { ownerType: 'PERSONAL', ownerUserId: row.userId }
-            : { ownerType: 'ORGANIZATION', ownerOrganizationId: row.ownerOrganizationId }
-      });
+      const request = api(row.server);
+      const { csrfToken } = await request('auth/csrf', 'POST', {});
+      // Registration follows a potentially long install. Bind the existing CSRF
+      // exchange and the final account/version check to the same server session.
+      const current = await context(request);
+      if (current.userId !== row.userId) throw new InstallationAccountChanged();
+      if (!current.managementWritable) throw new RegistrationReadOnly();
+      if (!compatible(row.version, current.serverVersion)) throw new NoCompatibleVersion();
+      const { token } = await request(
+        'node-registration-tokens',
+        'POST',
+        {
+          displayName: row.name,
+          ownership:
+            row.ownerOrganizationId === undefined
+              ? { ownerType: 'PERSONAL', ownerUserId: row.userId }
+              : { ownerType: 'ORGANIZATION', ownerOrganizationId: row.ownerOrganizationId }
+        },
+        csrfToken
+      );
       if (typeof token !== 'string' || !token) throw Error('TOKEN_MISSING');
       return token;
     },
-    async online(row) {
+    async online(row, registeredId) {
       const request = api(row.server);
       const deadline = Date.now() + 60000;
       do {
-        const fact = await status(row, 'status');
-        if (fact.nodeId) {
-          bindRegistration(row, fact);
+        const nodeId = await registeredId();
+        if (nodeId) {
           const { nodes } = await request('nodes');
           if (
             nodes.some(
-              (n: { id: string; connected: boolean }) =>
-                n.id === fact.nodeId && n.connected === true
+              (n: { id: string; connected: boolean }) => n.id === nodeId && n.connected === true
             )
           ) {
-            if ((await request('auth/me')).userId !== row.userId) throw Error('ACCOUNT_CHANGED');
+            await checkAccount(request, row.userId);
             return true;
           }
         }
@@ -162,7 +165,10 @@ export function registration(
     },
     async remove(row) {
       if (!row.nodeId || !/^[-\w]+$/.test(row.nodeId)) throw Error('INVALID_NODE');
-      await mutation(row, 'nodes/' + row.nodeId);
+      const request = api(row.server);
+      const { csrfToken } = await request('auth/csrf', 'POST', {});
+      await checkAccount(request, row.userId);
+      await request('nodes/' + row.nodeId, 'DELETE', undefined, csrfToken);
     }
   };
 }
