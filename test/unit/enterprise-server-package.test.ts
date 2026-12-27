@@ -29,9 +29,15 @@ describe('unified Server entry and EE implementation boundary', () => {
   it('declares the EE implementation as an input to the Server image build', () => {
     expect(read('Dockerfile')).toContain('COPY ee/server/package.json ee/server/package.json');
     expect(read('Dockerfile')).toContain('COPY ee/server ee/server');
-    expect(read('Dockerfile').split('FROM dependencies AS server-build')[1]).toContain(
-      'pnpm --filter-prod @myagentroam/server... build'
-    );
+    const stage = read('Dockerfile')
+      .split('FROM dependencies AS server-build')[1]
+      .split('\nFROM ')[0];
+    // Connectors consume Agent types, so the Server build must not clean them again.
+    const builds = stage.split('\n').filter((line) => line.startsWith('RUN pnpm --filter'));
+    expect(builds).toEqual([
+      'RUN pnpm --filter @myagentroam/agent... build',
+      "RUN pnpm --filter-prod @myagentroam/server... --filter '!@myagentroam/agent' build"
+    ]);
   });
 
   it('includes EE package unit tests in product discovery and type checking', () => {
