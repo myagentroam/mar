@@ -21,6 +21,7 @@ COPY packages/web-core/package.json packages/web-core/package.json
 COPY packages/file-preview/package.json packages/file-preview/package.json
 COPY packages/code-editor/package.json packages/code-editor/package.json
 COPY packages/markdown-preview/package.json packages/markdown-preview/package.json
+COPY packages/streaming-ui/package.json packages/streaming-ui/package.json
 COPY packages/mar-ui/package.json packages/mar-ui/package.json
 COPY mar-server/package.json mar-server/package.json
 COPY mar-web-console/package.json mar-web-console/package.json
@@ -39,16 +40,19 @@ COPY packages/protocol packages/protocol
 COPY scripts/clean-build-output.mjs scripts/clean-build-output.mjs
 
 COPY packages/code-navigation packages/code-navigation
+COPY shared shared
 COPY packages/web-core packages/web-core
 COPY packages/file-preview packages/file-preview
 COPY packages/code-editor packages/code-editor
 COPY packages/markdown-preview packages/markdown-preview
+COPY packages/streaming-ui packages/streaming-ui
 COPY packages/mar-ui packages/mar-ui
 COPY ee/web ee/web
 COPY mar-web-console mar-web-console
 COPY docs/help docs/help
 COPY scripts/validate-help-docs.mjs scripts/validate-help-docs.mjs
 COPY scripts/help-anchors.mjs scripts/help-anchors.mjs
+COPY scripts/mini-app-help.mjs scripts/mini-app-help.mjs
 
 RUN pnpm --filter @myagentroam/web-console... build
 
@@ -64,7 +68,8 @@ COPY --from=web-build /workspace/mar-web-console/dist mar-web-console/dist
 COPY scripts/clean-build-output.mjs scripts/clean-build-output.mjs
 
 RUN pnpm --filter @myagentroam/agent... build
-RUN pnpm --filter-prod @myagentroam/server... build
+# Connectors need Agent types at build time. Do not clean them in a concurrent rebuild.
+RUN pnpm --filter-prod @myagentroam/server... --filter '!@myagentroam/agent' build
 RUN --mount=type=cache,id=myagentroam-pnpm-store-v11,target=/root/.local/share/pnpm/store,sharing=locked \
   --mount=type=cache,id=myagentroam-pnpm-cache,target=/root/.cache/pnpm,sharing=locked \
   pnpm --trust-lockfile --filter @myagentroam/server deploy --prod /runtime/server
