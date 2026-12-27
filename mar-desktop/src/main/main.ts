@@ -26,10 +26,27 @@ if (!app.isPackaged)
     'userData',
     join(app.getPath('appData'), 'mar-desktop-dev', process.env.MAR_TEST_RUN_ID || 'default')
   );
-app.setAppUserModelId('org.myagentroam.desktop');
+const appId = 'org.myagentroam.desktop';
+app.setAppUserModelId(appId);
 if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(start);
 function start() {
+  // Windows uses the window icon separately from the executable's Explorer icon.
+  if (process.platform === 'win32') {
+    const icon = join(__dirname, 'logo.png');
+    app.on('browser-window-created', (_, win) => {
+      win.setIcon(icon);
+      // The taskbar group can use the relaunch icon rather than WM_GETICON.
+      if (app.isPackaged)
+        win.setAppDetails({
+          appId,
+          appIconPath: process.execPath,
+          appIconIndex: 0,
+          relaunchCommand: `"${process.execPath}"`,
+          relaunchDisplayName: app.getName()
+        });
+    });
+  }
   const prefs = preferences();
   const locale = app.getLocale().startsWith('zh') ? 'zh-CN' : 'en-US';
   const t = messages[locale];

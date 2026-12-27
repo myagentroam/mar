@@ -1113,6 +1113,52 @@ test(
     await page.waitForSelector('a', { timeout: 5000 });
     assert.equal(await page.evaluate(() => window.cachedAsset), true);
     assert.equal(assets, 1);
+    await page.evaluate(() => {
+      window.states = [];
+      window.stopWatching = window.marDesktop.watchDownloads((state) => window.states.push(state));
+    });
+    await expect
+      .poll(() => page.evaluate(() => window.states[0]))
+      .toEqual({ active: false, failed: false });
+    // Buffered bytes do not imply that the user accepted the Save As dialog.
+    const prompts = await client.evaluate(async ({ webContents, BrowserWindow, dialog }, url) => {
+      const source = webContents.getAllWebContents().find((w) => w.getURL() === url);
+      let update, finish;
+      source.session.emit(
+        'will-download',
+        {},
+        {
+          getFilename: () => 'pending.txt',
+          getSavePath: () => '',
+          getTotalBytes: () => 50,
+          getReceivedBytes: () => 25,
+          on: (_, fn) => {
+            update = fn;
+          },
+          once: (_, fn) => {
+            finish = fn;
+          }
+        },
+        source
+      );
+      update({}, 'progressing');
+      const original = dialog.showMessageBoxSync;
+      let count = 0;
+      dialog.showMessageBoxSync = () => {
+        count++;
+        return 0;
+      };
+      const win = BrowserWindow.fromWebContents(source);
+      try {
+        win.close();
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        dialog.showMessageBoxSync = original;
+        finish({}, 'cancelled');
+      }
+      return count;
+    }, url);
+    assert.equal(prompts, 1);
     await client.evaluate(
       ({ webContents }, [url, path]) => {
         webContents
@@ -1122,17 +1168,11 @@ test(
       },
       [url, join(temp, 'result.txt')]
     );
-    await page.evaluate(() => {
-      window.states = [];
-      window.stopWatching = window.marDesktop.watchDownloads((state) => window.states.push(state));
-    });
-    await expect
-      .poll(() => page.evaluate(() => window.states[0]))
-      .toEqual({ active: false, failed: false });
     await page.click('a[href="/file"]');
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: false, event: 'completed' });
+    assert.equal(await page.evaluate(() => window.states.length), 3);
     assert.deepEqual(await page.evaluate(() => window.states[1]), {
       active: true,
       failed: false,
@@ -1147,6 +1187,7 @@ test(
         .find((p) => p.url().endsWith('#downloads'))
     );
     await initialList.waitForSelector('article[data-state=completed]', { timeout: 5000 });
+    await expect(initialList.locator('article')).toHaveCount(1);
     const icon = initialList.locator('article[data-state=completed] img');
     await expect(icon).toHaveAttribute('src', /^data:image\/png;base64,/);
     assert.equal(await icon.evaluate((image) => image.naturalWidth > 0), true);

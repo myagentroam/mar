@@ -373,3 +373,51 @@ test('Desktop owns local node shortcuts without a Web hook', async (t) => {
     await expect(toolbar.locator('button')).toHaveCount(2);
   }
 });
+
+test('Windows bootstrap fits below the caption before the workbench CSS loads', async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1360, height: 860 },
+    deviceScaleFactor: 1.75
+  });
+  const preload = await readFile(new URL('../dist/remote.cjs', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../../mar-web-console/index.html', import.meta.url), 'utf8');
+  await page.setContent(html.replace(/<script type="module".*?<\/script>/, ''));
+  await page.evaluate((code) => {
+    const webFrame = {
+      insertCSS(css) {
+        const style = document.createElement('style');
+        style.textContent = css;
+        document.head.append(style);
+        return style;
+      },
+      removeInsertedCSS(style) {
+        style.remove();
+      }
+    };
+    new Function('process', 'require', code)(
+      { isMainFrame: true, platform: 'win32', argv: [] },
+      () => ({
+        webFrame,
+        ipcRenderer: {
+          on(channel, fn) {
+            if (channel === 'desktop:caption') window.caption = (height) => fn({}, height);
+          }
+        }
+      })
+    );
+  }, preload);
+  for (const height of [32, 40, 0, 32]) {
+    await page.evaluate((h) => window.caption(h), height);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
+  }
+  await page.evaluate(() => {
+    window.caption(40);
+    document.getElementById('mar-bootstrap').remove();
+    document.body.style.margin = '0';
+    document.getElementById('app').style.height = '150vh';
+    document.scrollingElement.scrollTop = 100;
+  });
+  assert.equal(await page.evaluate(() => scrollY), 100);
+});

@@ -12,6 +12,7 @@ export function downloads(
     number,
     { entry: Entry; source: number; item?: DownloadItem; path?: string }
   >();
+  const pending = new Map<DownloadItem, number>();
   let next = 1;
   let active = 0,
     failed = false;
@@ -26,17 +27,30 @@ export function downloads(
       state: 'progressing'
     };
     const origin = source?.id ?? -1;
-    tasks.set(id, { entry, item, source: origin });
-    active++;
-    notify({ ...status(), event: 'start' });
+    // will-download precedes the save dialog. Buffered bytes are not user consent.
+    pending.set(item, origin);
+    function activate() {
+      if (!pending.delete(item)) return;
+      tasks.set(id, { entry, item, source: origin });
+      active++;
+      notify({ ...status(), event: 'start' });
+    }
     item.on('updated', () => {
+      if (pending.has(item) && item.getSavePath()) activate();
+      if (!tasks.has(id)) return;
       entry.received = item.getReceivedBytes();
       entry.total = item.getTotalBytes();
       changed();
     });
     item.once('done', (_, state) => {
-      if (!tasks.has(id)) return;
-      active--;
+      if (pending.has(item)) {
+        if (state === 'completed') activate();
+        else {
+          pending.delete(item);
+          if (state === 'cancelled') return;
+        }
+      } else if (!tasks.has(id)) return;
+      if (tasks.has(id)) active--;
       if (state === 'interrupted') failed = true;
       notify(
         state === 'completed' && !active && !failed ? { ...status(), event: 'completed' } : status()
@@ -48,7 +62,6 @@ export function downloads(
       tasks.set(id, { entry, source: origin, path });
       changed();
     });
-    changed();
   }
   session.on('will-download', start);
   return {
@@ -59,7 +72,9 @@ export function downloads(
       notify(status());
     },
     entries: () => Array.from(tasks.values(), (t) => t.entry),
+    // Pending saves still belong to the initiating window even before the indicator lights up.
     busy: (id?: number) =>
+      (id === undefined ? pending.size > 0 : Array.from(pending.values()).includes(id)) ||
       Array.from(tasks.values()).some((t) => t.item && (id === undefined || t.source === id)),
     async icon(id: number) {
       const task = tasks.get(id);
@@ -98,8 +113,12 @@ export function downloads(
     },
     dispose() {
       session.off('will-download', start);
-      for (const task of tasks.values()) task.item?.cancel();
+      const waiting = [...pending.keys()];
+      const running = [...tasks.values()];
+      pending.clear();
       tasks.clear();
+      for (const item of waiting) item.cancel();
+      for (const task of running) task.item?.cancel();
     }
   };
 }
