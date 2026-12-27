@@ -48,7 +48,7 @@ export async function published(server: string, signal: AbortSignal) {
     redirect: 'error',
     headers: { accept: 'application/vnd.npm.install-v1+json' }
   });
-  if (!rsp.ok) throw Error('REGISTRY_UNAVAILABLE');
+  if (!rsp.ok) throw Object.assign(Error('REGISTRY_UNAVAILABLE'), { status: rsp.status });
   return selected(Object.keys((await rsp.json()).versions), server);
 }
 export async function archive(
@@ -69,7 +69,7 @@ export async function archive(
     signal: AbortSignal.any([signal, AbortSignal.timeout(300000)]),
     redirect: 'error'
   });
-  if (!res.ok || !res.body) throw Error('DOWNLOAD_FAILED');
+  if (!res.ok || !res.body) throw Object.assign(Error('DOWNLOAD_FAILED'), { status: res.status });
   const total = Number(res.headers.get('content-length')) || undefined;
   let bytes = 0,
     last = 0;
@@ -90,7 +90,8 @@ export async function archive(
       await handle.close();
     }
     report('verify');
-    if (!(await verified(temp))) throw Error('INVALID_ARCHIVE');
+    if (!(await verified(temp)))
+      throw Object.assign(Error('INVALID_ARCHIVE'), { code: 'INVALID_ARCHIVE' });
     await rename(temp, file);
     return file;
   } finally {

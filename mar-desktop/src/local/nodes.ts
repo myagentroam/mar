@@ -10,7 +10,7 @@ import {
   type NodeView,
   type Stage
 } from '../local-node.ts';
-import type { NodeLabels } from '../node-labels.ts';
+import { installationLog, type NodeLabels } from '../node-labels.ts';
 export interface NodeHost {
   manage(c: Command): Promise<NodeView | undefined>;
   listenNodes(fn: (view: NodeView) => void): void;
@@ -408,8 +408,18 @@ export async function renderNodes(
         ),
         el('p', r.roots.join(' · '))
       );
-      if (r.issue || r.stage === 'failed')
-        body.append(el('p', (r.issue ? t[r.issue] + ' · ' : '') + t.issue));
+      if (r.issue || r.stage === 'failed') {
+        const last = r.history.at(-1);
+        // Live manageability can change after the failure. Keep both facts visible.
+        const diagnosis =
+          r.stage === 'failed' && last?.includes(' failed ') ? installationLog(last, t, true) : '';
+        const current =
+          r.issue && (!diagnosis || ['repairUnavailable', 'missing', 'unknown'].includes(r.issue))
+            ? t[r.issue]
+            : '';
+        const summary = [current, diagnosis || t.issue].filter(Boolean).join(' · ');
+        body.append(el('p', summary));
+      }
       if (r.manageable) {
         const commands = controls(
           button(
@@ -456,8 +466,7 @@ export async function renderNodes(
     };
     log.append(el('summary', t.details));
     for (const entry of r.history) {
-      const [time, stage] = entry.split(' ');
-      log.append(el('small', new Date(time).toLocaleTimeString() + '  ' + t[stage as Stage]));
+      log.append(el('small', installationLog(entry, t, true)));
     }
     log.append(button(t.copy, () => send({ kind: 'copy', id }), 'mar-text-action', 'copy'));
     body.append(log);

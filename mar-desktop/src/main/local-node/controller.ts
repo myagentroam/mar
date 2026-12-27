@@ -6,7 +6,7 @@ import { windows } from './windows.ts';
 import { registration } from './server.ts';
 import { serverRoot } from '../policy.ts';
 import type { Command, NodeView } from '../../local-node.ts';
-import type { NodeLabels } from '../../node-labels.ts';
+import { installationLog, type NodeLabels } from '../../node-labels.ts';
 
 /** Only an authenticated local window can submit commands; the remote bridge is open-only. */
 export function localNodes(
@@ -90,7 +90,10 @@ export function localNodes(
       if (c.kind === 'action' || c.kind === 'copy') {
         const row = manager.list().find((r) => r.id === c.id);
         if (!row) throw Error('MISSING_INSTANCE');
-        if (c.kind !== 'action') clipboard.writeText(row.history.join('\n'));
+        if (c.kind !== 'action')
+          clipboard.writeText(
+            row.history.map((entry) => installationLog(entry, labels)).join('\n')
+          );
         else {
           if (
             ['stop', 'restart', 'repair', 'remove'].includes(c.action) &&

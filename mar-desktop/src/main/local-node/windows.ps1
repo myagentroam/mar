@@ -67,6 +67,23 @@ WScript.Quit shell.Run(command, 0, True)
   if ($request.auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }
   Register-ScheduledTask @argsMap | Out-Null
 }
+# Windows PowerShell 5.1 turns redirected stderr (even npm notices) into errors.
+# Scope Continue to the child only. Across UAC only the process exit code survives.
+function InvokeInstaller([int]$step, [string[]]$arguments) {
+  $ErrorActionPreference = 'Continue'
+  $global:LASTEXITCODE = $null
+  & $node @arguments 2>&1 | ForEach-Object {
+    if ($step -eq 45) {
+      if ("$_" -cmatch '^NODE_FFMPEG_(INSTALL_FAILED|UNAVAILABLE):') { $step = 43 }
+      elseif ("$_" -cmatch '^NODE_WEB_BROWSER_INSTALL_FAILED:') { $step = 44 }
+    }
+  }
+  if ($null -eq $LASTEXITCODE) { exit ($step * 1000 + 999) }
+  if ($LASTEXITCODE -ne 0) {
+    $code = if ($LASTEXITCODE -in 1..997) { $LASTEXITCODE } else { 998 }
+    exit ($step * 1000 + $code)
+  }
+}
 function InstallPackage {
   if ($request.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
   New-Item -ItemType Directory -Path $base -Force | Out-Null
@@ -109,12 +126,10 @@ function InstallPackage {
     $env:npm_config_userconfig = Join-Path $base 'managed.npmrc'
     $env:npm_config_globalconfig = Join-Path $base 'global.npmrc'
     $npm = Join-Path $runtime 'node_modules\npm\bin\npm-cli.js'
-    & $node $npm install --prefix $stage --ignore-scripts --no-audit --no-fund "@myagentroam/node@$($request.version)" *> $null
-    if ($LASTEXITCODE) { throw 'Install failed' }
-    & $node $npm rebuild --prefix $stage node-pty *> $null
-    if ($LASTEXITCODE) { throw 'Native module unavailable' }
-    & $node (Join-Path $stage 'node_modules\@myagentroam\node\scripts\install-web-browser.mjs') *> $null
-    if ($LASTEXITCODE) { throw 'Runtime preparation failed' }
+    $env:npm_config_update_notifier = 'false'
+    InvokeInstaller 41 @($npm, 'install', '--prefix', $stage, '--ignore-scripts', '--no-audit', '--no-fund', "@myagentroam/node@$($request.version)")
+    InvokeInstaller 42 @($npm, 'rebuild', '--prefix', $stage, 'node-pty')
+    InvokeInstaller 45 @((Join-Path $stage 'node_modules\@myagentroam\node\scripts\install-web-browser.mjs'))
     Set-Location -LiteralPath $base
     if (Test-Path -LiteralPath $prefix) { Remove-Item -LiteralPath $prefix -Recurse -Force }
     Move-Item -LiteralPath $stage -Destination $prefix

@@ -26,7 +26,8 @@ export function registration(
         },
         body: body ? JSON.stringify(body) : undefined
       });
-      if (!response.ok) throw Error('SERVER_REQUEST_FAILED');
+      if (!response.ok)
+        throw Object.assign(Error('SERVER_REQUEST_FAILED'), { status: response.status });
       return response.status === 204 ? {} : await response.json();
     };
   }

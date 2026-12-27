@@ -40,6 +40,22 @@ export const nodeLabels = {
     retry: 'Retry',
     cancel: 'Cancel installation',
     background: 'Run in background',
+    sessionCheck: 'Sign in to the original server with the original account and retry.',
+    taskCheck: 'Check access to Windows Task Scheduler and the local node configuration.',
+    registry: 'Package lookup failed. Check access to registry.npmjs.org and its certificate.',
+    npmInstall: 'npm install failed. Check registry.npmjs.org access and free disk space.',
+    ptyBuild:
+      'node-pty rebuild failed. Check Windows security software for blocked native modules.',
+    ffmpeg: 'FFmpeg preparation failed. Check GitHub release download access and file permissions.',
+    chromium: 'Chromium preparation failed. Check Playwright download access and disk space.',
+    mediaSetup: 'Runtime preparation failed. Check FFmpeg and Chromium downloads and permissions.',
+    saveState: 'Cannot save installation state. Check disk space and write permissions.',
+    runtimeCheck: 'Check nodejs.org access, free space and the downloaded Node.js archive.',
+    packageCheck: 'Check local installation folder permissions, disk space and files in use.',
+    permissionCheck:
+      'Approve the Windows administrator prompt with the same account. Check folder permissions.',
+    onlineCheck: 'Check the local node logs and server certificate before retrying the connection.',
+    registrationCheck: 'Check node registration permissions and Windows Task Scheduler.',
     copy: 'Copy installation log',
     details: 'Installation details',
     removeHint:
@@ -118,6 +134,20 @@ export const nodeLabels = {
     retry: '重试',
     cancel: '取消安装',
     background: '后台运行',
+    sessionCheck: '请在原服务器重新登录原账号，再重试。',
+    taskCheck: '请检查 Windows 任务计划程序和本机节点配置的读取权限。',
+    registry: '查询节点包失败。请检查能否访问 registry.npmjs.org 及其证书是否受信。',
+    npmInstall: 'npm install 失败。请检查 registry.npmjs.org 访问和磁盘空间。',
+    ptyBuild: 'node-pty 重建失败。请检查 Windows 安全软件是否拦截了原生模块。',
+    ffmpeg: 'FFmpeg 准备失败。请检查 GitHub 发布文件下载和本机文件权限。',
+    chromium: 'Chromium 准备失败。请检查 Playwright 下载网络及磁盘空间。',
+    mediaSetup: '运行依赖准备失败。请检查 FFmpeg 和 Chromium 下载及文件权限。',
+    saveState: '无法保存安装状态。请检查磁盘空间和写入权限。',
+    runtimeCheck: '请检查 nodejs.org 访问、磁盘空间和 Node.js 下载文件。',
+    packageCheck: '请检查安装目录权限、磁盘空间及文件占用。',
+    permissionCheck: '请使用同一账号确认 Windows 管理员提示，并检查目录权限。',
+    onlineCheck: '请查看本机节点运行日志并检查服务器证书，再重试连接。',
+    registrationCheck: '请检查节点注册权限及 Windows 任务计划程序。',
     copy: '复制安装日志',
     details: '安装详情',
     removeHint: '将中断运行中的任务，移除启动任务和连接凭据，不删除项目目录。',
@@ -158,3 +188,14 @@ export const nodeLabels = {
   }
 };
 export type NodeLabels = (typeof nodeLabels)['en-US'];
+
+// Older installations only recorded a timestamp and stage. Keep those entries readable.
+export function installationLog(entry: string, labels: NodeLabels, localTime = false) {
+  const [time, stage, reason, ...facts] = entry.split(' ');
+  const label = (key: string) =>
+    Object.hasOwn(labels, key) ? labels[key as keyof NodeLabels] : key;
+  const stamp = localTime ? new Date(time).toLocaleTimeString() : time;
+  const diagnosis = stage === 'failed' && reason ? label(reason) : reason;
+  const code = !localTime && stage === 'failed' && reason ? '[' + reason + ']' : '';
+  return [stamp, label(stage), code, diagnosis, ...facts].filter(Boolean).join(' · ');
+}

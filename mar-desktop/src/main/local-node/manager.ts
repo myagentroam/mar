@@ -1,3 +1,5 @@
+import { failureDetail } from './diagnostics.ts';
+import type { NodeLabels } from '../../node-labels.ts';
 import { compatible, validVersion, NoCompatibleVersion, requirePrivateRuntime } from './runtime.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
@@ -172,25 +174,42 @@ export function createManager(host: Platform) {
     const controller = new AbortController();
     jobs.set(r.id, controller);
     const { signal } = controller;
+    let step: keyof NodeLabels = 'queued';
+    let detail = '',
+      targetVersion = '';
     function report(stage: Stage, bytes?: number, total?: number, speed?: number) {
-      if (stage !== r.stage || !r.history.length)
-        r.history = [...r.history.slice(-39), new Date().toISOString() + ' ' + stage];
+      const newFailure = stage === 'failed' && !r.history.at(-1)?.endsWith(' failed ' + detail);
+      if (stage !== r.stage || !r.history.length || newFailure) {
+        const context = stage === 'failed' ? detail : stage === 'package' ? targetVersion : '';
+        r.history = [
+          ...r.history.slice(-39),
+          [new Date().toISOString(), stage, context].filter(Boolean).join(' ')
+        ];
+      }
+      step = stage;
       Object.assign(r, { stage, bytes, total, speed });
       host.changed();
     }
     r.issue = undefined;
     report('queued');
     async function serverVersion() {
+      step = 'sessionCheck';
       const account = await host.account(r.server);
       if (account.userId !== r.userId) {
         r.issue = 'account';
         throw Error('ACCOUNT_CHANGED');
       }
+      step = r.stage;
       return account.version;
+    }
+    async function checkpoint() {
+      step = 'saveState';
+      await save(r);
+      step = r.stage;
     }
     async function confirmConnection() {
       report('connect');
-      await save(r);
+      await checkpoint();
       if (!(await host.online(r))) throw Error('UNCONFIRMED');
       await inspect(r);
       if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
@@ -207,6 +226,7 @@ export function createManager(host: Platform) {
       }
       if (!compatible(r.version, ceiling)) throw new NoCompatibleVersion();
       if (!fact.running) {
+        step = 'taskCheck';
         const result = await host.task(r, 'start');
         r.running = result.running;
         bindRegistration(r, result);
@@ -220,12 +240,15 @@ export function createManager(host: Platform) {
       try {
         signal.throwIfAborted();
         report('check');
-        if (!r.connectionPending || repair) await save(r);
+        if (!r.connectionPending || repair) await checkpoint();
         const ceiling = await serverVersion();
+        if (validVersion(ceiling)) r.history[r.history.length - 1] += ' server=' + ceiling;
+        step = 'taskCheck';
         let fact = await inspect(r);
         if (shouldResume()) return await resumeConnection(ceiling, fact);
         existingVerified = !!r.nodeId && !fact.missing;
         // The manifest describes the bootstrap, not the current server ceiling.
+        step = 'registry';
         const target =
           repair || fact.pending || !fact.running
             ? await host.published(ceiling, signal)
@@ -234,6 +257,7 @@ export function createManager(host: Platform) {
         if (target && (repair || fact.pending || r.nodeId || r.connectionPending)) {
           // Registry lookup can outlive the session or a pending registration.
           const current = await serverVersion();
+          step = 'taskCheck';
           fact = await inspect(r);
           if (shouldResume()) return await resumeConnection(current, fact);
           if (!compatible(target, current)) throw new NoCompatibleVersion();
@@ -243,6 +267,7 @@ export function createManager(host: Platform) {
         // recovery, stop the pending attempt and reread the atomic config before issuing another.
         if ((repair || fact.pending) && fact.running) {
           repairTouched ||= repair;
+          step = 'taskCheck';
           await host.task(r, 'stop');
           fact = await inspect(r);
           if (fact.running) throw Error('STOP_UNCONFIRMED');
@@ -252,6 +277,8 @@ export function createManager(host: Platform) {
         if (target && !fact.running) {
           repairTouched ||= repair;
           if (repair) r.connectionPending = false;
+          targetVersion = '@myagentroam/node@' + target;
+          step = 'runtime';
           await host.prepare({ ...r, version: target }, signal, report, repair);
           r.version = target;
           signal.throwIfAborted();
@@ -260,7 +287,7 @@ export function createManager(host: Platform) {
         // The Node can persist its identity even if the launch response never arrives.
         r.connectionPending = true;
         report('register');
-        await save(r);
+        await checkpoint();
         const current = await serverVersion();
         if (!fact.running && !compatible(r.version, current)) throw new NoCompatibleVersion();
         if (!fact.running) {
@@ -273,6 +300,7 @@ export function createManager(host: Platform) {
         await confirmConnection();
       } catch (error) {
         if (error instanceof NoCompatibleVersion) r.issue = 'incompatible';
+        detail = failureDetail(step, error, r.issue);
         if (signal.aborted && r.canCancel) {
           try {
             // Elevated installs cannot create files until the permission stage.
@@ -306,7 +334,8 @@ export function createManager(host: Platform) {
         report('failed');
       } finally {
         if (rows.has(r.id))
-          await save(r).catch(() => {
+          await save(r).catch((error) => {
+            detail = failureDetail('saveState', error, undefined);
             r.issue = 'unknown';
             report('failed');
           });

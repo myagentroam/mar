@@ -87,6 +87,10 @@ test('local-only installer follows event-first progress, background and removal 
           Object.assign(state.items[0], {
             stage: 'failed',
             issue: 'connect',
+            history: [
+              '2026-12-27T15:10:13.929Z queued',
+              '2026-12-27T15:12:19.413Z failed onlineCheck HTTP=503'
+            ],
             running: true,
             nodeId: 'n',
             manageable: true
@@ -118,6 +122,7 @@ test('local-only installer follows event-first progress, background and removal 
           Object.assign(state.items[0], {
             stage: 'failed',
             issue: 'repairUnavailable',
+            history: ['2026-12-27T15:12:19.413Z failed registry TIMEOUT'],
             running: false,
             manageable: true
           });
@@ -238,6 +243,13 @@ test('local-only installer follows event-first progress, background and removal 
         timeout: 500
       });
       await page.evaluate(() => window.notConfirmed());
+      await expect(page.locator('.nodes p').filter({ hasText: 'HTTP=503' })).toBeVisible();
+      await page.locator('.nodes details summary').click();
+      await expect(page.locator('.nodes details small').first()).toContainText(/Queued|排队中/);
+      await expect(page.locator('.nodes details small').last()).toContainText(
+        /服务器证书|server certificate/
+      );
+      await page.locator('.nodes details summary').click();
       await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible({
         timeout: 1000
       });
@@ -255,6 +267,9 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
       await page.getByRole('status').evaluate((element) => (element.textContent = 'kept status'));
       await page.evaluate(() => window.preflightFailed());
+      await expect(page.locator('.nodes p').filter({ hasText: 'TIMEOUT' })).toContainText(
+        /本机托管安装仍在|managed installation is still present/i
+      );
       await expect(page.getByRole('status')).toHaveText('kept status');
       await expect(page.getByRole('button', { name: /^(Start|启动)$/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();

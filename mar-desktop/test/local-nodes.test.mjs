@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManager } from '../src/main/local-node/manager.ts';
@@ -881,4 +881,74 @@ test('a pending node that completes registration during version lookup is not st
     []
   );
   assert.equal(next.list()[0].stage, 'ready');
+});
+
+test('installation history distinguishes lookup and package failures without logging raw errors', async (t) => {
+  const { host, manager } = await fixture(t);
+  host.published = async () => {
+    throw Object.assign(Error('private-token'), { cause: { code: 'ETIMEDOUT' } });
+  };
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.match(manager.list()[0].history.at(-1), /failed registry ETIMEDOUT/);
+  host.published = async () => '0.20.10';
+  host.prepare = async (_, signal, report) => {
+    report('package');
+    throw Object.assign(Error('private-token'), { code: 43001, stderr: 'private-token' });
+  };
+  await manager.action(id, 'retry');
+  await manager.idle();
+  const restored = createManager(host);
+  await restored.restore();
+  const history = restored.list()[0].history;
+  assert.match(history.at(-1), /failed ffmpeg exit=1/);
+  assert.match(history.join(' '), /@myagentroam\/node@0.20.10/);
+  assert.doesNotMatch(history.join(' '), /private-token/);
+});
+
+import { failureDetail } from '../src/main/local-node/diagnostics.ts';
+import { installationLog, nodeLabels } from '../src/node-labels.ts';
+test('elevated installation retains child exit codes and localized guidance in copied logs', () => {
+  for (const [code, step] of [
+    [41001, 'npmInstall'],
+    [42002, 'ptyBuild'],
+    [43001, 'ffmpeg'],
+    [44001, 'chromium'],
+    [45003, 'mediaSetup']
+  ]) {
+    const detail = failureDetail('permission', { code }, undefined);
+    assert.equal(detail, step + ' exit=' + (code % 1000));
+    for (const labels of Object.values(nodeLabels)) {
+      const line = installationLog('2026-12-27T15:12:19.413Z failed ' + detail, labels);
+      assert.ok(line.includes(labels[step]));
+      assert.ok(line.includes('[' + step + ']'));
+    }
+  }
+  assert.equal(failureDetail('registry', { status: 503 }, undefined), 'registry HTTP=503');
+  assert.equal(failureDetail('taskCheck', { code: 'private-token' }, undefined), 'taskCheck');
+});
+
+test('a fetch timeout is not reported as a Windows process exit', () => {
+  assert.equal(
+    failureDetail('registry', new DOMException('timeout', 'TimeoutError'), undefined),
+    'registry TIMEOUT'
+  );
+});
+
+test('registration checkpoint failures identify storage, not registration, and keep the original failure', async (t) => {
+  for (const failPackage of [false, true]) {
+    const { host, manager, events } = await fixture(t);
+    host.prepare = async (row, signal, report) => {
+      report('package');
+      await mkdir(join(host.root, row.id, 'instance.tmp'));
+      if (failPackage) throw Object.assign(Error('private-token'), { code: 41001 });
+    };
+    await manager.install(input);
+    await manager.idle();
+    const { history } = manager.list()[0];
+    assert.match(history.at(-1), /failed saveState/);
+    if (failPackage) assert.match(history.at(-2), /failed npmInstall exit=1/);
+    else assert.match(history.at(-2), / register$/);
+    assert.ok(!events.includes('start'));
+  }
 });
