@@ -54,7 +54,7 @@ Installation and repair require server version 0.20.10 or later and a published 
 
 **Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Approve Windows prompts only for the intended account and server. The node validates its own connection and may reject a certificate accepted by Desktop.
 
-1. Sign in and open **More → Local nodes → Install node**. You can also open **Local nodes** from the server address window without signing in to manage existing installations.
+1. Sign in and open **More → Local nodes → Install node**. To manage existing installations without signing in, open **Local nodes** in the startup window before your first connection or after a connection failure.
 2. Check the server, name your personal node and select at least one folder for workspace registration. Choose whether to start it at Windows sign-in and select **Install and connect**. You do not need a system installation of Node.js.
 3. Closing the Local nodes dialog keeps installation running while Desktop remains open. Select the node to check progress. Cancellation before registration takes effect at a safe stopping point. If interrupted, sign in to the original server and account, check **Installation details** and select **Retry**. After the server confirms the connection, [register a workspace](register-workspace.md).
 

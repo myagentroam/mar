@@ -7,6 +7,59 @@
   --mar-ui-radius-control: 6px;
   --mar-ui-radius-selection: 8px;
 }
+/* Local controls inherit the resolved panel, not the standalone system-gray palette. */
+:root[data-host-palette] {
+  --mar-ui-fill-soft: color-mix(in srgb, var(--mar-ui-bg-panel), var(--mar-ui-text-primary) 5%);
+  --mar-ui-fill-row-hover: color-mix(
+    in srgb,
+    var(--mar-ui-bg-panel),
+    var(--mar-ui-text-primary) 10%
+  );
+  --mar-ui-fill-selection: color-mix(
+    in srgb,
+    var(--mar-ui-bg-panel),
+    var(--mar-ui-text-primary) 15%
+  );
+  --mar-ui-text-secondary: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 80%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-text-muted: color-mix(in srgb, var(--mar-ui-text-primary) 65%, var(--mar-ui-bg-panel));
+  --mar-ui-text-disabled: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 46%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-border-subtle: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 12%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-border-default: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 20%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-border-medium: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 35%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-border-strong: color-mix(
+    in srgb,
+    var(--mar-ui-text-primary) 52%,
+    var(--mar-ui-bg-panel)
+  );
+  --mar-ui-control-focus: color-mix(
+    in srgb,
+    var(--mar-ui-control-primary-bg) 65%,
+    var(--mar-ui-text-primary)
+  );
+  --mar-ui-form-border-focus: var(--mar-ui-control-focus);
+  --mar-ui-action-hover-overlay: color-mix(in srgb, var(--mar-ui-text-primary) 10%, transparent);
+  --mar-ui-overlay-row-hover: var(--mar-ui-fill-row-hover);
+}
 body {
   font: var(--mar-ui-font-size-body)/1.5 system-ui;
   background: var(--mar-ui-bg-page);
@@ -50,13 +103,13 @@ footer {
   justify-content: flex-end;
   gap: 8px;
 }
-#setup footer button {
+#setup footer button:not(.setup-nodes) {
   min-width: 64px;
 }
 .mar-ui-dialog__footer .remove-node {
   margin-inline-end: auto;
 }
-footer .setup-nodes {
+#setup footer .setup-nodes {
   margin-inline-end: auto;
   padding-inline: 0;
   border: none;
@@ -74,8 +127,7 @@ footer .setup-nodes {
 label {
   font-weight: 500;
 }
-.nodes input,
-button {
+button:where(:not(.mar-ui-button)) {
   font: inherit;
   color: inherit;
   border: 1px solid var(--mar-ui-border-default);
@@ -85,20 +137,21 @@ button {
   padding: 2px 10px;
   font-size: var(--mar-ui-font-size-control);
 }
-.nodes input {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
+.node-name-field {
   margin-top: 6px;
 }
 button {
   cursor: pointer;
 }
 
-:focus-visible:not(.mar-ui-field-frame__control) {
+:focus-visible:not(.mar-ui-field-frame__control, .mar-ui-button, .mar-ui-dialog, dialog) {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: 2px;
 }
+.nodes button:focus-visible {
+  outline-offset: -2px;
+}
+
 article {
   display: flex;
   align-items: center;
@@ -229,7 +282,7 @@ progress::-webkit-progress-value {
 .nodes header,
 .nodes footer,
 .nodes label:has(input),
-.nodes form div > div {
+.nodes .node-roots > div {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -253,6 +306,18 @@ progress::-webkit-progress-value {
 .nodes .empty-state {
   text-align: center;
 }
+.nodes input[type='checkbox']:focus-visible {
+  outline: none;
+}
+.nodes label:has(input[type='checkbox']:focus-visible) {
+  outline: 2px solid var(--mar-ui-control-focus);
+  outline-offset: -2px;
+  border-radius: var(--mar-ui-radius-control);
+}
+.nodes label:has(input[type='checkbox']) {
+  width: fit-content;
+  padding: 4px;
+}
 .nodes input[type='checkbox'] {
   width: 15px;
   min-height: 15px;
@@ -263,12 +328,6 @@ progress::-webkit-progress-value {
 .nodes label:has(input) {
   margin-block-start: 1rem;
   font-weight: 400;
-}
-#setup button[type='submit'],
-.nodes .primary {
-  background: var(--mar-ui-primary-button-bg);
-  color: var(--mar-ui-primary-button-fg);
-  border-color: var(--mar-ui-primary-button-border);
 }
 button:not(.mar-ui-button):disabled {
   opacity: 0.6;
@@ -349,25 +408,13 @@ button:not(.mar-ui-button):disabled {
 }
 .nodes .mar-text-action {
   border: 0;
-  padding: 0;
+  padding: 0 4px;
   min-height: 28px;
 }
-#setup button[type='submit']:enabled:hover,
-.nodes .primary:enabled:hover {
-  background: var(--mar-ui-primary-button-hover);
-  border-color: var(--mar-ui-primary-button-border);
-}
-#setup button[type='submit']:enabled:active,
-.nodes .primary:enabled:active {
-  background: var(--mar-ui-primary-button-active);
-  border-color: var(--mar-ui-primary-button-border);
-}
-#setup #cancel:enabled:hover,
 .nodes .secondary:enabled:hover {
   background: var(--mar-ui-fill-row-hover);
   border-color: var(--mar-ui-border-medium);
 }
-#setup #cancel:enabled:active,
 .nodes .secondary:enabled:active {
   background: var(--mar-ui-fill-selection);
 }
@@ -426,7 +473,6 @@ main:has(> #setup:not([hidden])) {
 }
 #server-address {
   margin-top: 4px;
-  --mar-ui-form-border-focus: var(--mar-ui-input-border-focus);
 }
 #server-address * {
   box-sizing: border-box;
@@ -435,8 +481,8 @@ main:has(> #setup:not([hidden])) {
   border-end-start-radius: 0;
   border-end-end-radius: 0;
   box-shadow:
-    inset 1px 1px var(--mar-ui-input-border-focus),
-    inset -1px 0 var(--mar-ui-input-border-focus),
+    inset 1px 1px var(--mar-ui-form-border-focus),
+    inset -1px 0 var(--mar-ui-form-border-focus),
     inset 0 -1px var(--mar-ui-border-default);
 }
 #server-address .mar-ui-select__popup {
@@ -446,8 +492,8 @@ main:has(> #setup:not([hidden])) {
   border-radius: 0 0 var(--mar-ui-radius-control) var(--mar-ui-radius-control);
   background: var(--mar-ui-bg-panel);
   box-shadow:
-    inset 1px -1px var(--mar-ui-input-border-focus),
-    inset -1px 0 var(--mar-ui-input-border-focus);
+    inset 1px -1px var(--mar-ui-form-border-focus),
+    inset -1px 0 var(--mar-ui-form-border-focus);
   transition: none;
   translate: none;
   --mar-ui-menu-inset: 4px;
@@ -479,7 +525,8 @@ main:has(> #setup:not([hidden])) {
   text-overflow: ellipsis;
 }
 
-body:has(dialog) {
+body:has(dialog),
+body:has(main[hidden]) {
   background: transparent;
 }
 

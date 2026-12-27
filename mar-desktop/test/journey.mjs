@@ -53,6 +53,14 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(form.locator('html')).toHaveAttribute('data-theme', 'dark');
   await form.emulateMedia({ colorScheme: 'light' });
   await expect(form.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+  await expect(form.locator('footer .mar-ui-button')).toHaveCount(3);
+  await form.locator('.setup-nodes').hover();
+  await expect(form.locator('.setup-nodes')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  assert.equal(
+    await form.evaluate(() => document.documentElement.scrollHeight <= innerHeight),
+    true
+  );
+  await form.screenshot({ path: 'test/runs/' + id + '/startup.png' });
   const startupSize = await form.evaluate(() => [innerWidth, innerHeight]);
   const nodeOpening = client.waitForEvent('window', { timeout: 5000 });
   await form.click('.setup-nodes');
@@ -416,6 +424,23 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const nodeMenu = await activeMenu();
   assert.equal(nodeMenu, popup);
   await expect(nodeMenu.locator('button').first()).toBeFocused();
+  await client.context().addInitScript(() => {
+    if (location.search !== '?embedded') return;
+    document.addEventListener('animationstart', (event) => {
+      if (event.pseudoElement || !event.animationName.includes('mar-dialog-in')) return;
+      const dialog = event.target;
+      function sample() {
+        const opacity = Number(getComputedStyle(dialog).opacity);
+        if (opacity > 0 && opacity < 1 && document.hasFocus()) window.seenEntry = true;
+        else if (dialog.open && opacity < 1) requestAnimationFrame(sample);
+      }
+      sample();
+    });
+  });
+  const checkEntry = async (panel) => {
+    if (await panel.evaluate(() => matchMedia('(prefers-reduced-motion: no-preference)').matches))
+      await expect.poll(() => panel.evaluate(() => window.seenEntry)).toBe(true);
+  };
   const manageOpening = client.waitForEvent('window', { timeout: 5000 });
   await nodeMenu.getByRole('menuitem', { name: /Local nodes|本机节点/ }).click({ timeout: 3000 });
   const manage = await manageOpening;
@@ -450,6 +475,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       dark ? 'rgb(35, 52, 69)' : 'rgb(255, 255, 255)'
     );
   };
+  await checkEntry(manage);
   await recolor(manage, false);
   await recolor(manage, true);
   await inWorkbench('#nodes');
@@ -561,6 +587,17 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => nextList.isClosed()).toBe(true);
   assert.equal(motion.length, 7);
   async function cancelSetup(panel) {
+    const motionEnabled = await panel.evaluate(() => {
+      document.addEventListener('animationstart', (event) => {
+        if (!event.pseudoElement && event.animationName.includes('mar-dialog-out'))
+          console.info('setup-exit');
+      });
+      return matchMedia('(prefers-reduced-motion: no-preference)').matches;
+    });
+    const exits = [];
+    panel.on('console', (message) => {
+      if (message.text() === 'setup-exit') exits.push(message.text());
+    });
     const closed = panel.waitForEvent('close', { timeout: 3000 });
     await panel
       .locator('#cancel')
@@ -569,8 +606,16 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
         if (!panel.isClosed()) throw error;
       });
     await closed;
+    assert.equal(exits.length, motionEnabled ? 1 : 0);
   }
   const expanded = await show();
+  await checkEntry(expanded);
+  await recolor(expanded, true);
+  await expanded.locator('#cancel').hover();
+  await expect(expanded.locator('#cancel')).not.toHaveCSS('background-color', 'rgb(46, 46, 46)');
+  await expanded
+    .locator('.mar-ui-dialog')
+    .screenshot({ path: 'test/runs/' + id + '/change-server.png' });
   const addressField = expanded.getByRole('combobox');
   const height = () =>
     expanded.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height));
@@ -579,21 +624,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await addressField.click();
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
   await addressField.fill('http');
-  const nestedOpening = client.waitForEvent('window', { timeout: 3000 });
-  await expanded.locator('.setup-nodes').click();
-  const nested = await nestedOpening;
-  await expect(nested.getByRole('dialog')).toBeVisible();
-  await inWorkbench('#nodes');
-  await expect
-    .poll(() =>
-      client.evaluate(
-        ({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows()[0].contentView.children.filter((v) => v.getVisible()).length
-      )
-    )
-    .toBe(1);
-  await nested.keyboard.press('Escape');
-  await expect.poll(() => nested.isClosed()).toBe(true);
+  await expect(expanded.locator('.mar-ui-dialog__footer button')).toHaveCount(2);
+  await expect(expanded.locator('.setup-nodes')).toHaveCount(0);
+  assert.equal(await expanded.evaluate(() => typeof window.localDesktop.showNodes), 'undefined');
   await expect.poll(() => expanded.evaluate(() => document.hasFocus())).toBe(true);
   await expect(addressField).toHaveValue('http');
   const checkPrimary = async () => {
@@ -702,6 +735,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(cancel.getByRole('option')).toHaveCount(0);
   await expect(cancel.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
   assert.ok(!page.isClosed());
+  await cancel.emulateMedia({ reducedMotion: 'reduce' });
   await cancelSetup(cancel);
   await expect.poll(() => cancel.isClosed()).toBe(true);
   assert.ok(!page.isClosed());

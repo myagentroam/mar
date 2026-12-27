@@ -28,7 +28,8 @@ const host = (
   window as Window & {
     localDesktop?: NodeHost & {
       onPalette(fn: (colors?: Palette) => void): void;
-      showNodes(): void;
+      showNodes?(): void;
+      whenAttached(): Promise<void>;
       historyHeight(height: number): void;
       forget(value: string): Promise<string[]>;
       init(): Promise<LocalState>;
@@ -53,6 +54,7 @@ function size(bytes: number) {
 const system = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(colors?: Palette) {
   const root = document.documentElement;
+  root.toggleAttribute('data-host-palette', !!colors);
   root.dataset.theme = (colors?.dark ?? system.matches) ? 'dark' : '';
   for (const [key, value] of Object.entries({
     'bg-page': colors?.page,
@@ -105,35 +107,32 @@ async function start() {
   system.addEventListener('change', () => applyTheme(palette));
   const embedded = location.search === '?embedded';
   const main = document.querySelector('main')!;
-  function dismiss() {
-    if (embedded) host.dismiss();
+  const open = shallowRef(false);
+  function cancel() {
+    if (embedded) open.value = false;
     else window.close();
   }
   const title = shallowRef(location.hash === '#nodes' ? nodeLabels[state.locale].title : t.change);
   const submitText = shallowRef(failed ? t.retry : t.connect);
   const submitting = shallowRef(false);
   const footer = shallowRef<() => VNode[]>(() => []);
+  function connectionActions() {
+    return [
+      h(MarButton, { id: 'cancel', onClick: cancel }, () => t.cancel),
+      h(
+        MarButton,
+        { nativeType: 'submit', form: 'setup', type: 'primary', disabled: submitting.value },
+        () => submitText.value
+      )
+    ];
+  }
   if (embedded && location.hash !== '#downloads') {
     const nodes = location.hash === '#nodes';
     main.querySelector('footer')!.remove();
-    if (!nodes)
-      footer.value = () => [
-        h(
-          MarButton,
-          { text: true, class: 'setup-nodes', onClick: () => host.showNodes() },
-          () => nodeLabels[state.locale].title
-        ),
-        h(MarButton, { id: 'cancel', onClick: dismiss }, () => t.cancel),
-        h(
-          MarButton,
-          { nativeType: 'submit', form: 'setup', type: 'primary', disabled: submitting.value },
-          () => submitText.value
-        )
-      ];
+    if (!nodes) footer.value = connectionActions;
     const root = document.createElement('div');
     document.body.append(root);
     main.querySelector('h1')!.remove();
-    const open = shallowRef(true);
     const app = createApp(() =>
       h(
         MarDialog,
@@ -146,7 +145,7 @@ async function start() {
           'onUpdate:modelValue': (value: boolean) => {
             open.value = value;
           },
-          onClosed: dismiss
+          onClosed: () => host.dismiss()
         },
         {
           footer: () => footer.value(),
@@ -161,8 +160,15 @@ async function start() {
     );
     app.provide(marUiLocaleKey, shallowRef({ 'zh-CN': zh, 'en-US': en }[state.locale]));
     app.mount(root);
+    await host.whenAttached();
+    // Present the transparent view before MarDialog starts its top-layer animation.
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    open.value = true;
     await nextTick();
   }
+  main.hidden = false;
   if (location.hash === '#nodes') {
     return renderNodes(
       host,
@@ -272,21 +278,19 @@ async function start() {
     return;
   }
   const form = document.querySelector('form')!;
-  const button = form.querySelector<HTMLButtonElement>('button[type=submit]');
   if (!embedded) {
     document.getElementById('version')!.textContent = 'v' + state.version;
-    const cancel = document.getElementById('cancel')!;
-    cancel.textContent = t.cancel;
-    cancel.onclick = dismiss;
+    createApp(() => [
+      h(
+        MarButton,
+        { text: true, class: 'setup-nodes mar-text-action', onClick: () => host.showNodes?.() },
+        () => nodeLabels[state.locale].title
+      ),
+      ...connectionActions()
+    ]).mount(form.querySelector('footer')!);
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.isComposing) window.close();
     });
-    const nodes = document.createElement('button');
-    nodes.type = 'button';
-    nodes.className = 'setup-nodes mar-text-action';
-    nodes.textContent = nodeLabels[state.locale].title;
-    nodes.onclick = () => host.showNodes();
-    form.querySelector('footer')!.prepend(nodes);
   }
   const intro = document.getElementById('setup-intro')!;
   intro.textContent = t.setupIntro;
@@ -301,18 +305,15 @@ async function start() {
   }
   const input = serverHistory(form, state, host.forget, host.historyHeight);
   input.focus();
-  if (button) button.textContent = submitText.value;
   feedback(failed ? t.failed : hint, failed);
   input.oninput = () => {
     input.setAttribute('aria-invalid', 'false');
     feedback(hint);
     submitText.value = t.connect;
-    if (button) button.textContent = t.connect;
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
     submitting.value = true;
-    if (button) button.disabled = true;
     feedback(t.busy);
     try {
       const error = await host.connect(input.value);
@@ -325,7 +326,6 @@ async function start() {
       feedback(t.error, true);
     } finally {
       submitting.value = false;
-      if (button) button.disabled = false;
     }
   };
 }

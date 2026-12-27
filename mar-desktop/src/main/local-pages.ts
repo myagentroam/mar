@@ -2,7 +2,7 @@ import { surface, anchored, type Anchor } from './surface.ts';
 import { localNodes } from './local-node/controller.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
-import { app, BrowserWindow, WebContentsView, nativeTheme, ipcMain } from 'electron';
+import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isolated } from './navigation.ts';
@@ -51,16 +51,15 @@ export function localPages(
   }
   function local(kind: 'setup' | 'downloads' | 'nodes', anchor?: Anchor) {
     const { owner, failed, colors } = current();
-    if (kind !== 'downloads') {
+    if (kind === 'downloads') {
+      if (nodes || setup) return;
+      if (list) return dismissDownloads();
+    } else {
       dismissDownloads();
-      // Alt can originate in a file window while the dialog owner is minimized.
+      // A file window's Alt menu may target a minimized workbench. Keep its modal on top.
       if (startup || !failed) focus(startup ?? owner);
-    }
-    const old = kind === 'setup' ? setup : kind === 'nodes' ? nodes : list;
-    if (old) {
-      if (kind === 'downloads') dismissDownloads();
-      else (nodes ?? old).focus();
-      return;
+      if (nodes) return nodes.focus();
+      if (setup && (kind === 'setup' || !startup)) return setup.focus();
     }
     const parent = kind === 'nodes' && startup ? startup : owner;
     let web: Electron.WebContents;
@@ -95,12 +94,6 @@ export function localPages(
       if (original)
         parent.setContentSize(Math.max(700, original.width), Math.max(620, original.height));
       const enlarged = original && parent.getBounds();
-      const previous =
-        kind === 'nodes'
-          ? parent.contentView.children.find(
-              (child) => child instanceof WebContentsView && child.webContents === setup
-            )
-          : undefined;
       const view = surface(parent, 'local.cjs');
       web = view.webContents;
       const downloads = kind === 'downloads';
@@ -136,10 +129,9 @@ export function localPages(
       web.once('did-finish-load', () => {
         if (parent.isDestroyed()) return;
         layout();
-        previous?.setVisible(false);
         parent.contentView.addChildView(view);
         web.focus();
-        if (downloads) web.send('local:show');
+        web.send('local:show');
       });
       if (!downloads) parent.on('resize', layout);
       web.once('destroyed', () => {
@@ -153,9 +145,8 @@ export function localPages(
           if (now.width === enlarged.width && now.height === enlarged.height)
             parent.setBounds(original);
         }
-        if (previous && parent.contentView.children.includes(previous)) previous.setVisible(true);
         if (parent.isFocused() && (!downloads || !parent.contentView.children.length))
-          (previous && setup ? setup : parent.webContents).focus();
+          parent.webContents.focus();
       });
     } else return;
     if (kind === 'setup') setup = web;
@@ -206,7 +197,7 @@ export function localPages(
     return manager.command(command);
   });
   ipcMain.on('local:show-nodes', (e) => {
-    if (localSender(e, setup)) local('nodes');
+    if (startup && localSender(e, startup.webContents)) local('nodes');
   });
   ipcMain.on('local:history-height', (event, required: number) => {
     if (

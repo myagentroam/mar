@@ -24,7 +24,22 @@ test('local-only installer follows event-first progress, background and removal 
         const publish = () =>
           window.sendNodes({ ...state, items: state.items.map((item) => ({ ...item })) });
         window.localDesktop = {
-          init: async () => ({ locale, t: {} }),
+          whenAttached: async () => {},
+          init: async () => ({
+            locale,
+            t: {},
+            colors:
+              locale === 'zh-CN'
+                ? {
+                    dark: true,
+                    page: '#101427',
+                    panel: '#1a2240',
+                    chrome: '#161c38',
+                    text: '#eef2ff',
+                    accent: '#608cff'
+                  }
+                : undefined
+          }),
           onPalette: () => {},
           listenNodes: (f) => {
             window.sendNodes = f;
@@ -160,11 +175,39 @@ test('local-only installer follows event-first progress, background and removal 
         locale === 'zh-CN' ? '安装节点' : 'Install node'
       );
       await expect(page.locator('form h1')).toHaveCount(0);
+      const name = page.getByRole('textbox', { name: locale === 'zh-CN' ? '节点名称' : /name/i });
+      await expect(name).toBeFocused();
+      await name.fill('My PC 2');
+      await expect(name).toHaveValue('My PC 2');
+      await expect(name).toHaveCSS('outline-style', 'none');
+      const edge = () =>
+        page.locator('.mar-ui-input').evaluate((el) => getComputedStyle(el).boxShadow);
+      const focused = await edge();
+      if (locale === 'zh-CN') {
+        await expect(page.locator('.mar-ui-dialog__footer button').first()).not.toHaveCSS(
+          'background-color',
+          'rgb(34, 34, 34)'
+        );
+        await expect(page.locator('button[type=submit]')).toBeDisabled();
+        await expect(page.locator('button[type=submit]')).not.toHaveCSS(
+          'background-color',
+          'rgb(34, 34, 34)'
+        );
+      }
+      await page.screenshot({ path: dir + '/' + locale + '-focus.png' });
+      await name.press('Tab');
+      expect(await edge()).not.toBe(focused);
+      await page.locator('.mar-ui-dialog__footer button').first().hover();
+      await page.screenshot({ path: dir + '/' + locale + '-back.png' });
       await expect(page.locator('form > label:has(input[type=checkbox]):last-child')).toHaveCount(
         1
       );
       await expect(page.locator('input[type=checkbox]').first()).toBeChecked();
       await expect(page.locator('input[type=checkbox]').last()).not.toBeChecked();
+      await page.keyboard.press('Tab');
+      const auto = page.locator('input[type=checkbox]').first();
+      await expect(auto).toBeFocused();
+      await expect(auto.locator('..')).toHaveCSS('outline-style', 'solid');
       await page.locator('form > button').click();
       const removeRoot = page.getByRole('button', { name: /^(移除目录|Remove folder)/ });
       await expect(removeRoot).toBeVisible({ timeout: 1200 });
@@ -179,6 +222,7 @@ test('local-only installer follows event-first progress, background and removal 
       expect(Math.round(right.x - left.x - left.width)).toBe(8);
       await page.screenshot({ path: dir + '/' + locale + '-install.png' });
       await page.locator('button[type=submit]').click();
+      await expect(page.locator('.nodes h1')).toContainText('My PC 2');
       await expect(page.locator('ol')).toBeVisible({ timeout: 1700 });
       await expect(page.locator('progress')).toHaveAttribute('value', '25');
       await expect(page.locator('footer button')).toHaveCount(2);

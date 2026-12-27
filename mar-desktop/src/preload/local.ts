@@ -1,7 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
 // Trusted local pages have separate capabilities, never available in remote documents.
-if (process.isMainFrame && location.protocol === 'file:')
+if (process.isMainFrame && location.protocol === 'file:') {
+  // Capture attachment even when IPC arrives before the initial snapshot resolves.
+  const embedded = location.search === '?embedded';
+  const attached =
+    embedded && location.hash !== '#downloads'
+      ? new Promise<void>((resolve) => ipcRenderer.once('local:show', () => resolve()))
+      : undefined;
   contextBridge.exposeInMainWorld('localDesktop', {
+    ...(attached ? { whenAttached: () => attached } : {}),
     dismiss: () => ipcRenderer.send('local:dismiss'),
     init: () => ipcRenderer.invoke('local:init'),
     onPalette: (render: (colors: unknown) => void) => {
@@ -30,8 +37,9 @@ if (process.isMainFrame && location.protocol === 'file:')
           }
         : {
             historyHeight: (height: number) => ipcRenderer.send('local:history-height', height),
-            showNodes: () => ipcRenderer.send('local:show-nodes'),
+            ...(!embedded ? { showNodes: () => ipcRenderer.send('local:show-nodes') } : {}),
             forget: (value: string) => ipcRenderer.invoke('local:forget', value),
             connect: (value: string) => ipcRenderer.invoke('local:connect', value)
           })
   });
+}

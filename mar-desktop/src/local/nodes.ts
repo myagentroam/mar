@@ -1,5 +1,6 @@
+import { MarInput } from '@myagentroam/mar-ui/input';
 import { tooltips } from './tooltips.ts';
-import { h, shallowRef, type VNode } from 'vue';
+import { h, render, shallowRef, type VNode } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
@@ -199,13 +200,9 @@ export async function renderNodes(
   }
   function settings(row?: Instance) {
     const server = state.server;
-    const form = el('form'),
-      name = el('input'),
-      label = el('label', t.name);
-    label.htmlFor = name.id = 'node-name';
-    name.value = state.machine;
-    name.maxLength = 128;
-    name.required = true;
+    const form = el('form');
+    form.className = 'mar-ui-form';
+    const name = shallowRef(state.machine);
     const auto = check(t.auto, row?.auto ?? true),
       admin = check(t.admin);
     const dirs = new Set<string>(row?.roots),
@@ -249,7 +246,27 @@ export async function renderNodes(
     );
     showPaths();
     if (row) form.append(el('p', [row.name, row.server, row.username].join(' · ')));
-    else form.append(el('p', server + ' · ' + t.personal), label, name);
+    else {
+      const label = el('label', t.name);
+      label.htmlFor = 'node-name';
+      const field = el('div');
+      field.className = 'node-name-field';
+      form.append(el('p', server + ' · ' + t.personal), label, field);
+      render(
+        h(() =>
+          h(MarInput, {
+            id: 'node-name',
+            required: true,
+            maxlength: 128,
+            modelValue: name.value,
+            'onUpdate:modelValue': (value: string) => {
+              name.value = value;
+            }
+          })
+        ),
+        field
+      );
+    }
     form.append(el('h2', t.roots), paths, pick, auto.wrapper);
     if (row)
       form.append(el('p', (row.admin ? t.admin + ' · ' : '') + t.level), el('p', t.restartHint));
@@ -450,6 +467,8 @@ export async function renderNodes(
     const focus = body.contains(document.activeElement)
       ? (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
       : null;
+    const field = body.querySelector('.node-name-field');
+    if (field) render(null, field);
     body.replaceChildren();
     const item = state.items.find((x) => x.id === selected);
     if (mode === 'install') settings();
