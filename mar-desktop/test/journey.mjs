@@ -501,11 +501,23 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     if (message.text().startsWith('download-motion:')) motion.push(message.text());
   });
   await client.context().addInitScript(() => {
-    if (location.hash === '#downloads')
-      document.addEventListener('animationstart', (event) => {
-        if (event.target.matches('main.downloads'))
-          console.log('download-motion:' + event.animationName);
-      });
+    if (location.hash !== '#downloads') return;
+    window.overflowFrames = [];
+    function sample() {
+      const root = document.documentElement;
+      const panel = document.querySelector('main');
+      if (
+        innerHeight &&
+        (root.scrollHeight > innerHeight || (panel && panel.scrollHeight > panel.clientHeight))
+      )
+        window.overflowFrames.push([innerHeight, root.scrollHeight]);
+      window.sampleFrame = requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+    document.addEventListener('animationstart', (event) => {
+      if (event.target.matches('main.downloads'))
+        console.log('download-motion:' + event.animationName);
+    });
   });
   const opening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
@@ -526,8 +538,33 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(bounds.x + bounds.width, await page.evaluate(() => innerWidth - 186));
   assert.ok(bounds.height < 180);
   await expect.poll(() => motion).toEqual(['download-motion:downloads-enter']);
+  await expect(list.locator('main')).toHaveCSS('opacity', '1');
+  assert.deepEqual(await list.evaluate(() => window.overflowFrames), []);
   await recolor(list, false);
   await recolor(list, true);
+  // A few additional rows fit without a scrollbar, including during native resize.
+  await list.evaluate(() => {
+    const section = document.querySelector('section');
+    for (let i = 0; i < 3; i++)
+      section.appendChild(document.createElement('article')).textContent = 'Short ' + i;
+  });
+  await expect.poll(() => list.evaluate(() => innerHeight)).toBeGreaterThan(bounds.height);
+  assert.deepEqual(await list.evaluate(() => window.overflowFrames), []);
+  await list.evaluate(() => {
+    cancelAnimationFrame(window.sampleFrame);
+    const section = document.querySelector('section');
+    for (let i = 0; i < 20; i++) {
+      const row = document.createElement('article');
+      row.textContent = 'Download ' + i;
+      section.append(row);
+    }
+  });
+  await expect.poll(() => list.evaluate(() => innerHeight)).toBe(440);
+  await list.mouse.move(150, 100);
+  await list.mouse.wheel(0, 200);
+  await expect.poll(() => list.locator('main').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await list.evaluate(() => document.querySelectorAll('article').forEach((row) => row.remove()));
+  await expect.poll(() => list.evaluate(() => innerHeight)).toBe(bounds.height);
   // Pause the exit itself to verify the host waits for completion, not a timer.
   await list.evaluate(() =>
     document.addEventListener('animationstart', (event) => {
@@ -1216,21 +1253,46 @@ test(
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: true });
-    await page.evaluate(() => {
-      window.stopWatching();
-      window.states = [];
-      window.stopWatching = window.marDesktop.watchDownloads((s) => window.states.push(s));
-    });
-    await expect
-      .poll(() => page.evaluate(() => window.states[0]))
-      .toEqual({ active: false, failed: true });
+    const toggleDownloads = () => page.evaluate(() => window.marDesktop.showDownloads());
+    const checkFailure = async () => {
+      await page.evaluate(() => {
+        window.stopWatching();
+        window.states = [];
+        window.stopWatching = window.marDesktop.watchDownloads((s) => window.states.push(s));
+      });
+      await expect
+        .poll(() => page.evaluate(() => window.states[0]))
+        .toEqual({ active: false, failed: true });
+    };
+    await checkFailure();
     await page.bringToFront();
-    await page.evaluate(() => window.marDesktop.showDownloads());
+    await toggleDownloads();
+    await expect.poll(() => downloads.isClosed()).toBe(true);
+    await checkFailure();
+    await page.evaluate(() => window.marDesktop.showMenu());
+    const findPanel = (hash) => client.windows().find((w) => w.url().endsWith(hash));
+    await expect.poll(() => !!findPanel('/popup.html')).toBe(true);
+    await findPanel('/popup.html').getByRole('menuitem').first().click({ timeout: 3000 });
+    await expect.poll(() => !!findPanel('#setup')).toBe(true);
+    const modal = findPanel('#setup');
+    await expect(modal.getByRole('dialog')).toBeVisible();
+    await toggleDownloads();
+    await checkFailure();
+    assert.equal(findPanel('#downloads'), undefined);
+    await modal.keyboard.press('Escape');
+    await expect.poll(() => modal.isClosed()).toBe(true);
+    const reopenedList = client.waitForEvent('window', { timeout: 3000 });
+    await toggleDownloads();
+    const reviewed = await reopenedList;
+    await expect(reviewed.locator('main.shown article[data-state=interrupted]')).toContainText(
+      'interrupted.txt'
+    );
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: false });
     await page.evaluate(() => window.stopWatching());
-    await expect.poll(() => downloads.isClosed()).toBe(true);
+    await reviewed.keyboard.press('Escape');
+    await expect.poll(() => reviewed.isClosed()).toBe(true);
     await page.bringToFront();
     await client.evaluate(({ dialog }) => {
       dialog.showMessageBoxSync = () => 1;

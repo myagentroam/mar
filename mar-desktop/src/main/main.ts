@@ -55,7 +55,6 @@ function start() {
   }
   function showDownloads(anchor?: Anchor) {
     local('downloads', anchor);
-    files?.acknowledge();
   }
   const publishDownloads = installBridge(
     () => ({ main, address, colors, files }),

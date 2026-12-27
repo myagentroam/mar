@@ -216,7 +216,11 @@ article small {
 article[data-state='interrupted'] small {
   color: var(--mar-ui-color-danger-text);
 }
+/* The viewport follows the content over IPC. Only the panel scrolls at its native limit. */
+html:has(body.download-layer),
 body.download-layer {
+  height: 100%;
+  overflow: clip;
   background: transparent;
 }
 .download-layer main:not(.shown) {
@@ -243,6 +247,7 @@ body.download-layer {
   }
 }
 .downloads {
+  overflow: auto;
   padding: 12px 16px 6px;
   max-width: none;
   box-sizing: border-box;

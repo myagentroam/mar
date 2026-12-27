@@ -97,7 +97,12 @@ export function localPages(
       const view = surface(parent, 'local.cjs');
       web = view.webContents;
       const downloads = kind === 'downloads';
-      let height = 120;
+      // Measure at the available limit, not a guessed height that can flash a scrollbar.
+      const maxHeight = downloads ? anchored(parent, anchor, 380, 440).height : 0;
+      let height = maxHeight;
+      let loaded = false;
+      let measured = !downloads;
+      let attached = false;
       const layout = () => {
         const [width, h] = parent.getContentSize();
         const top =
@@ -108,6 +113,17 @@ export function localPages(
             : { x: 0, y: top, width, height: Math.max(0, h - top) }
         );
       };
+      const attach = () => {
+        if (!loaded || !measured || attached || parent.isDestroyed()) return;
+        // A toggle or modal can retire the view while its initial measurement is in flight.
+        if (downloads && list !== web) return;
+        attached = true;
+        layout();
+        parent.contentView.addChildView(view);
+        web.focus();
+        web.send('local:show', maxHeight);
+        if (downloads) current().files?.acknowledge();
+      };
       const close = () => {
         if (!web.isDestroyed()) web.close();
       };
@@ -117,9 +133,12 @@ export function localPages(
       if (downloads) {
         web.ipc.on('local:hide', hide);
         view.setBorderRadius(10);
+        layout();
         web.ipc.on('local:height', (_, h: number) => {
-          height = Math.min(440, h);
-          layout();
+          height = Math.min(maxHeight, h);
+          measured = true;
+          if (attached) layout();
+          else attach();
         });
         parent.on('blur', close);
         parent.on('resize', close);
@@ -127,11 +146,8 @@ export function localPages(
       }
       web.ipc.on('local:dismiss', close);
       web.once('did-finish-load', () => {
-        if (parent.isDestroyed()) return;
-        layout();
-        parent.contentView.addChildView(view);
-        web.focus();
-        web.send('local:show');
+        loaded = true;
+        attach();
       });
       if (!downloads) parent.on('resize', layout);
       web.once('destroyed', () => {

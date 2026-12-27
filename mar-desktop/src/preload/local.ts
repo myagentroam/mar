@@ -24,8 +24,8 @@ if (process.isMainFrame && location.protocol === 'file:') {
       : location.hash === '#downloads'
         ? {
             hideDownloads: () => ipcRenderer.send('local:hide'),
-            onVisibility: (change: (visible: boolean) => void) => {
-              ipcRenderer.once('local:show', () => change(true));
+            onVisibility: (change: (visible: boolean, limit?: number) => void) => {
+              ipcRenderer.once('local:show', (_, limit: number) => change(true, limit));
               ipcRenderer.once('local:hide', () => change(false));
             },
             height: (height: number) => ipcRenderer.send('local:height', height),

@@ -36,7 +36,7 @@ const host = (
       connect(value: string): Promise<keyof Messages | undefined>;
       dismiss(): void;
       hideDownloads(): void;
-      onVisibility(change: (visible: boolean) => void): void;
+      onVisibility(change: (visible: boolean, limit?: number) => void): void;
       height(value: number): void;
       icon(id: number): Promise<string | undefined>;
       action(id: number, action: string): Promise<boolean>;
@@ -84,9 +84,10 @@ async function start() {
       await Promise.allSettled(panel.getAnimations().map((animation) => animation.finished));
       host.dismiss();
     }
-    host.onVisibility((visible) => {
-      if (visible) panel.classList.add('shown');
-      else void hide();
+    host.onVisibility((visible, limit) => {
+      if (!visible) return void hide();
+      panel.style.maxHeight = limit + 'px';
+      panel.classList.add('shown');
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') host.hideDownloads();
@@ -272,9 +273,16 @@ async function start() {
     onUpdate = render;
     render(pending ?? state);
     pending = undefined;
-    new ResizeObserver(() => host.height(Math.ceil(main.getBoundingClientRect().height))).observe(
-      main
-    );
+    // A detached view may not run ResizeObserver until its first visible frame.
+    let height = 0;
+    function resize() {
+      const next = Math.ceil(main.getBoundingClientRect().height);
+      if (height === next) return;
+      height = next;
+      host.height(height);
+    }
+    resize();
+    new ResizeObserver(resize).observe(main);
     return;
   }
   const form = document.querySelector('form')!;
