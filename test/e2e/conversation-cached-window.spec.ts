@@ -347,7 +347,7 @@ for (const action of ['switch', 'return', 'release', 'reentry', 'stationary', 'u
   });
 }
 
-for (const action of ['restore', 'refresh', 'rapid', 'wheel', 'thumb'] as const)
+for (const action of ['restore', 'refresh', 'rapid', 'wheel', 'thumb', 'native'] as const)
   test(`Long mixed cached histories retain scroll coordinates across switches: ${action}`, async ({
     page
   }) => {
@@ -400,7 +400,7 @@ for (const action of ['restore', 'refresh', 'rapid', 'wheel', 'thumb'] as const)
         change();
       }
       const landings = [];
-      if (action === 'thumb' || action === 'wheel') {
+      if (action === 'thumb' || action === 'wheel' || action === 'native') {
         await frame();
         if (action === 'thumb') {
           Object.defineProperty(el, 'offsetWidth', {
@@ -416,7 +416,8 @@ for (const action of ['restore', 'refresh', 'rapid', 'wheel', 'thumb'] as const)
             })
           );
           Reflect.deleteProperty(el, 'offsetWidth');
-        } else el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+        } else if (action === 'wheel')
+          el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
         el.scrollTop = top;
         for (let i = 0; i < 4; i++) {
           await frame();
@@ -620,3 +621,22 @@ for (const [resize, step] of [
     await expect(lines).toHaveCount(26);
     await expect(lines.last()).toBeInViewport();
   });
+
+test('Streaming preserves a native scroll to the history boundary before scroll delivery', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&mixed-live`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  await region.evaluate(async (el) => {
+    const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+    for (let i = 0; i < 15; i++) push.click();
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    el.scrollTop = 0;
+    push.click();
+  });
+  await expect(page.getByTestId('following')).toHaveText('false');
+  await expect(page.getByTestId('older-requests')).toHaveText('1');
+});

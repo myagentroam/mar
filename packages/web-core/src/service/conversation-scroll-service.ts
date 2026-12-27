@@ -60,28 +60,26 @@ export function createConversationScrollService(
   let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
 
-  // Sample the old range before the timeline patches it. A native scroll can
-  // precede its event, and post-patch following would erase that upward step.
-  // Leave lastScrollTop intact for normal scroll delivery and history paging.
+  // Check the old range before a patch or delayed calibration can overwrite
+  // native travel. Leave lastScrollTop for scroll delivery and history paging.
+  function continueFollowing(current: HTMLElement): boolean {
+    if (!following.value || positioningInitialConversation.value) return following.value;
+    const top = current.scrollTop;
+    if (
+      top <= lastScrollTop - 1 &&
+      top !== clampedTop &&
+      current.clientHeight > 0 &&
+      !hasLayoutChange(current)
+    )
+      following.value = false;
+    return following.value;
+  }
+
   if (turns)
     watch(turns, (next, previous) => {
       const current = element.value;
-      if (
-        !current ||
-        !following.value ||
-        positioningInitialConversation.value ||
-        !previous.length ||
-        next[0]?.sessionId !== previous[0]?.sessionId
-      )
-        return;
-      const top = current.scrollTop;
-      if (
-        top <= lastScrollTop - 1 &&
-        top !== clampedTop &&
-        current.clientHeight > 0 &&
-        !hasLayoutChange(current)
-      )
-        following.value = false;
+      if (current && previous.length && next[0]?.sessionId === previous[0]?.sessionId)
+        continueFollowing(current);
     });
 
   function setElement(next: HTMLElement | undefined): void {
@@ -173,6 +171,15 @@ export function createConversationScrollService(
     readingAnchor = visibleReadingAnchor(current);
   }
 
+  function readingPositionUnchanged(current: HTMLElement): boolean {
+    // Height can also change below the reader; compare the actual visible element.
+    return (
+      readingAnchor !== undefined &&
+      current.contains(readingAnchor.element) &&
+      Math.abs(readingAnchor.element.getBoundingClientRect().top - readingAnchor.top) < 1
+    );
+  }
+
   function handleScroll(onLoadOlder: () => void): void {
     const current = element.value;
     if (current === undefined || positioningInitialConversation.value) return;
@@ -190,11 +197,7 @@ export function createConversationScrollService(
       scrollToLatest();
       return;
     }
-    // Height can also change below the reader; compare the actual visible element instead.
-    const anchored =
-      readingAnchor !== undefined &&
-      current.contains(readingAnchor.element) &&
-      Math.abs(readingAnchor.element.getBoundingClientRect().top - readingAnchor.top) < 1;
+    const anchored = readingPositionUnchanged(current);
     // A full pixel is already outside the anchor tolerance. Record that move
     // before a virtual measurement can restore the pre-gesture position.
     const movedUp = !anchored && current.scrollTop <= lastScrollTop - 1;
@@ -321,7 +324,7 @@ export function createConversationScrollService(
     // Anchor that edge for this slice replacement only, never for a page append.
     const historyEnd =
       mode === 'window' && historyReading && previousTop > 0 && atConversationBottom(target);
-    const wasFollowing = mode !== 'prepend' && following.value;
+    const wasFollowing = mode !== 'prepend' && continueFollowing(target);
     // ResizeObserver runs after the row changed height. Hit testing now can pick
     // the newly expanded row instead of the one the reader was looking at.
     const stableReader =
@@ -331,6 +334,13 @@ export function createConversationScrollService(
       target.contains(readingAnchor.element)
         ? readingAnchor
         : undefined;
+    // Only scroll delivery owns paging. A render can precede that event, so
+    // do not consume its upward movement as part of a window correction.
+    const pendingUp =
+      mode !== 'prepend' &&
+      !wasFollowing &&
+      previousTop <= lastScrollTop - 1 &&
+      !readingPositionUnchanged(target);
     const pageAnchor = wasFollowing ? undefined : (stableReader ?? visibleReadingAnchor(target));
     return () => {
       if (element.value !== target || latestScrollTarget !== undefined) return;
@@ -373,8 +383,9 @@ export function createConversationScrollService(
         displacement = target.scrollHeight - previousHeight;
       }
       if (displacement !== 0) target.scrollTop = top + displacement;
-      lastScrollTop = target.scrollTop;
       updateLayout(target);
+      if (pendingUp && previousTop < lastScrollTop) return;
+      lastScrollTop = target.scrollTop;
       if (!following.value) captureReadingAnchor(target);
     };
   }
@@ -465,15 +476,14 @@ export function createConversationScrollService(
   async function scrollToLatestAfterLayout(isCurrent: () => boolean = () => true): Promise<void> {
     const target = element.value;
     if (target === undefined || !isCurrent()) return;
+    const canResume = () => element.value === target && isCurrent() && continueFollowing(target);
     scrollToLatest();
     await nextTick();
-    if (element.value !== target || !following.value || !isCurrent()) return;
+    if (!canResume()) return;
     scrollToLatest();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    if (element.value !== target || !following.value || !isCurrent()) return;
-    // Release the initial render after this frame. ResizeObserver handles later
-    // content growth while the reader is still following the tail.
-    scrollToLatest();
+    // ResizeObserver owns later growth once this frame releases the initial render.
+    if (canResume()) scrollToLatest();
   }
 
   return {

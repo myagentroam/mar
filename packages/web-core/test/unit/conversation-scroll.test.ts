@@ -659,6 +659,65 @@ describe('Web session scrolling status', () => {
     }
   });
 
+  it('delivers one pending upward step to paging across repeated window measurements', () => {
+    const state = createConversationScrollService();
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+    readingAnchor(element);
+    state.setElement(element);
+    const loadOlder = vi.fn();
+    element.scrollTop = 0;
+    state.captureRenderAnchor('window')();
+    state.captureRenderAnchor('window')();
+    state.handleScroll(loadOlder);
+    state.handleScroll(loadOlder);
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['window', 'progressive'] as const)(
+    'honors native upward travel before a %s anchor is captured',
+    (mode) => {
+      const state = createConversationScrollService();
+      const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+      readingAnchor(element);
+      state.setElement(element);
+      element.scrollTop = 560;
+      const restore = state.captureRenderAnchor(mode);
+      Object.assign(element, { scrollHeight: 1300 });
+      restore();
+      expect(element.scrollTop).toBe(560);
+      expect(state.following.value).toBe(false);
+    }
+  );
+
+  it.each(['tick', 'frame'] as const)(
+    'does not overwrite a pending native scroll during layout calibration: %s',
+    async (phase) => {
+      let render: FrameRequestCallback | undefined;
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        render = callback;
+        return 1;
+      });
+      try {
+        const state = createConversationScrollService();
+        const element = scrollElement({ scrollHeight: 1000, scrollTop: 800, clientHeight: 200 });
+        state.setElement(element);
+        const pending = state.scrollToLatestAfterLayout();
+        if (phase === 'tick') element.scrollTop = 560;
+        await Promise.resolve();
+        if (phase === 'frame') {
+          expect(render).toBeDefined();
+          element.scrollTop = 560;
+        }
+        render?.(0);
+        await pending;
+        expect(element.scrollTop).toBe(560);
+        expect(state.following.value).toBe(false);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
   it('Cancel a pending bottom-follow after the user scrolls up', async () => {
     vi.useFakeTimers();
     const animationFrames: FrameRequestCallback[] = [];
