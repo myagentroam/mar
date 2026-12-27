@@ -10,6 +10,9 @@ interface Host {
   pageNotifications?: boolean;
   platform: 'win32' | 'darwin';
   showMenu?(): void;
+  /** Desktop-only shortcut shared by node management and the empty workspace tree.
+   * Open the trusted local window; never expose cross-server inventory or install commands to Web. */
+  showNodes?(): void;
   showDownloads?(): void;
   watchDownloads?: (notify: (status: DesktopDownloadStatus) => void) => () => void;
   overlay(ready: boolean): void;

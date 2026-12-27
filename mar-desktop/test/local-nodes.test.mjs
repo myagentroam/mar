@@ -1,0 +1,452 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createManager } from '../src/main/local-node/manager.ts';
+const input = {
+  name: 'PC',
+  server: 'https://one/',
+  roots: ['D:\\Projects'],
+  auto: true,
+  admin: false
+};
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'mar-local-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const tasks = new Map(),
+    events = [];
+  const host = {
+    account: async () => ({ userId: 3, version: '0.20.10', username: 'Sam' }),
+    token: async () => 'private-token',
+    online: async () => true,
+    remove: async () => {},
+    prepare: async () => {},
+    settings: async () => {},
+    task: async (row, op, token) => {
+      events.push(op);
+      if (op === 'start') {
+        if (!tasks.has(row.id)) assert.equal(token, 'private-token');
+        tasks.set(row.id, { running: true, nodeId: row.id });
+      }
+      if (op === 'remove') tasks.delete(row.id);
+      return tasks.get(row.id) ?? { running: false };
+    },
+    changed: () => {},
+    root
+  };
+  return { host, events, tasks, manager: createManager(host) };
+}
+test('discover all local instances independently of active server; remove one without contacting its server', async (t) => {
+  const { host, manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.install({ ...input, server: 'https://two/', admin: true });
+  await manager.idle();
+  const restored = createManager(host);
+  await restored.restore();
+  assert.equal(restored.list().length, 2);
+  assert.equal(tasks.size, 2);
+  assert.ok(!JSON.stringify(restored.list()).includes('private-token'));
+  assert.ok(
+    !(await readFile(join(host.root, id, 'instance.json'), 'utf8')).includes('private-token')
+  );
+  host.account = async () => {
+    throw Error('offline');
+  };
+  await restored.action(id, 'remove');
+  assert.equal(restored.list().length, 1);
+  assert.equal(tasks.size, 1);
+  assert.equal(restored.list()[0].server, 'https://two/');
+  await assert.rejects(restored.action('../other', 'remove'));
+});
+test('unconfirmed connection resumes from registered identity, not a new token', async (t) => {
+  const { host, manager } = await fixture(t);
+  host.online = async () => false;
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'failed');
+  host.token = async () => assert.fail('duplicate registration');
+  host.online = async () => true;
+  await manager.action(id, 'retry');
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'ready');
+});
+test('cancel during environment preparation leaves other queued jobs intact', async (t) => {
+  const { host, manager } = await fixture(t);
+  let resume;
+  const block = new Promise((r) => (resume = r));
+  host.prepare = async () => block;
+  const first = await manager.install(input);
+  await manager.install({ ...input, name: 'next' });
+  await manager.action(first, 'cancel');
+  resume();
+  await manager.idle();
+  assert.equal(manager.list().length, 1);
+  assert.equal(manager.list()[0].name, 'next');
+});
+test('login change does not transfer installation to a different identity', async (t) => {
+  const { host, manager } = await fixture(t);
+  host.prepare = async () => {
+    host.account = async () => ({ userId: 8, username: 'Other', version: '0.20.10' });
+  };
+  await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'failed');
+  assert.equal((await readdir(host.root)).length, 1);
+});
+import { selected } from '../src/main/local-node/runtime.ts';
+import { registration } from '../src/main/local-node/server.ts';
+test('select the latest published stable version at or below the server, never a different major', () => {
+  assert.equal(
+    selected(['0.20.11', '0.20.8', '0.20.9', '0.20.10-beta', '0.9.8'], '0.20.10'),
+    '0.20.9'
+  );
+  assert.throws(() => selected(['1.0.0', '0.16.9'], '0.20.10'));
+});
+test('registration never sends session data to another server or follows redirects', async () => {
+  const requests = [];
+  const session = {
+    fetch: async (url, init) => {
+      requests.push({ url, init });
+      return Response.json(
+        url.endsWith('/me')
+          ? { userId: 7, username: 'Sam' }
+          : url.endsWith('/csrf')
+            ? { csrfToken: 'csrf' }
+            : { token: 'once' }
+      );
+    }
+  };
+  const api = registration(
+    () => ({ address: 'https://one/console', session }),
+    async () => ({ running: false })
+  );
+  await assert.rejects(api.token({ ...input, server: 'https://other/', userId: 7 }));
+  assert.equal(requests.length, 0);
+  await assert.rejects(api.token({ ...input, userId: 8 }));
+  assert.equal(requests.length, 2);
+  assert.equal(await api.token({ ...input, userId: 7 }), 'once');
+  assert.equal(requests.at(-1).init.headers['x-csrf-token'], 'csrf');
+  assert.ok(requests.every((x) => x.init.redirect === 'error'));
+});
+test('a stopped registered instance can never be cleaned up as a cancelled new install', async (t) => {
+  const { manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  await manager.action(id, 'retry');
+  await assert.rejects(manager.action(id, 'cancel'));
+  await manager.idle();
+  assert.ok(tasks.has(id));
+});
+test('refresh and resume preserve identity even if the registration response was lost', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  const other = createManager(host);
+  await other.restore();
+  await other.refresh();
+  assert.equal(other.list()[0].nodeId, id);
+  assert.equal(other.list()[0].running, true);
+  host.online = async () => false;
+  host.token = async () => assert.fail('issued another token');
+  await other.action(id, 'repair');
+  await other.idle();
+  assert.ok(tasks.has(id));
+  assert.equal(other.list()[0].stage, 'failed');
+});
+test('do not lose a remote registration when local task removal fails', async (t) => {
+  const { manager, host } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  let deleted = false;
+  host.remove = async () => {
+    deleted = true;
+  };
+  host.task = async () => {
+    throw Error('UAC cancelled');
+  };
+  await assert.rejects(manager.action(id, 'remove', false, true));
+  assert.equal(deleted, false);
+  assert.equal(manager.list().length, 1);
+});
+test('a bodyless DELETE does not declare an empty JSON document', async () => {
+  let actual;
+  const session = {
+    fetch: async (url, init) => {
+      if (init.method === 'DELETE') {
+        actual = init;
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(url.endsWith('/me') ? { userId: 7 } : { csrfToken: 'test' });
+    }
+  };
+  const api = registration(
+    () => ({ address: 'https://one/console', session }),
+    async () => ({ running: false })
+  );
+  await api.remove({ ...input, userId: 7, nodeId: 'n1' });
+  assert.equal(actual.headers['content-type'], undefined);
+});
+test('explicit retry replaces only a still pending registration after stopping the old attempt', async (t) => {
+  const { host, manager } = await fixture(t);
+  let started = 0;
+  let running = false;
+  let registered = false;
+  host.task = async (r, op, token) => {
+    if (op === 'start') {
+      assert.equal(token, 'private-token');
+      started++;
+      running = true;
+      registered = started === 2;
+    }
+    if (op === 'stop') running = false;
+    return { running, nodeId: registered ? r.id : undefined, pending: started > 0 && !registered };
+  };
+  host.online = async () => registered;
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'failed');
+  await manager.action(id, 'retry');
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'ready');
+});
+test('cancelling a queued admin job removes only the manifest, without waiting for another installation or requesting UAC', async (t) => {
+  const { manager, host, events } = await fixture(t);
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  host.prepare = async () => {
+    started.resolve();
+    await gate.promise;
+  };
+  await manager.install(input);
+  await started.promise;
+  const queued = await manager.install({ ...input, admin: true });
+  try {
+    await manager.action(queued, 'cancel');
+    assert.equal(manager.list().length, 1);
+    assert.equal(events.includes('remove'), false);
+  } finally {
+    gate.resolve();
+    await manager.idle();
+  }
+});
+test('a refresh finishing after stop cannot resurrect stale running state', async (t) => {
+  const { manager, host } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  const deferred = Promise.withResolvers();
+  let first = true;
+  host.task = async (_row, op) => {
+    if (first && op === 'status') {
+      first = false;
+      return deferred.promise;
+    }
+    return { running: false, nodeId: id };
+  };
+  const refreshing = manager.refresh();
+  await manager.action(id, 'stop');
+  deferred.resolve({ running: true, nodeId: id });
+  await refreshing;
+  assert.equal(manager.list()[0].running, false);
+});
+test('an online observation for a different signed-in user is not registration confirmation', async () => {
+  const session = {
+    fetch: async (url) =>
+      Response.json(
+        url.endsWith('/me') ? { userId: 8 } : { nodes: [{ id: 'abc', connected: true }] }
+      )
+  };
+  const api = registration(
+    () => ({ address: 'https://one/', session }),
+    async () => ({ running: true, nodeId: 'abc' })
+  );
+  await assert.rejects(api.online({ ...input, userId: 7 }), /ACCOUNT_CHANGED/);
+});
+test('a failed restart reports actual stop rather than leaving stale running feedback', async (t) => {
+  const { manager, host } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.task = async (_r, op) => {
+    if (op === 'start') throw Error('UAC_CANCELLED');
+    return { running: false, nodeId: id };
+  };
+  await assert.rejects(manager.action(id, 'restart'));
+  assert.equal(manager.list()[0].running, false);
+});
+test('edit registration roots and login option offline without rebuilding or changing identity', async (t) => {
+  const { manager, host, tasks, events } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.account = async () => assert.fail('no server request');
+  host.settings = async (r, patch) => {
+    assert.equal(r.id, id);
+    assert.equal(r.server, input.server);
+    assert.equal(r.admin, false);
+    assert.equal(r.nodeId, id);
+    assert.deepEqual(Object.keys(patch).sort(), ['auto', 'roots']);
+    tasks.set(id, { running: false, nodeId: id, ...patch });
+  };
+  tasks.set(id, { running: false, nodeId: id });
+  events.length = 0;
+  await manager.configure(id, {
+    roots: ['C:\\Local', 'c:\\local\\', 'D:\\Work'],
+    auto: false,
+    admin: true,
+    server: 'https://other/'
+  });
+  const next = createManager(host);
+  await next.restore();
+  const [r] = next.list();
+  assert.equal(r.running, false);
+  assert.equal(r.admin, false);
+  assert.equal(r.auto, false);
+  assert.deepEqual(r.roots, ['C:\\Local', 'D:\\Work']);
+  assert.ok(!events.includes('start'));
+  await assert.rejects(next.configure(id, { roots: [], auto: true }));
+  await assert.rejects(next.configure(id, { roots: ['..\\folder'], auto: true }));
+});
+test('a denied edit leaves local settings unchanged and refresh reads authoritative roots', async (t) => {
+  const { host, manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.settings = async () => {
+    throw Error('UAC denied');
+  };
+  await assert.rejects(manager.configure(id, { roots: ['C:\\New'], auto: false }), /UAC denied/);
+  assert.deepEqual(manager.list()[0].roots, input.roots);
+  tasks.set(id, { nodeId: id, running: true, roots: ['C:\\Changed'], auto: true });
+  await manager.refresh();
+  assert.deepEqual(manager.list()[0].roots, ['C:\\Changed']);
+});
+test('cancelling a runtime download does not request privileged cleanup', async (t) => {
+  const { host, manager, events } = await fixture(t);
+  const started = Promise.withResolvers();
+  host.prepare = async (_, signal, report) => {
+    report('runtime');
+    started.resolve();
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+  };
+  const id = await manager.install({ ...input, admin: true });
+  await started.promise;
+  await manager.action(id, 'cancel');
+  await manager.idle();
+  assert.equal(manager.list().length, 0);
+  assert.ok(!events.includes('remove'));
+});
+test('settings cannot report success if the authoritative config did not change', async (t) => {
+  const { manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  tasks.set(id, { running: true, nodeId: id, roots: input.roots, auto: true });
+  await assert.rejects(
+    manager.configure(id, { roots: ['D:\\Other'], auto: true }),
+    /SETTINGS_UNCONFIRMED/
+  );
+  assert.deepEqual(manager.list()[0].roots, input.roots);
+});
+test('a refresh never rebinds an installed instance to a different registration', async (t) => {
+  const { manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  tasks.set(id, { nodeId: 'other', running: true, roots: ['C:\\Other'] });
+  await manager.refresh();
+  const [row] = manager.list();
+  assert.equal(row.nodeId, id);
+  assert.deepEqual(row.roots, input.roots);
+  assert.equal(row.issue, 'unknown');
+  tasks.set(id, { nodeId: id, running: true });
+  await manager.refresh();
+  assert.equal(row.issue, undefined);
+});
+test('an online node with a different id cannot confirm an existing registration', async () => {
+  const session = {
+    fetch: async (url) =>
+      Response.json(
+        url.endsWith('/me') ? { userId: 7 } : { nodes: [{ id: 'other', connected: true }] }
+      )
+  };
+  const api = registration(
+    () => ({ address: input.server, session }),
+    async () => ({ nodeId: 'other', running: true })
+  );
+  const row = { ...input, nodeId: 'original', userId: 7 };
+  await assert.rejects(api.online(row), /IDENTITY_CHANGED/);
+  assert.equal(row.nodeId, 'original');
+});
+test('editing one option preserves concurrent changes to the other option', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  const live = { nodeId: id, running: true, auto: true, roots: ['C:\\Changed'] };
+  tasks.set(id, live);
+  const edits = [];
+  host.settings = async (_, patch) => {
+    edits.push(patch);
+    Object.assign(live, patch);
+  };
+  await manager.configure(id, { auto: false });
+  assert.deepEqual(manager.list()[0].roots, ['C:\\Changed']);
+  live.auto = true;
+  await manager.configure(id, { roots: ['D:\\New'] });
+  assert.equal(manager.list()[0].auto, true);
+  assert.deepEqual(edits, [{ auto: false }, { roots: ['D:\\New'] }]);
+});
+test('cannot adopt a config from another server even if the id matches', async (t) => {
+  const { manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  tasks.set(id, { running: true, nodeId: id, server: 'https://other/', roots: ['C:\\Other'] });
+  await manager.refresh();
+  assert.equal(manager.list()[0].issue, 'unknown');
+  assert.deepEqual(manager.list()[0].roots, input.roots);
+});
+test('remote removal checks the live registration before deleting either side', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  let removed = false;
+  host.remove = async () => {
+    removed = true;
+  };
+  tasks.set(id, { running: false, nodeId: 'replacement' });
+  await assert.rejects(manager.action(id, 'remove', false, true), /IDENTITY_CHANGED/);
+  assert.ok(tasks.has(id));
+  assert.equal(removed, false);
+});
+test('a missing scheduled task cannot confirm a saved login setting', async (t) => {
+  const { manager, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  tasks.set(id, { running: false, nodeId: id, auto: false, missing: true });
+  await assert.rejects(manager.configure(id, { auto: false }), /SETTINGS_UNCONFIRMED/);
+});
+test('Windows status before first registration has null config fields', async (t) => {
+  const { manager, host } = await fixture(t);
+  const task = host.task;
+  let first = true;
+  host.task = async (r, op, ...args) => {
+    if (first && op === 'status') {
+      first = false;
+      return { running: false, server: null, nodeId: null, roots: null, missing: true };
+    }
+    return task(r, op, ...args);
+  };
+  await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'ready');
+});
+test('cancelling an admin version lookup never requests elevated removal', async (t) => {
+  const { host, manager, events } = await fixture(t);
+  const started = Promise.withResolvers();
+  host.prepare = async (_, signal, report) => {
+    report('package');
+    started.resolve();
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+  };
+  const id = await manager.install({ ...input, admin: true });
+  await started.promise;
+  await manager.action(id, 'cancel');
+  await manager.idle();
+  assert.equal(manager.list().length, 0);
+  assert.ok(!events.includes('remove'));
+});

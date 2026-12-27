@@ -401,6 +401,7 @@ export const workbenchShellZhCN = {
     }
   },
   navigation: {
+    installLocalNode: '安装本机节点',
     desktopMenu: '更多',
     desktopDownloading: '下载中',
     desktopDownloadFailed: '有下载失败',

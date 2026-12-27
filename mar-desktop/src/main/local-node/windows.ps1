@@ -1,0 +1,170 @@
+# Only the Desktop host supplies the fixed operation and public instance metadata.
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$ProgressPreference = 'SilentlyContinue'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$sid = $identity.User.Value
+if ($sid -ne $request.sid -or $request.id -notmatch '^[a-f0-9-]{36}$' -or $request.runtime -notmatch '^node-v[0-9.]+-win-x64$') { throw 'Identity mismatch' }
+$id = $request.id
+$name = "MAR Desktop $sid $id"
+$base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MyAgentRoam\Node'
+if ($request.admin) {
+  $base = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "MyAgentRoam\Nodes\$sid"
+  if ($request.op -ne 'status' -and !([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
+}
+$dir = Join-Path $base "instances\$id"
+$config = Join-Path $dir 'mar-node.json'
+$runtime = Join-Path $base $request.runtime
+$node = Join-Path $runtime 'node.exe'
+$prefix = Join-Path $dir 'installation'
+$entry = Join-Path $prefix 'node_modules\@myagentroam\node\dist\main.js'
+$task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
+function StopInstance {
+  if ($task -and $task.State -in 'Running','Queued') {
+    Stop-ScheduledTask -InputObject $task
+    for ($i=0;$i -lt 50;$i++) {
+      if ((Get-ScheduledTask -TaskName $name -TaskPath '\').State -notin 'Running','Queued') { return }
+      Start-Sleep -Milliseconds 100
+    }
+    throw 'Stop unconfirmed'
+  }
+}
+function SetLaunch {
+  $level = if ($request.admin) {'Highest'} else {'Limited'}
+  $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel $level
+  $action = New-ScheduledTaskAction -Execute $node -Argument ('"{0}" supervise --private-runtime --config "{1}"' -f $entry,$config) -WorkingDirectory $dir
+  $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+  $argsMap = @{TaskName=$name;TaskPath='\';Principal=$principal;Action=$action;Settings=$settings;Force=$true}
+  if ($request.auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }
+  Register-ScheduledTask @argsMap | Out-Null
+}
+function InstallPackage {
+  if ($request.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+  New-Item -ItemType Directory -Path $base -Force | Out-Null
+  if ($request.admin) {
+    # Inherit no user-writable permissions on the elevated deployment.
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
+    foreach ($principal in 'S-1-5-32-544','S-1-5-18',$sid) {
+      $rights = if ($principal -eq $sid) {'ReadAndExecute'} else {'FullControl'}
+      $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new([System.Security.Principal.SecurityIdentifier]::new($principal),$rights,'ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    Set-Acl -LiteralPath $base -AclObject $acl
+  }
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  if (!(Test-Path -LiteralPath $node)) {
+    $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    try {
+      $zip = Join-Path $stage 'runtime.zip'
+      Copy-Item -LiteralPath $request.zip -Destination $zip
+      if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $request.digest) { throw 'Invalid runtime' }
+      Add-Type -AssemblyName System.IO.Compression.FileSystem
+      [IO.Compression.ZipFile]::ExtractToDirectory($zip,$stage)
+      Move-Item -LiteralPath (Join-Path $stage $request.runtime) -Destination $runtime
+    } finally { Remove-Item -LiteralPath $stage -Force -Recurse }
+  }
+  if (!$request.repair -and (Test-Path -LiteralPath $entry)) { return }
+  $stage = Join-Path $dir ('package-' + [guid]::NewGuid())
+  New-Item -ItemType Directory -Path $stage | Out-Null
+  try {
+    Set-Location -LiteralPath $stage
+    foreach ($key in @(Get-ChildItem Env: | Where-Object Name -match '^(npm_|node_|playwright_|ffmpeg_|mar_)')) { Remove-Item -LiteralPath "Env:$($key.Name)" }
+    $env:Path = "$runtime;$env:SystemRoot\System32;$env:SystemRoot"
+    $env:npm_config_cache = Join-Path $base 'npm-cache'
+    $env:npm_config_userconfig = Join-Path $base 'managed.npmrc'
+    $env:npm_config_globalconfig = Join-Path $base 'global.npmrc'
+    $npm = Join-Path $runtime 'node_modules\npm\bin\npm-cli.js'
+    & $node $npm install --prefix $stage --ignore-scripts --no-audit --no-fund "@myagentroam/node@$($request.version)" *> $null
+    if ($LASTEXITCODE) { throw 'Install failed' }
+    & $node $npm rebuild --prefix $stage node-pty *> $null
+    if ($LASTEXITCODE) { throw 'Native module unavailable' }
+    & $node (Join-Path $stage 'node_modules\@myagentroam\node\scripts\install-web-browser.mjs') *> $null
+    if ($LASTEXITCODE) { throw 'Runtime preparation failed' }
+    Set-Location -LiteralPath $base
+    if (Test-Path -LiteralPath $prefix) { Remove-Item -LiteralPath $prefix -Recurse -Force }
+    Move-Item -LiteralPath $stage -Destination $prefix
+  } finally {
+    Set-Location -LiteralPath $base
+    if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+  }
+}
+# Validate the on-disk binding at the point of use, including after a UAC prompt.
+function ReadInstanceConfig {
+  if (!(Test-Path -LiteralPath $config)) { return }
+  $current = Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json
+  if ($current.serverUrl -cne $request.server -or ($request.nodeId -and $current.nodeId -cne $request.nodeId)) { throw 'Identity changed' }
+  return $current
+}
+switch ($request.op) {
+  'install' { InstallPackage }
+  'status' {
+    $data = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json }
+    @{ running=($task.State -eq 'Running');server=$data.serverUrl;nodeId=$data.nodeId;roots=$data.allowedRoots;pending=[bool]$data.registrationToken;auto=if($task){[bool]$task.Triggers}else{$request.auto};missing=(!$task -or !$data -or !(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $node)) } | ConvertTo-Json -Compress
+  }
+  'stop' { StopInstance }
+  'settings' {
+    $data = ReadInstanceConfig
+    if (!$data.nodeId) { throw 'Identity changed' }
+    $changeRoots = $null -ne $request.settings.roots -and (ConvertTo-Json -InputObject @($data.allowedRoots) -Compress) -cne (ConvertTo-Json -InputObject @($request.settings.roots) -Compress)
+    $restart = $changeRoots -and $task.State -in 'Running','Queued'
+    $oldAuto = [bool]$task.Triggers
+    if (!$task) { throw 'Missing task' }
+    $changeTask = $null -ne $request.settings.auto -and $request.settings.auto -ne $oldAuto
+    if ($changeTask) { $request.auto = $request.settings.auto }
+    $backup = "$config.previous"
+    $replaced = $false
+    if ($restart) { StopInstance }
+    try {
+      if ($changeRoots) {
+        # Re-read after stopping so a concurrent Node configuration write is retained.
+        $data = ReadInstanceConfig
+        if (!$data.nodeId) { throw 'Identity changed' }
+        $data.allowedRoots = @($request.settings.roots)
+        [IO.File]::WriteAllText("$config.tmp",($data | ConvertTo-Json -Depth 64 -Compress),[Text.UTF8Encoding]::new($false))
+        [IO.File]::Replace("$config.tmp",$config,$backup)
+        $replaced = $true
+      }
+      if ($changeTask) { SetLaunch }
+      if ($restart) { Start-ScheduledTask -TaskName $name -TaskPath '\' }
+    } catch {
+      if ($replaced) { [IO.File]::Replace($backup,$config,$null) }
+      if ($changeTask) { $request.auto = $oldAuto; SetLaunch }
+      if ($restart) { Start-ScheduledTask -TaskName $name -TaskPath '\' }
+      throw
+    } finally {
+      Remove-Item -LiteralPath "$config.tmp" -Force -ErrorAction SilentlyContinue
+    }
+    if ($replaced) { Remove-Item -LiteralPath $backup -Force }
+  }
+  'start' {
+    $previous = ReadInstanceConfig
+    if ($request.setup -and !$previous.nodeId -and !$previous.credential) {
+      if ($task.State -in 'Running','Queued') { throw 'Registration in progress' }
+      $json = Get-Content -LiteralPath $request.setup -Encoding UTF8 -Raw | ConvertFrom-Json
+      $initial = @{serverUrl=$request.server;allowedRoots=@($request.roots);dataDirectory='data';registrationToken=[string]$json.registrationToken}
+      [IO.File]::WriteAllText("$config.tmp",($initial | ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
+      if (Test-Path -LiteralPath $config) { [IO.File]::Replace("$config.tmp",$config,$null) }
+      else { Move-Item -LiteralPath "$config.tmp" -Destination $config }
+    }
+    if (!(Test-Path -LiteralPath $config) -or !(Test-Path -LiteralPath $entry)) { throw 'Instance not configured' }
+    SetLaunch
+    Start-ScheduledTask -TaskName $name -TaskPath '\'
+  }
+  'remove' {
+    if ($request.nodeId) { ReadInstanceConfig | Out-Null }
+    StopInstance
+    if ($task) { Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false }
+    if (Test-Path -LiteralPath $dir) {
+      $data = Join-Path $dir 'data'
+      if (!$request.erase -and (Test-Path -LiteralPath $data)) {
+        $retained=Join-Path $base 'retained'
+        New-Item -ItemType Directory -Path $retained -Force | Out-Null
+        Move-Item -LiteralPath $data -Destination (Join-Path $retained $id)
+      }
+      [IO.Directory]::Delete($dir,$true)
+    }
+  }
+  default {throw 'Unknown operation'}
+}

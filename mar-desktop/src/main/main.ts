@@ -1,3 +1,4 @@
+import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
 import { app, BrowserWindow, Menu, session, type WebContents } from 'electron';
 import { createHash } from 'node:crypto';
@@ -34,7 +35,7 @@ function start() {
   const pages = localPages(
     locale,
     t,
-    () => ({ address, failed, files, colors }),
+    () => ({ address, failed, files, colors, session: main?.web.session }),
     (value) => stop(() => connect(value))
   );
   const { local, update } = pages;
@@ -50,7 +51,8 @@ function start() {
   const publishDownloads = installBridge(
     () => ({ main, address, colors, files }),
     publishAppearance,
-    showDownloads
+    showDownloads,
+    () => local('nodes')
   );
   app.on('second-instance', () => pages.focus(pages.setup ?? main?.win));
   app.on('window-all-closed', () => app.quit());
@@ -62,6 +64,7 @@ function start() {
       return;
     }
     if (closing) return;
+    if (pages.busy() && !confirm(t, nodeLabels[locale].leave)) return;
     if (files?.busy() && !confirm(t, t.active)) return;
     closing = true;
     afterClose = next;
@@ -170,6 +173,7 @@ function start() {
         submenu: [
           { label: t.change, click: () => local('setup') },
           { label: t.downloads, click: showDownloads },
+          { label: nodeLabels[locale].title, click: () => local('nodes') },
           { label: t.quit, click: () => stop(() => app.quit()) }
         ]
       },

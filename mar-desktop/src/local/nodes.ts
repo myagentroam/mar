@@ -1,0 +1,424 @@
+import type { Command, Action, Instance, NodeView, Stage } from '../local-node.ts';
+import type { NodeLabels } from '../node-labels.ts';
+export interface NodeHost {
+  manage(c: Command): Promise<NodeView | undefined>;
+  listenNodes(fn: (view: NodeView) => void): void;
+}
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+// Packaged MAR glyphs only. User-provided names and paths always use textContent.
+declare const NODE_ICONS: Record<string, string>;
+function glyph(name: string) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = NODE_ICONS[name];
+  return svg;
+}
+function button(label: string, press: () => void, style = 'secondary', icon?: string) {
+  const b = el('button', label);
+  b.type = 'button';
+  b.onclick = press;
+  b.className = style;
+  if (icon) b.prepend(glyph(icon));
+  return b;
+}
+function iconButton(label: string, icon: string, press: () => void) {
+  const b = button('', press, 'mar-icon-action mar-icon-button', icon);
+  b.setAttribute('aria-label', label);
+  b.title = label;
+  return b;
+}
+function check(label: string, selected = false) {
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = selected;
+  const wrapper = el('label');
+  wrapper.append(input, label);
+  return { input, wrapper };
+}
+function size(n: number) {
+  return (n / 1048576).toFixed(1) + ' MB';
+}
+function pending(r: Instance) {
+  return !['failed', 'ready', 'paused'].includes(r.stage);
+}
+export async function renderNodes(host: NodeHost, t: NodeLabels) {
+  const main = document.querySelector('main')!;
+  main.className = 'nodes';
+  document.title = t.title;
+  let state: NodeView,
+    selected = '',
+    mode: 'list' | 'details' | 'install' | 'edit' | 'remove' = 'list',
+    busy = false,
+    expanded = false;
+  const status = el('p');
+  status.setAttribute('role', 'status');
+  const body = el('div');
+  main.replaceChildren(body, status);
+  function controls(...buttons: HTMLElement[]) {
+    const bar = el('footer');
+    bar.append(...buttons);
+    return bar;
+  }
+  function go(next: typeof mode, id = '') {
+    mode = next;
+    selected = id;
+    expanded = false;
+    status.textContent = '';
+    draw();
+    body.querySelector('h1')?.focus();
+  }
+  const back = () => go('list');
+  async function send(c: Command) {
+    if (busy) return;
+    busy = true;
+    status.textContent = t.wait;
+    try {
+      const result = await host.manage(c);
+      if (!result) return;
+      status.textContent = result.error ? t.issue : '';
+      return result;
+    } catch {
+      status.textContent = t.issue;
+    } finally {
+      busy = false;
+    }
+  }
+  async function refresh() {
+    const s = await send({ kind: 'refresh' });
+    if (s) {
+      state = s;
+      draw();
+    }
+  }
+  function progress(r: Instance) {
+    const group = el('div');
+    group.className = 'node-progress';
+    const value =
+      r.total && r.bytes ? Math.min(100, Math.floor((r.bytes / r.total) * 100)) : undefined;
+    const label = t[r.stage] + (value === undefined ? '' : ` · ${value}%`);
+    const p = el('progress');
+    p.max = 100;
+    if (value !== undefined) p.value = value;
+    p.setAttribute('aria-label', label);
+    group.append(el('span', label), p);
+    if (r.bytes)
+      group.append(
+        el(
+          'small',
+          size(r.bytes) +
+            (r.total ? ' / ' + size(r.total) : '') +
+            (r.speed ? ' · ' + size(r.speed) + '/s' : '')
+        )
+      );
+    return group;
+  }
+  function list() {
+    const add = button(t.add, () => go('install'), 'primary', 'plus');
+    add.disabled = !state.server || !state.available;
+    const header = el('header');
+    header.append(el('h1', t.title), iconButton(t.refresh, 'refresh', refresh), add);
+    body.append(header, el('p', t.scope));
+    if (!state.available) body.append(el('p', t.unsupported));
+    else if (!state.server) body.append(el('p', t.login));
+    if (!state.items.length) body.append(el('p', t.empty));
+    for (const r of [...state.items].sort(
+      (a, b) => Number(b.server === state.server) - Number(a.server === state.server)
+    )) {
+      const row = el('article'),
+        info = el('div');
+      const name = button(r.name, () => go('details', r.id));
+      name.className = 'node-name';
+      info.append(
+        name,
+        el('small', r.server + (r.server === state.server ? ' · ' + t.current : '')),
+        el(
+          'small',
+          [r.username, r.admin ? t.admin : '', r.auto ? t.auto : t.manual]
+            .filter(Boolean)
+            .join(' · ')
+        )
+      );
+      if (pending(r)) info.append(progress(r));
+      row.append(info);
+      if (!pending(r)) {
+        const indicator = el(
+          'span',
+          r.stage !== 'ready'
+            ? t[r.stage]
+            : r.issue
+              ? t[r.issue]
+              : r.running
+                ? t.running
+                : t.stopped
+        );
+        indicator.className = r.issue ? 'warning' : r.running ? 'running' : '';
+        row.append(indicator);
+      }
+      const more = iconButton(t.more + ' · ' + r.name, 'chevron-right', () => go('details', r.id));
+      row.append(more);
+      body.append(row);
+    }
+  }
+  function settings(row?: Instance) {
+    const server = state.server;
+    const form = el('form'),
+      name = el('input'),
+      label = el('label', t.name);
+    label.htmlFor = name.id = 'node-name';
+    name.value = state.machine;
+    name.maxLength = 128;
+    name.required = true;
+    const auto = check(t.auto, row?.auto ?? true),
+      admin = check(t.admin);
+    const dirs = new Set<string>(row?.roots),
+      paths = el('div');
+    paths.className = 'node-roots';
+    const submit = el('button', row ? t.save : t.install);
+    submit.type = 'submit';
+    function validate() {
+      submit.disabled =
+        !dirs.size ||
+        (!!row &&
+          row.auto === auto.input.checked &&
+          JSON.stringify(row.roots) === JSON.stringify([...dirs]));
+    }
+    auto.input.onchange = validate;
+    function showPaths() {
+      paths.replaceChildren();
+      for (const path of dirs) {
+        const line = el('div');
+        line.append(glyph('folder'), el('span', path));
+        const remove = iconButton(t.removeFolder + ' ' + path, 'close', () => {
+          dirs.delete(path);
+          showPaths();
+        });
+        line.append(remove);
+        paths.append(line);
+      }
+      validate();
+    }
+    const pick = button(
+      t.pick,
+      async () => {
+        const value = await send({ kind: 'pick' });
+        if (value?.directory) {
+          dirs.add(value.directory);
+          showPaths();
+        }
+      },
+      'mar-text-action',
+      'plus'
+    );
+    showPaths();
+    if (row)
+      form.append(el('h1', t.edit), el('p', [row.name, row.server, row.username].join(' · ')));
+    else form.append(el('h1', t.add), el('p', server + ' · ' + t.personal), label, name);
+    form.append(el('h2', t.roots), paths, pick, auto.wrapper);
+    if (row)
+      form.append(el('p', (row.admin ? t.admin + ' · ' : '') + t.level), el('p', t.restartHint));
+    else form.append(admin.wrapper, el('p', t.gui), el('p', t.trust));
+    form.append(controls(button(t.back, row ? () => go('details', row.id) : back), submit));
+    body.append(form);
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      if (busy || submit.disabled) return;
+      if (row) {
+        const result = await send({
+          kind: 'settings',
+          id: row.id,
+          settings: {
+            ...(JSON.stringify(row.roots) !== JSON.stringify([...dirs])
+              ? { roots: [...dirs] }
+              : {}),
+            ...(row.auto !== auto.input.checked ? { auto: auto.input.checked } : {})
+          }
+        });
+        if (!result || result.error) status.textContent = t.editFailed;
+        if (result?.saved) {
+          state = result;
+          go('details', row.id);
+          status.textContent = t.saved;
+        }
+        return;
+      }
+      const result = await send({
+        kind: 'install',
+        selection: {
+          name: name.value.trim(),
+          roots: [...dirs],
+          server,
+          admin: admin.input.checked,
+          auto: auto.input.checked
+        }
+      });
+      if (result && !result.error) {
+        state = result;
+        if (result.created) go('details', result.created);
+      }
+    };
+  }
+  function details(r: Instance) {
+    const id = r.id;
+    async function act(action: Action, erase = false, remote = false) {
+      const result = await send({ kind: 'action', id, action, erase, remote });
+      if (result) {
+        if (result.error && remote && !result.items.some((item) => item.id === id))
+          status.textContent = t.remoteFailed;
+        else if (action === 'cancel' && !result.error) status.textContent = t.pending;
+        state = result;
+        if (!result.items.some((x) => x.id === id)) {
+          mode = 'list';
+          selected = '';
+        }
+        draw();
+      }
+    }
+    body.append(
+      el('h1', mode === 'remove' ? t.removeTitle : r.name),
+      el('p', [mode === 'remove' ? r.name : '', r.server, r.username].filter(Boolean).join(' · '))
+    );
+    if (mode === 'remove') {
+      const erase = check(t.erase),
+        remote = check(t.remote);
+      remote.input.disabled = state.server !== r.server || !r.nodeId;
+      const remove = button(t.remove, () =>
+        act('remove', erase.input.checked, remote.input.checked)
+      );
+      remove.className = 'warning';
+      body.append(
+        el('p', t.removeHint),
+        erase.wrapper,
+        remote.wrapper,
+        el('p', t.offline),
+        controls(
+          button(t.back, () => go('details', id)),
+          remove
+        )
+      );
+      return;
+    }
+    const heading = body.querySelector('h1')!;
+    heading.prepend(iconButton(t.back, 'back', back));
+    const actions = controls();
+    if (pending(r)) {
+      body.append(progress(r));
+      const steps: Stage[] = ['check', 'runtime', 'package', 'register', 'connect'];
+      const current = steps.indexOf(
+        r.stage === 'verify'
+          ? 'runtime'
+          : r.stage === 'permission'
+            ? 'package'
+            : r.stage === 'launchPermission'
+              ? 'register'
+              : r.stage
+      );
+      const list = el('ol');
+      steps.forEach((stage, i) => {
+        const item = el('li', t[stage]);
+        if (i < current) item.prepend(glyph('check'));
+        if (i === current) item.setAttribute('aria-current', 'step');
+        list.append(item);
+      });
+      body.append(list);
+      if (r.canCancel && ['queued', 'check', 'runtime', 'verify', 'package'].includes(r.stage))
+        actions.append(button(t.cancel, () => act('cancel')));
+      actions.append(button(t.background, () => send({ kind: 'background' }), 'primary'));
+    } else {
+      body.append(
+        el('h2', r.stage === 'ready' ? (r.running ? t.running : t.stopped) : t[r.stage]),
+        el(
+          'p',
+          ['v' + r.version, r.admin ? t.admin : '', r.auto ? t.auto : t.manual]
+            .filter(Boolean)
+            .join(' · ')
+        ),
+        el('p', r.roots.join(' · '))
+      );
+      if (r.issue || r.stage === 'failed')
+        body.append(el('p', (r.issue ? t[r.issue] + ' · ' : '') + t.issue));
+      if (r.stage === 'ready') {
+        const commands = controls(
+          button(
+            r.running ? t.stop : t.start,
+            () => act(r.running ? 'stop' : 'start'),
+            'secondary',
+            r.running ? 'stop' : 'play'
+          )
+        );
+        if (r.running)
+          commands.append(button(t.restart, () => act('restart'), 'secondary', 'refresh'));
+        commands.append(
+          button(t.logs, () => act('logs'), 'mar-text-action', 'document'),
+          button(t.data, () => act('data'), 'mar-text-action', 'folder')
+        );
+        body.append(commands);
+      } else {
+        if (r.running)
+          body.append(
+            controls(
+              el('span', t.running),
+              button(t.stop, () => act('stop'), 'secondary', 'stop')
+            )
+          );
+        if (state.server === r.server)
+          actions.append(button(t.retry, () => act('retry'), 'primary'));
+      }
+      if (state.server === r.server) actions.append(button(t.repair, () => act('repair')));
+      if (r.nodeId) actions.append(button(t.edit, () => go('edit', id), 'secondary', 'edit'));
+      const remove = button(t.remove, () => go('remove', id));
+      remove.className = 'warning';
+      actions.prepend(remove);
+    }
+    const log = el('details');
+    log.open = expanded;
+    log.ontoggle = () => {
+      if (log.isConnected) expanded = log.open;
+    };
+    log.append(el('summary', t.details));
+    for (const entry of r.history) {
+      const [time, stage] = entry.split(' ');
+      log.append(el('small', new Date(time).toLocaleTimeString() + '  ' + t[stage as Stage]));
+    }
+    log.append(button(t.copy, () => send({ kind: 'copy', id }), 'mar-text-action', 'copy'));
+    body.append(log, actions);
+  }
+  function draw() {
+    const focus = body.contains(document.activeElement)
+      ? (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
+      : null;
+    body.replaceChildren();
+    const item = state.items.find((x) => x.id === selected);
+    if (mode === 'install') settings();
+    else if (mode === 'edit' && item) settings(item);
+    else if (item) details(item);
+    else {
+      mode = 'list';
+      list();
+    }
+    const title = body.querySelector('h1');
+    if (title) title.tabIndex = -1;
+    if (focus)
+      Array.from(body.querySelectorAll('button'))
+        .find((b) => (b.getAttribute('aria-label') ?? b.textContent) === focus)
+        ?.focus({ preventScroll: true });
+  }
+  host.listenNodes((next) => {
+    if (!state) return;
+    if (next.server !== state.server) {
+      mode = 'list';
+      selected = '';
+    }
+    const completed =
+      state.items.some((r) => r.id === selected && pending(r)) &&
+      next.items.some((r) => r.id === selected && r.stage === 'ready');
+    state = next;
+    if (completed) status.textContent = t.connected;
+    if (mode === 'list' || mode === 'details') draw();
+  });
+  await refresh();
+}

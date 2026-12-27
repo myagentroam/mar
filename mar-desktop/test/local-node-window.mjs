@@ -1,0 +1,148 @@
+import { chromium, expect } from '@playwright/test';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { mkdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+test('local-only installer follows event-first progress, background and removal boundaries', async () => {
+  const browser = await chromium.launch();
+  const dir = resolve('test/runs', randomUUID());
+  await mkdir(dir, { recursive: true });
+  try {
+    for (const locale of ['zh-CN', 'en-US']) {
+      const page = await browser.newPage({
+        viewport: { width: 680, height: 620 },
+        colorScheme: locale === 'zh-CN' ? 'dark' : 'light'
+      });
+      await page.addInitScript((locale) => {
+        const state = {
+          available: true,
+          items: [],
+          machine: 'My PC',
+          server: 'https://team.example/'
+        };
+        window.localDesktop = {
+          init: async () => ({ locale }),
+          listenNodes: (f) => {
+            window.sendNodes = f;
+          },
+          manage: async (c) => {
+            if (c.kind === 'pick' && state.items.length) return { ...state, directory: 'C:\\Work' };
+            if (c.kind === 'pick') return { ...state, directory: 'D:\\Projects' };
+            if (c.kind === 'install') {
+              state.items = [
+                {
+                  ...c.selection,
+                  id: '1',
+                  version: '0.20.9',
+                  username: 'Sam',
+                  stage: 'runtime',
+                  canCancel: true,
+                  history: [],
+                  bytes: 1048576,
+                  total: 4194304,
+                  speed: 100000
+                }
+              ];
+              window.sendNodes(state);
+              return { ...state, created: '1' };
+            }
+            if (c.kind === 'settings') {
+              window.edit = c;
+              Object.assign(state.items[0], c.settings);
+              return { ...state, saved: true };
+            }
+            if (c.kind === 'background') window.background = true;
+            return state;
+          }
+        };
+        window.registerPermission = () => {
+          Object.assign(state.items[0], {
+            stage: 'launchPermission',
+            canCancel: false,
+            history: []
+          });
+          window.sendNodes(state);
+        };
+        window.notConfirmed = () => {
+          Object.assign(state.items[0], {
+            stage: 'failed',
+            issue: 'connect',
+            running: true,
+            nodeId: 'n'
+          });
+          window.sendNodes(state);
+        };
+        window.finish = () => {
+          delete state.items[0].issue;
+          state.items[0].stage = 'ready';
+          state.items[0].running = true;
+          state.items[0].nodeId = 'n';
+          window.sendNodes(state);
+        };
+      }, locale);
+      await page.goto(pathToFileURL(resolve('dist/index.html')).href + '#nodes');
+      await page.locator('.nodes .primary').click({ timeout: 3500 });
+      await expect(page.locator('input[type=checkbox]').first()).toBeChecked();
+      await expect(page.locator('input[type=checkbox]').last()).not.toBeChecked();
+      await page.locator('form > button').click();
+      const removeRoot = page.getByRole('button', { name: /^(移除目录|Remove folder)/ });
+      await expect(removeRoot).toBeVisible({ timeout: 1200 });
+      await expect(removeRoot).toHaveCSS('border-width', '0px');
+      await expect(removeRoot.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+      await removeRoot.click();
+      await expect(page.locator('button[type=submit]')).toBeDisabled();
+      await page.locator('form > button').click();
+      const actions = page.locator('form footer button');
+      const left = await actions.first().boundingBox(),
+        right = await actions.last().boundingBox();
+      expect(Math.round(right.x - left.x - left.width)).toBe(8);
+      await page.screenshot({ path: dir + '/' + locale + '-install.png' });
+      await page.locator('button[type=submit]').click();
+      await expect(page.locator('ol')).toBeVisible({ timeout: 1700 });
+      await expect(page.locator('progress')).toHaveAttribute('value', '25');
+      await expect(page.locator('footer button')).toHaveCount(2);
+      await expect(page.locator('footer .primary')).toHaveAccessibleName(
+        /后台运行|Run in background/
+      );
+      await page.screenshot({ path: dir + '/' + locale + '-progress.png' });
+      await page.locator('footer button').last().click();
+      await expect.poll(() => page.evaluate(() => window.background)).toBe(true);
+      await page.evaluate(() => window.registerPermission());
+      await expect(page.locator('ol li').nth(3)).toHaveAttribute('aria-current', 'step', {
+        timeout: 500
+      });
+      await page.evaluate(() => window.notConfirmed());
+      await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible({
+        timeout: 1000
+      });
+      await page.evaluate(() => window.finish());
+      await page.screenshot({ path: dir + '/' + locale + '-details.png' });
+      await expect(
+        page.getByRole('button', { name: /编辑设置|Edit settings/ }).locator('svg path')
+      ).toHaveCount(1, { timeout: 700 });
+      await page.getByRole('button', { name: /编辑设置|Edit settings/ }).click({ timeout: 1200 });
+      await expect(page.locator('button[type=submit]')).toBeDisabled();
+      await page.locator('form > button').click();
+      await expect(page.locator('button[type=submit]')).toBeEnabled();
+      await page.locator('input[type=checkbox]').first().uncheck();
+      await page.screenshot({ path: dir + '/' + locale + '-edit.png' });
+      await page.locator('button[type=submit]').click();
+      expect(await page.evaluate(() => window.edit)).toEqual({
+        kind: 'settings',
+        id: '1',
+        settings: { roots: ['D:\\Projects', 'C:\\Work'], auto: false }
+      });
+      await page.getByRole('button', { name: /编辑设置|Edit settings/ }).click();
+      await page.locator('input[type=checkbox]').first().check();
+      await page.locator('button[type=submit]').click();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ auto: true });
+      await page.locator('button.warning').click();
+      await expect(page.locator('input[type=checkbox]:checked')).toHaveCount(0);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  console.log(dir);
+});

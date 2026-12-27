@@ -1,11 +1,32 @@
 import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, resolve, win32 } from 'node:path';
 import { nodeLog, platformCliInvocation } from '../operational.js';
 import { safeErrorCode } from '../util/safe-error.js';
 import type { SupervisorHandoff } from './supervised-node-child.js';
 import { runInstallProcess } from './supervisor-install-process.js';
 import { loadSupervisorVersion, STABLE_VERSION, type Activation } from './supervisor-version.js';
+
+/** Desktop starts the Supervisor with its private executable. Only package installers
+ * use that runtime on PATH; never mutate process.env inherited by workspaces. */
+export function managedInstaller(command: string, inherited: NodeJS.ProcessEnv) {
+  const directory = win32.dirname(command),
+    root = win32.dirname(directory);
+  const env: NodeJS.ProcessEnv = Object.fromEntries(
+    Object.entries(inherited).filter(
+      ([key]) => !/^(path$|npm_|node_|ffmpeg_|playwright_)/iu.test(key)
+    )
+  );
+  env.PATH = [
+    directory,
+    win32.join(inherited.SystemRoot ?? 'C:\\Windows', 'System32'),
+    inherited.SystemRoot ?? 'C:\\Windows'
+  ].join(';');
+  env.npm_config_cache = win32.join(root, 'npm-cache');
+  env.npm_config_userconfig = win32.join(root, 'managed.npmrc');
+  env.npm_config_globalconfig = win32.join(root, 'global.npmrc');
+  return { command, cli: win32.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js'), env };
+}
 
 /** Owns one isolated install and its commit point. Only the child loop may restart a Node. */
 export async function installNodeVersion(
@@ -66,13 +87,21 @@ export async function installNodeVersion(
     // Exclusive creation makes this attempt the sole owner of failure cleanup.
     await mkdir(prefix, { mode: 0o700 });
     disposable = prefix;
+    const runtime =
+      process.platform === 'win32' && process.argv.includes('--private-runtime')
+        ? managedInstaller(process.execPath, process.env)
+        : undefined;
+    const npm = (args: string[]) =>
+      runtime
+        ? { command: runtime.command, args: [runtime.cli, ...args] }
+        : platformCliInvocation('npm', args);
     const install = async (
       stage: string,
       command: string,
       args: readonly string[],
       failure: string,
       inherit = false,
-      env = process.env
+      env = runtime?.env ?? process.env
     ) => {
       failureStage = stage;
       failureExitCode = undefined;
@@ -104,7 +133,7 @@ export async function installNodeVersion(
       if (result.timedOut) throw new Error('NODE_UPGRADE_INSTALL_TIMEOUT');
       if (result.code !== 0) throw new Error(failure);
     };
-    const invocation = platformCliInvocation('npm', [
+    const invocation = npm([
       'install',
       '--prefix',
       prefix,
@@ -119,7 +148,7 @@ export async function installNodeVersion(
       invocation.args,
       'NODE_UPGRADE_INSTALL_FAILED'
     );
-    const rebuild = platformCliInvocation('npm', ['rebuild', '--prefix', prefix, 'node-pty']);
+    const rebuild = npm(['rebuild', '--prefix', prefix, 'node-pty']);
     await install(
       'NATIVE_REBUILD',
       rebuild.command,
@@ -141,7 +170,7 @@ export async function installNodeVersion(
       ],
       'NODE_UPGRADE_BROWSER_INSTALL_FAILED',
       true,
-      { ...process.env, MAR_NODE_PREVIOUS_ENTRYPOINT: currentEntrypoint }
+      { ...(runtime?.env ?? process.env), MAR_NODE_PREVIOUS_ENTRYPOINT: currentEntrypoint }
     );
     failureStage = 'ENTRYPOINT_SWITCH';
     failureExitCode = undefined;

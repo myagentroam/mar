@@ -1,9 +1,11 @@
+import { nodeLabels } from '../node-labels.ts';
+import { renderNodes, type NodeHost } from './nodes.ts';
 import type { Messages } from '../messages.ts';
 import type { Palette } from '../main/policy.ts';
 import type { Entry } from '../download-entry.ts';
 declare const DOCUMENT_ICON: string;
 export interface LocalState {
-  locale: string;
+  locale: keyof typeof nodeLabels;
   t: Messages;
   address: string;
   failed: boolean;
@@ -12,7 +14,8 @@ export interface LocalState {
 }
 const host = (
   window as Window & {
-    localDesktop?: {
+    localDesktop?: NodeHost & {
+      showNodes(): void;
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
       icon(id: number): Promise<string | undefined>;
@@ -26,10 +29,28 @@ function size(bytes: number) {
   const power = Math.min(3, Math.floor(Math.log(Math.max(bytes, 1)) / Math.log(1024)));
   return (bytes / 1024 ** power).toFixed(power ? 1 : 0) + ' ' + ['B', 'KB', 'MB', 'GB'][power];
 }
+const system = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(colors?: Palette) {
+  const root = document.documentElement;
+  root.dataset.theme = (colors?.dark ?? system.matches) ? 'dark' : '';
+  for (const [key, value] of Object.entries({
+    'bg-page': colors?.page,
+    'bg-panel': colors?.panel,
+    'text-primary': colors?.text,
+    'control-primary-bg': colors?.accent
+  }))
+    root.style.setProperty('--mar-ui-' + key, value ?? '');
+}
 async function start() {
   const state = await host.init();
   const { t, address, failed } = state;
   document.documentElement.lang = state.locale;
+  const palette = state.colors;
+  system.addEventListener('change', () => applyTheme(palette));
+  if (location.hash === '#nodes') {
+    applyTheme(palette);
+    return renderNodes(host, nodeLabels[state.locale]);
+  }
   if (location.hash === '#downloads') {
     document.querySelector('h1')!.textContent = document.title = t.downloads;
     const section = document.querySelector('section')!;
@@ -120,6 +141,12 @@ async function start() {
   const form = document.querySelector('form')!,
     input = document.querySelector('input')!,
     button = form.querySelector('button')!;
+  const nodes = document.createElement('button');
+  nodes.type = 'button';
+  nodes.className = 'setup-nodes';
+  nodes.textContent = nodeLabels[state.locale].title;
+  nodes.onclick = () => host.showNodes();
+  form.querySelector('footer')!.prepend(nodes);
   form.hidden = false;
   form.querySelector('label')!.textContent = t.server;
   document.getElementById('help')!.textContent = t.trust;

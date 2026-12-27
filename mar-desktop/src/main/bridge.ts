@@ -11,7 +11,8 @@ export function installBridge(
     files?: { status(): DownloadStatus };
   },
   publish: (colors?: Palette) => void,
-  showDownloads: () => void
+  showDownloads: () => void,
+  showNodes: () => void
 ) {
   function allowed(e: Electron.IpcMainEvent) {
     const { main, address } = current();
@@ -33,6 +34,11 @@ export function installBridge(
   });
   ipcMain.on('desktop:download-snapshot', (e) => {
     if (allowed(e)) e.reply('desktop:download-status', current().files?.status());
+  });
+  // The remote Console can only request focus. Local node commands require the
+  // dedicated file-backed window and its own sender check in local-pages.
+  ipcMain.on('desktop:nodes', (e) => {
+    if (allowed(e)?.win.isFocused()) showNodes();
   });
   ipcMain.on('desktop:downloads', (e) => {
     if (allowed(e)?.win.isFocused()) showDownloads();

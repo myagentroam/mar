@@ -31,11 +31,20 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   });
   const form = await client.firstWindow();
   form.setDefaultTimeout(8000);
+  const nodeOpening = client.waitForEvent('window', { timeout: 5000 });
+  await form.click('.setup-nodes');
+  const nodePanel = await nodeOpening;
+  await nodePanel.waitForURL((u) => u.hash === '#nodes');
+  await expect(nodePanel.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
+  await expect(nodePanel.locator('.nodes .primary')).toBeDisabled();
+  assert.equal(await nodePanel.evaluate(() => typeof window.localDesktop.connect), 'undefined');
+  assert.equal(await form.evaluate(() => typeof window.localDesktop.manage), 'undefined');
+  await nodePanel.close();
   await form.fill('input', 'file:///tmp');
-  await form.click('button');
+  await form.click('button[type=submit]');
   await form.waitForSelector('[aria-invalid=true]');
   await form.fill('input', url);
-  await form.click('button');
+  await form.click('button[type=submit]');
   const page = await client
     .context()
     .waitForEvent('page', { predicate: (page) => page.url() === url, timeout: 3000 })
@@ -181,7 +190,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(await change.inputValue('input'), url);
   const next = url.replace('/console', '/');
   await change.fill('input', next);
-  await change.click('button');
+  await change.click('button[type=submit]');
   const selectedPage = () =>
     client
       .context()
@@ -195,7 +204,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const switchTo = async (target) => {
     const setup = await show(0, 'setup');
     await setup.fill('input', target);
-    await setup.click('button');
+    await setup.click('button[type=submit]');
     const find = () =>
       client
         .context()
@@ -315,7 +324,7 @@ test(
     });
     const form = await client.firstWindow();
     await form.fill('input', url);
-    await form.click('button');
+    await form.click('button[type=submit]');
     const find = async () => {
       await client.evaluate(async ({ webContents }, url) => {
         const w = webContents

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { desktopHost } from '../../service/desktop-host.js';
 import { usePersistentRowActions, useRowContextMenu } from '../overlays/row-context-menu.js';
 import '../session/session-markers.css';
 import WorkspaceMenuItems from './WorkspaceMenuItems.vue';
@@ -12,6 +14,7 @@ import type { NodeSummary, Workspace, WorkspaceTarget } from '../../model/workbe
 import { translate } from '../../service/locale-preference-service.js';
 import { filterWorkspaceTree, groupWorkspaceTree } from '../../util/workspace-tree-filter.js';
 
+const showLocalNodes = desktopHost()?.showNodes;
 const props = defineProps<{
   readonly nodes: readonly NodeSummary[];
   readonly startupStatus?: 'loading' | 'failed' | 'ready' | undefined;
@@ -462,6 +465,12 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
             : 'generated.workspaceTree.noNodes'
       )
     }}</span>
+    <MarButton
+      v-if="showLocalNodes && startupStatus !== 'loading' && startupStatus !== 'failed'"
+      text
+      @click="showLocalNodes()"
+      >{{ translate('navigation.installLocalNode') }}</MarButton
+    >
   </MarRegionStatus>
   <template v-else>
     <DirectorySearch

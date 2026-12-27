@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="Ownership = unknown">
+import { desktopHost } from '../../service/desktop-host.js';
 import ManagementDetailButton from './ManagementDetailButton.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -66,6 +67,7 @@ import type { ComputerUseCapability } from '@myagentroam/protocol';
 export type { ResourceRow } from '../../model/resource-management.js';
 type Row = ResourceRow<Ownership>;
 const documentationAvailable = useDocumentationAvailability();
+const showLocalNodes = desktopHost()?.showNodes;
 const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
@@ -978,6 +980,12 @@ onBeforeUnmount(() => {
         :disabled="refreshLoading || tableLoading"
         @click="refresh"
         >{{ translate('generated.resourceSharingPage.refresh') }}</MarButton
+      >
+      <MarButton
+        v-if="resourceType === 'NODE' && showLocalNodes"
+        :disabled="!writable"
+        @click="showLocalNodes()"
+        >{{ translate('navigation.installLocalNode') }}</MarButton
       >
       <MarButton
         v-if="resourceType === 'NODE'"

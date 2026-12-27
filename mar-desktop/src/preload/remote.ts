@@ -10,6 +10,9 @@ if (process.isMainFrame && server && workbench(server, location.href))
     // Electron's Worker notification enumeration can stall even with an active registration.
     pageNotifications: true,
     platform: process.platform,
+    ...(process.platform === 'win32' && process.arch === 'x64'
+      ? { showNodes: () => ipcRenderer.send('desktop:nodes') }
+      : {}),
     showMenu: () => ipcRenderer.send('desktop:menu'),
     watchDownloads: (notify: (status: DownloadStatus) => void) => {
       const receive = (_: Electron.IpcRendererEvent, status: DownloadStatus) => notify(status);

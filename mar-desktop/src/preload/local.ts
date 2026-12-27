@@ -3,12 +3,23 @@ import { contextBridge, ipcRenderer } from 'electron';
 if (process.isMainFrame && location.protocol === 'file:')
   contextBridge.exposeInMainWorld('localDesktop', {
     init: () => ipcRenderer.invoke('local:init'),
-    ...(location.hash === '#downloads'
+    ...(location.hash === '#nodes'
       ? {
-          icon: (id: number) => ipcRenderer.invoke('local:icon', id),
-          action: (id: number, action: string) => ipcRenderer.invoke('local:download', id, action),
-          listen: (render: (state: unknown) => void) =>
-            ipcRenderer.on('local:update', (_, state) => render(state))
+          manage: (c: unknown) => ipcRenderer.invoke('local:manage', c),
+          listenNodes: (fn: (s: unknown) => void) => {
+            ipcRenderer.on('local:nodes', (_, s) => fn(s));
+          }
         }
-      : { connect: (value: string) => ipcRenderer.invoke('local:connect', value) })
+      : location.hash === '#downloads'
+        ? {
+            icon: (id: number) => ipcRenderer.invoke('local:icon', id),
+            action: (id: number, action: string) =>
+              ipcRenderer.invoke('local:download', id, action),
+            listen: (render: (state: unknown) => void) =>
+              ipcRenderer.on('local:update', (_, state) => render(state))
+          }
+        : {
+            showNodes: () => ipcRenderer.send('local:show-nodes'),
+            connect: (value: string) => ipcRenderer.invoke('local:connect', value)
+          })
   });

@@ -1,3 +1,4 @@
+import { managedInstaller } from '../../src/service/supervisor-installation.js';
 import { resolve } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -446,4 +447,20 @@ describe('Supervisor upgrade recovery', () => {
     expect(mocks.child.mock.calls[1]?.[4]).toBe(attemptId);
     expect(mocks.child.mock.calls[2]?.[4]).toBe(attemptId);
   });
+});
+
+it('keeps the private npm CLI and cache scoped to upgrade installers', () => {
+  const original = {
+    Path: 'C:\\system',
+    NODE_OPTIONS: '--inspect',
+    npm_config_registry: 'http://untrusted.invalid'
+  };
+  const install = managedInstaller('C:\\MAR\\node-v24-win-x64\\node.exe', original);
+  expect(install.command).toBe('C:\\MAR\\node-v24-win-x64\\node.exe');
+  expect(install.cli).toBe('C:\\MAR\\node-v24-win-x64\\node_modules\\npm\\bin\\npm-cli.js');
+  expect(install.env.PATH).toContain('C:\\MAR\\node-v24-win-x64;');
+  expect(install.env).not.toHaveProperty('Path');
+  expect(install.env).not.toHaveProperty('NODE_OPTIONS');
+  expect(install.env).not.toHaveProperty('npm_config_registry');
+  expect(original.Path).toBe('C:\\system');
 });

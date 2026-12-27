@@ -24,12 +24,33 @@ await build({
   bundle: true,
   outdir: 'dist',
   define: {
+    NODE_ICONS: JSON.stringify(
+      Object.fromEntries(
+        [
+          'edit',
+          'close',
+          'folder',
+          'refresh',
+          'copy',
+          'plus',
+          'back',
+          'chevron-right',
+          'check',
+          'stop',
+          'play',
+          'document'
+        ].map((name) => [name, iconShapes[name]])
+      )
+    ),
     DOCUMENT_ICON: JSON.stringify('data:image/svg+xml,' + encodeURIComponent(documentIcon))
   }
 });
+await copyFile('src/main/local-node/windows.ps1', 'dist/windows.ps1');
 for (const file of ['index.html', 'style.css', 'frame.html', 'frame.css'])
   await copyFile('src/local/' + file, 'dist/' + file);
 await copyFile(
   createRequire(import.meta.url).resolve('@myagentroam/mar-ui/theme.css'),
   'dist/theme.css'
 );
+
+await copyFile('../packages/mar-ui/styles/native-actions.css', 'dist/native-actions.css');
