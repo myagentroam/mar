@@ -256,6 +256,7 @@ describe('Workspace direct file operations', () => {
     'not-started',
     'success'
   ] as const)('does not replay the browser download at %s', async (phase) => {
+    const onStarted = vi.fn();
     const ports: MessagePort[] = [];
     const owner = new AbortController();
     const click = vi.fn();
@@ -311,6 +312,7 @@ describe('Workspace direct file operations', () => {
     try {
       const result = downloadWorkspaceFileToBrowser({
         fileName: 'image.bin',
+        onStarted,
         signal: owner.signal,
         size: phase === 'success' ? identity.size : null,
         activeWorker: async () => navigator.serviceWorker.controller ?? undefined,
@@ -321,8 +323,14 @@ describe('Workspace direct file operations', () => {
       else if (phase === 'window-close')
         await expect(result).rejects.toMatchObject({ name: 'AbortError' });
       else if (phase === 'not-started')
-        await expect(result).rejects.toThrow('DIRECT_DOWNLOAD_NOT_STARTED');
+        await expect(result).rejects.toMatchObject({
+          name: 'Error',
+          message: 'DIRECT_DOWNLOAD_NOT_STARTED'
+        });
       else await expect(result).resolves.toBe(phase === 'success' ? 'COMPLETED' : 'CANCELLED');
+      expect(onStarted).toHaveBeenCalledTimes(
+        ['before-start', 'cancel', 'not-started'].includes(phase) ? 0 : 1
+      );
       expect(click).toHaveBeenCalledTimes(phase === 'before-start' || phase === 'cancel' ? 0 : 1);
       expect(download).toHaveBeenCalledOnce();
     } finally {

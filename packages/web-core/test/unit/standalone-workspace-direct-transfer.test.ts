@@ -71,6 +71,7 @@ const mocks = vi.hoisted(() => {
   };
 });
 
+vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
 vi.mock('../../src/service/workspace-direct-transfer-service.js', () => ({
   createWorkspaceDirectTransferService: mocks.createDirect
 }));
@@ -131,6 +132,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+
+// STARTED releases the control, but only a successful FIN proves the bytes were accepted.
+async function expectDownloadCompleted() {
+  const stream = await mocks.direct.openFileStream.mock.results.at(-1)!.value;
+  await stream.finished;
+  expect(stream.failed).toBe(false);
+}
 
 describe('Standalone Workspace direct transfer', () => {
   function capability(mode: string, nodeGeneration: string) {
@@ -404,7 +412,8 @@ describe('Standalone Workspace direct transfer', () => {
         expect.any(AbortSignal)
       );
       mocks.direct.openFileStream.mockClear();
-      await expect(service.download(attachment)).resolves.toBe('COMPLETED');
+      await expect(service.download(attachment)).resolves.toBe('STARTED');
+      await expectDownloadCompleted();
       expect(mocks.direct.openFileStream).toHaveBeenCalledExactlyOnceWith(
         'node-1',
         'generation-1',
@@ -554,7 +563,8 @@ describe('Standalone Workspace direct transfer', () => {
 
     downloadOrder.length = 0;
     mocks.direct.openFileStream.mockClear();
-    await expect(service.download('assets/image.bin')).resolves.toBe('COMPLETED');
+    await expect(service.download('assets/image.bin')).resolves.toBe('STARTED');
+    await expectDownloadCompleted();
     expect(downloadOrder).toEqual([]);
     expect(mocks.workerPost).toHaveBeenCalledWith(
       expect.objectContaining({ fileName: 'image.bin', size: null }),
@@ -660,7 +670,8 @@ describe('Standalone Workspace direct transfer', () => {
       })
     );
     for (let index = 0; index < 3; index += 1) await Promise.resolve();
-    await expect(service.download('notes.txt')).resolves.toBe('COMPLETED');
+    await expect(service.download('notes.txt')).resolves.toBe('STARTED');
+    await expectDownloadCompleted();
     service.close();
   });
 });

@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 ---
 
 # Browse, Search, and Manage Files
@@ -55,6 +55,8 @@ Use the toolbar or right-click inside the preview to go back, go forward or relo
 In a Markdown file tab, select a relative file link to open the file in the Workspace, or Ctrl/Cmd-click to open it in the companion window. Documents opened by absolute path do not load relative resources. A fragment such as `#test-results` without a file path jumps within the current document only.
 
 File and Diff read failures show a short reason and **Retry** inside their content area, keeping the file title and close action without a duplicate global error message. Retry reads the same target without adding a file tab. Files and Git list failures likewise stay in their own lists with a retry action. Unsupported or failed previews offer download instead; a binary Diff or a Diff without displayable text can open the file preview when available.
+
+Select **Download** from the file menu or preview. Once you see **Download started**, you can close the preview within the page and check progress in your browser’s downloads list. Keep the browser tab or separate window that started the download open until it finishes. Selecting the same file again on that page during transfer shows a reminder instead of starting another download. If the download fails or you cancel it, you can try again.
 
 The unified preview supports code and text, common images, PDF, DOCX, XLSX, PPTX, common video, and audio. The workbench renders PDF pages itself and does not depend on the browser's built-in PDF viewer. PDF and media are read on demand. Modern Office files are parsed locally in the browser and are not sent to an external preview service. DOCX uses a continuous reading view rather than reproducing Word print pagination. PPTX previews are constrained by both available width and height, preserving the complete slide ratio in very wide or short windows. Legacy DOC, XLS, and PPT files and other unsupported formats keep a download action. A damaged or oversized Office file may also fall back to download.
 

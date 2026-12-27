@@ -64,13 +64,21 @@ function readerFor(
   http: ScopedHttpService,
   nodeId: string,
   conversationId: string,
-  activeWorker: () => Promise<ServiceWorker | undefined>
+  activeWorker: () => Promise<ServiceWorker | undefined>,
+  onDownloadsIdle: () => void
 ) {
   let connection: ReturnType<typeof createStandaloneFileConnection> | undefined;
   const context = { nodeId, conversationId };
+  let activeDownloads = 0;
   const downloads = createConversationFileDownloadService({
     http,
     activeWorker,
+    retainDownload() {
+      activeDownloads++;
+      return () => {
+        if (--activeDownloads === 0) onDownloadsIdle();
+      };
+    },
     openStream: (id, request, signal) => {
       connection ??= createStandaloneFileConnection({ http, ...context });
       return connection.connections.openStream(id, request, signal);
@@ -79,6 +87,7 @@ function readerFor(
   return {
     ...createConversationFileReader({ downloads, requireContext: () => context }),
     selectedConversationId: { value: conversationId },
+    hasDownloads: () => activeDownloads > 0,
     close: () => {
       connection?.close();
       connection = undefined;
@@ -150,9 +159,12 @@ export function createStandaloneConversationFiles(
     });
     const index = tabs.findIndex((tab) => tab.id === owner.tabs.activeTabId.value);
     saveHistory(urls, index);
-    const used = new Set(tabs.map((tab) => key(tab.nodeId, tab.workspaceId)));
+    releaseUnusedReaders();
+  }
+  function releaseUnusedReaders() {
+    const used = new Set(owner.tabs.tabs.value.map((tab) => key(tab.nodeId, tab.workspaceId)));
     for (const [id, reader] of readers)
-      if (!used.has(id)) {
+      if (!used.has(id) && !reader.hasDownloads()) {
         reader.close();
         readers.delete(id);
       }
@@ -175,7 +187,9 @@ export function createStandaloneConversationFiles(
     link = false
   ) {
     const id = key(nodeId, conversationId);
-    const reader = readers.get(id) ?? readerFor(http, nodeId, conversationId, activeWorker);
+    const reader =
+      readers.get(id) ??
+      readerFor(http, nodeId, conversationId, activeWorker, releaseUnusedReaders);
     const file = link
       ? await describeConversationLink(reader, reference, signal)
       : await reader.describeFile(reference, signal);

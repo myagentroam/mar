@@ -52,7 +52,7 @@ export interface ConversationFileFrame {
   readonly line: Readonly<{ value: number | undefined }>;
 }
 
-/** Tabs own ordering and selection. Each resource owns its own read, object URL and download. */
+/** Tabs own ordering and selection. Each resource owns its read and object URL, not an admitted download. */
 export function createConversationFileWindow(
   onDownloadError: NonNullable<PreviewOptions['onDownloadError']>
 ) {

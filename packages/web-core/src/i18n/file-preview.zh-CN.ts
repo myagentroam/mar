@@ -2,7 +2,12 @@ import { codeEditorSearchLabels } from '@myagentroam/code-editor/search-labels';
 import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewZhCN = {
-  filePreview: { loadFailed: '无法读取此文件，请重试' },
+  filePreview: {
+    downloadStarted: '已开始下载',
+    downloadInProgress: '该文件正在下载，请勿重复下载',
+    downloadInterrupted: '下载中断，请重试',
+    loadFailed: '无法读取此文件，请重试'
+  },
   imageViewport: imagePreviewLabels['zh-CN'],
   common: {
     retry: '重试',

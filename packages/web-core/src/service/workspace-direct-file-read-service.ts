@@ -1,3 +1,4 @@
+import { startFileDownload } from './file-download-action.js';
 import {
   isComposerAttachmentResourcePath,
   type DirectTransferDescriptor,
@@ -119,20 +120,37 @@ export function workspaceFileReader(options: {
   async function download(source: Source) {
     const { signal } = source;
     signal.throwIfAborted();
-    const descriptor = await fullFile(source);
-    return downloadWorkspaceFileToBrowser({
-      fileName: descriptor.fileName,
-      signal,
-      size: descriptor.size,
-      ...(options.activeWorker ? { activeWorker: options.activeWorker } : {}),
-      download: (sink, cancel) =>
-        options.files.download({
-          nodeId: options.nodeId,
-          descriptor,
-          sink,
-          signal: cancel ?? signal
-        })
-    });
+    const file = source.resource;
+    // Refs constrain admission, not the identity of a blob at a given commit.
+    return startFileDownload(
+      [
+        file.kind,
+        options.nodeId,
+        file.workspaceId,
+        // Git spells the workspace root explicitly; Files omits it. Keep the grant target intact.
+        file.repositoryPath ?? '',
+        file.worktreePath ?? '',
+        file.path,
+        file.kind === 'GIT_COMMIT_BLOB' ? file.commit : undefined
+      ],
+      async (onStarted) => {
+        const descriptor = await fullFile(source);
+        return downloadWorkspaceFileToBrowser({
+          onStarted,
+          fileName: descriptor.fileName,
+          signal,
+          size: descriptor.size,
+          ...(options.activeWorker ? { activeWorker: options.activeWorker } : {}),
+          download: (sink, cancel) =>
+            options.files.download({
+              nodeId: options.nodeId,
+              descriptor,
+              sink,
+              signal: cancel ?? signal
+            })
+        });
+      }
+    );
   }
   return { preview, download };
 }

@@ -11,6 +11,7 @@ export async function downloadWorkspaceFileToBrowser(input: {
   readonly fileName: string;
   readonly size: number | null;
   readonly signal?: AbortSignal;
+  readonly onStarted?: () => void;
   readonly activeWorker?: () => Promise<ServiceWorker | undefined>;
   readonly download: (sink: WorkspaceDownloadSink, signal?: AbortSignal) => Promise<void>;
 }): Promise<'COMPLETED' | 'CANCELLED'> {
@@ -21,7 +22,8 @@ export async function downloadWorkspaceFileToBrowser(input: {
       input.fileName,
       input.size,
       async () => worker,
-      input.signal
+      input.signal,
+      input.onStarted
     );
     try {
       target.signal.throwIfAborted();
@@ -67,7 +69,8 @@ export async function createWorkspaceDirectDownloadStream(
   fileName: string,
   size: number | null,
   activeWorker: () => Promise<ServiceWorker | undefined>,
-  owner?: AbortSignal
+  owner?: AbortSignal,
+  onStarted?: () => void
 ): Promise<WorkspaceDirectDownloadStream> {
   const worker = await activeWorker();
   if (worker === undefined) throw new Error('DIRECT_DOWNLOAD_STREAM_UNAVAILABLE');
@@ -127,11 +130,11 @@ export async function createWorkspaceDirectDownloadStream(
     const value = event.data as { type?: unknown; reason?: unknown };
     if (value.type === 'cancel') {
       wasCancelled = value.reason === 'DIRECT_DOWNLOAD_CANCELLED';
+      // Only a browser cancellation is silent. A failed handoff must reach the preview.
+      const reason =
+        typeof value.reason === 'string' ? value.reason : 'DIRECT_DOWNLOAD_NOT_STARTED';
       abortController.abort(
-        new DOMException(
-          typeof value.reason === 'string' ? value.reason : 'Direct download cancelled',
-          'AbortError'
-        )
+        wasCancelled ? new DOMException(reason, 'AbortError') : new Error(reason)
       );
       removeDownloadFrame();
     } else if (pending && pending.type === value.type) pending.resolve();
@@ -200,6 +203,9 @@ export async function createWorkspaceDirectDownloadStream(
           bytes.byteOffset + bytes.byteLength
         ) as ArrayBuffer;
         channel.port1.postMessage({ type: 'chunk', bytes: buffer }, [buffer]);
+        // Worker registration alone does not mean the browser requested the file.
+        onStarted?.();
+        onStarted = undefined;
       },
       async close() {
         if (streamClosed) return;

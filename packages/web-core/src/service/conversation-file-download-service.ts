@@ -1,3 +1,4 @@
+import { startFileDownload } from './file-download-action.js';
 import {
   conversationFileProjectionSchema,
   type ConversationFileProjection,
@@ -22,6 +23,7 @@ import {
 export function createConversationFileDownloadService(options: {
   readonly http: ScopedHttpService;
   readonly openStream: OpenWorkbenchNodeStream;
+  readonly retainDownload?: () => () => void;
   readonly activeWorker?: () => Promise<ServiceWorker | undefined>;
 }) {
   async function describe(
@@ -91,19 +93,40 @@ export function createConversationFileDownloadService(options: {
   }
 
   async function download(target: ConversationFileTarget, signal: AbortSignal): Promise<void> {
-    const fileName =
-      'path' in target
-        ? target.path.split('/').at(-1)!
-        : (await describe(target, signal)).displayName;
     signal.throwIfAborted();
-    await downloadWorkspaceFileToBrowser({
-      fileName,
-      signal,
-      // Full downloads follow the live stream, not a size observed before opening it.
-      size: null,
-      ...(options.activeWorker === undefined ? {} : { activeWorker: options.activeWorker }),
-      download: (sink, sinkSignal) => receive(target, sink, sinkSignal ?? signal)
-    });
+    await startFileDownload(
+      ['conversation', conversationFileUrl(target, 'content')],
+      async (onStarted) => {
+        // Until handoff the preview may cancel preparation. After that only the
+        // browser or the page's connection can end the admitted stream.
+        const preparation = new AbortController();
+        const cancel = () => preparation.abort(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
+        const release = options.retainDownload?.();
+        try {
+          const fileName =
+            'path' in target
+              ? target.path.split('/').at(-1)!
+              : (await describe(target, signal)).displayName;
+          signal.throwIfAborted();
+          return await downloadWorkspaceFileToBrowser({
+            fileName,
+            signal: preparation.signal,
+            onStarted() {
+              signal.removeEventListener('abort', cancel);
+              onStarted();
+            },
+            // Full downloads follow the live stream, not a size observed before opening it.
+            size: null,
+            ...(options.activeWorker === undefined ? {} : { activeWorker: options.activeWorker }),
+            download: (sink, sinkSignal) => receive(target, sink, sinkSignal ?? preparation.signal)
+          });
+        } finally {
+          signal.removeEventListener('abort', cancel);
+          release?.();
+        }
+      }
+    );
   }
 
   async function objectUrl(nodeId: string, file: ConversationFileProjection, signal: AbortSignal) {

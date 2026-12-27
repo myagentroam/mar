@@ -1,3 +1,4 @@
+import { startFileDownload } from './file-download-action.js';
 import { computed, shallowRef } from 'vue';
 import {
   browserPresentationSchema,
@@ -759,23 +760,26 @@ export function createWorkbenchBrowserService(options: {
       return grant.ticket;
     };
     // The Server binds admission to the live Browser instance; hiding its picture does not stop an admitted save.
-    await downloadWorkspaceFileToBrowser({
-      fileName: name,
-      size,
-      ...(activeDownloadWorker === undefined ? {} : { activeWorker: activeDownloadWorker }),
-      download: (sink, cancellation = new AbortController().signal) =>
-        receiveFileDownloadBody(
-          () =>
-            openStream(
-              nodeId,
-              { kind: 'browser-file-download', issueTicket, ...relay },
-              cancellation
-            ),
-          sink,
-          size,
-          cancellation
-        )
-    });
+    await startFileDownload(['browser', nodeId, visibleBrowserId.value, id], (onStarted) =>
+      downloadWorkspaceFileToBrowser({
+        onStarted,
+        fileName: name,
+        size,
+        ...(activeDownloadWorker === undefined ? {} : { activeWorker: activeDownloadWorker }),
+        download: (sink, cancellation = new AbortController().signal) =>
+          receiveFileDownloadBody(
+            () =>
+              openStream(
+                nodeId,
+                { kind: 'browser-file-download', issueTicket, ...relay },
+                cancellation
+              ),
+            sink,
+            size,
+            cancellation
+          )
+      })
+    );
   }
 
   return {

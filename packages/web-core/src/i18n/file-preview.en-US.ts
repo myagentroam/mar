@@ -2,7 +2,12 @@ import { codeEditorSearchLabels } from '@myagentroam/code-editor/search-labels';
 import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewEnUS = {
-  filePreview: { loadFailed: 'Unable to load the file' },
+  filePreview: {
+    downloadStarted: 'Download started',
+    downloadInProgress: 'This file is already downloading.',
+    downloadInterrupted: 'Download interrupted. Try again.',
+    loadFailed: 'Unable to load the file'
+  },
   imageViewport: imagePreviewLabels['en-US'],
   common: {
     retry: 'Retry',
