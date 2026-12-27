@@ -174,6 +174,7 @@ async function start() {
     return renderNodes(
       host,
       nodeLabels[state.locale],
+      { 'zh-CN': zh, 'en-US': en }[state.locale],
       (value) => {
         title.value = value;
       },

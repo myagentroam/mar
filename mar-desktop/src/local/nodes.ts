@@ -1,6 +1,8 @@
+import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import { marUiLocaleKey, type MarUiLocale } from '@myagentroam/mar-ui/locale';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { tooltips } from './tooltips.ts';
-import { h, render, shallowRef, type VNode } from 'vue';
+import { h, provide, render, shallowRef, type VNode } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
@@ -8,6 +10,7 @@ import {
   type Action,
   type Instance,
   type NodeView,
+  type InstallOwners,
   type Stage
 } from '../local-node.ts';
 import { installationLog, type NodeLabels } from '../node-labels.ts';
@@ -60,12 +63,14 @@ function pending(r: Instance) {
 export async function renderNodes(
   host: NodeHost,
   t: NodeLabels,
+  locale: MarUiLocale,
   setTitle: (value: string) => void,
   setFooter: (render: () => VNode[]) => void
 ) {
   const main = document.querySelector('main')!;
   main.className = 'nodes';
   document.title = t.title;
+  let owners: InstallOwners | undefined;
   let state: NodeView,
     selected = '',
     mode: 'list' | 'details' | 'install' | 'edit' | 'remove' = 'list',
@@ -96,7 +101,7 @@ export async function renderNodes(
     try {
       const result = await host.manage(c);
       if (!result) return;
-      status.textContent = result.error ? t.issue : '';
+      status.textContent = result.readOnly ? t.readOnly : result.error ? t.issue : '';
       return result;
     } catch {
       status.textContent = t.issue;
@@ -140,7 +145,19 @@ export async function renderNodes(
         {
           type: 'primary',
           disabled: !state.server || !state.available,
-          onClick: () => go('install')
+          onClick: async () => {
+            const server = state.server;
+            const result = await send({ kind: 'owners' });
+            if (
+              result?.owners &&
+              mode === 'list' &&
+              server === state.server &&
+              result.server === server
+            ) {
+              owners = result.owners;
+              go('install');
+            }
+          }
         },
         () => t.add
       )
@@ -203,6 +220,8 @@ export async function renderNodes(
     const form = el('form');
     form.className = 'mar-ui-form';
     const name = shallowRef(state.machine);
+    const owner = shallowRef<string | number>('PERSONAL');
+    const directory = owners;
     const auto = check(t.auto, row?.auto ?? true),
       admin = check(t.admin);
     const dirs = new Set<string>(row?.roots),
@@ -251,7 +270,44 @@ export async function renderNodes(
       label.htmlFor = 'node-name';
       const field = el('div');
       field.className = 'node-name-field';
-      form.append(el('p', server + ' · ' + t.personal), label, field);
+      if (!directory) return;
+      const { organizations, username, unavailable } = directory;
+      form.append(
+        el(
+          'p',
+          [server, username, organizations.length ? '' : t.personal].filter(Boolean).join(' · ')
+        )
+      );
+      if (unavailable) form.append(el('p', t.directoryError));
+      if (organizations.length) {
+        const ownerLabel = el('label', t.owner);
+        ownerLabel.htmlFor = 'node-owner';
+        const picker = el('div');
+        picker.className = 'node-owner-field';
+        const options = [{ value: 'PERSONAL', label: t.personal }, ...organizations];
+        render(
+          h({
+            setup() {
+              provide(marUiLocaleKey, shallowRef(locale));
+              return () =>
+                h(MarCascader, {
+                  id: 'node-owner',
+                  placeholder: t.owner,
+                  filterable: true,
+                  props: { checkStrictly: true, emitPath: false },
+                  options,
+                  modelValue: owner.value,
+                  'onUpdate:modelValue': (value: string | number | undefined) => {
+                    if (value !== undefined) owner.value = value;
+                  }
+                });
+            }
+          }),
+          picker
+        );
+        form.append(ownerLabel, picker);
+      }
+      form.append(label, field);
       render(
         h(() =>
           h(MarInput, {
@@ -302,9 +358,12 @@ export async function renderNodes(
         }
         return;
       }
+      if (!directory) return;
       const result = await send({
         kind: 'install',
+        userId: directory.userId,
         selection: {
+          ...(typeof owner.value === 'number' ? { ownerOrganizationId: owner.value } : {}),
           name: name.value.trim(),
           roots: [...dirs],
           server,
@@ -476,8 +535,9 @@ export async function renderNodes(
     const focus = body.contains(document.activeElement)
       ? (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
       : null;
-    const field = body.querySelector('.node-name-field');
-    if (field) render(null, field);
+    for (const field of body.querySelectorAll('.node-name-field, .node-owner-field'))
+      render(null, field);
+    if (mode !== 'install') owners = undefined;
     body.replaceChildren();
     const item = state.items.find((x) => x.id === selected);
     if (mode === 'install') settings();

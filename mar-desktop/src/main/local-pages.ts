@@ -171,8 +171,10 @@ export function localPages(
     contextMenu(web, t, () => current().colors);
     web.once('destroyed', () => {
       if (kind === 'setup') setup = undefined;
-      else if (kind === 'nodes') nodes = undefined;
-      else if (list === web) list = undefined;
+      else if (kind === 'nodes' && nodes === web) {
+        manager.resetOwners();
+        nodes = undefined;
+      } else if (list === web) list = undefined;
     });
     void web.loadFile(localPath, {
       hash: kind,

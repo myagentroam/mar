@@ -46,9 +46,35 @@ test('local-only installer follows event-first progress, background and removal 
             window.sendNodes = f;
           },
           manage: async (c) => {
+            if (c.kind === 'owners' && window.readOnly)
+              return { ...state, readOnly: true, error: true };
+            if (c.kind === 'owners' && window.directoryFailed)
+              return {
+                ...state,
+                owners: { userId: 3, username: 'Sam', organizations: [], unavailable: true }
+              };
+            if (c.kind === 'owners')
+              return {
+                ...state,
+                owners: {
+                  userId: 3,
+                  username: 'Sam',
+                  organizations:
+                    locale === 'zh-CN'
+                      ? [
+                          {
+                            value: 11,
+                            label: 'Team',
+                            children: [{ value: 12, label: 'QA', children: [] }]
+                          }
+                        ]
+                      : []
+                }
+              };
             if (c.kind === 'pick' && state.items.length) return { ...state, directory: 'C:\\Work' };
             if (c.kind === 'pick') return { ...state, directory: 'D:\\Projects' };
             if (c.kind === 'install') {
+              window.installCommand = c;
               state.items = [
                 {
                   ...c.selection,
@@ -175,6 +201,20 @@ test('local-only installer follows event-first progress, background and removal 
       await refresh.hover();
       await expect(page.getByRole('tooltip')).toHaveText(locale === 'zh-CN' ? '刷新' : 'Refresh');
       await page.screenshot({ path: dir + '/' + locale + '-tooltip.png' });
+      await page.evaluate(() => (window.readOnly = true));
+      await install.click({ timeout: 3500 });
+      await expect(page.getByRole('status')).toContainText(/只读|read-only/);
+      await expect(page.locator('#node-settings')).toHaveCount(0);
+      await page.evaluate(() => {
+        window.readOnly = false;
+        window.directoryFailed = true;
+      });
+      await install.click({ timeout: 3500 });
+      await expect(page.locator('#node-settings')).toContainText(
+        /组织列表加载失败|Organizations could not be loaded/
+      );
+      await page.locator('.mar-ui-dialog__footer button').first().click();
+      await page.evaluate(() => (window.directoryFailed = false));
       await install.click({ timeout: 3500 });
       await expect(page.getByRole('tooltip')).toHaveCount(0);
       await expect(page.getByRole('dialog')).toHaveAccessibleName(
@@ -183,6 +223,24 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.locator('form h1')).toHaveCount(0);
       const name = page.getByRole('textbox', { name: locale === 'zh-CN' ? '节点名称' : /name/i });
       await expect(name).toBeFocused();
+      const owner = page.getByRole('combobox', { name: /归属|Owner/ });
+      if (locale === 'zh-CN') {
+        await expect(owner).toHaveValue(/个人节点/);
+        await owner.click();
+        await owner.fill('Team');
+        await page.getByRole('button', { name: 'Team', exact: true }).click({ timeout: 2000 });
+        await expect(owner).toHaveValue('Team');
+        await page.locator('.mar-ui-dialog__footer button').first().click();
+        await install.click({ timeout: 3500 });
+        await expect(owner).toHaveValue(/个人节点/);
+        await owner.click();
+        await owner.fill('QA');
+        await page.getByRole('button', { name: 'Team / QA' }).click({ timeout: 2000 });
+        await expect(owner).toHaveValue('Team / QA');
+      } else {
+        await expect(owner).toHaveCount(0);
+        await expect(page.locator('form > p').first()).toContainText('Personal node');
+      }
       await name.fill('My PC 2');
       await expect(name).toHaveValue('My PC 2');
       await expect(name).toHaveCSS('outline-style', 'none');
@@ -228,6 +286,9 @@ test('local-only installer follows event-first progress, background and removal 
       expect(Math.round(right.x - left.x - left.width)).toBe(8);
       await page.screenshot({ path: dir + '/' + locale + '-install.png' });
       await page.locator('button[type=submit]').click();
+      const command = await page.evaluate(() => window.installCommand);
+      expect(command.userId).toBe(3);
+      expect(command.selection.ownerOrganizationId).toBe(locale === 'zh-CN' ? 12 : undefined);
       await expect(page.locator('.nodes h1')).toContainText('My PC 2');
       await expect(page.locator('ol')).toBeVisible({ timeout: 1700 });
       await expect(page.locator('progress')).toHaveAttribute('value', '25');

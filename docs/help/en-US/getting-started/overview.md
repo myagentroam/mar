@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 ---
 
 # What Is MyAgentRoam?
@@ -55,8 +55,12 @@ Installation and repair require server version 0.20.10 or later and a published 
 **Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Approve Windows prompts only for the intended account and server. The node validates its own connection and may reject a certificate accepted by Desktop.
 
 1. Sign in and open **More → Local nodes → Install node**. To manage existing installations without signing in, open **Local nodes** in the startup window before your first connection or after a connection failure.
-2. Check the server, name your personal node and select at least one folder for workspace registration. Choose whether to start it at Windows sign-in and select **Install and connect**. You do not need a system installation of Node.js.
+2. Check the server and account, name the node and select at least one folder for workspace registration. The node is personal by default. In Enterprise, system and organization administrators can also search for an organization they manage under **Owner**. Choose whether to start it at Windows sign-in and select **Install and connect**. Check the owner before confirming: other authorized users can use this host if you choose an organization. You do not need a system installation of Node.js.
 3. Closing the Local nodes dialog keeps installation running while Desktop remains open. Select the node to check progress. Cancellation before registration takes effect at a safe stopping point. If interrupted, sign in to the original server and account, check **Installation details** and select **Retry**. After the server confirms the connection, [register a workspace](register-workspace.md).
+
+If the selected organization cannot be verified, installation stops before download. Check that you can access the organization list and still manage that organization, then select **Retry**. Retrying keeps the original organization rather than switching to a personal node.
+
+When server management is read-only, new node registration is paused. Once writes are allowed, reopen the installation form or select **Retry** on the unfinished node. Registered nodes can still retry the connection.
 
 If installation fails, expand **Installation details** to find the latest failed step and suggested action. For a package lookup failure, check access to the npm registry. For FFmpeg or Chromium preparation failures, check download access and local write permissions. For help, select **Copy installation log** and send the latest attempt to your administrator.
 

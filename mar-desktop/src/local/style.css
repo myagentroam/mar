@@ -137,6 +137,9 @@ button:where(:not(.mar-ui-button)) {
   padding: 2px 10px;
   font-size: var(--mar-ui-font-size-control);
 }
+.node-owner-field {
+  margin: 6px 0 16px;
+}
 .node-name-field {
   margin-top: 6px;
 }

@@ -6,10 +6,18 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { join, win32 } from 'node:path';
 import type { Instance, Selection, Settings, Stage, Action } from '../../local-node.ts';
 export type Operation = 'start' | 'stop' | 'remove' | 'status' | 'logs' | 'data';
+export class RegistrationReadOnly extends Error {
+  constructor() {
+    super('REGISTRATION_READ_ONLY');
+  }
+}
 export interface Platform {
   root: string;
   changed(): void;
-  account(server: string): Promise<{ username: string; userId: number; version: string }>;
+  account(
+    server: string
+  ): Promise<{ username: string; userId: number; version: string; managementWritable?: boolean }>;
+  checkOrganization(row: Instance): Promise<void>;
   token(row: Instance): Promise<string>;
   online(row: Instance): Promise<boolean>;
   remove(row: Instance): Promise<void>;
@@ -60,6 +68,8 @@ function normalized(roots: string[]) {
 }
 function check(x: Selection) {
   if (
+    (x.ownerOrganizationId !== undefined &&
+      (!Number.isSafeInteger(x.ownerOrganizationId) || x.ownerOrganizationId <= 0)) ||
     !x.name.trim() ||
     x.name.length > 128 ||
     typeof x.admin !== 'boolean' ||
@@ -192,6 +202,7 @@ export function createManager(host: Platform) {
     }
     r.issue = undefined;
     report('queued');
+    let readOnly = false;
     async function serverVersion() {
       step = 'sessionCheck';
       const account = await host.account(r.server);
@@ -199,6 +210,7 @@ export function createManager(host: Platform) {
         r.issue = 'account';
         throw Error('ACCOUNT_CHANGED');
       }
+      readOnly = account.managementWritable === false;
       step = r.stage;
       return account.version;
     }
@@ -246,6 +258,15 @@ export function createManager(host: Platform) {
         step = 'taskCheck';
         let fact = await inspect(r);
         if (shouldResume()) return await resumeConnection(ceiling, fact);
+        // An interrupted launch can already have registered. Only new grants require writes.
+        if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
+        // A queued choice may have left the managed subtree. Never apply the original
+        // registration intent to a node whose live ownership is already server-managed.
+        if (!r.nodeId && r.ownerOrganizationId !== undefined) {
+          step = 'organizationCheck';
+          await host.checkOrganization(r);
+          signal.throwIfAborted();
+        }
         existingVerified = !!r.nodeId && !fact.missing;
         // The manifest describes the bootstrap, not the current server ceiling.
         step = 'registry';
@@ -260,6 +281,7 @@ export function createManager(host: Platform) {
           step = 'taskCheck';
           fact = await inspect(r);
           if (shouldResume()) return await resumeConnection(current, fact);
+          if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
           if (!compatible(target, current)) throw new NoCompatibleVersion();
         }
         if (!repair && fact.running && !fact.pending) requirePrivateRuntime(r.version);
@@ -291,6 +313,7 @@ export function createManager(host: Platform) {
         const current = await serverVersion();
         if (!fact.running && !compatible(r.version, current)) throw new NoCompatibleVersion();
         if (!fact.running) {
+          if (!r.nodeId && readOnly) throw new RegistrationReadOnly();
           const token = r.nodeId ? undefined : await host.token(r);
           if (r.admin) report('launchPermission');
           const result = await host.task(r, 'start', token);
@@ -300,7 +323,8 @@ export function createManager(host: Platform) {
         await confirmConnection();
       } catch (error) {
         if (error instanceof NoCompatibleVersion) r.issue = 'incompatible';
-        detail = failureDetail(step, error, r.issue);
+        detail =
+          error instanceof RegistrationReadOnly ? 'readOnly' : failureDetail(step, error, r.issue);
         if (signal.aborted && r.canCancel) {
           try {
             // Elevated installs cannot create files until the permission stage.
@@ -345,11 +369,14 @@ export function createManager(host: Platform) {
     }
     tail = tail.then(run, run);
   }
-  async function install(x: Selection) {
+  async function install(x: Selection, expectedUserId?: number) {
     check(x);
-    const { username, userId, version } = await host.account(x.server);
+    const { username, userId, version, managementWritable } = await host.account(x.server);
+    if (managementWritable === false) throw new RegistrationReadOnly();
+    if (expectedUserId !== undefined && userId !== expectedUserId) throw Error('ACCOUNT_CHANGED');
     if (!validVersion(version)) throw Error('INVALID_VERSION');
     const r: Instance = {
+      ownerOrganizationId: x.ownerOrganizationId,
       name: x.name.trim(),
       server: x.server,
       roots: normalized(x.roots),

@@ -19,6 +19,13 @@ export const nodeLabels = {
     unsupported: 'Local installation requires Windows x64.',
     login: 'Connect to a server and sign in to install a node.',
     name: 'Node name',
+    readOnly: 'Server management is read-only. Retry when node registration is available again.',
+    owner: 'Owner',
+    organization: 'Organization',
+    organizationCheck:
+      'Cannot verify the selected organization. Check directory access and your permission to manage it, then retry.',
+    directoryError:
+      'Organizations could not be loaded. Go back and reopen this form to retry, or continue with a personal node.',
     personal: 'Personal node · current account',
     pick: 'Select folder',
     roots: 'Workspace registration roots',
@@ -114,6 +121,12 @@ export const nodeLabels = {
     unsupported: '仅支持在 Windows x64 上安装本机节点。',
     login: '连接服务器并登录后即可安装节点。',
     name: '节点名称',
+    readOnly: '服务器管理当前只读，请在恢复节点注册后重试。',
+    owner: '归属',
+    organization: '组织',
+    organizationCheck:
+      '无法确认所选组织。请检查组织列表是否可访问、是否仍有该组织的管理权限，再重试。',
+    directoryError: '组织列表加载失败。可返回后重新打开安装表单，或继续安装个人节点。',
     personal: '个人节点 · 当前账号',
     pick: '选择目录',
     roots: '工作区登记根目录',

@@ -1,4 +1,17 @@
+export interface OwnerOption {
+  value: number;
+  label: string;
+  children: OwnerOption[];
+}
+export interface InstallOwners {
+  userId: number;
+  username: string;
+  organizations: OwnerOption[];
+  unavailable?: boolean;
+}
 export interface Selection {
+  /** Registration intent only; the server owns subsequent changes. Absent for personal nodes. */
+  ownerOrganizationId?: number;
   name: string;
   server: string;
   roots: string[];
@@ -49,7 +62,8 @@ export type Action =
 export type Settings = Partial<Pick<Selection, 'roots' | 'auto'>>;
 export type Command =
   | { kind: 'settings'; id: string; settings: Settings }
-  | { kind: 'install'; selection: Selection }
+  | { kind: 'owners' }
+  | { kind: 'install'; selection: Selection; userId: number }
   | { kind: 'action'; id: string; action: Action; erase?: boolean; remote?: boolean }
   | { kind: 'pick' | 'refresh' | 'background' | 'copy'; id?: string };
 export interface NodeView {
@@ -57,8 +71,10 @@ export interface NodeView {
   server: string;
   machine: string;
   available: boolean;
+  owners?: InstallOwners;
   created?: string;
   saved?: boolean;
   directory?: string;
   error?: boolean;
+  readOnly?: boolean;
 }

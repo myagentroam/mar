@@ -1,11 +1,11 @@
 import { app, clipboard, dialog } from 'electron';
 import { join } from 'node:path';
 import { hostname } from 'node:os';
-import { createManager } from './manager.ts';
+import { createManager, RegistrationReadOnly } from './manager.ts';
 import { windows } from './windows.ts';
 import { registration } from './server.ts';
 import { serverRoot } from '../policy.ts';
-import type { Command, NodeView } from '../../local-node.ts';
+import type { Command, NodeView, InstallOwners, OwnerOption } from '../../local-node.ts';
 import { installationLog, type NodeLabels } from '../../node-labels.ts';
 
 /** Only an authenticated local window can submit commands; the remote bridge is open-only. */
@@ -18,9 +18,15 @@ export function localNodes(
   const available =
     process.platform === 'win32' && process.arch === 'x64' && !process.env.MAR_TEST_RUN_ID;
   const native = available ? windows(root) : undefined;
-  const manager = native
-    ? createManager({ root, ...native, ...registration(current, native.task), changed })
-    : undefined;
+  const remote = native && registration(current, native.task);
+  let directoryRevision = 0;
+  function resetOwners() {
+    directoryRevision++;
+    choices = undefined;
+  }
+  let choices: (InstallOwners & { server: string }) | undefined;
+  const manager =
+    native && remote ? createManager({ root, ...native, ...remote, changed }) : undefined;
   let ready: Promise<void> | undefined;
   const server = () => (current().address ? serverRoot(current().address).href : '');
   function view(): NodeView {
@@ -55,21 +61,57 @@ export function localNodes(
         return { ...view(), directory: result.filePaths[0] };
       }
       if (c.kind === 'refresh' && loaded) await manager.refresh();
+      if (c.kind === 'owners' && remote) {
+        const address = server();
+        resetOwners();
+        const revision = directoryRevision;
+        const owners = await remote.owners(address);
+        if (revision !== directoryRevision || server() !== address) throw Error('SERVER_CHANGED');
+        choices = { ...owners, server: address };
+        return { ...view(), owners };
+      }
       if (c.kind === 'install') {
         const x = c.selection;
+        const revision = directoryRevision;
         if (!x.server || x.server !== server()) throw Error('SERVER_CHANGED');
+        // Confirm only a choice from the directory shown to this account. The server
+        // authorizes the actual grant when issuing the one-time registration token.
+        if (!choices || choices.server !== x.server || choices.userId !== c.userId)
+          throw Error('ACCOUNT_CHANGED');
+        function path(options: OwnerOption[]): string | undefined {
+          for (const option of options) {
+            if (option.value === x.ownerOrganizationId) return option.label;
+            const child = path(option.children);
+            if (child) return option.label + ' / ' + child;
+          }
+        }
+        const owner =
+          x.ownerOrganizationId === undefined ? labels.personal : path(choices.organizations);
+        if (!owner) throw Error('INVALID_OWNER');
+        const description =
+          x.ownerOrganizationId === undefined
+            ? owner
+            : [labels.organization, owner, '#' + x.ownerOrganizationId].join(' · ');
         const existing = manager.list().some((r) => r.server === x.server);
         if (
           !(await ask(
             x.admin ? labels.adminWarning : labels.install,
-            [x.name, x.server, existing ? labels.duplicate : '', labels.trust]
+            [
+              x.name,
+              x.server,
+              choices.username,
+              labels.owner + ': ' + description,
+              existing ? labels.duplicate : '',
+              labels.trust
+            ]
               .filter(Boolean)
               .join('\n'),
             labels.install
           ))
         )
           return view();
-        const created = await manager.install(x);
+        if (revision !== directoryRevision || server() !== x.server) throw Error('SERVER_CHANGED');
+        const created = await manager.install(x, c.userId);
         return { ...view(), created };
       }
       if (c.kind === 'settings') {
@@ -116,9 +158,9 @@ export function localNodes(
         }
       }
       return view();
-    } catch {
-      return { ...view(), error: true };
+    } catch (error) {
+      return { ...view(), error: true, readOnly: error instanceof RegistrationReadOnly };
     }
   }
-  return { command, view, busy: () => manager?.busy() ?? false };
+  return { command, view, resetOwners, busy: () => manager?.busy() ?? false };
 }
