@@ -492,28 +492,42 @@ test('Long cached history remeasures at the destination column width', async ({ 
   }
 });
 
-for (const mode of ['paused', 'native', 'manual', 'selection'] as const) {
+for (const mode of ['paused', 'native', 'manual', 'selection', 'from-tail', 'collapsed'] as const) {
   test(`Upward virtual reading across mixed rows stays steady during text deltas: ${mode}`, async ({
     page
   }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    const fromTail = mode === 'from-tail' || mode === 'collapsed';
     await page.goto(
-      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&mixed-live`
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&mixed-live${fromTail ? '&compact-history' : ''}`
     );
     const region = page.locator('.conversation-scroll');
-    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await expect(
+      region.getByText(fromTail ? 'Live message 64' : 'Live message 499', { exact: true })
+    ).toBeInViewport();
     await page.getByTestId('stream-reply').click();
     const lines = region.getByText('Streaming line.', { exact: true });
     await expect(lines).toBeInViewport();
     const metrics = await region.evaluate(async (el, mode) => {
-      if (mode !== 'native') el.style.overflowAnchor = 'none';
+      const fromTail = mode === 'from-tail' || mode === 'collapsed';
+      if (mode !== 'native' && !fromTail) el.style.overflowAnchor = 'none';
       const tick = () => new Promise(requestAnimationFrame);
       const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      if (mode === 'collapsed') {
+        // A long source may render as a compact preview. A second prefix can
+        // enter during measurement; it must not evict the row under the reader.
+        const style = document.createElement('style');
+        style.dataset.collapsed = '';
+        style.textContent = '[data-window-block] {height:60px;overflow:hidden}';
+        document.head.append(style);
+      }
       for (let i = 0; i < 5; i++) await tick();
       // Leave the premeasured tail. The next tall rows enter from above.
       el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
-      el.scrollTop = Math.round(el.scrollHeight * 0.55);
-      for (let i = 0; i < 8; i++) await tick();
+      if (!fromTail) {
+        el.scrollTop = Math.round(el.scrollHeight * 0.55);
+        for (let i = 0; i < 8; i++) await tick();
+      }
       const selection = window.getSelection()!;
       if (mode === 'selection') {
         const rect = el.getBoundingClientRect();
@@ -527,8 +541,9 @@ for (const mode of ['paused', 'native', 'manual', 'selection'] as const) {
       let jump = 0,
         reverse = 0,
         blank = 0;
-      for (let i = 0; i < 70; i++) {
-        const step = i < 55 ? 80 : 0;
+      const frames = mode === 'from-tail' ? 165 : 70;
+      for (let i = 0; i < frames; i++) {
+        const step = fromTail ? Math.min(100, el.scrollTop) : i < 55 ? 80 : 0;
         const rect = el.getBoundingClientRect();
         const row = document
           .elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
@@ -546,15 +561,25 @@ for (const mode of ['paused', 'native', 'manual', 'selection'] as const) {
       }
       const preserved = selected.length > 0 && selected === selection.toString();
       if (mode === 'selection') selection.removeAllRanges();
-      return { jump, reverse, blank, preserved };
+      return { jump, reverse, blank, preserved, top: el.scrollTop, frames };
     }, mode);
     if (mode === 'selection') expect(metrics.preserved).toBe(true);
+    if (fromTail) expect(metrics.top).toBe(0);
     expect(metrics.blank).toBe(0);
     expect(metrics.jump).toBeLessThanOrEqual(1);
     expect(metrics.reverse).toBeLessThan(0.1);
     await expect(page.getByTestId('following')).toHaveText('false');
+    await expect
+      .poll(() =>
+        region
+          .locator('[data-windowed]')
+          .evaluate((node) => (node as HTMLElement).style.overflowAnchor)
+      )
+      .toBe('');
+    if (mode === 'collapsed')
+      await page.evaluate(() => document.querySelector('style[data-collapsed]')?.remove());
     await page.locator('.conversation-latest').click();
-    await expect(lines).toHaveCount(mode === 'paused' ? 1 : 71);
+    await expect(lines).toHaveCount(mode === 'paused' ? 1 : metrics.frames + 1);
     await expect(lines.last()).toBeInViewport();
   });
 }
@@ -588,7 +613,8 @@ for (const [resize, step] of [
           el.style.maxHeight = 'none';
         }
         // Native scrolling can move the viewport without a preceding wheel event.
-        const bottom = el.scrollHeight - el.clientHeight;
+        // scrollTop can be fractional even though scrollHeight is integral.
+        const bottom = el.scrollTop;
         el.scrollTop -= step;
         const top = el.scrollTop;
         const samples = [];
@@ -640,3 +666,183 @@ test('Streaming preserves a native scroll to the history boundary before scroll 
   await expect(page.getByTestId('following')).toHaveText('false');
   await expect(page.getByTestId('older-requests')).toHaveText('1');
 });
+
+for (const balanced of [false, true])
+  test(`Streaming preserves the virtual reader across simultaneous resize and upward input: balanced=${balanced}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    const offsets = await region.evaluate(async (el, balanced) => {
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      push.click();
+      for (let i = 0; i < 8; i++) await tick();
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      el.scrollTop = Math.round(el.scrollHeight / 2);
+      for (let i = 0; i < 8; i++) await tick();
+      const bounds = el.getBoundingClientRect();
+      const rows = [...el.querySelectorAll<HTMLElement>('[data-window-block]')];
+      const above = rows.filter((row) => row.getBoundingClientRect().bottom <= bounds.top).at(-8)!;
+      const reader = rows.find(
+        (row) => row.getBoundingClientRect().bottom > bounds.top + bounds.height / 2
+      )!;
+      const growth = el.clientHeight * 2 - 1;
+      const below = rows.find((row) => row.getBoundingClientRect().top > bounds.bottom + 90)!;
+      if (balanced) {
+        // Exchange height across the viewport without changing the total range.
+        below.style.height = below.getBoundingClientRect().height + growth + 'px';
+        for (let i = 0; i < 8; i++) await tick();
+      }
+      const initial = reader.getBoundingClientRect().top;
+      const samples = [];
+      for (let i = 0; i < 10; i++) {
+        if (i === 0) {
+          above.style.height = above.getBoundingClientRect().height + growth + 'px';
+          if (balanced) below.style.height = '';
+        }
+        if (i === 5) above.style.height = '';
+        el.scrollTop -= 40;
+        push.click();
+        await tick();
+        samples.push(reader.getBoundingClientRect().top - initial - 40 * (i + 1));
+      }
+      return samples;
+    }, balanced);
+    for (const offset of offsets) expect(Math.abs(offset)).toBeLessThanOrEqual(1);
+  });
+
+for (const fresh of [false, true])
+  test(`A streaming patch keeps a landing inside the newly expanded part of a row: fresh=${fresh}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    const offsets = await region.evaluate(async (el, fresh) => {
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true }));
+      el.scrollTop = Math.round(el.scrollHeight / (fresh ? 4 : 2));
+      for (let i = 0; i < 8; i++) await tick();
+      if (fresh) {
+        // A downward seek mounts rows without the upward prefix measurement.
+        // Enter the new row before its first ResizeObserver delivery.
+        el.scrollTop = Math.round(el.scrollHeight / 2);
+        await tick();
+      }
+      const top = el.getBoundingClientRect().top;
+      const row = [...el.querySelectorAll<HTMLElement>('[data-window-block]')].find(
+        (r) => r.getBoundingClientRect().top >= top
+      )!;
+      row.style.height = el.clientHeight * 10 + 'px';
+      el.scrollTop += row.getBoundingClientRect().top - top + el.clientHeight * 6;
+      const landing = row.getBoundingClientRect().top;
+      const samples = [];
+      for (let i = 0; i < 10; i++) {
+        push.click();
+        el.scrollTop -= 40;
+        await tick();
+        samples.push(
+          row.isConnected ? row.getBoundingClientRect().top - landing - 40 * (i + 1) : null
+        );
+      }
+      return samples;
+    }, fresh);
+    for (const offset of offsets) {
+      expect(offset).not.toBeNull();
+      expect(Math.abs(offset!)).toBeLessThanOrEqual(1);
+    }
+    await expect(page.getByTestId('following')).toHaveText('false');
+  });
+
+test('Streaming keeps both viewport edges covered when adjacent tall rows shrink together', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  const samples = await region.evaluate(async (el) => {
+    const tick = () => new Promise(requestAnimationFrame);
+    const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -50, bubbles: true }));
+    el.scrollTop = el.scrollHeight / 2;
+    for (let i = 0; i < 8; i++) await tick();
+    const bounds = el.getBoundingClientRect();
+    const blocks = () => [...el.querySelectorAll<HTMLElement>('[data-window-block]')];
+    const first = blocks().find((r) => r.getBoundingClientRect().bottom > bounds.top)!;
+    const rows = blocks()
+      .filter((r) => r.getBoundingClientRect().top >= bounds.top)
+      .slice(0, 4);
+    for (const row of rows) row.style.height = '400px';
+    for (let i = 0; i < 8; i++) await tick();
+    const initial = first.getBoundingClientRect().top;
+    for (const row of rows) row.style.height = '';
+    const result = [];
+    for (let i = 0; i < 6; i++) {
+      push.click();
+      await tick();
+      result.push({
+        retained: first.isConnected,
+        drift: first.getBoundingClientRect().top - initial,
+        filled: blocks().some((row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.top < bounds.bottom && rect.bottom >= bounds.bottom - 1;
+        })
+      });
+    }
+    return result;
+  });
+  for (const sample of samples) {
+    expect(sample.retained).toBe(true);
+    expect(Math.abs(sample.drift)).toBeLessThanOrEqual(1);
+    expect(sample.filled).toBe(true);
+  }
+});
+
+for (const height of [36, 60])
+  test(`Virtual seeks cover the viewport when tall replies render as compact previews: ${height}px`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&mixed-live`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await page.addStyleTag({ content: `[data-window-block] {height:${height}px;overflow:hidden}` });
+    const misses = await region.evaluate(async (el) => {
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -50, bubbles: true }));
+      for (let i = 0; i < 8; i++) await tick();
+      const misses = [];
+      for (const fraction of [0.1, 0.4, 0.7, 0.25, 0.8]) {
+        el.scrollTop = el.scrollHeight * fraction;
+        push.click();
+        for (let frame = 0; frame < 8; frame++) {
+          await tick();
+          const bounds = el.getBoundingClientRect();
+          const rows = [...el.querySelectorAll('[data-window-block]')];
+          for (const y of [bounds.top + 1, bounds.bottom - 1]) {
+            if (
+              !rows.some((row) => {
+                const rect = row.getBoundingClientRect();
+                return rect.top <= y && rect.bottom >= y;
+              })
+            )
+              misses.push({ fraction, frame, y });
+          }
+        }
+      }
+      return misses;
+    });
+    expect(misses).toEqual([]);
+    await expect(page.getByTestId('following')).toHaveText('false');
+  });

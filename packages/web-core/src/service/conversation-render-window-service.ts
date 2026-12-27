@@ -15,7 +15,8 @@ import { atConversationBottom, conversationJumpEvent } from './conversation-scro
 import type { ConversationItem, ConversationTurn } from '../model/workbench.js';
 import {
   CONVERSATION_INITIAL_RENDER_ITEMS,
-  CONVERSATION_RENDER_BATCH_ITEMS
+  CONVERSATION_RENDER_BATCH_ITEMS,
+  conversationPayload
 } from '../util/conversation-history.js';
 import type { ConversationProcessBlock } from '../util/conversation-work-process.js';
 import {
@@ -52,6 +53,7 @@ export function createConversationRenderWindow(options: {
   const windowed = shallowRef(false);
   const track = shallowRef<{ tailHeight: number } | CSSProperties>();
   const measuredHeight = shallowRef(0);
+  const measuringHeight = shallowRef(0);
   const mounted = shallowRef<MountedBlock[]>([]);
   // A cached pane restores the same immutable window. Transfer its numeric
   // geometry, never DOM or projected rows, without copying the history on switch.
@@ -67,7 +69,8 @@ export function createConversationRenderWindow(options: {
   let restoring: Geometry | undefined;
   let heights = new Map<string, number>();
   let estimates = new Map<string, number>();
-  let entering: { first: number; end: number; top: number; travel: number } | undefined;
+  let entering:
+    { first: number; end: number; top: number; travel: number; landing?: number } | undefined;
   let index: ConversationRowIndex | undefined;
   let viewport: HTMLElement | undefined;
   let observer: ResizeObserver | undefined;
@@ -83,11 +86,20 @@ export function createConversationRenderWindow(options: {
   // Following can change without a new slice. Protect only the measured part of
   // the indexed tail: an expanding group may not yet occupy its estimated space.
   const trackStyle = computed<CSSProperties | undefined>(() => {
+    if (measuringHeight.value)
+      return {
+        minHeight: measuringHeight.value + 'px',
+        alignContent: 'start',
+        overflowAnchor: 'none'
+      };
     const current = track.value;
     if (!current || !('tailHeight' in current)) return current;
     if (!scrollState?.following()) return;
     return {
       minHeight: Math.min(current.tailHeight, measuredHeight.value) + 'px',
+      // The scroll service owns the tail. Native anchoring can otherwise
+      // move it back after the last frame of a process expansion.
+      overflowAnchor: 'none',
       alignContent: 'end'
     };
   });
@@ -114,6 +126,38 @@ export function createConversationRenderWindow(options: {
       entry.item.status === 'COMPLETED'
     )
       return entry.item;
+  }
+
+  // A median row is a poor placeholder for a multi-screen reply. Estimate
+  // explicit Markdown breaks and wrapping once per immutable reply and width.
+  // Keep guesses out of measured geometry and never scan the streaming item.
+  const replyEstimates = new WeakMap<ConversationItem, { width: number; height: number }>();
+  function replyEstimate(block: ConversationProcessBlock) {
+    const item = completedReply(block);
+    if (!item || !width) return 0;
+    const cached = replyEstimates.get(item);
+    if (cached?.width === width) return cached.height;
+    const text = conversationPayload(item.payload)?.text;
+    let height = 0;
+    if (typeof text === 'string') {
+      // Approximate the reading column in half-em cells, leaving both insets.
+      const cells = Math.max(1, Math.floor((width - 24) / 7));
+      let end = 0;
+      for (const match of text.matchAll(/[^\r\n]+/g)) {
+        const line = match[0];
+        if (end) height += match.index - end > (text[end] === '\r' ? 2 : 1) ? 36 : 24;
+        end = match.index + line.length;
+        if (line.length * 2 > cells) {
+          let length = line.length;
+          for (let i = 0; i < line.length; i++) if (line.charCodeAt(i) > 255) length++;
+          height += 24 * (Math.ceil(length / cells) - 1);
+        }
+      }
+    }
+    // Bound the estimate by the text alone. The sample already includes row chrome.
+    if (height) height += 24;
+    replyEstimates.set(item, { width, height });
+    return height;
   }
 
   function collectReplies(
@@ -183,7 +227,7 @@ export function createConversationRenderWindow(options: {
     return !dragging && !following && top < renderedTop;
   }
 
-  function render(top: number, force: boolean, compensate: boolean) {
+  function render(top: number, force: boolean, compensate: boolean, inSpacer = false) {
     if (!index) return;
     const size = viewport?.clientHeight || 600;
     // While dragging, measurements would move the native thumb under the
@@ -193,36 +237,50 @@ export function createConversationRenderWindow(options: {
     renderedBuffer = size * (dragging ? 0.6 : following ? 1 : 2);
     const keep = pins(options.root.value);
     let first = index.at(top - renderedBuffer);
-    const last = index.at(top + size + renderedBuffer);
+    let last = index.at(top + size + renderedBuffer);
+    const travel = renderedTop - top;
+    const reading = !following && !dragging;
+    // A seek into a spacer has no surviving DOM anchor. Measure the destination
+    // in either direction, without mistaking travel inside a tall row for a seek.
+    const seek = compensate && reading && inSpacer;
+    const fast = seek || (compensate && reading && travel >= size);
+    const landing = fast || inSpacer ? index.at(top) : undefined;
     // Adjacent previews can shrink together. Reserve a screen of ordinary rows
     // by count: a pixel buffer alone can be consumed by a single tall preview.
-    if (following && !dragging && last === index.rows.length - 1) {
+    if (inSpacer && landing !== undefined) {
+      const row = index.rows[landing]!;
+      // A nearly collapsed landing must not pull in the whole history.
+      const reserve = Math.min(
+        WINDOW_THRESHOLD,
+        Math.ceil(size / Math.min(estimate, row.end - row.top))
+      );
+      last = Math.max(last, Math.min(index.rows.length - 1, landing + reserve));
+    } else if (following && !dragging && last === index.rows.length - 1) {
       const reserve = Math.ceil(size / estimate);
       first = Math.min(first, Math.max(0, last - reserve));
     }
     const range = JSON.stringify([first, last, keep]);
-    const travel = renderedTop - top;
-    const reading = !following && !dragging;
     // Pins preserve DOM identity, not scroll intent. settlePrefix already
     // excludes isolated rows outside the incoming window.
     const readingUp = compensate && readingUpward(top);
-    // A large step can leave only the lower edge of the viewport mounted.
-    // Measure up to that edge before restoring, not just above the viewport.
-    const fast = readingUp && travel >= size;
     if (!force && lastRange === range && !(estimates.size && readingUp)) {
       renderedTop = top;
       return;
     }
     // A taller viewport can mount unseen rows above a stationary reader, even
     // during a live rebuild. Absorb fractional errors before scrollTop rounds them.
-    const stationary = reading && travel === 0 && lastRange !== range && observed.size > 0;
+    const changedRange = lastRange !== range;
+    const stationary = reading && travel === 0 && changedRange && observed.size > 0;
+    const swap = compensate && changedRange && readingUp ? options.root.value : undefined;
     lastRange = range;
     entering =
-      readingUp || stationary
-        ? { first, end: index.at(fast ? top + size : top), top, travel }
-        : undefined;
+      seek && landing !== undefined
+        ? { first, end: last + 1, top, travel, landing }
+        : readingUp || stationary
+          ? { first, end: index.at(fast ? top + size : top), top, travel }
+          : undefined;
     renderedTop = top;
-    const landingKey = fast ? index.rows[index.at(top)]!.key : undefined;
+    const landingKey = landing === undefined ? undefined : index.rows[landing]!.key;
     const restore = compensate ? options.capture(landingKey) : undefined;
     const { blocks, height, before, extent } = conversationRowWindow(
       index,
@@ -240,8 +298,15 @@ export function createConversationRenderWindow(options: {
       : last === index.rows.length - 1
         ? { tailHeight: height }
         : undefined;
+    // Only the incoming prefix is under manual anchoring. Leave ordinary
+    // resizes (e.g. an image decoding above the reader) to the browser.
+    if (swap) measuringHeight.value = swap.offsetHeight;
     mounted.value = blocks;
-    if (restore) void nextTick(restore);
+    if (restore)
+      void nextTick(() => {
+        restore();
+        if (swap) measuringHeight.value = 0;
+      });
   }
 
   // Width invalidates measured heights, not the population sampled at entry.
@@ -301,7 +366,7 @@ export function createConversationRenderWindow(options: {
     const root = options.root.value;
     const blocks = options.blocks();
     if (!blocks) return;
-    const next = indexConversationRows(blocks, options.expanded);
+    const next = indexConversationRows(blocks, options.expanded, replyEstimate);
     const nextSession = blocks[0]?.entries[0]?.turn.sessionId;
     const switching = session !== nextSession;
     const turns = options.windowIdentity();
@@ -373,12 +438,10 @@ export function createConversationRenderWindow(options: {
     restoring = undefined;
     for (const key of estimates.keys()) if (!next.positions.has(key)) estimates.delete(key);
     for (const key of heights.keys()) if (!next.positions.has(key)) heights.delete(key);
-    next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     // Rebase before a prepend so its owner can restore the same DOM anchor after patching.
-    const oldTop =
-      root && viewport
-        ? viewport.getBoundingClientRect().top - root.getBoundingClientRect().top
-        : 0;
+    const { top: oldTop, inSpacer } =
+      root && viewport ? reconcileReadingTop(root, viewport) : { top: 0, inSpacer: false };
+    next.layout(heights, blockGap, recordGap, estimate, 0, estimates);
     const row = index?.rows[index.at(oldTop)];
     const key =
       row?.key ?? root?.querySelector<HTMLElement>('[data-window-block]')?.dataset.windowBlock;
@@ -399,16 +462,18 @@ export function createConversationRenderWindow(options: {
           : next.rows[position]!.top + oldTop - (row?.top ?? 0);
     windowed.value = true;
     index = next;
-    // A streaming patch can observe upward travel before the native scroll
-    // event. Measure its incoming rows just like a scroll-driven render. A
-    // prepend or explicit restore has its own anchor and must not be rebased twice.
-    const readingUp =
-      readingUpward(top) &&
+    // A streaming patch can precede scroll delivery or observe a displaced
+    // stationary reader. Use the same compensation as a scroll-driven render,
+    // but never compete with a prepend or an explicit restore.
+    const compensate =
+      !following &&
+      !dragging &&
+      top !== renderedTop &&
       restore === undefined &&
       row !== undefined &&
       position !== undefined &&
       next.rows[position]!.top === row.top;
-    render(restore === undefined ? top : next.rows[restore]!.top, true, readingUp);
+    render(restore === undefined ? top : next.rows[restore]!.top, true, compensate, inSpacer);
   }
 
   function rowHeight(element: HTMLElement) {
@@ -429,7 +494,8 @@ export function createConversationRenderWindow(options: {
     if (!index || !root || !viewport || !root.clientWidth) return;
     if (dragging) return;
     const pinned = following && atConversationBottom(viewport);
-    let top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+    const { top: readingTop, inSpacer } = reconcileReadingTop(root, viewport);
+    let top = readingTop;
     const resized = width !== root.clientWidth;
     if (resized) measureWidth(root, index);
     let from = resized ? 0 : index.rows.length;
@@ -451,7 +517,60 @@ export function createConversationRenderWindow(options: {
     }
     // Rebase against the corrected end, not a row picked from stale estimates.
     if (pinned) top = index.rows.at(-1)!.end - viewport.clientHeight;
-    render(top, changed, true);
+    render(top, changed, true, inSpacer);
+  }
+  // Native anchoring may scroll by several screens before ResizeObserver
+  // delivers a changed row. Resolve a still-visible row in the old index so
+  // that we don't evict it by treating the new offset as a seek.
+  function reconcileReadingTop(root: HTMLElement, viewport: HTMLElement) {
+    const bounds = viewport.getBoundingClientRect();
+    const top = bounds.top - root.getBoundingClientRect().top;
+    if (!index || dragging || following) return { top, inSpacer: false };
+    // A growing predecessor can cover a stationary reader. Preserve the
+    // original row in that case, not the new occupant of its screen position.
+    const prior = Math.abs(top - renderedTop) < 1 ? index.rows[index.at(renderedTop)] : undefined;
+    const priorOffset = prior ? renderedTop - prior.top : 0;
+    // Reconcile the entire visible strip before slicing. An offset inside a
+    // newly grown row can exceed its old extent, and several shrinking rows
+    // can otherwise put opposite viewport edges multiple buffers apart.
+    // Use mounted boxes, not hit testing: overlays and gaps can hide the center.
+    let anchor: ConversationRowIndex['rows'][number] | undefined;
+    let offset = 0;
+    const center = bounds.top + bounds.height / 2;
+    let from = index.rows.length;
+    for (const row of observed) {
+      const rect = row.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      if (rect.bottom <= bounds.top) continue;
+      const height = row.dataset.processId ? rowHeight(row) : rect.height;
+      if (height <= 0 || rect.top + height <= bounds.top) continue;
+      const key = row.dataset.windowBlock ?? row.dataset.entryKey!;
+      const position = index.positions.get(key);
+      if (position === undefined) continue;
+      if (!anchor || rect.top < center) {
+        anchor = index.rows[position]!;
+        offset = bounds.top - rect.top;
+      }
+      // Leave first measurements to the prefix/prepend owner unless the
+      // viewport has already entered a part missing from the placeholder.
+      // A downward seek can land there before the first observer delivery.
+      const previous = heights.get(key);
+      const indexed = index.rows[position]!;
+      const beyondEstimate = bounds.top - rect.top >= indexed.end - indexed.top;
+      if (previous !== height && (previous !== undefined || beyondEstimate)) {
+        heights.set(key, height);
+        from = Math.min(from, position);
+      }
+    }
+    if (!anchor) return { top, inSpacer: observed.size > 0 };
+    if (from < index.rows.length) {
+      index.layout(heights, blockGap, recordGap, estimate, from, estimates);
+      // Even unchanged endpoints can now require different spacer margins.
+      lastRange = '';
+      if (prior) return { top: prior.top + priorOffset, inSpacer: false };
+    }
+    const mapped = anchor.top + offset;
+    return { top: Math.abs(mapped - top) >= 1 ? mapped : top, inSpacer: false };
   }
   function onScroll() {
     if (restoring && viewport && (!following || dragging) && !atConversationBottom(viewport)) {
@@ -464,13 +583,13 @@ export function createConversationRenderWindow(options: {
     const bottom = !dragging && atConversationBottom(viewport);
     // Native scrollTop can include several screens of growth before the index
     // does. Keep the tail mounted until the observer measures the growing row.
-    const top =
+    const { top, inSpacer } =
       bottom && following
-        ? index.rows.at(-1)!.end - viewport.clientHeight
-        : viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
+        ? { top: index.rows.at(-1)!.end - viewport.clientHeight, inSpacer: false }
+        : reconcileReadingTop(root, viewport);
     // The previous window can still be the smaller tail slice after wheel intent.
     if (dragging || Math.abs(top - renderedTop) > renderedBuffer)
-      render(top, false, bottom || readingUpward(top));
+      render(top, false, bottom || readingUpward(top) || inSpacer, inSpacer);
     else schedule();
   }
   function schedule() {
@@ -505,8 +624,9 @@ export function createConversationRenderWindow(options: {
       if (error !== 0) firstChanged = Math.min(firstChanged, i);
       delta += error;
     }
-    // Opposite errors can leave the total unchanged but move an internal boundary.
-    if (delta || (range.travel > 0 && estimates.size)) {
+    // Only continuous reading borrows height from the prefix. A spacer seek
+    // has its own destination row and no previous on-screen position to keep.
+    if (range.landing === undefined && (delta || (range.travel > 0 && estimates.size))) {
       const from = index.balancePrefix(
         range.first,
         delta,
@@ -518,11 +638,16 @@ export function createConversationRenderWindow(options: {
       if (from < range.first) firstChanged = from;
     }
     if (firstChanged === index.rows.length) return;
-    const reader = index.rows[range.end]!;
+    const reader = index.rows[range.landing ?? range.end]!;
     const offset = range.top - reader.top;
     index.layout(heights, blockGap, recordGap, estimate, firstChanged, estimates);
     // Leave any residual displacement to the existing reading-anchor restore.
-    render(reader.top + offset, true, false);
+    render(
+      reader.top + (range.landing !== undefined && offset >= reader.end - reader.top ? 0 : offset),
+      true,
+      false,
+      range.landing !== undefined
+    );
   }
 
   let observedShortWindow: MountedBlock[] | undefined;
@@ -624,8 +749,8 @@ export function createConversationRenderWindow(options: {
       if (active && prefix) extendPrefix(true);
       const root = options.root.value;
       if (!index || !root || !viewport) return;
-      const top = viewport.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      render(top, true, !active);
+      const { top, inSpacer } = reconcileReadingTop(root, viewport);
+      render(top, true, !active, inSpacer);
       if (!active) schedule();
     });
   }

@@ -694,41 +694,62 @@ for (const [height, reverseAtTop] of [
     } else if (height === 900) expect(metrics.reverse).toBeLessThan(0.1);
   });
 }
-test('Window measurement keeps the reading position when a row above grows and shrinks', async ({
-  page
-}) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto(
-    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
-  );
-  const region = page.locator('.conversation-scroll');
-  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
-  await wheelToTop(page);
-  await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
-  await region.evaluate((e) => {
-    e.scrollTop = e.scrollHeight / 2;
-  });
-  const target = region.locator('[data-entry-key="previous-session:live-250"]');
-  await expect(target).toBeInViewport();
-  const before = await target.evaluate((e) => e.getBoundingClientRect().top);
-  const above = region.locator('[data-entry-key="previous-session:live-248"]');
-  // Add a whole number of CSS pixels so integer scrollTop can exactly offset it.
-  for (const change of ['grow', 'shrink', 'add-spacing', 'restore-spacing']) {
-    await above.evaluate(async (row, action) => {
-      // Prepending history can change just the former first block's leading space.
-      if (action === 'add-spacing' || action === 'restore-spacing') {
-        row.parentElement!.style.paddingBlockStart = action === 'add-spacing' ? '12px' : '';
-      } else {
-        row.style.height =
-          action === 'grow' ? row.getBoundingClientRect().height + 3000 + 'px' : '';
-      }
-      // Allow the resize notification, the window update and scroll feedback to run.
-      for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
-    }, change);
+for (const overlay of [false, true])
+  test(`Window measurement keeps the reading position when a row above grows and shrinks: overlay=${overlay}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await wheelToTop(page);
+    await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
+    await region.evaluate((e) => {
+      e.scrollTop = e.scrollHeight / 2;
+    });
+    const target = region.locator('[data-entry-key="previous-session:live-250"]');
     await expect(target).toBeInViewport();
-    expect(await target.evaluate((e) => e.getBoundingClientRect().top)).toBeCloseTo(before, 0);
-  }
-});
+    const before = await target.evaluate((e) => e.getBoundingClientRect().top);
+    const above = region.locator('[data-entry-key="previous-session:live-248"]');
+    if (overlay) {
+      await region.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        const menu = document.createElement('div');
+        menu.style.cssText = 'position:fixed;z-index:9999;width:160px;height:100px';
+        menu.style.left = bounds.left + bounds.width / 2 - 80 + 'px';
+        menu.style.top = bounds.top + bounds.height / 2 - 50 + 'px';
+        document.body.append(menu);
+      });
+    }
+    // Add a whole number of CSS pixels so integer scrollTop can exactly offset it.
+    for (const change of [
+      'grow',
+      'shrink',
+      'stream-grow',
+      'stream-shrink',
+      'add-spacing',
+      'restore-spacing'
+    ]) {
+      await above.evaluate(async (row, action) => {
+        // Prepending history can change just the former first block's leading space.
+        if (action === 'add-spacing' || action === 'restore-spacing') {
+          row.parentElement!.style.paddingBlockStart = action === 'add-spacing' ? '12px' : '';
+        } else {
+          row.style.height = action.endsWith('grow')
+            ? row.getBoundingClientRect().height + 3000 + 'px'
+            : '';
+          if (action.startsWith('stream-'))
+            document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!.click();
+        }
+        // Allow the resize notification, the window update and scroll feedback to run.
+        for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+      }, change);
+      await expect(target).toBeInViewport();
+      expect(await target.evaluate((e) => e.getBoundingClientRect().top)).toBeCloseTo(before, 0);
+    }
+  });
 test('Window eviction preserves manually opened file changes and collapsed plans', async ({
   page
 }) => {
@@ -1228,7 +1249,10 @@ test('Opening a virtual tail process respects a small upward wheel gesture', asy
   await page.mouse.wheel(0, -16);
   await expect.poll(headingTop).toBeCloseTo(before + 16, 0);
   await expect(page.getByTestId('following')).toHaveText('false');
-  await heading.click();
+  // Locator.click scrolls the partially visible button to its end in Firefox,
+  // which is an extra downward gesture. Click the already visible portion.
+  const box = (await heading.boundingBox())!;
+  await page.mouse.click(box.x + 12, box.y + 4);
   await expect(heading).toHaveAttribute('aria-expanded', 'true');
   await expect.poll(() => region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(bottom + 2000);
   await expect(heading).toBeInViewport();

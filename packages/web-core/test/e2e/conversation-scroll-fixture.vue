@@ -106,7 +106,9 @@ function appendLiveRows(count = 500) {
         'Live message ' +
         (offset + i) +
         (parameters.has('mixed-live') && i % 9 === 0
-          ? '\n\nA longer historical paragraph.'.repeat(36)
+          ? parameters.has('compact-history') && i % 18 === 0
+            ? ' A long paragraph that wraps across the reading column.'.repeat(102)
+            : '\n\nA longer historical paragraph.'.repeat(36)
           : '')
     }
   }));
@@ -269,7 +271,7 @@ if (parameters.has('dense-cache')) {
     ],
     null
   );
-  appendLiveRows();
+  appendLiveRows(parameters.has('compact-history') ? 65 : 500);
 } else if (parameters.has('long-process')) {
   const compact = parameters.has('compact-history');
   const live = parameters.has('live-history');
@@ -281,7 +283,7 @@ if (parameters.has('dense-cache')) {
     id: 'step-' + i,
     kind: compact ? 'reasoning' : 'assistant_message',
     status: 'COMPLETED',
-    processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
+    processGroup: { id: 'large', ...(i === 0 ? { isStart: true as const } : {}) },
     payload: compact ? { sections: [{ text: 'Work step ' + i }] } : { text: 'Work step ' + i }
   }));
   const replyCount = boundary ? (live ? 14 : 16) : compact ? 48 : 150;
@@ -461,9 +463,11 @@ const pane = createWorkspaceSessionPaneOpening({
   sessionId: selectedSessionId,
   currentRequest: () => revision,
   nextRequest: () => ++revision,
-  loading,
   failed,
   hasInitialSnapshot: () => true,
+  hasAcceptedHistory: (id) => id === session.id,
+  currentSession: () => (selectedSessionId.value === session.id ? session : undefined),
+  acceptPreparedSession: () => undefined,
   loader,
   renderer,
   resetInteraction: () => undefined,
@@ -608,9 +612,7 @@ onMounted(async () => {
       Append live rows
     </button>
     <template v-if="parameters.has('live-history')">
-      <button v-if="parameters.has('mixed-live')" data-testid="stream-reply" @click="streamReply">
-        Stream
-      </button>
+      <button data-testid="stream-reply" @click="streamReply">Stream</button>
       <button data-testid="submit-message" @click="submitMessage">Submit</button>
       <button
         v-if="parameters.has('mixed-cache')"

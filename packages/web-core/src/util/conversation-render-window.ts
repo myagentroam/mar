@@ -17,7 +17,8 @@ export function entryKey({ turn, displayItem }: Entry) {
  * process is its heading; child rows remain inside that keyed section in the DOM. */
 export function indexConversationRows(
   blocks: readonly ConversationProcessBlock[],
-  expanded: (block: ConversationProcessBlock) => boolean
+  expanded: (block: ConversationProcessBlock) => boolean,
+  replyEstimate?: (block: ConversationProcessBlock) => number
 ) {
   const rows: {
     key: string;
@@ -42,7 +43,11 @@ export function indexConversationRows(
   }
   function baseHeight(i: number, estimate: number) {
     const row = rows[i]!;
-    return row.entry ? 44 : row.block.groupId ? 36 : estimate;
+    return row.entry
+      ? 44
+      : row.block.groupId
+        ? 36
+        : Math.max(estimate, replyEstimate?.(row.block) ?? 0);
   }
 
   // Only borrow from nearby, unmeasured rows. Bound both the work and the

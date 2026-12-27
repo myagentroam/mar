@@ -126,7 +126,9 @@ export function createConversationScrollService(
     // A height-only resize can clamp the viewport to its new bottom, but it
     // cannot explain even one full pixel above that clamp. The tolerance for
     // resuming at the bottom must not swallow a step in the other direction.
-    const clamped = Math.min(lastScrollTop, current.scrollHeight - current.clientHeight);
+    // scrollHeight rounds to whole pixels; preserve the fractional tail
+    // coordinate by subtracting only the viewport's increase in height.
+    const clamped = lastScrollTop - Math.max(0, current.clientHeight - (clientHeight ?? 0));
     return !following.value || current.scrollTop > clamped - 1;
   }
 
@@ -368,7 +370,7 @@ export function createConversationScrollService(
       let displacement = 0;
       if (pageAnchor && target.contains(pageAnchor.element)) {
         displacement = pageAnchor.element.getBoundingClientRect().top - pageAnchor.top;
-      } else if (landingKey && target.scrollHeight !== previousHeight) {
+      } else if (landingKey) {
         // A fast jump can land entirely in a spacer. After reflow the old
         // offset may still fit but point at a different message.
         const key = CSS.escape(landingKey);
