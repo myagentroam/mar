@@ -61,16 +61,74 @@ test('discover all local instances independently of active server; remove one wi
   await assert.rejects(restored.action('../other', 'remove'));
 });
 test('unconfirmed connection resumes from registered identity, not a new token', async (t) => {
-  const { host, manager } = await fixture(t);
-  host.online = async () => false;
+  const { host, manager, tasks, events } = await fixture(t);
+  let confirmations = 0;
+  host.online = async () => {
+    confirmations++;
+    return false;
+  };
   const id = await manager.install(input);
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'failed');
+  assert.equal(manager.list()[0].issue, 'connect');
+  assert.equal(manager.list()[0].manageable, true);
+  assert.equal(manager.list()[0].connectionConfirmedAt, undefined);
+  const restored = createManager(host);
+  await restored.restore();
+  assert.equal(restored.list()[0].stage, 'failed');
+  assert.equal(restored.list()[0].issue, 'connect');
+  assert.equal(restored.list()[0].manageable, true);
+  assert.equal(confirmations, 1);
+  const file = join(host.root, id, 'instance.json');
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).connectionConfirmedAt, undefined);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).manageable, undefined);
+  tasks.set(id, { running: false, nodeId: id });
   host.token = async () => assert.fail('duplicate registration');
-  host.online = async () => true;
+  host.published = async () => assert.fail('connection retry must not resolve a package');
+  host.prepare = async () => assert.fail('connection retry must not modify the installation');
+  host.online = async () => {
+    confirmations++;
+    return true;
+  };
+  await restored.action(id, 'retry');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].manageable, true);
+  assert.ok(restored.list()[0].connectionConfirmedAt);
+  assert.equal(confirmations, 2);
+  assert.equal(events.filter((event) => event === 'start').length, 2);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).manageable, undefined);
+});
+test('connection retry does not start an intact but server-incompatible installation', async (t) => {
+  const { host, manager, tasks } = await fixture(t);
+  let confirmations = 0,
+    starts = 0;
+  host.online = async () => {
+    confirmations++;
+    return false;
+  };
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].issue, 'connect');
+  host.online = async () => assert.fail('incompatible node must not connect');
+  host.account = async () => ({ userId: 3, version: '0.20.9', username: 'Sam' });
+  tasks.set(id, { running: false, nodeId: id });
+  const task = host.task;
+  host.task = async (...args) => {
+    if (args[1] === 'start') starts++;
+    assert.notEqual(args[1], 'start', 'incompatible node must not start');
+    return task(...args);
+  };
+  host.published = async () => assert.fail('connection retry must not resolve a package');
+  host.prepare = async () => assert.fail('connection retry must not modify the installation');
   await manager.action(id, 'retry');
   await manager.idle();
-  assert.equal(manager.list()[0].stage, 'ready');
+  assert.equal(manager.list()[0].stage, 'failed');
+  assert.equal(manager.list()[0].issue, 'incompatible');
+  assert.equal(manager.list()[0].manageable, true);
+  assert.equal(manager.list()[0].connectionConfirmedAt, undefined);
+  assert.equal(confirmations, 1);
+  assert.equal(starts, 0);
 });
 test('cancel during environment preparation leaves other queued jobs intact', async (t) => {
   const { host, manager } = await fixture(t);
@@ -158,7 +216,7 @@ test('repair resolves the current server ceiling before stopping and preserves r
   assert.equal(saved.version, '0.20.10');
   assert.deepEqual(saved.roots, input.roots);
 });
-test('restore recovers an older failed manifest when its stopped managed node is intact', async (t) => {
+test('restore preserves a failed task result while exposing its intact managed node', async (t) => {
   const { host, tasks, id } = await legacy(t);
   const file = join(host.root, id, 'instance.json');
   const old = JSON.parse(await readFile(file, 'utf8'));
@@ -169,9 +227,10 @@ test('restore recovers an older failed manifest when its stopped managed node is
   tasks.set(id, { running: false, nodeId: id });
   const restored = createManager(host);
   await restored.restore();
-  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].stage, 'failed');
   assert.equal(restored.list()[0].running, false);
   assert.equal(restored.list()[0].issue, 'incompatible');
+  assert.equal(restored.list()[0].manageable, true);
   host.published = async () => assert.fail('restored node starts without package resolution');
   await restored.action(id, 'start');
   assert.equal(restored.list()[0].running, true);
@@ -189,25 +248,30 @@ test('restore leaves a failed node unavailable when its installed entrypoint is 
   assert.equal(restored.list()[0].stage, 'failed');
   assert.equal(restored.list()[0].issue, 'missing');
 });
-test('a failed repair preflight keeps the installed node manageable after stop and manager restore', async (t) => {
+test('a failed repair preflight preserves the task failure and installed-node controls', async (t) => {
   const { restored, id, host, events, file } = await legacy(t);
+  const confirmedAt = restored.list()[0].connectionConfirmedAt;
   host.published = async () => selected(['0.20.9'], '0.20.10');
   await restored.action(id, 'repair');
   await restored.idle();
-  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].stage, 'failed');
   assert.equal(restored.list()[0].running, true);
   assert.equal(restored.list()[0].issue, 'incompatible');
+  assert.equal(restored.list()[0].manageable, true);
+  assert.equal(restored.list()[0].connectionConfirmedAt, confirmedAt);
   assert.ok(!events.includes('stop'));
   await restored.action(id, 'stop');
-  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].stage, 'failed');
   const next = createManager(host);
   await next.restore();
-  assert.equal(next.list()[0].stage, 'ready');
+  assert.equal(next.list()[0].stage, 'failed');
   assert.equal(next.list()[0].issue, 'incompatible');
   assert.equal(next.list()[0].running, false);
+  assert.equal(next.list()[0].manageable, true);
+  assert.equal(next.list()[0].connectionConfirmedAt, confirmedAt);
   host.published = async () => assert.fail('normal start must not require an upgrade package');
   await next.action(id, 'start');
-  assert.equal(next.list()[0].stage, 'ready');
+  assert.equal(next.list()[0].stage, 'failed');
   assert.equal(next.list()[0].running, true);
   assert.equal(events.filter((op) => op === 'start').length, 1);
   assert.equal(JSON.parse(await readFile(file, 'utf8')).nodeId, id);
@@ -219,14 +283,16 @@ test('a registry preflight failure leaves the existing node available', async (t
   };
   await restored.action(id, 'repair');
   await restored.idle();
-  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].stage, 'failed');
   assert.equal(restored.list()[0].running, true);
   assert.equal(restored.list()[0].issue, 'repairUnavailable');
+  assert.equal(restored.list()[0].manageable, true);
   assert.ok(!events.includes('stop'));
   await restored.action(id, 'stop');
-  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].stage, 'failed');
   await restored.action(id, 'start');
   assert.equal(restored.list()[0].running, true);
+  assert.equal(restored.list()[0].stage, 'failed');
 });
 test('failed package installation retains the old manifest version and retries against the live server', async (t) => {
   const { restored, id, host, file } = await legacy(t);

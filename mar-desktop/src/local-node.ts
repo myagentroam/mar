@@ -26,6 +26,10 @@ export interface Instance extends Selection {
   stage: Stage;
   running: boolean;
   nodeId?: string;
+  /** Derived from the latest successful task status; not persisted in the manifest. */
+  manageable?: boolean;
+  /** Last successful server online confirmation, not current online state. */
+  connectionConfirmedAt?: string;
   canCancel?: boolean;
   issue?: Stage | 'account' | 'unknown' | 'missing' | 'incompatible' | 'repairUnavailable';
   bytes?: number;

@@ -21,6 +21,8 @@ test('local-only installer follows event-first progress, background and removal 
           machine: 'My PC',
           server: 'https://team.example/'
         };
+        const publish = () =>
+          window.sendNodes({ ...state, items: state.items.map((item) => ({ ...item })) });
         window.localDesktop = {
           init: async () => ({ locale }),
           listenNodes: (f) => {
@@ -44,7 +46,7 @@ test('local-only installer follows event-first progress, background and removal 
                   speed: 100000
                 }
               ];
-              window.sendNodes(state);
+              publish();
               return { ...state, created: '1' };
             }
             if (c.kind === 'settings') {
@@ -62,36 +64,81 @@ test('local-only installer follows event-first progress, background and removal 
             canCancel: false,
             history: []
           });
-          window.sendNodes(state);
+          publish();
         };
         window.notConfirmed = () => {
           Object.assign(state.items[0], {
             stage: 'failed',
             issue: 'connect',
             running: true,
-            nodeId: 'n'
+            nodeId: 'n',
+            manageable: true
           });
-          window.sendNodes(state);
+          publish();
         };
         window.legacyStopped = () => {
           Object.assign(state.items[0], {
             stage: 'ready',
             running: false,
             issue: 'incompatible',
-            nodeId: 'n'
+            nodeId: 'n',
+            manageable: true
           });
-          window.sendNodes(state);
+          publish();
         };
         window.finish = () => {
           delete state.items[0].issue;
           state.items[0].stage = 'ready';
           state.items[0].running = true;
           state.items[0].nodeId = 'n';
-          window.sendNodes(state);
+          state.items[0].manageable = true;
+          state.items[0].connectionConfirmedAt = new Date().toISOString();
+          publish();
+        };
+        window.preflightFailed = () => {
+          state.items[0].stage = 'check';
+          publish();
+          Object.assign(state.items[0], {
+            stage: 'failed',
+            issue: 'repairUnavailable',
+            running: false,
+            manageable: true
+          });
+          publish();
         };
       }, locale);
       await page.goto(pathToFileURL(resolve('dist/index.html')).href + '#nodes');
-      await page.locator('.nodes .primary').click({ timeout: 3500 });
+      const empty = page.locator('.nodes > div > .empty-state');
+      await expect(empty).toHaveText(locale === 'zh-CN' ? '暂无本机节点。' : 'No local nodes yet.');
+      await expect(empty).toHaveCSS('text-align', 'center');
+      await expect(page.locator('.nodes header + p')).toHaveText(
+        locale === 'zh-CN'
+          ? '仅显示当前 Windows 用户通过 Desktop 安装的节点。'
+          : 'Only nodes installed by Desktop for the current Windows user are shown.'
+      );
+      const install = page.locator('.nodes header .primary');
+      await install.hover();
+      const hover = await install.evaluate((el) => {
+        const tokenColor = (name) => {
+          const probe = document.createElement('span');
+          probe.style.color = `var(${name})`;
+          document.body.append(probe);
+          const value = getComputedStyle(probe).color;
+          probe.remove();
+          return value;
+        };
+        const style = getComputedStyle(el);
+        return {
+          background: style.backgroundColor,
+          backgroundToken: tokenColor('--mar-ui-primary-button-hover'),
+          border: style.borderTopColor,
+          borderToken: tokenColor('--mar-ui-primary-button-border')
+        };
+      });
+      expect(hover.background).toBe(hover.backgroundToken);
+      expect(hover.border).toBe(hover.borderToken);
+      await page.screenshot({ path: dir + '/' + locale + '-empty.png' });
+      await install.click({ timeout: 3500 });
       await expect(page.locator('input[type=checkbox]').first()).toBeChecked();
       await expect(page.locator('input[type=checkbox]').last()).not.toBeChecked();
       await page.locator('form > button').click();
@@ -125,10 +172,24 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible({
         timeout: 1000
       });
+      await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^(Retry|重试)$/ })).toBeVisible();
+      await expect(page.getByRole('status')).not.toHaveText(
+        /服务器已确认连接|Server confirmed the connection/
+      );
       await page.evaluate(() => window.finish());
+      await expect(page.getByRole('status')).toHaveText(
+        locale === 'zh-CN' ? '服务器已确认连接' : 'Server confirmed the connection'
+      );
       await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /重启|Restart/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      await page.getByRole('status').evaluate((element) => (element.textContent = 'kept status'));
+      await page.evaluate(() => window.preflightFailed());
+      await expect(page.getByRole('status')).toHaveText('kept status');
+      await expect(page.getByRole('button', { name: /^(Start|启动)$/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^(Retry|重试)$/ })).toHaveCount(0);
       await page.evaluate(() => window.legacyStopped());
       await expect(page.getByRole('button', { name: /^(Start|启动)$/ })).toBeVisible();
       await expect(

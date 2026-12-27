@@ -80,7 +80,14 @@ export function createManager(host: Platform) {
     const temp = join(dir, 'instance.tmp');
     await writeFile(
       temp,
-      JSON.stringify({ ...r, running: false, bytes: undefined, total: undefined, speed: undefined })
+      JSON.stringify({
+        ...r,
+        manageable: undefined,
+        running: false,
+        bytes: undefined,
+        total: undefined,
+        speed: undefined
+      })
     );
     await rename(temp, join(dir, 'instance.json'));
   }
@@ -94,6 +101,7 @@ export function createManager(host: Platform) {
   function applyStatus(r: Instance, fact: Awaited<ReturnType<Platform['task']>>) {
     bindRegistration(r, fact);
     r.running = fact.running;
+    r.manageable = !!r.nodeId && !fact.missing;
     if (fact.roots) r.roots = fact.roots;
     if (fact.auto !== undefined) r.auto = fact.auto;
   }
@@ -107,13 +115,9 @@ export function createManager(host: Platform) {
           const f = await host.task(r, 'status');
           if (samples.get(r) !== sample) return;
           applyStatus(r, f);
-          // Recover manifests written by older Desktop versions that marked a
-          // failed repair as an install failure although the managed node survived.
           if (r.stage === 'failed' && r.nodeId && f.missing) r.issue = 'missing';
-          if (r.stage === 'failed' && r.nodeId && !f.missing) {
-            r.stage = 'ready';
-            if (r.issue !== 'incompatible') r.issue = 'repairUnavailable';
-          }
+          if (r.stage === 'failed' && r.issue === 'missing' && !f.missing)
+            r.issue = 'repairUnavailable';
           if (r.stage === 'ready' && !['incompatible', 'repairUnavailable'].includes(r.issue ?? ''))
             r.issue = f.missing ? 'missing' : undefined;
         } catch {
@@ -158,6 +162,8 @@ export function createManager(host: Platform) {
   }
   function schedule(r: Instance, repair = false) {
     const startingStage = r.stage;
+    const retryingConnection =
+      !repair && startingStage === 'failed' && r.issue === 'connect' && !!r.nodeId;
     let repairTouched = false,
       existingVerified = false;
     r.canCancel = !repair && r.stage === 'queued';
@@ -180,11 +186,38 @@ export function createManager(host: Platform) {
       }
       return account.version;
     }
+    async function confirmConnection() {
+      report('connect');
+      await save(r);
+      if (!(await host.online(r))) throw Error('UNCONFIRMED');
+      await inspect(r);
+      if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
+      r.connectionConfirmedAt = new Date().toISOString();
+      report('ready');
+    }
     async function run() {
       if (jobs.get(r.id) !== controller) return;
       try {
         signal.throwIfAborted();
         report('check');
+        if (retryingConnection) {
+          const ceiling = await serverVersion();
+          let fact = await inspect(r);
+          if (fact.missing) {
+            r.issue = 'missing';
+            throw Error('MISSING_INSTALL');
+          }
+          if (!compatible(r.version, ceiling)) throw new NoCompatibleVersion();
+          if (!fact.running) {
+            const result = await host.task(r, 'start');
+            r.running = result.running;
+            bindRegistration(r, result);
+            fact = await inspect(r);
+          }
+          if (!fact.running) throw Error('START_UNCONFIRMED');
+          await confirmConnection();
+          return;
+        }
         await save(r);
         const ceiling = await serverVersion();
         let fact = await inspect(r);
@@ -228,12 +261,7 @@ export function createManager(host: Platform) {
           r.running = result.running;
           bindRegistration(r, result);
         }
-        report('connect');
-        await save(r);
-        if (!(await host.online(r))) throw Error('UNCONFIRMED');
-        await inspect(r);
-        if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
-        report('ready');
+        await confirmConnection();
       } catch (error) {
         if (error instanceof NoCompatibleVersion) r.issue = 'incompatible';
         if (signal.aborted && r.canCancel) {
@@ -258,10 +286,10 @@ export function createManager(host: Platform) {
           (startingStage === 'ready' || existingVerified)
         ) {
           r.issue ??= 'repairUnavailable';
-          report('ready');
+          report('failed');
           return;
         }
-        if (['connect', 'register', 'launchPermission'].includes(r.stage))
+        if (repairTouched || ['connect', 'register', 'launchPermission'].includes(r.stage))
           await inspect(r).catch(() => {
             r.issue = 'unknown';
           });

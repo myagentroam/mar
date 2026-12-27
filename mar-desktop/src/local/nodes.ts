@@ -125,7 +125,11 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
     body.append(header, el('p', t.scope));
     if (!state.available) body.append(el('p', t.unsupported));
     else if (!state.server) body.append(el('p', t.login));
-    if (!state.items.length) body.append(el('p', t.empty));
+    if (!state.items.length) {
+      const empty = el('p', t.empty);
+      empty.className = 'empty-state';
+      body.append(empty);
+    }
     for (const r of [...state.items].sort(
       (a, b) => Number(b.server === state.server) - Number(a.server === state.server)
     )) {
@@ -148,13 +152,17 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       if (!pending(r)) {
         const indicator = el(
           'span',
-          r.stage !== 'ready'
-            ? t[r.stage]
-            : r.issue
-              ? t[r.issue]
-              : r.running
-                ? t.running
-                : t.stopped
+          r.manageable
+            ? r.running
+              ? t.running
+              : t.stopped
+            : r.stage !== 'ready'
+              ? t[r.stage]
+              : r.issue
+                ? t[r.issue]
+                : r.running
+                  ? t.running
+                  : t.stopped
         );
         indicator.className = r.issue ? 'warning' : r.running ? 'running' : '';
         row.append(indicator);
@@ -330,7 +338,16 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       actions.append(button(t.background, () => send({ kind: 'background' }), 'primary'));
     } else {
       body.append(
-        el('h2', r.stage === 'ready' ? (r.running ? t.running : t.stopped) : t[r.stage]),
+        el(
+          'h2',
+          r.manageable
+            ? r.running
+              ? t.running
+              : t.stopped
+            : r.stage === 'ready'
+              ? t.ready
+              : t[r.stage]
+        ),
         el(
           'p',
           ['v' + r.version, r.admin ? t.admin : '', r.auto ? t.auto : t.manual]
@@ -341,7 +358,7 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       );
       if (r.issue || r.stage === 'failed')
         body.append(el('p', (r.issue ? t[r.issue] + ' · ' : '') + t.issue));
-      if (r.stage === 'ready') {
+      if (r.manageable) {
         const commands = controls(
           button(
             r.running ? t.stop : t.start,
@@ -365,9 +382,14 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
               button(t.stop, () => act('stop'), 'secondary', 'stop')
             )
           );
-        if (state.server === r.server)
-          actions.append(button(t.retry, () => act('retry'), 'primary'));
       }
+      if (
+        state.server === r.server &&
+        r.stage !== 'ready' &&
+        !['repairUnavailable', 'missing'].includes(r.issue ?? '') &&
+        !(r.manageable && r.issue === 'incompatible')
+      )
+        actions.append(button(t.retry, () => act('retry'), 'primary'));
       if (state.server === r.server) actions.append(button(t.repair, () => act('repair')));
       if (r.nodeId) actions.append(button(t.edit, () => go('edit', id), 'secondary', 'edit'));
       const remove = button(t.remove, () => go('remove', id));
@@ -413,11 +435,13 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       mode = 'list';
       selected = '';
     }
-    const completed =
-      state.items.some((r) => r.id === selected && pending(r)) &&
-      next.items.some((r) => r.id === selected && r.stage === 'ready');
+    const previous = state.items.find((r) => r.id === selected);
+    const current = next.items.find((r) => r.id === selected);
+    const connected =
+      !!current?.connectionConfirmedAt &&
+      current.connectionConfirmedAt !== previous?.connectionConfirmedAt;
     state = next;
-    if (completed) status.textContent = t.connected;
+    if (connected) status.textContent = t.connected;
     if (mode === 'list' || mode === 'details') draw();
   });
   await refresh();
