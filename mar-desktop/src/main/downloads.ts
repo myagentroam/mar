@@ -81,6 +81,11 @@ export function downloads(
     },
     action(id: number, action: string) {
       const task = tasks.get(id);
+      if (action === 'removeRecord' && task && !task.item) {
+        tasks.delete(id);
+        changed();
+        return true;
+      }
       if (action === 'cancel' && task?.item) {
         task.item.cancel();
         return true;

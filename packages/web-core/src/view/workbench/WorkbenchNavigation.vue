@@ -359,7 +359,7 @@ function runBlankMenuCommand(command: string): void {
               >{{ mobileVersionLabel }}</MarDropdownItem
             >
             <MarDropdownItem command="performance" icon="info">{{
-              $t('navigation.performanceIndicator')
+              $t('performanceDiagnostics.title')
             }}</MarDropdownItem>
             <MarDropdownItem v-if="documentationAvailable" command="help" icon="help">{{
               $t('navigation.help')

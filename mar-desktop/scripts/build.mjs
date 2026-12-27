@@ -5,13 +5,14 @@ import { pathToFileURL } from 'node:url';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 await mkdir('dist', { recursive: true });
+await rm('dist/first-paint.cjs', { force: true });
 for (const ext of ['html', 'css']) await rm('dist/frame.' + ext, { force: true });
 await build({
   entryPoints: {
     main: 'src/main/main.ts',
     popup: 'src/preload/popup.ts',
     remote: 'src/preload/remote.ts',
-    'first-paint': 'src/preload/first-paint.ts',
+    file: 'src/preload/file.ts',
     local: 'src/preload/local.ts'
   },
   bundle: true,
@@ -19,7 +20,7 @@ await build({
   define: {
     MENU_ICONS: JSON.stringify(
       Object.fromEntries(
-        'undo redo copy paste clear keyboard link image chevron-left chevron-right refresh connection node power pin close check'
+        'undo redo copy paste clear keyboard link image refresh connection node power'
           .split(' ')
           .map((key) => [key, iconShapes[key === 'redo' ? 'undo' : key]])
       )

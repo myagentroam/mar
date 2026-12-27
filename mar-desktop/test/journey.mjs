@@ -17,7 +17,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     initial = false;
     res.end(
       (pending ? '<html data-mar-palette="pending">' : '<html>') +
-        '<title>Fixture</title><button>Open</button></html>'
+        '<title>Fixture</title><button>Open</button><button class="desktop-downloads" style="position:fixed;right:186px;top:8px;height:28px">Downloads</button><button class="desktop-menu" style="position:fixed;right:148px;top:8px;height:28px">...</button></html>'
     );
   });
   server.listen(0, '127.0.0.1');
@@ -53,15 +53,21 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(form.locator('html')).toHaveAttribute('data-theme', 'dark');
   await form.emulateMedia({ colorScheme: 'light' });
   await expect(form.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+  const startupSize = await form.evaluate(() => [innerWidth, innerHeight]);
   const nodeOpening = client.waitForEvent('window', { timeout: 5000 });
   await form.click('.setup-nodes');
   const nodePanel = await nodeOpening;
   await nodePanel.waitForURL((u) => u.hash === '#nodes');
-  await expect(nodePanel.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
-  await expect(nodePanel.locator('.nodes .primary')).toBeDisabled();
+  await expect.poll(() => nodePanel.evaluate(() => innerHeight)).toBeGreaterThanOrEqual(600);
+  await expect(nodePanel.getByRole('dialog')).toHaveAccessibleName(/Local nodes|本机节点/);
+  await expect(nodePanel.locator('.mar-ui-dialog__footer .mar-ui-button--primary')).toBeDisabled();
   assert.equal(await nodePanel.evaluate(() => typeof window.localDesktop.connect), 'undefined');
   assert.equal(await form.evaluate(() => typeof window.localDesktop.manage), 'undefined');
-  await nodePanel.close();
+  await nodePanel.keyboard.down('Escape').catch((e) => {
+    if (!nodePanel.isClosed()) throw e;
+  });
+  await expect.poll(() => nodePanel.isClosed()).toBe(true);
+  await expect.poll(() => form.evaluate(() => [innerWidth, innerHeight])).toEqual(startupSize);
   await expect(form.getByRole('combobox')).toHaveAccessibleName(/服务器地址|Server address/);
   await form.fill('input', 'file:///tmp');
   await form.click('button[type=submit]');
@@ -99,7 +105,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
           requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))
         )
     );
-    assert.equal(await visible(), false);
+    // A child must already be visible while its palette is still pending.
+    assert.equal(await visible(), file);
     await target.evaluate(() => {
       document.documentElement.style.background = '#112233';
       document.documentElement.dataset.marPalette = 'ready';
@@ -144,6 +151,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const opened = client.context().waitForEvent('page', { timeout: 5000 });
   await page.evaluate(() => {
     const w = window.open('', 'mar-file-preview');
+    window.fileTarget = w;
+    w.opener = null;
     w.location.replace('/console?standaloneFile=1');
     w.focus();
   });
@@ -151,33 +160,117 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await child.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
   assert.equal(await child.evaluate(() => typeof window.marDesktop), 'undefined');
   await reveal(child, true);
-  const activeMenu = async () => {
-    const find = () =>
-      client.windows().find((w) => w.url().endsWith('/popup.html') && !w.isClosed());
+  await child.evaluate(() =>
+    window.addEventListener('mar-open-standalone-file', (event) => event.preventDefault())
+  );
+  const fileId = await client.evaluate(
+    ({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('standaloneFile'))
+        .id
+  );
+  for (const hidden of [false, true]) {
+    await client.evaluate(
+      ({ BrowserWindow }, [id, hidden]) => {
+        const win = BrowserWindow.fromId(id);
+        if (hidden) {
+          if (process.platform === 'win32') win.minimize();
+          else win.hide();
+        }
+        BrowserWindow.getAllWindows()
+          .find((w) => w.id !== id)
+          .focus();
+      },
+      [fileId, hidden]
+    );
     await expect
-      .poll(async () =>
-        client.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows().some(
-            (w) => w.isVisible() && w.webContents.getURL().endsWith('popup.html')
-          )
-        )
+      .poll(() => client.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.id))
+      .not.toBe(fileId);
+    await page.evaluate(() => {
+      const target = window.fileTarget;
+      target.dispatchEvent(
+        new CustomEvent('mar-open-standalone-file', {
+          cancelable: true,
+          detail: { url: target.location.href }
+        })
+      );
+      target.focus();
+    });
+    await expect
+      .poll(() => client.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.id), {
+        timeout: 1800
+      })
+      .toBe(fileId);
+    await expect.poll(() => child.evaluate(() => document.hasFocus())).toBe(true);
+  }
+  const hasMenu = () =>
+    client.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((w) =>
+        w.contentView.children.some((v) => v.webContents?.getURL().endsWith('popup.html'))
       )
-      .toBe(true);
-    await expect.poll(() => !!find()).toBe(true);
+    );
+  const activeMenu = async () => {
+    await expect.poll(hasMenu).toBe(true);
     const menus = client.windows().filter((w) => w.url().endsWith('/popup.html'));
     for (const menu of menus) if (await menu.evaluate(() => document.hasFocus())) return menu;
     throw Error('No focused menu');
   };
-  const menusHidden = async () =>
-    expect
+  const menusHidden = () => expect.poll(hasMenu).toBe(false);
+  const inWorkbench = async (hash) => {
+    await expect
       .poll(() =>
-        client.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows().some(
-            (w) => w.isVisible() && w.webContents.getURL().endsWith('popup.html')
-          )
-        )
+        client.evaluate(({ BrowserWindow }, hash) => {
+          const windows = BrowserWindow.getAllWindows();
+          return (
+            windows.length === 1 &&
+            windows[0].webContents.getURL().startsWith('http:') &&
+            windows[0].contentView.children.some((view) =>
+              view.webContents?.getURL().endsWith(hash)
+            )
+          );
+        }, hash)
       )
-      .toBe(false);
+      .toBe(true);
+  };
+  // The file window's Alt menu opens local dialogs in the original workbench.
+  const openFromFile = async () => {
+    await client.evaluate(({ BrowserWindow }, id) => {
+      const win = BrowserWindow.fromId(id);
+      const owner = BrowserWindow.getAllWindows().find((w) => w.id !== id);
+      if (process.platform === 'win32') owner.minimize();
+      else owner.hide();
+      win.focus();
+      win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Alt' });
+      win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
+    }, fileId);
+    const menu = await activeMenu();
+    await menu.getByRole('menuitem', { name: /Local nodes|本机节点/ }).click({ timeout: 3000 });
+    await menusHidden();
+    await expect
+      .poll(
+        () =>
+          client.evaluate(({ BrowserWindow }, id) => {
+            const owner = BrowserWindow.getAllWindows().find((w) => w.id !== id);
+            return owner.isVisible() && !owner.isMinimized() && owner.isFocused();
+          }, fileId),
+        { timeout: 1600 }
+      )
+      .toBe(true);
+  };
+  await openFromFile();
+  const nodeDialog = () => client.windows().find((w) => w.url().endsWith('#nodes'));
+  await expect.poll(() => !!nodeDialog()).toBe(true);
+  const existingNodes = nodeDialog();
+  await expect
+    .poll(() => existingNodes.evaluate(() => document.hasFocus()), { timeout: 1600 })
+    .toBe(true);
+  await openFromFile();
+  assert.equal(nodeDialog(), existingNodes);
+  await expect
+    .poll(() => existingNodes.evaluate(() => document.hasFocus()), { timeout: 1600 })
+    .toBe(true);
+  await existingNodes.keyboard.press('Escape');
+  await expect.poll(() => existingNodes.isClosed()).toBe(true);
+  await child.bringToFront();
   if (process.platform === 'win32') {
     await client.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) =>
@@ -191,8 +284,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       web.sendInputEvent({ type: 'keyDown', keyCode: 'Alt' });
       web.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
     });
-    const pinMenu = await activeMenu();
-    await pinMenu.getByRole('menuitemcheckbox').click({ timeout: 3000 });
+    const fileMenu = await activeMenu();
+    await expect(fileMenu.getByRole('menuitem')).toHaveCount(3);
+    await fileMenu.keyboard.press('Escape');
     await menusHidden();
     const shape = await client.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) =>
@@ -200,7 +294,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       );
       return [win.isAlwaysOnTop(), win.getBounds()];
     });
-    assert.equal(shape[0], true);
+    assert.equal(shape[0], false);
     await child.close();
     const again = client.context().waitForEvent('page', { timeout: 5000 });
     await page.evaluate(() => {
@@ -242,6 +336,19 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
   });
   await expect.poll(() => offset(page)).toBe(0);
+  if (process.platform === 'win32') {
+    const top = await page.evaluate(() => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'mar-ui-dialog-overlay';
+      dialog.style.cssText = 'position:fixed;inset:0;margin:0;height:auto';
+      document.body.append(dialog);
+      dialog.showModal();
+      const y = dialog.getBoundingClientRect().top;
+      dialog.remove();
+      return y;
+    });
+    assert.ok(top >= 40);
+  }
   const show = async () => {
     const workbench = client
       .context()
@@ -266,12 +373,33 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     await menu.locator('button').first().click({ timeout: 3000 });
     const panel = await opening;
     await panel.waitForURL((u) => u.hash === '#setup', { timeout: 5000 });
+    await inWorkbench('#setup');
+    await expect(panel.getByRole('dialog')).toBeVisible();
     return panel;
   };
-  await page.evaluate(() => window.marDesktop.showMenu());
+  const trigger = page.locator('.desktop-menu');
+  await trigger.evaluate((button) => {
+    button.onclick = () => window.marDesktop.showMenu();
+  });
+  await trigger.click();
   const popup = await activeMenu();
+  await expect(popup.getByRole('menu')).toHaveCSS('opacity', '1');
+  await trigger.click();
+  await menusHidden();
+  await trigger.click();
+  await activeMenu();
+  await trigger.dblclick();
+  await expect(popup.getByRole('menu')).toHaveCSS('opacity', '1');
+  await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
+  await inWorkbench('/popup.html');
   await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
-  await expect(popup.locator('button').first()).toHaveText(/Change server|更换服务器/);
+  await expect(popup.locator('button')).toHaveText([
+    /Change server|更换服务器/,
+    /Local nodes|本机节点/,
+    /Quit|退出/
+  ]);
+  await expect(popup.locator('html')).toHaveCSS('overflow', 'clip');
+  await expect(popup.getByRole('menu')).toBeInViewport({ ratio: 1 });
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
   await expect(popup.locator('button:not(:has(svg))')).toHaveCount(0);
   await expect(popup.getByText(/MAR Desktop|Downloads|下载管理|Edit|编辑/)).toHaveCount(0);
@@ -292,7 +420,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await nodeMenu.getByRole('menuitem', { name: /Local nodes|本机节点/ }).click({ timeout: 3000 });
   const manage = await manageOpening;
   await manage.waitForURL((u) => u.hash === '#nodes', { timeout: 3000 });
-  await expect(manage.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
+  await expect(manage.getByRole('dialog')).toHaveAccessibleName(/Local nodes|本机节点/);
   const recolor = async (panel, dark) => {
     await page.evaluate(
       (dark) =>
@@ -317,47 +445,81 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
         ),
       dark
     );
-    await expect(panel.locator('body')).toHaveCSS(
+    await expect(panel.locator('.mar-ui-dialog,main.downloads')).toHaveCSS(
       'background-color',
-      dark ? 'rgb(17, 34, 51)' : 'rgb(248, 250, 252)'
+      dark ? 'rgb(35, 52, 69)' : 'rgb(255, 255, 255)'
     );
   };
   await recolor(manage, false);
   await recolor(manage, true);
-  await manage.close();
+  await inWorkbench('#nodes');
+  await expect(manage.getByRole('dialog')).toBeVisible();
+  await manage
+    .locator('.mar-ui-dialog__close')
+    .click()
+    .catch((e) => {
+      if (!manage.isClosed()) throw e;
+    });
+  await expect.poll(() => manage.isClosed()).toBe(true);
   await page.bringToFront();
   await page.mouse.click(300, 160, { button: 'right' });
   const context = await activeMenu();
   assert.equal(context, popup);
   await expect(context.locator('button:focus')).toHaveCount(0);
-  await expect(context.locator('button')).toHaveCount(3);
-  await expect(context.locator('button svg')).toHaveCount(3);
+  await expect(context.locator('button')).toHaveText([/Reload|重新加载/]);
+  await expect(context.locator('button svg')).toHaveCount(1);
   await context.keyboard.down('Escape');
   await menusHidden();
+  const motion = [];
+  client.context().on('console', (message) => {
+    if (message.text().startsWith('download-motion:')) motion.push(message.text());
+  });
+  await client.context().addInitScript(() => {
+    if (location.hash === '#downloads')
+      document.addEventListener('animationstart', (event) => {
+        if (event.target.matches('main.downloads'))
+          console.log('download-motion:' + event.animationName);
+      });
+  });
   const opening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
   const list = await opening;
   await list.waitForURL((u) => u.hash === '#downloads');
   await list.waitForSelector('html[data-theme=dark]', { timeout: 5000 });
   assert.equal(
-    await list.evaluate(() => getComputedStyle(document.body).backgroundColor),
-    'rgb(17, 34, 51)'
+    await list.evaluate(() => getComputedStyle(document.querySelector('main')).backgroundColor),
+    'rgb(35, 52, 69)'
   );
-  await expect(list.locator('h1')).toHaveCount(0);
+  await expect(list.locator('h1')).toHaveText(/Downloads|下载管理/);
   await expect(list.locator('section')).toHaveText(/No downloads yet|暂无下载/);
-  await expect
-    .poll(() =>
-      client.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()
-          .find((w) => w.webContents.getURL().endsWith('#downloads'))
-          ?.getBackgroundColor()
-          .toLowerCase()
-      )
-    )
-    .toBe('#112233');
+  await inWorkbench('#downloads');
+  const bounds = await client.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].contentView.children[0].getBounds()
+  );
+  assert.equal(bounds.y, 41);
+  assert.equal(bounds.x + bounds.width, await page.evaluate(() => innerWidth - 186));
+  assert.ok(bounds.height < 180);
+  await expect.poll(() => motion).toEqual(['download-motion:downloads-enter']);
   await recolor(list, false);
   await recolor(list, true);
-  await list.close();
+  // Pause the exit itself to verify the host waits for completion, not a timer.
+  await list.evaluate(() =>
+    document.addEventListener('animationstart', (event) => {
+      if (event.animationName === 'downloads-leave') event.target.getAnimations()[0].pause();
+    })
+  );
+  await list.keyboard.down('Escape');
+  await expect.poll(() => motion.at(-1)).toBe('download-motion:downloads-leave');
+  await list.locator('main').evaluate((el) => {
+    const exit = el.getAnimations()[0];
+    exit.currentTime = exit.effect.getTiming().duration / 2;
+    const opacity = Number(getComputedStyle(el).opacity);
+    if (!(opacity > 0 && opacity < 1)) throw Error('Missing intermediate exit frame');
+    exit.play();
+  });
+  await expect.poll(() => list.isClosed()).toBe(true);
+  await expect.poll(() => motion.at(-1)).toBe('download-motion:downloads-leave');
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
@@ -373,7 +535,31 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const reset = await resetOpening;
   await reset.waitForSelector('section:not([hidden])');
   assert.notEqual(await reset.evaluate(() => document.documentElement.dataset.theme), 'dark');
-  await reset.close();
+  await expect.poll(() => motion.length).toBe(3);
+  await page.click('button:text-is("Open")');
+  await expect.poll(() => reset.isClosed()).toBe(true);
+  await expect
+    .poll(() => motion.slice(2))
+    .toEqual(['download-motion:downloads-enter', 'download-motion:downloads-leave']);
+  const toggle = () => page.evaluate(() => window.marDesktop.showDownloads());
+  const first = client.waitForEvent('window', { timeout: 3000 });
+  await toggle();
+  const exiting = await first;
+  await expect.poll(() => motion.length).toBe(5);
+  const nextListWindow = client.waitForEvent('window', { timeout: 3000 });
+  await page.evaluate(() => {
+    window.marDesktop.showDownloads();
+    window.marDesktop.showDownloads();
+  });
+  const nextList = await nextListWindow;
+  await expect.poll(() => exiting.isClosed()).toBe(true);
+  await expect(nextList.locator('main.downloads')).toBeVisible();
+  await expect.poll(() => motion.length).toBe(7);
+  await nextList.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(nextList.locator('main')).toHaveCSS('animation-name', 'none');
+  await toggle();
+  await expect.poll(() => nextList.isClosed()).toBe(true);
+  assert.equal(motion.length, 7);
   async function cancelSetup(panel) {
     const closed = panel.waitForEvent('close', { timeout: 3000 });
     await panel
@@ -386,10 +572,30 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   }
   const expanded = await show();
   const addressField = expanded.getByRole('combobox');
-  const height = () => expanded.evaluate(() => innerHeight);
+  const height = () =>
+    expanded.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height));
+  const baseHeight = await height();
+  await expect(expanded.locator('.mar-ui-dialog__footer')).toHaveCSS('border-top-style', 'solid');
   await addressField.click();
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
   await addressField.fill('http');
+  const nestedOpening = client.waitForEvent('window', { timeout: 3000 });
+  await expanded.locator('.setup-nodes').click();
+  const nested = await nestedOpening;
+  await expect(nested.getByRole('dialog')).toBeVisible();
+  await inWorkbench('#nodes');
+  await expect
+    .poll(() =>
+      client.evaluate(
+        ({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].contentView.children.filter((v) => v.getVisible()).length
+      )
+    )
+    .toBe(1);
+  await nested.keyboard.press('Escape');
+  await expect.poll(() => nested.isClosed()).toBe(true);
+  await expect.poll(() => expanded.evaluate(() => document.hasFocus())).toBe(true);
+  await expect(addressField).toHaveValue('http');
   const checkPrimary = async () => {
     const contrast = await expanded.locator('button[type=submit]').evaluate((button) => {
       const css = getComputedStyle(button);
@@ -419,23 +625,24 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await checkPrimary();
   await expanded.mouse.move(10, 10);
   await addressField.press('ArrowUp');
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(baseHeight + 26);
   await expect(addressField).toHaveAttribute('aria-expanded', 'true');
   await addressField.press('Escape');
-  await expect.poll(height).toBe(190);
+  await expect.poll(height).toBe(baseHeight);
   await expect(addressField).toHaveValue('http');
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
-  assert.equal(await height(), 190);
+  assert.equal(await height(), baseHeight);
   await addressField.press('ArrowDown');
   await expect(expanded.getByRole('option')).toHaveText(url);
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(baseHeight + 26);
   await addressField.press('Escape');
-  await expect.poll(height).toBe(190);
+  await expect.poll(height).toBe(baseHeight);
   await expect(addressField).toHaveValue('http');
   await addressField.fill('file:///tmp');
   await addressField.press('Enter');
   await expect(addressField).toHaveAttribute('aria-invalid', 'true');
   await expanded.locator('#connection-status').evaluate((el) => (el.style.maxWidth = '170px'));
+  const wrappedHeight = await height();
   await addressField.press('ArrowDown');
   await expect(expanded.getByRole('listbox')).toBeVisible();
   await expect
@@ -450,14 +657,22 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     )
     .toBe(true);
   await addressField.press('Escape');
-  await expect.poll(height).toBe(190);
+  await expect.poll(height).toBe(wrappedHeight);
   await expanded
     .locator('#connection-status')
     .evaluate((el) => el.style.removeProperty('max-width'));
   await addressField.fill(url);
   await expanded.locator('.mar-ui-select__suffix').click();
   await expect(expanded.getByRole('listbox')).toBeVisible();
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(baseHeight + 26);
+  await expect
+    .poll(async () => {
+      const field = await expanded.locator('.mar-ui-select__field').boundingBox();
+      return Math.abs(
+        (await expanded.getByRole('listbox').boundingBox()).y - field.y - field.height
+      );
+    })
+    .toBeLessThan(1);
   const listBounds = await expanded.getByRole('listbox').boundingBox();
   const fieldBounds = await expanded.locator('.mar-ui-select__field').boundingBox();
   assert.equal(listBounds.x, fieldBounds.x);
@@ -466,21 +681,16 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(listBounds.height, fieldBounds.height);
   assert.ok(listBounds.y + listBounds.height < (await expanded.locator('#cancel').boundingBox()).y);
   await expect(expanded.locator('#connection-status')).toBeVisible();
-  await client.evaluate(({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows().find((w) =>
-      w.webContents.getURL().endsWith('#setup')
-    );
-    win.setContentSize(440, 196);
-  });
+  await addressField.press('Escape');
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
-  await expect.poll(height).toBe(196);
+  await expect.poll(height).toBe(baseHeight);
   await expanded.locator('#cancel').click({ trial: true });
   await expanded.locator('button[type=submit]').click({ trial: true });
   await expect(addressField).toHaveValue(url);
   await addressField.press('ArrowDown');
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(baseHeight + 26);
   await expanded.keyboard.press('Escape');
-  await expect.poll(height).toBe(196);
+  await expect.poll(height).toBe(baseHeight);
   await expect(expanded.getByRole('combobox')).toHaveValue(url);
   await expanded.locator('.mar-ui-select__suffix').click();
   await cancelSetup(expanded);
@@ -551,10 +761,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     if (fromHistory) {
       await setup.locator('.mar-ui-select__suffix').click();
       await expect(setup.getByRole('option')).toHaveCount(2);
-      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(234);
+      await expect
+        .poll(() =>
+          setup.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height))
+        )
+        .toBe(baseHeight + 52);
       await setup.getByRole('combobox').fill('other/console');
       await expect(setup.getByRole('option')).toHaveCount(1);
-      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(208);
+      await expect
+        .poll(() =>
+          setup.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height))
+        )
+        .toBe(baseHeight + 26);
       await setup.getByText(target, { exact: true }).click({ timeout: 3000 });
     } else {
       await setup.fill('input', target);
@@ -691,6 +909,26 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
   setup = await retry;
   await expect(setup.locator('button[type=submit]')).toHaveText(/Retry|重试/);
   await expect(setup.getByRole('combobox')).toHaveValue(url);
+  // Only the recovery page has a native window to resize.
+  const field = setup.getByRole('combobox');
+  await field.press('ArrowDown');
+  const height = () => setup.evaluate(() => innerHeight);
+  await expect.poll(height).toBe(208);
+  const forget = setup.getByRole('button', { name: /Remove from history|从历史记录移除/ });
+  await forget.hover({ timeout: 3000 });
+  await expect(setup.getByRole('tooltip')).toHaveText(/Remove from history|从历史记录移除/);
+  await client.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().endsWith('#setup'))
+      .setContentSize(440, 196)
+  );
+  await expect(field).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(height).toBe(196);
+  await field.press('ArrowDown');
+  await expect.poll(height).toBe(208);
+  await field.press('Escape');
+  await expect.poll(height).toBe(196);
+  await expect(field).toHaveValue(url);
   offline = false;
   const recovered = client.waitForEvent('window', { timeout: 4000 });
   await setup.locator('button[type=submit]').click();
@@ -831,17 +1069,22 @@ test(
     });
     await page.bringToFront();
     await page.evaluate(() => window.marDesktop.showDownloads());
-    const downloads = await client.waitForEvent('window', { timeout: 2000 }).catch(() =>
+    const initialList = await client.waitForEvent('window', { timeout: 2000 }).catch(() =>
       client
         .context()
         .pages()
         .find((p) => p.url().endsWith('#downloads'))
     );
-    await downloads.waitForSelector('article[data-state=completed]', { timeout: 5000 });
-    const icon = downloads.locator('article[data-state=completed] img');
+    await initialList.waitForSelector('article[data-state=completed]', { timeout: 5000 });
+    const icon = initialList.locator('article[data-state=completed] img');
     await expect(icon).toHaveAttribute('src', /^data:image\/png;base64,/);
     assert.equal(await icon.evaluate((image) => image.naturalWidth > 0), true);
-    assert.equal(await downloads.evaluate(() => window.localDesktop.icon(-1)), undefined);
+    const clearRecord = initialList.getByRole('button', { name: /Remove from list|移除记录/ });
+    await clearRecord.hover();
+    await expect(initialList.getByRole('tooltip')).toHaveText(/Remove from list|移除记录/);
+    await expect(initialList.getByRole('tooltip')).toBeInViewport({ ratio: 1 });
+    await initialList.screenshot({ path: join('test/runs', id, 'remove-record.png') });
+    assert.equal(await initialList.evaluate(() => window.localDesktop.icon(-1)), undefined);
     assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'sample');
     await client.evaluate(
       ({ webContents }, [url, path]) =>
@@ -857,6 +1100,11 @@ test(
       };
     });
     await page.click('#slow', { noWaitAfter: true });
+    await expect.poll(() => initialList.isClosed()).toBe(true);
+    const opening = client.waitForEvent('window', { timeout: 3000 });
+    await page.evaluate(() => window.marDesktop.showDownloads());
+    const downloads = await opening;
+    await downloads.waitForSelector('article[data-state=progressing]');
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: true, failed: false, event: 'start' });
@@ -864,17 +1112,45 @@ test(
       ['completed', /Show in folder|在文件夹中显示/],
       ['progressing', /Cancel|取消/]
     ]) {
-      const action = downloads.locator('article[data-state=' + state + '] button');
+      const action = downloads
+        .locator('article[data-state=' + state + ']')
+        .getByRole('button', { name: label });
       await expect(action).toHaveAccessibleName(label, { timeout: 1500 });
-      await expect(action).toHaveAttribute('title', label);
+      await expect(action).not.toHaveAttribute('title');
+      await action.hover();
+      await expect(downloads.getByRole('tooltip')).toHaveText(label);
+      await expect(downloads.getByRole('tooltip')).toBeInViewport({ ratio: 1 });
       await expect(action).toHaveText('', { timeout: 1500 });
       expect(await action.evaluate((el) => getComputedStyle(el, '::before').maskImage)).toContain(
         'data:image/svg+xml'
       );
     }
-    await rm(join(temp, 'result.txt'));
-    await downloads.locator('article[data-state=completed] button').click();
+    const remove = /Remove from list|移除记录/;
+    await expect(downloads.locator('article[data-state=progressing] button')).toHaveCount(1);
+    await downloads.getByRole('button', { name: remove }).click();
+    await expect(downloads.locator('article[data-state=completed]')).toHaveCount(0);
+    assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'sample');
+    await expect(downloads.locator('article[data-state=progressing]')).toHaveCount(1);
+    // Preserve the missing-file path without deleting the downloaded sample.
+    await client.evaluate(({ webContents }, url) => {
+      const source = webContents.getAllWebContents().find((w) => w.getURL() === url);
+      source.session.emit(
+        'will-download',
+        {},
+        {
+          getFilename: () => 'missing.txt',
+          getSavePath: () => 'missing.txt',
+          getTotalBytes: () => 6,
+          getReceivedBytes: () => 6,
+          on: () => {},
+          once: (_, done) => done({}, 'completed')
+        },
+        source
+      );
+    }, url);
+    await downloads.getByRole('button', { name: /Show in folder|在文件夹中显示/ }).click();
     await downloads.waitForSelector('#status:not(:empty)', { timeout: 5000 });
+    await downloads.getByRole('button', { name: remove }).click();
     await downloads.locator('article[data-state=progressing] button').click({ timeout: 5000 });
     await downloads.waitForSelector('article[data-state=cancelled]', { timeout: 5000 });
     await expect(downloads.locator('article[data-state=cancelled] i')).toHaveCSS(
@@ -884,6 +1160,9 @@ test(
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: false });
+    await downloads.getByRole('button', { name: remove }).click();
+    await expect(downloads.locator('article')).toHaveCount(0);
+    await expect(downloads.locator('section')).toHaveText(/No downloads yet|暂无下载/);
     // Inject the terminal interruption deterministically; the preceding tasks use real transfers.
     await client.evaluate(({ webContents }, address) => {
       const source = webContents.getAllWebContents().find((w) => w.getURL() === address);
@@ -917,7 +1196,7 @@ test(
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: false });
     await page.evaluate(() => window.stopWatching());
-    await downloads.close();
+    await expect.poll(() => downloads.isClosed()).toBe(true);
     await page.bringToFront();
     await client.evaluate(({ dialog }) => {
       dialog.showMessageBoxSync = () => 1;

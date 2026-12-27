@@ -46,24 +46,8 @@ export function contextMenu(
         label: t.copyImage,
         click: () => web.copyImageAt(params.x, params.y)
       });
-    if (!items.length && parent) {
-      const nav = web.navigationHistory;
-      items.push(
-        {
-          icon: 'chevron-left',
-          label: t.back,
-          enabled: nav.canGoBack(),
-          click: () => nav.goBack()
-        },
-        {
-          icon: 'chevron-right',
-          label: t.forward,
-          enabled: nav.canGoForward(),
-          click: () => nav.goForward()
-        },
-        { icon: 'refresh', label: t.reload, click: () => web.reload() }
-      );
-    }
+    if (!items.length && parent)
+      items.push({ icon: 'refresh', label: t.reload, click: () => web.reload() });
     const owner = parent ?? BrowserWindow.fromWebContents(web);
     if (items.length && owner?.isFocused())
       void prepareMenu(owner)(web, items, palette(), screen.getCursorScreenPoint());

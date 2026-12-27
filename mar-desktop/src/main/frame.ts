@@ -48,7 +48,7 @@ export function createFrame(address: string, session: Session) {
     appearance(colors);
   }
   function syncCaption() {
-    web.send('desktop:caption', !fused && !win.isFullScreen());
+    web.send('desktop:caption', win.isFullScreen() ? 0 : fused ? 40 : height);
   }
   if (overlay) {
     win.on('enter-full-screen', syncCaption);

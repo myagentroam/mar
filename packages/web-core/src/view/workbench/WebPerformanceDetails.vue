@@ -171,7 +171,6 @@ async function copyDiagnostics(): Promise<void> {
       <dt>{{ t('performanceDiagnostics.jsHeap') }}</dt>
       <dd>{{ memoryLabel() }}</dd>
     </dl>
-    <p>{{ t('performanceDiagnostics.scopeHint') }}</p>
   </section>
 </template>
 
@@ -233,9 +232,9 @@ async function copyDiagnostics(): Promise<void> {
   flex-wrap: wrap;
   gap: 0.2rem 0.55rem;
 }
-.web-performance-panel p {
-  margin: 0.5rem 0 0;
-  color: var(--mar-text-secondary);
-  line-height: 1.45;
+.web-performance-panel dt:last-of-type,
+.web-performance-panel dd:last-of-type {
+  border-bottom: 0;
+  padding-bottom: 0;
 }
 </style>

@@ -439,7 +439,7 @@ test('Mobile Composer anchors to the visual viewport bottom with matching conver
 
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await expect(page.getByRole('button', { name: 'Web 性能诊断' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '性能诊断' })).toHaveCount(0);
   await selectMobileMode(page, '工作');
   await page
     .locator('.workspace-tree')
@@ -720,11 +720,11 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   const brandMenu = page.getByRole('menu', { name: 'MyAgentRoam 菜单' });
   await expect(brandMenu.getByRole('menuitem')).toHaveText([
     `版本 v${currentVersion}`,
-    'Web性能',
+    '性能诊断',
     '帮助'
   ]);
-  await brandMenu.getByRole('menuitem', { name: 'Web性能' }).click();
-  const diagnostics = page.getByRole('dialog', { name: 'Web 性能诊断' });
+  await brandMenu.getByRole('menuitem', { name: '性能诊断' }).click();
+  const diagnostics = page.getByRole('dialog', { name: '性能诊断' });
   await expect(brandMenu).toBeHidden();
   await expect(diagnostics.getByText(/DOM [1-9]\d* · 消息卡片/u)).toBeVisible();
   await page.keyboard.press('Escape');

@@ -1,3 +1,7 @@
+/* Only the menu may scroll, never the transparent shadow gutter at fractional DPI. */
+html {
+  overflow: clip;
+}
 body {
   margin: 10px;
   color: var(--mar-ui-text-primary);
@@ -6,7 +10,23 @@ body {
 body .mar-compact-overlay {
   --mar-ui-menu-row-height: 32px;
   --mar-ui-menu-icon-size: 16px;
+  box-sizing: border-box;
   padding: var(--mar-ui-menu-inset);
+  opacity: 0;
+  translate: 0 -4px;
+}
+body .mar-compact-overlay.shown {
+  opacity: 1;
+  translate: 0 0;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body .mar-compact-overlay {
+    transition:
+      opacity 130ms ease-out,
+      translate 130ms ease-out;
+  }
 }
 button {
   display: flex;
@@ -37,9 +57,6 @@ button:disabled {
 svg {
   width: var(--mar-ui-menu-icon-size);
   height: var(--mar-ui-menu-icon-size);
-}
-svg:last-child:not(:first-child) {
-  margin-left: auto;
 }
 hr {
   margin: 4px var(--mar-ui-menu-row-padding);

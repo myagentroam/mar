@@ -53,7 +53,7 @@ for (const width of [390, 1280]) {
       );
       if (width === 390) await page.keyboard.press('Escape');
       const appsEntry = rail.getByRole('button', { name: 'MAR Mini Apps', exact: true });
-      const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
+      const diagnostics = rail.getByRole('button', { name: 'Performance diagnostics' });
       const help = rail.getByRole('link', { name: 'Help', exact: true });
       const appsIcon = appsEntry.locator('[data-mar-icon="mini-apps"]');
       await expect(appsIcon).toBeVisible();
@@ -208,7 +208,7 @@ test('Activity rail keeps separate hover surfaces for icon actions and navigatio
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${fixture.url}icon-system.html?navigation=1&theme=${theme}`);
     const rail = page.locator('.activity-rail');
-    const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
+    const diagnostics = rail.getByRole('button', { name: 'Performance diagnostics' });
     const work = rail.getByRole('button', { name: 'Work', exact: true });
     await diagnostics.hover();
     await expect(diagnostics).toHaveCSS('background-color', hoverOverlay);

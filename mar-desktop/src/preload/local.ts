@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 // Trusted local pages have separate capabilities, never available in remote documents.
 if (process.isMainFrame && location.protocol === 'file:')
   contextBridge.exposeInMainWorld('localDesktop', {
+    dismiss: () => ipcRenderer.send('local:dismiss'),
     init: () => ipcRenderer.invoke('local:init'),
     onPalette: (render: (colors: unknown) => void) => {
       ipcRenderer.on('local:palette', (_, colors) => render(colors));
@@ -15,7 +16,12 @@ if (process.isMainFrame && location.protocol === 'file:')
         }
       : location.hash === '#downloads'
         ? {
-            painted: () => ipcRenderer.send('local:painted'),
+            hideDownloads: () => ipcRenderer.send('local:hide'),
+            onVisibility: (change: (visible: boolean) => void) => {
+              ipcRenderer.once('local:show', () => change(true));
+              ipcRenderer.once('local:hide', () => change(false));
+            },
+            height: (height: number) => ipcRenderer.send('local:height', height),
             icon: (id: number) => ipcRenderer.invoke('local:icon', id),
             action: (id: number, action: string) =>
               ipcRenderer.invoke('local:download', id, action),

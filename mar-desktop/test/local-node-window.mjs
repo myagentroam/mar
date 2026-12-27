@@ -24,7 +24,7 @@ test('local-only installer follows event-first progress, background and removal 
         const publish = () =>
           window.sendNodes({ ...state, items: state.items.map((item) => ({ ...item })) });
         window.localDesktop = {
-          init: async () => ({ locale }),
+          init: async () => ({ locale, t: {} }),
           onPalette: () => {},
           listenNodes: (f) => {
             window.sendNodes = f;
@@ -108,16 +108,27 @@ test('local-only installer follows event-first progress, background and removal 
           publish();
         };
       }, locale);
-      await page.goto(pathToFileURL(resolve('dist/index.html')).href + '#nodes');
-      const empty = page.locator('.nodes > div > .empty-state');
+      await page.goto(pathToFileURL(resolve('dist/index.html')).href + '?embedded#nodes');
+      const empty = page.locator('.nodes .empty-state');
       await expect(empty).toHaveText(locale === 'zh-CN' ? '暂无本机节点。' : 'No local nodes yet.');
       await expect(empty).toHaveCSS('text-align', 'center');
-      await expect(page.locator('.nodes header + p')).toHaveText(
+      await expect(page.locator('.nodes header p')).toHaveText(
         locale === 'zh-CN'
           ? '仅显示当前 Windows 用户通过 Desktop 安装的节点。'
           : 'Only nodes installed by Desktop for the current Windows user are shown.'
       );
-      const install = page.locator('.nodes header .primary');
+      const install = page.locator('.mar-ui-dialog__footer .mar-ui-button--primary');
+      await expect(page.locator('.mar-ui-dialog__footer')).toHaveCSS('border-top-style', 'solid');
+      await expect(install.locator('svg')).toHaveCount(0);
+      const action = await install.boundingBox(),
+        bar = await page.locator('.mar-ui-dialog__footer').boundingBox();
+      expect(action.height).toBe(32);
+      expect(action.width).toBeGreaterThanOrEqual(64);
+      expect(Math.abs(action.x + action.width - bar.x - bar.width)).toBeLessThan(1);
+      await expect(page.locator('.nodes header .primary')).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveAccessibleName(
+        locale === 'zh-CN' ? '本机节点' : 'Local nodes'
+      );
       await install.hover();
       const hover = await install.evaluate((el) => {
         const tokenColor = (name) => {
@@ -139,7 +150,19 @@ test('local-only installer follows event-first progress, background and removal 
       expect(hover.background).toBe(hover.backgroundToken);
       expect(hover.border).toBe(hover.borderToken);
       await page.screenshot({ path: dir + '/' + locale + '-empty.png' });
+      const refresh = page.getByRole('button', { name: /^(Refresh|刷新)$/ });
+      await refresh.hover();
+      await expect(page.getByRole('tooltip')).toHaveText(locale === 'zh-CN' ? '刷新' : 'Refresh');
+      await page.screenshot({ path: dir + '/' + locale + '-tooltip.png' });
       await install.click({ timeout: 3500 });
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveAccessibleName(
+        locale === 'zh-CN' ? '安装节点' : 'Install node'
+      );
+      await expect(page.locator('form h1')).toHaveCount(0);
+      await expect(page.locator('form > label:has(input[type=checkbox]):last-child')).toHaveCount(
+        1
+      );
       await expect(page.locator('input[type=checkbox]').first()).toBeChecked();
       await expect(page.locator('input[type=checkbox]').last()).not.toBeChecked();
       await page.locator('form > button').click();
@@ -150,7 +173,7 @@ test('local-only installer follows event-first progress, background and removal 
       await removeRoot.click();
       await expect(page.locator('button[type=submit]')).toBeDisabled();
       await page.locator('form > button').click();
-      const actions = page.locator('form footer button');
+      const actions = page.locator('.mar-ui-dialog__footer button');
       const left = await actions.first().boundingBox(),
         right = await actions.last().boundingBox();
       expect(Math.round(right.x - left.x - left.width)).toBe(8);
@@ -159,7 +182,7 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.locator('ol')).toBeVisible({ timeout: 1700 });
       await expect(page.locator('progress')).toHaveAttribute('value', '25');
       await expect(page.locator('footer button')).toHaveCount(2);
-      await expect(page.locator('footer .primary')).toHaveAccessibleName(
+      await expect(page.locator('footer .mar-ui-button--primary')).toHaveAccessibleName(
         /后台运行|Run in background/
       );
       await page.screenshot({ path: dir + '/' + locale + '-progress.png' });
@@ -217,7 +240,7 @@ test('local-only installer follows event-first progress, background and removal 
       await page.locator('input[type=checkbox]').first().check();
       await page.locator('button[type=submit]').click();
       expect(await page.evaluate(() => window.edit.settings)).toEqual({ auto: true });
-      await page.locator('button.warning').click();
+      await page.locator('button.remove-node').click();
       await expect(page.locator('input[type=checkbox]:checked')).toHaveCount(0);
       await page.close();
     }

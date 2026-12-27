@@ -50,8 +50,11 @@ footer {
   justify-content: flex-end;
   gap: 8px;
 }
-footer button {
+#setup footer button {
   min-width: 64px;
+}
+.mar-ui-dialog__footer .remove-node {
+  margin-inline-end: auto;
 }
 footer .setup-nodes {
   margin-inline-end: auto;
@@ -160,9 +163,45 @@ article small {
 article[data-state='interrupted'] small {
   color: var(--mar-ui-color-danger-text);
 }
+body.download-layer {
+  background: transparent;
+}
+.download-layer main:not(.shown) {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .downloads.shown {
+    animation: downloads-enter 130ms ease-out;
+  }
+  .downloads.shown.leaving {
+    animation: downloads-leave 130ms ease-out forwards;
+  }
+}
+@keyframes downloads-enter {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
+@keyframes downloads-leave {
+  to {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}
 .downloads {
-  padding: 0 16px;
+  padding: 12px 16px 6px;
   max-width: none;
+  box-sizing: border-box;
+  border: 1px solid var(--mar-ui-overlay-border);
+  border-radius: 10px;
+  background: var(--mar-ui-overlay-surface);
+}
+.downloads h1 {
+  font-size: var(--mar-ui-dialog-title-size);
+  margin: 0;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--mar-ui-border-subtle);
 }
 .downloads article {
   gap: 12px;
@@ -172,7 +211,7 @@ article[data-state='interrupted'] small {
   border-bottom: none;
 }
 .downloads section:not([hidden]):not(:has(article)) {
-  min-height: 100vh;
+  min-height: 72px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -225,13 +264,13 @@ progress::-webkit-progress-value {
   margin-block-start: 1rem;
   font-weight: 400;
 }
-button[type='submit'],
+#setup button[type='submit'],
 .nodes .primary {
   background: var(--mar-ui-primary-button-bg);
   color: var(--mar-ui-primary-button-fg);
   border-color: var(--mar-ui-primary-button-border);
 }
-button:disabled {
+button:not(.mar-ui-button):disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -313,22 +352,22 @@ button:disabled {
   padding: 0;
   min-height: 28px;
 }
-button[type='submit']:enabled:hover,
+#setup button[type='submit']:enabled:hover,
 .nodes .primary:enabled:hover {
   background: var(--mar-ui-primary-button-hover);
   border-color: var(--mar-ui-primary-button-border);
 }
-button[type='submit']:enabled:active,
+#setup button[type='submit']:enabled:active,
 .nodes .primary:enabled:active {
   background: var(--mar-ui-primary-button-active);
   border-color: var(--mar-ui-primary-button-border);
 }
-#cancel:enabled:hover,
+#setup #cancel:enabled:hover,
 .nodes .secondary:enabled:hover {
   background: var(--mar-ui-fill-row-hover);
   border-color: var(--mar-ui-border-medium);
 }
-#cancel:enabled:active,
+#setup #cancel:enabled:active,
 .nodes .secondary:enabled:active {
   background: var(--mar-ui-fill-selection);
 }
@@ -438,4 +477,38 @@ main:has(> #setup:not([hidden])) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+body:has(dialog) {
+  background: transparent;
+}
+
+.mar-ui-dialog,
+.mar-ui-dialog * {
+  box-sizing: border-box;
+}
+.mar-ui-dialog main.nodes,
+.mar-ui-dialog main:has(> #setup:not([hidden])) {
+  padding: 0;
+  max-width: none;
+}
+.mar-ui-dialog #setup:not([hidden]) {
+  min-height: 0;
+}
+
+.nodes header p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+.nodes .empty-state {
+  margin: 20px 0;
+}
+.nodes form > p:first-child {
+  margin: 0;
+}
+.nodes form > p:first-child {
+  margin-bottom: 16px;
+}
+.nodes [role='status']:empty {
+  margin: 0;
 }

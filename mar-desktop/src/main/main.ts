@@ -1,3 +1,4 @@
+import type { Anchor } from './surface.ts';
 import { prepareMenu, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
@@ -42,7 +43,7 @@ function start() {
   const pages = localPages(
     locale,
     t,
-    () => ({ address, failed, files, colors, session: main?.web.session }),
+    () => ({ address, failed, files, colors, owner: main?.win, session: main?.web.session }),
     (value) => stop(() => connect(value)),
     prefs
   );
@@ -52,8 +53,8 @@ function start() {
     for (const child of children) child.setBackgroundColor(value?.page ?? '#1a1a1a');
     pages.appearance(value);
   }
-  function showDownloads() {
-    local('downloads');
+  function showDownloads(anchor?: Anchor) {
+    local('downloads', anchor);
     files?.acknowledge();
   }
   const publishDownloads = installBridge(
@@ -84,22 +85,15 @@ function start() {
     if (child) child.close();
     else main?.win.close();
   }
-  function showMenu(win: BrowserWindow, web: WebContents, keyboard = false) {
+  function showMenu(win: BrowserWindow, web: WebContents, keyboard = false, anchor?: Anchor) {
+    pages.dismissDownloads();
     const commands: Command[] = [
       { icon: 'connection', label: t.change, click: () => local('setup') },
       { icon: 'node', label: nodeLabels[locale].title, click: () => local('nodes') },
       null,
-      {
-        icon: 'pin',
-        label: t.pin,
-        checked: win.isAlwaysOnTop(),
-        click: () => win.setAlwaysOnTop(!win.isAlwaysOnTop())
-      },
-      { icon: 'close', label: t.close, click: () => win.close() },
-      null,
       { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
     ];
-    void prepareMenu(win)(web, commands, colors, undefined, keyboard);
+    void prepareMenu(win)(web, commands, colors, undefined, keyboard, anchor);
   }
   function attach(win: BrowserWindow, web: WebContents, key: string) {
     contextMenu(web, t, () => colors, win);
@@ -118,7 +112,7 @@ function start() {
     });
     guardNavigation(web, address, t, (win, kind) => {
       children.add(win);
-      if (colors) win.setBackgroundColor(colors.page);
+      if (colors || kind === 'file') win.setBackgroundColor(colors?.page ?? '#1a1a1a');
       prefs.track(win, key + kind);
       attach(win, win.webContents, key);
       win.on('close', (e) => {
@@ -184,7 +178,6 @@ function start() {
       if (loaded && workbench(address, web.getURL())) {
         if (!recorded) {
           prefs.remember(address);
-          prepareMenu(win);
         }
         recorded = true;
         failed = false;
@@ -209,7 +202,6 @@ function start() {
       files?.dispose();
       files = undefined;
       publishAppearance();
-      pages.list?.close();
       update();
       const next = afterClose;
       afterClose = undefined;

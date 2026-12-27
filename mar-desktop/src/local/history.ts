@@ -1,3 +1,4 @@
+import { tooltips } from './tooltips.ts';
 import { computed, createApp, h, nextTick, ref, shallowRef, watch } from 'vue';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarIconGraphic } from '@myagentroam/mar-ui/icons';
@@ -26,7 +27,7 @@ export function serverHistory(
       );
       // Outside pointerdown dismisses the popup before the footer receives its click.
       const pressing = ref(false);
-      const footer = form.querySelector('footer')!;
+      const footer = document.querySelector('footer')!;
       window.addEventListener(
         'pointerdown',
         (event) => {
@@ -70,6 +71,7 @@ export function serverHistory(
       function fitHistory() {
         if (pressing.value) return;
         if (!select.value?.expanded) {
+          mount.style.removeProperty('padding-bottom');
           requiredHeight = 0;
           fitted = false;
           return resize(0);
@@ -83,6 +85,10 @@ export function serverHistory(
         const cap = inset + 6 * row.offsetHeight;
         const panel =
           Math.min(content.scrollHeight, cap) + list.offsetHeight - content.clientHeight;
+        if (form.closest('dialog')) {
+          mount.style.paddingBottom = panel + 'px';
+          return;
+        }
         const bottom = mount.getBoundingClientRect().bottom + window.scrollY;
         const padding = parseFloat(getComputedStyle(form.parentElement!).paddingBottom);
         requiredHeight = Math.ceil(bottom + panel + footer.offsetHeight + padding);
@@ -119,14 +125,23 @@ export function serverHistory(
           () =>
             matches.value.map((url) =>
               h(MarOption, { key: url, value: url }, () => [
-                h('span', { class: 'server-url', title: url }, url),
+                h(
+                  'span',
+                  {
+                    class: 'server-url',
+                    onVnodeMounted: (node: import('vue').VNode) =>
+                      tooltips.update(node.el as Element, { content: url, overflowOnly: true })
+                  },
+                  url
+                ),
                 h(
                   'button',
                   {
                     type: 'button',
                     tabindex: -1,
                     class: 'mar-icon-action mar-icon-button',
-                    title: state.t.removeRecent,
+                    onVnodeMounted: (node: import('vue').VNode) =>
+                      tooltips.update(node.el as Element, state.t.removeRecent),
                     'aria-label': state.t.removeRecent + ' ' + url,
                     onClick: async (e: MouseEvent) => {
                       e.stopPropagation();

@@ -321,7 +321,7 @@ export const workbenchShellEnUS = {
   performanceDiagnostics: {
     pingLatency: 'Ping latency',
     pingLatencyValue: '{duration} ms',
-    title: 'Web performance diagnostics',
+    title: 'Performance diagnostics',
     connectionLabel: 'Realtime connection',
     lastMessage: 'Latest message',
     messageRate: 'Message throughput',
@@ -341,8 +341,6 @@ export const workbenchShellEnUS = {
     longTaskValue: '{count} {duration} ms',
     pageScaleValue: 'DOM {dom} · message cards {messages}',
     heapValue: '{used}/{limit} MB {percentage}%',
-    scopeHint:
-      'Includes only realtime callbacks and local runtime state observed by this browser page, not Server-wide monitoring.',
     health: {
       idle: 'Waiting',
       healthy: 'Healthy',
@@ -430,7 +428,6 @@ export const workbenchShellEnUS = {
     brandMenu: 'MyAgentRoam menu',
     brandVersion: 'version {version}',
     reloadVersion: '{version}, reload current page',
-    performanceIndicator: 'Web performance',
     nodeWorkspace: 'Nodes and workspaces',
     settingsCategories: 'Settings categories',
     managementCategories: 'Admin categories',

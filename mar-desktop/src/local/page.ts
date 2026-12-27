@@ -1,3 +1,10 @@
+import { tooltips } from './tooltips.ts';
+import { MarButton } from '@myagentroam/mar-ui/button';
+import { createApp, h, nextTick, shallowRef, type VNode } from 'vue';
+import { MarDialog } from '@myagentroam/mar-ui/dialog';
+import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
+import en from '@myagentroam/mar-ui/locale/en';
+import zh from '@myagentroam/mar-ui/locale/zh-cn';
 import { serverHistory } from './history.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { renderNodes, type NodeHost } from './nodes.ts';
@@ -26,7 +33,10 @@ const host = (
       forget(value: string): Promise<string[]>;
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
-      painted(): void;
+      dismiss(): void;
+      hideDownloads(): void;
+      onVisibility(change: (visible: boolean) => void): void;
+      height(value: number): void;
       icon(id: number): Promise<string | undefined>;
       action(id: number, action: string): Promise<boolean>;
       listen(fn: (s: LocalState) => void): void;
@@ -59,7 +69,27 @@ async function start() {
   let onUpdate = (value: LocalState) => {
     pending = value;
   };
-  if (location.hash === '#downloads') host.listen((value) => onUpdate(value));
+  if (location.hash === '#downloads') {
+    host.listen((value) => onUpdate(value));
+    const panel = document.querySelector('main')!;
+    document.body.classList.add('download-layer');
+    async function hide() {
+      if (panel.inert) return;
+      tooltips.close();
+      panel.inert = true;
+      panel.classList.add('leaving');
+      // No animation exists under reduced motion. Cancellation also releases the view.
+      await Promise.allSettled(panel.getAnimations().map((animation) => animation.finished));
+      host.dismiss();
+    }
+    host.onVisibility((visible) => {
+      if (visible) panel.classList.add('shown');
+      else void hide();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') host.hideDownloads();
+    });
+  }
   let palette: Palette | undefined;
   let received = false;
   host.onPalette((colors) => {
@@ -73,16 +103,88 @@ async function start() {
   if (!received) palette = state.colors;
   applyTheme(palette);
   system.addEventListener('change', () => applyTheme(palette));
+  const embedded = location.search === '?embedded';
+  const main = document.querySelector('main')!;
+  function dismiss() {
+    if (embedded) host.dismiss();
+    else window.close();
+  }
+  const title = shallowRef(location.hash === '#nodes' ? nodeLabels[state.locale].title : t.change);
+  const submitText = shallowRef(failed ? t.retry : t.connect);
+  const submitting = shallowRef(false);
+  const footer = shallowRef<() => VNode[]>(() => []);
+  if (embedded && location.hash !== '#downloads') {
+    const nodes = location.hash === '#nodes';
+    main.querySelector('footer')!.remove();
+    if (!nodes)
+      footer.value = () => [
+        h(
+          MarButton,
+          { text: true, class: 'setup-nodes', onClick: () => host.showNodes() },
+          () => nodeLabels[state.locale].title
+        ),
+        h(MarButton, { id: 'cancel', onClick: dismiss }, () => t.cancel),
+        h(
+          MarButton,
+          { nativeType: 'submit', form: 'setup', type: 'primary', disabled: submitting.value },
+          () => submitText.value
+        )
+      ];
+    const root = document.createElement('div');
+    document.body.append(root);
+    main.querySelector('h1')!.remove();
+    const open = shallowRef(true);
+    const app = createApp(() =>
+      h(
+        MarDialog,
+        {
+          modelValue: open.value,
+          title: title.value,
+          alignCenter: true,
+          width: nodes ? 660 : 440,
+          closeOnClickModal: !nodes,
+          'onUpdate:modelValue': (value: boolean) => {
+            open.value = value;
+          },
+          onClosed: dismiss
+        },
+        {
+          footer: () => footer.value(),
+          default: () =>
+            h('div', {
+              ref: (el) => {
+                if (el instanceof HTMLElement && main.parentElement !== el) el.append(main);
+              }
+            })
+        }
+      )
+    );
+    app.provide(marUiLocaleKey, shallowRef({ 'zh-CN': zh, 'en-US': en }[state.locale]));
+    app.mount(root);
+    await nextTick();
+  }
   if (location.hash === '#nodes') {
-    return renderNodes(host, nodeLabels[state.locale]);
+    return renderNodes(
+      host,
+      nodeLabels[state.locale],
+      (value) => {
+        title.value = value;
+      },
+      (render) => {
+        footer.value = render;
+      }
+    );
   }
   if (location.hash === '#downloads') {
-    document.querySelector('h1')!.remove();
+    const heading = main.querySelector('h1')!;
+    heading.textContent = t.downloads;
     document.title = t.downloads;
-    document.querySelector('main')!.className = 'downloads';
+    main.classList.add('downloads');
     const section = document.querySelector('section')!;
     section.hidden = false;
     function render({ entries }: LocalState) {
+      const visible = new Set(entries.map((entry) => 'task-' + entry.id));
+      for (const row of section.querySelectorAll('article')) if (!visible.has(row.id)) row.remove();
       if (!entries.length) section.textContent = t.empty;
       else if (!section.childElementCount) section.textContent = '';
       for (const entry of entries) {
@@ -113,15 +215,20 @@ async function start() {
           const text = document.createElement('div');
           const name = document.createElement('strong');
           name.textContent = entry.name;
-          name.title = entry.name;
+          tooltips.update(name, { content: entry.name, overflowOnly: true });
           text.append(name, document.createElement('small'));
           row.replaceChildren(icon, text);
           if (entry.state === 'progressing') text.append(document.createElement('progress'));
-          if (entry.state === 'progressing' || entry.state === 'completed') {
-            const action = entry.state === 'completed' ? 'reveal' : 'cancel';
+          const actions: ('cancel' | 'reveal' | 'removeRecord')[] =
+            entry.state === 'progressing'
+              ? ['cancel']
+              : entry.state === 'completed'
+                ? ['reveal', 'removeRecord']
+                : ['removeRecord'];
+          for (const action of actions) {
             const button = document.createElement('button');
             button.className = 'mar-icon-button mar-icon-action';
-            button.title = t[action];
+            tooltips.update(button, { content: t[action], placement: 'top' });
             button.setAttribute('aria-label', t[action] + ' · ' + entry.name);
             const glyph = action === 'reveal' ? FOLDER_ICON : CLOSE_ICON;
             button.style.setProperty('--action-icon', 'url("' + glyph + '")');
@@ -159,24 +266,28 @@ async function start() {
     onUpdate = render;
     render(pending ?? state);
     pending = undefined;
-    requestAnimationFrame(() => requestAnimationFrame(() => host.painted()));
+    new ResizeObserver(() => host.height(Math.ceil(main.getBoundingClientRect().height))).observe(
+      main
+    );
     return;
   }
-  const form = document.querySelector('form')!,
-    button = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-  document.getElementById('version')!.textContent = 'v' + state.version;
-  const cancel = document.getElementById('cancel')!;
-  cancel.textContent = t.cancel;
-  cancel.onclick = () => window.close();
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !e.isComposing) window.close();
-  });
-  const nodes = document.createElement('button');
-  nodes.type = 'button';
-  nodes.className = 'setup-nodes mar-text-action';
-  nodes.textContent = nodeLabels[state.locale].title;
-  nodes.onclick = () => host.showNodes();
-  form.querySelector('footer')!.prepend(nodes);
+  const form = document.querySelector('form')!;
+  const button = form.querySelector<HTMLButtonElement>('button[type=submit]');
+  if (!embedded) {
+    document.getElementById('version')!.textContent = 'v' + state.version;
+    const cancel = document.getElementById('cancel')!;
+    cancel.textContent = t.cancel;
+    cancel.onclick = dismiss;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !e.isComposing) window.close();
+    });
+    const nodes = document.createElement('button');
+    nodes.type = 'button';
+    nodes.className = 'setup-nodes mar-text-action';
+    nodes.textContent = nodeLabels[state.locale].title;
+    nodes.onclick = () => host.showNodes();
+    form.querySelector('footer')!.prepend(nodes);
+  }
   const intro = document.getElementById('setup-intro')!;
   intro.textContent = t.setupIntro;
   form.hidden = false;
@@ -190,16 +301,18 @@ async function start() {
   }
   const input = serverHistory(form, state, host.forget, host.historyHeight);
   input.focus();
-  button.textContent = failed ? t.retry : t.connect;
+  if (button) button.textContent = submitText.value;
   feedback(failed ? t.failed : hint, failed);
   input.oninput = () => {
     input.setAttribute('aria-invalid', 'false');
     feedback(hint);
-    button.textContent = t.connect;
+    submitText.value = t.connect;
+    if (button) button.textContent = t.connect;
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
-    button.disabled = true;
+    submitting.value = true;
+    if (button) button.disabled = true;
     feedback(t.busy);
     try {
       const error = await host.connect(input.value);
@@ -211,7 +324,8 @@ async function start() {
     } catch {
       feedback(t.error, true);
     } finally {
-      button.disabled = false;
+      submitting.value = false;
+      if (button) button.disabled = false;
     }
   };
 }

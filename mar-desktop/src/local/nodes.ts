@@ -1,3 +1,6 @@
+import { tooltips } from './tooltips.ts';
+import { h, shallowRef, type VNode } from 'vue';
+import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
   type Command,
@@ -36,7 +39,7 @@ function button(label: string, press: () => void, style = 'secondary', icon?: st
 function iconButton(label: string, icon: string, press: () => void) {
   const b = button('', press, 'mar-icon-action mar-icon-button', icon);
   b.setAttribute('aria-label', label);
-  b.title = label;
+  tooltips.update(b, label);
   return b;
 }
 function check(label: string, selected = false) {
@@ -53,7 +56,12 @@ function size(n: number) {
 function pending(r: Instance) {
   return !['failed', 'ready', 'paused'].includes(r.stage);
 }
-export async function renderNodes(host: NodeHost, t: NodeLabels) {
+export async function renderNodes(
+  host: NodeHost,
+  t: NodeLabels,
+  setTitle: (value: string) => void,
+  setFooter: (render: () => VNode[]) => void
+) {
   const main = document.querySelector('main')!;
   main.className = 'nodes';
   document.title = t.title;
@@ -77,7 +85,7 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
     expanded = false;
     status.textContent = '';
     draw();
-    body.querySelector('h1')?.focus();
+    body.querySelector<HTMLElement>('#node-name, h1, button:enabled')?.focus();
   }
   const back = () => go('list');
   async function send(c: Command) {
@@ -125,11 +133,21 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
     return group;
   }
   function list() {
-    const add = button(t.add, () => go('install'), 'primary', 'plus');
-    add.disabled = !state.server || !state.available;
+    setFooter(() => [
+      h(
+        MarButton,
+        {
+          type: 'primary',
+          disabled: !state.server || !state.available,
+          onClick: () => go('install')
+        },
+        () => t.add
+      )
+    ]);
     const header = el('header');
-    header.append(el('h1', t.title), iconButton(t.refresh, 'refresh', refresh), add);
-    body.append(header, el('p', t.scope));
+    header.append(el('p', t.scope), iconButton(t.refresh, 'refresh', refresh));
+
+    body.append(header);
     if (!state.available) body.append(el('p', t.unsupported));
     else if (!state.server) body.append(el('p', t.login));
     if (!state.items.length) {
@@ -193,10 +211,10 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
     const dirs = new Set<string>(row?.roots),
       paths = el('div');
     paths.className = 'node-roots';
-    const submit = el('button', row ? t.save : t.install);
-    submit.type = 'submit';
+    form.id = 'node-settings';
+    const disabled = shallowRef(true);
     function validate() {
-      submit.disabled =
+      disabled.value =
         !dirs.size ||
         (!!row &&
           row.auto === auto.input.checked &&
@@ -230,18 +248,24 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       'plus'
     );
     showPaths();
-    if (row)
-      form.append(el('h1', t.edit), el('p', [row.name, row.server, row.username].join(' · ')));
-    else form.append(el('h1', t.add), el('p', server + ' · ' + t.personal), label, name);
+    if (row) form.append(el('p', [row.name, row.server, row.username].join(' · ')));
+    else form.append(el('p', server + ' · ' + t.personal), label, name);
     form.append(el('h2', t.roots), paths, pick, auto.wrapper);
     if (row)
       form.append(el('p', (row.admin ? t.admin + ' · ' : '') + t.level), el('p', t.restartHint));
-    else form.append(admin.wrapper, el('p', t.gui), el('p', t.trust));
-    form.append(controls(button(t.back, row ? () => go('details', row.id) : back), submit));
+    else form.append(admin.wrapper);
+    setFooter(() => [
+      h(MarButton, { onClick: row ? () => go('details', row.id) : back }, () => t.back),
+      h(
+        MarButton,
+        { type: 'primary', nativeType: 'submit', form: form.id, disabled: disabled.value },
+        () => (row ? t.save : t.install)
+      )
+    ]);
     body.append(form);
     form.onsubmit = async (ev) => {
       ev.preventDefault();
-      if (busy || submit.disabled) return;
+      if (busy || disabled.value) return;
       if (row) {
         const result = await send({
           kind: 'settings',
@@ -293,33 +317,31 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
         draw();
       }
     }
+    if (mode !== 'remove') body.append(el('h1', r.name));
     body.append(
-      el('h1', mode === 'remove' ? t.removeTitle : r.name),
       el('p', [mode === 'remove' ? r.name : '', r.server, r.username].filter(Boolean).join(' · '))
     );
     if (mode === 'remove') {
       const erase = check(t.erase),
         remote = check(t.remote);
       remote.input.disabled = state.server !== r.server || !r.nodeId;
-      const remove = button(t.remove, () =>
-        act('remove', erase.input.checked, remote.input.checked)
-      );
-      remove.className = 'warning';
-      body.append(
-        el('p', t.removeHint),
-        erase.wrapper,
-        remote.wrapper,
-        el('p', t.offline),
-        controls(
-          button(t.back, () => go('details', id)),
-          remove
+      body.append(el('p', t.removeHint), erase.wrapper, remote.wrapper, el('p', t.offline));
+      setFooter(() => [
+        h(MarButton, { onClick: () => go('details', id) }, () => t.back),
+        h(
+          MarButton,
+          {
+            type: 'danger',
+            onClick: () => act('remove', erase.input.checked, remote.input.checked)
+          },
+          () => t.remove
         )
-      );
+      ]);
       return;
     }
     const heading = body.querySelector('h1')!;
     heading.prepend(iconButton(t.back, 'back', back));
-    const actions = controls();
+    const actions: VNode[] = [];
     if (pending(r)) {
       body.append(progress(r));
       const steps: Stage[] = ['check', 'runtime', 'package', 'register', 'connect'];
@@ -341,8 +363,14 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       });
       body.append(list);
       if (r.canCancel && ['queued', 'check', 'runtime', 'verify', 'package'].includes(r.stage))
-        actions.append(button(t.cancel, () => act('cancel')));
-      actions.append(button(t.background, () => send({ kind: 'background' }), 'primary'));
+        actions.push(h(MarButton, { onClick: () => act('cancel') }, () => t.cancel));
+      actions.push(
+        h(
+          MarButton,
+          { type: 'primary', onClick: () => send({ kind: 'background' }) },
+          () => t.background
+        )
+      );
     } else {
       body.append(
         el(
@@ -391,12 +419,18 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
           );
       }
       if (state.server === r.server && canRetry(r))
-        actions.append(button(t.retry, () => act('retry'), 'primary'));
-      if (state.server === r.server) actions.append(button(t.repair, () => act('repair')));
-      if (r.nodeId) actions.append(button(t.edit, () => go('edit', id), 'secondary', 'edit'));
-      const remove = button(t.remove, () => go('remove', id));
-      remove.className = 'warning';
-      actions.prepend(remove);
+        actions.push(h(MarButton, { type: 'primary', onClick: () => act('retry') }, () => t.retry));
+      if (state.server === r.server)
+        actions.push(h(MarButton, { onClick: () => act('repair') }, () => t.repair));
+      if (r.nodeId)
+        actions.push(h(MarButton, { icon: 'edit', onClick: () => go('edit', id) }, () => t.edit));
+      actions.unshift(
+        h(
+          MarButton,
+          { type: 'danger', plain: true, class: 'remove-node', onClick: () => go('remove', id) },
+          () => t.remove
+        )
+      );
     }
     const log = el('details');
     log.open = expanded;
@@ -409,7 +443,8 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       log.append(el('small', new Date(time).toLocaleTimeString() + '  ' + t[stage as Stage]));
     }
     log.append(button(t.copy, () => send({ kind: 'copy', id }), 'mar-text-action', 'copy'));
-    body.append(log, actions);
+    body.append(log);
+    setFooter(() => actions);
   }
   function draw() {
     const focus = body.contains(document.activeElement)
@@ -424,6 +459,15 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
       mode = 'list';
       list();
     }
+    setTitle(
+      mode === 'install'
+        ? t.add
+        : mode === 'edit'
+          ? t.edit
+          : mode === 'remove'
+            ? t.removeTitle
+            : t.title
+    );
     const title = body.querySelector('h1');
     if (title) title.tabIndex = -1;
     if (focus)

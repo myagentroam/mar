@@ -19,6 +19,19 @@ function icon(name: string) {
   return svg;
 }
 let session: AbortController | undefined;
+let active = 0;
+ipcRenderer.on('popup:show', (_, id: number) => {
+  if (active === id) document.querySelector('[role=menu]')!.classList.add('shown');
+});
+ipcRenderer.on('popup:hide', async (_, id: number) => {
+  if (id !== active) return;
+  session?.abort();
+  const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+  menu.inert = true;
+  menu.classList.remove('shown');
+  await Promise.allSettled(menu.getAnimations().map((animation) => animation.finished));
+  ipcRenderer.send('popup:hidden', id);
+});
 ipcRenderer.on(
   'popup:open',
   (
@@ -48,6 +61,8 @@ ipcRenderer.on(
       );
     }
     const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+    menu.classList.remove('shown');
+    menu.inert = false;
     menu.replaceChildren();
     const select = (i: number) => ipcRenderer.send('popup:select', id, i);
     const buttons: HTMLButtonElement[] = [];
@@ -57,12 +72,10 @@ ipcRenderer.on(
         return;
       }
       const b = document.createElement('button');
-      b.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemcheckbox');
-      if (item.checked !== undefined) b.setAttribute('aria-checked', String(item.checked));
+      b.setAttribute('role', 'menuitem');
       b.disabled = item.enabled === false;
       b.tabIndex = -1;
       b.append(icon(item.icon), item.label);
-      if (item.checked) b.append(icon('check'));
       b.onclick = () => select(i);
       menu.append(b);
       if (!b.disabled) buttons.push(b);
@@ -100,6 +113,12 @@ ipcRenderer.on(
       { signal: session.signal }
     );
     if (keyboard) buttons[0]?.focus();
-    ipcRenderer.send('popup:size', id, window.innerWidth, menu.offsetHeight + 20);
+    ipcRenderer.send(
+      'popup:size',
+      id,
+      window.innerWidth,
+      Math.ceil(menu.getBoundingClientRect().height) + 20
+    );
+    active = id;
   }
 );

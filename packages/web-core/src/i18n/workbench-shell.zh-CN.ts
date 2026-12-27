@@ -311,7 +311,7 @@ export const workbenchShellZhCN = {
   performanceDiagnostics: {
     pingLatency: 'Ping 延迟',
     pingLatencyValue: '{duration} ms',
-    title: 'Web 性能诊断',
+    title: '性能诊断',
     connectionLabel: '实时连接',
     lastMessage: '最近消息',
     messageRate: '消息吞吐',
@@ -331,7 +331,6 @@ export const workbenchShellZhCN = {
     longTaskValue: '{count} 次 {duration} ms',
     pageScaleValue: 'DOM {dom} · 消息卡片 {messages}',
     heapValue: '{used}/{limit} MB {percentage}%',
-    scopeHint: '仅统计当前浏览器页面收到的实时回调与本地运行状态，不代表 Server 全局监控。',
     health: {
       idle: '等待采样',
       healthy: '正常',
@@ -419,7 +418,6 @@ export const workbenchShellZhCN = {
     brandMenu: 'MyAgentRoam 菜单',
     brandVersion: '版本 {version}',
     reloadVersion: '{version}，刷新当前页面',
-    performanceIndicator: 'Web性能',
     nodeWorkspace: '节点与工作区',
     settingsCategories: '设置分类',
     managementCategories: '管理分类',

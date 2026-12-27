@@ -1,7 +1,8 @@
+import { surface, anchored, type Anchor } from './surface.ts';
 import { localNodes } from './local-node/controller.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
-import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron';
+import { app, BrowserWindow, WebContentsView, nativeTheme, ipcMain } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isolated } from './navigation.ts';
@@ -13,6 +14,7 @@ export function localPages(
   locale: keyof typeof nodeLabels,
   t: Messages,
   current: () => {
+    owner?: BrowserWindow;
     session?: Electron.Session;
     address: string;
     failed: boolean;
@@ -22,11 +24,14 @@ export function localPages(
   select: (value: string) => void,
   history: { recent: string[]; forget(value: string): string[] }
 ) {
-  let nodes: BrowserWindow | undefined;
+  let nodes: Electron.WebContents | undefined,
+    list: Electron.WebContents | undefined,
+    setup: Electron.WebContents | undefined;
+  let startup: BrowserWindow | undefined;
   const manager = localNodes(current, nodeLabels[locale], () => {
-    if (nodes && !nodes.isDestroyed()) nodes.webContents.send('local:nodes', manager.view());
+    if (nodes && !nodes.isDestroyed()) nodes.send('local:nodes', manager.view());
   });
-  let setup: BrowserWindow | undefined, list: BrowserWindow | undefined;
+
   function focus(win?: BrowserWindow) {
     if (!win || win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
@@ -36,66 +41,160 @@ export function localPages(
   const localPath = join(__dirname, 'index.html');
   const setupHeight = 190;
   let historySize: { collapsed: number; expanded: number } | undefined;
-  function local(kind: 'setup' | 'downloads' | 'nodes') {
+  function dismissDownloads() {
+    const current = list;
+    if (!current) return;
+    // Release the active slot immediately so another click can reopen during exit.
+    list = undefined;
+    if (current.isLoadingMainFrame()) current.close();
+    else current.send('local:hide');
+  }
+  function local(kind: 'setup' | 'downloads' | 'nodes', anchor?: Anchor) {
+    const { owner, failed, colors } = current();
+    if (kind !== 'downloads') {
+      dismissDownloads();
+      // Alt can originate in a file window while the dialog owner is minimized.
+      if (startup || !failed) focus(startup ?? owner);
+    }
     const old = kind === 'setup' ? setup : kind === 'nodes' ? nodes : list;
     if (old) {
-      if (kind === 'downloads' && !old.isVisible() && !old.isMinimized()) return;
-      focus(old);
+      if (kind === 'downloads') dismissDownloads();
+      else (nodes ?? old).focus();
       return;
     }
-    const win = new BrowserWindow({
-      width: kind === 'setup' ? 440 : kind === 'nodes' ? 680 : 480,
-      height: kind === 'setup' ? setupHeight : kind === 'nodes' ? 620 : 388,
-      ...(kind === 'setup' ? { useContentSize: true, minWidth: 340, minHeight: setupHeight } : {}),
-      show: false,
-      backgroundColor:
-        current().colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff'),
-      ...(kind === 'downloads' ? { title: t.downloads, minWidth: 340, minHeight: 200 } : {}),
-      autoHideMenuBar: true,
-      webPreferences: { ...isolated, partition: 'mar-local', preload: join(__dirname, 'local.cjs') }
-    });
-    if (kind === 'setup') setup = win;
-    else if (kind === 'nodes') nodes = win;
-    else list = win;
-    if (kind !== 'downloads') win.once('ready-to-show', () => win.show());
-    contextMenu(win.webContents, t, () => current().colors);
-    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (e) => e.preventDefault());
-    win.once('closed', () => {
-      if (kind === 'setup') {
-        setup = undefined;
+    const parent = kind === 'nodes' && startup ? startup : owner;
+    let web: Electron.WebContents;
+    if (kind === 'setup' && (!parent || failed)) {
+      const win = (startup = new BrowserWindow({
+        width: 440,
+        height: setupHeight,
+        useContentSize: true,
+        minWidth: 340,
+        minHeight: setupHeight,
+        show: false,
+        backgroundColor: colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff'),
+        autoHideMenuBar: true,
+        webPreferences: {
+          ...isolated,
+          partition: 'mar-local',
+          preload: join(__dirname, 'local.cjs')
+        }
+      }));
+      web = win.webContents;
+      win.once('ready-to-show', () => win.show());
+      win.once('closed', () => {
+        startup = undefined;
         historySize = undefined;
-      } else if (kind === 'nodes') nodes = undefined;
-      else list = undefined;
+      });
+      web.setWindowOpenHandler(() => ({ action: 'deny' }));
+      web.on('will-navigate', (e) => e.preventDefault());
+    } else if (parent) {
+      // The connection window is too short for node settings. Grow that same window
+      // temporarily, restoring it only when the user has not resized it themselves.
+      const original = parent === startup && !parent.isMaximized() ? parent.getBounds() : undefined;
+      if (original)
+        parent.setContentSize(Math.max(700, original.width), Math.max(620, original.height));
+      const enlarged = original && parent.getBounds();
+      const previous =
+        kind === 'nodes'
+          ? parent.contentView.children.find(
+              (child) => child instanceof WebContentsView && child.webContents === setup
+            )
+          : undefined;
+      const view = surface(parent, 'local.cjs');
+      web = view.webContents;
+      const downloads = kind === 'downloads';
+      let height = 120;
+      const layout = () => {
+        const [width, h] = parent.getContentSize();
+        const top =
+          parent === owner && process.platform === 'win32' && !parent.isFullScreen() ? 40 : 0;
+        view.setBounds(
+          downloads
+            ? anchored(parent, anchor, 380, height)
+            : { x: 0, y: top, width, height: Math.max(0, h - top) }
+        );
+      };
+      const close = () => {
+        if (!web.isDestroyed()) web.close();
+      };
+      const hide = () => {
+        if (list === web) dismissDownloads();
+      };
+      if (downloads) {
+        web.ipc.on('local:hide', hide);
+        view.setBorderRadius(10);
+        web.ipc.on('local:height', (_, h: number) => {
+          height = Math.min(440, h);
+          layout();
+        });
+        parent.on('blur', close);
+        parent.on('resize', close);
+        parent.webContents.ipc.on('desktop:dismiss', hide);
+      }
+      web.ipc.on('local:dismiss', close);
+      web.once('did-finish-load', () => {
+        if (parent.isDestroyed()) return;
+        layout();
+        previous?.setVisible(false);
+        parent.contentView.addChildView(view);
+        web.focus();
+        if (downloads) web.send('local:show');
+      });
+      if (!downloads) parent.on('resize', layout);
+      web.once('destroyed', () => {
+        parent.off('resize', layout);
+        parent.off('resize', close);
+        parent.off('blur', close);
+        if (parent.isDestroyed()) return;
+        parent.webContents.ipc.off('desktop:dismiss', hide);
+        if (original && enlarged) {
+          const now = parent.getBounds();
+          if (now.width === enlarged.width && now.height === enlarged.height)
+            parent.setBounds(original);
+        }
+        if (previous && parent.contentView.children.includes(previous)) previous.setVisible(true);
+        if (parent.isFocused() && (!downloads || !parent.contentView.children.length))
+          (previous && setup ? setup : parent.webContents).focus();
+      });
+    } else return;
+    if (kind === 'setup') setup = web;
+    else if (kind === 'nodes') nodes = web;
+    else list = web;
+    contextMenu(web, t, () => current().colors);
+    web.once('destroyed', () => {
+      if (kind === 'setup') setup = undefined;
+      else if (kind === 'nodes') nodes = undefined;
+      else if (list === web) list = undefined;
     });
-    void win.loadFile(localPath, { hash: kind });
+    void web.loadFile(localPath, {
+      hash: kind,
+      search: web === startup?.webContents ? '' : 'embedded'
+    });
   }
   function state() {
     const { address, failed, colors, files } = current();
     return { locale, t, address, failed, colors, entries: files?.entries() ?? [] };
   }
   function appearance(colors?: Palette) {
-    for (const win of [setup, nodes, list]) {
-      if (!win || win.isDestroyed()) continue;
-      win.setBackgroundColor(
-        colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff')
-      );
-      win.webContents.send('local:palette', colors);
-    }
+    startup?.setBackgroundColor(
+      colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff')
+    );
+    for (const web of [setup, nodes, list]) web?.send('local:palette', colors);
   }
   function update() {
-    if (nodes) nodes.webContents.send('local:nodes', manager.view());
-    if (list) list.webContents.send('local:update', state());
+    if (nodes) nodes.send('local:nodes', manager.view());
+    if (list) list.send('local:update', state());
   }
   function localSender(
     e: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
-    win?: BrowserWindow
+    win?: Electron.WebContents
   ) {
     return (
       !!win &&
-      win.webContents === e.sender &&
+      win === e.sender &&
       e.senderFrame === e.sender.mainFrame &&
-      e.sender.getURL().split('#')[0] === pathToFileURL(localPath).href
+      e.sender.getURL().split(/[?#]/)[0] === pathToFileURL(localPath).href
     );
   }
   ipcMain.handle('local:manage', (e, command) => {
@@ -109,29 +208,26 @@ export function localPages(
   ipcMain.on('local:show-nodes', (e) => {
     if (localSender(e, setup)) local('nodes');
   });
-  ipcMain.on('local:painted', (e) => {
-    if (localSender(e, list)) list?.show();
-  });
   ipcMain.on('local:history-height', (event, required: number) => {
     if (
-      !setup ||
+      !startup ||
       !localSender(event, setup) ||
       !Number.isInteger(required) ||
       required < 0 ||
       required > 600
     )
       return;
-    if (setup.isMaximized() || setup.isFullScreen()) {
+    if (startup.isMaximized() || startup.isFullScreen()) {
       historySize = undefined;
       return;
     }
-    const [width, height] = setup.getContentSize();
+    const [width, height] = startup.getContentSize();
     // Restore only a height that the dropdown itself changed. A manual resize wins.
     const collapsed =
       historySize && Math.abs(historySize.expanded - height) <= 1 ? historySize.collapsed : height;
     const target = Math.max(collapsed, required);
     historySize = required ? { collapsed, expanded: target } : undefined;
-    if (height !== target) setup.setContentSize(width, target);
+    if (height !== target) startup.setContentSize(width, target);
   });
   ipcMain.handle('local:forget', (e, value) => {
     if (localSender(e, setup) && typeof value === 'string') return history.forget(value);
@@ -173,11 +269,9 @@ export function localPages(
     return undefined;
   });
   return {
+    dismissDownloads,
     get setup() {
-      return setup;
-    },
-    get list() {
-      return list;
+      return startup;
     },
     appearance,
     busy: manager.busy,

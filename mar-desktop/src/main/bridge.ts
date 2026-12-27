@@ -1,3 +1,4 @@
+import type { Anchor } from './surface.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { ipcMain, nativeTheme } from 'electron';
 import { workbench, palette, type Palette } from './policy.ts';
@@ -10,9 +11,14 @@ export function installBridge(
     colors?: Palette;
     files?: { status(): DownloadStatus };
   },
-  showMenu: (win: Electron.BrowserWindow, web: Electron.WebContents, keyboard: boolean) => void,
+  showMenu: (
+    win: Electron.BrowserWindow,
+    web: Electron.WebContents,
+    keyboard: boolean,
+    anchor?: Anchor
+  ) => void,
   publish: (colors?: Palette) => void,
-  showDownloads: () => void,
+  showDownloads: (anchor?: Anchor) => void,
   showNodes: () => void
 ) {
   function allowed(e: Electron.IpcMainEvent) {
@@ -24,20 +30,20 @@ export function installBridge(
     )
       return main;
   }
-  ipcMain.on('desktop:menu', (e, keyboard) => {
+  ipcMain.on('desktop:menu', (e, keyboard, anchor) => {
     const frame = allowed(e);
-    if (frame?.win.isFocused()) showMenu(frame.win, frame.web, keyboard === true);
+    if (frame?.win.isFocused()) showMenu(frame.win, frame.web, keyboard === true, anchor);
   });
   ipcMain.on('desktop:download-snapshot', (e) => {
     if (allowed(e)) e.reply('desktop:download-status', current().files?.status());
   });
   // The remote Console can only request focus. Local node commands require the
-  // dedicated file-backed window and its own sender check in local-pages.
+  // dedicated file-backed view and its own sender check in local-pages.
   ipcMain.on('desktop:nodes', (e) => {
     if (allowed(e)?.win.isFocused()) showNodes();
   });
-  ipcMain.on('desktop:downloads', (e) => {
-    if (allowed(e)?.win.isFocused()) showDownloads();
+  ipcMain.on('desktop:downloads', (e, anchor) => {
+    if (allowed(e)?.win.isFocused()) showDownloads(anchor);
   });
   ipcMain.on('desktop:appearance', (e, value) => {
     const frame = allowed(e);

@@ -153,8 +153,8 @@ for (const theme of ['dark', 'daylight']) {
 
     const rail = page.locator('.activity-rail');
     const recent = rail.locator('.activity-center-trigger');
-    const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
-    const panel = page.getByRole('region', { name: 'Web performance diagnostics' });
+    const diagnostics = rail.getByRole('button', { name: 'Performance diagnostics' });
+    const panel = page.getByRole('region', { name: 'Performance diagnostics' });
     const highlight = (button: Locator) =>
       button.evaluate((element) => {
         const { backgroundColor, borderRadius, color } = getComputedStyle(element);
@@ -226,7 +226,7 @@ test('The diagnostics footer leaves the settings button reachable in a short des
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US`);
   const rail = page.locator('.activity-rail');
   const settings = rail.getByRole('button', { name: 'Settings', exact: true });
-  const diagnostics = rail.getByRole('button', { name: 'Web performance diagnostics' });
+  const diagnostics = rail.getByRole('button', { name: 'Performance diagnostics' });
   const nav = rail.getByRole('navigation');
   await expect(diagnostics).toBeInViewport({ ratio: 1 });
   const footer = (await diagnostics.boundingBox())!;
@@ -241,7 +241,7 @@ test('The diagnostics footer leaves the settings button reachable in a short des
   expect(navBox.y + navBox.height).toBeLessThan(footer.y);
   expect(await diagnostics.boundingBox()).toEqual(footer);
 
-  const panel = page.getByRole('region', { name: 'Web performance diagnostics' });
+  const panel = page.getByRole('region', { name: 'Performance diagnostics' });
   await diagnostics.click();
   await expect(panel).toBeVisible();
   await expect(panel).toContainText('Realtime connection');

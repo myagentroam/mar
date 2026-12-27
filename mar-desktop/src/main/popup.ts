@@ -1,13 +1,12 @@
-import { BrowserWindow, nativeTheme, screen, type WebContents } from 'electron';
+import { type BrowserWindow, nativeTheme, type WebContents } from 'electron';
 import { join } from 'node:path';
-import { isolated } from './navigation.ts';
+import { surface, anchored, type Anchor } from './surface.ts';
 import type { Palette } from './policy.ts';
 
 export type Command = {
   label: string;
   icon: string;
   enabled?: boolean;
-  checked?: boolean;
   click: () => void;
 } | null;
 // One trusted renderer per owner. Never retain command closures between invocations.
@@ -21,59 +20,73 @@ export function prepareMenu(owner: BrowserWindow) {
   return menu;
 }
 function createMenu(owner: BrowserWindow) {
-  const win = new BrowserWindow({
-    parent: owner,
-    show: false,
-    frame: false,
-    transparent: true,
-    resizable: false,
-    skipTaskbar: true,
-    hasShadow: false,
-    width: 220,
-    height: 360,
-    webPreferences: { ...isolated, partition: 'mar-local', preload: join(__dirname, 'popup.cjs') }
-  });
-  const web = win.webContents;
+  const view = surface(owner, 'popup.cjs');
+  view.setBounds({ x: 0, y: 0, width: 220, height: 360 });
+  const web = view.webContents;
   let sequence = 0;
   let request:
-    { id: number; source: WebContents; items: Command[]; point?: Electron.Point } | undefined;
+    | { id: number; source: WebContents; items: Command[]; point?: Electron.Point; anchor?: Anchor }
+    | undefined;
   function dismiss() {
     const last = request;
     request = undefined;
     last?.source.off('destroyed', dismiss);
     last?.source.off('did-start-navigation', dismiss);
-    if (!win.isDestroyed() && win.isVisible()) win.hide();
+    if (
+      last &&
+      !owner.isDestroyed() &&
+      !web.isDestroyed() &&
+      owner.contentView.children.includes(view)
+    )
+      web.send('popup:hide', last.id);
+    if (last && !owner.isDestroyed() && !last.source.isDestroyed() && owner.isFocused())
+      last.source.focus();
   }
   const dispose = () => {
-    if (!win.isDestroyed()) win.destroy();
+    if (!web.isDestroyed()) web.close();
   };
-  owner.once('closed', dispose);
-  win.once('closed', () => {
+  web.once('destroyed', () => {
+    if (!owner.isDestroyed()) {
+      owner.webContents.ipc.off('desktop:dismiss', dismiss);
+      owner.webContents.ipc.off('desktop:downloads', dismiss);
+    }
+    owner.off('blur', dismiss);
+    owner.off('resize', dismiss);
     dismiss();
-    owner.off('closed', dispose);
     menus.delete(owner);
   });
-  win.on('blur', dismiss);
+  owner.webContents.ipc.on('desktop:dismiss', dismiss);
+  owner.webContents.ipc.on('desktop:downloads', dismiss);
+  owner.on('blur', dismiss);
+  owner.on('resize', dismiss);
+  web.on('blur', dismiss);
   web.on('render-process-gone', dispose);
-  web.setWindowOpenHandler(() => ({ action: 'deny' }));
-  web.on('will-navigate', (e) => e.preventDefault());
+  web.ipc.on('popup:hidden', (_, id: number) => {
+    // An exit can finish after the same surface has already reopened.
+    if (!request && sequence === id && !owner.isDestroyed())
+      owner.contentView.removeChildView(view);
+  });
   web.ipc.on('popup:size', (_, id: number, width: number, height: number) => {
     if (!request || request.id !== id) return;
     if (owner.isDestroyed() || !owner.isFocused()) return dismiss();
-    const { point } = request;
+    const { point, anchor } = request;
     const bounds = owner.getContentBounds();
-    const anchor = point ?? { x: bounds.x + bounds.width - 148, y: bounds.y + 40 };
-    const area = screen.getDisplayNearestPoint(anchor).workArea;
-    const x = Math.min(
-      area.x + area.width - width,
-      Math.max(area.x, anchor.x - (point ? 10 : width - 10))
-    );
-    const y = Math.min(area.y + area.height - height, Math.max(area.y, anchor.y - 7));
-    win.setBounds({ x, y, width, height });
-    win.show();
+    const rect = anchored(owner, anchor, width, height);
+    if (point) {
+      rect.x = Math.max(0, Math.min(point.x - bounds.x - 10, bounds.width - width));
+      rect.y = Math.max(0, Math.min(point.y - bounds.y - 10, bounds.height - height));
+      rect.height = Math.min(bounds.height, height);
+    } else {
+      rect.x = Math.min(bounds.width - rect.width, rect.x + 10);
+      rect.y = Math.max(0, rect.y - 10);
+    }
+    view.setBounds(rect);
+    owner.contentView.addChildView(view);
+    web.focus();
+    web.send('popup:show', id);
   });
   web.ipc.on('popup:select', (_, id: number, index: number) => {
-    if (!request || request.id !== id || !win.isVisible()) return;
+    if (!request || request.id !== id || !owner.contentView.children.includes(view)) return;
     const { source, items } = request;
     const item = items[index];
     dismiss();
@@ -82,21 +95,24 @@ function createMenu(owner: BrowserWindow) {
     source.focus();
     if (item && item.enabled !== false) item.click();
   });
-  const ready = win.loadFile(join(__dirname, 'popup.html')).catch(dispose);
+  const ready = web.loadFile(join(__dirname, 'popup.html')).catch(dispose);
   return async (
     source: WebContents,
     items: Command[],
     colors?: Palette,
     point?: Electron.Point,
-    keyboard = false
+    keyboard = false,
+    anchor?: Anchor
   ) => {
+    const toggle = request && !point && !request.point && !keyboard;
     dismiss();
+    if (toggle) return;
     const id = ++sequence;
-    request = { id, source, items, point };
+    request = { id, source, items, point, anchor };
     source.once('destroyed', dismiss);
     source.once('did-start-navigation', dismiss);
     await ready;
-    if (request?.id !== id || win.isDestroyed()) return;
+    if (request?.id !== id || web.isDestroyed()) return;
     web.send(
       'popup:open',
       id,
@@ -106,8 +122,7 @@ function createMenu(owner: BrowserWindow) {
           item && {
             label: item.label,
             icon: item.icon,
-            enabled: item.enabled,
-            checked: item.checked
+            enabled: item.enabled
           }
       ),
       colors,

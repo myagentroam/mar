@@ -28,7 +28,6 @@ export const nodeLabels = {
     duplicate: 'A node already exists for this server. Install another?',
     trust:
       'Only connect to a trusted server. Authorized users can run commands and access files beyond these folders.',
-    gui: 'Runs in your desktop session, even after you exit MAR Desktop. Uses a private Node.js runtime.',
     current: 'Current server',
     start: 'Start',
     stop: 'Stop',
@@ -107,7 +106,6 @@ export const nodeLabels = {
     adminWarning: '终端和 Agent 将能以管理员权限修改系统文件，是否继续？',
     duplicate: '此服务器已有本机节点，仍要安装另一个吗？',
     trust: '仅连接可信服务器。获授权的用户可执行命令，并可能访问所选目录以外的文件。',
-    gui: '在当前桌面会话中运行，退出 MAR Desktop 后仍可使用。采用独立 Node.js 环境。',
     current: '当前服务器',
     start: '启动',
     stop: '停止',

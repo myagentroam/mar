@@ -79,7 +79,7 @@ export function guardNavigation(
         webPreferences: {
           ...isolated,
           session: contents.session,
-          preload: fileWindow(frameName) ? join(__dirname, 'first-paint.cjs') : ''
+          preload: fileWindow(frameName) ? join(__dirname, 'file.cjs') : ''
         }
       }
     };
@@ -107,8 +107,24 @@ export function guardNavigation(
         );
       });
     }
-    if (fileWindow(details.frameName)) showAfterPaint(win, win.webContents);
     child(win, kind);
+    // Apply placement and the workbench background first, not the network-bound palette wait.
+    if (fileWindow(details.frameName)) {
+      win.webContents.ipc.on('file:activate', (event) => {
+        const frame = event.senderFrame;
+        if (
+          !frame ||
+          frame !== win.webContents.mainFrame ||
+          !inside(address, frame.url) ||
+          new URL(frame.url).searchParams.get('standaloneFile') !== '1'
+        )
+          return;
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+      });
+      win.show();
+    }
   });
 }
 export function permissions(

@@ -1,6 +1,6 @@
 import { ipcRenderer } from 'electron';
 
-// No page API: a file window can only finish its own initial presentation.
+// Signal the first themed workbench frame without exposing a page API.
 if (process.isMainFrame && location.protocol !== 'about:') {
   window.addEventListener(
     'DOMContentLoaded',

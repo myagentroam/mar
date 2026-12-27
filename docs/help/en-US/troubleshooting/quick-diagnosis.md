@@ -1,6 +1,6 @@
 ---
 title: Troubleshoot by Symptom
-lastUpdated: 2026-12-16
+lastUpdated: 2026-12-27
 ---
 
 <a id="quick-diagnosis"></a>
@@ -26,7 +26,7 @@ Start where the problem appears. If the console opens, check your account and mo
 
 ## Page performance
 
-On desktop, click the info icon in the lower-left corner of the Console to open **Web performance diagnostics**. On mobile, tap the MyAgentRoam logo in the upper-left corner and select **Web performance**. The figures describe this browser page, not the load on the entire Server.
+On desktop, click the info icon in the lower-left corner of the Console to open **Performance diagnostics**. On mobile, tap the MyAgentRoam logo in the upper-left corner and select **Performance diagnostics**. The figures describe this browser page, not the load on the entire Server.
 
 - Many messages with stable processing times and memory usage may simply indicate an active task. Sustained increases in main-thread delay, processing time, or long-task duration suggest the browser is struggling to keep up. **Unavailable** means the metric wasn't collected, not that its value is zero.
 - If page size or memory keeps growing, save edits and check that terminal tasks have finished before closing unused Workspace tabs or reloading. If performance is still poor, copy the diagnostic details and redact sensitive information before sharing them.

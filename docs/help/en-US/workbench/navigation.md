@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-27
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -21,7 +21,7 @@ On mobile, tap the logo and choose **Automations** to enter **My automations**, 
 
 Open **Sessions & notifications** at the top of the desktop activity rail or just left of **MAR Mini Apps** on the mobile top bar to see Recent Runs and Notifications. Its upper-right number counts unread notifications; its lower-right dot indicates a main Workspace session or a chat that is running or stopping. These indicators are independent, and there is no separate bell in the upper-right corner. When opened, the panel starts on Notifications if there are unread items, or Recent Runs otherwise. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to open it; click or tap again, repeat the shortcut, click outside, or press `Esc` to close. Hovering does not open or close it on desktop or mobile. See [Reading conversations](conversation.md) for colors, retention, and ordering.
 
-On desktop, select the info icon in the lower-left corner to view Web performance diagnostics for the current page. Click outside to close the panel; use its copy action to copy detailed diagnostics. On mobile, tap the MyAgentRoam logo in the upper-left corner to open the brand menu. Select **version vX.X.X** to reload the page, **Web performance** for diagnostics, or **Help** (when available) to open the docs in a new tab.
+On desktop, select the info icon in the lower-left corner to open **Performance diagnostics** for the current page. Click outside to close the panel; use its copy action to copy detailed diagnostics. On mobile, tap the MyAgentRoam logo in the upper-left corner to open the brand menu. Select **version vX.X.X** to reload the page, **Performance diagnostics** to inspect the current page, or **Help** (when available) to open the docs in a new tab.
 
 **Closing the outer Terminal tab ends all terminals this page opened in that Workspace.** Switch tabs instead if you only want to hide them. With focus in the Aside tab strip, content, or Composer, `Ctrl+W` / `Alt+W` closes the active session, Browser, or Terminal tab, not the Workspace. Closing a session tab preserves its draft and running Agent task. Fixed tools stay open. Terminal input and other native controls keep their own key handling. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md).
 

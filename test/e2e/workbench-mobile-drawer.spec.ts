@@ -40,7 +40,7 @@ for (const theme of ['daylight', 'dark']) {
       await expect(brand).toHaveAttribute('aria-expanded', 'false');
       await brand.tap();
       await expect(brand).toHaveAttribute('aria-expanded', 'true');
-      await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', 'Web性能', '帮助']);
+      await expect(menu.getByRole('menuitem')).toHaveText(['版本 v0.10.1', '性能诊断', '帮助']);
       await expect(menu.getByRole('menuitemradio')).toHaveText(['工作', '自动化', '管理', '设置']);
       const current = menu.getByRole('menuitemradio', { checked: true });
       await expect(current).toHaveText('工作');
@@ -91,9 +91,9 @@ for (const theme of ['daylight', 'dark']) {
       }
       await expect(version).toBeFocused();
       await page.keyboard.press('ArrowDown');
-      await expect(menu.getByRole('menuitem', { name: 'Web性能' })).toBeFocused();
+      await expect(menu.getByRole('menuitem', { name: '性能诊断' })).toBeFocused();
       await page.keyboard.press('Enter');
-      const details = page.getByRole('dialog', { name: 'Web 性能诊断' });
+      const details = page.getByRole('dialog', { name: '性能诊断' });
       await expect(menu).toBeHidden();
       await expect(details).toBeVisible();
       await expect(details.locator('dl')).toBeVisible();
@@ -166,7 +166,10 @@ test('Mobile brand menu dismisses over the resource drawer and omits unavailable
   expect(await brand.boundingBox()).toEqual(hitArea);
   await brand.click({ position: { x: 5, y: 5 } });
   await page.mouse.move(0, 0);
-  await expect(menu.getByRole('menuitem')).toHaveText(['version v0.10.1', 'Web performance']);
+  await expect(menu.getByRole('menuitem')).toHaveText([
+    'version v0.10.1',
+    'Performance diagnostics'
+  ]);
   await expect(
     menu.getByRole('menuitem', { name: 'version v0.10.1, reload current page' })
   ).toBeVisible();
@@ -182,7 +185,7 @@ test('Mobile brand menu dismisses over the resource drawer and omits unavailable
   await brand.click();
   await expect(menu.getByRole('menuitem')).toHaveText([
     'version v0.10.1',
-    'Web performance',
+    'Performance diagnostics',
     'Help'
   ]);
 });

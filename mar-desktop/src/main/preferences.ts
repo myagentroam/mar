@@ -5,7 +5,6 @@ import { restoreBounds, serverAddress, serverRoot } from './policy.ts';
 interface Placement {
   bounds: Rectangle;
   maximized: boolean;
-  pin: boolean;
 }
 /** Store only native preferences. The Console restores the actual workbench. */
 export function preferences() {
@@ -95,7 +94,6 @@ export function preferences() {
         if (win.isVisible()) win.maximize();
         else win.once('show', () => win.maximize());
       }
-      if (previous?.pin) win.setAlwaysOnTop(true);
       function adjust() {
         if (!win.isMaximized() && !win.isFullScreen()) place(win.getBounds());
       }
@@ -105,14 +103,12 @@ export function preferences() {
       const capture = () => {
         data.windows[key] = {
           bounds: win.getNormalBounds(),
-          pin: win.isAlwaysOnTop(),
           maximized: win.isMaximized()
         };
       };
       win.on('close', capture);
       win.on('move', capture);
       win.on('resize', capture);
-      win.on('always-on-top-changed', capture);
       win.on('maximize', capture);
       win.on('unmaximize', capture);
       win.once('closed', () => {
