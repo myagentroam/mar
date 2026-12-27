@@ -1,3 +1,4 @@
+import { compatible, validVersion, NoCompatibleVersion, requirePrivateRuntime } from './runtime.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
@@ -10,6 +11,7 @@ export interface Platform {
   token(row: Instance): Promise<string>;
   online(row: Instance): Promise<boolean>;
   remove(row: Instance): Promise<void>;
+  published(serverVersion: string, signal: AbortSignal): Promise<string>;
   prepare(
     row: Instance,
     signal: AbortSignal,
@@ -45,9 +47,6 @@ export function bindRegistration(
   row.nodeId = nodeId;
 }
 const validId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
-export function validVersion(value: string) {
-  return /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value);
-}
 function normalized(roots: string[]) {
   const paths = new Map<string, string>();
   for (const root of roots) {
@@ -162,18 +161,34 @@ export function createManager(host: Platform) {
     }
     r.issue = undefined;
     report('queued');
+    async function serverVersion() {
+      const account = await host.account(r.server);
+      if (account.userId !== r.userId) {
+        r.issue = 'account';
+        throw Error('ACCOUNT_CHANGED');
+      }
+      return account.version;
+    }
     async function run() {
       if (jobs.get(r.id) !== controller) return;
       try {
         signal.throwIfAborted();
         report('check');
         await save(r);
-        const account = await host.account(r.server);
-        if (account.userId !== r.userId) {
-          r.issue = 'account';
-          throw Error('ACCOUNT_CHANGED');
-        }
+        const ceiling = await serverVersion();
         let fact = await inspect(r);
+        // The manifest describes the bootstrap, not the current server ceiling.
+        const target =
+          repair || fact.pending || !fact.running
+            ? await host.published(ceiling, signal)
+            : undefined;
+        signal.throwIfAborted();
+        if (target && (repair || fact.pending || r.nodeId)) {
+          // Registry lookup can outlive the session or a pending registration.
+          if (!compatible(target, await serverVersion())) throw new NoCompatibleVersion();
+          fact = await inspect(r);
+        }
+        if (!repair && fact.running && !fact.pending) requirePrivateRuntime(r.version);
         // A one-time registration can expire while Desktop is closed. On explicit
         // recovery, stop the pending attempt and reread the atomic config before issuing another.
         if ((repair || fact.pending) && fact.running) {
@@ -182,18 +197,17 @@ export function createManager(host: Platform) {
           if (fact.running) throw Error('STOP_UNCONFIRMED');
         }
         signal.throwIfAborted();
-        if (!fact.running || repair) {
-          await host.prepare(r, signal, report, repair);
+        if (target && !fact.running) {
+          await host.prepare({ ...r, version: target }, signal, report, repair);
+          r.version = target;
           signal.throwIfAborted();
         }
         r.canCancel = false;
         report('register');
         await save(r);
-        if ((await host.account(r.server)).userId !== r.userId) {
-          r.issue = 'account';
-          throw Error('ACCOUNT_CHANGED');
-        }
-        if (!fact.running || repair) {
+        const current = await serverVersion();
+        if (!fact.running && !compatible(r.version, current)) throw new NoCompatibleVersion();
+        if (!fact.running) {
           const token = r.nodeId ? undefined : await host.token(r);
           if (r.admin) report('launchPermission');
           const result = await host.task(r, 'start', token);
@@ -206,7 +220,8 @@ export function createManager(host: Platform) {
         await inspect(r);
         if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
         report('ready');
-      } catch {
+      } catch (error) {
+        if (error instanceof NoCompatibleVersion) r.issue = 'incompatible';
         if (signal.aborted && r.canCancel) {
           try {
             // Elevated installs cannot create files until the permission stage.

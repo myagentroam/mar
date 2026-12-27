@@ -48,11 +48,15 @@ Sign-in and extension approvals are separate from your browser. Enable system no
 
 ### Install a local node (optional)
 
+Installation and repair require server version 0.20.10 or later and a published node package. The package must share the server’s major version and be at least 0.20.10 but no newer than the server.
+
 **Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Approve Windows prompts only for the intended account and server. The node validates its own connection and may reject a certificate accepted by Desktop.
 
 1. Sign in and open **More → Local nodes → Install node**. You can also open **Local nodes** from the server address window without signing in to manage existing installations.
 2. Check the server, name your personal node and select at least one folder for workspace registration. Choose whether to start it at Windows sign-in and select **Install and connect**. You do not need a system installation of Node.js.
 3. Closing the panel keeps installation running while Desktop remains open. Select the node to check progress. Cancellation before registration takes effect at a safe stopping point. If interrupted, sign in to the original server and account, check **Installation details** and select **Retry**. After the server confirms the connection, [register a workspace](register-workspace.md).
+
+**An older node cannot find npm during an upgrade?** You do not need to install npm globally. Save your work, sign in to the original server with the original account, then select the existing node in **Local nodes** and choose **Repair installation**. Repair interrupts running tasks but keeps the registration, settings and data. If no compatible package is available, ask your administrator to check the server version and wait for a compatible release before repairing again. Check the original node’s version and online status in **Management → Nodes**.
 
 In **Local nodes**, select a registered node and choose **Edit settings**. You can change workspace registration folders and startup at sign-in even when offline. Keep at least one folder. Save your work first: changing folders restarts a running node and interrupts its tasks. Stopped nodes stay stopped. Removing a folder does not delete files or unregister workspaces. You cannot change administrator privileges here. After saving, check the settings in the node details.
 

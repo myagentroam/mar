@@ -109,6 +109,65 @@ describe('Supervisor upgrade recovery', () => {
     }
   });
 
+  it.each([
+    [true, '0.20.9', false],
+    [true, '0.21.0', true],
+    [false, '0.20.9', true]
+  ] as const)(
+    'uses the repaired bootstrap only for outdated private installations (private=%s, version=%s)',
+    async (managed, version, follow) => {
+      const entry = resolve(
+        '/test/node-versions',
+        version,
+        'local-11111111-1111-4111-8111-111111111111',
+        'node_modules/@myagentroam/node/dist/main.js'
+      );
+      mocks.readFile.mockResolvedValue(entry);
+      mocks.child.mockReset().mockResolvedValue({ code: 0, signalled: false });
+      const args = process.argv;
+      try {
+        if (managed) process.argv = [...args, '--private-runtime'];
+        await superviseNode('/test/config.json', '/bootstrap/main.js');
+        expect(mocks.child.mock.calls[0]?.[0]).toBe(follow ? entry : '/bootstrap/main.js');
+      } finally {
+        process.argv = args;
+      }
+    }
+  );
+
+  it('upgrades from a repaired Windows bootstrap without resolving npm.cmd on PATH', async () => {
+    const previous = resolve(
+      '/test/node-versions/0.20.9/local-11111111-1111-4111-8111-111111111111/node_modules/@myagentroam/node/dist/main.js'
+    );
+    mocks.readFile.mockResolvedValueOnce(previous);
+    const exe = 'C:\\Program Files\\MAR\\runtime\\node.exe';
+    const cli = 'C:\\Program Files\\MAR\\runtime\\node_modules\\npm\\bin\\npm-cli.js';
+    const original = Object.getOwnPropertyDescriptors(process);
+    const path = process.env.PATH;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      Object.defineProperty(process, 'execPath', { value: exe });
+      process.argv = [...process.argv, '--private-runtime'];
+      await superviseNode('/test/config.json', '/bootstrap/main.js');
+      expect(mocks.child.mock.calls[0]?.[0]).toBe('/bootstrap/main.js');
+      expect(mocks.spawn).toHaveBeenCalledTimes(3);
+      for (const [index, action] of ['install', 'rebuild'].entries()) {
+        const [command, args, options] = mocks.spawn.mock.calls[index]!;
+        expect(command).toBe(exe);
+        expect(args.slice(0, 2)).toEqual([cli, action]);
+        expect(options.env.PATH).toMatch(/^C:\\Program Files\\MAR\\runtime;/u);
+      }
+      expect(mocks.child.mock.calls[1]?.[0]).toContain('1.2.3');
+      expect(process.env.PATH).toBe(path);
+    } finally {
+      Object.defineProperties(process, {
+        platform: original.platform,
+        execPath: original.execPath,
+        argv: original.argv
+      });
+    }
+  });
+
   it('keeps the bundled entrypoint and never installs an upgrade for Quick Start', async () => {
     vi.stubEnv('MAR_QUICK_START_OWNER', '1');
     const oldExitCode = process.exitCode;

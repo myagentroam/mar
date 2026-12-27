@@ -27,7 +27,7 @@ export interface Instance extends Selection {
   running: boolean;
   nodeId?: string;
   canCancel?: boolean;
-  issue?: Stage | 'account' | 'unknown' | 'missing';
+  issue?: Stage | 'account' | 'unknown' | 'missing' | 'incompatible';
   bytes?: number;
   total?: number;
   speed?: number;

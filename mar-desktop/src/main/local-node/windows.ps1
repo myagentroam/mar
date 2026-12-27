@@ -65,7 +65,11 @@ function InstallPackage {
       Move-Item -LiteralPath (Join-Path $stage $request.runtime) -Destination $runtime
     } finally { Remove-Item -LiteralPath $stage -Force -Recurse }
   }
-  if (!$request.repair -and (Test-Path -LiteralPath $entry)) { return }
+  # An interrupted legacy install can have an entrypoint but no registration yet.
+  if (!$request.repair -and (Test-Path -LiteralPath $entry)) {
+    $manifest = Join-Path $prefix 'node_modules\@myagentroam\node\package.json'
+    if ((Test-Path -LiteralPath $manifest) -and (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).version -eq $request.version) { return }
+  }
   $stage = Join-Path $dir ('package-' + [guid]::NewGuid())
   New-Item -ItemType Directory -Path $stage | Out-Null
   try {

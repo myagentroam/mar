@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir, realpath, rm, rmdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { nodeLog } from '../operational.js';
-import { INSTALLATION_ID, STABLE_VERSION } from './supervisor-version.js';
+import { INSTALLATION_ID, STABLE_VERSION, older } from './supervisor-version.js';
 
 /** Only the Supervisor owns these prefixes. Never follow a version/attempt link or
  * remove an unrecognized prefix just because its name resembles a release. */
@@ -34,15 +34,6 @@ async function removeManagedFiles(prefix: string): Promise<void> {
   await rm(join(prefix, 'package-lock.json'), { force: true });
   await rm(join(prefix, 'package.json'), { force: true });
   await rmdir(prefix);
-}
-
-function older(version: string, active: string): boolean {
-  const current = active.split('.').map(Number);
-  for (const [index, part] of version.split('.').entries()) {
-    const delta = Number(part) - current[index]!;
-    if (delta !== 0) return delta < 0;
-  }
-  return false;
 }
 
 /** Run once on successful activation, outside startup and the install deadline.

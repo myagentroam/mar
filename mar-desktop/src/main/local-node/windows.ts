@@ -11,7 +11,9 @@ import { archive, digest, published, runtime } from './runtime.ts';
 const run = promisify(execFile);
 const encoded = (source: string) => Buffer.from(source, 'utf16le').toString('base64');
 /** Run only our fixed, bundled task adapter. No command, token or executable path from the workbench. */
-export function windows(root: string): Pick<Platform, 'task' | 'prepare' | 'settings'> {
+export function windows(
+  root: string
+): Pick<Platform, 'task' | 'prepare' | 'published' | 'settings'> {
   const powershell = join(
     process.env.SystemRoot!,
     'System32',
@@ -110,6 +112,7 @@ export function windows(root: string): Pick<Platform, 'task' | 'prepare' | 'sett
   };
   return {
     task,
+    published,
     async settings(row, settings) {
       await invoke(row, 'settings', { settings });
     },
@@ -124,7 +127,6 @@ export function windows(root: string): Pick<Platform, 'task' | 'prepare' | 'sett
       report('runtime');
       const zip = ready ? undefined : await archive(cached, signal, report);
       report('package');
-      row.version = await published(row.version, signal);
       signal.throwIfAborted();
       if (row.admin) report('permission');
       await invoke(row, 'install', { zip, repair });

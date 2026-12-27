@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManager } from '../src/main/local-node/manager.ts';
@@ -21,6 +21,7 @@ async function fixture(t) {
     token: async () => 'private-token',
     online: async () => true,
     remove: async () => {},
+    published: async (server) => selected([server], server),
     prepare: async () => {},
     settings: async () => {},
     task: async (row, op, token) => {
@@ -94,14 +95,102 @@ test('login change does not transfer installation to a different identity', asyn
   assert.equal(manager.list()[0].stage, 'failed');
   assert.equal((await readdir(host.root)).length, 1);
 });
-import { selected } from '../src/main/local-node/runtime.ts';
+import { selected, published } from '../src/main/local-node/runtime.ts';
 import { registration } from '../src/main/local-node/server.ts';
 test('select the latest published stable version at or below the server, never a different major', () => {
   assert.equal(
-    selected(['0.20.11', '0.20.8', '0.20.9', '0.20.10-beta', '0.9.8'], '0.20.10'),
-    '0.20.9'
+    selected(['0.20.13', '0.20.9', '0.20.10', '0.20.11', '0.20.12-beta', '0.9.8'], '0.20.12'),
+    '0.20.11'
   );
-  assert.throws(() => selected(['1.0.0', '0.16.9'], '0.20.10'));
+  assert.equal(selected(['0.20.10'], '0.20.10'), '0.20.10');
+  assert.throws(() => selected(['1.0.0', '0.20.9', '0.16.9'], '0.20.10'), /NO_COMPATIBLE_VERSION/);
+  assert.throws(() => selected(['0.20.10'], '0.20.11-beta'), /NO_COMPATIBLE_VERSION/);
+});
+test('an old server cannot bootstrap a Desktop node even if a newer package exists', async (t) => {
+  const { manager, host, events } = await fixture(t);
+  host.account = async () => ({ userId: 3, username: 'Sam', version: '0.20.9' });
+  host.published = published;
+  host.prepare = async () => assert.fail('runtime download');
+  await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].issue, 'incompatible');
+  assert.ok(!events.includes('start'));
+});
+async function legacy(t) {
+  const { manager, host, tasks, events } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  const file = join(host.root, id, 'instance.json');
+  const previous = JSON.parse(await readFile(file, 'utf8'));
+  previous.version = '0.20.9';
+  await writeFile(file, JSON.stringify(previous));
+  const restored = createManager(host);
+  await restored.restore();
+  events.length = 0;
+  const task = host.task;
+  host.task = async (row, op, ...args) => {
+    if (op === 'stop') tasks.set(id, { running: false, nodeId: id });
+    return task(row, op, ...args);
+  };
+  host.token = async () => assert.fail('must retain registration');
+  return { restored, id, host, events, file };
+}
+test('repair resolves the current server ceiling before stopping and preserves registration', async (t) => {
+  const { restored, id, host, events, file } = await legacy(t);
+  host.published = async (server) => {
+    events.push('resolve');
+    return selected(['0.20.9', '0.20.10', '0.20.11'], server);
+  };
+  host.prepare = async (row, _s, _p, repair) => {
+    assert.equal(row.version, '0.20.10');
+    assert.equal(repair, true);
+    events.push('install');
+  };
+  await restored.action(id, 'repair');
+  await restored.idle();
+  assert.deepEqual(
+    events.filter((e) => e !== 'status'),
+    ['resolve', 'stop', 'install', 'start']
+  );
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(saved.stage, 'ready');
+  assert.equal(saved.nodeId, id);
+  assert.equal(saved.version, '0.20.10');
+  assert.deepEqual(saved.roots, input.roots);
+});
+test('repair with no compatible published version keeps the legacy node running and retryable', async (t) => {
+  const { restored, id, host, events, file } = await legacy(t);
+  host.published = async (server) => selected(['0.20.9'], server);
+  await restored.action(id, 'repair');
+  await restored.idle();
+  assert.equal(restored.list()[0].issue, 'incompatible');
+  assert.ok(!events.includes('stop'));
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
+  host.published = async (server) => selected(['0.20.10'], server);
+  // Retry is not permission to stop a running, already registered node.
+  await restored.action(id, 'retry');
+  await restored.idle();
+  assert.equal(restored.list()[0].issue, 'incompatible');
+  assert.ok(!events.includes('stop'));
+  await restored.action(id, 'repair');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].version, '0.20.10');
+});
+test('failed package installation retains the old manifest version and retries against the live server', async (t) => {
+  const { restored, id, host, file } = await legacy(t);
+  host.prepare = async () => {
+    throw Error('INSTALL_FAILED');
+  };
+  await restored.action(id, 'repair');
+  await restored.idle();
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
+  host.prepare = async () => {};
+  host.account = async () => ({ userId: 3, username: 'Sam', version: '0.20.11' });
+  await restored.action(id, 'retry');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].version, '0.20.11');
 });
 test('registration never sends session data to another server or follows redirects', async () => {
   const requests = [];
@@ -449,4 +538,49 @@ test('cancelling an admin version lookup never requests elevated removal', async
   await manager.idle();
   assert.equal(manager.list().length, 0);
   assert.ok(!events.includes('remove'));
+});
+for (const change of ['account', 'server version']) {
+  test(`repair leaves the original node running when the ${change} changes during version lookup`, async (t) => {
+    const { restored, host, events, file, id } = await legacy(t);
+    host.published = async () => {
+      host.account = async () => ({
+        userId: change === 'account' ? 5 : 3,
+        username: 'Sam',
+        version: change === 'account' ? '0.20.10' : '0.20.9'
+      });
+      return '0.20.10';
+    };
+    await restored.action(id, 'repair');
+    await restored.idle();
+    assert.ok(!events.includes('stop'));
+    assert.equal(restored.list()[0].running, true);
+    assert.equal(restored.list()[0].issue, change === 'account' ? 'account' : 'incompatible');
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
+  });
+}
+test('a pending node that completes registration during version lookup is not stopped by retry', async (t) => {
+  const { manager, host, tasks, events } = await fixture(t);
+  host.online = async () => false;
+  const id = await manager.install(input);
+  await manager.idle();
+  const file = join(host.root, id, 'instance.json');
+  const row = JSON.parse(await readFile(file, 'utf8'));
+  delete row.nodeId;
+  await writeFile(file, JSON.stringify(row));
+  tasks.set(id, { running: true, pending: true });
+  const next = createManager(host);
+  await next.restore();
+  events.length = 0;
+  host.published = async () => {
+    tasks.set(id, { running: true, nodeId: id });
+    return '0.20.10';
+  };
+  host.online = async () => true;
+  await next.action(id, 'retry');
+  await next.idle();
+  assert.deepEqual(
+    events.filter((op) => op !== 'status'),
+    []
+  );
+  assert.equal(next.list()[0].stage, 'ready');
 });

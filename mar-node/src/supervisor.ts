@@ -3,6 +3,7 @@ import { pruneNodeVersions } from './service/supervisor-version-retention.js';
 import { installNodeVersion } from './service/supervisor-installation.js';
 import {
   loadSupervisorVersion,
+  older,
   INSTALLATION_ID,
   STABLE_VERSION,
   type Activation
@@ -57,7 +58,15 @@ export async function superviseNode(
     const [version, installation] = relative(resolve(directory, 'node-versions'), entrypoint).split(
       sep
     );
+    // A Desktop repair replaces only the bootstrap. An old activation must not
+    // hand control back to a Supervisor that still requires system npm.
     if (
+      process.argv.includes('--private-runtime') &&
+      entrypoint !== bootstrapEntrypoint &&
+      (!version || !STABLE_VERSION.test(version) || older(version, '0.20.10'))
+    ) {
+      active = { run: runSupervisor, entrypoint: bootstrapEntrypoint };
+    } else if (
       entrypoint !== bootstrapEntrypoint &&
       version &&
       STABLE_VERSION.test(version) &&

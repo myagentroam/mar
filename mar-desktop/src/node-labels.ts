@@ -63,6 +63,8 @@ export const nodeLabels = {
     failed: 'Installation incomplete',
     paused: 'Interrupted · resume installation',
     account: 'Sign in to the original account.',
+    incompatible:
+      'No compatible package. Desktop requires server and published node versions 0.20.10 or later. For an existing node, use Repair installation once available.',
     missing: 'Installation needs repair',
     unknown: 'Unable to confirm local state',
     issue: 'Check the selected server, sign-in, permissions, network and certificate, then retry.',
@@ -137,6 +139,8 @@ export const nodeLabels = {
     failed: '安装未完成',
     paused: '安装中断，可继续安装',
     account: '请登录原账号。',
+    incompatible:
+      '没有兼容安装包。服务器和已发布的节点版本均需达到 0.20.10。版本就绪后，已有节点请选择「修复安装」。',
     missing: '需要修复安装',
     unknown: '无法确认本机状态',
     issue: '请检查当前服务器、登录状态、权限、网络与证书，然后重试。',
