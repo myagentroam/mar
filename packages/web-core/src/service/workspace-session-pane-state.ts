@@ -149,11 +149,11 @@ export function createWorkspaceSessionPaneState(options: {
     const target = options.draftTarget.value;
     return target === undefined ? undefined : options.submissions.forTarget(target);
   });
-  const scroll = createConversationScrollService();
   const run = createRunService(sessionId);
   const queueProjection = createWorkspaceQueueProjection(run.runs);
   const reader = createWorkspaceSessionPaneReader();
   const conversation = createConversationStateService(options.onConversationOverflow);
+  const scroll = createConversationScrollService(conversation.turns);
   // A successful empty history can be restored; an abandoned cold read cannot.
   const acceptedHistorySessionId = ref<string>();
   function captureDetail(

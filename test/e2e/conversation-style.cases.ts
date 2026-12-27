@@ -849,7 +849,7 @@ test('Sending in a long chat retains the measured history when virtualization st
     `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older&live-history&batch`
   );
   const region = page.locator('.conversation-scroll');
-  await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
+  await expect(region.getByText('After work 13', { exact: true })).toBeInViewport();
   await expect(region.locator('.process-heading')).toBeAttached();
   await expect(region.locator('[data-windowed]')).toHaveCount(0);
   const before = await region.evaluate((el) => el.scrollHeight);
@@ -858,7 +858,7 @@ test('Sending in a long chat retains the measured history when virtualization st
   await expect(region.getByText('Submitted message', { exact: true })).toBeInViewport();
   expect(await region.evaluate((el) => el.scrollHeight)).toBeGreaterThan(before);
   await page.getByTestId('append-live').click();
-  await expect(region.getByText('Live message 95', { exact: true })).toBeInViewport();
+  await expect(region.getByText('Live message 31', { exact: true })).toBeInViewport();
   await expect(page.getByTestId('following')).toHaveText('true');
 });
 for (const mode of [
@@ -1221,8 +1221,12 @@ test('Opening a virtual tail process respects a small upward wheel gesture', asy
   await expect(heading).toBeInViewport();
   await region.hover();
   const bottom = await region.evaluate((el) => el.scrollTop);
+  // Leaving the smaller tail buffer remeasures the prefix. Track the visible
+  // heading, not an absolute scrollTop in the old coordinate system.
+  const headingTop = () => heading.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await headingTop();
   await page.mouse.wheel(0, -16);
-  await expect.poll(() => region.evaluate((el) => el.scrollTop)).toBeCloseTo(bottom - 16, 0);
+  await expect.poll(headingTop).toBeCloseTo(before + 16, 0);
   await expect(page.getByTestId('following')).toHaveText('false');
   await heading.click();
   await expect(heading).toHaveAttribute('aria-expanded', 'true');

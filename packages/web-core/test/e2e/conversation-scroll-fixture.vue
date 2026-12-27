@@ -14,12 +14,12 @@ import { createWorkspaceSessionPaneOpening } from '../../src/service/workspace-s
 import ConversationScroll from '../../src/view/conversation/ConversationScroll.vue';
 import ConversationTimeline from '../../src/view/conversation/ConversationTimeline.vue';
 
-const scroll = createConversationScrollService();
-const { following, positioningInitialConversation: positioning } = scroll;
 const selectedSessionId = ref<string | undefined>('previous-session');
 const conversation = createConversationStateService(() => undefined);
 const run = createRunService(selectedSessionId);
 const turns = conversation.turns;
+const scroll = createConversationScrollService(turns);
+const { following, positioningInitialConversation: positioning } = scroll;
 const history = ref<HTMLElement>();
 const parameters = new URL(location.href).searchParams;
 const timelineHistory = parameters.has('timeline-history');
@@ -273,7 +273,10 @@ if (parameters.has('dense-cache')) {
 } else if (parameters.has('long-process')) {
   const compact = parameters.has('compact-history');
   const live = parameters.has('live-history');
-  const stepCount = live ? 32 : 500;
+  // Exercise both sides of the initial 16-item render budget: sending or
+  // appending crosses it, while trimming the large process returns to it.
+  const boundary = compact && !parameters.has('tail-process');
+  const stepCount = live ? 2 : 500;
   const steps = Array.from({ length: stepCount }, (_, i) => ({
     id: 'step-' + i,
     kind: compact ? 'reasoning' : 'assistant_message',
@@ -281,16 +284,14 @@ if (parameters.has('dense-cache')) {
     processGroup: { id: 'large', ...(i === 0 ? { isStart: true } : {}) },
     payload: compact ? { sections: [{ text: 'Work step ' + i }] } : { text: 'Work step ' + i }
   }));
-  const replyCount = compact ? 48 : 150;
+  const replyCount = boundary ? (live ? 14 : 16) : compact ? 48 : 150;
   const replies = Array.from({ length: replyCount }, (_, i) => ({
     id: 'reply-' + i,
     kind: 'assistant_message',
     status: 'COMPLETED',
     payload: {
       text:
-        compact && i < 10 && !parameters.has('tail-process')
-          ? 'Tall reply\n\n'.repeat(16)
-          : 'After work ' + i
+        boundary && (i < 5 || (live && i === 9)) ? 'Tall reply\n\n'.repeat(16) : 'After work ' + i
     }
   }));
   conversation.projection.restoreWindow(

@@ -557,3 +557,66 @@ for (const mode of ['paused', 'native', 'manual', 'selection'] as const) {
     await expect(lines.last()).toBeInViewport();
   });
 }
+
+for (const [resize, step] of [
+  [false, 240],
+  [true, 240],
+  [true, 1]
+] as const)
+  test(`Streaming respects a pending native upward scroll from the virtual tail: resize=${resize}, step=${step}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&mixed-live`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    const positions = await region.evaluate(
+      async (el, { resize, step }) => {
+        const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+        const tick = () => new Promise(requestAnimationFrame);
+        for (let i = 0; i < 14; i++) push.click();
+        for (let i = 0; i < 10; i++) await tick();
+        // Let Vue patch one more delta without yielding to ResizeObserver.
+        push.click();
+        await Promise.resolve();
+        const height = el.clientHeight;
+        if (resize) {
+          el.style.height = height + 20 + 'px';
+          el.style.flex = 'none';
+          el.style.maxHeight = 'none';
+        }
+        // Native scrolling can move the viewport without a preceding wheel event.
+        const bottom = el.scrollHeight - el.clientHeight;
+        el.scrollTop -= step;
+        const top = el.scrollTop;
+        const samples = [];
+        for (let i = 0; i < 10; i++) {
+          push.click();
+          await tick();
+          samples.push(el.scrollTop);
+        }
+        return {
+          growth: el.clientHeight - height,
+          bottom,
+          top,
+          samples,
+          end: el.scrollHeight - el.clientHeight
+        };
+      },
+      { resize, step }
+    );
+    expect(positions.growth).toBe(resize ? 20 : 0);
+    expect(positions.bottom - positions.top).toBe(step);
+    expect(positions.end).toBeGreaterThan(positions.bottom);
+    for (const top of positions.samples)
+      expect(Math.abs(top - positions.top)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await region.hover();
+    await page.mouse.wheel(0, 1200);
+    await expect(page.getByTestId('following')).toHaveText('true');
+    await page.getByTestId('stream-reply').click();
+    const lines = region.getByText('Streaming line.', { exact: true });
+    await expect(lines).toHaveCount(26);
+    await expect(lines.last()).toBeInViewport();
+  });

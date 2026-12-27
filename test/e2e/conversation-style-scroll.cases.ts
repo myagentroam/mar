@@ -25,10 +25,10 @@ test('Starting virtualization on a live append preserves the current reply', asy
     `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older&live-history&batch`
   );
   const region = page.locator('.conversation-scroll');
-  await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
+  await expect(region.getByText('After work 13', { exact: true })).toBeInViewport();
   await expect(region.locator('.process-heading')).toHaveAttribute('aria-expanded', 'false');
   await expect(region.locator('[data-windowed]')).toHaveCount(0);
-  const reply = region.getByText('After work 25', { exact: true });
+  const reply = region.getByText('After work 7', { exact: true });
   await reply.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(page.getByTestId('following')).toHaveText('false');
   const before = await reply.evaluate((el) => el.getBoundingClientRect().top);
@@ -56,8 +56,8 @@ for (const nativeAnchoring of [true, false]) {
     const region = page.locator('.conversation-scroll');
     if (!nativeAnchoring) await region.evaluate((el) => (el.style.overflowAnchor = 'none'));
     await expect(region.locator('[data-windowed]')).toBeVisible();
-    await expect(region.getByText('After work 47', { exact: true })).toBeInViewport();
-    const reply = region.getByText('After work 39', { exact: true });
+    await expect(region.getByText('After work 15', { exact: true })).toBeInViewport();
+    const reply = region.getByText('After work 7', { exact: true });
     await reply.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await expect(page.getByTestId('following')).toHaveText('false');
     const before = (await reply.boundingBox())!.y;

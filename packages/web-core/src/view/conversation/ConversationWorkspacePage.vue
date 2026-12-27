@@ -789,7 +789,7 @@ async function decideApproval(
   }
 }
 const timelineTurns = computed(() => props.workspace.turns.value);
-const conversationScrollService = createConversationScrollService();
+const conversationScrollService = createConversationScrollService(timelineTurns);
 async function downloadRelatedFile(reference: ConversationFileReference) {
   const { selected } = fileOperation();
   try {

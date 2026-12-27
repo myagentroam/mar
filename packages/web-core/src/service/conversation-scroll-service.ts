@@ -1,5 +1,9 @@
-import { nextTick, ref } from 'vue';
-import type { ConversationHistoryAnchor, ConversationHistoryPosition } from '../model/workbench.js';
+import { nextTick, ref, type Ref, watch } from 'vue';
+import type {
+  ConversationHistoryAnchor,
+  ConversationHistoryPosition,
+  ConversationTurn
+} from '../model/workbench.js';
 import { firstHistoryMatch } from './conversation-history-highlight-service.js';
 
 export const conversationJumpEvent = 'conversation-jump';
@@ -40,7 +44,9 @@ function replacedContent(records: MutationRecord[]): boolean {
 }
 
 /** Owns conversation following, explicit navigation, and reading-anchor compensation. */
-export function createConversationScrollService() {
+export function createConversationScrollService(
+  turns?: Readonly<Ref<readonly ConversationTurn[]>>
+) {
   const element = ref<HTMLElement>();
   const following = ref(true);
   const positioningInitialConversation = ref(false);
@@ -53,6 +59,30 @@ export function createConversationScrollService() {
   let latestScrollTarget: number | undefined;
   let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
+
+  // Sample the old range before the timeline patches it. A native scroll can
+  // precede its event, and post-patch following would erase that upward step.
+  // Leave lastScrollTop intact for normal scroll delivery and history paging.
+  if (turns)
+    watch(turns, (next, previous) => {
+      const current = element.value;
+      if (
+        !current ||
+        !following.value ||
+        positioningInitialConversation.value ||
+        !previous.length ||
+        next[0]?.sessionId !== previous[0]?.sessionId
+      )
+        return;
+      const top = current.scrollTop;
+      if (
+        top <= lastScrollTop - 1 &&
+        top !== clampedTop &&
+        current.clientHeight > 0 &&
+        !hasLayoutChange(current)
+      )
+        following.value = false;
+    });
 
   function setElement(next: HTMLElement | undefined): void {
     const previous = element.value;
@@ -91,18 +121,23 @@ export function createConversationScrollService() {
     readingAnchor = undefined;
   }
 
-  function updateLayout(current: HTMLElement): boolean {
+  function hasLayoutChange(current: HTMLElement): boolean {
     const reflow = current.clientWidth !== clientWidth || current.scrollHeight !== scrollHeight;
     const resized = current.clientHeight !== clientHeight;
+    if (reflow || !resized) return reflow;
+    // A height-only resize can clamp the viewport to its new bottom, but it
+    // cannot explain even one full pixel above that clamp. The tolerance for
+    // resuming at the bottom must not swallow a step in the other direction.
+    const clamped = Math.min(lastScrollTop, current.scrollHeight - current.clientHeight);
+    return !following.value || current.scrollTop > clamped - 1;
+  }
+
+  function updateLayout(current: HTMLElement): boolean {
+    const changed = hasLayoutChange(current);
     clientWidth = current.clientWidth;
     clientHeight = current.clientHeight;
     scrollHeight = current.scrollHeight;
-    if (reflow || !resized) return reflow;
-    // A height-only resize can clamp the viewport to its new bottom, but it
-    // cannot explain an upward move that leaves space below the reader.
-    const pendingUp =
-      following.value && current.scrollTop <= lastScrollTop - 1 && !atConversationBottom(current);
-    return !pendingUp;
+    return changed;
   }
 
   function firstVisibleEntry(current: HTMLElement, viewport: DOMRect) {
@@ -211,6 +246,8 @@ export function createConversationScrollService() {
     if (current === undefined || historyReading) return;
     latestScrollTarget = undefined;
     clampedTop = undefined;
+    // A second delta can arrive before ResizeObserver records this new range.
+    updateLayout(current);
     current.scrollTop = current.scrollHeight;
     lastScrollTop = current.scrollTop;
     following.value = true;
@@ -313,10 +350,7 @@ export function createConversationScrollService() {
         return;
       }
       if (wasFollowing) {
-        if (following.value) {
-          scrollToLatest();
-          updateLayout(target);
-        }
+        if (following.value) scrollToLatest();
         return;
       }
       // Progressive mounting and page repair can coincide with tail growth.

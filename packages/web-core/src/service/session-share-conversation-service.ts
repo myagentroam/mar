@@ -83,7 +83,7 @@ export function createSessionShareConversationService(options: {
   const { skills, loading: skillsLoading, failed: skillsFailed } = skillService;
   const tokens = createComposerSkillTokenService(skillTokens);
   const state = createConversationStateService(() => void paging.refreshRecentConversationTurns());
-  const scroll = createConversationScrollService();
+  const scroll = createConversationScrollService(state.turns);
   const runState = createRunService(selectedSessionId);
   const submission = createWorkbenchSubmissionService();
   const queue = ref<WorkspaceQueue>({ version: 0, paused: false, items: [] });
@@ -137,7 +137,10 @@ export function createSessionShareConversationService(options: {
     );
     state.loadingInitial.value = false;
     state.initialLoadFailed.value = false;
-    if (scroll.following.value) void nextTick(scroll.scrollToLatestAfterLayout);
+    if (scroll.following.value)
+      void nextTick(() => {
+        if (scroll.following.value) return scroll.scrollToLatestAfterLayout();
+      });
     return result;
   };
   const events = createWorkbenchEventProjectionService({
