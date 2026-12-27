@@ -1,4 +1,11 @@
-import type { Command, Action, Instance, NodeView, Stage } from '../local-node.ts';
+import {
+  canRetry,
+  type Command,
+  type Action,
+  type Instance,
+  type NodeView,
+  type Stage
+} from '../local-node.ts';
 import type { NodeLabels } from '../node-labels.ts';
 export interface NodeHost {
   manage(c: Command): Promise<NodeView | undefined>;
@@ -383,12 +390,7 @@ export async function renderNodes(host: NodeHost, t: NodeLabels) {
             )
           );
       }
-      if (
-        state.server === r.server &&
-        r.stage !== 'ready' &&
-        !['repairUnavailable', 'missing'].includes(r.issue ?? '') &&
-        !(r.manageable && r.issue === 'incompatible')
-      )
+      if (state.server === r.server && canRetry(r))
         actions.append(button(t.retry, () => act('retry'), 'primary'));
       if (state.server === r.server) actions.append(button(t.repair, () => act('repair')));
       if (r.nodeId) actions.append(button(t.edit, () => go('edit', id), 'secondary', 'edit'));

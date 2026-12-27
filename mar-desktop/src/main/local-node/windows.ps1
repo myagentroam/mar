@@ -19,20 +19,49 @@ $node = Join-Path $runtime 'node.exe'
 $prefix = Join-Path $dir 'installation'
 $entry = Join-Path $prefix 'node_modules\@myagentroam\node\dist\main.js'
 $task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
+function StopNodeProcess($pattern) {
+  foreach ($child in Get-CimInstance Win32_Process -Filter "Name='node.exe'") {
+    if ($child.ExecutablePath -ne $node -or $child.CommandLine -notmatch $pattern) { continue }
+    $process = Get-Process -Id $child.ProcessId -ErrorAction SilentlyContinue
+    if (!$process -or $process.StartTime -gt $child.CreationDate.AddMilliseconds(1)) { continue }
+    if (!$process.HasExited) { $process.Kill() }
+    if (!$process.WaitForExit(5000)) { throw 'Node stop unconfirmed' }
+  }
+}
 function StopInstance {
   if ($task -and $task.State -in 'Running','Queued') {
     Stop-ScheduledTask -InputObject $task
     for ($i=0;$i -lt 50;$i++) {
-      if ((Get-ScheduledTask -TaskName $name -TaskPath '\').State -notin 'Running','Queued') { return }
+      if ((Get-ScheduledTask -TaskName $name -TaskPath '\').State -notin 'Running','Queued') { break }
       Start-Sleep -Milliseconds 100
     }
-    throw 'Stop unconfirmed'
+    if ($i -eq 50) { throw 'Stop unconfirmed' }
   }
+  # WScript can exit without its children. Stop the Supervisor before its worker so it
+  # cannot respawn it. Upgrades change the worker entry, not its runtime or config.
+  $exe = '^"?' + [regex]::Escape($node) + '"?\s+'
+  $binding = ' --config "?' + [regex]::Escape($config) + '"?$'
+  StopNodeProcess ($exe + '"?' + [regex]::Escape($entry) + '"? supervise --private-runtime' + $binding)
+  StopNodeProcess ($exe + '(?:"[^"]+"|\S+) run' + $binding)
 }
 function SetLaunch {
   $level = if ($request.admin) {'Highest'} else {'Limited'}
   $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel $level
-  $action = New-ScheduledTaskAction -Execute $node -Argument ('"{0}" supervise --private-runtime --config "{1}"' -f $entry,$config) -WorkingDirectory $dir
+  # Wait for the Supervisor and propagate its exit code to Task Scheduler.
+  $launcher = Join-Path $dir 'supervise.vbs'
+  $script = @'
+Option Explicit
+Dim shell, args, q, command
+Set shell = CreateObject("WScript.Shell")
+Set args = WScript.Arguments
+q = Chr(34)
+command = q & args(0) & q & " " & q & args(1) & q & " supervise --private-runtime --config " & q & args(2) & q
+WScript.Quit shell.Run(command, 0, True)
+'@
+  [IO.File]::WriteAllText($launcher, $script, [Text.Encoding]::ASCII)
+  $hostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+  $launchArgs = '//B //NoLogo "{0}" "{1}" "{2}" "{3}"' -f $launcher,$node,$entry,$config
+  $action = New-ScheduledTaskAction -Execute $hostPath -Argument $launchArgs -WorkingDirectory $dir
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   $argsMap = @{TaskName=$name;TaskPath='\';Principal=$principal;Action=$action;Settings=$settings;Force=$true}
   if ($request.auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }

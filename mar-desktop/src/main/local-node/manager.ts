@@ -142,6 +142,10 @@ export function createManager(host: Platform) {
         for (const name of await readdir(folder(r.id)))
           if (name.endsWith('.registration')) await rm(join(folder(r.id), name), { force: true });
         r.canCancel = false;
+        // Recover older manifests before reducing interrupted stages to paused.
+        const lastStage = r.stage === 'failed' ? r.issue : r.stage;
+        if (lastStage === 'register' || lastStage === 'launchPermission' || lastStage === 'connect')
+          r.connectionPending = true;
         if (!['ready', 'failed'].includes(r.stage)) r.stage = 'paused';
         rows.set(r.id, r);
       } catch {
@@ -162,8 +166,6 @@ export function createManager(host: Platform) {
   }
   function schedule(r: Instance, repair = false) {
     const startingStage = r.stage;
-    const retryingConnection =
-      !repair && startingStage === 'failed' && r.issue === 'connect' && !!r.nodeId;
     let repairTouched = false,
       existingVerified = false;
     r.canCancel = !repair && r.stage === 'queued';
@@ -193,34 +195,35 @@ export function createManager(host: Platform) {
       await inspect(r);
       if (!r.nodeId || !r.running) throw Error('NOT_RUNNING');
       r.connectionConfirmedAt = new Date().toISOString();
+      r.connectionPending = false;
       report('ready');
+    }
+    // Registration can finish before refresh, during package lookup or while stopping.
+    const shouldResume = () => !repair && r.connectionPending && r.nodeId;
+    async function resumeConnection(ceiling: string, fact: Awaited<ReturnType<typeof inspect>>) {
+      if (fact.missing) {
+        r.issue = 'missing';
+        throw Error('MISSING_INSTALL');
+      }
+      if (!compatible(r.version, ceiling)) throw new NoCompatibleVersion();
+      if (!fact.running) {
+        const result = await host.task(r, 'start');
+        r.running = result.running;
+        bindRegistration(r, result);
+        fact = await inspect(r);
+      }
+      if (!fact.running) throw Error('START_UNCONFIRMED');
+      await confirmConnection();
     }
     async function run() {
       if (jobs.get(r.id) !== controller) return;
       try {
         signal.throwIfAborted();
         report('check');
-        if (retryingConnection) {
-          const ceiling = await serverVersion();
-          let fact = await inspect(r);
-          if (fact.missing) {
-            r.issue = 'missing';
-            throw Error('MISSING_INSTALL');
-          }
-          if (!compatible(r.version, ceiling)) throw new NoCompatibleVersion();
-          if (!fact.running) {
-            const result = await host.task(r, 'start');
-            r.running = result.running;
-            bindRegistration(r, result);
-            fact = await inspect(r);
-          }
-          if (!fact.running) throw Error('START_UNCONFIRMED');
-          await confirmConnection();
-          return;
-        }
-        await save(r);
+        if (!r.connectionPending || repair) await save(r);
         const ceiling = await serverVersion();
         let fact = await inspect(r);
+        if (shouldResume()) return await resumeConnection(ceiling, fact);
         existingVerified = !!r.nodeId && !fact.missing;
         // The manifest describes the bootstrap, not the current server ceiling.
         const target =
@@ -228,10 +231,12 @@ export function createManager(host: Platform) {
             ? await host.published(ceiling, signal)
             : undefined;
         signal.throwIfAborted();
-        if (target && (repair || fact.pending || r.nodeId)) {
+        if (target && (repair || fact.pending || r.nodeId || r.connectionPending)) {
           // Registry lookup can outlive the session or a pending registration.
-          if (!compatible(target, await serverVersion())) throw new NoCompatibleVersion();
+          const current = await serverVersion();
           fact = await inspect(r);
+          if (shouldResume()) return await resumeConnection(current, fact);
+          if (!compatible(target, current)) throw new NoCompatibleVersion();
         }
         if (!repair && fact.running && !fact.pending) requirePrivateRuntime(r.version);
         // A one-time registration can expire while Desktop is closed. On explicit
@@ -241,15 +246,19 @@ export function createManager(host: Platform) {
           await host.task(r, 'stop');
           fact = await inspect(r);
           if (fact.running) throw Error('STOP_UNCONFIRMED');
+          if (shouldResume()) return await resumeConnection(await serverVersion(), fact);
         }
         signal.throwIfAborted();
         if (target && !fact.running) {
           repairTouched ||= repair;
+          if (repair) r.connectionPending = false;
           await host.prepare({ ...r, version: target }, signal, report, repair);
           r.version = target;
           signal.throwIfAborted();
         }
         r.canCancel = false;
+        // The Node can persist its identity even if the launch response never arrives.
+        r.connectionPending = true;
         report('register');
         await save(r);
         const current = await serverVersion();

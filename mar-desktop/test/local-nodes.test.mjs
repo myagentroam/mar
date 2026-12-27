@@ -4,6 +4,7 @@ import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createManager } from '../src/main/local-node/manager.ts';
+import { canRetry } from '../src/local-node.ts';
 const input = {
   name: 'PC',
   server: 'https://one/',
@@ -99,6 +100,49 @@ test('unconfirmed connection resumes from registered identity, not a new token',
   assert.equal(events.filter((event) => event === 'start').length, 2);
   assert.equal(JSON.parse(await readFile(file, 'utf8')).manageable, undefined);
 });
+for (const stage of ['register', 'connect']) {
+  test(`interrupted ${stage} resumes a registration written after the last save`, async (t) => {
+    const { manager, host, tasks } = await fixture(t);
+    const id = await manager.install(input);
+    await manager.idle();
+    const file = join(host.root, id, 'instance.json');
+    const row = JSON.parse(await readFile(file, 'utf8'));
+    // Older manifests have neither an explicit retry intent nor the Node's final identity.
+    delete row.connectionPending;
+    delete row.connectionConfirmedAt;
+    delete row.nodeId;
+    await writeFile(file, JSON.stringify({ ...row, stage }));
+    tasks.set(id, { running: false, nodeId: id });
+    const next = createManager(host);
+    await next.restore();
+    assert.equal(next.list()[0].stage, 'paused');
+    host.published = async () => assert.fail('unexpected package lookup');
+    host.token = async () => assert.fail('duplicate registration');
+    await next.action(id, 'retry');
+    await next.idle();
+    assert.equal(next.list()[0].stage, 'ready');
+    assert.equal(next.list()[0].nodeId, id);
+  });
+}
+test('a lost start response preserves connection intent before online confirmation', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const task = host.task;
+  host.task = async (...args) => {
+    if (args[1] !== 'start') return task(...args);
+    const [row] = args;
+    tasks.set(row.id, { running: false, nodeId: row.id });
+    throw Error('START_RESPONSE_LOST');
+  };
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].issue, 'register');
+  assert.equal(manager.list()[0].connectionPending, true);
+  host.task = task;
+  host.published = async () => assert.fail('unexpected package lookup');
+  await manager.action(id, 'retry');
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'ready');
+});
 test('connection retry does not start an intact but server-incompatible installation', async (t) => {
   const { host, manager, tasks } = await fixture(t);
   let confirmations = 0,
@@ -129,6 +173,114 @@ test('connection retry does not start an intact but server-incompatible installa
   assert.equal(manager.list()[0].connectionConfirmedAt, undefined);
   assert.equal(confirmations, 1);
   assert.equal(starts, 0);
+});
+test('connection retry remains connection-only after a transient preflight failure', async (t) => {
+  const { host, manager, tasks, events } = await fixture(t);
+  let onlineCalls = 0,
+    packageLookups = 0,
+    prepares = 0;
+  host.online = async () => {
+    onlineCalls++;
+    return false;
+  };
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].issue, 'connect');
+  const registeredId = manager.list()[0].nodeId;
+  tasks.set(id, { running: false, nodeId: registeredId });
+  host.account = async () => {
+    throw Error('OFFLINE');
+  };
+  await manager.action(id, 'retry');
+  await manager.idle();
+  assert.equal(manager.list()[0].stage, 'failed');
+  assert.equal(manager.list()[0].issue, 'check');
+  const restored = createManager(host);
+  await restored.restore();
+  assert.equal(restored.list()[0].connectionPending, true);
+  host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+  host.published = async () => {
+    packageLookups++;
+    return '0.20.11';
+  };
+  host.prepare = async () => {
+    prepares++;
+  };
+  host.token = async () => assert.fail('connection retry must not register again');
+  host.online = async () => {
+    onlineCalls++;
+    return true;
+  };
+  await restored.action(id, 'retry');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].nodeId, registeredId);
+  assert.equal(restored.list()[0].version, '0.20.10');
+  assert.equal(restored.list()[0].connectionPending, false);
+  assert.equal(packageLookups, 0);
+  assert.equal(prepares, 0);
+  assert.equal(onlineCalls, 2);
+  assert.equal(events.filter((event) => event === 'start').length, 2);
+});
+for (const event of ['late registration', 'failed repair stop']) {
+  test(`connection retry keeps the installed version after ${event}`, async (t) => {
+    const { manager, host, tasks } = await fixture(t);
+    host.online = async () => false;
+    const id = await manager.install(input);
+    await manager.idle();
+    const restored = createManager(host);
+    if (event === 'late registration') {
+      const file = join(host.root, id, 'instance.json');
+      const row = JSON.parse(await readFile(file, 'utf8'));
+      delete row.nodeId;
+      await writeFile(file, JSON.stringify(row));
+      tasks.set(id, { running: true, pending: true });
+      await restored.restore();
+      assert.equal(restored.list()[0].nodeId, undefined);
+    } else {
+      const task = host.task;
+      host.task = async (...args) => {
+        if (args[1] === 'stop') throw Error('STOP_FAILED');
+        return task(...args);
+      };
+      await manager.action(id, 'repair');
+      await manager.idle();
+      assert.equal(manager.list()[0].stage, 'failed');
+      await restored.restore();
+    }
+    tasks.set(id, { running: false, nodeId: id });
+    host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+    host.published = async () => assert.fail('unexpected package lookup');
+    host.online = async () => true;
+    await restored.action(id, 'retry');
+    await restored.idle();
+    assert.equal(restored.list()[0].stage, 'ready');
+    assert.equal(restored.list()[0].version, '0.20.10');
+    assert.equal(restored.list()[0].nodeId, id);
+  });
+}
+test('repair preflight failure does not hide a pending connection retry', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  host.online = async () => false;
+  const id = await manager.install(input);
+  await manager.idle();
+  tasks.set(id, { running: false, nodeId: id });
+  host.published = async () => {
+    throw Error('REGISTRY_UNAVAILABLE');
+  };
+  await manager.action(id, 'repair');
+  await manager.idle();
+  const restored = createManager(host);
+  await restored.restore();
+  const [row] = restored.list();
+  assert.equal(row.issue, 'repairUnavailable');
+  assert.ok(canRetry(row));
+  assert.equal(canRetry({ ...row, issue: 'missing' }), false);
+  assert.equal(canRetry({ ...row, issue: 'incompatible' }), false);
+  host.online = async () => true;
+  await restored.action(id, 'retry');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
 });
 test('cancel during environment preparation leaves other queued jobs intact', async (t) => {
   const { host, manager } = await fixture(t);
@@ -286,6 +438,7 @@ test('a registry preflight failure leaves the existing node available', async (t
   assert.equal(restored.list()[0].stage, 'failed');
   assert.equal(restored.list()[0].running, true);
   assert.equal(restored.list()[0].issue, 'repairUnavailable');
+  assert.equal(canRetry(restored.list()[0]), false);
   assert.equal(restored.list()[0].manageable, true);
   assert.ok(!events.includes('stop'));
   await restored.action(id, 'stop');
@@ -675,6 +828,34 @@ for (const change of ['account', 'server version']) {
     assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
   });
 }
+test('registration completed during stop resumes without installing the selected package', async (t) => {
+  const { manager, host } = await fixture(t);
+  let running = false,
+    registered = false;
+  host.task = async (row, op, token) => {
+    if (op === 'start') {
+      if (registered) assert.equal(token, undefined);
+      running = true;
+    }
+    if (op === 'stop') {
+      running = false;
+      registered = true;
+    }
+    return { running, pending: running && !registered, nodeId: registered ? row.id : undefined };
+  };
+  host.online = async () => registered;
+  const id = await manager.install(input);
+  await manager.idle();
+  assert.equal(manager.list()[0].issue, 'connect');
+  host.account = async () => ({ userId: 3, version: '0.20.11', username: 'Sam' });
+  host.prepare = async () => assert.fail('registered during stop');
+  await manager.action(id, 'retry');
+  await manager.idle();
+  const [row] = manager.list();
+  assert.equal(row.stage, 'ready');
+  assert.equal(row.nodeId, id);
+  assert.equal(row.version, '0.20.10');
+});
 test('a pending node that completes registration during version lookup is not stopped by retry', async (t) => {
   const { manager, host, tasks, events } = await fixture(t);
   host.online = async () => false;

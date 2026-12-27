@@ -30,12 +30,19 @@ export interface Instance extends Selection {
   manageable?: boolean;
   /** Last successful server online confirmation, not current online state. */
   connectionConfirmedAt?: string;
+  /** Registration or launch has begun, but online confirmation is still pending. */
+  connectionPending?: boolean;
   canCancel?: boolean;
   issue?: Stage | 'account' | 'unknown' | 'missing' | 'incompatible' | 'repairUnavailable';
   bytes?: number;
   total?: number;
   speed?: number;
   history: string[];
+}
+export function canRetry(row: Instance) {
+  if (row.stage === 'ready' || row.issue === 'missing') return false;
+  if (row.manageable && row.issue === 'incompatible') return false;
+  return row.issue !== 'repairUnavailable' || !!(row.manageable && row.connectionPending);
 }
 export type Action =
   'start' | 'stop' | 'restart' | 'retry' | 'remove' | 'cancel' | 'logs' | 'data' | 'repair';
