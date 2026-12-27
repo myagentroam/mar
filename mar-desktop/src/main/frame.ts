@@ -1,4 +1,5 @@
 import {
+  app,
   BrowserWindow,
   WebContentsView,
   type Session,
@@ -33,7 +34,7 @@ export function createFrame(address: string, session: Session) {
       ...isolated,
       session,
       preload: join(__dirname, 'remote.cjs'),
-      additionalArguments: ['--mar-origin=' + address]
+      additionalArguments: ['--mar-origin=' + address, '--mar-desktop-version=' + app.getVersion()]
     }
   });
   win.contentView.addChildView(view);

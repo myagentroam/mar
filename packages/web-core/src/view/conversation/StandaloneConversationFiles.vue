@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useStandaloneFileTheme } from '../../service/mini-apps/standalone-file-theme.js';
 import { onBeforeUnmount, onMounted } from 'vue';
 import type { ScopedHttpService } from '../../service/scoped-http-service.js';
 import { usePwaApplicationService } from '../../service/pwa-application-service.js';
@@ -12,6 +13,7 @@ const files = createStandaloneConversationFiles(
   props.http,
   usePwaApplicationService().activeWorker
 );
+useStandaloneFileTheme(props.http, files.account);
 onMounted(files.start);
 onBeforeUnmount(files.dispose);
 </script>

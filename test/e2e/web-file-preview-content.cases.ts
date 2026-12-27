@@ -3,6 +3,7 @@ import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
 for (const [path, content] of [
+  ['.prettierignore', 'node_modules/\ndist/\n'],
   ['schedule-real-verify.mts', 'export const value = 1;'],
   ['notes.custom', 'custom text content'],
   ['LICENSE', 'license text'],
@@ -25,26 +26,9 @@ for (const [path, content] of [
     );
     const fileReadRoute = /\/api\/workspaces\/workspace-1\/files\/read(?:\?.*)?$/;
     await page.unroute(fileReadRoute);
-    const reads: number[] = [];
-    await page.context().route(fileReadRoute, (route) => {
-      const query = new URL(route.request().url()).searchParams;
-      expect(query.get('path')).toBe(path);
-      expect(query.get('offset')).toBe('0');
-      const limit = Number(query.get('limit'));
-      expect([4096, 524288]).toContain(limit);
-      reads.push(limit);
-      let end = Math.min(bytes.length, limit);
-      while (end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end -= 1;
-      return json(route, {
-        file: {
-          path,
-          encoding: 'utf-8',
-          size: bytes.length,
-          content: bytes.subarray(0, end).toString('utf8'),
-          truncated: end < bytes.length,
-          nextOffset: end < bytes.length ? end : null
-        }
-      });
+    const mainRelay = await mockWorkspaceFileRelay(page, 'node-1', 'workspace-1', (requested) => {
+      expect(requested).toBe(path);
+      return bytes;
     });
     await page.goto('/console');
     await page.getByRole('button', { name: '进入控制台' }).click();
@@ -54,12 +38,17 @@ for (const [path, content] of [
       .getByRole('button', { name: /node-1/ })
       .click();
     await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+    await page.getByRole('tab', { name: '文件', exact: true }).click();
     await page.getByRole('treeitem', { name: path, exact: true }).click();
-    const preview = page.getByRole('dialog', { name: `${path} 文件预览` });
+    const preview = page.locator('.workspace-file-tabs');
     await expect(preview.locator('.cm-content')).toHaveText(content, { useInnerText: true });
     await expect(preview.getByText('正在加载预览…')).toBeHidden();
     const expectedReads = bytes.length > 4096 ? [4096, 524288] : [4096];
-    expect(reads).toEqual(expectedReads);
+    const ranges =
+      bytes.length === 0
+        ? []
+        : expectedReads.map((limit) => ({ offset: 0, length: Math.min(limit, bytes.length) }));
+    expect(mainRelay().descriptors.map(({ range }) => range)).toEqual(ranges);
 
     const popup = await page.context().newPage();
     await mockConsoleApi(popup, 'MANAGED', ['history.read', 'turn.start'], []);
@@ -72,6 +61,37 @@ for (const [path, content] of [
     await popup.getByLabel('密码').fill('test-password');
     await popup.getByRole('button', { name: '进入控制台' }).click();
     await expect(popup.getByRole('button', { name: '工作', exact: true })).toBeVisible();
+    const theme = {
+      appId: 'theme',
+      entry: 'theme.css',
+      snapshotId: 'release',
+      releaseGeneration: 1
+    };
+    for (const surface of [page, popup]) {
+      await surface.route('**/api/experimental/apps', (route) =>
+        json(route, {
+          items: [
+            {
+              ...theme,
+              publishedSnapshotId: theme.snapshotId,
+              published: { extension: { entry: theme.entry } }
+            }
+          ]
+        })
+      );
+      await surface.route(
+        '**/api/experimental/apps/theme/extensions/1/release/published/theme.css',
+        (route) =>
+          route.fulfill({
+            contentType: 'text/css',
+            body: ':root[data-theme="dark"] { --file-theme-test: active; }'
+          })
+      );
+    }
+    await popup.evaluate(
+      (t) => localStorage.setItem('mar.extensions.1', JSON.stringify([t])),
+      theme
+    );
     await popup.goto(
       `/console?standaloneFile=1&nodeId=node-1&workspaceId=workspace-1&path=${encodeURIComponent(path)}`
     );
@@ -81,14 +101,27 @@ for (const [path, content] of [
       'width',
       `${popup.viewportSize()!.width}px`
     );
+    await expect
+      .poll(() =>
+        standalone.evaluate((el) =>
+          getComputedStyle(el).getPropertyValue('--file-theme-test').trim()
+        )
+      )
+      .toBe('active');
     await expect(standalone.locator('.cm-content')).toHaveText(content, { useInnerText: true });
     await expect(standalone.getByText('正在加载预览…')).toBeHidden();
-    expect(reads).toEqual(expectedReads);
+    expect(mainRelay().descriptors.map(({ range }) => range)).toEqual(ranges);
     expect(relay().descriptors.map(({ range }) => range)).toEqual(
       bytes.length === 0
         ? []
         : expectedReads.map((limit) => ({ offset: 0, length: Math.min(limit, bytes.length) }))
     );
+    if (path === '.prettierignore') {
+      await page.evaluate(() => localStorage.setItem('mar.theme', 'daylight'));
+      await expect(popup.locator('html')).not.toHaveAttribute('data-theme', 'dark');
+      await page.evaluate(() => localStorage.setItem('mar.theme', 'dark'));
+      await expect(popup.locator('html')).toHaveAttribute('data-theme', 'dark');
+    }
     await popup.close();
   });
 }

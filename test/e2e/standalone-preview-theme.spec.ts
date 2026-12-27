@@ -150,6 +150,32 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
   await page.route('**/api/auth/me', (route) =>
     route.fulfill({ json: { authenticated: true, userId: 1 } })
   );
+  const releases = ['theme.css', 'script.js'].map((entry, index) => ({
+    entry,
+    appId: 'app' + index,
+    snapshotId: 'release',
+    releaseGeneration: 1
+  }));
+  await page.addInitScript(
+    (items) => localStorage.setItem('mar.extensions.1', JSON.stringify(items)),
+    releases
+  );
+  await page.route('**/api/experimental/apps', (route) =>
+    route.fulfill({
+      json: {
+        items: releases.map((r) => ({
+          ...r,
+          publishedSnapshotId: r.snapshotId,
+          published: { extension: { entry: r.entry } }
+        }))
+      }
+    })
+  );
+  const loads: string[] = [];
+  await page.route('**/api/experimental/apps/*/extensions/**', (route) => {
+    loads.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: 'text/css', body: ':root { --file-theme-test: active; }' });
+  });
   const path = '/tmp/chart #1+.png';
   await page.route('**/api/nodes/node/conversations/conversation/files/metadata?*', (route) =>
     route.fulfill({
@@ -192,6 +218,18 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
   await page.goto(`${fixture.url}standalone-preview.html?${params}`);
   const image = page.locator('img.file-binary-preview');
   await expect(image).toHaveJSProperty('naturalWidth', 24);
+  const palette = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--file-theme-test').trim()
+    );
+  await expect.poll(palette).toBe('active');
+  expect(loads).toEqual(['/api/experimental/apps/app0/extensions/1/release/published/theme.css']);
+  await page.evaluate(() => {
+    localStorage.removeItem('mar.extensions.1');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'mar.extensions.1' }));
+  });
+  await expect.poll(palette).toBe('');
+
   await expect(page.locator('.mar-file-preview-eyebrow')).toContainText('128');
   const original = page.getByRole('button', { name: /View original|查看原图/u });
   await original.click();

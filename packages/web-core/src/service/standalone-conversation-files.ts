@@ -99,6 +99,7 @@ export function createStandaloneConversationFiles(
   const key = (nodeId: string, conversationId: string) => JSON.stringify([nodeId, conversationId]);
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  const account = ref('');
   let userId: number | undefined;
   let restoring = true;
   const loading = ref(true);
@@ -108,6 +109,7 @@ export function createStandaloneConversationFiles(
     for (const reader of readers.values()) reader.close();
     readers.clear();
     userId = undefined;
+    account.value = '';
   }
   async function confirmAccount(intent: 'resume' | 'open' = 'resume') {
     const user = await http.request<AdminState>('/api/auth/me', { signal }).catch((error) => {
@@ -126,6 +128,7 @@ export function createStandaloneConversationFiles(
       if (intent !== 'open') throw new Error('UNAUTHENTICATED');
     }
     userId = user.userId;
+    account.value = String(userId);
   }
   // Store references, not projections, credentials or content. History belongs to this
   // browsing context even when a new window inherits a copy of sessionStorage.
@@ -290,6 +293,7 @@ export function createStandaloneConversationFiles(
   }
   return {
     owner,
+    account,
     loading,
     failure,
     start,

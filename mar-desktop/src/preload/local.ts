@@ -12,6 +12,7 @@ if (process.isMainFrame && location.protocol === 'file:')
         }
       : location.hash === '#downloads'
         ? {
+            painted: () => ipcRenderer.send('local:painted'),
             icon: (id: number) => ipcRenderer.invoke('local:icon', id),
             action: (id: number, action: string) =>
               ipcRenderer.invoke('local:download', id, action),
@@ -20,6 +21,8 @@ if (process.isMainFrame && location.protocol === 'file:')
           }
         : {
             showNodes: () => ipcRenderer.send('local:show-nodes'),
+            forget: (value: string) => ipcRenderer.invoke('local:forget', value),
+            resizeHistory: (rows: number) => ipcRenderer.send('local:history-size', rows),
             connect: (value: string) => ipcRenderer.invoke('local:connect', value)
           })
   });

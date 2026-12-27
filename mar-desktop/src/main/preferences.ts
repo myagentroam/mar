@@ -1,7 +1,7 @@
 import { app, screen, type BrowserWindow, type Rectangle } from 'electron';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { restoreBounds } from './policy.ts';
+import { restoreBounds, serverAddress, serverRoot } from './policy.ts';
 interface Placement {
   bounds: Rectangle;
   maximized: boolean;
@@ -13,6 +13,7 @@ export function preferences() {
   let data: {
     notificationGrants?: Record<string, true>;
     address?: string;
+    recent?: string[];
     windows: Record<string, Placement>;
   } = { windows: {} };
   try {
@@ -29,9 +30,24 @@ export function preferences() {
       console.warn('Could not persist window preferences');
     }
   }
+  const saved = Array.isArray(data.recent) ? data.recent : [data.address];
+  let recent = saved.flatMap((value) =>
+    typeof value === 'string' ? (serverAddress(value) ?? []) : []
+  );
   const areas = () => screen.getAllDisplays().map((d) => d.workArea);
   return {
     address: data.address,
+    get recent() {
+      return recent;
+    },
+    forget(value: string) {
+      if (recent.includes(value)) {
+        data.recent = recent = recent.filter((a) => a !== value);
+        if (data.address === value) delete data.address;
+        save();
+      }
+      return recent;
+    },
     // Only a native confirmation may grant permission, never a Console account preference.
     notifications(key: string) {
       return {
@@ -46,6 +62,11 @@ export function preferences() {
     },
     remember(address: string) {
       data.address = address;
+      const key = serverRoot(address).href;
+      data.recent = recent = [address, ...recent.filter((a) => serverRoot(a).href !== key)].slice(
+        0,
+        20
+      );
       save();
     },
     track(win: BrowserWindow, key: string) {

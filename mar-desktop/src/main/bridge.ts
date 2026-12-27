@@ -1,5 +1,5 @@
 import type { DownloadStatus } from '../download-entry.ts';
-import { ipcMain, Menu, nativeTheme } from 'electron';
+import { ipcMain, nativeTheme } from 'electron';
 import { workbench, palette, type Palette } from './policy.ts';
 import type { createFrame } from './frame.ts';
 /** Resolve the active document at dispatch time. Never grant an old renderer host authority. */
@@ -10,6 +10,7 @@ export function installBridge(
     colors?: Palette;
     files?: { status(): DownloadStatus };
   },
+  showMenu: (win: Electron.BrowserWindow, web: Electron.WebContents) => void,
   publish: (colors?: Palette) => void,
   showDownloads: () => void,
   showNodes: () => void
@@ -25,12 +26,7 @@ export function installBridge(
   }
   ipcMain.on('desktop:menu', (e) => {
     const frame = allowed(e);
-    if (frame?.win.isFocused())
-      Menu.getApplicationMenu()?.popup({
-        window: frame.win,
-        x: Math.max(0, frame.win.getContentBounds().width - 178),
-        y: 40
-      });
+    if (frame?.win.isFocused()) showMenu(frame.win, frame.web);
   });
   ipcMain.on('desktop:download-snapshot', (e) => {
     if (allowed(e)) e.reply('desktop:download-status', current().files?.status());

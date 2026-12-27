@@ -51,8 +51,21 @@ export function createThemePreferenceService() {
     theme.value = next;
     apply();
   }
+  // File windows consume the saved preference without writing it back to other windows.
+  function followStoredTheme() {
+    function changed(event: StorageEvent) {
+      if (event.key !== THEME_STORAGE_KEY && event.key !== null) return;
+      if (event.storageArea !== window.localStorage) return;
+      const next = parseStoredThemePreference(event.newValue);
+      if (next === theme.value) return;
+      theme.value = next;
+      apply();
+    }
+    window.addEventListener('storage', changed);
+    return () => window.removeEventListener('storage', changed);
+  }
   apply();
-  return { theme, baseTheme: readonly(theme), setTheme, paletteRevision };
+  return { followStoredTheme, theme, baseTheme: readonly(theme), setTheme, paletteRevision };
 }
 export type ThemePreferenceService = ReturnType<typeof createThemePreferenceService>;
 let shared: ThemePreferenceService | undefined;

@@ -7,6 +7,7 @@ export interface DesktopDownloadStatus {
 }
 interface Host {
   version: 1;
+  desktopVersion?: string;
   pageNotifications?: boolean;
   platform: 'win32' | 'darwin';
   showMenu?(): void;

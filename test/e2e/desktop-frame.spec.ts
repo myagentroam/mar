@@ -20,10 +20,14 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await page.route('**/api/auth/me', (route) =>
       json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
     );
+    await page.route('**/api/workbench-capabilities', (route) =>
+      json(route, { serverVersion: '0.20.10' })
+    );
     await page.addInitScript(() =>
       Object.assign(window, {
         marDesktop: {
           version: 1,
+          desktopVersion: '0.20.0',
           platform: 'win32',
           showMenu: () => {
             document.documentElement.dataset.action = 'menu';
@@ -49,11 +53,17 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await expect(toolbar).toBeVisible();
     await expect(toolbar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(toolbar).toHaveCSS('background-image', 'none');
+    await expect(page.locator('.workbench-brand')).toBeHidden();
+    await expect(toolbar.locator('.desktop-brand img')).toBeVisible();
+    await expect(toolbar.locator('.desktop-brand strong')).toHaveText('MyAgentRoam');
+    await expect(toolbar.locator('.desktop-brand span')).toHaveText(
+      'Desktop 0.20.0 · Server 0.20.10'
+    );
     const bottom = await toolbar.evaluate((el) => el.getBoundingClientRect().bottom);
     expect(bottom).toBeGreaterThanOrEqual(32);
     for (const part of [
       '.workbench-header',
-      '.workbench-brand',
+      '.activity-rail',
       '.workspace-tree',
       '.workbench-sidebar-resize'
     ]) {
@@ -84,6 +94,11 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
       const box = await quick.evaluate((el) => el.getBoundingClientRect().toJSON());
       expect(box.top).toBeCloseTo(frameTop - box.bottom);
       expect(bottom).toBe(frameTop);
+      expect(
+        await toolbar
+          .locator('.desktop-brand span')
+          .evaluate((el) => el.scrollWidth <= el.clientWidth)
+      ).toBe(true);
       const dl = await downloads.evaluate((el) => el.getBoundingClientRect().toJSON());
       const more = await menu.evaluate((el) => el.getBoundingClientRect().toJSON());
       expect(dl.left).toBeGreaterThan(box.right);

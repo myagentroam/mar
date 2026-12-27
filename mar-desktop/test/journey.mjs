@@ -31,6 +31,22 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   });
   const form = await client.firstWindow();
   form.setDefaultTimeout(8000);
+  await form.waitForSelector('form');
+  await expect(form.locator('#setup-intro')).toHaveText(
+    /^(连接到 MAR 服务器，开始使用工作台。|Connect to a MAR server to get started[.])$/,
+    { timeout: 1500 }
+  );
+  await expect(form.locator('h1 img')).toBeVisible({ timeout: 1500 });
+  assert.ok(await form.locator('h1 img').evaluate((img) => img.naturalWidth > 0));
+  await expect(form.locator('#version')).toHaveText(
+    'v' + (await client.evaluate(({ app }) => app.getVersion()))
+  );
+  await expect(form.locator('form')).not.toContainText(/https?/i);
+  await expect(form.locator('input')).not.toHaveAttribute('placeholder', /https?/i);
+  await form.emulateMedia({ colorScheme: 'dark' });
+  await expect(form.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await form.emulateMedia({ colorScheme: 'light' });
+  await expect(form.locator('html')).not.toHaveAttribute('data-theme', 'dark');
   const nodeOpening = client.waitForEvent('window', { timeout: 5000 });
   await form.click('.setup-nodes');
   const nodePanel = await nodeOpening;
@@ -58,10 +74,11 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.deepEqual(
     await page.evaluate(() => [
       window.marDesktop.version,
+      window.marDesktop.desktopVersion,
       typeof window.require,
       typeof window.localDesktop
     ]),
-    [1, 'undefined', 'undefined']
+    [1, await client.evaluate(({ app }) => app.getVersion()), 'undefined', 'undefined']
   );
   await client.evaluate(({ shell }) => {
     shell.openExternal = async (url) => {
@@ -97,13 +114,26 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await child.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
   assert.equal(await child.evaluate(() => typeof window.marDesktop), 'undefined');
   if (process.platform === 'win32') {
-    const shape = await client.evaluate(({ BrowserWindow, Menu }) => {
+    await client.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('standaloneFile')
       );
       win.setBounds({ x: 74, y: 82, width: 710, height: 520 });
       win.focus();
-      Menu.getApplicationMenu().items[2].submenu.items[0].click();
+    });
+    const pinOpening = client.waitForEvent('window', { timeout: 5000 });
+    await client.evaluate(({ BrowserWindow }) => {
+      const web = BrowserWindow.getFocusedWindow().webContents;
+      web.sendInputEvent({ type: 'keyDown', keyCode: 'Alt' });
+      web.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
+    });
+    const pinMenu = await pinOpening;
+    await pinMenu.getByRole('menuitemcheckbox').click({ timeout: 3000 });
+    await expect.poll(() => pinMenu.isClosed()).toBe(true);
+    const shape = await client.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().includes('standaloneFile')
+      );
       return [win.isAlwaysOnTop(), win.getBounds()];
     });
     assert.equal(shape[0], true);
@@ -143,25 +173,51 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
   });
   assert.equal(await offset(), 0);
-  const show = async (index, hash) => {
+  const show = async () => {
+    const workbench = client
+      .context()
+      .pages()
+      .find((p) => p.url().startsWith('http:') && !p.isClosed());
+    await workbench.bringToFront();
+    const menuOpening = client.waitForEvent('window', { timeout: 5000 });
+    await workbench.evaluate(() => window.marDesktop.showMenu());
+    const menu = await menuOpening;
     const opening = client.waitForEvent('window', { timeout: 5000 });
-    await client.evaluate(
-      ({ Menu }, i) => Menu.getApplicationMenu().items[0].submenu.items[i].click(),
-      index
-    );
+    await menu.locator('button').first().click({ timeout: 3000 });
     const panel = await opening;
-    await panel.waitForURL((u) => u.hash === '#' + hash, { timeout: 5000 });
+    await panel.waitForURL((u) => u.hash === '#setup', { timeout: 5000 });
     return panel;
   };
-  await client.evaluate(({ Menu }) => {
-    const menu = Menu.getApplicationMenu();
-    menu.once('menu-will-show', () => {
-      globalThis.menuShown = true;
-      setTimeout(() => menu.closePopup(), 50);
-    });
-  });
+  const popupOpening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showMenu());
-  await expect.poll(() => client.evaluate(() => !!globalThis.menuShown)).toBe(true);
+  const popup = await popupOpening;
+  await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
+  await expect(popup.locator('button').first()).toHaveText(/Change server|更换服务器/);
+  await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
+  await expect(popup.locator('button:not(:has(svg))')).toHaveCount(0);
+  await expect(popup.getByText(/MAR Desktop|Downloads|下载管理|Edit|编辑/)).toHaveCount(0);
+  await expect(popup.locator('button').first()).toBeFocused({ timeout: 1500 });
+  await popup.keyboard.press('ArrowDown');
+  await expect(popup.locator('button').nth(1)).toBeFocused();
+  await popup.keyboard.down('Escape');
+  await expect.poll(() => popup.isClosed()).toBe(true);
+  const nodeMenuOpening = client.waitForEvent('window', { timeout: 5000 });
+  await page.evaluate(() => window.marDesktop.showMenu());
+  const nodeMenu = await nodeMenuOpening;
+  const manageOpening = client.waitForEvent('window', { timeout: 5000 });
+  await nodeMenu.getByRole('menuitem', { name: /Local nodes|本机节点/ }).click({ timeout: 3000 });
+  const manage = await manageOpening;
+  await manage.waitForURL((u) => u.hash === '#nodes', { timeout: 3000 });
+  await expect(manage.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
+  await manage.close();
+  await page.bringToFront();
+  const contextOpening = client.waitForEvent('window', { timeout: 5000 });
+  await page.mouse.click(300, 160, { button: 'right' });
+  const context = await contextOpening;
+  await expect(context.locator('button')).toHaveCount(3);
+  await expect(context.locator('button svg')).toHaveCount(3);
+  await context.keyboard.down('Escape');
+  await expect.poll(() => context.isClosed()).toBe(true);
   const opening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
   const list = await opening;
@@ -171,6 +227,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     await list.evaluate(() => getComputedStyle(document.body).backgroundColor),
     'rgb(17, 34, 51)'
   );
+  await expect(list.locator('h1')).toHaveCount(0);
+  await expect(list.locator('section')).toHaveText(/No downloads yet|暂无下载/);
+  await expect
+    .poll(() =>
+      client.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL().endsWith('#downloads'))
+          ?.getBackgroundColor()
+          .toLowerCase()
+      )
+    )
+    .toBe('#112233');
   await list.close();
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
@@ -181,12 +249,31 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     history.pushState(null, '', '/share/sample');
   });
   if (process.platform === 'win32') assert.equal(await offset(), 32);
-  const reset = await show(1, 'downloads');
+  await page.evaluate(() => history.replaceState(null, '', '/console'));
+  const resetOpening = client.waitForEvent('window', { timeout: 5000 });
+  await page.evaluate(() => window.marDesktop.showDownloads());
+  const reset = await resetOpening;
   await reset.waitForSelector('section:not([hidden])');
   assert.notEqual(await reset.evaluate(() => document.documentElement.dataset.theme), 'dark');
   await reset.close();
-  const change = await show(0, 'setup');
+  const expanded = await show();
+  await expanded.locator('.history-toggle').click();
+  await expect(expanded.locator('#recent')).toBeVisible();
+  await expanded.locator('#cancel').click();
+  await expect.poll(() => expanded.isClosed(), { timeout: 1500 }).toBe(true);
+  const cancel = await show();
+  await cancel.locator('.history-toggle').click({ timeout: 3000 });
+  await expect(cancel.locator('#recent button:first-child')).toHaveText(url);
+  await cancel.locator('#recent .remove').click();
+  await expect(cancel.locator('.history-toggle')).toBeHidden();
+  assert.ok(!page.isClosed());
+  await cancel.locator('#cancel').click();
+  await expect.poll(() => cancel.isClosed()).toBe(true);
+  assert.ok(!page.isClosed());
+  await page.reload();
+  const change = await show();
   await change.waitForSelector('input', { timeout: 5000 });
+  await expect(change.locator('.history-toggle')).toBeHidden({ timeout: 1500 });
   assert.equal(await change.inputValue('input'), url);
   const next = url.replace('/console', '/');
   await change.fill('input', next);
@@ -201,10 +288,16 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.ok(page.isClosed());
   assert.equal(await reopened.evaluate(() => localStorage.getItem('mar-test-profile')), 'selected');
   if (process.platform === 'win32') assert.equal(await offset(), 32);
-  const switchTo = async (target) => {
-    const setup = await show(0, 'setup');
-    await setup.fill('input', target);
-    await setup.click('button[type=submit]');
+  const switchTo = async (target, fromHistory = false) => {
+    const setup = await show();
+    if (fromHistory) {
+      await expect(setup.locator('#recent button:first-child')).toHaveCount(2);
+      await setup.locator('.history-toggle').click();
+      await setup.getByText(target, { exact: true }).click({ timeout: 3000 });
+    } else {
+      await setup.fill('input', target);
+      await setup.click('button[type=submit]');
+    }
     const find = () =>
       client
         .context()
@@ -234,7 +327,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   );
   const original = await switchTo(next + 'index.html');
   assert.equal(await original.evaluate(() => Notification.permission), 'granted');
-  const denied = await switchTo(next + 'other/console');
+  const denied = await switchTo(next + 'other/console', true);
   assert.notEqual(await denied.evaluate(() => Notification.permission), 'granted');
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
@@ -365,9 +458,8 @@ test(
       failed: false,
       event: 'start'
     });
-    await client.evaluate(({ Menu }) =>
-      Menu.getApplicationMenu().items[0].submenu.items[1].click()
-    );
+    await page.bringToFront();
+    await page.evaluate(() => window.marDesktop.showDownloads());
     const downloads = await client.waitForEvent('window', { timeout: 2000 }).catch(() =>
       client
         .context()
@@ -380,9 +472,6 @@ test(
     assert.equal(await icon.evaluate((image) => image.naturalWidth > 0), true);
     assert.equal(await downloads.evaluate(() => window.localDesktop.icon(-1)), undefined);
     assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'sample');
-    await rm(join(temp, 'result.txt'));
-    await downloads.locator('article[data-state=completed] button').click();
-    await downloads.waitForSelector('#status:not(:empty)', { timeout: 5000 });
     await client.evaluate(
       ({ webContents }, [url, path]) =>
         webContents
@@ -400,6 +489,21 @@ test(
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: true, failed: false, event: 'start' });
+    for (const [state, label] of [
+      ['completed', /Show in folder|在文件夹中显示/],
+      ['progressing', /Cancel|取消/]
+    ]) {
+      const action = downloads.locator('article[data-state=' + state + '] button');
+      await expect(action).toHaveAccessibleName(label, { timeout: 1500 });
+      await expect(action).toHaveAttribute('title', label);
+      await expect(action).toHaveText('', { timeout: 1500 });
+      expect(await action.evaluate((el) => getComputedStyle(el, '::before').maskImage)).toContain(
+        'data:image/svg+xml'
+      );
+    }
+    await rm(join(temp, 'result.txt'));
+    await downloads.locator('article[data-state=completed] button').click();
+    await downloads.waitForSelector('#status:not(:empty)', { timeout: 5000 });
     await downloads.locator('article[data-state=progressing] button').click({ timeout: 5000 });
     await downloads.waitForSelector('article[data-state=cancelled]', { timeout: 5000 });
     await expect(downloads.locator('article[data-state=cancelled] i')).toHaveCSS(
@@ -436,9 +540,8 @@ test(
     await expect
       .poll(() => page.evaluate(() => window.states[0]))
       .toEqual({ active: false, failed: true });
-    await client.evaluate(({ Menu }) =>
-      Menu.getApplicationMenu().items[0].submenu.items[1].click()
-    );
+    await page.bringToFront();
+    await page.evaluate(() => window.marDesktop.showDownloads());
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
       .toEqual({ active: false, failed: false });

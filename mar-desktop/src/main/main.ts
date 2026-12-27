@@ -1,3 +1,4 @@
+import { popup, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
 import { app, BrowserWindow, Menu, session, type WebContents } from 'electron';
@@ -36,7 +37,8 @@ function start() {
     locale,
     t,
     () => ({ address, failed, files, colors, session: main?.web.session }),
-    (value) => stop(() => connect(value))
+    (value) => stop(() => connect(value)),
+    prefs
   );
   const { local, update } = pages;
   function publishAppearance(value?: Palette) {
@@ -50,6 +52,7 @@ function start() {
   }
   const publishDownloads = installBridge(
     () => ({ main, address, colors, files }),
+    showMenu,
     publishAppearance,
     showDownloads,
     () => local('nodes')
@@ -75,13 +78,43 @@ function start() {
     if (child) child.close();
     else main?.web.close({ waitForBeforeUnload: true });
   }
-  function attach(web: WebContents, key: string) {
-    contextMenu(web, t, showDownloads);
+  function showMenu(win: BrowserWindow, web: WebContents) {
+    const commands: Command[] = [
+      { icon: 'connection', label: t.change, click: () => local('setup') },
+      { icon: 'node', label: nodeLabels[locale].title, click: () => local('nodes') },
+      null,
+      {
+        icon: 'pin',
+        label: t.pin,
+        checked: win.isAlwaysOnTop(),
+        click: () => win.setAlwaysOnTop(!win.isAlwaysOnTop())
+      },
+      { icon: 'close', label: t.close, click: () => win.close() },
+      null,
+      { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
+    ];
+    popup(win, web, commands, colors);
+  }
+  function attach(win: BrowserWindow, web: WebContents, key: string) {
+    contextMenu(web, t, () => colors, win);
+    // A bare Alt opens the same trusted menu even when the toolbar is hidden.
+    let alt = false;
+    web.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown')
+        alt = input.key === 'Alt' && !input.control && !input.shift && !input.meta;
+      if (input.type === 'keyUp' && input.key === 'Alt' && alt) {
+        alt = false;
+        if (win.isFocused()) {
+          event.preventDefault();
+          showMenu(win, web);
+        }
+      }
+    });
     guardNavigation(web, address, t, (win, kind) => {
       children.add(win);
       if (colors) win.setBackgroundColor(colors.page);
       prefs.track(win, key + kind);
-      attach(win.webContents, key);
+      attach(win, win.webContents, key);
       win.on('close', (e) => {
         if (!closing && files?.busy(win.webContents.id) && !confirm(t, t.active))
           e.preventDefault();
@@ -110,7 +143,7 @@ function start() {
     const { win, web } = frame;
     permissions(ses, address, t, web, prefs.notifications(key));
     const remember = prefs.track(win, key + 'main');
-    attach(web, key);
+    attach(win, web, key);
     function resetDocument() {
       frame.layout(false);
       publishAppearance();
@@ -119,9 +152,12 @@ function start() {
     web.on('did-navigate-in-page', (_, url, isMainFrame) => {
       if (isMainFrame && !workbench(address, url)) resetDocument();
     });
+    // Reloading the current page must not restore a forgotten server.
+    let recorded = false;
     web.on('did-finish-load', () => {
       if (workbench(address, web.getURL())) {
-        prefs.remember(address);
+        if (!recorded) prefs.remember(address);
+        recorded = true;
         failed = false;
       }
     });
@@ -150,6 +186,7 @@ function start() {
       files = undefined;
       colors = undefined;
       pages.list?.close();
+      update();
       const next = afterClose;
       afterClose = undefined;
       closing = false;
@@ -165,37 +202,7 @@ function start() {
       }
     });
   }
-  const edits = ['cut', 'copy', 'paste', 'selectAll'] as const;
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      {
-        label: 'MAR Desktop',
-        submenu: [
-          { label: t.change, click: () => local('setup') },
-          { label: t.downloads, click: showDownloads },
-          { label: nodeLabels[locale].title, click: () => local('nodes') },
-          { label: t.quit, click: () => stop(() => app.quit()) }
-        ]
-      },
-      {
-        label: t.edit,
-        submenu: edits.map((role) => ({ label: role === 'selectAll' ? t.all : t[role], role }))
-      },
-      {
-        label: t.window,
-        submenu: [
-          {
-            label: t.pin,
-            click: () => {
-              const win = BrowserWindow.getFocusedWindow();
-              if (win) win.setAlwaysOnTop(!win.isAlwaysOnTop());
-            }
-          },
-          { label: t.close, click: () => BrowserWindow.getFocusedWindow()?.close() }
-        ]
-      }
-    ])
-  );
+  Menu.setApplicationMenu(null);
   app.on('before-quit', (event) => {
     if (main) {
       event.preventDefault();

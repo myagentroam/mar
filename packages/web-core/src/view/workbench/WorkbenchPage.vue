@@ -60,6 +60,16 @@ const integrated = computed(
     !props.page.layout.mobileViewport &&
     !props.page.files.standaloneFileMode
 );
+const frameVersions = computed(() => {
+  const desktop = host?.desktopVersion;
+  const server = props.page.resources.serverVersion;
+  return [
+    desktop && t('navigation.desktopVersion', { version: desktop }),
+    server && t('navigation.serverVersion', { version: server.replace(/^v/i, '') })
+  ]
+    .filter(Boolean)
+    .join(' · ');
+});
 if (host) {
   watchEffect(() => host.overlay(integrated.value), { flush: 'post' });
   watchEffect(
@@ -221,6 +231,13 @@ function closeStandaloneFileWindow(): void {
         @change="page.uploads.recoverWorkspaceUpload"
       />
       <div v-if="integrated" class="desktop-titlebar" role="toolbar" aria-label="MAR Desktop">
+        <div class="desktop-brand">
+          <a href="/" :aria-label="t('navigation.home')"><img :src="logoIcon" alt="" /></a>
+          <div>
+            <strong>{{ t('common.productName') }}</strong
+            ><span v-if="frameVersions">{{ frameVersions }}</span>
+          </div>
+        </div>
         <MarButton
           text
           class="desktop-quick-open"
@@ -588,6 +605,55 @@ function closeStandaloneFileWindow(): void {
 }
 .desktop-titlebar button {
   -webkit-app-region: no-drag;
+}
+.desktop-frame :deep(.workbench-brand) {
+  display: none;
+}
+.desktop-frame :deep(.activity-rail) {
+  top: calc(var(--mar-titlebar-height) + var(--desktop-gutter));
+}
+.desktop-frame :deep(.activity-rail nav) {
+  padding-top: 0;
+}
+.desktop-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  min-width: 0;
+  color: var(--mar-text-primary);
+  white-space: nowrap;
+}
+.desktop-brand a {
+  display: flex;
+  flex: none;
+  -webkit-app-region: no-drag;
+  border-radius: var(--mar-ui-radius-control);
+}
+.desktop-brand img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.desktop-brand div {
+  min-width: 0;
+}
+.desktop-brand strong,
+.desktop-brand span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop-brand strong {
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.desktop-brand span {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--mar-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 .desktop-actions {
   grid-column: 3;

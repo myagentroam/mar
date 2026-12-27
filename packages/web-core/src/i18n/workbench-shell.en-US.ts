@@ -413,6 +413,8 @@ export const workbenchShellEnUS = {
   },
   navigation: {
     installLocalNode: 'Install local node',
+    desktopVersion: 'Desktop {version}',
+    serverVersion: 'Server {version}',
     desktopMenu: 'More',
     desktopDownloading: 'Downloading',
     desktopDownloadFailed: 'Download failed',

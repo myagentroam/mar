@@ -1,3 +1,4 @@
+import { useStandaloneFileTheme } from './mini-apps/standalone-file-theme.js';
 import { workspaceHtmlSite } from './html-preview-site.js';
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
 import { conversationTitle } from '../util/conversation-title.js';
@@ -2614,17 +2615,20 @@ export function createWorkbenchPageController<
     releaseRunImagePreviews: () => retainRunImagePreviews([])
   });
 
-  const extensionAccount = computed(() =>
+  const authenticatedAccount = computed(() =>
     adminLoaded.value &&
     admin.value.authenticated &&
     !admin.value.mustChangePassword &&
     !adminAuthService.view.locked &&
     !adminAuthService.view.signingOut &&
-    !standaloneFileMode.value &&
     admin.value.userId
       ? String(admin.value.userId)
       : ''
   );
+  const extensionAccount = computed(() =>
+    standaloneFileMode.value ? '' : authenticatedAccount.value
+  );
+  if (standaloneFileMode.value) useStandaloneFileTheme(workbenchHttpService, authenticatedAccount);
   const visibleRun = computed(() =>
     view.value === 'conversations'
       ? conversationWorkspace.snapshot.value?.run

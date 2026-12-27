@@ -1,5 +1,5 @@
 body {
-  font: 14px/1.5 system-ui;
+  font: var(--mar-ui-font-size-body)/1.5 system-ui;
   background: var(--mar-ui-bg-page);
   color: var(--mar-ui-text-primary);
   margin: 0;
@@ -7,14 +7,71 @@ body {
 main {
   max-width: 38rem;
   margin: auto;
-  padding: 2rem;
+  padding: 20px;
 }
 h1 {
-  font-size: 1.35rem;
-  margin: 0 0 1.2rem;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 28px;
+  margin: 0 0 20px;
+}
+main:has(> #setup:not([hidden])) > h1 {
+  margin-block-end: 6px;
+}
+#version {
+  margin-inline-start: auto;
+  font-size: var(--mar-ui-font-size-control);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--mar-ui-text-secondary);
+}
+#setup-intro {
+  margin: 0 0 20px;
+  color: var(--mar-ui-text-secondary);
+}
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+footer button {
+  min-width: 72px;
+}
+footer .setup-nodes {
+  margin-inline-end: auto;
+}
+#connection-status {
+  min-height: 36px;
+  margin: 6px 0 0;
+  line-height: 18px;
+  font-size: var(--mar-ui-font-size-control);
+  color: var(--mar-ui-text-secondary);
+}
+#connection-status.error {
+  color: var(--mar-ui-color-danger-text);
+}
+input[aria-invalid='true'] {
+  border-color: var(--mar-ui-control-color-danger);
+}
+input:focus-visible {
+  outline-offset: -1px;
+  outline-width: 1px;
+}
+button[type='submit']:hover {
+  background: var(--mar-ui-control-primary-hover);
+}
+button[type='submit']:active {
+  background: var(--mar-ui-control-primary-active);
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
 }
 label {
-  font-weight: 600;
+  font-weight: 500;
 }
 input,
 button {
@@ -22,14 +79,15 @@ button {
   color: inherit;
   border: 1px solid var(--mar-ui-border-default);
   background: var(--mar-ui-bg-panel);
-  border-radius: 6px;
-  padding: 0.45rem 0.8rem;
+  border-radius: var(--mar-ui-radius-control);
+  min-height: 32px;
+  padding: 4px 10px;
 }
 input {
   display: block;
   width: 100%;
   box-sizing: border-box;
-  margin-top: 0.4rem;
+  margin-top: 6px;
 }
 button {
   cursor: pointer;
@@ -42,6 +100,7 @@ button:hover {
   outline-offset: 2px;
 }
 button[type='submit'] {
+  border-color: transparent;
   background: var(--mar-ui-control-primary-bg);
   color: var(--mar-ui-control-primary-fg);
 }
@@ -66,9 +125,6 @@ progress {
   overflow: hidden;
   appearance: none;
   accent-color: var(--mar-ui-control-primary-bg);
-}
-#help {
-  color: var(--mar-ui-text-secondary);
 }
 
 article i,
@@ -96,20 +152,48 @@ article small {
   font-variant-numeric: tabular-nums;
   color: var(--mar-ui-text-secondary);
 }
-article button {
-  font-size: 13px;
-  padding: 5px 10px;
+.downloads article button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+}
+.downloads article button::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  mask: var(--action-icon) center / contain no-repeat;
 }
 article[data-state='interrupted'] small {
   color: var(--mar-ui-color-danger-text);
 }
-section {
-  border-top: 1px solid var(--mar-ui-border-subtle);
+.downloads {
+  padding: 0 16px;
+  max-width: none;
 }
-section:not(:has(article)) {
-  padding-block: 3rem;
-  text-align: center;
+.downloads article {
+  gap: 12px;
+  padding: 12px 0;
+}
+.downloads article:last-child {
+  border-bottom: none;
+}
+.downloads section:not([hidden]):not(:has(article)) {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   color: var(--mar-ui-text-secondary);
+}
+.downloads section:not(:has(article))::before {
+  content: '';
+  width: 32px;
+  height: 32px;
+  mask: var(--download-icon) center/contain no-repeat;
+  background: currentColor;
+  opacity: 0.7;
 }
 #status:empty {
   margin: 0;
@@ -119,18 +203,6 @@ progress::-webkit-progress-bar {
 }
 progress::-webkit-progress-value {
   background: var(--mar-ui-control-primary-bg);
-}
-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-footer button {
-  min-width: 72px;
-}
-footer .setup-nodes {
-  margin-inline-end: auto;
 }
 .nodes header,
 .nodes footer,
@@ -309,4 +381,75 @@ footer .setup-nodes {
 }
 .nodes li svg {
   color: var(--mar-ui-control-color-success);
+}
+
+.address-field {
+  position: relative;
+}
+.address-field:has(.history-toggle:not([hidden])) input {
+  padding-inline-end: 36px;
+}
+.history-toggle {
+  position: absolute;
+  inset: 0 0 auto auto;
+}
+.address-field button {
+  border: 0;
+  background: transparent;
+  padding: 0 8px;
+  min-width: 32px;
+}
+.address-field button:hover,
+#recent > div:focus-within,
+#recent > div:hover {
+  background: var(--mar-ui-overlay-row-hover);
+}
+.history-toggle::before,
+.remove::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  mask: var(--chevron) center/contain no-repeat;
+  background: currentColor;
+}
+.history-toggle[aria-expanded='true']::before {
+  transform: rotate(180deg);
+}
+.remove::before {
+  mask-image: var(--remove);
+}
+#recent {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 1;
+  max-height: 160px;
+  overflow: auto;
+  padding: var(--mar-ui-menu-inset);
+  background: var(--mar-ui-bg-panel);
+}
+#recent > div {
+  display: flex;
+  border-radius: var(--mar-ui-menu-row-radius);
+}
+#recent button:first-child {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: start;
+}
+#recent button:focus-visible {
+  outline-offset: -2px;
+}
+#recent .remove:hover {
+  color: var(--mar-ui-color-danger-text);
+}
+
+.address-field:has(#recent:not([hidden])) {
+  padding-bottom: calc(var(--history-height) + 8px);
+}
+#recent {
+  inset-block-start: 36px;
 }

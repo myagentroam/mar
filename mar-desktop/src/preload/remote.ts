@@ -7,6 +7,9 @@ const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.
 if (process.isMainFrame && server && workbench(server, location.href))
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
+    desktopVersion: process.argv
+      .find((arg) => arg.startsWith('--mar-desktop-version='))
+      ?.split('=')[1],
     // Electron's Worker notification enumeration can stall even with an active registration.
     pageNotifications: true,
     platform: process.platform,
