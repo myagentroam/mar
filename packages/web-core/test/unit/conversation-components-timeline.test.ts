@@ -543,6 +543,31 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       expect(html).not.toContain('420 ms');
     }
   });
+  it('does not read hidden process summaries when the first paint only shows replies', async () => {
+    let reads = 0;
+    const hidden = {
+      id: 'hidden',
+      kind: 'reasoning',
+      status: 'COMPLETED',
+      processGroup: { id: 'previous', isStart: true as const },
+      payload: {
+        get sections() {
+          reads++;
+          return [{ text: 'Old summary' }];
+        }
+      }
+    };
+    const replies = Array.from({ length: 48 }, (_, i) =>
+      conversationItem('reply-' + i, 'assistant_message', { text: 'Reply ' + i })
+    );
+    const html = await render(ConversationTimeline, {
+      ...timelineProps,
+      initializing: true,
+      turns: [conversationTurn([hidden, ...replies])]
+    });
+    expect(html).toContain('reply-47');
+    expect(reads).toBe(0);
+  });
   it('does not recompute hidden process metadata as cached history mounts in frames', async () => {
     const frames = new Map<number, FrameRequestCallback>();
     let frameId = 0;
@@ -588,7 +613,11 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       hidden,
       ...Array.from({ length: 20 }, (_, index) =>
         conversationItem(`message-${index}`, 'assistant_message', { text: 'x'.repeat(32 * 1024) })
-      )
+      ),
+      {
+        ...conversationItem('tail-step', 'command_execution', { command: 'echo ready' }),
+        processGroup: { id: 'process' }
+      }
     ];
     const props = shallowRef({
       ...timelineProps,

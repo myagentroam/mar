@@ -11,6 +11,7 @@ import {
   conversationProcessLabel,
   conversationProcessDuration,
   conversationWorkProcessBlocks,
+  prepareConversationBlocks,
   conversationWorkProcessProjection,
   conversationWorkProcessVisibleBlocks,
   conversationFileChangeResultBlocks,
@@ -933,7 +934,14 @@ describe('Conversation work process blocks', () => {
           entries: block.entries.map(({ turn, displayItem }) => ({ turnId: turn.id, displayItem }))
         }));
       expect(
-        normalize(conversationWorkProcessVisibleBlocks(rendered, projected.metadataBlocks))
+        normalize(
+          conversationWorkProcessVisibleBlocks(
+            rendered,
+            () => projected.metadataBlocks,
+            new Set(),
+            runs
+          )
+        )
       ).toEqual(normalize(projected.blocks));
       for (const visible of projected.blocks.filter((block) => block.groupId)) {
         const expected = full.find((block) => block.id === visible.id)!;
@@ -1287,9 +1295,9 @@ describe('Conversation work process blocks', () => {
     ]);
     const partial = conversationWorkProcessProjection([segment, later], [later]);
     expect(partial.blocks).toEqual([blocks.at(-1)]);
-    expect(conversationWorkProcessVisibleBlocks([segment, later], partial.metadataBlocks)).toEqual(
-      blocks
-    );
+    expect(
+      conversationWorkProcessVisibleBlocks([segment, later], () => partial.metadataBlocks)
+    ).toEqual(blocks);
   });
 
   it('keeps an unknown prefix without process metadata flat instead of inferring membership', () => {
@@ -1595,4 +1603,23 @@ describe('Conversation work process blocks', () => {
     ]);
     expect(processBlock(blocks, 'history')).toMatchObject({ status: expected, active: false });
   });
+});
+it('preserves cross-segment groups and footers when preparing history asynchronously', async () => {
+  const turns = Array.from({ length: 3 }, (_, i) =>
+    turn(
+      Array.from({ length: 100 }, (_, j) =>
+        item(i + '-' + j, 'command_execution', { processGroup: { id: 'shared' } })
+      ),
+      { id: 'seg-' + i }
+    )
+  );
+  const footers = new Set(['seg-2']);
+  const controller = new AbortController();
+  await expect(prepareConversationBlocks(turns, [], footers, controller.signal)).resolves.toEqual(
+    conversationWorkProcessBlocks(turns, [], footers)
+  );
+  controller.abort('switched');
+  await expect(prepareConversationBlocks(turns, [], footers, controller.signal)).rejects.toBe(
+    'switched'
+  );
 });

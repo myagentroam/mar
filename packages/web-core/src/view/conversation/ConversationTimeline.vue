@@ -55,6 +55,7 @@ import ConversationRecordCopy from './ConversationRecordCopy.vue';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import {
   conversationWorkProcessProjection,
+  prepareConversationBlocks,
   conversationWorkProcessVisibleBlocks,
   conversationWorkProcessBlocks,
   conversationFileChangeResultBlocks,
@@ -309,7 +310,19 @@ function copyItem(turn: ConversationTurn, item: ConversationItem): void {
   });
 }
 
+// Run status and duration changes invalidate prepared blocks even for the same window.
+const projectionInput = computed(() => ({
+  turns: props.turns,
+  runs: props.runs?.map(({ id, status }) => ({ id, status })),
+  footers: new Set(runDurations.value.keys())
+}));
+let preparing: AbortController | undefined;
+let prepared:
+  { input: typeof projectionInput.value; blocks: ConversationProcessBlock[] } | undefined;
 function cancelProgressiveRender(): void {
+  preparing?.abort();
+  preparing = undefined;
+  prepared = undefined;
   renderGeneration += 1;
   progressiveRenderPending = false;
   if (renderFrame !== undefined) cancelAnimationFrame(renderFrame);
@@ -336,19 +349,41 @@ function scheduleProgressiveRender(switching = false): void {
   async function fill() {
     if (generation !== renderGeneration) return;
     renderFrame = undefined;
-    const restoreAnchor = props.captureRenderAnchor();
-    // The virtual window bounds DOM work; do not re-project a long history for each small batch.
-    renderedItemCount.value =
+    const virtual =
       total > CONVERSATION_INITIAL_RENDER_ITEMS &&
-      timelineElement.value?.closest('.conversation-scroll')
-        ? total
-        : nextConversationRenderItemCount(
-            props.turns,
-            renderedItemCount.value,
-            processMetadata.value,
-            disclosure.isOpen,
-            CONVERSATION_RENDER_BATCH_ITEMS
-          );
+      timelineElement.value?.closest('.conversation-scroll');
+    if (virtual) {
+      const input = projectionInput.value;
+      const controller = new AbortController();
+      preparing = controller;
+      try {
+        const blocks = await prepareConversationBlocks(
+          input.turns,
+          input.runs,
+          input.footers,
+          controller.signal
+        );
+        if (generation !== renderGeneration) return;
+        // Fall through to the current live snapshot rather than retrying behind a stream.
+        if (input === projectionInput.value) prepared = { input, blocks };
+      } catch (error) {
+        if (controller.signal.aborted && error === controller.signal.reason) return;
+        throw error;
+      } finally {
+        if (preparing === controller) preparing = undefined;
+      }
+    }
+    // Capture after yielding: the reader may have scrolled during preparation.
+    const restoreAnchor = props.captureRenderAnchor();
+    renderedItemCount.value = virtual
+      ? conversationItemCount(props.turns)
+      : nextConversationRenderItemCount(
+          props.turns,
+          renderedItemCount.value,
+          processMetadata.value,
+          disclosure.isOpen,
+          CONVERSATION_RENDER_BATCH_ITEMS
+        );
     await nextTick();
     if (generation !== renderGeneration) return;
     restoreAnchor();
@@ -656,13 +691,20 @@ function userMessageActions(turn: ConversationTurn, item: ConversationItem) {
 }
 
 const processBlocks = computed(() => {
-  const footers = new Set(runDurations.value.keys());
-  // The partial first paint needs full process metadata. Once the complete data
-  // window is projected, derive blocks and process facts together in one pass.
+  const input = projectionInput.value;
+  const { footers } = input;
+  // Resolve metadata lazily so a self-contained preview never scans the hidden prefix.
   const blocks =
     renderedItemCount.value >= conversationItemCount(props.turns)
-      ? conversationWorkProcessBlocks(renderedTurns.value, props.runs, footers)
-      : conversationWorkProcessVisibleBlocks(renderedTurns.value, processMetadata.value, footers);
+      ? prepared?.input === input
+        ? prepared.blocks
+        : conversationWorkProcessBlocks(renderedTurns.value, input.runs, footers)
+      : conversationWorkProcessVisibleBlocks(
+          renderedTurns.value,
+          () => processMetadata.value,
+          footers,
+          input.runs
+        );
   return conversationFileChangeResultBlocks(props.turns, blocks, props.runs);
 });
 // Use the full projection: pinned rows can be adjacent in the DOM but far apart in history.

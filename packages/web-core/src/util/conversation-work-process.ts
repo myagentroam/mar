@@ -1,3 +1,4 @@
+import { sliced } from '../../../../shared/run-sliced.js';
 import type { FileDelivery } from '@myagentroam/protocol';
 import type { AgentRun, ConversationItem, ConversationTurn } from '../model/workbench.js';
 import { translate } from '../service/locale-preference-service.js';
@@ -63,11 +64,16 @@ export function conversationWorkProcessBlocks(
 /** Materialize the mounted window while retaining facts from the received history. */
 export function conversationWorkProcessVisibleBlocks(
   renderedTurns: readonly ConversationTurn[],
-  metadataBlocks: readonly ConversationProcessBlock[],
-  footerTurnIds: ReadonlySet<string> = new Set()
+  readMetadata: () => readonly ConversationProcessBlock[],
+  footerTurnIds: ReadonlySet<string> = new Set(),
+  runs: readonly Pick<AgentRun, 'id' | 'status'>[] = []
 ): ConversationProcessBlock[] {
-  const metadata = new Map(metadataBlocks.map((block) => [block.id, block]));
-  return conversationWorkProcessBlocks(renderedTurns, [], footerTurnIds).map((block) => {
+  const blocks = conversationWorkProcessBlocks(renderedTurns, runs, footerTurnIds);
+  // The mounted suffix contains every later boundary. Only a missing group start
+  // can put its activity, preview or duration outside this suffix.
+  if (!blocks.some((block) => block.partial)) return blocks;
+  const metadata = new Map(readMetadata().map((block) => [block.id, block]));
+  return blocks.map((block) => {
     const complete = block.groupId === undefined ? undefined : metadata.get(block.id);
     return complete === undefined ? block : { ...complete, entries: block.entries };
   });
@@ -129,6 +135,39 @@ export function conversationWorkProcessProjection(
   runs: readonly Pick<AgentRun, 'id' | 'status'>[] = [],
   footerTurnIds: ReadonlySet<string> = new Set()
 ): { blocks: ConversationProcessBlock[]; metadataBlocks: ConversationProcessBlock[] } {
+  const steps = projectHistory(turns, renderedTurns, runs, footerTurnIds);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Prepare the virtual history off the first paint. Never publish an incomplete group. */
+export function prepareConversationBlocks(
+  turns: readonly ConversationTurn[],
+  runs: readonly Pick<AgentRun, 'id' | 'status'>[] | undefined,
+  footers: ReadonlySet<string>,
+  signal: AbortSignal
+) {
+  return sliced(
+    async (ctx) => {
+      const steps = projectHistory(turns, turns, runs ?? [], footers);
+      let step = steps.next();
+      while (!step.done) {
+        if (ctx.shouldYield()) await ctx.yield();
+        step = steps.next();
+      }
+      return step.value.blocks;
+    },
+    { signal }
+  );
+}
+function* projectHistory(
+  turns: readonly ConversationTurn[],
+  renderedTurns: readonly ConversationTurn[],
+  runs: readonly Pick<AgentRun, 'id' | 'status'>[],
+  footerTurnIds: ReadonlySet<string>
+) {
+  let work = 0;
   const blocks: ConversationProcessBlock[] = [];
   const groups = new Map<string, ConversationProcessBlock>();
   const visibleGroups = new Map<string, ConversationProcessBlock>();
@@ -158,6 +197,7 @@ export function conversationWorkProcessProjection(
   for (const [index, turn] of turns.entries()) {
     let forkMarkerId: string | undefined;
     for (const item of turn.items) {
+      if (++work % 16 === 0) yield;
       const compaction = item.kind === 'context_compaction';
       if (compaction && !showsContextCompaction(conversationPayload(item.payload), item.status))
         continue;
@@ -332,6 +372,7 @@ export function conversationWorkProcessProjection(
   for (const group of groups.values())
     if (group.runId != null) lastGroupByRun.set(group.runId, group);
   for (const group of groups.values()) {
+    if (++work % 16 === 0) yield;
     const state = facts.get(group.id)!;
     const run = group.runId == null ? undefined : runsById.get(group.runId);
     group.active =

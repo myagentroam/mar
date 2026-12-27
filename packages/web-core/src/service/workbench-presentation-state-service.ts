@@ -165,6 +165,20 @@ export function createWorkspaceSessionPresentationStateService(
   const composerAttachmentsPending = computed(() =>
     options.attachments.value.some((attachment) => attachment.status !== 'COMPLETED')
   );
+  // A cached switch restores the same segments. Reuse only item visibility;
+  // an additional segment can change the owner status of an earlier one.
+  const visibility = new WeakMap<ConversationTurn, ComputedRef<ConversationTurn['items']>>();
+  function visibleItems(turn: ConversationTurn) {
+    let visible = visibility.get(turn);
+    if (!visible) {
+      visible = computed(() => {
+        const items = turn.items.filter((item) => options.shouldDisplayItem(item, turn.runId));
+        return items.length === turn.items.length ? turn.items : items;
+      });
+      visibility.set(turn, visible);
+    }
+    return visible.value;
+  }
   const displayedConversationTurns = computed(() => {
     // Node closes earlier Segments before the Turn ends. Resolve the owner's status
     // before filtering: the latest Segment may not have any visible items yet.
@@ -176,7 +190,7 @@ export function createWorkspaceSessionPresentationStateService(
       .map((turn) => ({
         ...turn,
         ownerTurnStatus: turn.turnId === undefined ? turn.status : ownerStatuses.get(turn.turnId)!,
-        items: turn.items.filter((item) => options.shouldDisplayItem(item, turn.runId))
+        items: visibleItems(turn)
       }))
       .filter((turn) => turn.items.length > 0);
   });

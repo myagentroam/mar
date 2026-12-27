@@ -14,7 +14,9 @@ export const CONVERSATION_SEGMENT_PAGE_SIZE = 3;
 export const CONVERSATION_RECENT_SEGMENT_LIMIT = 15;
 export const CONVERSATION_RECENT_SEGMENT_BUFFER_LIMIT = 30;
 export const CONVERSATION_INITIAL_RENDER_CHARACTERS = 48 * 1024;
-export const CONVERSATION_INITIAL_RENDER_ITEMS = 40;
+// Share the preview cap with virtualization so medium rich histories do not
+// remount every offscreen reply when switching between cached sessions.
+export const CONVERSATION_INITIAL_RENDER_ITEMS = 16;
 export const CONVERSATION_RENDER_BATCH_ITEMS = 4;
 
 export function conversationItemCount(turns: readonly ConversationTurn[]): number {

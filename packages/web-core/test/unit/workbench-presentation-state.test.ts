@@ -123,7 +123,7 @@ function controlsFixture(sessionResolved = true) {
     nextCursors: ref(new Map()),
     pageSize: 20,
     tabId: String,
-    shouldDisplayItem: () => true,
+    shouldDisplayItem: vi.fn(() => true),
     runService,
     formatTokenCount: String,
     formatPercentage: String
@@ -138,6 +138,7 @@ function controlsFixture(sessionResolved = true) {
   return {
     state,
     turns: inputs.turns,
+    visible: inputs.shouldDisplayItem,
     configuration,
     profiles,
     session,
@@ -286,6 +287,27 @@ describe('Workbench mutually exclusive controls', () => {
       control: { level: 'MANAGED', capabilities: ['history.read'] }
     };
     expect(f.state.canUseComposer.value).toBe(false);
+  });
+
+  it('reuses visibility across switches but refilters replaced segments', () => {
+    const f = controlsFixture();
+    const turn: ConversationTurn = {
+      id: 'one',
+      sessionId: 'a',
+      status: 'SUCCEEDED',
+      runId: null,
+      items: [{ id: 'msg', kind: 'assistant_message', status: 'COMPLETED', payload: { text: 'A' } }]
+    };
+    const display = (segment: ConversationTurn) => {
+      f.turns.value = [segment];
+      return f.state.displayedConversationTurns.value[0]?.items[0]?.id;
+    };
+    expect(display(turn)).toBe('msg');
+    expect(display({ ...turn, sessionId: 'b' })).toBe('msg');
+    expect(display(turn)).toBe('msg');
+    expect(f.visible).toHaveBeenCalledTimes(2);
+    expect(display({ ...turn, items: [{ ...turn.items[0]!, id: 'changed' }] })).toBe('changed');
+    expect(f.visible).toHaveBeenCalledTimes(3);
   });
 
   it('does not treat a finished Segment as a finished Turn after history hydration', () => {

@@ -170,14 +170,13 @@ function denseSession(sessionId: string): ConversationTurn[] {
         status: 'SUCCEEDED',
         items: Array.from(
           {
-            length:
-              count === 41 || count === 80
-                ? count
-                : parameters.has('long-cache')
-                  ? 100
-                  : sessionId === 'cached'
-                    ? 8
-                    : 16
+            length: [17, 40, 41, 80].includes(count)
+              ? count
+              : parameters.has('long-cache')
+                ? 100
+                : sessionId === 'cached'
+                  ? 8
+                  : 16
           },
           (_, i) => ({
             id: `reply-${i}`,

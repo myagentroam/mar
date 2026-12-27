@@ -129,7 +129,7 @@ for (const width of [390, 1280]) {
   });
 }
 
-for (const count of [41, 80]) {
+for (const count of [17, 40, 41, 80]) {
   test(`A cached window of ${count} rich replies keeps its range without rebuilding the prefix`, async ({
     page
   }) => {
