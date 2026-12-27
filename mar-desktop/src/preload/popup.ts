@@ -18,10 +18,21 @@ function icon(name: string) {
   if (name === 'redo') svg.style.transform = 'scaleX(-1)';
   return svg;
 }
-ipcRenderer.once(
+let session: AbortController | undefined;
+ipcRenderer.on(
   'popup:open',
-  (_, items: Command[], colors: Palette | undefined, dark: boolean) => {
+  (
+    _,
+    id: number,
+    keyboard: boolean,
+    items: Command[],
+    colors: Palette | undefined,
+    dark: boolean
+  ) => {
     const root = document.documentElement;
+    session?.abort();
+    session = new AbortController();
+    root.removeAttribute('style');
     root.dataset.theme = (colors?.dark ?? dark) ? 'dark' : '';
     if (colors) {
       root.style.setProperty('--mar-ui-overlay-surface', colors.panel);
@@ -37,7 +48,8 @@ ipcRenderer.once(
       );
     }
     const menu = document.querySelector<HTMLElement>('[role=menu]')!;
-    const select = (i: number) => ipcRenderer.send('popup:select', i);
+    menu.replaceChildren();
+    const select = (i: number) => ipcRenderer.send('popup:select', id, i);
     const buttons: HTMLButtonElement[] = [];
     items.forEach((item, i) => {
       if (!item) {
@@ -55,28 +67,39 @@ ipcRenderer.once(
       menu.append(b);
       if (!b.disabled) buttons.push(b);
     });
-    document.addEventListener('keydown', (e) => {
-      const n = buttons.length,
-        i = buttons.findIndex((b) => b === document.activeElement);
-      if (e.key === 'Escape' || e.key === 'Tab') {
-        e.preventDefault();
-        select(-1);
-        return;
-      }
-      const next = (
-        {
-          Home: 0,
-          End: n - 1,
-          ArrowDown: (i + 1) % n,
-          ArrowUp: (i < 0 ? n - 1 : i + n - 1) % n
-        } as Record<string, number>
-      )[e.key];
-      if (next !== undefined) {
-        e.preventDefault();
-        buttons[next]?.focus();
-      }
-    });
-    buttons[0]?.focus();
-    ipcRenderer.send('popup:size', window.innerWidth, menu.offsetHeight + 20);
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        const n = buttons.length,
+          i = buttons.findIndex((b) => b === document.activeElement);
+        if (e.key === 'Escape' || e.key === 'Tab') {
+          e.preventDefault();
+          select(-1);
+          return;
+        }
+        const next = (
+          {
+            Home: 0,
+            End: n - 1,
+            ArrowDown: (i + 1) % n,
+            ArrowUp: (i < 0 ? n - 1 : i + n - 1) % n
+          } as Record<string, number>
+        )[e.key];
+        if (next !== undefined) {
+          e.preventDefault();
+          buttons[next]?.focus();
+        }
+      },
+      { signal: session.signal }
+    );
+    document.addEventListener(
+      'pointermove',
+      () => {
+        if (document.activeElement instanceof HTMLButtonElement) document.activeElement.blur();
+      },
+      { signal: session.signal }
+    );
+    if (keyboard) buttons[0]?.focus();
+    ipcRenderer.send('popup:size', id, window.innerWidth, menu.offsetHeight + 20);
   }
 );

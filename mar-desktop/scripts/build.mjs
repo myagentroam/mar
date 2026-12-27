@@ -1,5 +1,7 @@
 import { iconShapes } from '@myagentroam/mar-ui/icon-shapes';
 import { build } from 'esbuild';
+import { build as buildLocalPage } from 'vite';
+import { pathToFileURL } from 'node:url';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 await mkdir('dist', { recursive: true });
@@ -8,6 +10,7 @@ await build({
     main: 'src/main/main.ts',
     popup: 'src/preload/popup.ts',
     remote: 'src/preload/remote.ts',
+    'first-paint': 'src/preload/first-paint.ts',
     local: 'src/preload/local.ts'
   },
   bundle: true,
@@ -32,10 +35,27 @@ function maskIcon(name) {
     '</svg>';
   return JSON.stringify('data:image/svg+xml,' + encodeURIComponent(svg));
 }
-await build({
-  entryPoints: ['src/local/page.ts'],
-  bundle: true,
-  outdir: 'dist',
+// Share the workspace's Vue toolchain. The local page has no remote assets or runtime compiler.
+const web = createRequire(new URL('../../packages/web-core/package.json', import.meta.url));
+const { default: vue } = await import(pathToFileURL(web.resolve('@vitejs/plugin-vue')).href);
+await buildLocalPage({
+  configFile: false,
+  publicDir: false,
+  plugins: [vue()],
+  build: {
+    emptyOutDir: false,
+    cssCodeSplit: false,
+    target: 'esnext',
+    rollupOptions: {
+      input: 'src/local/page.ts',
+      output: {
+        format: 'iife',
+        entryFileNames: 'page.js',
+        assetFileNames: 'page.[ext]',
+        inlineDynamicImports: true
+      }
+    }
+  },
   define: {
     NODE_ICONS: JSON.stringify(
       Object.fromEntries(
@@ -55,10 +75,8 @@ await build({
         ].map((name) => [name, iconShapes[name]])
       )
     ),
-    CHEVRON_ICON: maskIcon('chevron-down'),
     CLOSE_ICON: maskIcon('close'),
     FOLDER_ICON: maskIcon('folder-open'),
-    DOWNLOAD_ICON: maskIcon('download'),
     DOCUMENT_ICON: maskIcon('document')
   }
 });

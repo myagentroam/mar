@@ -156,6 +156,7 @@ async function request<T>(path: string): Promise<T> {
 }
 
 const sidebarProps = {
+  active: true,
   sessions: [],
   selectedSessionId: undefined,
   mobileViewport: false,

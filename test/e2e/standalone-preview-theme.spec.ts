@@ -172,8 +172,13 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
     })
   );
   const loads: string[] = [];
-  await page.route('**/api/experimental/apps/*/extensions/**', (route) => {
+  let release!: () => void;
+  const stylesheet = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/experimental/apps/*/extensions/**', async (route) => {
     loads.push(new URL(route.request().url()).pathname);
+    await stylesheet;
     return route.fulfill({ contentType: 'text/css', body: ':root { --file-theme-test: active; }' });
   });
   const path = '/tmp/chart #1+.png';
@@ -215,7 +220,13 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
     logicalPath: path,
     path
   });
-  await page.goto(`${fixture.url}standalone-preview.html?${params}`);
+  await page.goto(`${fixture.url}standalone-preview.html?${params}`, {
+    waitUntil: 'domcontentloaded'
+  });
+  await expect.poll(() => loads.length).toBe(1);
+  await expect(page.locator('html')).toHaveAttribute('data-mar-palette', 'pending');
+  release();
+  await expect(page.locator('html')).toHaveAttribute('data-mar-palette', 'ready');
   const image = page.locator('img.file-binary-preview');
   await expect(image).toHaveJSProperty('naturalWidth', 24);
   const palette = () =>

@@ -20,9 +20,9 @@ if (process.isMainFrame && location.protocol === 'file:')
               ipcRenderer.on('local:update', (_, state) => render(state))
           }
         : {
+            historyHeight: (height: number) => ipcRenderer.send('local:history-height', height),
             showNodes: () => ipcRenderer.send('local:show-nodes'),
             forget: (value: string) => ipcRenderer.invoke('local:forget', value),
-            resizeHistory: (rows: number) => ipcRenderer.send('local:history-size', rows),
             connect: (value: string) => ipcRenderer.invoke('local:connect', value)
           })
   });

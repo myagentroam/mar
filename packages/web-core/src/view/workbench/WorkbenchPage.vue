@@ -264,7 +264,7 @@ function closeStandaloneFileWindow(): void {
             aria-haspopup="menu"
             :aria-label="t('navigation.desktopMenu')"
             v-tooltip="t('navigation.desktopMenu')"
-            @click="host.showMenu()"
+            @click="host.showMenu($event.detail === 0)"
           />
         </div>
       </div>
@@ -586,10 +586,14 @@ function closeStandaloneFileWindow(): void {
   }
 }
 /* Reserve one row on the existing theme canvas. The native caption buttons own the right edge. */
+:global(body:has(.desktop-frame > .desktop-titlebar)) {
+  /* Body also owns dialogs teleported outside the workbench. */
+  --mar-ui-dialog-inset-top: 40px;
+}
 .desktop-frame {
   /* The toolbar occupies the existing top gutter, not an extra row above it. */
   --desktop-gutter: 8px;
-  --mar-titlebar-height: calc(40px - var(--desktop-gutter));
+  --mar-titlebar-height: calc(var(--mar-ui-dialog-inset-top, 40px) - var(--desktop-gutter));
 }
 .desktop-frame :deep(.workbench-header) {
   background: transparent;

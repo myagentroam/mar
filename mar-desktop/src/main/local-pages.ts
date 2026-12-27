@@ -34,6 +34,8 @@ export function localPages(
     win.focus();
   }
   const localPath = join(__dirname, 'index.html');
+  const setupHeight = 190;
+  let collapsedHeight: number | undefined;
   function local(kind: 'setup' | 'downloads' | 'nodes') {
     const old = kind === 'setup' ? setup : kind === 'nodes' ? nodes : list;
     if (old) {
@@ -43,8 +45,8 @@ export function localPages(
     }
     const win = new BrowserWindow({
       width: kind === 'setup' ? 440 : kind === 'nodes' ? 680 : 480,
-      height: kind === 'setup' ? 250 : kind === 'nodes' ? 620 : 388,
-      ...(kind === 'setup' ? { useContentSize: true, minWidth: 340, minHeight: 250 } : {}),
+      height: kind === 'setup' ? setupHeight : kind === 'nodes' ? 620 : 388,
+      ...(kind === 'setup' ? { useContentSize: true, minWidth: 340, minHeight: setupHeight } : {}),
       show: false,
       backgroundColor:
         current().colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff'),
@@ -62,7 +64,7 @@ export function localPages(
     win.once('closed', () => {
       if (kind === 'setup') {
         setup = undefined;
-        originalHeight = 0;
+        collapsedHeight = undefined;
       } else if (kind === 'nodes') nodes = undefined;
       else list = undefined;
     });
@@ -101,25 +103,27 @@ export function localPages(
   ipcMain.on('local:painted', (e) => {
     if (localSender(e, list)) list?.show();
   });
-  ipcMain.handle('local:forget', (e, value) => {
-    if (localSender(e, setup) && typeof value === 'string') return history.forget(value);
-  });
-  let originalHeight = 0;
-  ipcMain.on('local:history-size', (e, rows) => {
+  ipcMain.on('local:history-height', (event, required: number) => {
     if (
       !setup ||
-      !localSender(e, setup) ||
-      !Number.isInteger(rows) ||
-      rows < 0 ||
-      rows > 5 ||
-      setup.isMaximized()
+      !localSender(event, setup) ||
+      !Number.isInteger(required) ||
+      required < 0 ||
+      required > 600
     )
       return;
+    if (setup.isMaximized() || setup.isFullScreen()) {
+      collapsedHeight = undefined;
+      return;
+    }
     const [width, height] = setup.getContentSize();
-    if (rows && !originalHeight) originalHeight = height;
-    if (originalHeight)
-      setup.setContentSize(width, Math.max(originalHeight, rows ? 270 + rows * 32 : 0));
-    if (!rows) originalHeight = 0;
+    collapsedHeight ??= height;
+    const target = Math.max(collapsedHeight, required);
+    if (!required) collapsedHeight = undefined;
+    if (height !== target) setup.setContentSize(width, target);
+  });
+  ipcMain.handle('local:forget', (e, value) => {
+    if (localSender(e, setup) && typeof value === 'string') return history.forget(value);
   });
   ipcMain.handle('local:init', (e) => {
     if (localSender(e, nodes))

@@ -1,7 +1,34 @@
-import { shallowRef, watch, type Ref } from 'vue';
+import { shallowRef, watch, watchPostEffect, type Ref } from 'vue';
 import { extensionStore } from './mini-app-store-client.js';
 import type { createMiniAppCatalogService } from './mini-app-catalog-service.js';
 import { miniAppsRoot } from './mini-app-runtime-client.js';
+
+/** Initial paint only. Consent never mounts a stylesheet before directory verification. */
+export function useInitialPalette(
+  account: Ref<string>,
+  catalog: ReturnType<typeof createMiniAppCatalogService>,
+  status: ReturnType<typeof createExtensionHost>['status'],
+  disabled: boolean,
+  identityReady?: Ref<boolean>
+) {
+  const root = document.documentElement;
+  if (root.dataset.marPalette !== 'pending') return;
+  const stop = watchPostEffect(() => {
+    if (!account.value && !identityReady?.value) return;
+    if (!disabled && account.value) {
+      const styles = catalog.extensions.selected.value.filter((t) => /\.css$/i.test(t.entry));
+      if (
+        styles.some((t) => {
+          const stage = status.value.get(t.appId);
+          return stage === 'loading' || (!stage && catalog.loading.value);
+        })
+      )
+        return;
+    }
+    root.dataset.marPalette = 'ready';
+    stop();
+  });
+}
 
 export interface ExtensionTarget {
   appId: string;

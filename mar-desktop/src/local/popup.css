@@ -22,7 +22,7 @@ button {
   background: none;
   cursor: pointer;
 }
-button:hover:not(:disabled),
+[role='menu']:not(:has(:focus-visible)) button:hover:not(:disabled),
 button:focus-visible {
   background: var(--mar-ui-overlay-row-hover);
 }

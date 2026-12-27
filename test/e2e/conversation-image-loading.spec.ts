@@ -489,6 +489,17 @@ for (const viewport of [
     const original = dialog.getByRole('button', { name: 'View original', exact: true });
     await expect.poll(() => halfSent).toBe(true);
     await expect(dialog.locator('.file-preview-surface .workspace-file-page-frame')).toHaveCount(1);
+    if (viewport.width === 1440) {
+      const panel = dialog.locator('.file-preview-surface');
+      await page.evaluate(() =>
+        document.body.style.setProperty('--mar-ui-dialog-inset-top', '40px')
+      );
+      const frame = await panel.evaluate((el) => el.getBoundingClientRect().toJSON());
+      expect(frame.top).toBe(56);
+      expect(frame.bottom).toBe(viewport.height - 16);
+      await page.evaluate(() => document.body.style.removeProperty('--mar-ui-dialog-inset-top'));
+      expect(await panel.evaluate((el) => el.getBoundingClientRect().top)).toBe(16);
+    }
     await expect(image).toBeHidden();
     await expect(original).toHaveCount(0);
     await expect(dialog.getByRole('status')).toBeVisible();

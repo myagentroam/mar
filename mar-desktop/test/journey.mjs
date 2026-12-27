@@ -10,9 +10,15 @@ import test from 'node:test';
 // No shared account, app profile, Web server or actual desktop input.
 test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) => {
   const id = randomUUID();
+  let initial = true;
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
-    res.end('<title>Fixture</title><button>Open</button>');
+    const pending = initial || req.url.includes('standaloneFile');
+    initial = false;
+    res.end(
+      (pending ? '<html data-mar-palette="pending">' : '<html>') +
+        '<title>Fixture</title><button>Open</button></html>'
+    );
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -56,6 +62,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(await nodePanel.evaluate(() => typeof window.localDesktop.connect), 'undefined');
   assert.equal(await form.evaluate(() => typeof window.localDesktop.manage), 'undefined');
   await nodePanel.close();
+  await expect(form.getByRole('combobox')).toHaveAccessibleName(/服务器地址|Server address/);
   await form.fill('input', 'file:///tmp');
   await form.click('button[type=submit]');
   await form.waitForSelector('[aria-invalid=true]');
@@ -71,6 +78,34 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
         .find((p) => p.url() === url)
     );
   assert.ok(page);
+  async function reveal(target, file) {
+    const visible = () =>
+      client.evaluate(
+        ({ BrowserWindow }, file) =>
+          BrowserWindow.getAllWindows()
+            .find((w) =>
+              file
+                ? w.webContents.getURL().includes('standaloneFile')
+                : w.webContents.getURL().endsWith('frame.html')
+            )
+            ?.isVisible(),
+        file
+      );
+    await target.waitForLoadState();
+    await target.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))
+        )
+    );
+    assert.equal(await visible(), false);
+    await target.evaluate(() => {
+      document.documentElement.style.background = '#112233';
+      document.documentElement.dataset.marPalette = 'ready';
+    });
+    await expect.poll(visible, { timeout: 1000 }).toBe(true);
+  }
+  await reveal(page, false);
   assert.deepEqual(
     await page.evaluate(() => [
       window.marDesktop.version,
@@ -109,10 +144,39 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await page.evaluate(() => {
     const w = window.open('', 'mar-file-preview');
     w.location.replace('/console?standaloneFile=1');
+    w.focus();
   });
   const child = await opened;
   await child.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
   assert.equal(await child.evaluate(() => typeof window.marDesktop), 'undefined');
+  await reveal(child, true);
+  const activeMenu = async () => {
+    const find = () =>
+      client.windows().find((w) => w.url().endsWith('/popup.html') && !w.isClosed());
+    await expect
+      .poll(async () =>
+        client.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some(
+            (w) => w.isVisible() && w.webContents.getURL().endsWith('popup.html')
+          )
+        )
+      )
+      .toBe(true);
+    await expect.poll(() => !!find()).toBe(true);
+    const menus = client.windows().filter((w) => w.url().endsWith('/popup.html'));
+    for (const menu of menus) if (await menu.evaluate(() => document.hasFocus())) return menu;
+    throw Error('No focused menu');
+  };
+  const menusHidden = async () =>
+    expect
+      .poll(() =>
+        client.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some(
+            (w) => w.isVisible() && w.webContents.getURL().endsWith('popup.html')
+          )
+        )
+      )
+      .toBe(false);
   if (process.platform === 'win32') {
     await client.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) =>
@@ -121,15 +185,14 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       win.setBounds({ x: 74, y: 82, width: 710, height: 520 });
       win.focus();
     });
-    const pinOpening = client.waitForEvent('window', { timeout: 5000 });
     await client.evaluate(({ BrowserWindow }) => {
       const web = BrowserWindow.getFocusedWindow().webContents;
       web.sendInputEvent({ type: 'keyDown', keyCode: 'Alt' });
       web.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
     });
-    const pinMenu = await pinOpening;
+    const pinMenu = await activeMenu();
     await pinMenu.getByRole('menuitemcheckbox').click({ timeout: 3000 });
-    await expect.poll(() => pinMenu.isClosed()).toBe(true);
+    await menusHidden();
     const shape = await client.evaluate(({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('standaloneFile')
@@ -144,6 +207,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
     const restored = await again;
     await restored.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
+    await reveal(restored, true);
     const actual = await client.evaluate(({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('standaloneFile')
@@ -178,32 +242,44 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       .context()
       .pages()
       .find((p) => p.url().startsWith('http:') && !p.isClosed());
+    await expect
+      .poll(() =>
+        client.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some(
+            (w) => w.isVisible() && w.webContents.getURL().endsWith('frame.html')
+          )
+        )
+      )
+      .toBe(true);
     await workbench.bringToFront();
-    const menuOpening = client.waitForEvent('window', { timeout: 5000 });
     await workbench.evaluate(() => window.marDesktop.showMenu());
-    const menu = await menuOpening;
+    const menu = await activeMenu();
     const opening = client.waitForEvent('window', { timeout: 5000 });
     await menu.locator('button').first().click({ timeout: 3000 });
     const panel = await opening;
     await panel.waitForURL((u) => u.hash === '#setup', { timeout: 5000 });
     return panel;
   };
-  const popupOpening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showMenu());
-  const popup = await popupOpening;
+  const popup = await activeMenu();
   await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
   await expect(popup.locator('button').first()).toHaveText(/Change server|更换服务器/);
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
   await expect(popup.locator('button:not(:has(svg))')).toHaveCount(0);
   await expect(popup.getByText(/MAR Desktop|Downloads|下载管理|Edit|编辑/)).toHaveCount(0);
-  await expect(popup.locator('button').first()).toBeFocused({ timeout: 1500 });
+  await expect(popup.locator('button:focus')).toHaveCount(0);
+  await popup.locator('button').last().hover();
+  await expect(popup.locator('button:focus-visible')).toHaveCount(0);
+  await popup.keyboard.press('ArrowDown');
+  await expect(popup.locator('button').first()).toBeFocused();
   await popup.keyboard.press('ArrowDown');
   await expect(popup.locator('button').nth(1)).toBeFocused();
   await popup.keyboard.down('Escape');
-  await expect.poll(() => popup.isClosed()).toBe(true);
-  const nodeMenuOpening = client.waitForEvent('window', { timeout: 5000 });
-  await page.evaluate(() => window.marDesktop.showMenu());
-  const nodeMenu = await nodeMenuOpening;
+  await menusHidden();
+  await page.evaluate(() => window.marDesktop.showMenu(true));
+  const nodeMenu = await activeMenu();
+  assert.equal(nodeMenu, popup);
+  await expect(nodeMenu.locator('button').first()).toBeFocused();
   const manageOpening = client.waitForEvent('window', { timeout: 5000 });
   await nodeMenu.getByRole('menuitem', { name: /Local nodes|本机节点/ }).click({ timeout: 3000 });
   const manage = await manageOpening;
@@ -211,13 +287,14 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(manage.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
   await manage.close();
   await page.bringToFront();
-  const contextOpening = client.waitForEvent('window', { timeout: 5000 });
   await page.mouse.click(300, 160, { button: 'right' });
-  const context = await contextOpening;
+  const context = await activeMenu();
+  assert.equal(context, popup);
+  await expect(context.locator('button:focus')).toHaveCount(0);
   await expect(context.locator('button')).toHaveCount(3);
   await expect(context.locator('button svg')).toHaveCount(3);
   await context.keyboard.down('Escape');
-  await expect.poll(() => context.isClosed()).toBe(true);
+  await menusHidden();
   const opening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
   const list = await opening;
@@ -256,28 +333,86 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await reset.waitForSelector('section:not([hidden])');
   assert.notEqual(await reset.evaluate(() => document.documentElement.dataset.theme), 'dark');
   await reset.close();
+  async function cancelSetup(panel) {
+    const closed = panel.waitForEvent('close', { timeout: 3000 });
+    await panel
+      .locator('#cancel')
+      .click({ timeout: 2500 })
+      .catch((error) => {
+        if (!panel.isClosed()) throw error;
+      });
+    await closed;
+  }
   const expanded = await show();
-  await expanded.locator('.history-toggle').click();
-  await expect(expanded.locator('#recent')).toBeVisible();
-  await expanded.locator('#cancel').click();
+  const addressField = expanded.getByRole('combobox');
+  const height = () => expanded.evaluate(() => innerHeight);
+  await addressField.click();
+  await expect(addressField).toHaveAttribute('aria-expanded', 'false');
+  await addressField.fill('http');
+  await expect(addressField).toHaveAttribute('aria-expanded', 'false');
+  assert.equal(await height(), 190);
+  await addressField.press('ArrowDown');
+  await expect(expanded.getByRole('option')).toHaveText(url);
+  await expect.poll(height).toBe(218);
+  await addressField.press('Escape');
+  await expect.poll(height).toBe(190);
+  await expect(addressField).toHaveValue('http');
+  await addressField.fill('file:///tmp');
+  await addressField.press('Enter');
+  await expect(addressField).toHaveAttribute('aria-invalid', 'true');
+  await expanded.locator('#connection-status').evaluate((el) => (el.style.maxWidth = '170px'));
+  await addressField.press('ArrowDown');
+  await expect(expanded.getByRole('listbox')).toBeVisible();
+  await expect
+    .poll(() =>
+      expanded.evaluate(() => {
+        const list = document.querySelector('[role=listbox]').getBoundingClientRect();
+        return (
+          list.top >= document.querySelector('input').getBoundingClientRect().bottom &&
+          list.bottom < document.querySelector('#cancel').getBoundingClientRect().top
+        );
+      })
+    )
+    .toBe(true);
+  await addressField.press('Escape');
+  await expect.poll(height).toBe(190);
+  await expanded
+    .locator('#connection-status')
+    .evaluate((el) => el.style.removeProperty('max-width'));
+  await addressField.fill(url);
+  await expanded.locator('.mar-ui-select__suffix').click();
+  await expect(expanded.getByRole('listbox')).toBeVisible();
+  await expect.poll(height).toBe(218);
+  const listBounds = await expanded.getByRole('listbox').boundingBox();
+  assert.ok(listBounds.y + listBounds.height < (await expanded.locator('#cancel').boundingBox()).y);
+  await expect(expanded.locator('#connection-status')).toBeVisible();
+  await expanded.keyboard.press('Escape');
+  await expect(expanded.getByRole('combobox')).toHaveValue(url);
+  await expanded.locator('.mar-ui-select__suffix').click();
+  await cancelSetup(expanded);
   await expect.poll(() => expanded.isClosed(), { timeout: 1500 }).toBe(true);
   const cancel = await show();
-  await cancel.locator('.history-toggle').click({ timeout: 3000 });
-  await expect(cancel.locator('#recent button:first-child')).toHaveText(url);
-  await cancel.locator('#recent .remove').click();
-  await expect(cancel.locator('.history-toggle')).toBeHidden();
+  await cancel.locator('.mar-ui-select__suffix').click({ timeout: 3000 });
+  await expect(cancel.getByRole('option')).toHaveText(url);
+  await cancel.locator('[role=option] button').click();
+  await expect(cancel.getByRole('option')).toHaveCount(0);
+  await expect(cancel.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
   assert.ok(!page.isClosed());
-  await cancel.locator('#cancel').click();
+  await cancelSetup(cancel);
   await expect.poll(() => cancel.isClosed()).toBe(true);
   assert.ok(!page.isClosed());
   await page.reload();
   const change = await show();
   await change.waitForSelector('input', { timeout: 5000 });
-  await expect(change.locator('.history-toggle')).toBeHidden({ timeout: 1500 });
+  await expect(change.locator('.mar-ui-select__suffix')).toBeHidden();
+  await change.getByRole('combobox').click();
+  await expect(change.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
+  await expect(change.getByRole('option')).toHaveCount(0);
+
   assert.equal(await change.inputValue('input'), url);
   const next = url.replace('/console', '/');
   await change.fill('input', next);
-  await change.click('button[type=submit]');
+  await change.locator('input').press('Enter');
   const selectedPage = () =>
     client
       .context()
@@ -291,8 +426,12 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const switchTo = async (target, fromHistory = false) => {
     const setup = await show();
     if (fromHistory) {
-      await expect(setup.locator('#recent button:first-child')).toHaveCount(2);
-      await setup.locator('.history-toggle').click();
+      await setup.locator('.mar-ui-select__suffix').click();
+      await expect(setup.getByRole('option')).toHaveCount(2);
+      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(244);
+      await setup.getByRole('combobox').fill('other/console');
+      await expect(setup.getByRole('option')).toHaveCount(1);
+      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(218);
       await setup.getByText(target, { exact: true }).click({ timeout: 3000 });
     } else {
       await setup.fill('input', target);
@@ -341,6 +480,78 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     assert.equal(await restored.evaluate(() => Notification.permission), 'granted');
     assert.equal(await restored.evaluate(() => Notification.requestPermission()), 'granted');
   }
+});
+test('only a successful retry enters the server history', { timeout: 20000 }, async (t) => {
+  const id = randomUUID();
+  const server = createServer((req, res) => {
+    if (req.url === '/offline/console') return req.socket.destroy();
+    if (req.url === '/busy/console') {
+      res.writeHead(503, { 'content-type': 'text/html' });
+      // Keep DOMContentLoaded pending while the retry form takes focus.
+      res.write('<html><body>Busy');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<title>Server</title>');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const root = 'http://127.0.0.1:' + server.address().port;
+  const client = await _electron.launch({
+    executablePath: createRequire(import.meta.url)('electron'),
+    args: [resolve(import.meta.dirname, '..')],
+    env: { ...process.env, MAR_TEST_RUN_ID: id }
+  });
+  const dir = await client.evaluate(({ app }) => app.getPath('userData'));
+  t.after(async () => {
+    await client.close();
+    if (dir.endsWith(id)) await rm(dir, { recursive: true, force: true });
+  });
+  let setup = await client.firstWindow();
+  const saved = async () =>
+    JSON.parse(
+      await readFile(join(dir, 'windows.json'), 'utf8').catch((e) => {
+        if (e.code === 'ENOENT') return '{}';
+        throw e;
+      })
+    );
+  for (const path of ['/offline/console', '/busy/console']) {
+    await setup.fill('input', root + path);
+    const retry = client.waitForEvent('window', {
+      predicate: async (w) => {
+        await w.waitForLoadState();
+        return w.url().endsWith('#setup');
+      },
+      timeout: 5000
+    });
+    await setup.keyboard.press('Enter').catch((e) => {
+      if (!setup.isClosed()) throw e;
+    });
+    setup = await retry;
+    await expect(setup.locator('button[type=submit]')).toHaveText(/Retry|重试/);
+    await expect(setup.locator('.mar-ui-select__suffix')).toBeHidden();
+    await expect
+      .poll(() =>
+        client.evaluate(({ BrowserWindow }) => {
+          const windows = BrowserWindow.getAllWindows();
+          return (
+            windows.some((w) => w.webContents.getURL().endsWith('frame.html') && w.isVisible()) &&
+            windows.some((w) => w.webContents.getURL().endsWith('#setup') && w.isFocused())
+          );
+        })
+      )
+      .toBe(true);
+    assert.equal((await saved()).address, undefined);
+    assert.deepEqual((await saved()).recent ?? [], []);
+  }
+  const url = root + '/console';
+  await setup.fill('input', url);
+  await setup.keyboard.press('Enter').catch((e) => {
+    if (!setup.isClosed()) throw e;
+  });
+  await expect.poll(async () => (await saved()).address).toBe(url);
+  assert.deepEqual((await saved()).recent, [url]);
 });
 import { createServer as secureServer } from 'node:https';
 import { execFileSync, spawn } from 'node:child_process';

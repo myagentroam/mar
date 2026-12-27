@@ -29,8 +29,8 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
           version: 1,
           desktopVersion: '0.20.0',
           platform: 'win32',
-          showMenu: () => {
-            document.documentElement.dataset.action = 'menu';
+          showMenu: (keyboard: boolean) => {
+            document.documentElement.dataset.action = keyboard ? 'keyboard-menu' : 'menu';
           },
           watchDownloads: (notify: (status: unknown) => void) => {
             Object.assign(window, { notify });
@@ -45,7 +45,15 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
         }
       })
     );
+    await page.route('**/new-session-group.html?docs', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: (await response.text()).replace('<html ', '<html data-mar-palette="pending" ')
+      });
+    });
     await page.goto(url);
+    await expect(page.locator('html')).toHaveAttribute('data-mar-palette', 'ready');
     await expect(shell).toHaveClass(/desktop-frame/);
     await expect(page.locator('html')).toHaveAttribute('data-fused', 'true');
     await expect(page.locator('html')).toHaveAttribute('data-page-color', /^#[a-f0-9]{6}$/i);
@@ -78,6 +86,8 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     const downloads = toolbar.getByRole('button', { name: '下载管理' });
     await menu.click({ timeout: 3000 });
     await expect(page.locator('html')).toHaveAttribute('data-action', 'menu');
+    await menu.press('Enter');
+    await expect(page.locator('html')).toHaveAttribute('data-action', 'keyboard-menu');
     await downloads.click();
     await expect(page.locator('html')).toHaveAttribute('data-action', 'downloads');
     const quick = toolbar.getByRole('button', { name: '快速打开' });
@@ -153,7 +163,12 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await expect(downloads.locator('.download-start')).toHaveCount(0);
     await expect(badge).toHaveCount(0);
     await quick.click();
-    await expect(page.getByRole('dialog')).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    expect(await dialog.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(
+      bottom
+    );
+    await expect(dialog.locator('[data-mar-dialog-panel]')).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Escape');
     await expect(quick).toBeFocused();
     await page.evaluate(async () => {

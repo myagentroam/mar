@@ -8,7 +8,7 @@
     />
     <title>MAR Desktop</title>
     <link rel="stylesheet" href="theme.css" />
-    <link rel="stylesheet" href="surface-chrome.css" />
+    <link rel="stylesheet" href="page.css" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="native-actions.css" />
     <script src="page.js" defer></script>
@@ -16,20 +16,13 @@
   <body>
     <main>
       <h1>
-        <img src="logo.png" alt="" width="28" height="28" />MAR Desktop<span id="version"></span>
+        <img src="logo.png" alt="" width="22" height="22" />MAR Desktop<span id="version"></span>
       </h1>
-      <form hidden novalidate id="setup" aria-describedby="setup-intro">
+      <form class="mar-ui-form" hidden novalidate id="setup">
         <p id="setup-intro"></p>
-        <label for="address"></label>
-        <input
-          id="address"
-          type="url"
-          required
-          aria-invalid="false"
-          spellcheck="false"
-          autocomplete="off"
-        />
         <p role="status" id="connection-status"></p>
+        <label for="address"></label>
+        <div id="server-address"></div>
         <footer><button type="button" id="cancel"></button><button type="submit"></button></footer>
       </form>
       <p role="status" id="status"></p>

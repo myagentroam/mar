@@ -1,4 +1,4 @@
-import { popup, type Command } from './popup.ts';
+import { prepareMenu, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
 import { app, BrowserWindow, Menu, session, type WebContents } from 'electron';
@@ -8,7 +8,13 @@ import { localPages } from './local-pages.ts';
 import { installBridge } from './bridge.ts';
 import { messages } from '../messages.ts';
 import { workbench, serverAddress, serverRoot, type Palette } from './policy.ts';
-import { guardNavigation, permissions, confirm, configureTransport } from './navigation.ts';
+import {
+  showAfterPaint,
+  guardNavigation,
+  permissions,
+  confirm,
+  configureTransport
+} from './navigation.ts';
 import { preferences } from './preferences.ts';
 import { downloads } from './downloads.ts';
 import { createFrame } from './frame.ts';
@@ -78,7 +84,7 @@ function start() {
     if (child) child.close();
     else main?.web.close({ waitForBeforeUnload: true });
   }
-  function showMenu(win: BrowserWindow, web: WebContents) {
+  function showMenu(win: BrowserWindow, web: WebContents, keyboard = false) {
     const commands: Command[] = [
       { icon: 'connection', label: t.change, click: () => local('setup') },
       { icon: 'node', label: nodeLabels[locale].title, click: () => local('nodes') },
@@ -93,7 +99,7 @@ function start() {
       null,
       { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
     ];
-    popup(win, web, commands, colors);
+    void prepareMenu(win)(web, commands, colors, undefined, keyboard);
   }
   function attach(win: BrowserWindow, web: WebContents, key: string) {
     contextMenu(web, t, () => colors, win);
@@ -106,7 +112,7 @@ function start() {
         alt = false;
         if (win.isFocused()) {
           event.preventDefault();
-          showMenu(win, web);
+          showMenu(win, web, true);
         }
       }
     });
@@ -144,29 +150,44 @@ function start() {
     permissions(ses, address, t, web, prefs.notifications(key));
     const remember = prefs.track(win, key + 'main');
     attach(win, web, key);
+    function connectionFailed() {
+      if (main !== frame || closing || win.isDestroyed()) return;
+      failed = true;
+      // Settle first-paint presentation before the retry window takes focus.
+      if (!win.isVisible()) win.showInactive();
+      local('setup');
+    }
     function resetDocument() {
       frame.layout(false);
       publishAppearance();
     }
-    web.on('did-navigate', resetDocument);
+    // Chromium also finishes error documents at the requested URL. Only a
+    // successful main-frame response can become a startup address.
+    let loaded = false;
+    web.on('did-navigate', (_, url, status) => {
+      resetDocument();
+      loaded = status >= 200 && status < 300;
+      if (status >= 400 && workbench(address, url)) connectionFailed();
+    });
+    web.on('did-fail-load', (_, code, _message, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) loaded = false;
+    });
     web.on('did-navigate-in-page', (_, url, isMainFrame) => {
       if (isMainFrame && !workbench(address, url)) resetDocument();
     });
     // Reloading the current page must not restore a forgotten server.
     let recorded = false;
     web.on('did-finish-load', () => {
-      if (workbench(address, web.getURL())) {
-        if (!recorded) prefs.remember(address);
+      if (loaded && workbench(address, web.getURL())) {
+        if (!recorded) {
+          prefs.remember(address);
+          prepareMenu(win);
+        }
         recorded = true;
         failed = false;
       }
     });
-    web.on('render-process-gone', () => {
-      if (!closing) {
-        failed = true;
-        local('setup');
-      }
-    });
+    web.on('render-process-gone', connectionFailed);
     web.on('page-title-updated', (_, title) => win.setTitle(title + ' — MAR Desktop'));
     web.on('destroyed', () => {
       if (!win.isDestroyed()) {
@@ -192,14 +213,10 @@ function start() {
       closing = false;
       next?.();
     });
-    win.show();
-    web.focus();
+    showAfterPaint(win, web);
     pages.setup?.close();
     void web.loadURL(address).catch((error) => {
-      if (main === frame && !closing && error.code !== 'ERR_ABORTED') {
-        failed = true;
-        local('setup');
-      }
+      if (error.code !== 'ERR_ABORTED') connectionFailed();
     });
   }
   Menu.setApplicationMenu(null);

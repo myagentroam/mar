@@ -1,105 +1,125 @@
-import type { Messages } from '../messages.ts';
-declare const CHEVRON_ICON: string;
-declare const CLOSE_ICON: string;
-/** History belongs only to the local connection form. Selection uses the normal submit guard. */
+import { computed, createApp, h, nextTick, ref, shallowRef, watch } from 'vue';
+import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
+import { MarIconGraphic } from '@myagentroam/mar-ui/icons';
+import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
+import en from '@myagentroam/mar-ui/locale/en';
+import zh from '@myagentroam/mar-ui/locale/zh-cn';
+import type { LocalState } from './page.ts';
+
+/** Free text belongs to the form; choosing a saved server uses the same guarded submit path. */
 export function serverHistory(
-  input: HTMLInputElement,
-  addresses: string[],
-  t: Messages,
-  forget: (address: string) => Promise<string[]>,
-  resize: (rows: number) => void
+  form: HTMLFormElement,
+  state: LocalState,
+  forget: (value: string) => Promise<string[]>,
+  resize: (height: number) => void
 ) {
-  const trigger = document.createElement('button'),
-    panel = document.createElement('div');
-  trigger.type = 'button';
-  trigger.className = 'history-toggle';
-  trigger.setAttribute('aria-label', t.recent);
-  trigger.setAttribute('aria-controls', 'recent');
-  trigger.setAttribute('aria-expanded', 'false');
-  panel.id = 'recent';
-  panel.className = 'mar-compact-overlay';
-  panel.hidden = true;
-  panel.setAttribute('role', 'group');
-  panel.setAttribute('aria-label', t.recent);
-  const field = document.createElement('div');
-  field.className = 'address-field';
-  input.before(field);
-  field.append(input, trigger, panel);
-  field.style.setProperty('--chevron', 'url("' + CHEVRON_ICON + '")');
-  field.style.setProperty('--remove', 'url("' + CLOSE_ICON + '")');
-  function toggle(open: boolean) {
-    if (open !== panel.hidden) return;
-    trigger.setAttribute('aria-expanded', String(open));
-    panel.hidden = !open;
-    resize(open ? Math.min(5, addresses.length) : 0);
-  }
-  function render() {
-    field.style.setProperty('--history-height', Math.min(addresses.length, 5) * 32 + 12 + 'px');
-    panel.replaceChildren();
-    trigger.hidden = !addresses.length;
-    for (const [i, address] of addresses.entries()) {
-      const row = document.createElement('div'),
-        select = document.createElement('button'),
-        remove = document.createElement('button');
-      select.type = remove.type = 'button';
-      select.textContent = select.title = address;
-      remove.className = 'remove';
-      remove.setAttribute('aria-label', t.removeRecent + ' ' + address);
-      remove.title = t.removeRecent;
-      select.onclick = () => {
-        toggle(false);
-        input.value = address;
-        input.dispatchEvent(new Event('input'));
-        input.form!.requestSubmit();
+  const mount = form.querySelector<HTMLElement>('#server-address')!;
+  const draft = ref(state.address);
+  const recent = shallowRef(state.recent ?? []);
+  const locales = { 'en-US': en, 'zh-CN': zh };
+  const app = createApp({
+    setup() {
+      const select = shallowRef<{ expanded: boolean }>();
+      const filter = ref('');
+      const matches = computed(() =>
+        recent.value.filter((url) => url.toLowerCase().includes(filter.value))
+      );
+      // Outside pointerdown dismisses the popup before the footer receives its click.
+      const pressing = ref(false);
+      const footer = form.querySelector('footer')!;
+      window.addEventListener(
+        'pointerdown',
+        (event) => {
+          pressing.value = event.target instanceof Node && footer.contains(event.target);
+        },
+        true
+      );
+      const release = () => {
+        pressing.value = false;
       };
-      remove.onclick = async () => {
-        addresses = await forget(address);
-        render();
-        if (!addresses.length) {
-          toggle(false);
-          input.focus();
-          return;
+      window.addEventListener('pointerup', () => {
+        if (pressing.value) setTimeout(release, 0);
+      });
+      window.addEventListener('pointercancel', release);
+      window.addEventListener('blur', release);
+      watch(
+        () => select.value?.expanded,
+        (open) => {
+          if (!open) filter.value = '';
+          // Start with the newest entry. Keyboard navigation reveals its active row after render.
+          else mount.querySelector('[role=listbox] > div')!.scrollTop = 0;
         }
-        if (!panel.hidden) {
-          resize(Math.min(5, addresses.length));
-          panel.children[Math.min(i, addresses.length - 1)]?.querySelector('button')?.focus();
-        }
-      };
-      row.append(select, remove);
-      panel.append(row);
+      );
+      // Measure the layout, not the current viewport: feedback can wrap and the
+      // popover can still be clipped or flipped before the native window grows.
+      function fitHistory() {
+        if (pressing.value) return;
+        if (!select.value?.expanded) return resize(0);
+        const list = mount.querySelector<HTMLElement>('[role=listbox]')!;
+        const content = list.firstElementChild!;
+        const style = getComputedStyle(content);
+        const inset = parseFloat(style.paddingBlockStart) + parseFloat(style.paddingBlockEnd);
+        const row = content.querySelector<HTMLElement>('[role=option]');
+        if (!row) return resize(0);
+        const cap = inset + 6 * row.offsetHeight;
+        const panel =
+          Math.min(content.scrollHeight, cap) + list.offsetHeight - content.clientHeight;
+        const bottom = mount.getBoundingClientRect().bottom + window.scrollY;
+        const padding = parseFloat(getComputedStyle(form.parentElement!).paddingBottom);
+        resize(Math.ceil(bottom + panel + footer.offsetHeight + padding));
+      }
+      const observer = new ResizeObserver(() => {
+        if (select.value?.expanded) fitHistory();
+      });
+      observer.observe(form.querySelector('[role=status]')!);
+      observer.observe(footer);
+      watch([pressing, () => select.value?.expanded, matches], fitHistory, { flush: 'post' });
+      return () =>
+        h(
+          MarSelect,
+          {
+            ref: select,
+            id: 'address',
+            filterable: true,
+            remote: true,
+            placeholder: '',
+            required: true,
+            spellcheck: false,
+            draft: draft.value,
+            'onUpdate:draft': (value: string) => {
+              draft.value = value;
+              if (select.value?.expanded) filter.value = value.toLowerCase();
+            },
+            onChange: (value: string) => {
+              draft.value = value;
+              void nextTick(() => form.requestSubmit());
+            }
+          },
+          () =>
+            matches.value.map((url) =>
+              h(MarOption, { key: url, value: url }, () => [
+                h('span', { class: 'server-url', title: url }, url),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    tabindex: -1,
+                    class: 'mar-icon-action mar-icon-button',
+                    title: state.t.removeRecent,
+                    'aria-label': state.t.removeRecent + ' ' + url,
+                    onClick: async (e: MouseEvent) => {
+                      e.stopPropagation();
+                      recent.value = await forget(url);
+                    }
+                  },
+                  [h(MarIconGraphic, { name: 'close', size: 14 })]
+                )
+              ])
+            )
+        );
     }
-  }
-  render();
-  trigger.onclick = () => toggle(panel.hidden);
-  field.addEventListener('keydown', (e) => {
-    if (e.isComposing || !addresses.length) return;
-    if (e.key === 'Escape' && !panel.hidden) {
-      e.preventDefault();
-      e.stopPropagation();
-      toggle(false);
-      input.focus();
-      return;
-    }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    toggle(true);
-    const buttons = Array.from(panel.querySelectorAll<HTMLButtonElement>('button:first-child'));
-    const index = buttons.findIndex((b) => b.parentElement?.contains(document.activeElement));
-    buttons[
-      e.key === 'ArrowDown'
-        ? (index + 1) % buttons.length
-        : index <= 0
-          ? buttons.length - 1
-          : index - 1
-    ]?.focus();
   });
-  input.addEventListener('input', () => toggle(false));
-  // Do not move the footer between pointerdown and click.
-  document.addEventListener('click', (e) => {
-    if (!field.contains(e.target as Node)) toggle(false);
-  });
-  document.addEventListener('keyup', (e) => {
-    if (e.key === 'Tab' && !field.contains(document.activeElement)) toggle(false);
-  });
-  window.addEventListener('blur', () => toggle(false));
+  app.provide(marUiLocaleKey, shallowRef(locales[state.locale]));
+  app.mount(mount);
+  return mount.querySelector('input')!;
 }

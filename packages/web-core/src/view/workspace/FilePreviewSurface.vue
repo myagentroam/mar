@@ -85,7 +85,7 @@ defineExpose({ close, cancelClose, focusClose: () => dialog.value?.focusClose() 
   --preview-bottom: max(16px, env(safe-area-inset-bottom, 0px));
   display: flex;
   width: min(1440px, calc(100vw - var(--preview-left) - var(--preview-right)));
-  height: min(960px, calc(100dvh - var(--preview-top) - var(--preview-bottom)));
+  height: min(960px, calc(100% - var(--preview-top) - var(--preview-bottom)));
   min-width: 0;
   min-height: 0;
   flex-direction: column;
@@ -149,7 +149,7 @@ defineExpose({ close, cancelClose, focusClose: () => dialog.value?.focusClose() 
     --floating-actions-safe-right: 0px;
     --floating-actions-safe-bottom: 0px;
     width: 100%;
-    height: 100dvh;
+    height: 100%;
     margin: 0;
     left: 0;
     top: 0;

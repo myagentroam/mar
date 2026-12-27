@@ -1,3 +1,4 @@
+import './first-paint.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { contextBridge, ipcRenderer } from 'electron';
 import { workbench } from '../main/policy.ts';
@@ -16,7 +17,7 @@ if (process.isMainFrame && server && workbench(server, location.href))
     ...(process.platform === 'win32' && process.arch === 'x64'
       ? { showNodes: () => ipcRenderer.send('desktop:nodes') }
       : {}),
-    showMenu: () => ipcRenderer.send('desktop:menu'),
+    showMenu: (keyboard = false) => ipcRenderer.send('desktop:menu', keyboard === true),
     watchDownloads: (notify: (status: DownloadStatus) => void) => {
       const receive = (_: Electron.IpcRendererEvent, status: DownloadStatus) => notify(status);
       ipcRenderer.on('desktop:download-status', receive);

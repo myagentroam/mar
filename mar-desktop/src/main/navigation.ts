@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { dialog, shell, type Session, type BrowserWindow, type WebContents } from 'electron';
 import { browserPreview, inside, workbench, isMarCertificate, serverRoot } from './policy.ts';
 import type { Messages } from '../messages.ts';
@@ -19,6 +20,28 @@ export function confirm(t: Messages, message: string, yes = t.leave, no = t.stay
     }) === 1
   );
 }
+/** Never strand a window on a stalled network, failed script or unsupported document. */
+export function showAfterPaint(win: BrowserWindow, web: WebContents) {
+  const timeout = setTimeout(show, 2000);
+  function cleanup() {
+    clearTimeout(timeout);
+    web.ipc.off('desktop:painted', painted);
+    win.off('closed', cleanup);
+    win.off('show', cleanup);
+  }
+  function show() {
+    cleanup();
+    if (!win.isDestroyed() && !web.isDestroyed()) win.show();
+  }
+  function painted(event: Electron.IpcMainEvent) {
+    if (event.senderFrame === web.mainFrame) show();
+  }
+  web.ipc.on('desktop:painted', painted);
+  win.once('closed', cleanup);
+  win.once('show', cleanup);
+}
+const fileWindow = (name: string) => /^mar-(?:chat-)?file-preview(?:$|:)/.test(name);
+
 /** Cross-site authentication may redirect over HTTPS, but it never receives a native bridge. */
 export function guardNavigation(
   contents: WebContents,
@@ -37,7 +60,7 @@ export function guardNavigation(
   contents.on('will-prevent-unload', (event) => {
     if (confirm(t, t.unsaved)) event.preventDefault();
   });
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url, frameName }) => {
     const blank = url === 'about:blank' || url === '';
     if (!inside(address, contents.getURL()) || (!blank && !inside(address, url))) {
       if (
@@ -52,7 +75,12 @@ export function guardNavigation(
       action: 'allow',
       overrideBrowserWindowOptions: {
         autoHideMenuBar: true,
-        webPreferences: { ...isolated, session: contents.session, preload: '' }
+        show: !fileWindow(frameName),
+        webPreferences: {
+          ...isolated,
+          session: contents.session,
+          preload: fileWindow(frameName) ? join(__dirname, 'first-paint.cjs') : ''
+        }
       }
     };
   });
@@ -79,6 +107,7 @@ export function guardNavigation(
         );
       });
     }
+    if (fileWindow(details.frameName)) showAfterPaint(win, win.webContents);
     child(win, kind);
   });
 }

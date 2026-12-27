@@ -79,7 +79,17 @@ const activeValue = computed(() => active.value?.value);
 const pointerDriven = ref(false);
 // WebKit can keep :active after Space is released on a different control.
 const spaceDown = ref(false);
-const query = ref('');
+// A controlled draft keeps free text on blur; ordinary selects still discard their filter.
+const draft = defineModel<string>('draft');
+const filter = ref('');
+const editable = computed(() => props.filterable && !props.multiple && draft.value !== undefined);
+const query = computed({
+  get: () => (editable.value ? draft.value! : filter.value),
+  set: (value: string) => {
+    if (editable.value) draft.value = value;
+    else filter.value = value;
+  }
+});
 const normalizedQuery = computed(() => query.value.toLocaleLowerCase());
 const selectedValues = computed<readonly OptionValue[]>(() => {
   const value = props.modelValue;
@@ -133,11 +143,18 @@ const {
   show: showCollapsedTags,
   close: closeCollapsedTags
 } = usePopup(() => {}, { arrow: false });
-const { open, show, close } = usePopup(() => {
-  active.value = undefined;
-  pointerDriven.value = false;
-  query.value = '';
-});
+const { open, show, close } = usePopup(
+  () => {
+    active.value = undefined;
+    pointerDriven.value = false;
+    if (!editable.value) query.value = '';
+  },
+  {
+    get arrow() {
+      return !editable.value;
+    }
+  }
+);
 
 // v-model commits composed input as a whole. Closing also resets the remote filter.
 watch(query, (text) => {
@@ -371,6 +388,7 @@ function expand(key?: string) {
       ? items.at(key === 'ArrowUp' || key === 'End' ? -1 : 0)
       : current;
   closeCollapsedTags();
+  if (editable.value && !items.length) return;
   show(field.value, list.value);
   if (open.value) void nextTick(revealActive);
 }
@@ -412,6 +430,10 @@ function move(key: string) {
 function onKey(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey)
     return;
+  if (editable.value && event.key === 'Enter' && (!open.value || !active.value)) {
+    close();
+    return;
+  }
   if (event.key === 'Tab') {
     close();
     return;
@@ -453,14 +475,15 @@ function onKey(event: KeyboardEvent) {
 function onQueryInput(event: Event) {
   if ((event as InputEvent).isComposing) return;
   pointerDriven.value = false;
-  if (!open.value) expand();
+  if (!editable.value && !open.value) expand();
 }
 
 function onFieldClick(event: MouseEvent) {
   if (
     controlDisabled.value ||
     !(event.target instanceof Element) ||
-    event.target.closest('button, input')
+    event.target.closest('button, input') ||
+    (editable.value && !event.target.closest('.mar-ui-select__suffix'))
   )
     return;
   event.preventDefault();
@@ -480,6 +503,10 @@ watch(
   [query, available],
   ([text, items], [previous]) => {
     if (!open.value) return;
+    if (editable.value && !items.length) {
+      close();
+      return;
+    }
     if (text === previous && active.value && items.includes(active.value)) return;
     const ordered = orderedAvailable();
     active.value = props.defaultFirstOption
@@ -546,7 +573,7 @@ watch(controlDisabled, (disabled) => {
           "
           :class="{ 'mar-ui-select__trigger--selected': !multiple && hasSingleValue && !open }"
           @input="onQueryInput"
-          @click="!open && expand()"
+          @click="!editable && !open && expand()"
           @keydown="onKey"
         />
         <button
@@ -626,7 +653,7 @@ watch(controlDisabled, (disabled) => {
           <span :id="`${id}-clear-label`" hidden>{{ locale.clear }}</span>
         </template>
       </div>
-      <span class="mar-ui-select__suffix">
+      <span v-if="!editable || choices.size || loading || canClear" class="mar-ui-select__suffix">
         <button
           v-if="canClear"
           type="button"

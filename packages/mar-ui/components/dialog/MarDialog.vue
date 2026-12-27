@@ -366,9 +366,9 @@ defineExpose({
 }
 .mar-ui-dialog-overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--mar-ui-dialog-inset-top, 0px) 0 0;
   inline-size: 100%;
-  block-size: 100%;
+  block-size: auto;
   max-inline-size: none;
   max-block-size: none;
   margin: 0;
@@ -442,7 +442,7 @@ defineExpose({
   --mar-ui-dialog-top-gap: max(16px, 15vh, env(safe-area-inset-top, 0px));
   --mar-ui-dialog-bottom-gap: max(16px, env(safe-area-inset-bottom, 0px));
   --mar-ui-dialog-padding: clamp(16px, 2vw, 20px);
-  max-block-size: calc(100dvh - var(--mar-ui-dialog-top-gap) - var(--mar-ui-dialog-bottom-gap));
+  max-block-size: calc(100% - var(--mar-ui-dialog-top-gap) - var(--mar-ui-dialog-bottom-gap));
   max-inline-size: calc(100vw - 32px);
   margin-block: var(--mar-ui-dialog-top-gap) var(--mar-ui-dialog-bottom-gap);
   overflow: hidden;
@@ -465,8 +465,8 @@ defineExpose({
 }
 .mar-ui-dialog.is-fullscreen {
   inline-size: 100%;
-  max-block-size: 100dvh;
-  block-size: 100dvh;
+  max-block-size: 100%;
+  block-size: 100%;
   border-radius: 0;
 }
 .mar-ui-dialog.is-fullscreen > .mar-ui-dialog__body {

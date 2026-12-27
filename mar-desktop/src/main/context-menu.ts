@@ -1,4 +1,4 @@
-import { popup, type Command } from './popup.ts';
+import { prepareMenu, type Command } from './popup.ts';
 import type { Palette } from './policy.ts';
 import { BrowserWindow, screen, clipboard, type WebContents } from 'electron';
 import type { Messages } from '../messages.ts';
@@ -66,6 +66,6 @@ export function contextMenu(
     }
     const owner = parent ?? BrowserWindow.fromWebContents(web);
     if (items.length && owner?.isFocused())
-      popup(owner, web, items, palette(), screen.getCursorScreenPoint());
+      void prepareMenu(owner)(web, items, palette(), screen.getCursorScreenPoint());
   });
 }

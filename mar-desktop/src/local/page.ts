@@ -6,7 +6,6 @@ import type { Palette } from '../main/policy.ts';
 import type { Entry } from '../download-entry.ts';
 declare const CLOSE_ICON: string;
 declare const FOLDER_ICON: string;
-declare const DOWNLOAD_ICON: string;
 declare const DOCUMENT_ICON: string;
 export interface LocalState {
   locale: keyof typeof nodeLabels;
@@ -22,8 +21,8 @@ const host = (
   window as Window & {
     localDesktop?: NodeHost & {
       showNodes(): void;
+      historyHeight(height: number): void;
       forget(value: string): Promise<string[]>;
-      resizeHistory(rows: number): void;
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
       painted(): void;
@@ -47,6 +46,7 @@ function applyTheme(colors?: Palette) {
   for (const [key, value] of Object.entries({
     'bg-page': colors?.page,
     'bg-panel': colors?.panel,
+    'overlay-surface': colors?.panel,
     'text-primary': colors?.text,
     'control-primary-bg': colors?.accent
   }))
@@ -72,7 +72,6 @@ async function start() {
     document.querySelector('h1')!.remove();
     document.title = t.downloads;
     document.querySelector('main')!.className = 'downloads';
-    document.documentElement.style.setProperty('--download-icon', 'url("' + DOWNLOAD_ICON + '")');
     const section = document.querySelector('section')!;
     section.hidden = false;
     function render({ entries, colors }: LocalState) {
@@ -158,7 +157,6 @@ async function start() {
     return;
   }
   const form = document.querySelector('form')!,
-    input = document.querySelector('input')!,
     button = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
   applyTheme(palette);
   document.getElementById('version')!.textContent = 'v' + state.version;
@@ -170,26 +168,27 @@ async function start() {
   });
   const nodes = document.createElement('button');
   nodes.type = 'button';
-  nodes.className = 'setup-nodes';
+  nodes.className = 'setup-nodes mar-text-action';
   nodes.textContent = nodeLabels[state.locale].title;
   nodes.onclick = () => host.showNodes();
   form.querySelector('footer')!.prepend(nodes);
-  document.getElementById('setup-intro')!.textContent = t.setupIntro;
+  const intro = document.getElementById('setup-intro')!;
+  intro.textContent = t.setupIntro;
   form.hidden = false;
   form.querySelector('label')!.textContent = t.server;
   const hint = address && !failed ? t.switching : '';
   function feedback(message: string, error = false) {
+    intro.hidden = !!message;
+    input.setAttribute('aria-describedby', message ? status.id : intro.id);
     status.textContent = message;
     status.classList.toggle('error', error);
   }
-  serverHistory(input, state.recent ?? [], t, host.forget, host.resizeHistory);
-  input.value = address;
+  const input = serverHistory(form, state, host.forget, host.historyHeight);
   input.focus();
   button.textContent = failed ? t.retry : t.connect;
   feedback(failed ? t.failed : hint, failed);
   input.oninput = () => {
     input.setAttribute('aria-invalid', 'false');
-    input.removeAttribute('aria-describedby');
     feedback(hint);
     button.textContent = t.connect;
   };
@@ -202,7 +201,6 @@ async function start() {
       feedback(error ? t[error] : hint, !!error);
       if (error === 'invalid') {
         input.setAttribute('aria-invalid', 'true');
-        input.setAttribute('aria-describedby', status.id);
         input.focus();
       }
     } catch {

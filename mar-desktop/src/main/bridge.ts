@@ -10,7 +10,7 @@ export function installBridge(
     colors?: Palette;
     files?: { status(): DownloadStatus };
   },
-  showMenu: (win: Electron.BrowserWindow, web: Electron.WebContents) => void,
+  showMenu: (win: Electron.BrowserWindow, web: Electron.WebContents, keyboard: boolean) => void,
   publish: (colors?: Palette) => void,
   showDownloads: () => void,
   showNodes: () => void
@@ -24,9 +24,9 @@ export function installBridge(
     )
       return main;
   }
-  ipcMain.on('desktop:menu', (e) => {
+  ipcMain.on('desktop:menu', (e, keyboard) => {
     const frame = allowed(e);
-    if (frame?.win.isFocused()) showMenu(frame.win, frame.web);
+    if (frame?.win.isFocused()) showMenu(frame.win, frame.web, keyboard === true);
   });
   ipcMain.on('desktop:download-snapshot', (e) => {
     if (allowed(e)) e.reply('desktop:download-status', current().files?.status());

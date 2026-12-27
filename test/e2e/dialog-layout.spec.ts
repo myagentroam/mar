@@ -1067,6 +1067,7 @@ for (const kind of ['node-removal', 'mail', 'registration', 'upload', 'quick']) 
     await page.setViewportSize({ width: 390, height: 320 });
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === '/api/conversations') return route.fallback();
       if (path.endsWith('/uploads/preflight')) {
         const { files } = route.request().postDataJSON() as { files: { name: string }[] };
         await route.fulfill({

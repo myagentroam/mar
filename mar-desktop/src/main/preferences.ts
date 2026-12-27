@@ -90,7 +90,11 @@ export function preferences() {
       const bounds = previous?.bounds;
       if (bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger))
         place(bounds);
-      if (previous?.maximized) win.maximize();
+      if (previous?.maximized) {
+        // Maximizing a hidden window can expose its unpainted renderer.
+        if (win.isVisible()) win.maximize();
+        else win.once('show', () => win.maximize());
+      }
       if (previous?.pin) win.setAlwaysOnTop(true);
       function adjust() {
         if (!win.isMaximized() && !win.isFullScreen()) place(win.getBounds());
