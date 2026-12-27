@@ -19,7 +19,7 @@ export function serverHistory(
   const locales = { 'en-US': en, 'zh-CN': zh };
   const app = createApp({
     setup() {
-      const select = shallowRef<{ expanded: boolean }>();
+      const select = shallowRef<{ expanded: boolean; toggleMenu(): void }>();
       const filter = ref('');
       const matches = computed(() =>
         recent.value.filter((url) => url.toLowerCase().includes(filter.value))
@@ -37,10 +37,14 @@ export function serverHistory(
       const release = () => {
         pressing.value = false;
       };
-      window.addEventListener('pointerup', () => {
-        if (pressing.value) setTimeout(release, 0);
-      });
-      window.addEventListener('pointercancel', release);
+      window.addEventListener(
+        'pointerup',
+        () => {
+          if (pressing.value) setTimeout(release, 0);
+        },
+        true
+      );
+      window.addEventListener('pointercancel', release, true);
       window.addEventListener('blur', release);
       watch(
         () => select.value?.expanded,
@@ -50,11 +54,26 @@ export function serverHistory(
           else mount.querySelector('[role=listbox] > div')!.scrollTop = 0;
         }
       );
+      // A native resize can make the popup cover the footer or flip over the label.
+      // Dismiss instead of fighting the user's drag by expanding the window again.
+      let requiredHeight = 0;
+      let fitted = false;
+      window.addEventListener('resize', () => {
+        const field = select.value;
+        if (!field?.expanded) return;
+        // A resize from the preceding collapse can arrive after a rapid reopen.
+        if (window.innerHeight + 1 >= requiredHeight) fitted = true;
+        else if (fitted) field.toggleMenu();
+      });
       // Measure the layout, not the current viewport: feedback can wrap and the
       // popover can still be clipped or flipped before the native window grows.
       function fitHistory() {
         if (pressing.value) return;
-        if (!select.value?.expanded) return resize(0);
+        if (!select.value?.expanded) {
+          requiredHeight = 0;
+          fitted = false;
+          return resize(0);
+        }
         const list = mount.querySelector<HTMLElement>('[role=listbox]')!;
         const content = list.firstElementChild!;
         const style = getComputedStyle(content);
@@ -66,7 +85,9 @@ export function serverHistory(
           Math.min(content.scrollHeight, cap) + list.offsetHeight - content.clientHeight;
         const bottom = mount.getBoundingClientRect().bottom + window.scrollY;
         const padding = parseFloat(getComputedStyle(form.parentElement!).paddingBottom);
-        resize(Math.ceil(bottom + panel + footer.offsetHeight + padding));
+        requiredHeight = Math.ceil(bottom + panel + footer.offsetHeight + padding);
+        fitted = window.innerHeight + 1 >= requiredHeight;
+        resize(requiredHeight);
       }
       const observer = new ResizeObserver(() => {
         if (select.value?.expanded) fitHistory();

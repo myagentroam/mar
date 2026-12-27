@@ -2,9 +2,10 @@ import { iconShapes } from '@myagentroam/mar-ui/icon-shapes';
 import { build } from 'esbuild';
 import { build as buildLocalPage } from 'vite';
 import { pathToFileURL } from 'node:url';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 await mkdir('dist', { recursive: true });
+for (const ext of ['html', 'css']) await rm('dist/frame.' + ext, { force: true });
 await build({
   entryPoints: {
     main: 'src/main/main.ts',
@@ -82,14 +83,7 @@ await buildLocalPage({
 });
 await copyFile('src/main/local-node/windows.ps1', 'dist/windows.ps1');
 await copyFile('../packages/web-core/src/assets/logo-icon.png', 'dist/logo.png');
-for (const file of [
-  'index.html',
-  'style.css',
-  'frame.html',
-  'frame.css',
-  'popup.html',
-  'popup.css'
-])
+for (const file of ['index.html', 'style.css', 'popup.html', 'popup.css'])
   await copyFile('src/local/' + file, 'dist/' + file);
 await copyFile(
   createRequire(import.meta.url).resolve('@myagentroam/mar-ui/theme.css'),

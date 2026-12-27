@@ -50,7 +50,7 @@ function start() {
   function publishAppearance(value?: Palette) {
     colors = value;
     for (const child of children) child.setBackgroundColor(value?.page ?? '#1a1a1a');
-    update();
+    pages.appearance(value);
   }
   function showDownloads() {
     local('downloads');
@@ -82,7 +82,7 @@ function start() {
   function closeNext() {
     const child = children.values().next().value;
     if (child) child.close();
-    else main?.web.close({ waitForBeforeUnload: true });
+    else main?.win.close();
   }
   function showMenu(win: BrowserWindow, web: WebContents, keyboard = false) {
     const commands: Command[] = [
@@ -148,7 +148,7 @@ function start() {
     const frame = (main = createFrame(address, ses));
     const { win, web } = frame;
     permissions(ses, address, t, web, prefs.notifications(key));
-    const remember = prefs.track(win, key + 'main');
+    prefs.track(win, key + 'main');
     attach(win, web, key);
     function connectionFailed() {
       if (main !== frame || closing || win.isDestroyed()) return;
@@ -164,19 +164,22 @@ function start() {
     // Chromium also finishes error documents at the requested URL. Only a
     // successful main-frame response can become a startup address.
     let loaded = false;
+    let recorded = false;
     web.on('did-navigate', (_, url, status) => {
       resetDocument();
       loaded = status >= 200 && status < 300;
       if (status >= 400 && workbench(address, url)) connectionFailed();
     });
-    web.on('did-fail-load', (_, code, _message, _url, isMainFrame) => {
-      if (isMainFrame && code !== -3) loaded = false;
+    web.on('did-fail-load', (_, code, _message, url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return;
+      loaded = false;
+      // The initial loadURL promise no longer observes failures after a successful connection.
+      if (recorded && workbench(address, url)) connectionFailed();
     });
     web.on('did-navigate-in-page', (_, url, isMainFrame) => {
       if (isMainFrame && !workbench(address, url)) resetDocument();
     });
     // Reloading the current page must not restore a forgotten server.
-    let recorded = false;
     web.on('did-finish-load', () => {
       if (loaded && workbench(address, web.getURL())) {
         if (!recorded) {
@@ -188,24 +191,24 @@ function start() {
       }
     });
     web.on('render-process-gone', connectionFailed);
-    web.on('page-title-updated', (_, title) => win.setTitle(title + ' — MAR Desktop'));
-    web.on('destroyed', () => {
-      if (!win.isDestroyed()) {
-        remember();
-        win.destroy();
-      }
+    win.on('page-title-updated', (event, title) => {
+      event.preventDefault();
+      win.setTitle(title + ' — MAR Desktop');
     });
-    win.on('close', (e) => {
-      if (!web.isDestroyed()) {
-        e.preventDefault();
-        stop();
-      }
+    win.on('close', (event) => {
+      // Only the final close may proceed to Chromium's beforeunload guard.
+      if (closing && !children.size) return;
+      event.preventDefault();
+      if (!closing)
+        queueMicrotask(() => {
+          if (main === frame) stop();
+        });
     });
     win.once('closed', () => {
       main = undefined;
       files?.dispose();
       files = undefined;
-      colors = undefined;
+      publishAppearance();
       pages.list?.close();
       update();
       const next = afterClose;
@@ -215,7 +218,7 @@ function start() {
     });
     showAfterPaint(win, web);
     pages.setup?.close();
-    void web.loadURL(address).catch((error) => {
+    void win.loadURL(address).catch((error) => {
       if (error.code !== 'ERR_ABORTED') connectionFailed();
     });
   }

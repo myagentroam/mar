@@ -35,6 +35,8 @@ Console and the documentation center default to the language saved in your brows
 
 If your team uses MAR Desktop, find the Windows x64 installer under **MAR Desktop** in the project's [GitHub Releases](https://github.com/myagentroam/mar/releases). Check the source and digital signature before installing. You don't need a local Node. On mobile, continue using the browser's app installation option.
 
+Connect only to a server you fully trust. Desktop opens the workbench directly from that server. Reload the workbench to use an updated interface after the server is upgraded.
+
 **Use a trusted network only.** HTTP is unencrypted. Desktop accepts self-signed certificates and does not validate the configured MAR server's certificate, so it cannot confirm the server's identity that way. Verify the address and port with your administrator before signing in. Other HTTPS ports on the same host are blocked. Contact your administrator if sign-in redirects fail. Enter the full HTTP or HTTPS address without credentials, query parameters or a fragment. Select **Connect** and sign in. If the connection fails, check the address and network, then select **Retry**.
 
 After signing in, look below the product name on the left of the top toolbar for the Desktop and Server versions. Select **Quick Open** in the center to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
@@ -44,7 +46,7 @@ Select **More** (···) on the right of the toolbar or press Alt to open the me
 - **Change server**: Save your work and finish downloads first. Switching closes the current windows. Choose **More → Change server**. Enter an address and select **Connect**, or open the address dropdown and select a recent server to connect immediately. The × at the end of a row removes the saved address without signing you out. If you remove the startup address, enter it again the next time you launch Desktop.
 - **Downloads**: Select the download button next to **More**. Widen the window if the toolbar is hidden. A green dot indicates an active transfer. Open **Downloads** to check interrupted transfers and clear the red dot, cancel a download, or locate a saved file.
 
-Sign-in and extension approvals are separate from your browser. Enable system notifications for your account in Desktop. When prompted, check the server address and select **Allow**. Desktop remembers your permission when you restart or switch back to that server. Other servers need separate permission. If notifications stop, check your account and system notification settings or view notifications in the app. Console updates come from the server. Install new Desktop versions separately.
+Sign-in and extension approvals are separate from your browser. Enable system notifications for your account in Desktop. When prompted, check the server address and select **Allow**. Desktop remembers your permission when you restart or switch back to that server. Other servers need separate permission. If notifications stop, check your account and system notification settings or view notifications in the app. Install new Desktop versions separately.
 
 ### Install a local node (optional)
 

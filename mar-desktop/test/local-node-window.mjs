@@ -25,6 +25,7 @@ test('local-only installer follows event-first progress, background and removal 
           window.sendNodes({ ...state, items: state.items.map((item) => ({ ...item })) });
         window.localDesktop = {
           init: async () => ({ locale }),
+          onPalette: () => {},
           listenNodes: (f) => {
             window.sendNodes = f;
           },

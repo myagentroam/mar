@@ -1,7 +1,31 @@
 import './first-paint.ts';
 import type { DownloadStatus } from '../download-entry.ts';
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { workbench } from '../main/policy.ts';
+// Reserve the native caption strip even on login, SSO and older Console pages.
+// This isolated stylesheet grants no page API and is removed for the fused toolbar.
+if (process.isMainFrame && process.platform === 'win32') {
+  let sheet: string | undefined;
+  function caption(reserved: boolean) {
+    if (reserved && sheet === undefined) {
+      sheet = webFrame.insertCSS(
+        `
+        html { --mar-ui-dialog-inset-top:32px; box-sizing: border-box !important; padding-top: 32px !important; }
+        html::before { content: ''; position: fixed; inset: 0 0 auto; height: 32px;
+          -webkit-app-region: drag; z-index: 2147483647; }
+        body { contain: layout !important; height: calc(100dvh - 32px) !important; }
+        .console-shell { height: calc(100dvh - 32px) !important; min-height: 0 !important; }
+      `,
+        { cssOrigin: 'user' }
+      );
+    } else if (!reserved && sheet !== undefined) {
+      webFrame.removeInsertedCSS(sheet);
+      sheet = undefined;
+    }
+  }
+  ipcRenderer.on('desktop:caption', (_, reserved: boolean) => caption(reserved));
+  caption(true);
+}
 // Only fixed UI intents cross the bridge, never local paths or native command names.
 const prefix = '--mar-origin=';
 const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);

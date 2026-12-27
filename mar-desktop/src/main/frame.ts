@@ -1,15 +1,8 @@
-import {
-  app,
-  BrowserWindow,
-  WebContentsView,
-  type Session,
-  systemPreferences,
-  nativeTheme
-} from 'electron';
+import { app, BrowserWindow, type Session, systemPreferences, nativeTheme } from 'electron';
 import { join } from 'node:path';
 import { isolated } from './navigation.ts';
 import type { Palette } from './policy.ts';
-/** Keep legacy and login pages below caption controls. Resize the same view after handshake. */
+/** The server document owns the native window directly, including its persistent session. */
 export function createFrame(address: string, session: Session) {
   const overlay = process.platform === 'win32';
   const height = 32;
@@ -26,10 +19,6 @@ export function createFrame(address: string, session: Session) {
           titleBarOverlay: { height, color: '#1a1a1a', symbolColor: '#ffffff' }
         }
       : {}),
-    webPreferences: isolated
-  });
-  void win.loadFile(join(__dirname, 'frame.html'));
-  const view = new WebContentsView({
     webPreferences: {
       ...isolated,
       session,
@@ -37,19 +26,12 @@ export function createFrame(address: string, session: Session) {
       additionalArguments: ['--mar-origin=' + address, '--mar-desktop-version=' + app.getVersion()]
     }
   });
-  win.contentView.addChildView(view);
-  const web = view.webContents;
+  const web = win.webContents;
   let fused = false;
-  function resize() {
-    const { width, height: h } = win.getContentBounds();
-    const y = overlay && !fused && !win.isFullScreen() ? height : 0;
-    view.setBounds({ x: 0, y, width, height: Math.max(0, h - y) });
-  }
   function appearance(colors?: Palette) {
     const system = nativeTheme.shouldUseHighContrastColors;
     const background = system ? systemPreferences.getColor('window') : (colors?.page ?? '#1a1a1a');
     win.setBackgroundColor(background);
-    view.setBackgroundColor(background);
     if (overlay)
       win.setTitleBarOverlay({
         // The integrated toolbar includes the workbench's 8 DIP top gutter.
@@ -62,18 +44,16 @@ export function createFrame(address: string, session: Session) {
   }
   function layout(ready: boolean, colors?: Palette) {
     fused = ready;
-    resize();
+    if (overlay) syncCaption();
     appearance(colors);
   }
-  win.on('resize', resize);
-  win.on('enter-full-screen', resize);
-  win.on('leave-full-screen', resize);
-  win.on('focus', () => {
-    if (!web.isDestroyed()) web.focus();
-  });
-  win.once('closed', () => {
-    if (!web.isDestroyed()) web.close();
-  });
-  resize();
+  function syncCaption() {
+    web.send('desktop:caption', !fused && !win.isFullScreen());
+  }
+  if (overlay) {
+    win.on('enter-full-screen', syncCaption);
+    win.on('leave-full-screen', syncCaption);
+    web.on('dom-ready', syncCaption);
+  }
   return { win, web, layout, appearance };
 }

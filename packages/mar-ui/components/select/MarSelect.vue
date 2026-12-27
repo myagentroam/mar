@@ -389,7 +389,7 @@ function expand(key?: string) {
       : current;
   closeCollapsedTags();
   if (editable.value && !items.length) return;
-  show(field.value, list.value);
+  show(field.value, list.value, editable.value ? { offset: 0 } : undefined);
   if (open.value) void nextTick(revealActive);
 }
 

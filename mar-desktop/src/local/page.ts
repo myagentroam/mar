@@ -20,6 +20,7 @@ export interface LocalState {
 const host = (
   window as Window & {
     localDesktop?: NodeHost & {
+      onPalette(fn: (colors?: Palette) => void): void;
       showNodes(): void;
       historyHeight(height: number): void;
       forget(value: string): Promise<string[]>;
@@ -59,13 +60,20 @@ async function start() {
     pending = value;
   };
   if (location.hash === '#downloads') host.listen((value) => onUpdate(value));
+  let palette: Palette | undefined;
+  let received = false;
+  host.onPalette((colors) => {
+    received = true;
+    palette = colors;
+    applyTheme(colors);
+  });
   const state = await host.init();
   const { t, address, failed } = state;
   document.documentElement.lang = state.locale;
-  let palette = state.colors;
+  if (!received) palette = state.colors;
+  applyTheme(palette);
   system.addEventListener('change', () => applyTheme(palette));
   if (location.hash === '#nodes') {
-    applyTheme(palette);
     return renderNodes(host, nodeLabels[state.locale]);
   }
   if (location.hash === '#downloads') {
@@ -74,9 +82,7 @@ async function start() {
     document.querySelector('main')!.className = 'downloads';
     const section = document.querySelector('section')!;
     section.hidden = false;
-    function render({ entries, colors }: LocalState) {
-      palette = colors;
-      applyTheme(colors);
+    function render({ entries }: LocalState) {
       if (!entries.length) section.textContent = t.empty;
       else if (!section.childElementCount) section.textContent = '';
       for (const entry of entries) {
@@ -158,7 +164,6 @@ async function start() {
   }
   const form = document.querySelector('form')!,
     button = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-  applyTheme(palette);
   document.getElementById('version')!.textContent = 'v' + state.version;
   const cancel = document.getElementById('cancel')!;
   cancel.textContent = t.cancel;

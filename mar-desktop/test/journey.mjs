@@ -86,7 +86,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
             .find((w) =>
               file
                 ? w.webContents.getURL().includes('standaloneFile')
-                : w.webContents.getURL().endsWith('frame.html')
+                : w.webContents.getURL().startsWith('http:') &&
+                  !w.webContents.getURL().includes('standaloneFile')
             )
             ?.isVisible(),
         file
@@ -217,14 +218,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     assert.deepEqual(actual, shape);
     await restored.close();
   } else await child.close();
-  const offset = () =>
-    client.evaluate(
-      ({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()
-          .find((w) => w.webContents.getURL().endsWith('frame.html'))
-          .contentView.children[0].getBounds().y
-    );
-  if (process.platform === 'win32') assert.equal(await offset(), 32);
+  const offset = (target) =>
+    target.evaluate(() => parseFloat(getComputedStyle(document.documentElement).paddingTop));
+  assert.equal(
+    await client.evaluate(
+      ({ BrowserWindow }, url) =>
+        BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)?.contentView
+          .children.length,
+      url
+    ),
+    0
+  );
+  if (process.platform === 'win32') await expect.poll(() => offset(page)).toBe(32);
   await page.evaluate(() => {
     window.marDesktop.overlay(true);
     window.marDesktop.appearance({
@@ -236,7 +241,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       dark: true
     });
   });
-  assert.equal(await offset(), 0);
+  await expect.poll(() => offset(page)).toBe(0);
   const show = async () => {
     const workbench = client
       .context()
@@ -246,7 +251,10 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       .poll(() =>
         client.evaluate(({ BrowserWindow }) =>
           BrowserWindow.getAllWindows().some(
-            (w) => w.isVisible() && w.webContents.getURL().endsWith('frame.html')
+            (w) =>
+              w.isVisible() &&
+              w.webContents.getURL().startsWith('http:') &&
+              !w.webContents.getURL().includes('standaloneFile')
           )
         )
       )
@@ -285,6 +293,37 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const manage = await manageOpening;
   await manage.waitForURL((u) => u.hash === '#nodes', { timeout: 3000 });
   await expect(manage.locator('.nodes header h1')).toHaveText(/Local nodes|本机节点/);
+  const recolor = async (panel, dark) => {
+    await page.evaluate(
+      (dark) =>
+        window.marDesktop.appearance(
+          dark
+            ? {
+                page: '#112233',
+                panel: '#233445',
+                chrome: '#334455',
+                text: '#ffffff',
+                accent: '#dddddd',
+                dark
+              }
+            : {
+                page: '#f8fafc',
+                panel: '#ffffff',
+                chrome: '#ffffff',
+                text: '#161616',
+                accent: '#0055aa',
+                dark
+              }
+        ),
+      dark
+    );
+    await expect(panel.locator('body')).toHaveCSS(
+      'background-color',
+      dark ? 'rgb(17, 34, 51)' : 'rgb(248, 250, 252)'
+    );
+  };
+  await recolor(manage, false);
+  await recolor(manage, true);
   await manage.close();
   await page.bringToFront();
   await page.mouse.click(300, 160, { button: 'right' });
@@ -316,6 +355,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       )
     )
     .toBe('#112233');
+  await recolor(list, false);
+  await recolor(list, true);
   await list.close();
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
@@ -325,7 +366,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     localStorage.setItem('mar-test-profile', 'selected');
     history.pushState(null, '', '/share/sample');
   });
-  if (process.platform === 'win32') assert.equal(await offset(), 32);
+  if (process.platform === 'win32') await expect.poll(() => offset(page)).toBe(32);
   await page.evaluate(() => history.replaceState(null, '', '/console'));
   const resetOpening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
@@ -349,11 +390,45 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await addressField.click();
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
   await addressField.fill('http');
+  const checkPrimary = async () => {
+    const contrast = await expanded.locator('button[type=submit]').evaluate((button) => {
+      const css = getComputedStyle(button);
+      const luminance = (value) =>
+        value
+          .match(/\d+/g)
+          .slice(0, 3)
+          .reduce((sum, channel, index) => {
+            const x = Number(channel) / 255;
+            return (
+              sum +
+              [0.2126, 0.7152, 0.0722][index] *
+                (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+      const bg = luminance(css.backgroundColor),
+        fg = luminance(css.color);
+      return (Math.max(bg, fg) + 0.05) / (Math.min(bg, fg) + 0.05);
+    });
+    assert.ok(contrast >= 4.5, `Primary action contrast: ${contrast}`);
+  };
+  await recolor(expanded, false);
+  await checkPrimary();
+  await recolor(expanded, true);
+  await checkPrimary();
+  await expanded.locator('button[type=submit]').hover();
+  await checkPrimary();
+  await expanded.mouse.move(10, 10);
+  await addressField.press('ArrowUp');
+  await expect.poll(height).toBe(208);
+  await expect(addressField).toHaveAttribute('aria-expanded', 'true');
+  await addressField.press('Escape');
+  await expect.poll(height).toBe(190);
+  await expect(addressField).toHaveValue('http');
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
   assert.equal(await height(), 190);
   await addressField.press('ArrowDown');
   await expect(expanded.getByRole('option')).toHaveText(url);
-  await expect.poll(height).toBe(218);
+  await expect.poll(height).toBe(208);
   await addressField.press('Escape');
   await expect.poll(height).toBe(190);
   await expect(addressField).toHaveValue('http');
@@ -382,11 +457,30 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await addressField.fill(url);
   await expanded.locator('.mar-ui-select__suffix').click();
   await expect(expanded.getByRole('listbox')).toBeVisible();
-  await expect.poll(height).toBe(218);
+  await expect.poll(height).toBe(208);
   const listBounds = await expanded.getByRole('listbox').boundingBox();
+  const fieldBounds = await expanded.locator('.mar-ui-select__field').boundingBox();
+  assert.equal(listBounds.x, fieldBounds.x);
+  assert.equal(listBounds.width, fieldBounds.width);
+  assert.ok(Math.abs(listBounds.y - fieldBounds.y - fieldBounds.height) < 1);
+  assert.equal(listBounds.height, fieldBounds.height);
   assert.ok(listBounds.y + listBounds.height < (await expanded.locator('#cancel').boundingBox()).y);
   await expect(expanded.locator('#connection-status')).toBeVisible();
+  await client.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) =>
+      w.webContents.getURL().endsWith('#setup')
+    );
+    win.setContentSize(440, 196);
+  });
+  await expect(addressField).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(height).toBe(196);
+  await expanded.locator('#cancel').click({ trial: true });
+  await expanded.locator('button[type=submit]').click({ trial: true });
+  await expect(addressField).toHaveValue(url);
+  await addressField.press('ArrowDown');
+  await expect.poll(height).toBe(208);
   await expanded.keyboard.press('Escape');
+  await expect.poll(height).toBe(196);
   await expect(expanded.getByRole('combobox')).toHaveValue(url);
   await expanded.locator('.mar-ui-select__suffix').click();
   await cancelSetup(expanded);
@@ -402,6 +496,31 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => cancel.isClosed()).toBe(true);
   assert.ok(!page.isClosed());
   await page.reload();
+  // A direct native close must still honor the workbench's unsaved changes.
+  await page.evaluate(() => {
+    window.onbeforeunload = () => false;
+  });
+  await client.evaluate(async ({ BrowserWindow, dialog }, target) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === target);
+    const original = dialog.showMessageBoxSync;
+    dialog.showMessageBoxSync = () => 0;
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Missing beforeunload guard')), 3000);
+        win.webContents.once('will-prevent-unload', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        win.close();
+      });
+    } finally {
+      dialog.showMessageBoxSync = original;
+    }
+  }, url);
+  assert.equal(page.isClosed(), false);
+  await page.evaluate(() => {
+    window.onbeforeunload = null;
+  });
   const change = await show();
   await change.waitForSelector('input', { timeout: 5000 });
   await expect(change.locator('.mar-ui-select__suffix')).toBeHidden();
@@ -412,7 +531,11 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(await change.inputValue('input'), url);
   const next = url.replace('/console', '/');
   await change.fill('input', next);
-  await change.locator('input').press('Enter');
+  const switched = change.waitForEvent('close', { timeout: 5000 });
+  await change.keyboard.press('Enter').catch((error) => {
+    if (!change.isClosed()) throw error;
+  });
+  await switched;
   const selectedPage = () =>
     client
       .context()
@@ -422,16 +545,16 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const reopened = selectedPage();
   assert.ok(page.isClosed());
   assert.equal(await reopened.evaluate(() => localStorage.getItem('mar-test-profile')), 'selected');
-  if (process.platform === 'win32') assert.equal(await offset(), 32);
+  if (process.platform === 'win32') await expect.poll(() => offset(reopened)).toBe(32);
   const switchTo = async (target, fromHistory = false) => {
     const setup = await show();
     if (fromHistory) {
       await setup.locator('.mar-ui-select__suffix').click();
       await expect(setup.getByRole('option')).toHaveCount(2);
-      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(244);
+      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(234);
       await setup.getByRole('combobox').fill('other/console');
       await expect(setup.getByRole('option')).toHaveCount(1);
-      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(218);
+      await expect.poll(() => setup.evaluate(() => innerHeight)).toBe(208);
       await setup.getByText(target, { exact: true }).click({ timeout: 3000 });
     } else {
       await setup.fill('input', target);
@@ -482,9 +605,10 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   }
 });
 test('only a successful retry enters the server history', { timeout: 20000 }, async (t) => {
+  let offline = false;
   const id = randomUUID();
   const server = createServer((req, res) => {
-    if (req.url === '/offline/console') return req.socket.destroy();
+    if (offline || req.url === '/offline/console') return req.socket.destroy();
     if (req.url === '/busy/console') {
       res.writeHead(503, { 'content-type': 'text/html' });
       // Keep DOMContentLoaded pending while the retry form takes focus.
@@ -536,8 +660,12 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
         client.evaluate(({ BrowserWindow }) => {
           const windows = BrowserWindow.getAllWindows();
           return (
-            windows.some((w) => w.webContents.getURL().endsWith('frame.html') && w.isVisible()) &&
-            windows.some((w) => w.webContents.getURL().endsWith('#setup') && w.isFocused())
+            windows.some(
+              (w) =>
+                w.webContents.getURL().startsWith('http:') &&
+                !w.webContents.getURL().includes('standaloneFile') &&
+                w.isVisible()
+            ) && windows.some((w) => w.webContents.getURL().endsWith('#setup') && w.isFocused())
           );
         })
       )
@@ -551,6 +679,22 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
     if (!setup.isClosed()) throw e;
   });
   await expect.poll(async () => (await saved()).address).toBe(url);
+  assert.deepEqual((await saved()).recent, [url]);
+  // A reload does not run through the initial loadURL promise.
+  offline = true;
+  const retry = client.waitForEvent('window', { timeout: 4000 });
+  await client.evaluate(({ BrowserWindow }, url) => {
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL() === url)
+      .reload();
+  }, url);
+  setup = await retry;
+  await expect(setup.locator('button[type=submit]')).toHaveText(/Retry|重试/);
+  await expect(setup.getByRole('combobox')).toHaveValue(url);
+  offline = false;
+  const recovered = client.waitForEvent('window', { timeout: 4000 });
+  await setup.locator('button[type=submit]').click();
+  await expect(await recovered).toHaveTitle('Server');
   assert.deepEqual((await saved()).recent, [url]);
 });
 import { createServer as secureServer } from 'node:https';
@@ -583,9 +727,20 @@ test(
       ],
       { cwd: temp, stdio: 'ignore' }
     );
+    let entries = 0,
+      assets = 0;
     const server = secureServer(
       { key: await readFile(join(temp, 'key.pem')), cert: await readFile(join(temp, 'cert.pem')) },
       (req, res) => {
+        if (req.url === '/assets/console-12345678.js') {
+          assets++;
+          res.writeHead(200, {
+            'content-type': 'text/javascript',
+            'cache-control': 'public, max-age=31536000, immutable'
+          });
+          res.end('window.cachedAsset = true');
+          return;
+        }
         if (req.url === '/worker.js') {
           res.setHeader('Content-Type', 'text/javascript');
           res.end('self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()))');
@@ -602,9 +757,11 @@ test(
           res.end('sample');
           return;
         }
+        if (req.url === '/console') entries++;
+        res.setHeader('cache-control', 'no-cache');
         res.setHeader('content-type', 'text/html');
         res.end(
-          '<title>Self signed</title><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
+          '<title>Self signed</title><script src="/assets/console-12345678.js"></script><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
         );
       }
     );
@@ -641,9 +798,12 @@ test(
         .pages()
         .find((p) => p.url() === url);
     };
+    await expect.poll(async () => !!(await find())).toBe(true);
     const page = await find();
     assert.ok(page);
     await page.waitForSelector('a', { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.cachedAsset), true);
+    assert.equal(assets, 1);
     await client.evaluate(
       ({ webContents }, [url, path]) => {
         webContents
@@ -817,6 +977,7 @@ test(
       dialog.showMessageBoxSync=()=>0;
       app.on('web-contents-created',(_,web)=>web.on('did-finish-load',async()=>{
         if(web.getURL()!==${JSON.stringify(url)}||web.getTitle()!=='Self signed')return;
+        if (!await web.executeJavaScript('window.cachedAsset')) return app.exit(3);
         const delivered=await web.executeJavaScript(${JSON.stringify('(' + verifyDisplay.toString() + ')()')});
         if(!delivered)return app.exit(2);
         require('node:fs').writeFileSync(${JSON.stringify(displayed)},'shown');
@@ -836,5 +997,7 @@ test(
     const [code, signal] = await once(process2, 'exit');
     assert.equal(code, 0, signal ?? 'Cold start failed');
     assert.equal(await readFile(displayed, 'utf8'), 'shown');
+    assert.ok(entries >= 2);
+    assert.equal(assets, 1);
   }
 );

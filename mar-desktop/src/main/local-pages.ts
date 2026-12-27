@@ -35,7 +35,7 @@ export function localPages(
   }
   const localPath = join(__dirname, 'index.html');
   const setupHeight = 190;
-  let collapsedHeight: number | undefined;
+  let historySize: { collapsed: number; expanded: number } | undefined;
   function local(kind: 'setup' | 'downloads' | 'nodes') {
     const old = kind === 'setup' ? setup : kind === 'nodes' ? nodes : list;
     if (old) {
@@ -64,7 +64,7 @@ export function localPages(
     win.once('closed', () => {
       if (kind === 'setup') {
         setup = undefined;
-        collapsedHeight = undefined;
+        historySize = undefined;
       } else if (kind === 'nodes') nodes = undefined;
       else list = undefined;
     });
@@ -73,6 +73,15 @@ export function localPages(
   function state() {
     const { address, failed, colors, files } = current();
     return { locale, t, address, failed, colors, entries: files?.entries() ?? [] };
+  }
+  function appearance(colors?: Palette) {
+    for (const win of [setup, nodes, list]) {
+      if (!win || win.isDestroyed()) continue;
+      win.setBackgroundColor(
+        colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff')
+      );
+      win.webContents.send('local:palette', colors);
+    }
   }
   function update() {
     if (nodes) nodes.webContents.send('local:nodes', manager.view());
@@ -113,13 +122,15 @@ export function localPages(
     )
       return;
     if (setup.isMaximized() || setup.isFullScreen()) {
-      collapsedHeight = undefined;
+      historySize = undefined;
       return;
     }
     const [width, height] = setup.getContentSize();
-    collapsedHeight ??= height;
-    const target = Math.max(collapsedHeight, required);
-    if (!required) collapsedHeight = undefined;
+    // Restore only a height that the dropdown itself changed. A manual resize wins.
+    const collapsed =
+      historySize && Math.abs(historySize.expanded - height) <= 1 ? historySize.collapsed : height;
+    const target = Math.max(collapsed, required);
+    historySize = required ? { collapsed, expanded: target } : undefined;
     if (height !== target) setup.setContentSize(width, target);
   });
   ipcMain.handle('local:forget', (e, value) => {
@@ -168,6 +179,7 @@ export function localPages(
     get list() {
       return list;
     },
+    appearance,
     busy: manager.busy,
     local,
     update,

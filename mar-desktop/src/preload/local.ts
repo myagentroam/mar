@@ -3,6 +3,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 if (process.isMainFrame && location.protocol === 'file:')
   contextBridge.exposeInMainWorld('localDesktop', {
     init: () => ipcRenderer.invoke('local:init'),
+    onPalette: (render: (colors: unknown) => void) => {
+      ipcRenderer.on('local:palette', (_, colors) => render(colors));
+    },
     ...(location.hash === '#nodes'
       ? {
           manage: (c: unknown) => ipcRenderer.invoke('local:manage', c),
