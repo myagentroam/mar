@@ -63,6 +63,8 @@ export const nodeLabels = {
     failed: 'Installation incomplete',
     paused: 'Interrupted · resume installation',
     account: 'Sign in to the original account.',
+    repairUnavailable:
+      'The managed installation is still present. Start it or retry repair when a compatible package is available.',
     incompatible:
       'No compatible package. Desktop requires server and published node versions 0.20.10 or later. For an existing node, use Repair installation once available.',
     missing: 'Installation needs repair',
@@ -139,6 +141,7 @@ export const nodeLabels = {
     failed: '安装未完成',
     paused: '安装中断，可继续安装',
     account: '请登录原账号。',
+    repairUnavailable: '本机托管安装仍在。可照常启动或停止；有兼容包后再重试修复。',
     incompatible:
       '没有兼容安装包。服务器和已发布的节点版本均需达到 0.20.10。版本就绪后，已有节点请选择「修复安装」。',
     missing: '需要修复安装',

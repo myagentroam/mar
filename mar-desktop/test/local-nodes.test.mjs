@@ -133,7 +133,7 @@ async function legacy(t) {
     return task(row, op, ...args);
   };
   host.token = async () => assert.fail('must retain registration');
-  return { restored, id, host, events, file };
+  return { restored, id, host, events, file, tasks };
 }
 test('repair resolves the current server ceiling before stopping and preserves registration', async (t) => {
   const { restored, id, host, events, file } = await legacy(t);
@@ -158,24 +158,75 @@ test('repair resolves the current server ceiling before stopping and preserves r
   assert.equal(saved.version, '0.20.10');
   assert.deepEqual(saved.roots, input.roots);
 });
-test('repair with no compatible published version keeps the legacy node running and retryable', async (t) => {
+test('restore recovers an older failed manifest when its stopped managed node is intact', async (t) => {
+  const { host, tasks, id } = await legacy(t);
+  const file = join(host.root, id, 'instance.json');
+  const old = JSON.parse(await readFile(file, 'utf8'));
+  old.stage = 'failed';
+  old.issue = 'incompatible';
+  old.running = false;
+  await writeFile(file, JSON.stringify(old));
+  tasks.set(id, { running: false, nodeId: id });
+  const restored = createManager(host);
+  await restored.restore();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].running, false);
+  assert.equal(restored.list()[0].issue, 'incompatible');
+  host.published = async () => assert.fail('restored node starts without package resolution');
+  await restored.action(id, 'start');
+  assert.equal(restored.list()[0].running, true);
+});
+test('restore leaves a failed node unavailable when its installed entrypoint is missing', async (t) => {
+  const { host, tasks, id } = await legacy(t);
+  const file = join(host.root, id, 'instance.json');
+  const old = JSON.parse(await readFile(file, 'utf8'));
+  old.stage = 'failed';
+  old.running = false;
+  await writeFile(file, JSON.stringify(old));
+  tasks.set(id, { running: false, nodeId: id, missing: true });
+  const restored = createManager(host);
+  await restored.restore();
+  assert.equal(restored.list()[0].stage, 'failed');
+  assert.equal(restored.list()[0].issue, 'missing');
+});
+test('a failed repair preflight keeps the installed node manageable after stop and manager restore', async (t) => {
   const { restored, id, host, events, file } = await legacy(t);
-  host.published = async (server) => selected(['0.20.9'], server);
-  await restored.action(id, 'repair');
-  await restored.idle();
-  assert.equal(restored.list()[0].issue, 'incompatible');
-  assert.ok(!events.includes('stop'));
-  assert.equal(JSON.parse(await readFile(file, 'utf8')).version, '0.20.9');
-  host.published = async (server) => selected(['0.20.10'], server);
-  // Retry is not permission to stop a running, already registered node.
-  await restored.action(id, 'retry');
-  await restored.idle();
-  assert.equal(restored.list()[0].issue, 'incompatible');
-  assert.ok(!events.includes('stop'));
+  host.published = async () => selected(['0.20.9'], '0.20.10');
   await restored.action(id, 'repair');
   await restored.idle();
   assert.equal(restored.list()[0].stage, 'ready');
-  assert.equal(restored.list()[0].version, '0.20.10');
+  assert.equal(restored.list()[0].running, true);
+  assert.equal(restored.list()[0].issue, 'incompatible');
+  assert.ok(!events.includes('stop'));
+  await restored.action(id, 'stop');
+  assert.equal(restored.list()[0].stage, 'ready');
+  const next = createManager(host);
+  await next.restore();
+  assert.equal(next.list()[0].stage, 'ready');
+  assert.equal(next.list()[0].issue, 'incompatible');
+  assert.equal(next.list()[0].running, false);
+  host.published = async () => assert.fail('normal start must not require an upgrade package');
+  await next.action(id, 'start');
+  assert.equal(next.list()[0].stage, 'ready');
+  assert.equal(next.list()[0].running, true);
+  assert.equal(events.filter((op) => op === 'start').length, 1);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).nodeId, id);
+});
+test('a registry preflight failure leaves the existing node available', async (t) => {
+  const { restored, id, host, events } = await legacy(t);
+  host.published = async () => {
+    throw Error('REGISTRY_UNAVAILABLE');
+  };
+  await restored.action(id, 'repair');
+  await restored.idle();
+  assert.equal(restored.list()[0].stage, 'ready');
+  assert.equal(restored.list()[0].running, true);
+  assert.equal(restored.list()[0].issue, 'repairUnavailable');
+  assert.ok(!events.includes('stop'));
+  await restored.action(id, 'stop');
+  assert.equal(restored.list()[0].stage, 'ready');
+  await restored.action(id, 'start');
+  assert.equal(restored.list()[0].running, true);
 });
 test('failed package installation retains the old manifest version and retries against the live server', async (t) => {
   const { restored, id, host, file } = await legacy(t);

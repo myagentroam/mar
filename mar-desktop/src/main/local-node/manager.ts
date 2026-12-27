@@ -107,7 +107,15 @@ export function createManager(host: Platform) {
           const f = await host.task(r, 'status');
           if (samples.get(r) !== sample) return;
           applyStatus(r, f);
-          if (r.stage === 'ready') r.issue = f.missing ? 'missing' : undefined;
+          // Recover manifests written by older Desktop versions that marked a
+          // failed repair as an install failure although the managed node survived.
+          if (r.stage === 'failed' && r.nodeId && f.missing) r.issue = 'missing';
+          if (r.stage === 'failed' && r.nodeId && !f.missing) {
+            r.stage = 'ready';
+            if (r.issue !== 'incompatible') r.issue = 'repairUnavailable';
+          }
+          if (r.stage === 'ready' && !['incompatible', 'repairUnavailable'].includes(r.issue ?? ''))
+            r.issue = f.missing ? 'missing' : undefined;
         } catch {
           if (samples.get(r) !== sample) return;
           r.issue = 'unknown';
@@ -149,6 +157,9 @@ export function createManager(host: Platform) {
     if (remote) await host.remove(r);
   }
   function schedule(r: Instance, repair = false) {
+    const startingStage = r.stage;
+    let repairTouched = false,
+      existingVerified = false;
     r.canCancel = !repair && r.stage === 'queued';
     const controller = new AbortController();
     jobs.set(r.id, controller);
@@ -177,6 +188,7 @@ export function createManager(host: Platform) {
         await save(r);
         const ceiling = await serverVersion();
         let fact = await inspect(r);
+        existingVerified = !!r.nodeId && !fact.missing;
         // The manifest describes the bootstrap, not the current server ceiling.
         const target =
           repair || fact.pending || !fact.running
@@ -192,12 +204,14 @@ export function createManager(host: Platform) {
         // A one-time registration can expire while Desktop is closed. On explicit
         // recovery, stop the pending attempt and reread the atomic config before issuing another.
         if ((repair || fact.pending) && fact.running) {
+          repairTouched ||= repair;
           await host.task(r, 'stop');
           fact = await inspect(r);
           if (fact.running) throw Error('STOP_UNCONFIRMED');
         }
         signal.throwIfAborted();
         if (target && !fact.running) {
+          repairTouched ||= repair;
           await host.prepare({ ...r, version: target }, signal, report, repair);
           r.version = target;
           signal.throwIfAborted();
@@ -237,6 +251,16 @@ export function createManager(host: Platform) {
           }
         }
         r.canCancel = false;
+        if (
+          repair &&
+          !repairTouched &&
+          r.nodeId &&
+          (startingStage === 'ready' || existingVerified)
+        ) {
+          r.issue ??= 'repairUnavailable';
+          report('ready');
+          return;
+        }
         if (['connect', 'register', 'launchPermission'].includes(r.stage))
           await inspect(r).catch(() => {
             r.issue = 'unknown';

@@ -73,6 +73,15 @@ test('local-only installer follows event-first progress, background and removal 
           });
           window.sendNodes(state);
         };
+        window.legacyStopped = () => {
+          Object.assign(state.items[0], {
+            stage: 'ready',
+            running: false,
+            issue: 'incompatible',
+            nodeId: 'n'
+          });
+          window.sendNodes(state);
+        };
         window.finish = () => {
           delete state.items[0].issue;
           state.items[0].stage = 'ready';
@@ -117,6 +126,15 @@ test('local-only installer follows event-first progress, background and removal 
         timeout: 1000
       });
       await page.evaluate(() => window.finish());
+      await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /重启|Restart/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      await page.evaluate(() => window.legacyStopped());
+      await expect(page.getByRole('button', { name: /^(Start|启动)$/ })).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /修复安装|Repair installation/ })
+      ).toBeVisible();
+      await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
       await page.screenshot({ path: dir + '/' + locale + '-details.png' });
       await expect(
         page.getByRole('button', { name: /编辑设置|Edit settings/ }).locator('svg path')
