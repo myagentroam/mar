@@ -11,6 +11,10 @@ if (process.isMainFrame && process.platform === 'win32') {
     const standalone = height === 32;
     sheet = webFrame.insertCSS(
       `
+      /* Keep wallpaper pixels out of window controls and workspace tabs. */
+      .desktop-frame > .desktop-titlebar, .desktop-frame .workbench-header {
+        background: var(--mar-bg-page, var(--mar-ui-bg-page, Canvas)) !important;
+      }
       body:has(> #mar-bootstrap) { margin: 0 !important; }
       .mar-ui-dialog-overlay { --mar-ui-dialog-inset-top:${height}px !important; inset-block-start:${height}px !important; }
       ${

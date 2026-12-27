@@ -415,6 +415,26 @@ test('Windows bootstrap fits below the caption before the workbench CSS loads', 
   await page.evaluate(() => {
     window.caption(40);
     document.getElementById('mar-bootstrap').remove();
+    document.getElementById('app').innerHTML =
+      `<div class="console-shell desktop-frame" style="--mar-bg-page:rgb(22, 31, 62);background-image:radial-gradient(white 2px,transparent 2px)">
+      <div class="desktop-titlebar">Desktop</div><header class="workbench-header">Tabs</header></div>`;
+  });
+  for (const selector of ['.desktop-titlebar', '.workbench-header']) {
+    await expect(page.locator(selector)).toHaveCSS('background-color', 'rgb(22, 31, 62)', {
+      timeout: 1000
+    });
+  }
+  await page.locator('.console-shell').evaluate((shell) => {
+    shell.style.setProperty('--mar-bg-page', 'rgb(245, 245, 255)');
+  });
+  await expect(page.locator('.desktop-titlebar')).toHaveCSS(
+    'background-color',
+    'rgb(245, 245, 255)'
+  );
+  await expect(page.locator('.console-shell')).not.toHaveCSS('background-image', 'none');
+  await page.locator('.console-shell').evaluate((shell) => shell.classList.remove('desktop-frame'));
+  await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.evaluate(() => {
     document.body.style.margin = '0';
     document.getElementById('app').style.height = '150vh';
     document.scrollingElement.scrollTop = 100;
