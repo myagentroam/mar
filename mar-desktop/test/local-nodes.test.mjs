@@ -509,7 +509,10 @@ test('registration never sends session data to another server or follows redirec
   const api = registration(() => ({ address: 'https://one/console', session }));
   await assert.rejects(api.token({ ...input, server: 'https://other/', userId: 7 }));
   assert.equal(requests.length, 0);
-  await assert.rejects(api.token({ ...input, userId: 8 }), /ACCOUNT_CHANGED/);
+  await assert.rejects(
+    api.token({ ...input, userId: 8, version: context.serverVersion }),
+    /ACCOUNT_CHANGED/
+  );
   assert.ok(!requests.some((r) => r.url.endsWith('registration-tokens')));
   assert.equal(await api.token({ ...input, userId: 7, version: context.serverVersion }), 'once');
   assert.equal(requests.at(-1).init.headers['x-csrf-token'], 'csrf');
@@ -563,7 +566,9 @@ test('a bodyless DELETE does not declare an empty JSON document', async () => {
         actual = init;
         return new Response(null, { status: 204 });
       }
-      return Response.json(url.endsWith('/me') ? { userId: 7 } : { csrfToken: 'test' });
+      return Response.json(
+        url.endsWith('/me') ? { userId: 7, username: 'Sam' } : { csrfToken: 'test' }
+      );
     }
   };
   const api = registration(() => ({ address: 'https://one/console', session }));
@@ -647,7 +652,9 @@ test('an online observation for a different signed-in user is not registration c
   const session = {
     fetch: async (url) =>
       Response.json(
-        url.endsWith('/me') ? { userId: 8 } : { nodes: [{ id: 'abc', connected: true }] }
+        url.endsWith('/me')
+          ? { userId: 8, username: 'Other' }
+          : { nodes: [{ id: 'abc', connected: true }] }
       )
   };
   const api = registration(() => ({ address: 'https://one/', session }));
@@ -1035,13 +1042,13 @@ test('registration offers only the scoped organization tree and never falls back
   await remote.token(row);
   await remote.token({ ...row, ownerOrganizationId: 12 });
   assert.deepEqual(reads, [
+    '/api/workbench-capabilities',
     '/api/auth/csrf',
     '/api/auth/me',
-    '/api/workbench-capabilities',
     '/api/node-registration-tokens',
+    '/api/workbench-capabilities',
     '/api/auth/csrf',
     '/api/auth/me',
-    '/api/workbench-capabilities',
     '/api/node-registration-tokens'
   ]);
   denied = true;
@@ -1292,4 +1299,42 @@ test('an unprivileged directory is an empty choice, not a service outage', async
   const options = await api.owners(input.server);
   assert.deepEqual(options.organizations, []);
   assert.ok(!options.unavailable);
+});
+
+test('an incompatible package cannot rotate CSRF or request a registration grant', async () => {
+  const calls = [];
+  const session = {
+    async fetch(url) {
+      calls.push(new URL(url).pathname);
+      if (url.endsWith('/csrf')) return Response.json({ csrfToken: 'csrf' });
+      return Response.json(context);
+    }
+  };
+  const remote = registration(() => ({ address: input.server, session }));
+  await assert.rejects(
+    remote.token({ ...input, userId: 3, version: '0.20.11' }),
+    /NO_COMPATIBLE_VERSION/
+  );
+  assert.deepEqual(calls, ['/api/workbench-capabilities']);
+});
+
+test('a required password change or read-only session prevents a new grant after installation', async () => {
+  for (const [change, reason] of [
+    [{ mustChangePassword: true }, /LOGIN_REQUIRED/],
+    [{ managementWritable: false }, /REGISTRATION_READ_ONLY/]
+  ]) {
+    const session = {
+      async fetch(url) {
+        if (url.endsWith('/csrf')) return Response.json({ csrfToken: 'csrf' });
+        if (url.endsWith('workbench-capabilities')) return Response.json(context);
+        if (url.endsWith('/me')) return Response.json({ ...context, ...change });
+        assert.fail('must not request a registration grant');
+      }
+    };
+    const api = registration(() => ({ address: input.server, session }));
+    await assert.rejects(
+      api.token({ ...input, userId: 3, version: context.serverVersion }),
+      reason
+    );
+  }
 });

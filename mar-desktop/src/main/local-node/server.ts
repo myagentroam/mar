@@ -50,7 +50,7 @@ export function registration(current: () => { address: string; session?: Session
       return data;
     };
   }
-  async function identity(request: ReturnType<typeof api>) {
+  async function identity(request: ReturnType<typeof api>, expectedUserId?: number) {
     const user = await request('auth/me');
     if (
       !Number.isSafeInteger(user.userId) ||
@@ -58,17 +58,21 @@ export function registration(current: () => { address: string; session?: Session
       typeof user.username !== 'string'
     )
       throw Error('LOGIN_REQUIRED');
+    if (expectedUserId !== undefined && user.userId !== expectedUserId)
+      throw new InstallationAccountChanged();
     return user;
+  }
+  async function serverVersion(request: ReturnType<typeof api>): Promise<string> {
+    return (await request('workbench-capabilities')).serverVersion;
   }
   async function context(request: ReturnType<typeof api>) {
     const { userId, username, managementWritable } = await identity(request);
-    const { serverVersion } = await request('workbench-capabilities');
-    return { userId, username, serverVersion, managementWritable: managementWritable !== false };
-  }
-  // Online confirmation follows an asynchronous wait. Deletion is a separate operation.
-  // Neither needs a directory or can rely on a previous registration grant.
-  async function checkAccount(request: ReturnType<typeof api>, userId: number) {
-    if ((await request('auth/me')).userId !== userId) throw new InstallationAccountChanged();
+    return {
+      userId,
+      username,
+      serverVersion: await serverVersion(request),
+      managementWritable: managementWritable !== false
+    };
   }
   return {
     context: (server) => context(api(server)),
@@ -121,13 +125,12 @@ export function registration(current: () => { address: string; session?: Session
     },
     async token(row) {
       const request = api(row.server);
+      // CSRF issuance rotates session state. Finish read-only version checks first,
+      // then verify the account that owns the CSRF token before using it.
+      if (!compatible(row.version, await serverVersion(request))) throw new NoCompatibleVersion();
       const { csrfToken } = await request('auth/csrf', 'POST', {});
-      // Registration follows a potentially long install. Bind the existing CSRF
-      // exchange and the final account/version check to the same server session.
-      const current = await context(request);
-      if (current.userId !== row.userId) throw new InstallationAccountChanged();
-      if (!current.managementWritable) throw new RegistrationReadOnly();
-      if (!compatible(row.version, current.serverVersion)) throw new NoCompatibleVersion();
+      const user = await identity(request, row.userId);
+      if (user.managementWritable === false) throw new RegistrationReadOnly();
       const { token } = await request(
         'node-registration-tokens',
         'POST',
@@ -155,7 +158,7 @@ export function registration(current: () => { address: string; session?: Session
               (n: { id: string; connected: boolean }) => n.id === nodeId && n.connected === true
             )
           ) {
-            await checkAccount(request, row.userId);
+            await identity(request, row.userId);
             return true;
           }
         }
@@ -167,7 +170,7 @@ export function registration(current: () => { address: string; session?: Session
       if (!row.nodeId || !/^[-\w]+$/.test(row.nodeId)) throw Error('INVALID_NODE');
       const request = api(row.server);
       const { csrfToken } = await request('auth/csrf', 'POST', {});
-      await checkAccount(request, row.userId);
+      await identity(request, row.userId);
       await request('nodes/' + row.nodeId, 'DELETE', undefined, csrfToken);
     }
   };
