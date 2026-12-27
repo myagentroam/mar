@@ -400,7 +400,6 @@ export const workbenchShellZhCN = {
     }
   },
   navigation: {
-    installLocalNode: '安装本机节点',
     desktopVersion: 'Desktop {version}',
     serverVersion: 'Server {version}',
     desktopMenu: '更多',

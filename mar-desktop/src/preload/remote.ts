@@ -1,4 +1,5 @@
 import './first-paint.ts';
+import { installNodeAction } from './node-action.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { workbench } from '../main/policy.ts';
@@ -47,6 +48,13 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
     },
     true
   );
+  if (process.platform === 'win32' && process.arch === 'x64') {
+    window.addEventListener(
+      'DOMContentLoaded',
+      () => installNodeAction(() => ipcRenderer.send('desktop:nodes')),
+      { once: true }
+    );
+  }
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
     desktopVersion: process.argv
@@ -55,9 +63,6 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
     // Electron's Worker notification enumeration can stall even with an active registration.
     pageNotifications: true,
     platform: process.platform,
-    ...(process.platform === 'win32' && process.arch === 'x64'
-      ? { showNodes: () => ipcRenderer.send('desktop:nodes') }
-      : {}),
     showMenu: (keyboard = false) =>
       ipcRenderer.send('desktop:menu', keyboard === true, anchor('.desktop-menu')),
     watchDownloads: (notify: (status: DownloadStatus) => void) => {

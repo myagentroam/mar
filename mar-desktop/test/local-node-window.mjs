@@ -1,8 +1,9 @@
+import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 test('local-only installer follows event-first progress, background and removal boundaries', async () => {
   const browser = await chromium.launch();
@@ -292,4 +293,83 @@ test('local-only installer follows event-first progress, background and removal 
     await browser.close();
   }
   console.log(dir);
+});
+
+// Run the packaged preload with only Electron's host boundary substituted.
+test('Desktop owns local node shortcuts without a Web hook', async (t) => {
+  const preload = await readFile(new URL('../dist/remote.cjs', import.meta.url), 'utf8');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route('https://desktop.test/**', (route) =>
+    route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: `<html lang="zh-CN"><body>
+    <section class="resource-management-panel"><div class="mar-table-actions">
+      <button class="mar-ui-button mar-ui-button--default" data-v-button><span class="mar-ui-button__icon" data-v-button><svg data-mar-icon="refresh"></svg></span><span class="mar-ui-button__label" data-v-button>刷新</span></button>
+      <button class="mar-ui-button mar-ui-button--primary" disabled><svg data-mar-icon="plus"></svg>注册节点</button>
+    </div></section>
+    <div class="work-tree-scroll"><div class="tree-status mar-region-status" role="status"><span>正在读取节点</span></div></div>
+    </body></html>`
+    })
+  );
+  await page.addInitScript({
+    content: `{
+    const process={isMainFrame:true,platform:'win32',arch:location.search.includes('arm')?'arm64':'x64',argv:['--mar-origin=https://desktop.test/']};
+    window.opens=0;
+    const require=()=>({contextBridge:{exposeInMainWorld:(key,value)=>window[key]=value},webFrame:{insertCSS(){}},ipcRenderer:{on(){},send(channel){if(channel==='desktop:nodes') window.opens++}}});
+    ${preload}
+  }`
+  });
+  await page.goto('https://desktop.test/console');
+  assert.equal(await page.evaluate(() => typeof window.marDesktop.showNodes), 'undefined');
+  const toolbar = page.locator('.mar-table-actions');
+  const action = toolbar.getByRole('button', { name: '安装本机节点' });
+  await expect(action).toBeDisabled();
+  await expect(action.locator('svg[data-mar-icon=node]')).toBeVisible();
+  await expect(action.locator('svg')).toHaveAttribute('aria-hidden', 'true');
+  await expect(toolbar.locator('button')).toHaveText(['刷新', '安装本机节点', '注册节点']);
+  await toolbar.locator('.mar-ui-button--primary').evaluate((el) => (el.disabled = false));
+  await expect(action).toBeEnabled();
+  await action.evaluate((el) => el.click());
+  assert.equal(await page.evaluate(() => window.opens), 0);
+  await action.click();
+  assert.equal(await page.evaluate(() => window.opens), 1);
+  await toolbar.locator('.mar-ui-button--primary').evaluate((el) => {
+    const next = el.cloneNode(true);
+    el.disabled = true;
+    el.replaceWith(next);
+  });
+  await action.click();
+  assert.equal(await page.evaluate(() => window.opens), 2);
+  // Vue can reuse a toolbar under a different panel, then move it back.
+  await toolbar.evaluate((el) => document.body.append(el));
+  await expect(action).toHaveCount(0, { timeout: 1000 });
+  await toolbar.evaluate((el) => document.querySelector('.resource-management-panel').append(el));
+  await expect(action).toHaveCount(1);
+  await action.evaluate((el) => el.remove());
+  await expect(action).toHaveCount(1);
+  await toolbar.locator('.mar-ui-button--primary').evaluate((el) => el.remove());
+  await expect(action).toHaveCount(0);
+  const status = page.getByRole('status');
+  await expect(status.getByRole('button')).toHaveCount(0);
+  await status.locator('span').evaluate((el) => (el.textContent = '尚无节点'));
+  await expect(status.getByRole('button')).toHaveText('安装本机节点');
+  await status.locator(':scope > span').evaluate((el) => {
+    document.documentElement.lang = 'en-US';
+    el.textContent = 'No nodes';
+  });
+  await status.evaluate((el) => el.setAttribute('role', 'alert'));
+  await expect(page.locator('.tree-status button')).toHaveCount(0, { timeout: 1000 });
+  await page.locator('.tree-status').evaluate((el) => el.setAttribute('role', 'status'));
+  await status.getByRole('button', { name: 'Install local node' }).press('Enter');
+  assert.equal(await page.evaluate(() => window.opens), 3);
+  await status
+    .locator(':scope > span')
+    .evaluate((el) => (el.textContent = 'Node list unavailable'));
+  await expect(status.getByRole('button')).toHaveCount(0);
+  for (const uri of ['console?arm', 'console?standaloneFile=1', 'other']) {
+    await page.goto('https://desktop.test/' + uri);
+    await expect(toolbar.locator('button')).toHaveCount(2);
+  }
 });
