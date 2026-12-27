@@ -1,5 +1,5 @@
 import { dialog, shell, type Session, type BrowserWindow, type WebContents } from 'electron';
-import { browserPreview, inside, workbench, isMarCertificate } from './policy.ts';
+import { browserPreview, inside, workbench, isMarCertificate, serverRoot } from './policy.ts';
 import type { Messages } from '../messages.ts';
 export const isolated = {
   nodeIntegration: false,
@@ -82,15 +82,20 @@ export function guardNavigation(
     child(win, kind);
   });
 }
-export function permissions(session: Session, address: string, t: Messages, owner: WebContents) {
-  let notificationsGranted = false;
-  const serverOrigin = new URL(address).origin;
+export function permissions(
+  session: Session,
+  address: string,
+  t: Messages,
+  owner: WebContents,
+  notifications: { readonly granted: boolean; grant(): void }
+) {
+  const server = serverRoot(address);
   session.setPermissionCheckHandler((wc, permission, origin, details) => {
     if (
       permission !== 'notifications' ||
-      !notificationsGranted ||
+      !notifications.granted ||
       !URL.canParse(origin) ||
-      new URL(origin).origin !== serverOrigin ||
+      new URL(origin).origin !== server.origin ||
       owner.isDestroyed() ||
       !workbench(address, owner.getURL())
     )
@@ -110,8 +115,9 @@ export function permissions(session: Session, address: string, t: Messages, owne
     if (permission === 'clipboard-sanitized-write' || permission === 'fullscreen')
       return reply(true);
     if (permission !== 'notifications') return reply(false);
-    notificationsGranted ||= confirm(t, t.notify + '\n' + serverOrigin, t.allow, t.deny);
-    reply(notificationsGranted);
+    if (!notifications.granted && confirm(t, t.notify + '\n' + server.href, t.allow, t.deny))
+      notifications.grant();
+    reply(notifications.granted);
   });
 }
 

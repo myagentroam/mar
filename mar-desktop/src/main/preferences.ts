@@ -10,7 +10,11 @@ interface Placement {
 /** Store only native preferences. The Console restores the actual workbench. */
 export function preferences() {
   const path = join(app.getPath('userData'), 'windows.json');
-  let data: { address?: string; windows: Record<string, Placement> } = { windows: {} };
+  let data: {
+    notificationGrants?: Record<string, true>;
+    address?: string;
+    windows: Record<string, Placement>;
+  } = { windows: {} };
   try {
     const parsed = JSON.parse(readFileSync(path, 'utf8'));
     if (parsed?.windows && typeof parsed.windows === 'object') data = parsed;
@@ -28,6 +32,18 @@ export function preferences() {
   const areas = () => screen.getAllDisplays().map((d) => d.workArea);
   return {
     address: data.address,
+    // Only a native confirmation may grant permission, never a Console account preference.
+    notifications(key: string) {
+      return {
+        get granted() {
+          return data.notificationGrants?.[key] === true;
+        },
+        grant() {
+          data.notificationGrants = { ...data.notificationGrants, [key]: true };
+          save();
+        }
+      };
+    },
     remember(address: string) {
       data.address = address;
       save();

@@ -105,7 +105,7 @@ function start() {
     files = downloads(ses, update, publishDownloads);
     const frame = (main = createFrame(address, ses));
     const { win, web } = frame;
-    permissions(ses, address, t, web);
+    permissions(ses, address, t, web, prefs.notifications(key));
     const remember = prefs.track(win, key + 'main');
     attach(web, key);
     function resetDocument() {

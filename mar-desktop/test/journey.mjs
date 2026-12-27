@@ -163,6 +163,10 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     'rgb(17, 34, 51)'
   );
   await list.close();
+  await client.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1;
+  });
+  assert.equal(await page.evaluate(() => Notification.requestPermission()), 'granted');
   await page.evaluate(() => {
     localStorage.setItem('mar-test-profile', 'selected');
     history.pushState(null, '', '/share/sample');
@@ -188,6 +192,53 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.ok(page.isClosed());
   assert.equal(await reopened.evaluate(() => localStorage.getItem('mar-test-profile')), 'selected');
   if (process.platform === 'win32') assert.equal(await offset(), 32);
+  const switchTo = async (target) => {
+    const setup = await show(0, 'setup');
+    await setup.fill('input', target);
+    await setup.click('button');
+    const find = () =>
+      client
+        .context()
+        .pages()
+        .find((p) => p.url() === target);
+    await expect.poll(() => Boolean(find())).toBe(true);
+    return find();
+  };
+  await client.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = ({ message }) => {
+      globalThis.permissionPrompt = message;
+      return 0;
+    };
+  });
+  const other = await switchTo(next + 'other/console');
+  assert.notEqual(
+    await other.evaluate(() => {
+      localStorage.setItem('mar.workbench.system-notifications.v1.test', 'true');
+      return Notification.permission;
+    }),
+    'granted'
+  );
+  assert.notEqual(await other.evaluate(() => Notification.requestPermission()), 'granted');
+  assert.equal(
+    await client.evaluate(() => globalThis.permissionPrompt.split('\n').at(-1)),
+    next + 'other/'
+  );
+  const original = await switchTo(next + 'index.html');
+  assert.equal(await original.evaluate(() => Notification.permission), 'granted');
+  const denied = await switchTo(next + 'other/console');
+  assert.notEqual(await denied.evaluate(() => Notification.permission), 'granted');
+  await client.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1;
+  });
+  assert.equal(await denied.evaluate(() => Notification.requestPermission()), 'granted');
+  await client.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 0;
+  });
+  for (const target of [url, next + 'other/']) {
+    const restored = await switchTo(target);
+    assert.equal(await restored.evaluate(() => Notification.permission), 'granted');
+    assert.equal(await restored.evaluate(() => Notification.requestPermission()), 'granted');
+  }
 });
 import { createServer as secureServer } from 'node:https';
 import { execFileSync, spawn } from 'node:child_process';
@@ -425,9 +476,30 @@ test(
     await client.close();
     // Start a fresh native process without a debugger attaching mid-navigation.
     const probe = join(temp, 'restart.cjs');
+    const displayed = join(temp, 'restart-displayed');
+    const verifyDisplay = () =>
+      new Promise((resolve) => {
+        if (Notification.permission !== 'granted') return resolve(false);
+        const toast = new Notification('MAR Desktop', { body: 'Restart check', silent: true });
+        toast.onshow = () => {
+          toast.close();
+          resolve(true);
+        };
+        toast.onerror = () => resolve(false);
+      });
     await writeFile(
       probe,
-      `const {app}=require('electron');app.on('web-contents-created',(_,web)=>web.on('did-finish-load',()=>{if(web.getURL()===${JSON.stringify(url)}&&web.getTitle()==='Self signed')app.quit()}));require(${JSON.stringify(fileURLToPath(new URL('../dist/main.cjs', import.meta.url)))});`
+      `
+      const {app,dialog}=require('electron');
+      dialog.showMessageBoxSync=()=>0;
+      app.on('web-contents-created',(_,web)=>web.on('did-finish-load',async()=>{
+        if(web.getURL()!==${JSON.stringify(url)}||web.getTitle()!=='Self signed')return;
+        const delivered=await web.executeJavaScript(${JSON.stringify('(' + verifyDisplay.toString() + ')()')});
+        if(!delivered)return app.exit(2);
+        require('node:fs').writeFileSync(${JSON.stringify(displayed)},'shown');
+        app.quit();
+      }));
+      require(${JSON.stringify(fileURLToPath(new URL('../dist/main.cjs', import.meta.url)))});`
     );
     const process2 = spawn(
       createRequire(import.meta.url)('electron'),
@@ -440,5 +512,6 @@ test(
     );
     const [code, signal] = await once(process2, 'exit');
     assert.equal(code, 0, signal ?? 'Cold start failed');
+    assert.equal(await readFile(displayed, 'utf8'), 'shown');
   }
 );
