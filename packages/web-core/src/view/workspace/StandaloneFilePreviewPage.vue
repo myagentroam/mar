@@ -136,17 +136,21 @@ const markdownPositions = markdownPreviewMode
   : undefined;
 const renderedScroll = useScrollPosition('markdown', markdownPositions);
 const standaloneRoot = ref<HTMLElement>();
-if (markdownPositions)
+// Only capture early scrolls before the first render. A pending restore owns its
+// snapshot even if the document is reloaded again while images are loading.
+let captureEarlyScroll = markdownPositions !== undefined && !markdownPositions.markdown;
+if (captureEarlyScroll)
   for (const event of ['beforeunload', 'pagehide']) {
     window.addEventListener(event, rememberMarkdown, true);
     onBeforeUnmount(() => window.removeEventListener(event, rememberMarkdown, true));
   }
 function markdownReady() {
+  captureEarlyScroll = false;
   renderedScroll.attach(standaloneRoot.value);
 }
 function rememberMarkdown() {
   const el = standaloneRoot.value;
-  if (el && markdownPositions && !loading.value && !error.value && file.value)
+  if (captureEarlyScroll && el && markdownPositions && !loading.value && !error.value && file.value)
     markdownPositions.markdown = { x: el.scrollLeft, y: el.scrollTop };
 }
 

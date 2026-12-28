@@ -89,6 +89,69 @@ for (const mode of ['editor', 'Markdown source', 'Markdown']) {
   });
 }
 
+for (const outcome of ['loaded', 'failed', 'scrolled', 'reloaded', 'scroll-reload']) {
+  test(`Standalone Markdown restores around pending images: ${outcome}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 680 });
+    await mockWorkspaceFileStream(page, 'image.md', Buffer.from('![Chart](chart.svg)'));
+    const image = {
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="2400"/>'
+    };
+    const path = '**/api/workspaces/workspace/files/content?**';
+    await page.route(path, (route) => route.fulfill(image));
+    await page.goto(
+      fixture.url +
+        'standalone-preview.html?standaloneFile=1&nodeId=node&workspaceId=workspace&path=image.md&markdownPreview=1'
+    );
+    const viewport = page.locator('.standalone-file-preview');
+    const chart = viewport.locator('img');
+    await expect(chart).toHaveJSProperty('naturalHeight', 2400);
+    const offset = () => viewport.evaluate((el) => el.scrollTop);
+    await viewport.evaluate((el) => (el.scrollTop = 1200));
+    await expect.poll(offset).toBe(1200);
+    let pending: Route | undefined;
+    await page.route(path, (route) => {
+      pending = route;
+    });
+    const reload = async () => {
+      pending = undefined;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect.poll(() => !!pending).toBe(true);
+      await expect(chart).toHaveJSProperty('complete', false);
+      await viewport.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+          )
+      );
+    };
+    await reload();
+    if (outcome === 'reloaded') await reload();
+    if (outcome === 'scroll-reload') {
+      pending = undefined;
+      await viewport.evaluate((el) => {
+        el.scrollTop = 160;
+        location.reload();
+      });
+      await expect.poll(() => !!pending).toBe(true);
+    }
+    if (outcome === 'scrolled') {
+      await viewport.evaluate((el) => (el.scrollTop = 160));
+      await expect.poll(offset).toBe(160);
+    }
+    if (outcome === 'failed') await pending!.abort();
+    else await pending!.fulfill(image);
+    await expect(chart).toHaveJSProperty('complete', true);
+    const expected =
+      outcome === 'scrolled' || outcome === 'scroll-reload'
+        ? 160
+        : outcome === 'failed'
+          ? await viewport.evaluate((el) => el.scrollHeight - el.clientHeight)
+          : 1200;
+    await expect.poll(offset, { timeout: 2000 }).toBe(expected);
+  });
+}
+
 test('Standalone Workspace reads a replaced text file independently of its probe', async ({
   page
 }) => {

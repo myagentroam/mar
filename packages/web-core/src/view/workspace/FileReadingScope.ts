@@ -74,18 +74,26 @@ export function useScrollPosition(
 ) {
   let current: Element | undefined;
   let cancel: (() => void) | undefined;
+  let pendingStartY: number | undefined;
   function remember() {
-    if (positions && current?.clientHeight)
-      positions[view] = {
-        x: current.scrollLeft,
-        y: current.scrollTop,
-        ...(currentChange ? { change: currentChange() } : {})
-      };
+    if (!positions || !current?.clientHeight) return;
+    // A reload, view switch or image completion can precede the scroll event.
+    // Preserve the original target unless the reader actually moved.
+    if (pendingStartY !== undefined) {
+      if (current.scrollTop === pendingStartY) return;
+      cancel?.();
+      cancel = undefined;
+    }
+    positions[view] = {
+      x: current.scrollLeft,
+      y: current.scrollTop,
+      ...(currentChange ? { change: currentChange() } : {})
+    };
   }
   function detach() {
+    remember();
     cancel?.();
     cancel = undefined;
-    remember();
     current?.removeEventListener('scroll', remember);
     current = undefined;
   }
@@ -103,16 +111,36 @@ export function useScrollPosition(
     }
     // CodeMirror measures and positions its selection in the first frame. Hidden
     // tabs have no scroll range until their panel becomes visible again.
+    const article = view === 'markdown' ? el.querySelector('.markdown-file-preview') : null;
+    if (article) {
+      pendingStartY = el.scrollTop;
+      listen(el);
+    }
+    let images: HTMLImageElement[] | undefined;
     const restore = () => {
       if (!el.clientHeight) return;
+      if (article) {
+        if (el.scrollTop !== pendingStartY) return remember();
+        if (positions[view] === saved && el.scrollHeight - el.clientHeight < saved.y) {
+          // The document can grow without resizing its viewport. A failed image
+          // can settle without resizing either, so observe both outcomes.
+          if (!images) {
+            images = Array.from(article.querySelectorAll('img'));
+            observer.observe(article);
+            article.addEventListener('load', restore, true);
+            article.addEventListener('error', restore, true);
+          }
+          if (images.some((image) => !image.complete)) return;
+        }
+      }
       cancel?.();
       cancel = undefined;
+      if (!article) listen(el);
       // A newer explicit jump can supersede restoration while the editor mounts.
       if (positions[view] === saved) {
         el.scrollTop = saved.y;
         el.scrollLeft = saved.x;
       }
-      listen(el);
     };
     const observer = new ResizeObserver(restore);
     const frame = requestAnimationFrame(() => {
@@ -120,8 +148,11 @@ export function useScrollPosition(
       restore();
     });
     cancel = () => {
+      pendingStartY = undefined;
       cancelAnimationFrame(frame);
       observer.disconnect();
+      article?.removeEventListener('load', restore, true);
+      article?.removeEventListener('error', restore, true);
     };
   }
   if (typeof window !== 'undefined')

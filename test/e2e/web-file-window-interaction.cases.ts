@@ -1,5 +1,5 @@
 import { mockWorkspaceSite, mockSiteShell } from './support/workspace-html-site.js';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import {
   emitMockSessionEvent,
   fulfillMockWorkspaceWatch,
@@ -453,6 +453,49 @@ test('Workspace Markdown and source reload retain separate reading positions', a
     await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
     await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(offset);
   }
+});
+
+test('Workspace Markdown restores as soon as a pending image makes the saved offset reachable', async ({
+  page
+}) => {
+  await prepareFiles(page, [], () => '![Chart](chart.svg)\n\n![Footer](footer.svg)');
+  const path = '**/api/workspaces/workspace-1/files/content?**';
+  const image = {
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="2400"/>'
+  };
+  await page.route(path, (route) => route.fulfill(image));
+  await openFile(page, 'README.md');
+  const panel = page.locator('.workspace-file-tab-panel:visible');
+  const viewport = panel.locator('.mar-file-preview-content');
+  const chart = panel.locator('.markdown-file-preview img').first();
+  await expect(chart).toHaveJSProperty('naturalHeight', 2400);
+  await viewport.evaluate((el) => (el.scrollTop = 1200));
+  const pending = new Map<string, Route>();
+  await page.route(path, (route) => {
+    pending.set(new URL(route.request().url()).searchParams.get('path')!, route);
+  });
+  await panel
+    .getByRole('button', { name: /^(重新加载|Reload)$/ })
+    .first()
+    .click();
+  await expect.poll(() => pending.size).toBe(2);
+  await expect(chart).toHaveJSProperty('complete', false);
+  await viewport.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
+  await pending.get('chart.svg')!.fulfill(image);
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(1200);
+  await viewport.evaluate((el) => (el.scrollTop = 300));
+  await pending.get('footer.svg')!.fulfill(image);
+  await expect(panel.locator('.markdown-file-preview img').last()).toHaveJSProperty(
+    'complete',
+    true
+  );
+  await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(300);
 });
 
 test('Markdown preserves both reading positions when switching the same file between render and source', async ({
