@@ -3,6 +3,7 @@ import { prepareMenu, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
 import { app, BrowserWindow, dialog, Menu, session, shell, type WebContents } from 'electron';
+import manifest from '../../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { localPages } from './local-pages.ts';
@@ -27,8 +28,9 @@ if (!app.isPackaged)
     'userData',
     join(app.getPath('appData'), 'mar-desktop-dev', process.env.MAR_TEST_RUN_ID || 'default')
   );
-const appId = 'org.myagentroam.desktop';
-app.setAppUserModelId(appId);
+// Electron notification shortcuts must not claim the installed taskbar identity.
+const { appId } = manifest.build;
+app.setAppUserModelId(app.isPackaged ? appId : `${appId}.dev`);
 if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(start);
 function start() {
