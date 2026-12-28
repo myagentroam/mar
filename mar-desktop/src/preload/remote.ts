@@ -22,8 +22,12 @@ if (process.isMainFrame && process.platform === 'win32') {
           ? `html { box-sizing: border-box !important; padding-top: 32px !important; }
         html::before { content: ''; position: fixed; inset: 0 0 auto; height: 32px;
           -webkit-app-region: drag; z-index: 2147483647; }
-        body { contain: layout !important; height: calc(100dvh - 32px) !important; }
-        .console-shell { height: calc(100dvh - 32px) !important; min-height: 0 !important; }`
+        body:has(> #mar-bootstrap, > #app > .console-shell) { contain: layout !important; }
+        /* Console sets a full-viewport body minimum before the shell mounts. */
+        body, .console-shell { height: calc(100dvh - 32px) !important; min-height: 0 !important; }
+        @media (max-width: 767px) {
+          html.console-ui #app:has(> .console-shell) { height: 100% !important; }
+        }`
           : ''
       }
     `,

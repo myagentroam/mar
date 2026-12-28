@@ -489,6 +489,54 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
     await page.evaluate((h) => window.caption(h), height);
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
   }
+  // The bootstrap can still be visible when Console's global body minimum takes effect.
+  const styles = await readFile(
+    new URL('../../packages/web-core/src/styles.css', import.meta.url),
+    'utf8'
+  );
+  await page.addStyleTag({ content: styles.replace(/^@import .*;$/gm, '') });
+  await page.evaluate(() => document.documentElement.classList.add('console-ui'));
+  for (const [width, height] of [
+    [1566, 985],
+    [1920, 1032],
+    [700, 600],
+    [1360, 860]
+  ]) {
+    await page.setViewportSize({ width, height });
+    for (const caption of [32, 40, 0, 32]) {
+      await page.evaluate((h) => window.caption(h), caption);
+      const inset = caption === 32 ? 32 : 0;
+      assert.deepEqual(
+        await page.evaluate(() => {
+          const rect = document.querySelector('.mar-bootstrap__stage').getBoundingClientRect();
+          return [
+            document.documentElement.scrollHeight,
+            document.body.clientHeight,
+            rect.x + rect.width / 2,
+            rect.y + rect.height / 2
+          ];
+        }),
+        [height, height - inset, width / 2, (height + inset) / 2]
+      );
+    }
+    await page.evaluate(() => {
+      document.querySelector('#app').innerHTML =
+        '<div class="console-shell console-shell--gate" style="overflow:auto;min-height:100vh"><div style="height:150vh"></div></div>';
+    });
+    assert.deepEqual(
+      await page.evaluate(() => {
+        const gate = document.querySelector('.console-shell');
+        gate.scrollTop = 100;
+        return [document.documentElement.scrollHeight, gate.clientHeight, gate.scrollTop];
+      }),
+      [height, height - 32, 100]
+    );
+    await page.evaluate(() =>
+      document.querySelector('.console-shell').classList.remove('console-shell--gate')
+    );
+    assert.equal(await page.locator('#app').evaluate((el) => el.clientHeight), height - 32);
+    await page.evaluate(() => document.querySelector('#app').replaceChildren());
+  }
   await page.evaluate(() => {
     window.caption(40);
     document.getElementById('mar-bootstrap').remove();
@@ -537,9 +585,16 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
   });
   await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgb(30, 40, 50)');
   await page.evaluate(() => {
-    document.body.style.margin = '0';
+    // A standalone long document is not subject to the workbench's scroll lock.
+    window.caption(32);
+    document.querySelector('.console-shell').remove();
     document.getElementById('app').style.height = '150vh';
     document.scrollingElement.scrollTop = 100;
   });
   assert.equal(await page.evaluate(() => scrollY), 100);
+  await page.evaluate(() => {
+    window.caption(40);
+    document.scrollingElement.scrollTop = 125;
+  });
+  assert.equal(await page.evaluate(() => scrollY), 125);
 });

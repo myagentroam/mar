@@ -40,7 +40,8 @@
     },
     "artifactName": "MAR-Desktop-${version}-${os}-${arch}.${ext}",
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "../mar-web-console/public/favicon.ico"
     },
     "nsis": {
       "oneClick": false,

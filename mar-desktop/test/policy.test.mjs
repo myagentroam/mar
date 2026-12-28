@@ -124,3 +124,61 @@ test('only workbench bounds use the desktop minimum, clipped to the available di
   assert.equal(effectiveZoom(100, 720), 90);
   assert.equal(effectiveZoom(80, 1360), 80);
 });
+
+import { EventEmitter } from 'node:events';
+import { restoreMaximized } from '../src/main/restore-maximized.ts';
+test('maximized restoration waits for a matching frame and releases stalled or closed windows', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  function windowFixture(failSubscription = false) {
+    const calls = [];
+    let paint;
+    let closed = false;
+    const win = Object.assign(new EventEmitter(), {
+      webContents: {
+        beginFrameSubscription(dirty, callback) {
+          if (failSubscription) throw new Error('Frame capture unavailable');
+          assert.equal(dirty, false);
+          paint = callback;
+        },
+        endFrameSubscription() {
+          calls.push('end');
+        },
+        isDestroyed: () => closed
+      },
+      setOpacity: (value) => calls.push(value),
+      isDestroyed: () => closed,
+      maximize: () => calls.push('maximize'),
+      isMaximized() {
+        assert.equal(closed, false);
+        return true;
+      },
+      getContentSize: () => [1920, 1032]
+    });
+    restoreMaximized(win, () => 2);
+    assert.deepEqual(calls, [0]);
+    win.emit('show');
+    return {
+      calls,
+      paint: (width, height) => paint({ getSize: () => ({ width, height }) }),
+      close() {
+        closed = true;
+        win.emit('closed');
+      }
+    };
+  }
+  assert.deepEqual(windowFixture(true).calls, [0, 'maximize', 1]);
+  const visible = windowFixture();
+  visible.paint(3132, 1970);
+  visible.paint(3840, 1970);
+  assert.deepEqual(visible.calls, [0, 'maximize']);
+  visible.paint(3840, 2064);
+  assert.deepEqual(visible.calls, [0, 'maximize', 1, 'end']);
+  const stalled = windowFixture();
+  const closed = windowFixture();
+  closed.close();
+  t.mock.timers.tick(1000);
+  closed.paint(3840, 2064);
+  stalled.paint(3840, 2064);
+  assert.deepEqual(closed.calls, [0, 'maximize']);
+  assert.deepEqual(stalled.calls, visible.calls);
+});

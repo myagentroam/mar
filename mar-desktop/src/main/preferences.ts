@@ -2,6 +2,7 @@ import { app, screen, type BrowserWindow, type Rectangle } from 'electron';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { mainMinimum, restoreBounds, serverAddress, serverRoot } from './policy.ts';
+import { restoreMaximized } from './restore-maximized.ts';
 interface Placement {
   bounds: Rectangle;
   maximized: boolean;
@@ -117,8 +118,9 @@ export function preferences() {
         place(bounds);
       else if (main) place(win.getBounds());
       if (previous?.maximized) {
-        // Maximizing a hidden window can expose its unpainted renderer.
-        if (win.isVisible()) win.maximize();
+        if (process.platform === 'win32' && !win.isVisible())
+          restoreMaximized(win, () => screen.getDisplayMatching(win.getBounds()).scaleFactor);
+        else if (win.isVisible()) win.maximize();
         else win.once('show', () => win.maximize());
       }
       function adjust() {

@@ -31,21 +31,10 @@ app.setAppUserModelId(appId);
 if (!app.requestSingleInstanceLock()) app.quit();
 else void app.whenReady().then(start);
 function start() {
-  // Windows uses the window icon separately from the executable's Explorer icon.
-  if (process.platform === 'win32') {
-    const icon = join(__dirname, 'logo.png');
-    app.on('browser-window-created', (_, win) => {
-      win.setIcon(icon);
-      // The taskbar group can use the relaunch icon rather than WM_GETICON.
-      if (app.isPackaged)
-        win.setAppDetails({
-          appId,
-          appIconPath: process.execPath,
-          appIconIndex: 0,
-          relaunchCommand: `"${process.execPath}"`,
-          relaunchDisplayName: app.getName()
-        });
-    });
+  // Installed windows inherit the shortcut and executable icon via the process AppUserModelID.
+  if (process.platform === 'win32' && !app.isPackaged) {
+    const icon = join(__dirname, '../../mar-web-console/public/favicon.ico');
+    app.on('browser-window-created', (_, win) => win.setIcon(icon));
   }
   const prefs = preferences();
   const locale = app.getLocale().startsWith('zh') ? 'zh-CN' : 'en-US';
