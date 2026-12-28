@@ -20,6 +20,15 @@ async function requestNotifications(client, page, allow, server) {
   return result;
 }
 
+function hasSecureStorage(client) {
+  return client.evaluate(
+    async ({ safeStorage }) =>
+      (await safeStorage.isAsyncEncryptionAvailable()) &&
+      (process.platform !== 'linux' ||
+        !['basic_text', 'unknown'].includes(safeStorage.getSelectedStorageBackend()))
+  );
+}
+
 // No shared account, app profile, Web server or actual desktop input.
 test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) => {
   const id = randomUUID();
@@ -1284,7 +1293,7 @@ test(
         res.setHeader('cache-control', 'no-cache');
         res.setHeader('content-type', 'text/html');
         res.end(
-          '<title>Self signed</title><script src="/assets/console-12345678.js"></script><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
+          '<title>Self signed</title><form data-desktop-login><input name="username"><input type="password" name="password"></form><script src="/assets/console-12345678.js"></script><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
         );
       }
     );
@@ -1325,6 +1334,10 @@ test(
     const page = await find();
     assert.ok(page);
     await page.waitForSelector('a', { timeout: 5000 });
+    assert.equal(
+      await page.evaluate(() => window.marDesktop.savedLogin.fill()),
+      (await hasSecureStorage(client)) ? false : undefined
+    );
     assert.equal(await page.evaluate(() => window.cachedAsset), true);
     assert.equal(assets, 1);
     await page.evaluate(() => {
@@ -1847,5 +1860,100 @@ test(
       .click({ timeout: 3000 });
     const remote = () => client.windows().find((w) => w.url() === url);
     await expect.poll(async () => remote()?.title()).toBe('Back online');
+  }
+);
+
+test(
+  'saved login fills only the matching server form and never submits',
+  { timeout: 35000 },
+  async (t) => {
+    const id = randomUUID(),
+      secret = randomUUID();
+    const server = createServer((req, res) => {
+      res.setHeader('content-type', 'text/html');
+      res.end(
+        '<form data-desktop-login><input name="username"><input name="password" type="password"></form>'
+      );
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port + '/console';
+    const client = await _electron.launch({
+      executablePath: createRequire(import.meta.url)('electron'),
+      args: [resolve(import.meta.dirname, '..')],
+      env: { ...process.env, MAR_TEST_RUN_ID: id }
+    });
+    const dir = await client.evaluate(({ app }) => app.getPath('userData'));
+    t.after(async () => {
+      await client.close();
+      if (dir.endsWith(id)) await rm(dir, { recursive: true, force: true });
+    });
+    const setup = await client.firstWindow();
+    await setup.fill('input', url);
+    await setup.click('button[type=submit]');
+    await expect.poll(() => client.windows().some((w) => w.url() === url)).toBe(true);
+    const page = client.windows().find((w) => w.url() === url);
+    const fill = () => page.evaluate(() => window.marDesktop.savedLogin.fill());
+    const save = () =>
+      page.evaluate((password) => window.marDesktop.savedLogin.save('demo', password), secret);
+    await page.waitForSelector('form');
+    const secure = await hasSecureStorage(client);
+    t.diagnostic(secure ? 'OS encryption available' : 'OS encryption unavailable');
+    if (!secure) {
+      assert.equal(await fill(), undefined);
+      assert.equal(await save(), undefined);
+      return;
+    }
+    assert.equal(await fill(), false);
+    assert.equal(await save(), true);
+    const location = await client.evaluate(
+      ({ webContents }, url) =>
+        webContents.getAllWebContents().find((w) => w.getURL() === url).session.storagePath,
+      url
+    );
+    assert.equal((await readFile(join(location, 'saved-login.bin'))).includes(secret), false);
+    await page.reload();
+    await page.locator('[name=username]').fill('manual');
+    assert.equal(await fill(), false);
+    await expect(page.locator('[name=password]')).toHaveValue('');
+    await page.locator('[name=username]').clear();
+    assert.equal(await fill(), true);
+    await expect(page.locator('[name=username]')).toHaveValue('demo');
+    assert.ok(
+      await page.evaluate(
+        (secret) => document.querySelector('[name=password]').value === secret,
+        secret
+      )
+    );
+    assert.equal(page.url(), url);
+    assert.equal(await page.evaluate(() => window.marDesktop.savedLogin.forget()), true);
+    await page.reload();
+    assert.equal(await fill(), false);
+    // An immediate opt-out must win over an in-flight encrypted write.
+    await page.evaluate(async (password) => {
+      const login = window.marDesktop.savedLogin;
+      await Promise.all([login.save('demo', password), login.forget()]);
+    }, secret);
+    assert.equal(await fill(), false);
+    assert.equal(await save(), true);
+    const panel = async (suffix) => {
+      const find = () => client.windows().find((w) => w.url().endsWith(suffix));
+      await expect.poll(() => !!find()).toBe(true);
+      return find();
+    };
+    await (await panel('#actions')).locator('.desktop-menu').click();
+    await (
+      await panel('/popup.html')
+    )
+      .getByRole('menuitem', { name: /Change server|更换服务器/ })
+      .click();
+    const change = await panel('#setup');
+    await change.getByRole('combobox').fill(new URL('/other/console', url).href);
+    await change.locator('button[type=submit]').click();
+    const other = await panel('/other/console');
+    await other.waitForSelector('form');
+    assert.equal(await other.evaluate(() => window.marDesktop.savedLogin.fill()), false);
+    await expect(other.locator('[name=password]')).toHaveValue('');
   }
 );

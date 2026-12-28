@@ -8,6 +8,11 @@ export interface DesktopDownloadStatus {
 interface Host {
   version: 1;
   desktopVersion?: string;
+  savedLogin?: {
+    fill(): Promise<boolean | undefined>;
+    forget(): Promise<boolean>;
+    save(username: string, password: string): Promise<boolean>;
+  };
   pageNotifications?: boolean;
   notify?(title: string, body: string, click: () => void): () => void;
   platform: 'win32' | 'darwin';

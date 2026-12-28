@@ -85,6 +85,38 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
   });
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
+    savedLogin: {
+      async fill() {
+        const form = document.querySelector<HTMLFormElement>('form[data-desktop-login]');
+        const user = form?.elements.namedItem('username');
+        const secret = form?.elements.namedItem('password');
+        if (
+          !(user instanceof HTMLInputElement) ||
+          !(secret instanceof HTMLInputElement) ||
+          secret.type !== 'password'
+        )
+          return;
+        const saved = await ipcRenderer.invoke('desktop:login', 'fill');
+        if (!saved || !form?.isConnected || !workbench(server, location.href)) return;
+        if (
+          !saved.username ||
+          user.value ||
+          secret.value ||
+          user.form !== form ||
+          secret.form !== form ||
+          secret.type !== 'password'
+        )
+          return false;
+        user.value = saved.username;
+        secret.value = saved.password;
+        for (const input of [user, secret])
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      },
+      forget: () => ipcRenderer.invoke('desktop:login', 'forget'),
+      save: (username: string, password: string) =>
+        ipcRenderer.invoke('desktop:login', 'save', username, password)
+    },
     desktopVersion: process.argv
       .find((arg) => arg.startsWith('--mar-desktop-version='))
       ?.split('=')[1],

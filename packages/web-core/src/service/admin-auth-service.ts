@@ -8,8 +8,14 @@ import type { UserSessionSummary } from '../model/workbench.js';
 import { computed, proxyRefs, ref, type Ref } from 'vue';
 import type { AppLocale } from '../i18n/locale-config.js';
 import { cacheCsrfToken, clearCsrfToken, readCsrfToken } from './csrf-token-storage.js';
+import { desktopHost } from './desktop-host.js';
 import { ApiError } from '../util/api-error.js';
 
+export interface LoginCredentials {
+  readonly username: string;
+  readonly password: string;
+  readonly remember?: boolean;
+}
 export interface AuthenticationPresentation {
   readonly translate: (key: string, parameters?: Record<string, string | number>) => string;
   readonly currentLocale: () => AppLocale;
@@ -286,22 +292,29 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     if (generation === identityGeneration) await refreshSessions();
   }
 
-  async function login(credentials: {
-    readonly username: string;
-    readonly password: string;
-  }): Promise<void> {
+  async function login(credentials: LoginCredentials): Promise<void> {
     const generation = replaceIdentity();
     options.loading.value = true;
 
     try {
+      const { username, password, remember } = credentials;
       const result = await options.request<AdminState & { csrfToken: string }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ ...credentials, locale: currentLocale() })
+        body: JSON.stringify({ username, password, locale: currentLocale() })
       });
       if (generation !== identityGeneration) return;
       options.invalidateRequests();
       refreshGeneration += 1;
       if (options.admin.value.authenticated) return returnToLogin();
+      if (remember && result.authenticated && !result.mustChangePassword) {
+        void desktopHost()
+          ?.savedLogin?.save(username, password)
+          .catch(() => false)
+          .then((saved) => {
+            if (!saved && generation === identityGeneration)
+              options.notice(translate('auth.saveFailed'), 'warning');
+          });
+      }
       options.csrfToken.value = result.csrfToken;
       cacheCsrfToken(result.csrfToken);
       publishIdentity(result);
@@ -525,7 +538,7 @@ export interface WorkbenchIdentityView {
   formatSessionTime: (value: number, timeZone?: string) => string;
   loading: boolean;
   locked: boolean;
-  login: (credentials: { readonly username: string; readonly password: string }) => Promise<void>;
+  login: (credentials: LoginCredentials) => Promise<void>;
   logout: () => Promise<void>;
   logoutAdminSession: (session: UserSessionSummary) => Promise<void>;
   newPassword: string;

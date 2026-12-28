@@ -188,6 +188,36 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await page.route('**/api/auth/me', (route) =>
       json(route, { authenticated: false, mustChangePassword: false })
     );
+    await page.reload();
+    await expect(page.locator('input[type=password]')).toBeVisible();
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await page.addInitScript(() => {
+      const host = Reflect.get(window, 'marDesktop');
+      Object.assign(host, {
+        savedLogin: {
+          fill: async () => {
+            if (!sessionStorage.getItem('savedUser')) return false;
+            for (const [name, value] of [
+              ['username', 'demo'],
+              ['password', 'fixture-password']
+            ] as const) {
+              const input = document.querySelector<HTMLInputElement>(`[name=${name}]`)!;
+              input.value = value;
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            return true;
+          },
+          forget: async () => {
+            sessionStorage.removeItem('savedUser');
+            return true;
+          },
+          save: async () => {
+            sessionStorage.setItem('savedUser', 'demo');
+            return true;
+          }
+        }
+      });
+    });
     for (const theme of ['dark', 'daylight']) {
       await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
       await page.evaluate((value) => localStorage.setItem('mar.theme', value), theme);
@@ -201,6 +231,37 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
         timeout: 2000
       });
     }
+    const remember = page.getByRole('checkbox');
+    await expect(remember).toBeVisible();
+    await expect(remember).not.toBeChecked();
+    await page.evaluate(() => sessionStorage.setItem('savedUser', 'demo'));
+    await page.reload();
+    await expect(remember).toBeChecked();
+    await expect(page.locator('[name=username]')).toHaveValue('demo');
+    await expect(page.locator('[name=password]')).toHaveValue('fixture-password');
+    let submitted: unknown;
+    await page.route('**/api/auth/login', (route) => {
+      submitted = route.request().postDataJSON();
+      return route.fulfill({ status: 401, json: { error: { code: 'INVALID_CREDENTIALS' } } });
+    });
+    expect(submitted).toBeUndefined();
+    await page.locator('button[type=submit]').click();
+    await expect
+      .poll(() => submitted)
+      .toEqual({ username: 'demo', password: 'fixture-password', locale: expect.any(String) });
+    await expect(page.locator('[name=password]')).toHaveValue('');
+    await page.reload();
+    await expect(remember).toBeChecked();
+    await page.locator('[name=username]').fill('another');
+    await expect(remember).not.toBeChecked();
+    await expect(page.locator('[name=password]')).toHaveValue('');
+    await page.reload();
+    await expect(remember).toBeChecked();
+    await remember.uncheck();
+    await expect(page.locator('[name=password]')).toHaveValue('');
+    await page.reload();
+    await expect(remember).not.toBeChecked();
+    await expect(page.locator('[name=username]')).toHaveValue('');
   } finally {
     await fixture.close();
   }

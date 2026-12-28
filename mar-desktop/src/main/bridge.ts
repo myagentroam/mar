@@ -1,3 +1,4 @@
+import { savedLogin } from './saved-login.ts';
 import type { Anchor } from './surface.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { ipcMain, nativeTheme } from 'electron';
@@ -21,7 +22,7 @@ export function installBridge(
   showDownloads: (anchor?: Anchor) => void,
   showNodes: () => void
 ) {
-  function allowed(e: Electron.IpcMainEvent) {
+  function allowed(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
     const { main, address } = current();
     if (
       main?.web === e.sender &&
@@ -30,6 +31,15 @@ export function installBridge(
     )
       return main;
   }
+  ipcMain.handle('desktop:login', async (e, action, username, password) => {
+    const frame = allowed(e);
+    if (!frame) return;
+    try {
+      return await savedLogin(current().address, frame.web.session, action, username, password);
+    } catch {
+      return undefined;
+    }
+  });
   ipcMain.on('desktop:menu', (e, keyboard, anchor) => {
     const frame = allowed(e);
     if (frame?.win.isFocused()) showMenu(frame.win, frame.web, keyboard === true, anchor);

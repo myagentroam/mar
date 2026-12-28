@@ -7,6 +7,9 @@ export const authenticationEnUS = {
     usernamePlaceholder: 'Enter your account',
     password: 'Password',
     passwordPlaceholder: 'Enter your password',
+    remember: 'Remember username and password',
+    saveFailed: 'Signed in, but the saved password could not be updated.',
+    forgetFailed: 'Could not remove the saved password. Try again.',
     login: 'Open console',
     unavailableTitle: 'Sign-in status unavailable',
     unavailableSummary:

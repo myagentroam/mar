@@ -7,6 +7,9 @@ export const authenticationZhCN = {
     usernamePlaceholder: '请输入账户',
     password: '密码',
     passwordPlaceholder: '请输入密码',
+    remember: '记住用户名和密码',
+    saveFailed: '登录成功，但未能更新本机保存的密码。',
+    forgetFailed: '未能删除已保存的密码，请重试。',
     login: '进入控制台',
     unavailableTitle: '无法确认登录状态',
     unavailableSummary:

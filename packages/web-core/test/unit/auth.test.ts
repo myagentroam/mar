@@ -71,6 +71,38 @@ describe('shared browser authentication lifecycle', () => {
     expect(f.loading.value).toBe(false);
   });
 
+  it.each([
+    { remember: false, mustChangePassword: false, success: true, saves: 0 },
+    { remember: true, mustChangePassword: true, success: true, saves: 0 },
+    { remember: true, mustChangePassword: false, success: false, saves: 0 },
+    { remember: true, mustChangePassword: false, success: true, saves: 1 }
+  ])(
+    'persists only an opted-in successful desktop login: %o',
+    async ({ remember, mustChangePassword, success, saves }) => {
+      const f = authFixture();
+      const save = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal('marDesktop', {
+        version: 1,
+        platform: 'win32',
+        appearance: vi.fn(),
+        overlay: vi.fn(),
+        savedLogin: { save }
+      });
+      if (success)
+        f.request.mockResolvedValue({
+          authenticated: true,
+          userId: 101,
+          mustChangePassword,
+          csrfToken: 'csrf'
+        });
+      else f.request.mockRejectedValue(new ApiError('INVALID_CREDENTIALS', 'Invalid credentials'));
+      await f.service.login({ username: 'demo', password: 'fixture-password', remember });
+      expect(save).toHaveBeenCalledTimes(saves);
+      expect(JSON.parse(f.request.mock.calls[0]![1].body)).not.toHaveProperty('remember');
+      expect(JSON.stringify([...f.storage])).not.toContain('fixture-password');
+    }
+  );
+
   it('holds the password gate and validates both new password fields before writing', async () => {
     const f = authFixture();
     f.request.mockResolvedValue({
