@@ -22,6 +22,12 @@ export function managedInstaller(command: string, inherited: NodeJS.ProcessEnv) 
     win32.join(inherited.SystemRoot ?? 'C:\\Windows', 'System32'),
     inherited.SystemRoot ?? 'C:\\Windows'
   ].join(';');
+  const browsers = win32.join(root, 'browsers');
+  if (inherited.PLAYWRIGHT_BROWSERS_PATH === browsers) {
+    // Desktop moves staged packages after installation, invalidating Playwright's path-based GC links.
+    env.PLAYWRIGHT_BROWSERS_PATH = browsers;
+    env.PLAYWRIGHT_SKIP_BROWSER_GC = '1';
+  }
   env.npm_config_cache = win32.join(root, 'npm-cache');
   env.npm_config_userconfig = win32.join(root, 'managed.npmrc');
   env.npm_config_globalconfig = win32.join(root, 'global.npmrc');

@@ -508,6 +508,20 @@ describe('Supervisor upgrade recovery', () => {
   });
 });
 
+it('keeps the Desktop browser cache only when it belongs to the private runtime', () => {
+  const command = 'C:\\ProgramData\\MAR\\node-v24-win-x64\\node.exe';
+  const managed = 'C:\\ProgramData\\MAR\\browsers';
+  const env = managedInstaller(command, { PLAYWRIGHT_BROWSERS_PATH: managed }).env;
+  expect(env.PLAYWRIGHT_BROWSERS_PATH).toBe(managed);
+  expect(env.PLAYWRIGHT_SKIP_BROWSER_GC).toBe('1');
+  const other = managedInstaller(command, {
+    PLAYWRIGHT_BROWSERS_PATH: 'C:\\Other',
+    PLAYWRIGHT_SKIP_BROWSER_GC: '1'
+  }).env;
+  expect(other.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined();
+  expect(other.PLAYWRIGHT_SKIP_BROWSER_GC).toBeUndefined();
+});
+
 it('keeps the private npm CLI and cache scoped to upgrade installers', () => {
   const original = {
     Path: 'C:\\system',

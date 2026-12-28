@@ -4,21 +4,32 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
+# Resolve known folders again after elevation. Never accept an installation path from IPC.
+if ($request.managed) {
+  # Standard accounts must be able to create a private root without writing to
+  # any ancestor of the elevated runtime, even on the first install.
+  $common = [Environment]::GetFolderPath('CommonApplicationData')
+  $scope = if ($request.admin) { 'Admin' } else { 'User' }
+  $base = Join-Path $common "MyAgentRoam-$scope-$sid\Nodes"
+} elseif ($request.admin) {
+  $base = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "MyAgentRoam\Nodes\$sid"
+} else {
+  $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MyAgentRoam\Node'
+}
+if ($request.op -eq 'locations') {
+  @{sid=$sid;base=$base} | ConvertTo-Json -Compress
+  return
+}
 if ($sid -ne $request.sid -or $request.id -notmatch '^[a-f0-9-]{36}$' -or $request.runtime -notmatch '^node-v[0-9.]+-win-x64$') { throw 'Identity mismatch' }
 $id = $request.id
 $name = "MAR Desktop $sid $id"
-$base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MyAgentRoam\Node'
-if ($request.admin) {
-  $base = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "MyAgentRoam\Nodes\$sid"
-  if ($request.op -ne 'status' -and !([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
-}
+if ($request.admin -and $request.op -ne 'status' -and !([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
 $dir = Join-Path $base "instances\$id"
 $config = Join-Path $dir 'mar-node.json'
 $runtime = Join-Path $base $request.runtime
 $node = Join-Path $runtime 'node.exe'
 $prefix = Join-Path $dir 'installation'
 $entry = Join-Path $prefix 'node_modules\@myagentroam\node\dist\main.js'
-$task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
 function StopNodeProcess($pattern) {
   foreach ($child in Get-CimInstance Win32_Process -Filter "Name='node.exe'") {
     if ($child.ExecutablePath -ne $node -or $child.CommandLine -notmatch $pattern) { continue }
@@ -54,6 +65,11 @@ Option Explicit
 Dim shell, args, q, command
 Set shell = CreateObject("WScript.Shell")
 Set args = WScript.Arguments
+If args.Count > 3 Then
+  Dim environment
+  Set environment = shell.Environment("Process")
+  environment("PLAYWRIGHT_BROWSERS_PATH") = args(3)
+End If
 q = Chr(34)
 command = q & args(0) & q & " " & q & args(1) & q & " supervise --private-runtime --config " & q & args(2) & q
 WScript.Quit shell.Run(command, 0, True)
@@ -61,6 +77,7 @@ WScript.Quit shell.Run(command, 0, True)
   [IO.File]::WriteAllText($launcher, $script, [Text.Encoding]::ASCII)
   $hostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
   $launchArgs = '//B //NoLogo "{0}" "{1}" "{2}" "{3}"' -f $launcher,$node,$entry,$config
+  if ($request.managed) { $launchArgs += ' "' + (Join-Path $base 'browsers') + '"' }
   $action = New-ScheduledTaskAction -Execute $hostPath -Argument $launchArgs -WorkingDirectory $dir
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   $argsMap = @{TaskName=$name;TaskPath='\';Principal=$principal;Action=$action;Settings=$settings;Force=$true}
@@ -84,19 +101,46 @@ function InvokeInstaller([int]$step, [string[]]$arguments) {
     exit ($step * 1000 + $code)
   }
 }
+# ProgramData allows directory creation by ordinary users. Apply a protected
+# ACL at creation, and reject pre-existing writable or redirected ancestors.
+function ProtectStorage([string]$path) {
+  $admins = 'S-1-5-32-544'
+  $system = 'S-1-5-18'
+  $owner = if ($request.admin) { $admins } else { $sid }
+  $info = [IO.DirectoryInfo]::new($path)
+  if (!$info.Exists) {
+    if ($request.op -notin 'install','cache') { return }
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($owner))
+    foreach ($principal in $admins,$system,$sid) {
+      $rights = if ($request.admin -and $principal -eq $sid) {'ReadAndExecute'} else {'FullControl'}
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($principal),$rights,'ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    $info.Create($acl)
+    $info.Refresh()
+  }
+  if (!$info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid node storage' }
+  $acl = $info.GetAccessControl()
+  $type = [Security.Principal.SecurityIdentifier]
+  if ($acl.GetOwner($type).Value -ne $owner -or !$acl.AreAccessRulesProtected) { throw 'Untrusted node storage' }
+  $readOnly = [Security.AccessControl.FileSystemRights]'ReadAndExecute,Synchronize'
+  foreach ($rule in $acl.GetAccessRules($true,$true,$type)) {
+    if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $admins,$system) { continue }
+    if ($rule.IdentityReference.Value -ne $sid -or ($request.admin -and ($rule.FileSystemRights -band (-bnot [int]$readOnly)))) { throw 'Unsafe node storage permissions' }
+  }
+}
+if ($request.managed) {
+  ProtectStorage (Split-Path -Parent $base)
+  ProtectStorage $base
+}
+if ($request.op -eq 'cache') { return }
+$task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
 function InstallPackage {
   if ($request.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
-  New-Item -ItemType Directory -Path $base -Force | Out-Null
-  if ($request.admin) {
-    # Inherit no user-writable permissions on the elevated deployment.
-    $acl = New-Object System.Security.AccessControl.DirectorySecurity
-    $acl.SetAccessRuleProtection($true,$false)
-    $acl.SetOwner((New-Object Security.Principal.SecurityIdentifier('S-1-5-32-544')))
-    foreach ($principal in 'S-1-5-32-544','S-1-5-18',$sid) {
-      $rights = if ($principal -eq $sid) {'ReadAndExecute'} else {'FullControl'}
-      $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new([System.Security.Principal.SecurityIdentifier]::new($principal),$rights,'ContainerInherit,ObjectInherit','None','Allow'))
-    }
-    Set-Acl -LiteralPath $base -AclObject $acl
+  if (!$request.managed) {
+    if ($request.admin) { ProtectStorage $base }
+    else { New-Item -ItemType Directory -Path $base -Force | Out-Null }
   }
   New-Item -ItemType Directory -Path $dir -Force | Out-Null
   if (!(Test-Path -LiteralPath $node)) {
@@ -122,6 +166,11 @@ function InstallPackage {
     Set-Location -LiteralPath $stage
     foreach ($key in @(Get-ChildItem Env: | Where-Object Name -match '^(npm_|node_|playwright_|ffmpeg_|mar_)')) { Remove-Item -LiteralPath "Env:$($key.Name)" }
     $env:Path = "$runtime;$env:SystemRoot\System32;$env:SystemRoot"
+    if ($request.managed) {
+      # Staged package paths are temporary, but other instances still need their browser revisions.
+      $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $base 'browsers'
+      $env:PLAYWRIGHT_SKIP_BROWSER_GC = '1'
+    }
     $env:npm_config_cache = Join-Path $base 'npm-cache'
     $env:npm_config_userconfig = Join-Path $base 'managed.npmrc'
     $env:npm_config_globalconfig = Join-Path $base 'global.npmrc'

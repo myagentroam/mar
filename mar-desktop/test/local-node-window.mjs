@@ -24,6 +24,15 @@ test('local-only installer follows event-first progress, background and removal 
         };
         const publish = () =>
           window.sendNodes({ ...state, items: state.items.map((item) => ({ ...item })) });
+        window.sameNames = () => {
+          state.items.unshift({ ...state.items[0], id: '2', username: 'Other' });
+          publish();
+        };
+        window.removeDuplicate = () => {
+          state.items.shift();
+          publish();
+        };
+        window.publish = publish;
         window.localDesktop = {
           whenAttached: async () => {},
           init: async () => ({
@@ -46,6 +55,12 @@ test('local-only installer follows event-first progress, background and removal 
             window.sendNodes = f;
           },
           manage: async (c) => {
+            if (c.kind === 'refresh' && !window.finishRead) {
+              await new Promise((resolve) => {
+                window.finishRead = resolve;
+              });
+              return undefined;
+            }
             if (c.kind === 'owners' && window.readOnly)
               return { ...state, readOnly: true, error: true };
             if (c.kind === 'owners' && window.directoryFailed)
@@ -156,6 +171,16 @@ test('local-only installer follows event-first progress, background and removal 
         };
       }, locale);
       await page.goto(pathToFileURL(resolve('dist/index.html')).href + '?embedded#nodes');
+      const loading = page.getByRole('status').locator('[data-mar-icon="loading-action"]');
+      await expect(loading).toBeVisible({ timeout: 1200 });
+      await expect(loading).toHaveAttribute('aria-hidden', 'true');
+      await expect(page.getByRole('status')).toHaveText(
+        locale === 'zh-CN' ? '加载中…' : 'Loading…'
+      );
+      await page.screenshot({ path: dir + '/' + locale + '-loading.png' });
+      await page.evaluate(() => window.finishRead());
+      await expect(loading).toHaveCount(0);
+      await page.getByRole('button', { name: /^(Retry|重试)$/ }).click({ timeout: 1200 });
       const empty = page.locator('.nodes .empty-state');
       await expect(empty).toHaveText(locale === 'zh-CN' ? '暂无本机节点。' : 'No local nodes yet.');
       await expect(empty).toHaveCSS('text-align', 'center');
@@ -326,6 +351,41 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /重启|Restart/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      const backToList = page.getByRole('button', { name: /^(返回|Back)$/ });
+      await backToList.click();
+      const card = page.locator('.nodes article');
+      const open = card.getByRole('button');
+      await expect(open).toHaveCount(1);
+      await expect(open).toHaveAccessibleName(/My PC 2/);
+      const bg = () => card.evaluate((el) => getComputedStyle(el).backgroundColor);
+      await page.mouse.move(0, 0);
+      const idle = await bg();
+      await card.hover({ position: { x: 3, y: 4 } });
+      await expect.poll(bg).not.toBe(idle);
+      const hoverColor = await bg();
+      await page.screenshot({ path: dir + '/' + locale + '-card.png' });
+      const arrow = card.locator(':scope > svg');
+      await expect(arrow).toHaveCSS('pointer-events', 'none');
+      const bounds = await arrow.boundingBox();
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      expect(await bg()).toBe(hoverColor);
+      await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+      await expect(page.locator('.nodes h1')).toContainText('My PC 2');
+      await backToList.click();
+      await card.click({ position: { x: 3, y: 4 } });
+      await expect(page.locator('.nodes h1')).toContainText('My PC 2');
+      await backToList.click();
+      await page.evaluate(() => window.sameNames());
+      const original = card.filter({ hasText: 'Sam' }).getByRole('button');
+      await original.focus();
+      await page.evaluate(() => window.publish());
+      await expect(original).toBeFocused({ timeout: 1000 });
+      await page.keyboard.press('Enter');
+      await backToList.click();
+      await expect(original).toBeFocused({ timeout: 1000 });
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.nodes h1')).toContainText('My PC 2');
+      await page.evaluate(() => window.removeDuplicate());
       await page.getByRole('status').evaluate((element) => (element.textContent = 'kept status'));
       await page.evaluate(() => window.preflightFailed());
       await expect(page.locator('.nodes p').filter({ hasText: 'TIMEOUT' })).toContainText(

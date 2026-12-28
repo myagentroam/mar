@@ -161,6 +161,7 @@ export function createManager(host: Platform) {
           await readFile(join(folder(d.name), 'instance.json'), 'utf8')
         );
         check(r);
+        if (r.layout !== undefined && r.layout !== 'programData') continue;
         if (r.id !== d.name || !validVersion(r.version) || !Array.isArray(r.history)) continue;
         for (const name of await readdir(folder(r.id)))
           if (name.endsWith('.registration')) await rm(join(folder(r.id), name), { force: true });
@@ -390,6 +391,7 @@ export function createManager(host: Platform) {
       throw new InstallationAccountChanged();
     if (!validVersion(version)) throw Error('INVALID_VERSION');
     const r: Instance = {
+      layout: 'programData',
       ownerOrganizationId: x.ownerOrganizationId,
       name: x.name.trim(),
       server: x.server,

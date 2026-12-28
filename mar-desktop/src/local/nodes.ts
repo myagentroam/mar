@@ -3,6 +3,7 @@ import { marUiLocaleKey, type MarUiLocale } from '@myagentroam/mar-ui/locale';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { tooltips } from './tooltips.ts';
 import { h, provide, render, shallowRef, type VNode } from 'vue';
+import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
@@ -86,26 +87,39 @@ export async function renderNodes(
     return bar;
   }
   function go(next: typeof mode, id = '') {
+    const returnId = next === 'list' ? selected : '';
     mode = next;
     selected = id;
     expanded = false;
     status.textContent = '';
     draw();
-    body.querySelector<HTMLElement>('#node-name, h1, button:enabled')?.focus();
+    const target = returnId && cardFor(returnId);
+    (target || body.querySelector<HTMLElement>('#node-name, h1, button:enabled'))?.focus();
+  }
+  function cardFor(id: string) {
+    return body.querySelector<HTMLButtonElement>(`button[data-instance="${CSS.escape(id)}"]`);
   }
   const back = () => go('list');
   async function send(c: Command) {
     if (busy) return;
     busy = true;
-    status.textContent = t.wait;
+    const waiting = el('span');
+    waiting.className = 'node-wait';
+    render(h(MarIcon, { name: 'loading-action' }), waiting);
+    waiting.append(c.kind === 'refresh' ? t.loading : t.wait);
+    status.replaceChildren(waiting);
     try {
       const result = await host.manage(c);
-      if (!result) return;
+      if (!result) {
+        status.textContent = t.issue;
+        return;
+      }
       status.textContent = result.readOnly ? t.readOnly : result.error ? t.issue : '';
       return result;
     } catch {
       status.textContent = t.issue;
     } finally {
+      render(null, waiting);
       busy = false;
     }
   }
@@ -114,6 +128,9 @@ export async function renderNodes(
     if (s) {
       state = s;
       draw();
+    } else if (!state && !busy) {
+      const retry = button(t.retry, refresh, 'mar-text-action', 'refresh');
+      body.replaceChildren(retry);
     }
   }
   function progress(r: Instance) {
@@ -180,6 +197,8 @@ export async function renderNodes(
         info = el('div');
       const name = button(r.name, () => go('details', r.id));
       name.className = 'node-name';
+      name.dataset.instance = r.id;
+      name.setAttribute('aria-label', r.name + ' · ' + t.more);
       info.append(
         name,
         el('small', r.server + (r.server === state.server ? ' · ' + t.current : '')),
@@ -210,8 +229,7 @@ export async function renderNodes(
         indicator.className = r.issue ? 'warning' : r.running ? 'running' : '';
         row.append(indicator);
       }
-      const more = iconButton(t.more + ' · ' + r.name, 'chevron-right', () => go('details', r.id));
-      row.append(more);
+      row.append(glyph('chevron-right'));
       body.append(row);
     }
   }
@@ -532,6 +550,10 @@ export async function renderNodes(
     setFooter(() => actions);
   }
   function draw() {
+    const focusedId =
+      document.activeElement instanceof HTMLButtonElement
+        ? document.activeElement.dataset.instance
+        : undefined;
     const focus = body.contains(document.activeElement)
       ? (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
       : null;
@@ -558,7 +580,8 @@ export async function renderNodes(
     );
     const title = body.querySelector('h1');
     if (title) title.tabIndex = -1;
-    if (focus)
+    if (focusedId) cardFor(focusedId)?.focus({ preventScroll: true });
+    else if (focus)
       Array.from(body.querySelectorAll('button'))
         .find((b) => (b.getAttribute('aria-label') ?? b.textContent) === focus)
         ?.focus({ preventScroll: true });

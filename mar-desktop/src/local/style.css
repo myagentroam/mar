@@ -353,6 +353,43 @@ button:not(.mar-ui-button):disabled {
   opacity: 0.6;
   cursor: default;
 }
+.nodes .node-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  color: var(--mar-ui-text-secondary);
+}
+.nodes .node-wait svg {
+  width: 1em;
+  height: 1em;
+}
+.nodes article {
+  position: relative;
+  padding-inline: 8px;
+  border-radius: 6px;
+}
+.nodes article:hover {
+  background: var(--mar-ui-fill-row-hover);
+}
+.nodes article > svg {
+  pointer-events: none;
+  color: var(--mar-ui-text-secondary);
+}
+/* One native action covers the row, including its decorative chevron. */
+.nodes .node-name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.nodes .node-name:focus-visible {
+  outline: none;
+}
+.nodes .node-name:focus-visible::after {
+  outline: 2px solid var(--mar-ui-control-focus);
+  outline-offset: -2px;
+}
 .nodes .node-name {
   font-size: var(--mar-ui-font-size-body);
   font-weight: 600;

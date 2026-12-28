@@ -32,6 +32,8 @@ export type Stage =
   | 'failed'
   | 'paused';
 export interface Instance extends Selection {
+  /** Unversioned manifests keep their original program and data locations. */
+  layout?: 'programData';
   id: string;
   userId: number;
   username: string;

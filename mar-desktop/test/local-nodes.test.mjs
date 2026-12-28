@@ -46,6 +46,22 @@ async function fixture(t) {
   };
   return { host, events, tasks, manager: createManager(host) };
 }
+test('new installs pin the ProgramData layout while unversioned manifests retain their existing paths', async (t) => {
+  const { host, manager } = await fixture(t);
+  const legacy = await manager.install(input);
+  const current = await manager.install({ ...input, admin: true });
+  await manager.idle();
+  const path = join(host.root, legacy, 'instance.json');
+  const row = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(row.layout, 'programData');
+  delete row.layout;
+  await writeFile(path, JSON.stringify(row));
+  const reopened = createManager(host);
+  await reopened.restore();
+  assert.equal(reopened.list().find((r) => r.id === legacy).layout, undefined);
+  assert.equal(reopened.list().find((r) => r.id === current).layout, 'programData');
+  assert.equal(reopened.list().length, 2);
+});
 test('discover all local instances independently of active server; remove one without contacting its server', async (t) => {
   const { host, manager, tasks } = await fixture(t);
   const id = await manager.install(input);
@@ -1338,3 +1354,43 @@ test('a required password change or read-only session prevents a new grant after
     );
   }
 });
+
+test(
+  'Windows node locations follow known folders, not environment overrides',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const { execFileSync } = await import('node:child_process');
+    const { fileURLToPath } = await import('node:url');
+    const script = fileURLToPath(new URL('../src/main/local-node/windows.ps1', import.meta.url));
+    const source = `$ErrorActionPreference='Stop'
+  $adapter = [scriptblock]::Create([IO.File]::ReadAllText($env:MAR_LOCATION_TEST_SCRIPT))
+  $expected = [Environment]::GetFolderPath('ProgramFiles')
+  $local = [Environment]::GetFolderPath('LocalApplicationData')
+  $common = [Environment]::GetFolderPath('CommonApplicationData')
+  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $env:ProgramFiles='C:\\other'
+  $env:LOCALAPPDATA='C:\\elsewhere'
+  $env:ProgramData='C:\\otherdata'
+  foreach ($managed in $false,$true) {
+    foreach ($admin in $false,$true) {
+      $request=@{op='locations';admin=$admin;managed=$managed}
+      $paths = (& $adapter) | ConvertFrom-Json
+      $base = if ($managed -and $admin) {Join-Path $common "MyAgentRoam-Admin-$sid\\Nodes"}
+        elseif ($managed) {Join-Path $common "MyAgentRoam-User-$sid\\Nodes"}
+        elseif ($admin) {Join-Path $expected "MyAgentRoam\\Nodes\\$sid"}
+        else {Join-Path $local 'MyAgentRoam\\Node'}
+      if ($paths.sid -ne $sid -or $paths.base -ne $base) {exit 1}
+    }
+  }`;
+    execFileSync(
+      join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(source, 'utf16le').toString('base64')
+      ],
+      { windowsHide: true, env: { ...process.env, MAR_LOCATION_TEST_SCRIPT: script } }
+    );
+  }
+);

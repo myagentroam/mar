@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { shell } from 'electron';
 import type { Instance, Settings } from '../../local-node.ts';
 import type { Operation, Platform } from './manager.ts';
@@ -22,24 +22,41 @@ export function windows(
     'powershell.exe'
   );
   const args = ['-NoProfile', '-NonInteractive', '-EncodedCommand'];
-  let owner: string | undefined;
-  async function sid() {
-    return (owner ??= (
-      await run(
-        powershell,
-        [...args, encoded('[Security.Principal.WindowsIdentity]::GetCurrent().User.Value')],
-        { windowsHide: true }
-      )
-    ).stdout.trim());
+  async function adapter(input: string) {
+    const script = await readFile(join(__dirname, 'windows.ps1'), 'utf8');
+    const source =
+      "$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
+      input +
+      "'))|ConvertFrom-Json\n" +
+      script;
+    // Compact the bundled script on both paths so multiple Unicode roots fit Win32's command line.
+    const payload = gzipSync(source).toString('base64');
+    return encoded(
+      `$ErrorActionPreference='Stop';$s=[IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('${payload}')),[IO.Compression.CompressionMode]::Decompress);& ([scriptblock]::Create([IO.StreamReader]::new($s).ReadToEnd()))`
+    );
   }
-  async function base(row: Instance) {
-    return row.admin
-      ? join(process.env.ProgramFiles!, 'MyAgentRoam', 'Nodes', await sid())
-      : join(process.env.LOCALAPPDATA!, 'MyAgentRoam', 'Node');
+  type Locations = { sid: string; base: string };
+  const knownFolders = new Map<string, Locations>();
+  async function locations(row: Instance): Promise<Locations> {
+    const key = JSON.stringify({
+      op: 'locations',
+      admin: row.admin,
+      managed: row.layout === 'programData'
+    });
+    const cached = knownFolders.get(key);
+    if (cached) return cached;
+    const command = await adapter(Buffer.from(key).toString('base64'));
+    const { stdout } = await run(powershell, [...args, command], {
+      windowsHide: true,
+      cwd: process.env.SystemRoot
+    });
+    const paths: Locations = JSON.parse(stdout.trim());
+    knownFolders.set(key, paths);
+    return paths;
   }
   async function invoke(
     row: Instance,
-    op: Operation | 'install' | 'settings',
+    op: Operation | 'install' | 'settings' | 'cache',
     options: {
       settings?: Settings;
       setup?: string;
@@ -59,23 +76,14 @@ export function windows(
         nodeId: row.nodeId,
         version,
         admin,
-        sid: await sid(),
+        managed: row.layout === 'programData',
+        sid: (await locations(row)).sid,
         runtime,
         digest,
         ...options
       })
     ).toString('base64');
-    const script = await readFile(join(__dirname, 'windows.ps1'), 'utf8');
-    const source =
-      "$request=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +
-      input +
-      "'))|ConvertFrom-Json\n" +
-      script;
-    // Compact the bundled script on both paths so multiple Unicode roots fit Win32's command line.
-    const payload = gzipSync(source).toString('base64');
-    const command = encoded(
-      `$ErrorActionPreference='Stop';$s=[IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('${payload}')),[IO.Compression.CompressionMode]::Decompress);& ([scriptblock]::Create([IO.StreamReader]::new($s).ReadToEnd()))`
-    );
+    const command = await adapter(input);
     let launchArgs = [...args, command];
     if (admin && op !== 'status') {
       launchArgs = [
@@ -93,7 +101,13 @@ export function windows(
   }
   const task: Platform['task'] = async (row, op, token, erase) => {
     if (op === 'logs' || op === 'data') {
-      const dir = join(await base(row), 'instances', row.id, 'data', op === 'logs' ? 'logs' : '');
+      const dir = join(
+        (await locations(row)).base,
+        'instances',
+        row.id,
+        'data',
+        op === 'logs' ? 'logs' : ''
+      );
       if (await shell.openPath(dir)) throw Error('OPEN_FAILED');
       return { running: row.running };
     }
@@ -117,15 +131,23 @@ export function windows(
       await invoke(row, 'settings', { settings });
     },
     async prepare(row, signal, report, repair) {
-      const dir = await base(row);
+      const dir = (await locations(row)).base;
       const ready = await access(join(dir, runtime, 'node.exe')).then(
         () => true,
         () => false
       );
-      const cached = join(root, '..', 'cache');
-      await mkdir(cached, { recursive: true });
       report('runtime');
-      const zip = ready ? undefined : await archive(cached, signal, report);
+      let zip: string | undefined;
+      if (!ready) {
+        // Downloads run without UAC. Elevated installation rechecks the copied archive digest.
+        let cache = join(root, '..', 'cache');
+        if (row.layout === 'programData') {
+          const user = { ...row, admin: false };
+          await invoke(user, 'cache');
+          cache = join((await locations(user)).base, 'cache');
+        }
+        zip = await archive(cache, signal, report);
+      }
       report('package');
       signal.throwIfAborted();
       if (row.admin) report('permission');
