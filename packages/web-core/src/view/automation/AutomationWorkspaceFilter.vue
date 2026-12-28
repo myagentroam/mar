@@ -32,7 +32,7 @@ function selectSource(next: AutomationSource) {
 
 <template>
   <div class="source-filter">
-    <span>{{ $t('generated.automation.source') }}</span>
+    <span>{{ $t('common.filterLabel', { label: $t('generated.automation.source') }) }}</span>
     <MarSegmented
       :model-value="source"
       :label="$t('generated.automation.source')"
@@ -45,7 +45,7 @@ function selectSource(next: AutomationSource) {
     />
   </div>
   <label v-if="source === 'work'" class="workspace-filter">
-    <span>{{ $t('generated.automation.workspace') }}</span>
+    <span>{{ $t('common.filterLabel', { label: $t('generated.automation.workspace') }) }}</span>
     <MarSelect
       :model-value="workspace ? key(workspace) : undefined"
       :aria-label="$t('generated.automation.workspace')"
@@ -72,7 +72,7 @@ function selectSource(next: AutomationSource) {
   gap: 6px;
   min-inline-size: 0;
   max-inline-size: 100%;
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-detail);
   font-weight: inherit;
   color: var(--mar-text-secondary);
   white-space: nowrap;

@@ -229,20 +229,52 @@ for (const theme of ['dark', 'daylight']) {
   });
 }
 
+test('automation search leads one wrapping row with consistent filter labels', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(`${fixture.url}automation-controls.html?mixed&mine`);
+  const filters = page.getByRole('search');
+  const labels = ['任务名称：', '来源：', '任务范围：'].map((text) =>
+    filters.getByText(text, { exact: true })
+  );
+  await expect(labels[2]!).toBeVisible();
+  const size = await labels[0]!.evaluate((el) => getComputedStyle(el).fontSize);
+  const input = filters.getByRole('textbox');
+  const box = (await input.boundingBox())!;
+  let right = box.x + box.width;
+  for (const label of labels.slice(1)) {
+    await expect(label).toHaveCSS('font-size', size);
+    const rect = (await label.boundingBox())!;
+    expect(rect.x).toBeGreaterThan(right);
+    expect(rect.y + rect.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
+    right = rect.x + rect.width;
+  }
+  await filters.screenshot({ path: info.outputPath('filters.png') });
+  await page.setViewportSize({ width: 360, height: 720 });
+  await filters.getByRole('radio', { name: '工作', exact: true }).check();
+  await expect(filters.getByText('工作区：', { exact: true })).toHaveCSS('font-size', size);
+  expect(await filters.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 for (const section of ['mine', 'history']) {
   test(`filters ${section} by source and clears the previous workspace`, async ({ page }) => {
     await page.goto(`${fixture.url}automation-controls.html?mixed&locale=en-US&${section}`);
     const source = page.getByRole('radiogroup', { name: 'Source' });
-    const scope = page.getByText('Task scope', { exact: true });
+    const scope = page.getByText('Task scope:', { exact: true });
     if (section === 'mine') await expect(scope).toBeVisible();
     const chat = page.getByText('Morning briefing', { exact: true });
     const work = page.getByText('Daily review', { exact: true });
     await expect(chat).toBeVisible();
     await expect(work).toBeVisible();
-    const filters = await page.getByText('Source', { exact: true }).first().boundingBox();
+    const filters = await page.getByText('Source:', { exact: true }).first().boundingBox();
     const refresh = await page.getByRole('button', { name: 'Refresh', exact: true }).boundingBox();
     expect(refresh!.y).toBeGreaterThanOrEqual(filters!.y + filters!.height);
-    expect(refresh!.x).toBeCloseTo(filters!.x, 0);
+    const first =
+      section === 'mine'
+        ? await page.getByText('Task name:', { exact: true }).boundingBox()
+        : filters;
+    expect(refresh!.x).toBeCloseTo(first!.x, 0);
     if (section === 'mine') {
       const create = await page.getByRole('button', { name: 'New automation' }).boundingBox();
       expect(create!.y).toBeCloseTo(refresh!.y, 0);

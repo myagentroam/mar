@@ -469,42 +469,42 @@ watch(
     <template v-else>
       <div
         v-if="!sessionContext"
-        class="schedule-filters mar-management-list"
+        class="schedule-filters"
         role="search"
         :aria-label="msg('filters')"
       >
-        <div class="schedule-scopes">
-          <AutomationWorkspaceFilter
-            v-model="workspace"
-            v-model:source="source"
-            :workspaces="workspaces"
-          />
-          <div v-if="source !== 'chat'" class="scope-filter">
-            <span>{{ msg('taskScope') }}</span>
-            <MarSegmented
-              :label="msg('taskScope')"
-              :model-value="props.ownership ?? 'owned'"
-              :options="[
-                { value: 'owned', label: msg('onlyMine') },
-                { value: 'all', label: msg('allVisible') }
-              ]"
-              @update:model-value="emit('update:ownership', $event)"
-            />
+        <div class="schedule-search mar-management-list">
+          <div class="mar-resource-filters">
+            <div class="mar-filter-field">
+              <label :for="searchId">{{ $t('common.filterLabel', { label: msg('name') }) }}</label>
+              <MarInput
+                :id="searchId"
+                v-model="search"
+                clearable
+                :maxlength="160"
+                :clear-icon="marIcon('clear-input')"
+                :placeholder="msg('searchTasks')"
+                @keydown.enter="!$event.isComposing && applySearch()"
+              />
+            </div>
           </div>
         </div>
-        <div class="mar-resource-filters">
-          <div class="mar-filter-field">
-            <label :for="searchId">{{ $t('common.filterLabel', { label: msg('name') }) }}</label>
-            <MarInput
-              :id="searchId"
-              v-model="search"
-              clearable
-              :maxlength="160"
-              :clear-icon="marIcon('clear-input')"
-              :placeholder="msg('searchTasks')"
-              @keydown.enter="!$event.isComposing && applySearch()"
-            />
-          </div>
+        <AutomationWorkspaceFilter
+          v-model="workspace"
+          v-model:source="source"
+          :workspaces="workspaces"
+        />
+        <div v-if="source !== 'chat'" class="scope-filter">
+          <span>{{ $t('common.filterLabel', { label: msg('taskScope') }) }}</span>
+          <MarSegmented
+            :label="msg('taskScope')"
+            :model-value="props.ownership ?? 'owned'"
+            :options="[
+              { value: 'owned', label: msg('onlyMine') },
+              { value: 'all', label: msg('allVisible') }
+            ]"
+            @update:model-value="emit('update:ownership', $event)"
+          />
         </div>
       </div>
       <div class="schedule-toolbar">
@@ -727,14 +727,13 @@ watch(
   max-inline-size: 1560px;
 }
 .schedule-filters {
-  display: grid;
-  gap: 12px;
-}
-.schedule-scopes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.schedule-search {
+  inline-size: min(100%, 324px);
 }
 .schedule-filters .mar-filter-field {
   align-items: center;
@@ -743,13 +742,14 @@ watch(
 .mar-filter-field > label {
   font-size: var(--mar-font-size-detail);
   font-weight: inherit;
+  color: var(--mar-text-secondary);
   white-space: nowrap;
 }
 .scope-filter {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--mar-font-size-body);
+  font-size: var(--mar-font-size-detail);
   color: var(--mar-text-secondary);
   white-space: nowrap;
 }
