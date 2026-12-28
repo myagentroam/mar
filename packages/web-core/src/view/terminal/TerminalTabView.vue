@@ -54,7 +54,6 @@ let resizeObserver: ResizeObserver | undefined;
 let resizeAnimationFrame: number | undefined;
 let focusRequested = false;
 let resizeSyncPending = false;
-let revealing = false;
 let reconnectTerminal: (() => void) | undefined;
 const terminalService = createTerminalService({
   terminalId: props.terminalId,
@@ -75,44 +74,17 @@ reconnectTerminal = terminalService.reconnect;
 function send(frame: object): void {
   terminalService.send(frame);
 }
-function asideIsMoving(element: HTMLElement): boolean {
-  const aside = element.closest('.workspace-aside');
-  if (!aside) return false;
-  return [aside, aside.closest('.workspace-grid'), aside.closest('.workbench')].some((panel) =>
-    panel
-      ?.getAnimations()
-      .some(
-        (animation) =>
-          animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity
-      )
-  );
-}
 function resize(): void {
   const terminal = xterm;
   const addon = fitAddon;
   if (!props.active || !props.visible || terminal === undefined || addon === undefined) return;
   if (!host.value?.clientWidth || !host.value.clientHeight) return;
-  // A remounted Aside can briefly be only a few columns wide even without an
-  // animation. Reflowing to that width can evict scrollback before it expands.
-  const size = addon.proposeDimensions();
-  if (!size) return;
-  if (size.cols < terminal.cols && revealing) {
-    // ResizeObserver runs after animation callbacks. Allow its layout corrections
-    // to paint before fitting, even when they run in the following frame.
-    revealing = false;
-    resizeAnimationFrame = window.requestAnimationFrame(() => {
-      resizeAnimationFrame = undefined;
-      scheduleResize();
-    });
-    return;
-  }
-  revealing = false;
-  if (size.cols < terminal.cols && asideIsMoving(host.value)) {
-    scheduleResize();
-    return;
-  }
   const previous = { cols: terminal.cols, rows: terminal.rows };
+  const buffer = terminal.buffer.active;
+  const readingTop = buffer.viewportY === 0 && buffer.baseY > 0;
   addon.fit();
+  // A shorter grid can shift the viewport even when its first line is still buffered.
+  if (readingTop && buffer.viewportY !== 0) terminal.scrollToTop();
   const next = { cols: terminal.cols, rows: terminal.rows };
   if (!resizeSyncPending && previous.cols === next.cols && previous.rows === next.rows) return;
   send({ type: 'resize', terminalId: props.terminalId, ...next });
@@ -285,7 +257,6 @@ onMounted(() => {
   host.value.addEventListener('contextmenu', openContextMenu, true);
   resizeObserver = new ResizeObserver(() => scheduleResize());
   resizeObserver.observe(host.value);
-  resize();
   scheduleResize();
   void terminalService.attach();
 });
@@ -293,14 +264,11 @@ watch(
   () => [props.active, props.visible] as const,
   ([active, visible]) => {
     if (!active || !visible) {
-      revealing = true;
       closeContextMenu();
+      return;
     }
-    if (active && visible)
-      void nextTick().then(() => {
-        scheduleResize();
-        if (focusRequested) focus();
-      });
+    scheduleResize();
+    if (focusRequested) focus();
   }
 );
 defineExpose({ focus });

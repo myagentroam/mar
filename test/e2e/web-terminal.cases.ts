@@ -56,15 +56,24 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         latestSequence: 0
       };
       const writes: string[] = [];
+      // A later successful HTTP read would legitimately end the offline state.
+      let offline = false;
+      await page.route('**/api/**', (route) =>
+        offline ? route.abort('failed') : route.fallback()
+      );
       await page.route('**/api/terminals**', (route) => {
         const path = new URL(route.request().url()).pathname;
         const requestMethod = route.request().method();
         if (path.endsWith('/attach-ticket')) return json(route, { ticket: 'fixture-ticket' });
         if (requestMethod === 'POST' || requestMethod === 'DELETE') {
           writes.push(requestMethod);
-          if (requestMethod === method) return route.abort('failed');
+          if (requestMethod === method) {
+            offline = true;
+            return route.abort('failed');
+          }
           return json(route, { terminal });
         }
+        if (offline) return route.abort('failed');
         return json(route, { terminals: [terminal] });
       });
       await page.setViewportSize({ width: 1440, height: 1000 });
@@ -790,6 +799,13 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
       legacyWrappedLine.slice(0, resizedGeometry!.cols),
       legacyWrappedLine.slice(resizedGeometry!.cols)
     ]);
+  const widenedCols = resizeFrames().at(-1)!.cols;
+  // Restore the actual pane before pointer input. A 900px test body overflows
+  // its clipped parent; browsers can scroll it when opening the context menu.
+  await page
+    .locator('.admin-terminal-body')
+    .evaluate((element) => element.style.removeProperty('width'));
+  await expect.poll(() => resizeFrames().at(-1)?.cols).toBeLessThan(widenedCols);
   await page.locator('.xterm-screen').click({ button: 'right' });
   await expect(terminalMenu).toBeVisible();
   const framesBeforeClear = relay.frames().length;
@@ -908,12 +924,15 @@ test('Terminal retains command output across Automations navigation', async ({ p
     latestSequence: 0
   };
   let opens = 0;
+  let attachments = 0;
   await page.route('**/api/terminals**', (route) => {
     const request = route.request();
-    if (request.url().endsWith('/attach-ticket'))
+    if (request.url().endsWith('/attach-ticket')) {
+      attachments++;
       return json(route, {
         ticket: relay.ticket(terminal.id, request.postDataJSON().afterSequence)
       });
+    }
     if (request.method() === 'POST') {
       opens++;
       return json(route, { terminal });
@@ -944,46 +963,77 @@ test('Terminal retains command output across Automations navigation', async ({ p
   const rows = page.locator('.xterm-rows');
   await expect(rows).toContainText('replayed output');
   const attached = relay.count();
+  const originalRows = await rows.elementHandle();
 
   const lines = Array.from({ length: 40 }, (_, i) => `upload [${i}] ` + 'x'.repeat(50));
   await relay.output(terminal.id, lines.slice(0, 15).join('\r\n') + '\r\n', 2);
   await expect(rows).toContainText(lines[14]!);
-  await rail.getByRole('button', { name: '自动化', exact: true }).click();
-  await expect(page.locator('.schedule-filters')).toBeVisible();
-  await expect(rows).toBeHidden();
-  await relay.output(terminal.id, lines.slice(15).join('\r\n') + '\r\ndone\r\n', 3);
-  // A newly mounted grid can report a narrow first layout without a CSS transition.
-  const priorFrames = relay.frames().length;
-  await page.evaluate(() => {
-    const observer = new MutationObserver(() => {
-      const aside = document.querySelector<HTMLElement>('.workspace-aside');
-      if (!aside) return;
-      observer.disconnect();
-      aside.dataset.restoring = 'true';
-      aside.style.minWidth = '0';
-      aside.style.width = '24px';
-      const layout = new ResizeObserver(() => {
-        layout.disconnect();
-        requestAnimationFrame(() => {
-          aside.style.removeProperty('width');
-          aside.style.removeProperty('min-width');
-          aside.dataset.restoring = 'false';
+  const automations = rail.getByRole('button', { name: '自动化', exact: true });
+  const aside = page.locator('.workspace-aside');
+  const resizes = () => relay.frames().filter((frame) => frame.type === 'resize');
+  await expect.poll(() => resizes().length).toBeGreaterThan(0);
+  const initialSize = resizes().at(-1)!;
+  const initialCount = resizes().length;
+  // Keep the same terminal across navigation. A restored grid can lag for more than
+  // one paint without a CSS animation, including when reduced motion is enabled.
+  const tail = Array.from({ length: 80 }, (_, i) => `background output ${i}`);
+  for (const frames of [1, 6]) {
+    await automations.click();
+    await expect(page.locator('.schedule-filters')).toBeVisible();
+    await expect(rows).toBeHidden();
+    if (frames === 1)
+      await relay.output(terminal.id, lines.slice(15).join('\r\n') + '\r\ndone\r\n', 3);
+    else await relay.output(terminal.id, tail.join('\r\n') + '\r\n', 4);
+    await page.evaluate((frames) => {
+      const observer = new MutationObserver(() => {
+        const aside = document.querySelector<HTMLElement>('.workspace-aside');
+        if (!aside) return;
+        observer.disconnect();
+        aside.dataset.restoring = 'true';
+        aside.style.minWidth = '0';
+        aside.style.width = '24px';
+        const layout = new ResizeObserver(() => {
+          layout.disconnect();
+          const restore = () => {
+            if (--frames > 0) return void requestAnimationFrame(restore);
+            aside.style.removeProperty('width');
+            aside.style.removeProperty('min-width');
+            aside.dataset.restoring = 'false';
+          };
+          requestAnimationFrame(restore);
         });
+        layout.observe(aside);
       });
-      layout.observe(aside);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  });
-  await work.click();
-  await expect(page.locator('.workspace-aside')).toHaveAttribute('data-restoring', 'false');
-  await expect(rows).toBeVisible();
+      observer.observe(document.body, { childList: true, subtree: true });
+    }, frames);
+    await work.click();
+    await expect(aside).toHaveAttribute('data-restoring', 'false');
+    await expect(rows).toBeVisible();
+    expect(await rows.evaluate((element, original) => element === original, originalRows)).toBe(
+      true
+    );
+    if (frames === 6) {
+      await expect(rows).toContainText(tail.at(-1)!);
+      await relay.output(terminal.id, 'still live\r\n', 5);
+      await expect(rows).toContainText('still live');
+      // Page through xterm's buffer rather than assuming a wheel delta maps to pixels.
+      const input = page.locator('.xterm-helper-textarea');
+      const pages = Math.ceil((lines.length + tail.length + 4) / (initialSize.rows - 1));
+      for (let i = 0; i < pages; i++) await input.press('Shift+PageUp');
+    }
+    await expect(rows.locator(':scope > div')).toContainText(['replayed output', ...lines, 'done']);
+    expect(resizes()).toHaveLength(initialCount);
+  }
+  // A real panel resize must still fit and synchronize with the PTY.
+  const grip = page.locator('.workbench-aside-resize');
+  await grip.hover();
+  const bounds = (await grip.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 48, bounds.y + bounds.height / 2, { steps: 4 });
+  await page.mouse.up();
+  await expect.poll(() => resizes().at(-1)?.cols).toBeLessThan(initialSize.cols);
   await expect(rows.locator(':scope > div')).toContainText(['replayed output', ...lines, 'done']);
+  expect(attachments).toBe(1);
   expect(opens).toBe(1);
   expect(relay.count()).toBe(attached);
-  expect(
-    relay
-      .frames()
-      .slice(priorFrames)
-      .filter((frame) => frame.type === 'resize')
-  ).toEqual([]);
 });

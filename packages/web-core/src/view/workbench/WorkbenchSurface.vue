@@ -1166,7 +1166,10 @@ onBeforeUnmount(mobileToolsFocus.dispose);
               :inert="!asideInteractive"
               :id="asideSurfaceId"
               class="workspace-aside"
-              :class="{ 'narrow-aside': narrowAside }"
+              :class="{
+                'narrow-aside': narrowAside,
+                'terminal-layout': terminalVisible && !page.layout.mobileViewport
+              }"
               tabindex="-1"
               :aria-hidden="!asideDisplayed"
             >
@@ -1423,6 +1426,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           v-for="tab in workspaceTerminalTabs"
           :key="tab.id"
           v-show="
+            terminalMount &&
             terminalVisible &&
             tab.id === page.selection.activeWorkspaceTabId &&
             (workspacePaused || page.terminal.terminalReady)
@@ -1799,7 +1803,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
     min-width: var(--aside-width, 0px);
   }
 }
-.workspace-aside > :deep(.workbench-aside) {
+/* Terminal reflow can discard scrollback. Keep WorkbenchAside's explicit target
+   width while its outer grid track is being restored, even without a transition. */
+.workspace-aside:not(.terminal-layout) > :deep(.workbench-aside) {
   flex: 1;
   width: 100% !important;
 }
