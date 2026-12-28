@@ -2,7 +2,7 @@
 import {
   mobileTransfers,
   dismissTransfer,
-  shareStagedFile,
+  shareTransfer,
   transferProgress,
   type MobileTransfer
 } from '../../service/mobile-file-transfer.js';
@@ -298,7 +298,7 @@ async function retrySnapshot(): Promise<void> {
                   link
                   class="mar-text-action"
                   :loading="task.status === 'sharing'"
-                  @click="shareStagedFile(task.url, task.name, task)"
+                  @click="shareTransfer(task)"
                   >{{ translate('activityCenter.share') }}</MarButton
                 >
                 <MarButton

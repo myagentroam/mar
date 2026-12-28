@@ -92,12 +92,14 @@ export function clearTransfers() {
 export function beginTransfer(
   key: string,
   options: TransferOptions,
-  retry: MobileTransfer['retry']
+  retry: MobileTransfer['retry'],
+  retrying: boolean
 ) {
-  if (!mobile.value && !options.sharePreview) return;
+  // Rotation changes admission for new downloads, not the ownership of existing ones.
+  if (!mobile.value && !options.sharePreview && !retrying) return;
   const previous = mobileTransfers.value.find((t) => t.key === key);
   if (previous) dismissTransfer(previous);
-  const task = shallowReactive<MobileTransfer>({
+  const task: MobileTransfer = shallowReactive<MobileTransfer>({
     key,
     name: options.name,
     sharePreview: options.sharePreview,
@@ -105,7 +107,9 @@ export function beginTransfer(
     receivedBytes: 0,
     controller: new AbortController(),
     status: 'running',
-    retry
+    async retry() {
+      if (task.status === 'failed' && mobileTransfers.value.includes(task)) return retry();
+    }
   });
   mobileTransfers.value = [task, ...mobileTransfers.value];
   return task;
@@ -121,9 +125,7 @@ export function finishTransfer(task: MobileTransfer) {
 }
 export function usePreparedShare(key: string, preview: symbol) {
   const task = mobileTransfers.value.find((t) => t.key === key);
-  if (!task?.url || task.sharePreview !== preview) return false;
-  if (task.status === 'ready') void shareStagedFile(task.url, task.name, task);
-  return true;
+  if (task?.url && task.sharePreview === preview) return shareTransfer(task);
 }
 function shareFile(name: string, blob: Blob) {
   return new File([blob], name, { type: filePreviewMimeType(name) });
@@ -137,22 +139,34 @@ export function canShareFile(path: string) {
     return false;
   return navigator.canShare({ files: [shareFile(path.split('/').at(-1)!, new Blob())] });
 }
-// Call from a fresh tap; do not await network or storage before invoking the share sheet.
-export async function shareStagedFile(url: string, name: string, task?: MobileTransfer) {
-  const blob = stagedFile(url);
+// The preview retains its own URL. Only transfer-owned copies are released here.
+export function sharePreviewFile(url: string | undefined, path: string) {
+  const blob = url && stagedFile(url);
+  if (!blob) return false;
+  void shareFileCopy(blob, path.split('/').at(-1)!);
+  return true;
+}
+export async function shareTransfer(task: MobileTransfer) {
+  if (task.status !== 'ready' || !task.url) return;
+  const blob = stagedFile(task.url);
   if (!blob) return;
+  task.status = 'sharing';
+  if ((await shareFileCopy(blob, task.name)) !== 'retry') dismissTransfer(task);
+  else task.status = 'ready';
+}
+// Call from a fresh tap. Retain a prepared copy only if the user can try it again.
+async function shareFileCopy(blob: Blob, name: string) {
   const files = [shareFile(name, blob)];
   if (!navigator.canShare?.({ files })) {
     showMessage(translate('activityCenter.shareUnavailable'), 'info');
-    return;
+    return 'unsupported';
   }
-  if (task) task.status = 'sharing';
   try {
     await navigator.share({ files });
-    if (task) dismissTransfer(task);
+    return 'shared';
   } catch (error) {
-    if (task) task.status = 'ready';
     if (!(error instanceof DOMException && error.name === 'AbortError'))
       showMessage(translate('activityCenter.shareUnavailable'), 'error');
+    return 'retry';
   }
 }

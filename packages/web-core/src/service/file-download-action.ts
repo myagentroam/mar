@@ -28,19 +28,33 @@ export type Deliver = (input: BrowserInput) => Promise<TransferResult>;
 type TransferResult = 'COMPLETED' | 'CANCELLED';
 
 /** Release the initiating control at handoff, but observe the transfer until it settles. */
-export async function startFileDownload(
+export function startFileDownload(
   identity: readonly unknown[],
-  transfer: (deliver: Deliver, signal?: AbortSignal) => Promise<TransferResult>,
+  transfer: Transfer,
   options?: TransferOptions
+) {
+  return runDownload(identity, transfer, options, false);
+}
+type Transfer = (deliver: Deliver, signal?: AbortSignal) => Promise<TransferResult>;
+async function runDownload(
+  identity: readonly unknown[],
+  transfer: Transfer,
+  options: TransferOptions | undefined,
+  retrying: boolean
 ): Promise<'STARTED' | 'DUPLICATE' | 'FAILED' | TransferResult> {
   const key = JSON.stringify(options?.sharePreview ? ['share', ...identity] : identity);
-  if (options?.sharePreview && usePreparedShare(key, options.sharePreview)) return 'STARTED';
+  const sharing = options?.sharePreview && usePreparedShare(key, options.sharePreview);
+  if (sharing) {
+    await sharing;
+    return 'STARTED';
+  }
   if (active.has(key) && !active.get(key)?.aborted) {
     showMessage(translate('filePreview.downloadInProgress'), 'info');
     return 'DUPLICATE';
   }
   const task =
-    options && beginTransfer(key, options, () => startFileDownload(identity, transfer, options));
+    options &&
+    beginTransfer(key, options, () => runDownload(identity, transfer, options, true), retrying);
   // A cancelled mobile stream can still be unwinding when its replacement starts.
   const owner = task?.controller.signal;
   active.set(key, owner);

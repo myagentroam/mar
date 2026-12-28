@@ -7,7 +7,7 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   mountMobileTransfers,
   canShareFile,
-  shareStagedFile,
+  shareTransfer,
   mobileTransfers,
   transferProgress,
   setMobileTransfers,
@@ -97,7 +97,7 @@ describe('Mobile file transfers', () => {
     await startFileDownload(['s'], prepare, { name: 'paper.pdf', sharePreview });
     const task = mobileTransfers.value[0]!;
     expect(share).not.toHaveBeenCalled();
-    await shareStagedFile(task.url!, task.name, task);
+    await shareTransfer(task);
     expect(task.status).toBe('ready');
     await startFileDownload(['s'], prepare, { name: 'paper.pdf', sharePreview });
     expect(prepare).toHaveBeenCalledOnce();
@@ -151,5 +151,51 @@ describe('Mobile file transfers', () => {
     expect(await start(old.promise)).toBe('DUPLICATE');
     next.resolve('COMPLETED');
     expect(await second).toBe('COMPLETED');
+  });
+  it('keeps a failed mobile transfer owned by the notification when retrying after rotation', async () => {
+    setMobileTransfers(true);
+    let attempts = 0;
+    const transfer = async () => {
+      if (++attempts < 3) throw new Error('connection lost');
+      return 'COMPLETED' as const;
+    };
+    await startFileDownload(['rotate'], transfer, { name: 'notes.txt' });
+    const original = mobileTransfers.value[0]!;
+    setMobileTransfers(false);
+    await original.retry();
+    await original.retry();
+    expect(attempts).toBe(2);
+    expect(mobileTransfers.value.map((t) => t.status)).toEqual(['failed']);
+    await mobileTransfers.value[0]!.retry();
+    expect(mobileTransfers.value.map((t) => t.status)).toEqual(['done']);
+    await startFileDownload(['new-desktop'], transfer, { name: 'desktop.txt' });
+    expect(mobileTransfers.value.map((t) => t.name)).toEqual(['notes.txt']);
+  });
+  it('probes plain text with its actual MIME type rather than generic binary data', () => {
+    setMobileTransfers(true);
+    vi.stubGlobal('navigator', {
+      share: vi.fn(),
+      canShare: ({ files }: ShareData) => files?.[0]?.type === 'text/plain'
+    });
+    expect(canShareFile('folder/notes.TXT')).toBe(true);
+    expect(canShareFile('notes.bin')).toBe(false);
+  });
+  it('does not leave a permanently unshareable file ready when the actual bytes are refused', async () => {
+    setMobileTransfers(true);
+    const share = vi.fn();
+    vi.stubGlobal('navigator', {
+      share,
+      canShare: ({ files }: ShareData) => files?.[0]?.size === 0
+    });
+    expect(canShareFile('paper.pdf')).toBe(true);
+    await startFileDownload(
+      ['refused'],
+      (deliver) => deliver({ fileName: 'paper.pdf', size: 3, download: vi.fn() }),
+      { name: 'paper.pdf', sharePreview: Symbol() }
+    );
+    const task = mobileTransfers.value[0]!;
+    await shareTransfer(task);
+    expect(share).not.toHaveBeenCalled();
+    expect(mobileTransfers.value).toHaveLength(0);
   });
 });

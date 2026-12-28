@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { canShareFile, shareStagedFile } from '../../service/mobile-file-transfer.js';
-import { stagedFile } from '../../service/workspace-direct-object-url-service.js';
+import { canShareFile, sharePreviewFile } from '../../service/mobile-file-transfer.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
@@ -55,9 +54,7 @@ const emit = defineEmits<{
 }>();
 
 function share() {
-  if (props.contentUrl && stagedFile(props.contentUrl))
-    void shareStagedFile(props.contentUrl, props.file.path.split('/').at(-1)!);
-  else emit('download', true);
+  if (!sharePreviewFile(props.contentUrl, props.file.path)) emit('download', true);
 }
 const root = ref<{ readonly root: HTMLElement | undefined }>();
 // The caller owns the authorized URL; this page owns window and download actions.
