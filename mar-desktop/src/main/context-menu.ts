@@ -46,8 +46,6 @@ export function contextMenu(
         label: t.copyImage,
         click: () => web.copyImageAt(params.x, params.y)
       });
-    if (!items.length && parent)
-      items.push({ icon: 'refresh', label: t.reload, click: () => web.reload() });
     const owner = parent ?? BrowserWindow.fromWebContents(web);
     if (items.length && owner?.isFocused())
       void prepareMenu(owner)(web, items, palette(), screen.getCursorScreenPoint());

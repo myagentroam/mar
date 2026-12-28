@@ -1,5 +1,9 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
-import { quickOpenKeys, shortcutKeysLabel } from '../../service/console-shortcut-keys.js';
+import {
+  quickOpenKeys,
+  shortcutKeysLabel,
+  shortcutTooltip
+} from '../../service/console-shortcut-keys.js';
 import { desktopHost, publishAppearance } from '../../service/desktop-host.js';
 import { paletteRevision } from '../../service/theme-preference-service.js';
 import { settingsNavigationKey } from '../../service/settings-navigation.js';
@@ -263,7 +267,8 @@ function closeStandaloneFileWindow(): void {
             class="desktop-menu mar-icon-action"
             aria-haspopup="menu"
             :aria-label="t('navigation.desktopMenu')"
-            v-tooltip="t('navigation.desktopMenu')"
+            v-tooltip="shortcutTooltip(t('navigation.desktopMenu'), [{ key: 'Alt' }])"
+            aria-keyshortcuts="Alt"
             @click="host.showMenu($event.detail === 0)"
           />
         </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { shortcutTooltip } from '../../service/console-shortcut-keys.js';
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -47,7 +48,8 @@ onBeforeUnmount(() => {
     text
     class="desktop-downloads mar-icon-action"
     :aria-label="label"
-    v-tooltip="label"
+    v-tooltip="shortcutTooltip(label, [{ key: 'j', ctrl: true }])"
+    aria-keyshortcuts="Control+j"
     @click="emit('open')"
   >
     <MarIcon

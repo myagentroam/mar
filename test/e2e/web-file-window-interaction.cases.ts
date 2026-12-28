@@ -427,6 +427,32 @@ async function openFile(page: Page, path: string): Promise<void> {
   ).toBeVisible();
 }
 
+test('Workspace Markdown and source reload retain separate reading positions', async ({ page }) => {
+  await prepareFiles(page, [], () => 'A line of text.\n\n'.repeat(400));
+  for (const [name, offset] of [
+    ['README.md', 860],
+    ['first.ts', 1120]
+  ] as const) {
+    await openFile(page, name);
+    const panel = page.locator('.workspace-file-tab-panel:visible');
+    const markdown = name.endsWith('.md');
+    const viewport = panel.locator(markdown ? '.mar-file-preview-content' : '.cm-scroller');
+    const old = await panel
+      .locator(markdown ? '.markdown-file-preview' : '.cm-scroller')
+      .elementHandle();
+    await expect
+      .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight))
+      .toBeGreaterThan(offset);
+    await viewport.evaluate((el, y) => (el.scrollTop = y), offset);
+    await panel
+      .getByRole('button', { name: /^(重新加载|Reload)$/ })
+      .first()
+      .click();
+    await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
+    await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(offset);
+  }
+});
+
 test('Markdown Find keeps the selected match across file tabs and releases inactive highlights', async ({
   page
 }) => {

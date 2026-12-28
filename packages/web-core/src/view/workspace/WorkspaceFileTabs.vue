@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FileReadingScope from './FileReadingScope.js';
 import '../../styles/workbench-tab-header.css';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
@@ -401,13 +402,15 @@ defineExpose({
           :role="multiple ? 'tabpanel' : undefined"
           :aria-labelledby="multiple ? tabStripIdentity(tabPrefix, tab.id).tab : undefined"
         >
-          <slot
-            :tab="tab"
-            :active="!suspended && tab.id === activeTab?.id"
-            :register-page-handle="(handle: unknown) => registerPageHandle(tab.id, handle)"
-            :request-close="() => requestClose(tab.id)"
-            :request-close-all="requestCloseAll"
-          />
+          <FileReadingScope :key="tab.identity" :identity="tab.identity">
+            <slot
+              :tab="tab"
+              :active="!suspended && tab.id === activeTab?.id"
+              :register-page-handle="(handle: unknown) => registerPageHandle(tab.id, handle)"
+              :request-close="() => requestClose(tab.id)"
+              :request-close-all="requestCloseAll"
+            />
+          </FileReadingScope>
         </div>
       </div>
     </section>

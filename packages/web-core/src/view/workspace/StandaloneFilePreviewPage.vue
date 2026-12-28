@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useScrollPosition } from './FileReadingScope.js';
+import { useFileReadingScope } from './FileReadingScope.js';
 import { linkedPreview } from '../../service/preview-link.js';
 import { resolveConversationMarkdownPath } from '../../util/markdown-preview.js';
 import {
@@ -122,7 +124,32 @@ const dirtyDrafts = ref<readonly DirtyTextDraft[]>(
   conversationMode || renderedPreviewMode ? [] : restoreDirtyDrafts()
 );
 const file = ref<FileRead>();
+const markdownPositions = markdownPreviewMode
+  ? useFileReadingScope(
+      JSON.stringify([
+        'markdown',
+        query.get('nodeId'),
+        query.get('workspaceId'),
+        query.get('path') ?? query.get('logicalPath')
+      ])
+    )
+  : undefined;
+const renderedScroll = useScrollPosition('markdown', markdownPositions);
 const standaloneRoot = ref<HTMLElement>();
+if (markdownPositions)
+  for (const event of ['beforeunload', 'pagehide']) {
+    window.addEventListener(event, rememberMarkdown, true);
+    onBeforeUnmount(() => window.removeEventListener(event, rememberMarkdown, true));
+  }
+function markdownReady() {
+  renderedScroll.attach(standaloneRoot.value);
+}
+function rememberMarkdown() {
+  const el = standaloneRoot.value;
+  if (el && markdownPositions && !loading.value && !error.value && file.value)
+    markdownPositions.markdown = { x: el.scrollLeft, y: el.scrollTop };
+}
+
 const readFailureKey = 'generated.standaloneFilePreviewPage.unableToReadTheFileCheckYour';
 const errorKey = ref('');
 const downloadFailure = ref<unknown>();
@@ -815,7 +842,12 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
     <link rel="stylesheet" :href="githubMarkdownLightThemeUrl" />
   </Teleport>
   <StandaloneConversationFiles v-if="chatTabs" :http="http" />
-  <main v-else-if="renderedPreviewMode" ref="standaloneRoot" class="standalone-file-preview">
+  <main
+    v-else-if="renderedPreviewMode"
+    ref="standaloneRoot"
+    class="standalone-file-preview"
+    @scroll="rememberMarkdown"
+  >
     <p v-if="error" class="standalone-error">{{ error }}</p>
     <template v-else-if="htmlPreviewMode">
       <HtmlPreviewBrowser
@@ -855,6 +887,7 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
         <FilePreviewLoading v-if="loading" variant="page" overlay />
         <main v-else-if="file && isMarkdownFile(file.path)" class="markdown-preview-page">
           <MarkdownFilePreview
+            @ready="markdownReady"
             :content="file.content"
             :path="file.path"
             :resource-url="workspaceResourceUrl"

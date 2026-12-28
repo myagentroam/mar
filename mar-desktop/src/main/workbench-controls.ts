@@ -3,6 +3,18 @@ import { effectiveZoom, workbench } from './policy.ts';
 
 export type ZoomAction = 'out' | 'reset' | 'in';
 
+// The menu owns keyboard focus while open, including in file-only windows.
+export function reloadShortcut(input: Electron.Input) {
+  return (
+    input.type === 'keyDown' &&
+    !input.shift &&
+    !input.meta &&
+    !input.alt &&
+    !input.isComposing &&
+    input.key.toLowerCase() === (input.control ? 'r' : 'f5')
+  );
+}
+
 /** Main-window commands only. Resize constrains the applied zoom, not the saved preference. */
 export function workbenchControls(
   win: BrowserWindow,
@@ -41,15 +53,14 @@ export function workbenchControls(
       return;
     const key = input.key.toLowerCase();
     let command: ZoomAction | 'reload' | 'downloads' | 'fullscreen' | undefined;
-    if (input.control) {
+    if (reloadShortcut(input)) command = 'reload';
+    else if (input.control) {
       if (key === '+' || key === '=') command = 'in';
       else if (input.shift) return;
       else if (key === '-') command = 'out';
       else if (key === '0') command = 'reset';
-      else if (key === 'r') command = 'reload';
       else if (key === 'j') command = 'downloads';
     } else if (!input.shift) {
-      if (key === 'f5') command = 'reload';
       if (key === 'f11') command = 'fullscreen';
     }
     if (!command) return;

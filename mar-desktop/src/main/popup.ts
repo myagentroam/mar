@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { surface, anchored, type Anchor } from './surface.ts';
 import type { Palette } from './policy.ts';
 
-import type { workbenchControls, ZoomAction } from './workbench-controls.ts';
+import { reloadShortcut, type workbenchControls, type ZoomAction } from './workbench-controls.ts';
 type ZoomMenu = {
   controls: ReturnType<typeof workbenchControls>;
   labels: Record<ZoomAction | 'zoom', string>;
@@ -16,6 +16,7 @@ export type Command = {
   label: string;
   icon: string;
   enabled?: boolean;
+  reload?: boolean;
   click: () => void;
 } | null;
 // One trusted renderer per owner. Never retain command closures between invocations.
@@ -102,6 +103,16 @@ function createMenu(owner: BrowserWindow) {
     web.send('popup:show', id);
   });
   web.on('before-input-event', (event, input) => {
+    if (request && reloadShortcut(input)) {
+      const reload = request.items.find((item) => item?.reload);
+      if (!reload || reload.enabled === false) return;
+      event.preventDefault();
+      if (input.isAutoRepeat) return;
+      const { source } = request;
+      dismiss();
+      if (!source.isDestroyed()) reload.click();
+      return;
+    }
     if (!request?.zoom) return;
     const { id, zoom } = request;
     const state = zoom.controls.handleInput(event, input);
@@ -136,7 +147,8 @@ function createMenu(owner: BrowserWindow) {
     point?: Electron.Point,
     keyboard = false,
     anchor?: Anchor,
-    zoom?: ZoomMenu
+    zoom?: ZoomMenu,
+    locale?: string
   ) => {
     const toggle = request && !point && !request.point && !keyboard;
     dismiss();
@@ -156,12 +168,14 @@ function createMenu(owner: BrowserWindow) {
           item && {
             label: item.label,
             icon: item.icon,
+            reload: item.reload,
             enabled: item.enabled
           }
       ),
       colors,
       nativeTheme.shouldUseDarkColors,
-      zoom && { labels: zoom.labels, state: zoom.controls.zoom() }
+      zoom && { labels: zoom.labels, state: zoom.controls.zoom() },
+      locale
     );
   };
 }

@@ -516,6 +516,7 @@ function isFocused(): boolean {
 }
 
 defineExpose({
+  scrollElement: () => view?.scrollDOM,
   goTo,
   scrollToLine,
   cursorPosition,

@@ -27,6 +27,7 @@ ipcRenderer.on('popup:hide', async (_, id: number) => {
   if (id !== active) return;
   session?.abort();
   const menu = document.querySelector<HTMLElement>('[role=menu]')!;
+  menu.dispatchEvent(new Event('mar-menu-hide'));
   menu.inert = true;
   menu.classList.remove('shown');
   await Promise.allSettled(menu.getAnimations().map((animation) => animation.finished));
@@ -41,8 +42,12 @@ ipcRenderer.on(
     items: Command[],
     colors: Palette | undefined,
     dark: boolean,
-    zoom?: ZoomView
+    zoom?: ZoomView,
+    locale?: string
   ) => {
+    function hint(label: string, keys: string) {
+      return locale === 'zh-CN' ? label + '（' + keys + '）' : label + ' (' + keys + ')';
+    }
     const root = document.documentElement;
     session?.abort();
     session = new AbortController();
@@ -79,6 +84,14 @@ ipcRenderer.on(
         const button = document.createElement('button');
         button.setAttribute('role', 'menuitem');
         button.setAttribute('aria-label', labels[action]);
+        button.dataset.hint = hint(
+          labels[action],
+          { in: 'Ctrl++', out: 'Ctrl+-', reset: 'Ctrl+0' }[action]
+        );
+        button.setAttribute(
+          'aria-keyshortcuts',
+          { out: 'Control+-', reset: 'Control+0', in: 'Control+Plus' }[action]
+        );
         button.tabIndex = -1;
         if (action !== 'reset') button.append(icon(action === 'out' ? 'subtract' : 'plus'));
         button.onclick = () => ipcRenderer.send('popup:zoom', id, action);
@@ -115,6 +128,10 @@ ipcRenderer.on(
       b.disabled = item.enabled === false;
       b.tabIndex = -1;
       b.append(icon(item.icon), item.label);
+      if (item.reload) {
+        b.setAttribute('aria-keyshortcuts', 'Control+r F5');
+        b.dataset.hint = hint(item.label, 'Ctrl+R / F5');
+      }
       b.onclick = () => select(i);
       menu.append(b);
       if (!b.disabled) buttons.push(b);
@@ -152,6 +169,7 @@ ipcRenderer.on(
       },
       { signal: session.signal }
     );
+    menu.dispatchEvent(new Event('mar-menu-ready'));
     if (keyboard) buttons[0]?.focus();
     ipcRenderer.send(
       'popup:size',

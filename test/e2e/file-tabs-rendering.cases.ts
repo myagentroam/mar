@@ -775,7 +775,8 @@ for (const width of [1280, 390]) {
       );
       await page.route('**/api/workspaces/workspace/changes/diff?*', (route) => {
         const path = new URL(route.request().url()).searchParams.get('path');
-        const extra = path === paths[0] ? '\n@@ -8 +8 @@\n-old\n+new' : '';
+        const extra =
+          path === paths[0] ? '\n@@ -8 +8 @@\n-old\n+new' + '\n context'.repeat(140) : '';
         return route.fulfill({
           json: { diff: { binary: false, text: `@@ -1 +1 @@\n-before\n+${path}${extra}` } }
         });
@@ -785,6 +786,25 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: 'View diff for src/first.ts', exact: true }).click();
       const frame = page.locator('.workspace-file-page-frame:visible');
       await expect(frame.locator('.unified-history-diff')).toContainText('src/first.ts');
+      if (width === 1280) {
+        const pane = frame.locator('.unified-history-diff');
+        await pane.click();
+        await page.keyboard.press('ArrowDown');
+        const selected = pane.locator('.is-active').first();
+        await expect(selected).toHaveAttribute('data-diff-index', '1', { timeout: 2000 });
+        const previous = await pane.elementHandle();
+        await pane.evaluate((element) => (element.scrollTop = 900));
+        await frame
+          .getByRole('button', { name: /^Reload/ })
+          .first()
+          .click({ timeout: 2500 });
+        await expect.poll(() => previous!.evaluate((el) => el.isConnected)).toBe(false);
+        await expect.poll(() => pane.evaluate((el) => el.scrollTop), { timeout: 2500 }).toBe(900);
+        await expect(selected).toHaveAttribute('data-diff-index', '1', { timeout: 1500 });
+        await pane.click();
+        await page.keyboard.press('ArrowDown');
+        await expect(selected).toHaveAttribute('data-diff-index', '0');
+      }
       await frame.locator('.unified-history-diff').click();
       await page.keyboard.press('Control+a');
       expect(

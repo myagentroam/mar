@@ -78,6 +78,44 @@ test(
       await child.bringToFront();
       await child.locator('textarea').focus();
       await expect.poll(() => readable(child)).toBe(allowed);
+      if (query === file && name === 'mar-file-preview') {
+        for (const overlay of [false, true])
+          for (const [code, mods] of [
+            ['r', ['control']],
+            ['F5', []]
+          ]) {
+            if (overlay) {
+              await app.evaluate(({ BrowserWindow }) => {
+                const web = BrowserWindow.getFocusedWindow().webContents;
+                for (const type of ['keyDown', 'keyUp'])
+                  web.sendInputEvent({ type, keyCode: 'Alt' });
+              });
+              await expect
+                .poll(() =>
+                  app.evaluate(({ BrowserWindow }) =>
+                    BrowserWindow.getFocusedWindow()?.contentView.children.some(
+                      (v) =>
+                        v.webContents?.getURL().endsWith('/popup.html') && v.webContents.isFocused()
+                    )
+                  )
+                )
+                .toBe(true);
+            }
+            const reloaded = child.waitForEvent('load', { timeout: 2500 });
+            await app.evaluate(
+              ({ BrowserWindow }, [keyCode, modifiers, overlay]) => {
+                const owner = BrowserWindow.getFocusedWindow();
+                const web = overlay
+                  ? owner.contentView.children.at(-1).webContents
+                  : owner.webContents;
+                for (const type of ['keyDown', 'keyUp'])
+                  web.sendInputEvent({ type, keyCode, modifiers });
+              },
+              [code, mods, overlay]
+            );
+            await reloaded;
+          }
+      }
       await child.close();
       await page.bringToFront();
     }
@@ -144,6 +182,12 @@ test(
     const group = menu.getByRole('group', { name: /Zoom|缩放/ });
     await expect(group).toContainText('90%');
     await expect.poll(() => menu.evaluate(() => document.hasFocus())).toBe(true);
+    await group.getByRole('menuitem', { name: /Zoom in|放大/ }).hover();
+    await expect(menu.locator('[id^=mar-tooltip-]')).toContainText('Ctrl++', { timeout: 2500 });
+    await menu.getByRole('menuitem', { name: /Reload|重新加载/ }).hover();
+    await expect(menu.locator('[id^=mar-tooltip-]')).toContainText('Ctrl+R / F5', {
+      timeout: 2500
+    });
     await key('0', ['control'], true);
     await expect(group).toContainText('100%');
     await expect.poll(zoom).toBe(100);

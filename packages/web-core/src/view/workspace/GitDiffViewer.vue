@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useScrollPosition } from './FileReadingScope.js';
 // Owns Diff-body selection and preview commands; CodeDiffView owns rendered rows.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
 import { useSelectionTouch } from '../../service/selection-touch-service.js';
@@ -64,6 +65,14 @@ const emit = defineEmits<{
 
 // The workbench owns file state, shortcuts and composer actions; the package owns the diff body.
 const activeDiffIndex = ref(-1);
+const diffScroll = useScrollPosition('diff', undefined, () => activeDiffIndex.value);
+watch(
+  () => props.loading,
+  (loading) => {
+    if (loading) diffScroll.detach();
+  },
+  { flush: 'sync' }
+);
 const diffView = ref<InstanceType<typeof CodeDiffView>>();
 const findBar = ref<InstanceType<typeof InlineFindBar>>();
 const findOpen = ref(false);
@@ -559,11 +568,17 @@ watch(
 );
 
 watch(
-  () => [props.path, props.diff],
+  () => [props.path, props.diff, props.loading],
   async () => {
     findOpen.value = false;
     findQuery.value = '';
-    await focusDiff(0);
+    if (props.loading || !props.diff) return;
+    const saved = diffScroll.savedChange();
+    if (saved !== undefined && Number.isSafeInteger(saved) && saved >= 0) {
+      activeDiffIndex.value = Math.min(saved, changeCount.value - 1);
+      await nextTick();
+    } else await focusDiff(0);
+    diffScroll.attach(diffView.value?.pane);
   },
   { immediate: true, flush: 'post' }
 );

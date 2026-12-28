@@ -404,6 +404,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const menuLabels = [
     /Change server|更换服务器/,
     /Local nodes|本机节点/,
+    /Reload|重新加载/,
     /View latest version|查看最新版本/,
     /Quit|退出/
   ];
@@ -635,10 +636,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => manage.isClosed()).toBe(true);
   await page.bringToFront();
   await page.mouse.click(300, 160, { button: 'right' });
+  await menusHidden();
+  await page.evaluate(async () => {
+    const image = new Image(48, 48);
+    image.src = document.createElement('canvas').toDataURL();
+    document.body.append(image);
+    await image.decode();
+  });
+  await page.locator('img').last().click({ button: 'right' });
   const context = await activeMenu();
   assert.equal(context, popup);
   await expect(context.locator('button:focus')).toHaveCount(0);
-  await expect(context.locator('button')).toHaveText([/Reload|重新加载/]);
+  await expect(context.locator('button')).toHaveText([/Copy image|复制图像|复制图片/]);
   await expect(context.locator('button svg')).toHaveCount(1);
   await context.keyboard.down('Escape');
   await menusHidden();

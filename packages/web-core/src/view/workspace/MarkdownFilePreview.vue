@@ -12,7 +12,7 @@ const props = defineProps<{
   readonly resolvePath?: typeof resolveMarkdownWorkspacePath | undefined;
   readonly standardStyle?: boolean;
 }>();
-const emit = defineEmits<{ 'open-file': [path: string, external: boolean] }>();
+const emit = defineEmits<{ ready: []; 'open-file': [path: string, external: boolean] }>();
 const source = computed(() => {
   const { path, content, resourceUrl, standardStyle } = props;
   const resolveLink = (target: string) =>
@@ -34,6 +34,11 @@ const source = computed(() => {
   <FilePreviewView
     :metadata="{ name: path, kind: 'markdown' }"
     :source="source"
+    @status-change="
+      (status) => {
+        if (status === 'ready') emit('ready');
+      }
+    "
     :locale="currentLocale()"
     @open-file="(path, external) => emit('open-file', path, external)"
   />

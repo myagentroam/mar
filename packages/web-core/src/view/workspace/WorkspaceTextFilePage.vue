@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useScrollPosition } from './FileReadingScope.js';
 // Owns file-body selection and preview commands; CodeFileEditor owns editing.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
@@ -166,6 +167,7 @@ const emit = defineEmits<{
 }>();
 const dialogSignal = useMessageBoxSignal(() => props.tabIdentity);
 const codeEditor = ref<{
+  scrollElement(): HTMLElement | undefined;
   goTo(position: number): void;
   scrollToLine(line: number, column?: number, moveFocus?: boolean): void;
   cursorPosition(): { readonly line: number; readonly column: number } | undefined;
@@ -603,6 +605,26 @@ const markdownPreview = computed(() => {
     return undefined;
   return { resourceUrl };
 });
+const sourceScroll = useScrollPosition('source');
+const markdownScroll = useScrollPosition('markdown');
+watch(
+  () => props.loading,
+  (loading) => {
+    if (loading) {
+      sourceScroll.detach();
+      markdownScroll.detach();
+    }
+  },
+  { flush: 'sync' }
+);
+watch(
+  [codeEditor, fallbackTextArea],
+  ([editor, fallback]) => {
+    const element = editor?.scrollElement?.() ?? fallback;
+    if (element) sourceScroll.attach(element);
+  },
+  { flush: 'post' }
+);
 const renderedMatches = createRenderedFileFind(
   () =>
     markdownPreview.value && fallbackFindOpen.value && props.active ? previewBody.value : undefined,
@@ -1751,6 +1773,7 @@ defineExpose({
       <template v-if="!loading">
         <MarkdownFilePreview
           v-if="markdownPreview"
+          @ready="markdownScroll.attach(previewBody)"
           :content="editorContent"
           :path="file.path"
           :resource-url="markdownPreview.resourceUrl"

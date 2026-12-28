@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { localPages } from './local-pages.ts';
 import { installBridge } from './bridge.ts';
 import { messages } from '../messages.ts';
-import { workbench, serverAddress, serverRoot, type Palette } from './policy.ts';
+import { inside, workbench, serverAddress, serverRoot, type Palette } from './policy.ts';
 import {
   showAfterPaint,
   guardNavigation,
@@ -18,6 +18,7 @@ import {
 } from './navigation.ts';
 import { preferences } from './preferences.ts';
 import { downloads } from './downloads.ts';
+import { reloadShortcut } from './workbench-controls.ts';
 import { createFrame } from './frame.ts';
 
 // Composition root: only one active server and one owning workbench at a time.
@@ -98,12 +99,30 @@ function start() {
     if (child) child.close();
     else main?.win.close();
   }
+  // File popups do not own workbench zoom, downloads or remote desktop input.
+  function filePage(web: WebContents) {
+    const url = web.getURL();
+    if (!inside(address, url)) return false;
+    const { pathname, searchParams } = new URL(url);
+    return (
+      pathname === serverRoot(address).pathname + 'console' &&
+      searchParams.get('standaloneFile') === '1' &&
+      !searchParams.has('remoteDesktop')
+    );
+  }
   function showMenu(win: BrowserWindow, web: WebContents, keyboard = false, anchor?: Anchor) {
     pages.dismissDownloads();
     const commands: Command[] = [
       { icon: 'connection', label: t.change, click: () => local('setup') },
       { icon: 'node', label: nodeLabels[locale].title, click: () => local('nodes') },
       null,
+      {
+        icon: 'refresh',
+        label: t.reload,
+        reload: true,
+        enabled: workbench(address, web.getURL()) || filePage(web),
+        click: () => web.reload()
+      },
       {
         icon: 'external-link',
         label: t.latest,
@@ -127,7 +146,8 @@ function start() {
       controls && {
         controls,
         labels: { zoom: t.zoom, out: t.zoomOut, reset: t.zoomReset, in: t.zoomIn }
-      }
+      },
+      locale
     );
   }
   function attach(win: BrowserWindow, web: WebContents, key: string) {
@@ -135,6 +155,11 @@ function start() {
     // A bare Alt opens the same trusted menu even when the toolbar is hidden.
     let alt = false;
     web.on('before-input-event', (event, input) => {
+      if (reloadShortcut(input) && filePage(web)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) web.reload();
+        return;
+      }
       if (input.type === 'keyDown')
         alt = input.key === 'Alt' && !input.control && !input.shift && !input.meta;
       if (input.type === 'keyUp' && input.key === 'Alt' && alt) {

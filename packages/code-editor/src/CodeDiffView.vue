@@ -298,7 +298,7 @@ watch(
   { flush: 'post' }
 );
 
-defineExpose({ selectAll, selectedLines, scrollToChange, scrollToMatch });
+defineExpose({ pane, selectAll, selectedLines, scrollToChange, scrollToMatch });
 </script>
 
 <template>

@@ -83,6 +83,26 @@ await buildLocalPage({
     DOCUMENT_ICON: maskIcon('document')
   }
 });
+// Menu controls live in an isolated WebContents, not in the workbench document.
+await buildLocalPage({
+  configFile: false,
+  publicDir: false,
+  plugins: [vue()],
+  build: {
+    emptyOutDir: false,
+    cssCodeSplit: false,
+    target: 'esnext',
+    rollupOptions: {
+      input: 'src/local/popup-tooltips.ts',
+      output: {
+        format: 'iife',
+        entryFileNames: 'popup-tooltips.js',
+        assetFileNames: 'popup-tooltips.[ext]',
+        inlineDynamicImports: true
+      }
+    }
+  }
+});
 await copyFile('src/main/local-node/windows.ps1', 'dist/windows.ps1');
 await copyFile('../packages/web-core/src/assets/logo-icon.png', 'dist/logo.png');
 for (const file of ['index.html', 'style.css', 'popup.html', 'popup.css'])

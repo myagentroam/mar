@@ -6,6 +6,7 @@ import { NodeStreamMux } from '../../packages/protocol/src/node-stream-mux.js';
 import { encodeNodeRelayHandshake } from '../../packages/protocol/src/node-stream-wire.js';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 import { onePixelPreview } from './support/file-preview-media.js';
+import type { Route } from '@playwright/test';
 import { mockWorkspaceFileRelay } from './support/mock-workspace-file-relay.js';
 
 // @test-covers packages/web-core/src/view/workspace/StandaloneFilePreviewPage.vue
@@ -37,6 +38,55 @@ async function mockWorkspaceFileStream(
     return bytes;
   });
   return () => ({ ...snapshot(), oldBodyRequests });
+}
+
+for (const mode of ['editor', 'Markdown source', 'Markdown']) {
+  const markdown = mode === 'Markdown';
+  test(`Standalone ${mode} preserves the reading position on reload`, async ({ page }) => {
+    if (mode === 'Markdown source')
+      await page.addInitScript(() => {
+        if (!sessionStorage.getItem('mar:file-position'))
+          sessionStorage.setItem('mar:file-position', '{');
+      });
+    const path = mode === 'editor' ? 'long.ts' : 'long.md';
+    await mockWorkspaceFileStream(page, path, Buffer.from('Long document line.\n\n'.repeat(500)));
+    await page.goto(
+      fixture.url +
+        'standalone-preview.html?standaloneFile=1&nodeId=node&workspaceId=workspace&path=' +
+        path +
+        (markdown ? '&markdownPreview=1' : '')
+    );
+    const viewport = page.locator(markdown ? '.standalone-file-preview' : '.cm-scroller');
+    await expect
+      .poll(() => viewport.evaluate((el) => el.scrollHeight - el.clientHeight))
+      .toBeGreaterThan(1400);
+    await viewport.evaluate((el) => (el.scrollTop = 1200));
+    if (!markdown) {
+      const old = await viewport.elementHandle();
+      await page
+        .getByRole('button', { name: /^(Reload|重新加载|Reload file)$/ })
+        .first()
+        .click({ timeout: 2500 });
+      await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
+      await expect
+        .poll(() => viewport.evaluate((el) => el.scrollTop), { timeout: 2500 })
+        .toBe(1200);
+    }
+    if (markdown) {
+      await page.reload();
+      await expect
+        .poll(() => viewport.evaluate((el) => el.scrollTop), { timeout: 3000 })
+        .toBe(1200);
+      const ticket = '**/api/workspaces/workspace/file-stream-ticket';
+      const deny = (route: Route) => route.fulfill({ status: 403 });
+      await page.route(ticket, deny);
+      await page.reload();
+      await expect(page.locator('.standalone-error')).toBeVisible({ timeout: 3000 });
+      await page.unroute(ticket, deny);
+    }
+    await page.reload();
+    await expect.poll(() => viewport.evaluate((el) => el.scrollTop), { timeout: 3000 }).toBe(1200);
+  });
 }
 
 test('Standalone Workspace reads a replaced text file independently of its probe', async ({
