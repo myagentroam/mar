@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import './file-tooltip-trigger.css';
+import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import { fileKeys } from '../../service/console-shortcut-keys.js';
 import './file-preview.css';
 import './view-toolbar-control.css';
 import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue';
@@ -15,6 +17,7 @@ import FileTypeIcon from './FileTypeIcon.vue';
 
 // The frame anchors the mobile actions to the preview; disclosure belongs to the shared toolbar.
 const props = defineProps<{
+  readonly active?: boolean;
   readonly fileName: string;
   readonly iconKind?: FileIconKind;
   readonly path: string;
@@ -30,6 +33,24 @@ const props = defineProps<{
 const pathLabel = computed(() => (props.path === props.fileName ? undefined : props.path));
 const emit = defineEmits<{ retry: [] }>();
 const root = ref<HTMLElement>();
+// Tab headers and the editor share one reload target. Never fall through to page reload while busy.
+onBeforeUnmount(
+  consoleKeyboardShortcutService.register({
+    command: 'filePreview.reload',
+    priority: 120,
+    scope: 'file-preview',
+    modalOwner: () => root.value,
+    keys: fileKeys.reload,
+    when: () =>
+      props.active !== false &&
+      !!root.value?.getClientRects().length &&
+      !root.value.closest('[inert]'),
+    execute: (event) => {
+      if (!event.repeat && !props.loading) emit('retry');
+      return 'HANDLED';
+    }
+  })
+);
 const retrying = ref(false);
 watch(
   () => props.path,

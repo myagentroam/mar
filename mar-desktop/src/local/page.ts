@@ -37,6 +37,7 @@ const host = (
       forget(value: string): Promise<string[]>;
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
+      allowNotifications(): void;
       dismiss(): void;
       useDownloadsFolder(value: boolean): void;
       hideDownloads(): void;
@@ -134,10 +135,27 @@ async function start() {
   if (embedded && location.hash !== '#downloads') {
     const nodes = location.hash === '#nodes';
     main.querySelector('footer')!.remove();
-    if (!nodes) footer.value = connectionActions;
+    main.querySelector('h1')!.remove();
+    if (location.hash === '#permission') {
+      title.value = t.notify;
+      main.textContent = address;
+      footer.value = () => [
+        h(MarButton, { onClick: cancel }, () => t.deny),
+        h(
+          MarButton,
+          {
+            type: 'primary',
+            onClick: () => {
+              host.allowNotifications();
+              cancel();
+            }
+          },
+          () => t.allow
+        )
+      ];
+    } else if (!nodes) footer.value = connectionActions;
     const root = document.createElement('div');
     document.body.append(root);
-    main.querySelector('h1')!.remove();
     const uiLocale = { 'zh-CN': zh, 'en-US': en }[state.locale];
     const cancelAction = shallowRef<{ focus(options?: FocusOptions): void }>();
     const question = shallowRef<NodeConfirmation>();
@@ -203,7 +221,6 @@ async function start() {
           title: title.value,
           alignCenter: true,
           width: nodes ? 660 : 440,
-          closeOnClickModal: !nodes,
           'onUpdate:modelValue': (value: boolean) => {
             if (!value) settle(false);
             open.value = value;
@@ -233,6 +250,7 @@ async function start() {
     await nextTick();
   }
   main.hidden = false;
+  if (location.hash === '#permission') return;
   if (location.hash === '#nodes') {
     return renderNodes(
       host,

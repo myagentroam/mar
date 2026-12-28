@@ -679,6 +679,7 @@ defineExpose({
 
 <template>
   <WorkspaceFilePageFrame
+    :active="props.active !== false"
     ref="diffRoot"
     tabindex="-1"
     :role="embedded ? 'region' : 'dialog'"

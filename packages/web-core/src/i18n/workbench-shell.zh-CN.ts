@@ -402,6 +402,8 @@ export const workbenchShellZhCN = {
     }
   },
   navigation: {
+    nodeInstalled: '本机节点已安装并连接。',
+    nodeInstallFailed: '本机节点安装未完成，请打开「本机节点」查看详情。',
     desktopVersion: 'Desktop {version}',
     serverVersion: 'Server {version}',
     desktopMenu: '更多',

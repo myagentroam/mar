@@ -13,7 +13,7 @@ With focus in the Aside tab strip, content, or Composer, `Ctrl+W` / `Alt+W` (`Co
 
 While typing into a page in the [Workspace browser](../workbench/browser.md), `Esc` exits text input without closing the side pane. On a narrow screen, press `Esc` again to close the pane. Reopen it to continue on the same page.
 
-In the main MAR Desktop workbench on Windows, press `Ctrl++` to zoom in, `Ctrl+-` to zoom out, or `Ctrl+0` to reset zoom. Use `Ctrl+J` for Downloads and `F11` to toggle full screen. Save your work before reloading with `Ctrl+R` or `F5`. The browser and PWA also leave `Ctrl+0` free instead of using it to switch tabs.
+In the main MAR Desktop workbench on Windows, press `Ctrl++` to zoom in, `Ctrl+-` to zoom out, or `Ctrl+0` to reset zoom. Use `Ctrl+J` for Downloads and `F11` to toggle full screen. In a file tab, `Ctrl+R` or `F5` refreshes only the current file and preserves editing or read-only mode. You must confirm before discarding unsaved edits. Elsewhere, save before reloading the whole page. The browser and PWA also leave `Ctrl+0` free instead of using it to switch tabs.
 
 In a Composer that supports attachments, press `Ctrl+Alt+V` to attach clipboard text to your draft. If the read fails, focus the workbench and try again. Use `Ctrl+V` to paste the text directly.
 

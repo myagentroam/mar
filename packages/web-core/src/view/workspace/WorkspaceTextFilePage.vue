@@ -683,17 +683,19 @@ function restoreEditorTabState(file: FileContent): void {
   editing.value = state.editing && canWrite.value;
 }
 
-watch([() => props.file, () => props.editorIdentity], ([file]) => {
+// The temporary loading record has no revision. It must not reset a tab's mode.
+watch([() => props.file, () => props.editorIdentity, () => props.loading], ([file]) => {
   const nextPath = editorStateKey(file.path);
   if (nextPath !== activePath) {
     saveActiveEditorTabState();
     activePath = nextPath;
     restoreEditorTabState(file);
-  } else if (!saving.value && editorContent.value === savedContent.value) {
+  } else if (!props.loading && !saving.value && editorContent.value === savedContent.value) {
+    const initialRead = revision.value === undefined;
     editorContent.value = file.content;
     savedContent.value = file.content;
     revision.value = file.revision;
-    editing.value = startInEditor();
+    if (initialRead) editing.value = startInEditor();
   }
 });
 watch(
@@ -760,8 +762,8 @@ watch(markdownPreview, (preview, previous) => {
 const selectedSymbolIndex = ref(0);
 const dirty = computed(() => editorContent.value !== savedContent.value);
 const pwaApplication = inject(PWA_APPLICATION_SERVICE_KEY, undefined);
-watch(canWrite, (available) => {
-  if (!available) editing.value = false;
+watch([canWrite, () => props.loading], ([available, loading]) => {
+  if (!loading && !available) editing.value = false;
 });
 const visibleSymbols = computed(() => {
   const query = symbolQuery.value.trim().toLocaleLowerCase();
@@ -914,7 +916,7 @@ function closeFallbackFind(): void {
 }
 
 function toggleEdit(): 'CHANGED' | 'UNAVAILABLE' {
-  if (!codeEditorEnabled.value || !canWrite.value) return 'UNAVAILABLE';
+  if (props.loading || !codeEditorEnabled.value || !canWrite.value) return 'UNAVAILABLE';
   sourceLocation.value = false;
   editing.value = !editing.value;
   return 'CHANGED';
@@ -1090,6 +1092,7 @@ watch([symbolQuery, visibleSymbols], () => {
 async function save(): Promise<void> {
   if (
     saving.value ||
+    props.loading ||
     !editing.value ||
     !dirty.value ||
     !canWrite.value ||
@@ -1334,6 +1337,7 @@ defineExpose({
 
 <template>
   <WorkspaceFilePageFrame
+    :active="props.active !== false"
     ref="previewRoot"
     :file-name="file.path.split('/').at(-1) ?? file.path"
     :path="file.path"

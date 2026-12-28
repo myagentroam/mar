@@ -25,6 +25,7 @@ interface RegistrationContext {
 export interface Platform {
   root: string;
   changed(): void;
+  completed?(server: string, success: boolean): void;
   context(server: string): Promise<RegistrationContext>;
   token(row: Instance): Promise<string>;
   online(
@@ -378,6 +379,8 @@ export function createManager(host: Platform) {
           });
         jobs.delete(r.id);
         host.changed();
+        if (rows.has(r.id) && (r.stage === 'ready' || r.stage === 'failed'))
+          host.completed?.(r.server, r.stage === 'ready');
       }
     }
     tail = tail.then(run, run);

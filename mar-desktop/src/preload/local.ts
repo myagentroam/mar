@@ -14,6 +14,9 @@ if (process.isMainFrame && location.protocol === 'file:') {
     onPalette: (render: (colors: unknown) => void) => {
       ipcRenderer.on('local:palette', (_, colors) => render(colors));
     },
+    ...(location.hash === '#permission'
+      ? { allowNotifications: () => ipcRenderer.send('local:allow-notifications') }
+      : {}),
     ...(location.hash === '#nodes'
       ? {
           onNodeConfirm: (ask: (request: unknown) => Promise<boolean>) => {

@@ -65,6 +65,13 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
       { once: true }
     );
   }
+  let next = 0;
+  const clicks = new Map<number, () => void>();
+  ipcRenderer.on('desktop:notification-click', (_, id: number) => {
+    const click = clicks.get(id);
+    clicks.delete(id);
+    click?.();
+  });
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
     desktopVersion: process.argv
@@ -72,9 +79,28 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
       ?.split('=')[1],
     // Electron's Worker notification enumeration can stall even with an active registration.
     pageNotifications: true,
+    ...(process.platform === 'win32'
+      ? {
+          notify: (title: string, body: string, click: () => void) => {
+            const id = ++next;
+            clicks.set(id, click);
+            ipcRenderer.send('desktop:notification', id, title, body);
+            return () => {
+              if (clicks.delete(id)) ipcRenderer.send('desktop:notification', id);
+            };
+          }
+        }
+      : {}),
     platform: process.platform,
     showMenu: (keyboard = false) =>
       ipcRenderer.send('desktop:menu', keyboard === true, anchor('.desktop-menu')),
+    watchNodeResult: (notify: (success: boolean) => void) => {
+      const receive = (_: Electron.IpcRendererEvent, success: boolean) => notify(success);
+      ipcRenderer.on('desktop:node-result', receive);
+      return () => {
+        ipcRenderer.off('desktop:node-result', receive);
+      };
+    },
     watchDownloads: (notify: (status: DownloadStatus) => void) => {
       const receive = (_: Electron.IpcRendererEvent, status: DownloadStatus) => notify(status);
       ipcRenderer.on('desktop:download-status', receive);

@@ -135,7 +135,16 @@ export function createConsoleKeyboardShortcutService(): ConsoleKeyboardShortcutS
         );
       if (modal !== undefined) {
         const owner = binding.modalOwner?.() ?? binding.owner?.();
-        if (owner === undefined || !modal.contains(owner)) return 'IGNORED';
+        if (owner === undefined || !modal.contains(owner)) {
+          // A confirmation above the file must block both the command and the browser reload.
+          if (
+            binding.command === 'filePreview.reload' &&
+            matchesShortcut(binding.keys, event) &&
+            binding.when(event)
+          )
+            return 'HANDLED';
+          return 'IGNORED';
+        }
       }
     }
     return invokeConsoleShortcut(binding, event);

@@ -79,6 +79,24 @@ test(
       await child.locator('textarea').focus();
       await expect.poll(() => readable(child)).toBe(allowed);
       if (query === file && name === 'mar-file-preview') {
+        await child.evaluate(() => {
+          window.addEventListener(
+            'keydown',
+            (event) => {
+              if (event.ctrlKey && event.key.toLowerCase() === 'r') {
+                event.preventDefault();
+                document.title = 'File refreshed';
+              }
+            },
+            { once: true }
+          );
+        });
+        await app.evaluate(({ BrowserWindow }) => {
+          const web = BrowserWindow.getFocusedWindow().webContents;
+          for (const type of ['keyDown', 'keyUp'])
+            web.sendInputEvent({ type, keyCode: 'r', modifiers: ['control'] });
+        });
+        await expect(child).toHaveTitle('File refreshed');
         for (const overlay of [false, true])
           for (const [code, mods] of [
             ['r', ['control']],

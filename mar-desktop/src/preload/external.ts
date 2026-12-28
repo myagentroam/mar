@@ -3,6 +3,17 @@ import { ipcRenderer } from 'electron';
 // Native link activation includes Enter, middle click and touch. Do not treat
 // typing or synthetic DOM clicks as permission to launch an external program.
 if (process.isMainFrame) {
+  // Give the active Console surface first refusal, including commands from the native menu.
+  ipcRenderer.on('desktop:reload', () => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'r',
+      code: 'KeyR',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true
+    });
+    if ((document.activeElement ?? document).dispatchEvent(event)) location.reload();
+  });
   function activate(event: MouseEvent) {
     if (!event.isTrusted || event.button > 1) return;
     const path = event.composedPath();

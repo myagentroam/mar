@@ -9,9 +9,11 @@ interface Host {
   version: 1;
   desktopVersion?: string;
   pageNotifications?: boolean;
+  notify?(title: string, body: string, click: () => void): () => void;
   platform: 'win32' | 'darwin';
   showMenu?(keyboard?: boolean): void;
   showDownloads?(): void;
+  watchNodeResult?: (notify: (success: boolean) => void) => () => void;
   watchDownloads?: (notify: (status: DesktopDownloadStatus) => void) => () => void;
   overlay(ready: boolean): void;
   appearance(colors: Record<string, string | boolean> | null): void;

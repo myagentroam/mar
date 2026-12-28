@@ -239,6 +239,7 @@ test('Text files default to read-only and support editing, saving, replacement, 
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.getByRole('treeitem', { name: 'src/main.ts', exact: true }).click();
 
   const preview = page.getByRole('dialog', { name: 'src/main.ts 文件预览' });
@@ -301,6 +302,20 @@ test('Text files default to read-only and support editing, saving, replacement, 
   await page.keyboard.press('Escape');
   await expect(page.locator('.mar-message-box')).toBeHidden();
   await expect(preview).toBeVisible();
+  await editor.focus();
+  await page.keyboard.press('Control+r');
+  const confirmation = page.getByRole('dialog', { name: '存在未保存的修改' });
+  await expect(confirmation).toBeVisible();
+  await expect(
+    confirmation.evaluate((el) =>
+      el.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'r', ctrlKey: true, bubbles: true, cancelable: true })
+      )
+    )
+  ).resolves.toBe(false);
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(editor).toContainText('return 44');
   await editor.click({ button: 'right' });
   await page.getByRole('menuitem', { name: '重新加载' }).click();
   const unsaved = page.getByRole('dialog', { name: '存在未保存的修改', exact: true });
@@ -308,8 +323,6 @@ test('Text files default to read-only and support editing, saving, replacement, 
   await expect(unsaved.getByRole('button', { name: '取消' })).toBeFocused();
   await unsaved.getByRole('button', { name: '放弃修改并重新加载', exact: true }).click();
   await expect(editor).toContainText('answer1()');
-  await expect(editor).toHaveAttribute('contenteditable', 'false');
-  await preview.getByRole('button', { name: '编辑文件', exact: true }).click();
   await expect(editor).toHaveAttribute('contenteditable', 'true');
   await editor.press('Control+Home');
   await page.keyboard.press('Alt+m');
@@ -826,7 +839,7 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
     true
   );
   const previewPath = 'README.md';
-  const previewContent =
+  let previewContent =
     '# Preview\n\n![Remote](http://example.test/image.png)\n\n```mermaid\ngraph TD\n  A --> B\n```';
   await page
     .context()
@@ -864,12 +877,37 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   await page.getByRole('treeitem', { name: /README\.md/ }).click();
   const dialog = page.getByRole('dialog', { name: 'README.md 文件预览' });
   const openPreview = dialog.getByRole('button', { name: '打开 Markdown 预览' });
   await expect(dialog.getByRole('heading', { name: 'Preview' })).toBeVisible();
   await expect(dialog.locator('.markdown-mermaid svg')).toHaveCount(1);
   await expect(openPreview).toBeVisible();
+  const documentStart = await page.evaluate(() => performance.timeOrigin);
+  await dialog.getByRole('button', { name: '编辑文件', exact: true }).click();
+  const markdown = dialog.locator('.cm-content');
+  await expect(markdown).toHaveAttribute('contenteditable', 'true');
+  const reads = relay().descriptors.length;
+  previewContent += '\nRefreshed content';
+  await markdown.press('Control+r');
+  await expect.poll(() => relay().descriptors.length).toBeGreaterThan(reads);
+  await expect(markdown).toContainText('Refreshed content');
+  await expect(markdown).toHaveAttribute('contenteditable', 'true');
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
+  await dialog.getByRole('button', { name: '只读文件', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Preview' })).toBeVisible();
+  const ticket = 'a'.repeat(64);
+  await page.route('**/nodes/node-1/workspaces/workspace-1/preview-links', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ path: previewPath });
+    await json(route, { ticket });
+  });
+  await page
+    .context()
+    .route('**/workspaces/workspace-1/markdown-preview/README.md?**', async (route) => {
+      expect(new URL(route.request().url()).searchParams.get('__mar_preview')).toBe(ticket);
+      await route.fulfill({ contentType: 'text/markdown', body: previewContent });
+    });
   await openPreview.focus();
   const capabilities = Promise.withResolvers<void>();
   await page.context().route('**/api/nodes/node-1/workbench-capabilities', async (route) => {
@@ -886,6 +924,8 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
   const popup = await popupPromise;
   try {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(popup).toHaveURL(/markdownPreview=1/);
+    await expect(popup.locator('.standalone-file-preview')).toBeVisible();
     await expect(popup.locator('.standalone-file-preview')).toHaveCSS('color-scheme', 'light');
     await expect(popup.getByRole('heading', { name: 'Preview' })).toBeVisible({ timeout: 2_500 });
   } finally {

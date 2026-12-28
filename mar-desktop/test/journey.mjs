@@ -7,6 +7,18 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import test from 'node:test';
+async function requestNotifications(client, page, allow, server) {
+  const opening = client.waitForEvent('window', { timeout: 4000 });
+  const result = page.evaluate(() => Notification.requestPermission());
+  const panel = await opening;
+  await panel.waitForURL((url) => url.hash === '#permission');
+  const prompt = panel.getByRole('dialog');
+  await expect(prompt).toHaveAccessibleName(/notifications|桌面通知/);
+  if (server) await expect(prompt).toContainText(server);
+  await prompt.getByRole('button', { name: allow ? /^(Allow|允许)$/ : /^(Deny|拒绝)$/ }).click();
+  return result;
+}
+
 // No shared account, app profile, Web server or actual desktop input.
 test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) => {
   const id = randomUUID();
@@ -100,6 +112,13 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     if (!nodePanel.isClosed()) throw e;
   });
   await expect.poll(() => nodePanel.isClosed()).toBe(true);
+  const reopeningNodes = client.waitForEvent('window', { timeout: 5000 });
+  await form.click('.setup-nodes');
+  const reopenedNodes = await reopeningNodes;
+  await reopenedNodes.waitForURL((u) => u.hash === '#nodes');
+  await expect(reopenedNodes.getByRole('dialog')).toBeVisible();
+  await reopenedNodes.mouse.click(8, 8);
+  await expect.poll(() => reopenedNodes.isClosed()).toBe(true);
   await expect.poll(() => form.evaluate(() => [innerWidth, innerHeight])).toEqual(startupSize);
   await expect(form.getByRole('combobox')).toHaveAccessibleName(/服务器地址|Server address/);
   await form.fill('input', 'file:///tmp');
@@ -755,7 +774,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
-  assert.equal(await page.evaluate(() => Notification.requestPermission()), 'granted');
+  assert.equal(await requestNotifications(client, page, true), 'granted');
   await page.evaluate(() => {
     localStorage.setItem('mar-test-profile', 'selected');
     history.pushState(null, '', '/share/sample');
@@ -1026,12 +1045,6 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     await expect.poll(() => Boolean(find())).toBe(true);
     return find();
   };
-  await client.evaluate(({ dialog }) => {
-    dialog.showMessageBoxSync = ({ message }) => {
-      globalThis.permissionPrompt = message;
-      return 0;
-    };
-  });
   const other = await switchTo(next + 'other/console');
   assert.notEqual(
     await other.evaluate(() => {
@@ -1040,11 +1053,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     }),
     'granted'
   );
-  assert.notEqual(await other.evaluate(() => Notification.requestPermission()), 'granted');
-  assert.equal(
-    await client.evaluate(() => globalThis.permissionPrompt.split('\n').at(-1)),
-    next + 'other/'
-  );
+  assert.notEqual(await requestNotifications(client, other, false, next + 'other/'), 'granted');
   const original = await switchTo(next + 'index.html');
   assert.equal(await original.evaluate(() => Notification.permission), 'granted');
   const denied = await switchTo(next + 'other/console', true);
@@ -1052,7 +1061,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
-  assert.equal(await denied.evaluate(() => Notification.requestPermission()), 'granted');
+  assert.equal(await requestNotifications(client, denied, true), 'granted');
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 0;
   });
@@ -1519,7 +1528,7 @@ test(
     await client.evaluate(({ dialog }) => {
       dialog.showMessageBoxSync = () => 1;
     });
-    assert.equal(await page.evaluate(() => Notification.requestPermission()), 'granted');
+    assert.equal(await requestNotifications(client, page, true), 'granted');
     assert.equal(await page.evaluate(() => Notification.permission), 'granted');
     assert.equal(
       await page.evaluate(async () => {

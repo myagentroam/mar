@@ -72,6 +72,7 @@ export const workspaceKeys = {
 } as const satisfies Record<string, readonly ConsoleShortcutKey[]>;
 
 export const fileKeys = {
+  reload: [{ key: 'r', ctrl: true }, { key: 'F5' }],
   back: [{ key: 'ArrowLeft', alt: true }],
   forward: [{ key: 'ArrowRight', alt: true }],
   find: controlOrMeta('f'),

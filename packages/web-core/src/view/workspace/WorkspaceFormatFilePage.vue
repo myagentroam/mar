@@ -145,6 +145,7 @@ defineExpose({
 
 <template>
   <WorkspaceFilePageFrame
+    :active="props.active !== false"
     ref="root"
     :icon-kind="kind === 'image' ? 'IMAGE' : 'FILE'"
     :file-name="file.path.split('/').at(-1) ?? file.path"

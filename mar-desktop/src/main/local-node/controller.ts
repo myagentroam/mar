@@ -18,7 +18,8 @@ import { installationLog, type NodeLabels } from '../../node-labels.ts';
 export function localNodes(
   current: Parameters<typeof registration>[0],
   labels: NodeLabels,
-  changed: () => void
+  changed: () => void,
+  completed: (server: string, success: boolean) => void
 ) {
   const root = join(app.getPath('userData'), 'local-nodes', 'instances');
   const available =
@@ -32,7 +33,9 @@ export function localNodes(
   }
   let choices: (InstallOwners & { server: string }) | undefined;
   const manager =
-    native && remote ? createManager({ root, ...native, ...remote, changed }) : undefined;
+    native && remote
+      ? createManager({ root, ...native, ...remote, changed, completed })
+      : undefined;
   let ready: Promise<void> | undefined;
   const server = () => (current().address ? serverRoot(current().address).href : '');
   function view(): NodeView {

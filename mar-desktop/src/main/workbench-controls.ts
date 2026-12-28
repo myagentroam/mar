@@ -68,7 +68,7 @@ export function workbenchControls(
     if (input.isAutoRepeat && command !== 'in' && command !== 'out') return;
     switch (command) {
       case 'reload':
-        web.reload();
+        web.send('desktop:reload');
         break;
       case 'downloads':
         downloads();

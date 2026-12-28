@@ -164,7 +164,7 @@ export function guardNavigation(
 export function permissions(
   session: Session,
   address: string,
-  t: Messages,
+  askNotifications: () => Promise<boolean>,
   owner: WebContents,
   notifications: { readonly granted: boolean; grant(): void }
 ) {
@@ -214,9 +214,21 @@ export function permissions(
       return reply(false);
     if (permission === 'fullscreen') return reply(true);
     if (permission !== 'notifications') return reply(false);
-    if (!notifications.granted && confirm(t, t.notify + '\n' + server.href, t.allow, t.deny))
-      notifications.grant();
-    reply(notifications.granted);
+    if (notifications.granted) return reply(true);
+    const frame = owner.mainFrame;
+    void askNotifications()
+      .then((approved) => {
+        if (
+          !approved ||
+          owner.isDestroyed() ||
+          owner.mainFrame !== frame ||
+          !workbench(address, owner.getURL())
+        )
+          return reply(false);
+        notifications.grant();
+        reply(true);
+      })
+      .catch(() => reply(false));
   });
 }
 

@@ -46,6 +46,23 @@ async function fixture(t) {
   };
   return { host, events, tasks, manager: createManager(host) };
 }
+test('installation reports each settled result once and never replays it on restore', async (t) => {
+  const { host, manager } = await fixture(t);
+  const results = [];
+  host.completed = (...args) => results.push(args);
+  await manager.install(input);
+  await manager.idle();
+  host.prepare = async () => {
+    throw Error('offline');
+  };
+  await manager.install({ ...input, name: 'Other PC' });
+  await manager.idle();
+  await createManager(host).restore();
+  assert.deepEqual(results, [
+    [input.server, true],
+    [input.server, false]
+  ]);
+});
 test('new installs pin the ProgramData layout while unversioned manifests retain their existing paths', async (t) => {
   const { host, manager } = await fixture(t);
   const legacy = await manager.install(input);

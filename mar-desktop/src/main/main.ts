@@ -2,7 +2,16 @@ import type { Anchor } from './surface.ts';
 import { prepareMenu, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
-import { app, BrowserWindow, dialog, Menu, session, shell, type WebContents } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  Notification,
+  session,
+  shell,
+  type WebContents
+} from 'electron';
 import manifest from '../../package.json' with { type: 'json' };
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -20,6 +29,7 @@ import {
 import { preferences } from './preferences.ts';
 import { downloads } from './downloads.ts';
 import { reloadShortcut } from './workbench-controls.ts';
+import { nativeNotifications } from './native-notifications.ts';
 import { createFrame } from './frame.ts';
 
 // Composition root: only one active server and one owning workbench at a time.
@@ -123,7 +133,7 @@ function start() {
         label: t.reload,
         reload: true,
         enabled: workbench(address, web.getURL()) || filePage(web),
-        click: () => web.reload()
+        click: () => web.send('desktop:reload')
       },
       {
         icon: 'external-link',
@@ -159,7 +169,7 @@ function start() {
     web.on('before-input-event', (event, input) => {
       if (reloadShortcut(input) && filePage(web)) {
         event.preventDefault();
-        if (!input.isAutoRepeat) web.reload();
+        if (!input.isAutoRepeat) web.send('desktop:reload');
         return;
       }
       if (input.type === 'keyDown')
@@ -203,7 +213,9 @@ function start() {
     files = downloads(ses, update, publishDownloads, prefs);
     const frame = (main = createFrame(address, ses, prefs, showDownloads));
     const { win, web } = frame;
-    permissions(ses, address, t, web, prefs.notifications(key));
+    const grant = prefs.notifications(key);
+    permissions(ses, address, pages.askNotifications, web, grant);
+    if (process.platform === 'win32') nativeNotifications(win, address, grant, Notification);
     prefs.track(win, key + 'main', true);
     attach(win, web, key);
     function connectionFailed() {

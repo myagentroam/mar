@@ -412,6 +412,8 @@ export const workbenchShellEnUS = {
     }
   },
   navigation: {
+    nodeInstalled: 'Local node installed and connected.',
+    nodeInstallFailed: 'Local node installation incomplete. Open Local nodes for details.',
     desktopVersion: 'Desktop {version}',
     serverVersion: 'Server {version}',
     desktopMenu: 'More',

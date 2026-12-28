@@ -7,7 +7,7 @@ import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isolated } from './navigation.ts';
-import { serverAddress, type Palette } from './policy.ts';
+import { serverAddress, serverRoot, workbench, type Palette } from './policy.ts';
 import type { downloads } from './downloads.ts';
 import type { Messages } from '../messages.ts';
 /** Local documents have their own partition and role-specific IPC, independent of remote content. */
@@ -26,13 +26,37 @@ export function localPages(
   select: (value: string) => void,
   prefs: { useDownloadsFolder: boolean; recent: string[]; forget(value: string): string[] }
 ) {
+  let permission: Electron.WebContents | undefined;
   let nodes: Electron.WebContents | undefined,
     list: Electron.WebContents | undefined,
     setup: Electron.WebContents | undefined;
   let startup: BrowserWindow | undefined;
-  const manager = localNodes(current, nodeLabels[locale], () => {
-    if (nodes && !nodes.isDestroyed()) nodes.send('local:nodes', manager.view());
-  });
+  const manager = localNodes(
+    current,
+    nodeLabels[locale],
+    () => {
+      if (nodes && !nodes.isDestroyed()) nodes.send('local:nodes', manager.view());
+    },
+    (server, success) => {
+      const { owner, address } = current();
+      if (nodes || !owner || owner.isDestroyed() || !address || serverRoot(address).href !== server)
+        return;
+      const web = owner.webContents;
+      // Do not expose node identity, installation logs or paths to a remote document.
+      if (web.isDestroyed() || !workbench(address, web.getURL())) return;
+      const present = () => {
+        web.off('did-navigate', discard);
+        if (!nodes && !web.isDestroyed() && workbench(address, web.getURL()))
+          web.send('desktop:node-result', success);
+      };
+      const discard = () => owner.off('focus', present);
+      if (owner.isFocused() && !owner.isMinimized()) present();
+      else {
+        owner.once('focus', present);
+        web.once('did-navigate', discard);
+      }
+    }
+  );
 
   function focus(win?: BrowserWindow) {
     if (!win || win.isDestroyed()) return;
@@ -51,7 +75,24 @@ export function localPages(
     if (current.isLoadingMainFrame()) current.close();
     else current.send('local:hide');
   }
-  function local(kind: 'setup' | 'downloads' | 'nodes', anchor?: Anchor) {
+  function askNotifications(): Promise<boolean> {
+    if (permission || setup || nodes || !current().owner || current().failed)
+      return Promise.resolve(false);
+    local('permission');
+    const web = permission as Electron.WebContents | undefined;
+    if (!web) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      let allowed = false;
+      web.ipc.once('local:allow-notifications', (event) => {
+        if (localSender(event, permission)) allowed = true;
+      });
+      web.once('destroyed', () => resolve(allowed));
+      web.once('render-process-gone', () => web.close());
+      web.once('did-fail-load', () => web.close());
+    });
+  }
+  function local(kind: 'setup' | 'downloads' | 'nodes' | 'permission', anchor?: Anchor) {
+    if (permission) return permission.focus();
     const { owner, failed, colors, handleInput } = current();
     if (kind === 'downloads') {
       if (nodes || setup) return;
@@ -170,12 +211,14 @@ export function localPages(
           parent.webContents.focus();
       });
     } else return;
-    if (kind === 'setup') setup = web;
+    if (kind === 'permission') permission = web;
+    else if (kind === 'setup') setup = web;
     else if (kind === 'nodes') nodes = web;
     else list = web;
     contextMenu(web, t, () => current().colors);
     web.once('destroyed', () => {
-      if (kind === 'setup') setup = undefined;
+      if (permission === web) permission = undefined;
+      else if (kind === 'setup') setup = undefined;
       else if (kind === 'nodes' && nodes === web) {
         manager.resetOwners();
         nodes = undefined;
@@ -194,7 +237,7 @@ export function localPages(
     startup?.setBackgroundColor(
       colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff')
     );
-    for (const web of [setup, nodes, list]) web?.send('local:palette', colors);
+    for (const web of [setup, nodes, list, permission]) web?.send('local:palette', colors);
   }
   function update() {
     if (nodes) nodes.send('local:nodes', manager.view());
@@ -274,6 +317,8 @@ export function localPages(
     if (localSender(e, setup) && typeof value === 'string') return prefs.forget(value);
   });
   ipcMain.handle('local:init', (e) => {
+    if (localSender(e, permission))
+      return { ...state(), entries: [], address: serverRoot(current().address).href };
     if (localSender(e, nodes))
       return {
         locale,
@@ -313,6 +358,7 @@ export function localPages(
     return undefined;
   });
   return {
+    askNotifications,
     dismissDownloads,
     get setup() {
       return startup;

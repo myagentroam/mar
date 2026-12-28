@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
+import { showMessage } from '../../service/message-feedback-service.js';
 import { transferUploadsKey } from '../../service/mobile-file-transfer.js';
 import {
   quickOpenKeys,
@@ -80,6 +81,14 @@ const frameVersions = computed(() => {
     .join(' · ');
 });
 if (host) {
+  const stopResults = host.watchNodeResult?.((success) => {
+    if (!gated.value)
+      showMessage(
+        t(success ? 'navigation.nodeInstalled' : 'navigation.nodeInstallFailed'),
+        success ? 'success' : 'error'
+      );
+  });
+  onBeforeUnmount(() => stopResults?.());
   watchEffect(() => host.overlay(integrated.value), { flush: 'post' });
   watchEffect(
     () => {

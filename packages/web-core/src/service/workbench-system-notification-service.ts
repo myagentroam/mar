@@ -25,7 +25,7 @@ export function createWorkbenchSystemNotificationService(
   // The Windows host has one workbench per partition. Its Worker's persistent
   // notification store does not resolve, so select a single page-bound projection.
   const pageMode = mode === 'desktop-system' && desktopHost()?.pageNotifications === true;
-  const displayed = new Map<string, { toast: Notification; expiresAt: number }>();
+  const displayed = new Map<string, { close: () => void; expiresAt: number }>();
   const pendingDisplays = new Map<string, () => boolean>();
   const enabled = ref(false);
   const permission = ref<NotificationPermission>('default');
@@ -77,10 +77,7 @@ export function createWorkbenchSystemNotificationService(
 
   async function closeNotifications(account: string): Promise<void> {
     if (pageMode) {
-      for (const { toast } of displayed.values()) {
-        toast.onclick = null;
-        toast.close();
-      }
+      for (const entry of displayed.values()) entry.close();
       displayed.clear();
       return;
     }
@@ -174,16 +171,11 @@ export function createWorkbenchSystemNotificationService(
       if (pageMode) {
         for (const [id, entry] of displayed)
           if (entry.expiresAt <= Date.now()) {
-            entry.toast.close();
+            entry.close();
             displayed.delete(id);
           }
         if (displayed.has(notification.id) || displayed.size >= 2048) return;
-        const toast = new Notification(notification.title, {
-          body: notification.message,
-          tag: 'mar.workbench:' + account + ':' + notification.id
-        });
-        displayed.set(notification.id, { toast, expiresAt: notification.expiresAt });
-        toast.onclick = () => {
+        const click = () => {
           if (
             generation !== currentGeneration ||
             activeAccount !== account ||
@@ -195,6 +187,25 @@ export function createWorkbenchSystemNotificationService(
           window.focus();
           void openNotification(notification.id).catch(() => undefined);
         };
+        const notify = desktopHost()?.notify;
+        const expiresAt = notification.expiresAt;
+        if (notify) {
+          const close = notify(notification.title, notification.message, click);
+          displayed.set(notification.id, { close, expiresAt });
+        } else {
+          const toast = new Notification(notification.title, {
+            body: notification.message,
+            tag: 'mar.workbench:' + account + ':' + notification.id
+          });
+          toast.onclick = click;
+          displayed.set(notification.id, {
+            expiresAt,
+            close: () => {
+              toast.onclick = null;
+              toast.close();
+            }
+          });
+        }
         return;
       }
 

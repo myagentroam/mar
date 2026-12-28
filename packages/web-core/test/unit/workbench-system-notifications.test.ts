@@ -244,6 +244,32 @@ describe('Workbench system notifications', () => {
     expect(toast.onclick).toBeNull();
   });
 
+  it('uses one native desktop notification only when unfocused and retires it on disable', async () => {
+    const close = vi.fn();
+    const notify = vi.fn((_title: string, _body: string, _click: () => void) => close);
+    vi.stubGlobal('marDesktop', {
+      version: 1,
+      platform: 'win32',
+      overlay: vi.fn(),
+      appearance: vi.fn(),
+      pageNotifications: true,
+      notify
+    });
+    const f = await fixture({ enabled: true });
+    Object.assign(window, { focus: vi.fn() });
+    await f.system.show(notification());
+    expect(notify).not.toHaveBeenCalled();
+    f.browser.focused = false;
+    await f.system.show(notification());
+    await f.system.show(notification());
+    expect(notify).toHaveBeenCalledOnce();
+    expect(f.registration.showNotification).not.toHaveBeenCalled();
+    notify.mock.calls[0]![2]();
+    expect(window.focus).toHaveBeenCalledOnce();
+    await f.system.setEnabled(false);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it('deduplicates simultaneous PC system requests in the existing Worker', async () => {
     const f = await fixture({ enabled: true });
     f.browser.focused = false;
