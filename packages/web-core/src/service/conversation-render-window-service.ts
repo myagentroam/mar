@@ -212,11 +212,12 @@ export function createConversationRenderWindow(options: {
   function render(
     top: number,
     force: boolean,
-    compensate: boolean,
+    positioning: 'preserve' | 'latest' | 'none',
     inSpacer = false,
     visible?: VisibleRange
   ) {
     if (!index) return;
+    const compensate = positioning === 'preserve';
     const size = viewport?.clientHeight || 600;
     // While dragging, measurements would move the native thumb under the
     // pointer. Render a small moving slice and measure only its final landing.
@@ -246,7 +247,7 @@ export function createConversationRenderWindow(options: {
     const reading = !following && !dragging;
     // A seek into a spacer has no surviving DOM anchor. Measure the destination
     // in either direction, without mistaking travel inside a tall row for a seek.
-    const seek = compensate && reading && inSpacer;
+    const seek = positioning === 'latest' || (compensate && reading && inSpacer);
     const fast = seek || (!local && compensate && reading && travel >= size);
     const landing = fast || inSpacer ? index.at(top) : undefined;
     // Adjacent previews can shrink together. Reserve a screen of ordinary rows
@@ -312,6 +313,9 @@ export function createConversationRenderWindow(options: {
     );
     track.value = dragging
       ? {
+          // The thumb owns this fixed track. Native anchoring would otherwise
+          // apply a partial correction before the release anchor is restored.
+          overflowAnchor: 'none',
           height: height + 'px',
           '--before': before + 'px',
           '--window-edge': Math.min(0, size - extent) + 'px'
@@ -495,7 +499,7 @@ export function createConversationRenderWindow(options: {
     render(
       restore === undefined ? top : next.rows[restore]!.top,
       true,
-      compensate,
+      compensate ? 'preserve' : 'none',
       inSpacer,
       restore === undefined && !switching ? visible : undefined
     );
@@ -542,7 +546,7 @@ export function createConversationRenderWindow(options: {
     }
     // Rebase against the corrected end, not a row picked from stale offsets.
     if (pinned) top = index.rows.at(-1)!.end - viewport.clientHeight;
-    render(top, changed, true, inSpacer, visible);
+    render(top, changed, 'preserve', inSpacer, visible);
   }
   // Native anchoring may scroll by several screens before ResizeObserver
   // delivers a changed row. Resolve a still-visible row in the old index so
@@ -618,6 +622,12 @@ export function createConversationRenderWindow(options: {
     const mapped = anchor.top + offset;
     return { top: Math.abs(mapped - top) >= 1 ? mapped : top, inSpacer: false, visible };
   }
+  // A distant return targets the last record, not the ordinal under the
+  // old scrollbar thumb. Mount and measure that slice before animation.
+  function mountLatest() {
+    if (!index || !viewport) return;
+    render(index.rows.at(-1)!.end - viewport.clientHeight, true, 'latest', true);
+  }
   function onScroll() {
     if (restoring && viewport && (!following || dragging) && !atConversationBottom(viewport)) {
       options.finishPreview();
@@ -635,7 +645,13 @@ export function createConversationRenderWindow(options: {
         : reconcileReadingTop(root, viewport);
     // The previous window can still be the smaller tail slice after wheel intent.
     if (dragging || Math.abs(top - renderedTop) > renderedBuffer)
-      render(top, false, bottom || readingUpward(top) || inSpacer, inSpacer, visible);
+      render(
+        top,
+        false,
+        bottom || readingUpward(top) || inSpacer ? 'preserve' : 'none',
+        inSpacer,
+        visible
+      );
     else schedule();
   }
   function schedule() {
@@ -689,7 +705,7 @@ export function createConversationRenderWindow(options: {
     render(
       reader.top + (range.landing !== undefined && offset >= reader.end - reader.top ? 0 : offset),
       true,
-      false,
+      'none',
       range.landing !== undefined,
       range.visible
     );
@@ -729,7 +745,7 @@ export function createConversationRenderWindow(options: {
     observed.clear();
     dirty.clear();
     viewport?.removeEventListener('scroll', onScroll);
-    viewport?.removeEventListener(conversationJumpEvent, onScroll);
+    viewport?.removeEventListener(conversationJumpEvent, mountLatest);
     viewport?.removeEventListener('focusout', schedule);
     viewport?.ownerDocument.removeEventListener('selectionchange', schedule);
     viewport = undefined;
@@ -779,7 +795,7 @@ export function createConversationRenderWindow(options: {
     observer.observe(root);
     observer.observe(viewport);
     viewport.addEventListener('scroll', onScroll, { passive: true });
-    viewport.addEventListener(conversationJumpEvent, onScroll);
+    viewport.addEventListener(conversationJumpEvent, mountLatest);
     viewport.addEventListener('focusout', schedule);
   });
   watchEffect(rebuild);
@@ -796,7 +812,7 @@ export function createConversationRenderWindow(options: {
       const root = options.root.value;
       if (!index || !root || !viewport) return;
       const { top, inSpacer, visible } = reconcileReadingTop(root, viewport);
-      render(top, true, !active, inSpacer, visible);
+      render(top, true, active ? 'none' : 'preserve', inSpacer, visible);
       if (!active) schedule();
     });
   }

@@ -453,6 +453,41 @@ for (const locale of ['en-US', 'zh-CN']) {
     });
   }
 }
+async function dragThumb(element: HTMLElement, fraction: number) {
+  const rect = element.getBoundingClientRect();
+  // Headless Chromium normally hides the native gutter. Supply its geometry
+  // and drive the same scroll events that the native thumb would deliver.
+  Object.defineProperty(element, 'offsetWidth', {
+    configurable: true,
+    value: element.clientWidth + 16
+  });
+  element.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      button: 0,
+      pointerType: 'mouse',
+      clientX: rect.right - 8,
+      clientY: rect.bottom - 15
+    })
+  );
+  Reflect.deleteProperty(element, 'offsetWidth');
+  await new Promise(requestAnimationFrame);
+  const initial = element.scrollHeight;
+  element.scrollTop = initial * fraction;
+  await new Promise(requestAnimationFrame);
+  await new Promise(requestAnimationFrame);
+  const target = element.querySelector(
+    `[data-entry-key="previous-session:live-${Math.floor(500 * fraction)}"]`
+  );
+  const bounds = target?.getBoundingClientRect();
+  return {
+    initial,
+    tracked: element.scrollHeight,
+    visible: bounds && bounds.top < rect.bottom && bounds.bottom > rect.top,
+    offset: bounds?.top
+  };
+}
+
 test('Native thumb tracking holds total height and releases the reading anchor outside the pane', async ({
   page
 }) => {
@@ -465,38 +500,7 @@ test('Native thumb tracking holds total height and releases the reading anchor o
   await page.addStyleTag({
     content: '[data-entry-key="previous-session:live-250"] {min-height: 700px}'
   });
-  const { initial, tracked, visible, offset } = await region.evaluate(async (element) => {
-    const rect = element.getBoundingClientRect();
-    // Headless Chromium normally hides the native gutter. Supply its geometry
-    // and drive the same scroll events that the native thumb would deliver.
-    Object.defineProperty(element, 'offsetWidth', {
-      configurable: true,
-      value: element.clientWidth + 16
-    });
-    element.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        bubbles: true,
-        button: 0,
-        pointerType: 'mouse',
-        clientX: rect.right - 8,
-        clientY: rect.bottom - 15
-      })
-    );
-    Reflect.deleteProperty(element, 'offsetWidth');
-    await new Promise(requestAnimationFrame);
-    const initial = element.scrollHeight;
-    element.scrollTop = initial / 2;
-    await new Promise(requestAnimationFrame);
-    await new Promise(requestAnimationFrame);
-    const target = element.querySelector('[data-entry-key="previous-session:live-250"]')!;
-    const bounds = target.getBoundingClientRect();
-    return {
-      initial,
-      tracked: element.scrollHeight,
-      visible: bounds.top < rect.bottom && bounds.bottom > rect.top,
-      offset: bounds.top
-    };
-  });
+  const { initial, tracked, visible, offset } = await region.evaluate(dragThumb, 0.5);
   expect(visible).toBe(true);
   expect(tracked).toBe(initial);
   await page.evaluate(() =>
@@ -505,7 +509,7 @@ test('Native thumb tracking holds total height and releases the reading anchor o
   await expect.poll(() => region.evaluate((e) => e.scrollHeight)).toBeGreaterThan(initial + 500);
   const row = region.locator('[data-entry-key="previous-session:live-250"]');
   await expect(row).toBeInViewport();
-  await expect.poll(async () => Math.abs((await row.boundingBox())!.y - offset)).toBeLessThan(2);
+  await expect.poll(async () => Math.abs((await row.boundingBox())!.y - offset!)).toBeLessThan(2);
 });
 test('Fast timeline jumps mount the destination before paint without spanning skipped rows', async ({
   page
@@ -987,6 +991,12 @@ test('A distant virtual jump catches up when a large batch arrives mid-flight', 
   await expect(region.getByText('Live message 0', { exact: true })).toBeInViewport();
   await expect(page.locator('.conversation-latest')).toBeVisible();
   const midFlight = await region.evaluate(async (el) => {
+    const native = el.scrollTo.bind(el);
+    let animations = 0;
+    el.scrollTo = ((options: ScrollToOptions) => {
+      if (options.behavior === 'smooth') el.dataset.animations = String(++animations);
+      native(options);
+    }) as typeof el.scrollTo;
     document.querySelector<HTMLButtonElement>('.conversation-latest')!.click();
     const start = el.scrollTop;
     for (let i = 0; i < 30; i++) {
@@ -1002,6 +1012,7 @@ test('A distant virtual jump catches up when a large batch arrives mid-flight', 
   expect(midFlight).toBe(true);
   await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
   await expect(page.getByTestId('following')).toHaveText('true');
+  await expect(region).toHaveAttribute('data-animations', '1');
 });
 test('Switching from an empty cached pane does not fade in existing messages', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -1336,5 +1347,63 @@ for (const interrupt of [false, true]) {
       await expect(last.getByText('Output')).toBeInViewport();
       await expect(latest).toHaveCount(0);
     }
+  });
+}
+for (const history of ['plain', 'mixed-live', 'table-history']) {
+  test(`A distant virtual jump animates once after dragging away from an unseen tail: ${history}`, async ({
+    page
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&${history}`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    await region.evaluate(dragThumb, 0.08);
+    await page.evaluate(() =>
+      document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+    );
+    await expect(page.getByTestId('following')).toHaveText('false');
+    await page.getByTestId('append-live').click();
+    await expect(page.locator('.conversation-latest')).toBeVisible();
+    const result = await region.evaluate(async (el) => {
+      const native = el.scrollTo.bind(el);
+      const distances: number[] = [];
+      let uncovered = 0;
+      el.scrollTo = ((options: ScrollToOptions) => {
+        if (options.behavior === 'smooth') distances.push(options.top! - el.scrollTop);
+        native(options);
+      }) as typeof el.scrollTo;
+      document.querySelector<HTMLButtonElement>('.conversation-latest')!.click();
+      const gaps: number[] = [];
+      for (let i = 0; i < 150; i++) {
+        await new Promise(requestAnimationFrame);
+        const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+        gaps.push(gap);
+        const rect = el.getBoundingClientRect();
+        const center = rect.top + rect.height / 2;
+        if (
+          !Array.from(el.querySelectorAll('[data-window-block]')).some((row) => {
+            const box = row.getBoundingClientRect();
+            return box.top <= center && box.bottom >= center;
+          })
+        )
+          uncovered++;
+        if (gap <= 1) break;
+      }
+      return {
+        distances,
+        uncovered,
+        maximum: Math.max(...gaps),
+        height: el.clientHeight,
+        intermediate: gaps.some((gap) => gap > 1 && gap < el.clientHeight - 1)
+      };
+    });
+    expect(result.distances).toEqual([2 * result.height]);
+    expect(result.uncovered).toBe(0);
+    expect(result.maximum).toBeLessThanOrEqual(2 * result.height + 1);
+    expect(result.intermediate).toBe(true);
+    await expect(region.getByText('Live message 999', { exact: true })).toBeInViewport();
+    await expect(page.getByTestId('following')).toHaveText('true');
   });
 }

@@ -487,7 +487,7 @@ describe('Web session scrolling status', () => {
     expect(state.following.value).toBe(true);
   });
 
-  it('limits the animated leg of a distant virtual jump and follows subsequent growth', () => {
+  it('limits the animated leg of a distant virtual jump and follows subsequent growth', async () => {
     const state = createConversationScrollService();
     const element = scrollElement({ scrollHeight: 100000, scrollTop: 20, clientHeight: 500 });
     const scrollTo = vi.fn();
@@ -495,16 +495,39 @@ describe('Web session scrolling status', () => {
     Object.assign(element, { scrollTo, dispatchEvent, querySelector: () => ({}) });
     state.setElement(element);
     state.stopFollowing();
-    state.jumpToLatest();
-    expect(element.scrollTop).toBe(98500);
+    const jump = state.jumpToLatest();
+    expect(scrollTo).not.toHaveBeenCalled();
+    Object.defineProperty(element, 'scrollHeight', { value: 110000 });
+    await jump;
+    expect(element.scrollTop).toBe(108500);
     expect(dispatchEvent).toHaveBeenCalledBefore(scrollTo);
-    expect(scrollTo).toHaveBeenCalledWith({ top: 99500, behavior: 'smooth' });
-    element.scrollTop = 99500;
+    expect(scrollTo).toHaveBeenCalledWith({ top: 109500, behavior: 'smooth' });
+    Object.defineProperty(element, 'scrollHeight', { value: 112000 });
+    element.scrollTop = 109500;
     state.handleScroll(vi.fn());
     expect(state.following.value).toBe(true);
-    Object.defineProperty(element, 'scrollHeight', { value: 100500 });
+    expect(element.scrollTop).toBe(112000);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+    Object.defineProperty(element, 'scrollHeight', { value: 112500 });
     state.handleScroll(vi.fn());
-    expect(element.scrollTop).toBe(100500);
+    expect(element.scrollTop).toBe(112500);
+  });
+
+  it.each(['before', 'during'])('cancels a distant jump %s mounting the tail', async (phase) => {
+    const state = createConversationScrollService();
+    const element = scrollElement({ scrollHeight: 100000, scrollTop: 20, clientHeight: 500 });
+    const scrollTo = vi.fn();
+    Object.assign(element, { scrollTo, dispatchEvent: vi.fn(), querySelector: () => ({}) });
+    state.setElement(element);
+    state.stopFollowing();
+    const jump = state.jumpToLatest();
+    if (phase === 'during') await Promise.resolve();
+    state.stopFollowing();
+    await jump;
+    expect(element.dispatchEvent).toHaveBeenCalledTimes(phase === 'before' ? 0 : 1);
+    expect(element.scrollTop).toBe(20);
+    expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+    expect(state.following.value).toBe(false);
   });
 
   it('smoothly reaches content appended mid-scroll and then restores following', () => {
@@ -531,9 +554,9 @@ describe('Web session scrolling status', () => {
     expect(loadOlder).not.toHaveBeenCalled();
   });
 
-  it('retargets a jump interrupted by measuring the virtual tail', () => {
+  it('retargets a short jump interrupted by measuring the virtual tail', () => {
     const state = createConversationScrollService();
-    const element = scrollElement({ scrollHeight: 1000, scrollTop: 20, clientHeight: 200 });
+    const element = scrollElement({ scrollHeight: 1000, scrollTop: 250, clientHeight: 200 });
     const scrollTo = vi.fn();
     let end!: () => void;
     Object.assign(element, {

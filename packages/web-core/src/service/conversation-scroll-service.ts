@@ -73,7 +73,7 @@ export function createConversationScrollService(
   let lastScrollTop = 0;
   let replacements: MutationObserver | undefined;
   let clampedTop: number | undefined;
-  let latestScrollTarget: number | undefined;
+  let latestJump: { target: number; distant: boolean } | undefined;
   let historyReading = false;
   let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
 
@@ -205,10 +205,10 @@ export function createConversationScrollService(
     const clamped = clampedTop === current.scrollTop;
     clampedTop = undefined;
     const layoutChanged = updateLayout(current);
-    if (latestScrollTarget !== undefined) {
+    if (latestJump !== undefined) {
       if (atConversationBottom(current)) scrollToLatest();
-      else if (!Reflect.has(current, 'onscrollend') && current.scrollTop >= latestScrollTarget - 1)
-        jumpToLatest();
+      else if (!Reflect.has(current, 'onscrollend') && current.scrollTop >= latestJump.target - 1)
+        finishJump();
       return;
     }
     // Layout can also move scrollTop. Explicit upward intent stops following before the scroll event.
@@ -266,7 +266,7 @@ export function createConversationScrollService(
   function scrollToLatest(): void {
     const current = element.value;
     if (current === undefined || historyReading) return;
-    latestScrollTarget = undefined;
+    latestJump = undefined;
     clampedTop = undefined;
     // A second delta can arrive before ResizeObserver records this new range.
     updateLayout(current);
@@ -277,36 +277,39 @@ export function createConversationScrollService(
   }
 
   function cancelLatestScroll(current: HTMLElement): void {
-    if (latestScrollTarget === undefined) return;
-    latestScrollTarget = undefined;
+    if (latestJump === undefined) return;
+    latestJump = undefined;
     current.scrollTo({ top: current.scrollTop, behavior: 'instant' });
+  }
+
+  function finishJump() {
+    // A distant jump has already animated its final leg. Let following own
+    // any growth during that leg instead of replaying it for each batch.
+    if (latestJump?.distant) scrollToLatest();
+    else void jumpToLatest();
   }
 
   function handleScrollEnd(): void {
     const current = element.value;
     // A previously queued scrollend can arrive before a new jump has moved the viewport.
-    if (
-      current === undefined ||
-      latestScrollTarget === undefined ||
-      current.scrollTop === lastScrollTop
-    )
+    if (current === undefined || latestJump === undefined || current.scrollTop === lastScrollTop)
       return;
     // Measuring virtual rows can interrupt native smooth scrolling before it
     // reaches the estimate. Ordinary content growth must not restart a stopped jump.
     if (
-      current.scrollTop >= latestScrollTarget - 1 ||
-      (current.scrollHeight - current.clientHeight !== latestScrollTarget &&
+      current.scrollTop >= latestJump.target - 1 ||
+      (current.scrollHeight - current.clientHeight !== latestJump.target &&
         hasWindowedTimeline(current))
     ) {
-      jumpToLatest();
+      finishJump();
       return;
     }
-    latestScrollTarget = undefined;
+    latestJump = undefined;
     lastScrollTop = current.scrollTop;
     captureReadingAnchor(current);
   }
 
-  function jumpToLatest(): void {
+  async function jumpToLatest(): Promise<void> {
     const current = element.value;
     if (current === undefined || historyReading) return;
     const bottom = current.scrollHeight - current.clientHeight;
@@ -317,18 +320,24 @@ export function createConversationScrollService(
       scrollToLatest();
       return;
     }
-    // Traversing thousands of estimates would retarget native smooth scrolling
-    // on every measurement. Approach the tail first, then animate the last two
-    // screens with the usual cancellation and following semantics.
-    if (bottom - current.scrollTop > current.clientHeight * 3 && hasWindowedTimeline(current)) {
-      current.scrollTop = bottom - current.clientHeight * 2;
-      // The smooth leg starts before following resumes. Mount its starting
-      // viewport now rather than waiting for the next native scroll event.
+    const distant =
+      bottom - current.scrollTop > current.clientHeight * 3 && hasWindowedTimeline(current);
+    const jump = { target: bottom, distant };
+    latestJump = jump;
+    if (distant) {
+      // Let a simultaneous reading gesture cancel before evicting visible rows.
+      await nextTick();
+      if (latestJump !== jump) return;
       current.dispatchEvent(new Event(conversationJumpEvent));
+      // Only the committed tail layout gives us the actual animation target.
+      await nextTick();
+      if (latestJump !== jump) return;
+      jump.target = current.scrollHeight - current.clientHeight;
+      if (jump.target <= 1) return scrollToLatest();
+      current.scrollTop = Math.max(0, jump.target - current.clientHeight * 2);
     }
     lastScrollTop = current.scrollTop;
-    latestScrollTarget = bottom;
-    current.scrollTo({ top: bottom, behavior: 'smooth' });
+    current.scrollTo({ top: jump.target, behavior: 'smooth' });
   }
 
   function captureAnchor(
@@ -362,7 +371,7 @@ export function createConversationScrollService(
       !readingPositionUnchanged(target);
     const pageAnchor = wasFollowing ? undefined : (stableReader ?? visibleReadingAnchor(target));
     return () => {
-      if (element.value !== target || latestScrollTarget !== undefined) return;
+      if (element.value !== target || latestJump !== undefined) return;
       const top = target.scrollTop;
       // An upward step can remount a shorter row and clamp the old offset
       // before prefix measurement finishes. The final bottom may already differ.
