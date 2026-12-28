@@ -8,11 +8,15 @@ const corrections = {
     'Call exactly one available tool with its declared arguments. Use finish_profile to confirm.',
   MEMORY_SEARCH_QUERY: 'Use concise search terms instead of long passages.',
   MEMORY_SECTION_INVALID:
-    'Use a declared section key and plain nonempty single-line items without bullets.',
+    'Use a declared section, optional plain topic name and single-line items without bullets or headings.',
+  MEMORY_GROUP_TARGET:
+    'Use at least two distinct positions in the same section per topic. Never reuse a position or a topic within a section.',
+  MEMORY_ITEM_TARGET:
+    'Select distinct exact statements from the latest draft in this section and topic without bullets. To add, use replace: [] and nonempty items.',
   MEMORY_DIRECTIVE_EVIDENCE:
     'Keep existing directives verbatim unless a fresh user correction applies. Cite its evidence number in correction.',
   MEMORY_PROFILE_DUPLICATE:
-    'Remove repeated statements with edit_section. Keep each fact only in its most specific section.',
+    'Remove repeated statements with edit_items. Keep each fact only in its most specific section.',
   MEMORY_PROFILE_EMPTY: 'Automatic learning must not erase the entire profile.',
   MEMORY_PATCH_SYNTAX:
     'Check patch markers and line prefixes. Insertion hunks need unchanged context in the body.',
@@ -21,7 +25,7 @@ const corrections = {
   MEMORY_PATCH_MISSING:
     'Copy complete old lines from current in order. Do not use line numbers or match previously added lines.',
   MEMORY_PATCH_AMBIGUOUS: 'Include adjacent unchanged lines to make each match unique.',
-  MEMORY_PATCH_LIMIT: 'Shorten the draft with edit_section before finishing.'
+  MEMORY_PATCH_LIMIT: 'Shorten the draft with edit_items before finishing.'
 };
 
 /** SDK diagnostics may quote private text. Only expose a fixed hint and numeric location. */

@@ -784,7 +784,8 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
       });
       if (++attempts === 1)
         return json(r, { error: { code: 'MEMORY_DISABLED', message: 'Memory disabled.' } }, 409);
-      summary += '\n\n你更喜欢 TypeScript 示例。';
+      summary =
+        '# 沟通偏好\r\n- 中文优先。\r\n\r\n# 工作与协作\r\n\r\n## Atlas\r\n- **TypeScript** 示例。\r\n- <b>plain</b>\r\n- ![示意图](https://example.invalid/p.png)';
     }
     return json(r, {
       summary,
@@ -849,6 +850,17 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await expect(page.locator('.memory-actions [role=status]')).toContainText('未更新');
   await expect(box).not.toBeEmpty();
   await send.click();
+  const preview = page.locator('.memory-body');
+  await expect(preview.getByRole('heading', { level: 1 })).toHaveText(['沟通偏好', '工作与协作']);
+  await expect(preview.getByRole('heading', { level: 2 })).toHaveText('Atlas');
+  await expect(preview.getByRole('listitem')).toHaveText([
+    '中文优先。',
+    'TypeScript 示例。',
+    '<b>plain</b>',
+    '示意图'
+  ]);
+  await expect(preview.locator('strong')).toHaveText('TypeScript');
+  await expect(preview.locator('img,b')).toHaveCount(0);
   await expect(page.locator('.memory-body')).toContainText('TypeScript');
   await expect(box).toBeEmpty();
   await expect(send).toBeDisabled();
@@ -857,6 +869,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await box.click();
   await expectInputSize('14px');
   await expect(send).toHaveCSS('width', '36px');
+  expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
   // The write succeeded but the client must recover the actual switch state via GET.
   loseResponse = true;

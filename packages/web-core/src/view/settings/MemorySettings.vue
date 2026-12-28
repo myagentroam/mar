@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
+import { conversationMarkdownLabels } from '../conversation/conversation-markdown-labels.js';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { computed, onMounted, onBeforeUnmount, ref, useId } from 'vue';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
@@ -34,6 +36,7 @@ function onKey(event: KeyboardEvent) {
   if (!event.repeat) void send();
 }
 const data = ref<Snapshot>();
+const markdownLabels = computed(conversationMarkdownLabels);
 const active = computed(() => data.value?.systemEnabled && data.value.personalEnabled);
 const changing = ref(false);
 const draft = ref('');
@@ -150,9 +153,14 @@ async function send() {
     <div v-if="active && data" class="memory-details">
       <h2 class="mar-settings-group-heading">{{ t('memory.summary') }}</h2>
       <div class="memory-body" :class="{ empty: !data.summary }">
-        <p v-for="(paragraph, i) in (data.summary || t('memory.empty')).split(/\n{2,}/u)" :key="i">
-          {{ paragraph }}
-        </p>
+        <RichMarkdownPreview
+          v-if="data.summary"
+          :content="data.summary"
+          :labels="markdownLabels"
+          read-only-preview
+          images-as-text
+        />
+        <template v-else>{{ t('memory.empty') }}</template>
       </div>
       <form class="memory-request" @submit.prevent="send">
         <label class="memory-label" :for="inputId">{{ t('memory.adjust') }}</label>
@@ -211,13 +219,6 @@ async function send() {
   line-height: 1.6;
   max-height: 49dvh;
   overflow: auto;
-}
-.memory-body p {
-  white-space: pre-wrap;
-  margin: 0;
-}
-.memory-body p + p {
-  margin-top: 0.85rem;
 }
 .memory-preference {
   display: flex;

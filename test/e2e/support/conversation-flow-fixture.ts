@@ -151,7 +151,7 @@ export async function startResponsesServer(
         : serialized.includes('"name":"finish_profile"')
           ? serialized.includes('Hosted memory fixture')
             ? 'finish_profile'
-            : 'edit_section'
+            : 'edit_items'
           : undefined;
       const memoryCall = memoryTool
         ? {
@@ -174,8 +174,8 @@ export async function startResponsesServer(
                       ],
                       retire: []
                     }
-                  : memoryTool === 'edit_section'
-                    ? { section: 'workflow', items: ['Hosted memory fixture'] }
+                  : memoryTool === 'edit_items'
+                    ? { section: 'workflow', replace: [], items: ['Hosted memory fixture'] }
                     : {}
               )
             }
@@ -232,7 +232,8 @@ export async function startResponsesServer(
       const toolList = JSON.stringify((parsed as { tools?: unknown }).tools ?? []);
       const canSchedule = serialized.includes('Tool automation: [deferred]');
       const notify =
-        !canSchedule &&
+        // Earlier turns may still contain the deferred automation catalog.
+        !!briefing.appId &&
         serialized.includes('Hosted automation report') &&
         toolList.includes('mar_send_notification') &&
         !serialized.includes('"call_id":"chat-notice"');

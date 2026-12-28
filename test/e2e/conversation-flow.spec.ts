@@ -818,7 +818,7 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       .toBe(1);
     await expect
       .poll(() => readJson(adminContext, '/api/memory'), { timeout: 45_000, intervals: [1000] })
-      .toMatchObject({ summary: '工作与协作：\n- Hosted memory fixture', revision: 1 });
+      .toMatchObject({ summary: '# 工作与协作\n- Hosted memory fixture', revision: 1 });
     expect(await readJson(member.context, '/api/memory')).toMatchObject({
       summary: '',
       revision: 0
@@ -1746,12 +1746,14 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
         }
       }
     });
-    expect(JSON.stringify(modelRequests.at(requestsBeforeSwitchedRun))).not.toContain(
-      'Skill cr-imagegen-imagegen:'
-    );
-    expect(JSON.stringify(modelRequests.at(requestsBeforeSwitchedRun))).toContain(
-      'Use the switched office template.'
-    );
+    // The SDK retains previous declarations as history and appends catalog deltas.
+    const switchedRequest = JSON.stringify(modelRequests.at(requestsBeforeSwitchedRun));
+    const lastDeclaration = switchedRequest.lastIndexOf('Skill cr-imagegen-imagegen:');
+    expect(lastDeclaration).toBeGreaterThanOrEqual(0);
+    expect(
+      switchedRequest.lastIndexOf('Removed: Connector: imagegen / Skill cr-imagegen-imagegen')
+    ).toBeGreaterThan(lastDeclaration);
+    expect(switchedRequest).toContain('Use the switched office template.');
     const switchedDiskSessions = await expectUserDirectories(conversationRoot, [
       adminConversation.id,
       memberConversation.id

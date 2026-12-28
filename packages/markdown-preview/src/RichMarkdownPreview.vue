@@ -37,6 +37,7 @@ const props = defineProps<{
   readonly darkDiagrams?: boolean;
   readonly chartPaletteKey?: string | undefined;
   readonly readOnlyPreview?: boolean;
+  readonly imagesAsText?: boolean;
   readonly resolveFile?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly resolveLink?: ((target: string) => MarkdownFileTarget | undefined) | undefined;
   readonly imageResourceUrl?: ((path: string) => string) | undefined;
@@ -248,6 +249,7 @@ renderer.renderer.rules.image = (tokens, index, options, environment, self) => {
   const token = tokens[index]!;
   const source = String(token.attrGet('src') ?? '');
   const label = self.renderInlineAsText(token.children ?? [], options, environment);
+  if (props.imagesAsText) return renderer.utils.escapeHtml(label || source);
   const renderImage = (direct = false) => {
     const fullSource = String(token.attrGet('src') ?? '');
     if (direct && props.observeImage && props.deferImage?.(fullSource)) {

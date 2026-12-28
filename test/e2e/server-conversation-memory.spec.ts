@@ -42,11 +42,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     const name =
       [
         'submit_cues',
-        'edit_section',
-        'edit_section',
+        'edit_items',
+        'edit_items',
         'finish_profile',
         'search_memory',
-        'edit_section',
+        'edit_items',
         'finish_profile'
       ][calls.length] ?? 'unexpected';
     calls.push(name);
@@ -64,10 +64,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
             retire: []
           }
         : calls.length === 2
-          ? { section: 'unknown', items: ['wrong target'] }
-          : name === 'edit_section'
+          ? { section: 'unknown', replace: [], items: ['wrong target'] }
+          : name === 'edit_items'
             ? {
                 section: 'workflow',
+                replace: calls.length === 3 ? [] : ['Private summary'],
                 items: [calls.length === 3 ? 'Private summary' : 'Updated summary']
               }
             : name === 'search_memory'
@@ -304,11 +305,11 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
-    expect(calls).toEqual(['submit_cues', 'edit_section', 'edit_section', 'finish_profile']);
+    expect(calls).toEqual(['submit_cues', 'edit_items', 'edit_items', 'finish_profile']);
     await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 4, 'first');
     await projects.deleteProject(1, 'project', 5);
     const second = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
-    expect(second?.summary).toBe('Working style:\n- Private summary');
+    expect(second?.summary).toBe('# Working style\n- Private summary');
     const query = { recallId: second!.recallId, keywords: ['BM25'] };
     await expect(runtime.recall('a', query)).rejects.toThrow();
     const result = await runtime.recall('b', query);
@@ -322,7 +323,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(rows[0]!.body.includes('Private')).toBe(false);
     await expect(memory.revise(1, 0, 'stale')).rejects.toThrow('MEMORY_CONFLICT');
     await expect(memory.revise(1, 1, 'update')).resolves.toMatchObject({
-      summary: 'Working style:\n- Updated summary',
+      summary: '# Working style\n- Updated summary',
       revision: 2
     });
     await expect(memory.revise(2, 0, 'not allowed')).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
@@ -473,7 +474,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
     await memory.setPersonal(1, true);
     const resumed = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
-    expect(resumed?.summary).toBe('Working style:\n- Updated summary');
+    expect(resumed?.summary).toBe('# Working style\n- Updated summary');
     expect(resumed?.progressId).not.toBe(run.progressId);
     await expect(runtime.recall('b', query)).rejects.toThrow('MEMORY_DISABLED');
     expect(searchObserved).toBe(true);
@@ -487,7 +488,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await expect(runtime.recall('b', { ...query, recallId: resumed!.recallId })).rejects.toThrow();
     await expect(memory.revise(1, 2, 'unavailable')).rejects.toThrow('MEMORY_DISABLED');
     expect(await memory.store.index(1)).toHaveLength(1);
-    expect((await memory.store.read(1)).summary).toBe('Working style:\n- Updated summary');
+    expect((await memory.store.read(1)).summary).toBe('# Working style\n- Updated summary');
 
     await pool.execute(
       `INSERT INTO conversation_directory
