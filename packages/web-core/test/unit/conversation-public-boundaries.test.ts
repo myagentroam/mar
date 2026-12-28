@@ -193,7 +193,7 @@ describe('Public Hosted Conversation Boundaries', () => {
   );
 
   it.each([undefined, '/tmp/a b.png'])(
-    'downloads the current Hosted file without pinning its metadata: %s',
+    'downloads the current Hosted file using fresh metadata: %s',
     async (logicalPath) => {
       const root =
         '/api/nodes/node-1/conversations/conversation-hosted-1/files' +
@@ -216,7 +216,7 @@ describe('Public Hosted Conversation Boundaries', () => {
       const requests: Array<{ path: string; init?: RequestInit }> = [];
       const request = async (path: string, init?: RequestInit) => {
         requests.push(init === undefined ? { path } : { path, init });
-        if (path.endsWith('/metadata' + query)) return file;
+        if (path.endsWith('/metadata' + query)) return { ...file, size: payload.byteLength };
         if (path.endsWith('/stream-ticket')) return { ticket: 'conversation-ticket' };
         throw new Error('UNEXPECTED_REQUEST');
       };
@@ -247,7 +247,7 @@ describe('Public Hosted Conversation Boundaries', () => {
       vi.spyOn(browserDownload, 'downloadWorkspaceFileToBrowser').mockImplementation(
         async (input) => {
           expect(input.fileName).toBe(logicalPath ? 'a b.png' : file.displayName);
-          expect(input.size).toBeNull();
+          expect(input.size).toBe(payload.byteLength);
           await input.download({
             async write(bytes) {
               received.push(...bytes);
@@ -278,7 +278,7 @@ describe('Public Hosted Conversation Boundaries', () => {
       }
 
       expect(requests.map(({ path }) => path)).toEqual([
-        ...(logicalPath ? [] : [root + '/metadata']),
+        root + '/metadata' + query,
         root + '/stream-ticket'
       ]);
       expect(requests[0]!.init?.signal).toBeInstanceOf(AbortSignal);

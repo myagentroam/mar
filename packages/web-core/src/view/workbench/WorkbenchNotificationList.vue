@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import {
-  mobileTransfers,
+  downloads as downloadTasks,
   dismissTransfer,
-  shareTransfer,
   transferProgress,
-  type MobileTransfer
+  type DownloadTask
 } from '../../service/mobile-file-transfer.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import '../session/session-markers.css';
@@ -45,21 +44,17 @@ const emit = defineEmits<{
   cancelUpload: [task: WorkspaceUploadTask];
   removeUpload: [task: WorkspaceUploadTask];
 }>();
-function downloadStatus(task: MobileTransfer) {
+function downloadStatus(task: DownloadTask) {
   switch (task.status) {
     case 'running':
-      return task.sharePreview
-        ? translate('activityCenter.preparing')
-        : translate('activityCenter.downloading');
+      return translate('activityCenter.downloading');
     case 'failed':
       return translate('activityCenter.failed');
-    case 'done':
-      return translate('activityCenter.sent');
-    default:
-      return translate('activityCenter.ready');
   }
 }
-const downloads = computed(() => (props.previewId === undefined ? mobileTransfers.value : []));
+const downloads = computed(() =>
+  downloadTasks.value.filter((task) => props.previewId === undefined || task.id === props.previewId)
+);
 const transferTasks = computed(() =>
   props.uploads.filter(
     (task) =>
@@ -68,10 +63,13 @@ const transferTasks = computed(() =>
   )
 );
 const visibleNotifications = computed(() => {
-  const uploadIds = new Set(transferTasks.value.map((task) => `upload:${task.id}`));
+  const taskIds = new Set([
+    ...transferTasks.value.map((task) => `upload:${task.id}`),
+    ...downloads.value.map((task) => task.id)
+  ]);
   return props.service.notifications.value.filter(
     (item) =>
-      !uploadIds.has(item.id) && (props.previewId === undefined || item.id === props.previewId)
+      !taskIds.has(item.id) && (props.previewId === undefined || item.id === props.previewId)
   );
 });
 
@@ -253,12 +251,17 @@ async function retrySnapshot(): Promise<void> {
           class="workbench-notification-upload-list"
           :aria-label="translate('generated.workbenchNotificationCenter.fileTransfers')"
         >
-          <div v-for="task in downloads" :key="task.key" class="workbench-notification-upload">
-            <MarIcon :name="task.sharePreview ? 'share' : 'download'" />
+          <div v-for="task in downloads" :key="task.id" class="workbench-notification-upload">
+            <MarIcon name="download" />
             <div>
               <strong v-tooltip="task.name">{{ task.name }}</strong>
               <small>
-                <span>{{ downloadStatus(task) }}</span>
+                <span>{{ downloadStatus(task) }}</span
+                ><span
+                  v-if="task.status === 'running' && task.size && task.size >= task.receivedBytes"
+                >
+                  {{ Math.floor((100 * task.receivedBytes) / task.size) }}%</span
+                >
                 <span class="workbench-upload-size"
                   >{{ fileSizeLabel(task.receivedBytes)
                   }}<template
@@ -267,6 +270,7 @@ async function retrySnapshot(): Promise<void> {
                     / {{ fileSizeLabel(task.size) }}</template
                   ></span
                 >
+                <span v-if="task.error" class="workbench-upload-detail">{{ task.error }}</span>
               </small>
               <MarProgress
                 v-if="task.status === 'running'"
@@ -286,23 +290,10 @@ async function retrySnapshot(): Promise<void> {
                 >{{ translate('generated.workbenchNotificationCenter.cancel') }}</MarButton
               >
               <template v-else>
+                <MarButton link class="mar-text-action" @click="task.retry()">{{
+                  translate('generated.workbenchNotificationCenter.retry')
+                }}</MarButton>
                 <MarButton
-                  v-if="task.status === 'failed'"
-                  link
-                  class="mar-text-action"
-                  @click="task.retry()"
-                  >{{ translate('generated.workbenchNotificationCenter.retry') }}</MarButton
-                >
-                <MarButton
-                  v-if="task.url"
-                  link
-                  class="mar-text-action"
-                  :loading="task.status === 'sharing'"
-                  @click="shareTransfer(task)"
-                  >{{ translate('activityCenter.share') }}</MarButton
-                >
-                <MarButton
-                  v-if="task.status !== 'sharing'"
                   link
                   icon="close"
                   :aria-label="
@@ -379,10 +370,11 @@ async function retrySnapshot(): Promise<void> {
             :data-notification-id="notification.id"
             :class="{ unread: !notification.read, expanded: expandedId === notification.id }"
           >
-            <button
+            <component
+              :is="notification.kind === 'download' ? 'div' : 'button'"
               :id="`${contentId}-${notification.id}`"
-              type="button"
-              @click="emit('openNotification', notification)"
+              :type="notification.kind === 'download' ? undefined : 'button'"
+              @click="notification.kind !== 'download' && emit('openNotification', notification)"
             >
               <span class="workbench-notification-title">
                 <strong class="mar-activity-title">{{
@@ -413,7 +405,7 @@ async function retrySnapshot(): Promise<void> {
               <time :datetime="new Date(notification.updatedAt).toISOString()">{{
                 notificationTime(notification.updatedAt)
               }}</time>
-            </button>
+            </component>
             <button
               v-if="notification.kind !== 'web-update'"
               class="mar-icon-button mar-icon-action mar-icon-action--inline workbench-notification-delete"
@@ -558,7 +550,7 @@ async function retrySnapshot(): Promise<void> {
 .workbench-upload-detail {
   flex-basis: 100%;
 }
-.workbench-notification-list > li > button:first-child small {
+.workbench-notification-list > li > :first-child small {
   line-height: 1.5;
   white-space: pre-wrap;
 }
@@ -567,7 +559,7 @@ async function retrySnapshot(): Promise<void> {
   flex: 0 0 min(23ch, 100%);
   font-variant-numeric: tabular-nums;
 }
-.workbench-notification-list > li > button:first-child {
+.workbench-notification-list > li > :first-child {
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
@@ -575,8 +567,8 @@ async function retrySnapshot(): Promise<void> {
   padding: 0;
   text-align: left;
 }
-.workbench-notification-list > li > button:first-child strong,
-.workbench-notification-list > li > button:first-child small {
+.workbench-notification-list > li > :first-child strong,
+.workbench-notification-list > li > :first-child small {
   overflow-wrap: anywhere;
 }
 .workbench-notification-title {

@@ -2,19 +2,10 @@
 import { computed, ref, watch } from 'vue';
 import { MarProgress } from '@myagentroam/mar-ui/progress';
 import { translate } from '../../service/locale-preference-service.js';
-import {
-  activeUpload,
-  mobileTransfers,
-  transferProgress
-} from '../../service/mobile-file-transfer.js';
+import { activeUpload, transferProgress } from '../../service/mobile-file-transfer.js';
 import type { WorkspaceUploadTask } from '../../service/workspace-upload-service.js';
 const props = defineProps<{ uploads: readonly WorkspaceUploadTask[] }>();
-const progress = computed(() =>
-  transferProgress([
-    ...props.uploads.filter(activeUpload),
-    ...mobileTransfers.value.filter((task) => task.status === 'running')
-  ])
-);
+const progress = computed(() => transferProgress(props.uploads.filter(activeUpload)));
 const visible = ref(false);
 watch(
   () => progress.value !== undefined,

@@ -1,16 +1,11 @@
 export const notificationsEnUS = {
   activityCenter: {
     downloading: 'Downloading',
-    preparing: 'Preparing to share',
-    downloadActive: 'Downloading {name}',
-    downloadPreparing: 'Preparing to download',
-    downloadHandoff: 'Sent {name} to your browser for download',
     sent: 'Transfer complete',
-    ready: 'Ready to share',
     share: 'Share',
-    shareReady: 'File ready. Open Sessions & notifications to share it.',
+    preparing: 'Preparing to share',
+    shareReady: 'File ready',
     shareUnavailable: 'Cannot share this file. Download it and open it in another app.',
-    transferFailed: 'Transfer failed. Retry in Sessions & notifications.',
     failed: 'Transfer failed',
     transferCount: 'File transfers: {count}',
 

@@ -314,7 +314,7 @@ describe('Workspace direct file operations', () => {
         fileName: 'image.bin',
         onStarted,
         signal: owner.signal,
-        size: phase === 'success' ? identity.size : null,
+        size: phase === 'not-started' ? 0 : identity.size,
         activeWorker: async () => navigator.serviceWorker.controller ?? undefined,
         download
       });

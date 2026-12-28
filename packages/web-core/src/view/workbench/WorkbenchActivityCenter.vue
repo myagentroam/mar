@@ -4,11 +4,7 @@ import { getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import {
-  activeUpload,
-  mobileTransfers,
-  setViewingTransfers
-} from '../../service/mobile-file-transfer.js';
+import { activeUpload, downloads } from '../../service/mobile-file-transfer.js';
 import WorkbenchActivityPanel from './WorkbenchActivityPanel.vue';
 import WorkbenchNotificationList from './WorkbenchNotificationList.vue';
 import type {
@@ -44,8 +40,8 @@ const emit = defineEmits<{
   removeUpload: [task: WorkspaceUploadTask];
 }>();
 
-const transferCount = computed(() =>
-  props.mobileMode ? mobileTransfers.value.length + props.uploads.filter(activeUpload).length : 0
+const transferCount = computed(
+  () => downloads.value.length + props.uploads.filter(activeUpload).length
 );
 const trigger = ref<HTMLElement>();
 const desktopOpen = ref(false);
@@ -75,11 +71,6 @@ const popoverOpen = computed({
     }
   }
 });
-watch(
-  [open, page],
-  ([visible, current]) => setViewingTransfers(visible && current === 'notifications'),
-  { immediate: true }
-);
 const activeRuns = computed(() =>
   props.service.recentRuns.value.filter(
     (run) => run.sessionGroup !== 'CHILD' && activeRecentRunStatus(run.status)
@@ -196,7 +187,6 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
-  setViewingTransfers(false);
   dismissPreview();
   unregisterShortcut?.();
   unregisterEscape?.();

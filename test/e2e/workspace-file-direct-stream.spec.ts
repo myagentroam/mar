@@ -174,7 +174,8 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           if (status !== 'DIRECT_AVAILABLE') throw new Error(`Direct connection failed: ${status}`);
           const download = async (
             range: (typeof ranges)[number] | undefined,
-            revokeOnFirstByte = false
+            revokeOnFirstByte = false,
+            knownSize = true
           ) => {
             const destination = new Uint8Array(range?.length ?? size);
             let received = 0;
@@ -190,7 +191,11 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
                   path: 'sample.bin'
                 },
                 fileName: 'sample.bin',
-                ...(range ? { revision, size, range } : { size: null })
+                ...(range
+                  ? { revision, size, range }
+                  : knownSize
+                    ? { revision, size }
+                    : { size: null })
               },
               signal: AbortSignal.timeout(8_000),
               sink: {
@@ -216,6 +221,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
           // The first business operation on the ready carrier is a file read, without a retry.
           const firstRead = await download(ranges[1]!);
           const whole = await download(undefined);
+          const live = await download(undefined, false, false);
           const uploadBytes = Uint8Array.from({ length: 520 * 1024 + 7 }, (_, i) => i % 241);
           const uploadHash = await crypto.subtle.digest('SHA-256', uploadBytes);
           const upload = service.upload({
@@ -247,7 +253,16 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
             () => null,
             (error: Error) => error.message
           );
-          return { channels, adaptive, firstRead, whole, output, afterRevocation, newOpenError };
+          return {
+            channels,
+            adaptive,
+            firstRead,
+            whole,
+            live,
+            output,
+            afterRevocation,
+            newOpenError
+          };
         } finally {
           service.close();
         }
@@ -264,6 +279,7 @@ test('Workspace upload and Range downloads reuse one ICE channel and preserve ex
     );
     expect(actual.channels).toEqual(['mar-node-stream']);
     expect(actual.adaptive).toBe(true);
+    expect(actual.live.checksum).toEqual(actual.whole.checksum);
     expect(actual.whole.checksum).toEqual([...createHash('sha256').update(bytes).digest()]);
     expect(perFileControl).toEqual([]);
     expect(actual.firstRead.checksum).toEqual(actual.output[1]?.checksum);

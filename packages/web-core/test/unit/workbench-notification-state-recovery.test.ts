@@ -1540,6 +1540,44 @@ describe('Web Workbench notification state', () => {
     await state.markSessionRead('node-1', 'workspace-1', 'session-not-loaded');
     expect(request).toHaveBeenCalledTimes(requests);
   });
+  it('updates a single local download, restores only results, and never counts it as unread', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v)
+    });
+    const create = () => createWorkbenchNotificationService({ value: 'admin' } as never);
+    const service = create(),
+      restored = create();
+    const task = { id: 'download:one', name: 'report.pdf', status: 'running' as const };
+    try {
+      service.recordDownload(task);
+      expect(service.notificationRevision.value).toBe(1);
+      expect(service.unreadCount.value).toBe(0);
+      expect([...store.values()].join('')).not.toContain(task.id);
+      service.recordDownload({ ...task, status: 'failed', error: 'timeout' });
+      service.recordDownload(task);
+      service.recordDownload({ ...task, status: 'done' });
+      expect(service.notifications.value).toMatchObject([
+        { id: task.id, kind: 'download', source: 'local', message: task.name, read: true }
+      ]);
+      expect(service.notificationRevision.value).toBe(1);
+      await restored.start();
+      expect(restored.notifications.value).toEqual(service.notifications.value);
+      expect(restored.unreadCount.value).toBe(0);
+      expect(
+        restored.notifications.value[0]!.expiresAt - restored.notifications.value[0]!.updatedAt
+      ).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
+      restored.remove(task.id);
+      expect([...store.values()].join('')).not.toContain(task.id);
+      restored.recordDownload(task);
+      restored.recordDownload({ ...task, status: 'cancelled' });
+      expect(restored.notifications.value).toEqual([]);
+    } finally {
+      service.dispose();
+      restored.dispose();
+    }
+  });
   it('keeps file notifications on the browser-local path', () => {
     const state = createWorkbenchNotificationService({ value: 'admin' } as never);
     const task = {

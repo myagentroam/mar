@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { previewShare } from '../../service/preview-file-share.js';
 import { canShareFile } from '../../service/mobile-file-transfer.js';
 import { useScrollPosition } from './FileReadingScope.js';
 // Owns file-body selection and preview commands; CodeFileEditor owns editing.
@@ -1473,7 +1474,7 @@ defineExpose({
         class="file-toolbar-control"
         v-if="!compactMarkdown"
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
-        :loading="downloading"
+        :loading="downloading && !previewShare"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
         text
@@ -1492,7 +1493,7 @@ defineExpose({
           ><MarDropdownMenu :aria-label="translate('filePreviewDialog.moreActions')">
             <MarDropdownItem
               v-if="compactMarkdown"
-              :icon="downloading ? 'loading-action' : 'download'"
+              :icon="downloading && !previewShare ? 'loading-action' : 'download'"
               :disabled="downloading"
               :aria-busy="downloading || undefined"
               @click="emit('download')"
@@ -1592,7 +1593,7 @@ defineExpose({
         >{{ translate('activityCenter.share') }}</MarDropdownItem
       >
       <MarDropdownItem
-        :icon="downloading ? 'loading-action' : 'download'"
+        :icon="downloading && !previewShare ? 'loading-action' : 'download'"
         :disabled="downloading"
         :aria-busy="downloading || undefined"
         @click="emit('download')"

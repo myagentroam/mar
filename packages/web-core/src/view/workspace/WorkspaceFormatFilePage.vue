@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { canShareFile, sharePreviewFile } from '../../service/mobile-file-transfer.js';
+import { sharePreviewFile, previewShare } from '../../service/preview-file-share.js';
+import { canShareFile } from '../../service/mobile-file-transfer.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   imageError: [source: string];
 }>();
 
+const sharing = computed(() => props.active && !!previewShare.value);
 function share() {
   if (!sharePreviewFile(props.contentUrl, props.file.path)) emit('download', true);
 }
@@ -188,7 +190,8 @@ defineExpose({
         v-if="canDownload"
         class="file-toolbar-control"
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
-        :loading="downloading"
+        :loading="downloading && !sharing"
+        :disabled="sharing"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
         text
@@ -226,6 +229,7 @@ defineExpose({
         v-if="!imageControls && canDownload && shareEnabled && canShareFile(file.path, file.size)"
         circle
         icon="share"
+        :aria-busy="sharing || undefined"
         :disabled="downloading"
         :aria-label="translate('activityCenter.share')"
         @click="share"
@@ -240,7 +244,8 @@ defineExpose({
       <MarButton
         v-else
         v-tooltip="translate('generated.filePreviewDialog.downloadFile')"
-        :loading="downloading"
+        :loading="downloading && !sharing"
+        :disabled="sharing"
         :icon="marIcon('download')"
         :aria-label="translate('generated.filePreviewDialog.downloadFile')"
         circle
@@ -251,12 +256,13 @@ defineExpose({
       <MarDropdownItem
         v-if="shareEnabled && canShareFile(file.path, file.size)"
         icon="share"
+        :aria-busy="sharing || undefined"
         :disabled="downloading"
         @click="share"
         >{{ translate('activityCenter.share') }}</MarDropdownItem
       >
       <MarDropdownItem
-        :icon="downloading ? 'loading-action' : 'download'"
+        :icon="downloading && !sharing ? 'loading-action' : 'download'"
         :disabled="downloading"
         :aria-busy="downloading || undefined"
         @click="emit('download')"
@@ -291,9 +297,12 @@ defineExpose({
         @error="emit('imageError', $event)"
       >
         <template v-if="canDownload" #failure-actions
-          ><MarButton :loading="downloading" @click="emit('download')">{{
-            translate('generated.filePreviewDialog.downloadFile')
-          }}</MarButton></template
+          ><MarButton
+            :loading="downloading && !sharing"
+            :disabled="sharing"
+            @click="emit('download')"
+            >{{ translate('generated.filePreviewDialog.downloadFile') }}</MarButton
+          ></template
         >
       </DecodedPreviewImage>
       <template v-else-if="!loading && !imageSource">
@@ -318,9 +327,12 @@ defineExpose({
           "
         >
           <template #actions
-            ><MarButton :loading="downloading" @click="emit('download')">{{
-              translate('generated.filePreviewDialog.downloadFile')
-            }}</MarButton></template
+            ><MarButton
+              :loading="downloading && !sharing"
+              :disabled="sharing"
+              @click="emit('download')"
+              >{{ translate('generated.filePreviewDialog.downloadFile') }}</MarButton
+            ></template
           >
         </FilePreviewState>
       </template>

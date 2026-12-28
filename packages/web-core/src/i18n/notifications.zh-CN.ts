@@ -1,16 +1,11 @@
 export const notificationsZhCN = {
   activityCenter: {
     downloading: '正在下载',
-    preparing: '正在准备分享',
-    downloadActive: '正在下载「{name}」',
-    downloadPreparing: '正在准备下载',
-    downloadHandoff: '「{name}」已交给浏览器下载',
     sent: '传输完成',
-    ready: '可分享',
     share: '分享',
-    shareReady: '文件已就绪，请在「会话与通知」中分享。',
+    preparing: '正在准备分享',
+    shareReady: '文件已就绪',
     shareUnavailable: '此文件暂时无法分享，请下载后用其他应用打开。',
-    transferFailed: '传输失败，请在「会话与通知」中重试。',
     failed: '传输失败',
     transferCount: '文件传输：{count}',
 

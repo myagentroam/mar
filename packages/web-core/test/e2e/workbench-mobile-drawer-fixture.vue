@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import FilePreviewSurface from '../../src/view/workspace/FilePreviewSurface.vue';
+import WorkspaceFormatFilePage from '../../src/view/workspace/WorkspaceFormatFilePage.vue';
 import { startFileDownload } from '../../src/service/file-download-action.js';
-import { setMobileTransfers, clearTransfers } from '../../src/service/mobile-file-transfer.js';
+import { mountFileTransfers } from '../../src/service/mobile-file-transfer.js';
 import { MarDialog, dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
 import { nextTick, onBeforeUnmount, provide, reactive, ref, watch } from 'vue';
 import {
@@ -186,7 +188,8 @@ const fixtureLifetime = new AbortController();
 window.addEventListener('fixture:read-all', service.markAllRead, {
   signal: fixtureLifetime.signal
 });
-void service.load();
+if (params.has('file-transfers')) void service.start();
+else void service.load();
 const diagnostics = createWebPerformanceDiagnostics();
 const opened = ref('');
 const uploads = reactive<WorkspaceUploadTask[]>(
@@ -207,32 +210,52 @@ const uploads = reactive<WorkspaceUploadTask[]>(
       }))
     : []
 );
-if (params.has('file-transfers')) {
-  setMobileTransfers(true);
-  onBeforeUnmount(() => {
-    clearTransfers();
-    setMobileTransfers(false);
-  });
-  for (const share of [false, true]) {
-    const name = share ? 'diagram.pdf' : 'report.docx';
-    void startFileDownload(
+const filePreview = ref(params.has('share-preview'));
+const fileBusy = ref(false);
+const sample = { path: 'Videos/Workshop.mp4', size: 5775360 };
+const shareId = Symbol();
+let failOnce = params.has('fail-once');
+if (params.has('file-transfers') || filePreview.value) {
+  mountFileTransfers(ref('fixture-user'), ref(window.innerWidth < 768), service);
+  if (!filePreview.value)
+    window.addEventListener('start-transfer', () => void transferFile(false), {
+      signal: fixtureLifetime.signal
+    });
+}
+async function transferFile(share = false) {
+  const name = filePreview.value ? 'Workshop.mp4' : 'report.docx';
+  const size = filePreview.value ? sample.size : 8 * 1024 * 1024;
+  fileBusy.value = true;
+  try {
+    await startFileDownload(
       [name],
       async (deliver) =>
         deliver({
           fileName: name,
-          size: share ? 3 : 6,
+          size,
           async download(sink, signal) {
-            await sink.write(new Uint8Array([1, 2, 3]));
-            if (!share)
-              await new Promise<void>((_, reject) => {
-                signal!.throwIfAborted();
-                signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+            const first = filePreview.value ? Math.ceil(size * 0.64) : size / 2;
+            await sink.write(new Uint8Array(first));
+            await new Promise<void>((resolve, reject) => {
+              signal!.throwIfAborted();
+              window.addEventListener('finish-transfer', () => resolve(), {
+                once: true,
+                signal: signal!
               });
+              signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+            });
+            if (failOnce) {
+              failOnce = false;
+              throw new Error('interrupted');
+            }
+            await sink.write(new Uint8Array(size - first));
             await sink.close();
           }
         }),
-      { name, sharePreview: share ? Symbol() : undefined }
+      { name, sharePreview: share ? shareId : undefined }
     );
+  } finally {
+    fileBusy.value = false;
   }
 }
 const activeUpload = uploads.find((task) => task.status === 'UPLOADING');
@@ -440,6 +463,27 @@ onBeforeUnmount(() => {
       @cancel-upload="opened = `cancel:${$event.id}`"
       @toggle-node="tree.toggleNode"
     />
+    <FilePreviewSurface
+      v-if="filePreview"
+      overlay
+      label="Workshop.mp4"
+      :request-dismiss="
+        async () => {
+          filePreview = false;
+        }
+      "
+    >
+      <WorkspaceFormatFilePage
+        :file="sample"
+        kind="video"
+        :downloading="fileBusy"
+        share-enabled
+        fullscreen
+        content-url="/test-video.mp4"
+        @download="transferFile"
+        @close="filePreview = false"
+      />
+    </FilePreviewSurface>
     <section class="fixture-workspace" :class="{ 'tree-reveal-fixture': treeRevealFixture }">
       <template v-if="treeRevealFixture">
         <WorkspaceTabs

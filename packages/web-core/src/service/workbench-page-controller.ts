@@ -3,7 +3,7 @@ import { useStandaloneFileTheme } from './mini-apps/standalone-file-theme.js';
 import { workspaceHtmlSite } from './html-preview-site.js';
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
 import { conversationTitle } from '../util/conversation-title.js';
-import { mountMobileTransfers } from './mobile-file-transfer.js';
+import { mountFileTransfers } from './mobile-file-transfer.js';
 import { mountWorkbenchServices } from './workbench-services.js';
 import { installExtensions } from './mini-apps/workbench-extensions.js';
 import { themePreferenceService, notifyPaletteChange } from './theme-preference-service.js';
@@ -2641,7 +2641,7 @@ export function createWorkbenchPageController<
   );
   // Keep the page's service inventory here, alongside its composition. Authentication
   // forms and their raw password/CSRF refs are not service directory entries.
-  mountMobileTransfers(extensionAccount, mobileViewport);
+  mountFileTransfers(extensionAccount, mobileViewport, workbenchNotificationService);
   mountWorkbenchServices(extensionAccount, {
     http: workbenchHttpService,
     navigation: navigationService,

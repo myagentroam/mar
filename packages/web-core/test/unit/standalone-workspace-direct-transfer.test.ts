@@ -71,7 +71,10 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
+vi.mock('../../src/service/message-feedback-service.js', () => ({
+  showMessage: vi.fn(),
+  showPendingMessage: vi.fn()
+}));
 vi.mock('../../src/service/workspace-direct-transfer-service.js', () => ({
   createWorkspaceDirectTransferService: mocks.createDirect
 }));
@@ -433,13 +436,15 @@ describe('Standalone Workspace direct transfer', () => {
     async (phase) => {
       vi.stubGlobal(
         'fetch',
-        vi.fn(async () =>
-          response({
-            manifest: {
-              nodeGeneration: 'generation-1',
-              directTransfer: { apiVersion: 3, transport: true, download: true }
-            }
-          })
+        vi.fn(async (url: string) =>
+          url.includes('/files/direct-metadata?')
+            ? response({ file: { size: 3, revision: 'a'.repeat(64) } })
+            : response({
+                manifest: {
+                  nodeGeneration: 'generation-1',
+                  directTransfer: { apiVersion: 3, transport: true, download: true }
+                }
+              })
         )
       );
       const started = Promise.withResolvers<void>();
@@ -565,9 +570,9 @@ describe('Standalone Workspace direct transfer', () => {
     mocks.direct.openFileStream.mockClear();
     await expect(service.download('assets/image.bin')).resolves.toBe('STARTED');
     await expectDownloadCompleted();
-    expect(downloadOrder).toEqual([]);
+    expect(downloadOrder).toEqual(['metadata']);
     expect(mocks.workerPost).toHaveBeenCalledWith(
-      expect.objectContaining({ fileName: 'image.bin', size: null }),
+      expect.objectContaining({ fileName: 'image.bin', size: 3 }),
       expect.any(Array)
     );
     expect(mocks.direct.openFileStream).toHaveBeenCalledExactlyOnceWith(
@@ -581,7 +586,8 @@ describe('Standalone Workspace direct transfer', () => {
           path: 'assets/image.bin',
           ...target
         },
-        size: null
+        size: 3,
+        revision: 'a'.repeat(64)
       }),
       expect.any(AbortSignal)
     );

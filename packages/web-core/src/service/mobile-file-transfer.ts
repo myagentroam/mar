@@ -1,21 +1,15 @@
-import {
-  watch,
-  onScopeDispose,
-  type Ref,
-  ref,
-  shallowRef,
-  shallowReactive,
-  type InjectionKey,
-  type ComputedRef
-} from 'vue';
+import { watch, onScopeDispose, type Ref, ref, shallowRef, shallowReactive } from 'vue';
 import type { WorkspaceUploadTask } from './workspace-upload-service.js';
 import { fileShareData } from '../util/file-share.js';
-import {
-  revokeWorkspaceDirectObjectUrl,
-  stagedFile
-} from './workspace-direct-object-url-service.js';
+import { clearFileShares } from './preview-file-share.js';
 import { translate } from './locale-preference-service.js';
-import { showMessage, showPendingMessage } from './message-feedback-service.js';
+import type {
+  DownloadNotice,
+  WorkbenchNotificationService
+} from './workbench-notification-service.js';
+import { createUuid } from '../util/uuid.js';
+import { ApiError } from '../util/api-error.js';
+import { errorMessage } from '../util/error-presentation.js';
 
 interface Progress {
   receivedBytes: number;
@@ -26,53 +20,58 @@ export interface TransferOptions {
   size?: number | undefined;
   sharePreview?: symbol | undefined;
 }
-export interface MobileTransfer extends Progress {
+export interface DownloadTask extends Progress {
+  id: string;
   key: string;
   name: string;
-  sharePreview: symbol | undefined;
   controller: AbortController;
-  status: 'running' | 'failed' | 'done' | 'ready' | 'sharing';
+  status: 'running' | 'failed';
+  error?: string;
   retry: () => Promise<unknown>;
-  url?: string;
-  timer?: ReturnType<typeof setTimeout>;
-  closePending?: () => void;
 }
-// Only the mounted workbench owns these ephemeral tasks. Never persist private file handles.
-export const mobileTransfers = shallowRef<MobileTransfer[]>([]);
-export const transferUploadsKey: InjectionKey<ComputedRef<readonly WorkspaceUploadTask[]>> =
-  Symbol('transferUploads');
-export const mobile = ref(false);
-let viewingTransfers = false;
-// The system sheet cannot be cancelled by the page. Disown stale callbacks on account changes.
-let activeShare: symbol | undefined;
-export function setViewingTransfers(visible: boolean) {
-  viewingTransfers = visible;
-  if (visible)
-    for (const task of mobileTransfers.value)
-      if (task.status === 'running') stopPendingNotice(task);
-}
-export function transferFeedback(message: string, error?: unknown) {
-  if (!viewingTransfers) showMessage(message, error === undefined ? 'info' : 'error', error);
+// Only live controls are page-owned. The notification service owns previews and result history.
+export const downloads = shallowRef<DownloadTask[]>([]);
+const mobile = ref(false);
+let record: ((task: DownloadNotice) => void) | undefined;
+export function failTransfer(task: DownloadTask, error: unknown) {
+  task.status = 'failed';
+  task.error =
+    error instanceof ApiError ? errorMessage(error) : translate('filePreview.downloadInterrupted');
+  record?.(task);
 }
 export function activeUpload(task: WorkspaceUploadTask) {
   return task.status === 'UPLOADING' || task.status === 'QUEUED';
 }
-export function setMobileTransfers(enabled: boolean) {
-  mobile.value = enabled;
-}
-// Authentication can switch between two valid accounts without mounting a sign-in screen.
-export function mountMobileTransfers(
+export function mountFileTransfers(
   account: Readonly<Ref<string>>,
-  viewport: Readonly<Ref<boolean>>
+  viewport: Readonly<Ref<boolean>>,
+  service: Pick<WorkbenchNotificationService, 'recordDownload' | 'notifications'>
 ) {
-  watch(account, () => clearTransfers(), { flush: 'sync' });
-  watch([account, viewport], ([owner, narrow]) => setMobileTransfers(Boolean(owner) && narrow), {
-    immediate: true,
-    flush: 'sync'
+  watch(
+    account,
+    (owner) => {
+      clearTransfers();
+      record = owner ? service.recordDownload : undefined;
+    },
+    { immediate: true, flush: 'sync' }
+  );
+  watch(
+    [account, viewport],
+    ([owner, narrow]) => {
+      mobile.value = !!owner && narrow;
+    },
+    { immediate: true, flush: 'sync' }
+  );
+  // The notification lifetime also bounds the retry closure, never the active stream.
+  watch(service.notifications, (rows) => {
+    for (const task of downloads.value) {
+      if (task.status === 'failed' && !rows.some((row) => row.id === task.id)) detach(task);
+    }
   });
   onScopeDispose(() => {
+    record = undefined;
     clearTransfers();
-    setMobileTransfers(false);
+    mobile.value = false;
   });
 }
 export function transferProgress(tasks: readonly Progress[]) {
@@ -86,118 +85,63 @@ export function transferProgress(tasks: readonly Progress[]) {
   }
   return (received / total) * 100;
 }
-export function stopPendingNotice(task: MobileTransfer) {
-  clearTimeout(task.timer);
-  task.closePending?.();
-  delete task.closePending;
+// Keep reservations separate from rows: standalone windows have no activity center.
+const activeDownloads = new Map<string, AbortController>();
+export function isDownloading(key: string) {
+  const current = activeDownloads.get(key);
+  return !!current && !current.signal.aborted;
 }
-export function dismissTransfer(task: MobileTransfer) {
-  mobileTransfers.value = mobileTransfers.value.filter((t) => t !== task);
-  stopPendingNotice(task);
+export function reserveDownload(key: string, task?: DownloadTask) {
+  const controller = task?.controller ?? new AbortController();
+  activeDownloads.set(key, controller);
+  const current = () => activeDownloads.get(key) === controller;
+  return {
+    current,
+    signal: controller.signal,
+    stop() {
+      if (current()) activeDownloads.delete(key);
+    }
+  };
+}
+function detach(task: DownloadTask) {
+  downloads.value = downloads.value.filter((t) => t !== task);
+}
+export function dismissTransfer(task: DownloadTask) {
+  if (!downloads.value.includes(task)) return;
+  detach(task);
   if (task.status === 'running') task.controller.abort();
-  if (task.url) revokeWorkspaceDirectObjectUrl(task.url);
+  record?.({ id: task.id, name: task.name, status: 'cancelled' });
 }
 export function clearTransfers() {
-  activeShare = undefined;
-  for (const task of mobileTransfers.value) dismissTransfer(task);
+  clearFileShares();
+  for (const controller of activeDownloads.values()) controller.abort();
+  activeDownloads.clear();
+  downloads.value = [];
 }
-export function beginTransfer(
-  key: string,
-  options: TransferOptions,
-  retry: MobileTransfer['retry'],
-  retrying: boolean
-) {
-  // Rotation changes admission for new downloads, not the ownership of existing ones.
-  if (!mobile.value && !options.sharePreview && !retrying) return;
-  const previous = mobileTransfers.value.find((t) => t.key === key);
-  if (previous) dismissTransfer(previous);
-  const task: MobileTransfer = shallowReactive<MobileTransfer>({
+export function beginTransfer(key: string, options: TransferOptions, retry: DownloadTask['retry']) {
+  if (!record) return;
+  const previous = downloads.value.find((t) => t.key === key);
+  if (previous) detach(previous);
+  const task: DownloadTask = shallowReactive<DownloadTask>({
+    id: previous?.id ?? 'download:' + createUuid(),
     key,
     name: options.name,
-    sharePreview: options.sharePreview,
-    size: options.size ?? null,
+    size: null,
     receivedBytes: 0,
     controller: new AbortController(),
     status: 'running',
     async retry() {
-      if (task.status === 'failed' && mobileTransfers.value.includes(task)) return retry();
+      if (task.status === 'failed' && downloads.value.includes(task)) return retry();
     }
   });
-  // Slow metadata and slow streams need different feedback. The task owns both timers, in sequence.
-  if (!task.sharePreview)
-    task.timer = setTimeout(() => {
-      if (viewingTransfers || !mobile.value) return;
-      task.closePending = showPendingMessage(
-        task.receivedBytes > 0
-          ? translate('activityCenter.downloadActive', { name: task.name })
-          : translate('activityCenter.downloadPreparing')
-      );
-    }, 1000);
-  mobileTransfers.value = [task, ...mobileTransfers.value];
+  downloads.value = [task, ...downloads.value];
+  record(task);
   return task;
 }
-export function finishTransfer(task: MobileTransfer) {
-  if (task.url) {
-    // The final name and byte length may differ from the preview metadata.
-    const file = stagedFile(task.url);
-    if (!file || !fileShareData(task.name, file)) {
-      dismissTransfer(task);
-      showMessage(translate('activityCenter.shareUnavailable'), 'info');
-      return;
-    }
-    task.status = 'ready';
-    transferFeedback(translate('activityCenter.shareReady'));
-    return;
-  }
-  stopPendingNotice(task);
-  task.status = 'done';
-  // Browser handoff is observable; saving to the device is not.
-  if (!viewingTransfers)
-    showMessage(translate('activityCenter.downloadHandoff', { name: task.name }), 'info');
-  task.timer = setTimeout(() => dismissTransfer(task), 5000);
-}
-export function usePreparedShare(key: string, preview: symbol) {
-  const task = mobileTransfers.value.find((t) => t.key === key);
-  if (task?.url && task.sharePreview === preview) return shareTransfer(task);
+export function finishTransfer(task: DownloadTask) {
+  detach(task);
+  record?.({ id: task.id, name: task.name, status: 'done' });
 }
 export function canShareFile(path: string, size?: number) {
   return mobile.value && fileShareData(path, undefined, size) !== undefined;
-}
-// The preview retains its own URL. Only transfer-owned copies are released here.
-export function sharePreviewFile(url: string | undefined, path: string) {
-  const blob = url && stagedFile(url);
-  if (!blob) return false;
-  void shareFileCopy(blob, path);
-  return true;
-}
-export async function shareTransfer(task: MobileTransfer) {
-  if (task.status !== 'ready' || !task.url) return;
-  const blob = stagedFile(task.url);
-  if (!blob) return;
-  task.status = 'sharing';
-  const result = await shareFileCopy(blob, task.name);
-  if (!mobileTransfers.value.includes(task)) return;
-  if (result !== 'retry') dismissTransfer(task);
-  else task.status = 'ready';
-}
-// Call from a fresh tap. Retain a prepared copy only if the user can try it again.
-async function shareFileCopy(blob: Blob, name: string) {
-  if (activeShare) return 'retry';
-  const data = fileShareData(name, blob);
-  if (!data) {
-    showMessage(translate('activityCenter.shareUnavailable'), 'info');
-    return 'unsupported';
-  }
-  const owner = Symbol();
-  activeShare = owner;
-  try {
-    await navigator.share(data);
-    return 'shared';
-  } catch (error) {
-    if (activeShare === owner && !(error instanceof DOMException && error.name === 'AbortError'))
-      showMessage(translate('activityCenter.shareUnavailable'), 'error');
-    return 'retry';
-  } finally {
-    if (activeShare === owner) activeShare = undefined;
-  }
 }

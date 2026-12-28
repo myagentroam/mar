@@ -737,7 +737,10 @@ describe('Web Conversation Workspace Service', () => {
       '/api/nodes/node-1/conversations/conversation-1/files/file-large-image/content'
     );
     await preview.download();
-    expect(downloadFile).toHaveBeenCalledWith(file.id, expect.any(AbortSignal));
+    expect(downloadFile).toHaveBeenCalledExactlyOnceWith(file.id, expect.any(AbortSignal), {
+      sharePreview: undefined,
+      size: file.size
+    });
     expect(contentUrl).toHaveBeenCalledExactlyOnceWith(file);
     expect(previewObjectUrl).not.toHaveBeenCalled();
     expect(readFile).not.toHaveBeenCalled();

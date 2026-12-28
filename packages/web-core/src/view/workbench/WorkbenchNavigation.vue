@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string">
+import PreviewShareDialog from './PreviewShareDialog.vue';
 import MobileTransferProgress from './MobileTransferProgress.vue';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarLink } from '@myagentroam/mar-ui/link';
@@ -324,6 +325,7 @@ function runBlankMenuCommand(command: string): void {
 
 <template>
   <div class="workbench-navigation-bar">
+    <PreviewShareDialog />
     <MobileTransferProgress v-if="mobileViewport" :uploads="uploads" />
     <header ref="brand" class="workbench-brand" data-testid="workbench-brand">
       <!-- @vue-generic {BrandCommand} -->

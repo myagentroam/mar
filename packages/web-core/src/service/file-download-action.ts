@@ -1,25 +1,20 @@
 import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
-import {
-  readWorkspaceFileObjectUrl,
-  revokeWorkspaceDirectObjectUrl
-} from './workspace-direct-object-url-service.js';
+import { shareFromPreview } from './preview-file-share.js';
 import type { WorkspaceDownloadSink } from './workspace-download-stream.js';
 import {
-  transferFeedback,
-  usePreparedShare,
   beginTransfer,
   dismissTransfer,
   finishTransfer,
-  stopPendingNotice,
+  reserveDownload,
+  isDownloading,
+  downloads,
+  failTransfer,
   type TransferOptions
 } from './mobile-file-transfer.js';
 import { errorMessage } from '../util/error-presentation.js';
 import { translate } from './locale-preference-service.js';
 import { showMessage } from './message-feedback-service.js';
 
-// A page can reach the same authorized file through multiple views. Only the
-// transfer owns this reservation; dismissing a preview must not release it.
-const active = new Map<string, AbortSignal | undefined>();
 export interface FileTransferIntent {
   readonly sharePreview: symbol | undefined;
   readonly size: number | undefined;
@@ -28,37 +23,25 @@ type BrowserInput = Parameters<typeof downloadWorkspaceFileToBrowser>[0];
 export type Deliver = (input: BrowserInput) => Promise<TransferResult>;
 type TransferResult = 'COMPLETED' | 'CANCELLED';
 
+export type Transfer = (deliver: Deliver, signal?: AbortSignal) => Promise<TransferResult>;
 /** Release the initiating control at handoff, but observe the transfer until it settles. */
-export function startFileDownload(
+export async function startFileDownload(
   identity: readonly unknown[],
   transfer: Transfer,
   options?: TransferOptions
-) {
-  return runDownload(identity, transfer, options, false);
-}
-type Transfer = (deliver: Deliver, signal?: AbortSignal) => Promise<TransferResult>;
-async function runDownload(
-  identity: readonly unknown[],
-  transfer: Transfer,
-  options: TransferOptions | undefined,
-  retrying: boolean
 ): Promise<'STARTED' | 'DUPLICATE' | 'FAILED' | TransferResult> {
-  const key = JSON.stringify(options?.sharePreview ? ['share', ...identity] : identity);
-  const sharing = options?.sharePreview && usePreparedShare(key, options.sharePreview);
-  if (sharing) {
-    await sharing;
-    return 'STARTED';
-  }
-  if (active.has(key) && !active.get(key)?.aborted) {
-    showMessage(translate('filePreview.downloadInProgress'), 'info');
+  if (options?.sharePreview) return shareFromPreview(options.sharePreview, options.name, transfer);
+  const key = JSON.stringify(identity);
+  if (isDownloading(key)) {
+    if (!downloads.value.some((task) => task.key === key))
+      showMessage(translate('filePreview.downloadInProgress'), 'info');
     return 'DUPLICATE';
   }
   const task =
-    options &&
-    beginTransfer(key, options, () => runDownload(identity, transfer, options, true), retrying);
-  // A cancelled mobile stream can still be unwinding when its replacement starts.
+    options && beginTransfer(key, options, () => startFileDownload(identity, transfer, options));
+  // Workbench rows outlive preview controls; standalone downloads retain source ownership.
   const owner = task?.controller.signal;
-  active.set(key, owner);
+  const reservation = reserveDownload(key, task);
   let started = false;
   const handoff = Promise.withResolvers<'STARTED'>();
   function onStarted() {
@@ -67,37 +50,32 @@ async function runDownload(
   }
   // Sources supply authorized bytes. Only this action selects a destination and owns task feedback.
   const deliver: Deliver = async (input) => {
+    if (!reservation.current()) return 'CANCELLED';
     const startedByBrowser = () => {
       input.onStarted?.();
       onStarted();
     };
-    if (!task) return downloadWorkspaceFileToBrowser({ ...input, onStarted: startedByBrowser });
-    task.name = input.fileName;
-    task.size = input.size ?? task.size;
-    const signal = task.controller.signal;
+    if (task) {
+      task.name = input.fileName;
+      task.size = input.size;
+    }
+    const signal =
+      !owner && input.signal
+        ? AbortSignal.any([input.signal, reservation.signal])
+        : reservation.signal;
     signal.throwIfAborted();
     const download = (sink: WorkspaceDownloadSink, sinkSignal = signal) =>
       input.download(
         {
           async write(bytes) {
             await sink.write(bytes);
-            task.receivedBytes += bytes.byteLength;
+            if (task) task.receivedBytes += bytes.byteLength;
           },
           close: () => sink.close(),
           abort: () => sink.abort()
         },
         sinkSignal
       );
-    if (task.sharePreview) {
-      const url = await readWorkspaceFileObjectUrl(input.fileName, signal, download);
-      // Cancellation can win between object URL creation and transfer of ownership.
-      if (signal.aborted) {
-        revokeWorkspaceDirectObjectUrl(url);
-        return 'CANCELLED';
-      }
-      task.url = url;
-      return 'COMPLETED';
-    }
     return downloadWorkspaceFileToBrowser({
       ...input,
       signal,
@@ -108,6 +86,7 @@ async function runDownload(
   async function run() {
     try {
       const result = await transfer(deliver, owner);
+      if (!reservation.current()) return 'CANCELLED' as const;
       if (task) {
         if (task.controller.signal.aborted) return 'CANCELLED' as const;
         if (result === 'CANCELLED') dismissTransfer(task);
@@ -115,11 +94,10 @@ async function runDownload(
       }
       return result;
     } catch (error) {
+      if (!reservation.current()) return 'CANCELLED' as const;
       if (task) {
         if (task.controller.signal.aborted) return 'CANCELLED' as const;
-        stopPendingNotice(task);
-        task.status = 'failed';
-        transferFeedback(translate('activityCenter.transferFailed'), error);
+        failTransfer(task, error);
         return 'FAILED' as const;
       }
       if (!started) throw error;
@@ -130,7 +108,7 @@ async function runDownload(
       );
       return 'STARTED' as const;
     } finally {
-      if (active.get(key) === owner) active.delete(key);
+      reservation.stop();
     }
   }
   return Promise.race([handoff.promise, run()]);

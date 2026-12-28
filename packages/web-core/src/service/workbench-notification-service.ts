@@ -42,7 +42,8 @@ interface LocalNotificationRecord {
 export type LocalNotification = LocalNotificationRecord &
   (
     | {
-        readonly kind: 'upload';
+        readonly kind: 'upload' | 'download';
+        readonly transient?: true;
         readonly title: string;
         readonly message: string;
         readonly target?: LocalWorkspaceNotificationTarget;
@@ -104,7 +105,7 @@ interface DeferredNotificationPreview {
 
 export type WorkbenchNotificationInput = (
   | Omit<
-      Extract<LocalNotification, { kind: 'upload' }>,
+      Extract<LocalNotification, { kind: 'upload' | 'download' }>,
       'createdAt' | 'updatedAt' | 'expiresAt' | 'read' | 'source'
     >
   | Omit<
@@ -118,6 +119,12 @@ export type WorkbenchNotificationInput = (
   readonly read?: boolean;
 };
 
+export interface DownloadNotice {
+  readonly id: string;
+  readonly name: string;
+  readonly status: 'running' | 'done' | 'failed' | 'cancelled';
+  readonly error?: string;
+}
 export interface WorkbenchNotificationService {
   bindStorage(storage: Storage, physicalKey?: (key: string) => string): void;
   readonly notifications: Ref<WorkbenchNotification[]>;
@@ -146,6 +153,7 @@ export interface WorkbenchNotificationService {
   hasUnreadSession(nodeId: string, workspaceId: string, sessionId: string): boolean;
   hasUnreadConversation(nodeId: string, conversationId: string): boolean;
   notify(input: WorkbenchNotificationInput): void;
+  recordDownload(task: DownloadNotice): void;
   recordUpload(task: WorkspaceUploadTask): void;
   project(event: WorkbenchLiveEvent): boolean;
   projectServerMessage(message: unknown): boolean;
@@ -348,7 +356,11 @@ export function createWorkbenchNotificationService(
     try {
       storage.setItem(
         key,
-        JSON.stringify(notifications.value.filter((notification) => notification.kind === 'upload'))
+        JSON.stringify(
+          notifications.value.filter(
+            (item) => item.kind === 'upload' || (item.kind === 'download' && !item.transient)
+          )
+        )
       );
     } catch {
       // Unavailable local storage does not affect notifications on the current page.
@@ -474,7 +486,8 @@ export function createWorkbenchNotificationService(
   function notify(input: WorkbenchNotificationInput): void {
     const now = Date.now();
     removeExpired(now);
-    if (input.kind === 'upload' && input.expiresAt !== undefined && input.expiresAt <= now) return;
+    if (input.kind !== 'web-update' && input.expiresAt !== undefined && input.expiresAt <= now)
+      return;
     const existing = notifications.value.find((notification) => notification.id === input.id);
     if (input.kind === 'web-update' && existing !== undefined) return;
     const notification: WorkbenchNotification = {
@@ -486,7 +499,7 @@ export function createWorkbenchNotificationService(
         input.kind === 'web-update'
           ? Number.POSITIVE_INFINITY
           : (input.expiresAt ?? existing?.expiresAt ?? now + TTL_MS),
-      read: input.kind === 'upload'
+      read: input.kind !== 'web-update'
     };
     notifications.value = withWebUpdateFirst([
       notification,
@@ -501,6 +514,28 @@ export function createWorkbenchNotificationService(
     }
     persist();
     if (existing === undefined && isWorkbenchForeground()) preview(notification.id);
+  }
+
+  // Only results survive reload. A running download belongs to this page and cannot be resumed.
+  function recordDownload(task: DownloadNotice): void {
+    if (task.status === 'cancelled') {
+      remove(task.id);
+      return;
+    }
+    notify({
+      id: task.id,
+      kind: 'download',
+      title: translate(
+        task.status === 'done'
+          ? 'activityCenter.sent'
+          : task.status === 'failed'
+            ? 'activityCenter.failed'
+            : 'activityCenter.downloading'
+      ),
+      message: task.error ? task.name + ' · ' + task.error : task.name,
+      ...(task.status === 'running' ? { transient: true } : {}),
+      expiresAt: task.status === 'running' ? Number.POSITIVE_INFINITY : Date.now() + TTL_MS
+    });
   }
 
   function recordUpload(task: WorkspaceUploadTask): void {
@@ -984,7 +1019,9 @@ export function createWorkbenchNotificationService(
 
   function markAllRead(): void {
     const unread = notifications.value.filter((notification) => !notification.read);
-    const localUnread = unread.filter((notification) => notification.kind === 'upload');
+    const localUnread = unread.filter(
+      (notification) => notification.source === 'local' && notification.kind !== 'web-update'
+    );
     if (localUnread.length > 0) {
       const localIds = new Set(localUnread.map((notification) => notification.id));
       notifications.value = notifications.value.map((notification) =>
@@ -1300,6 +1337,7 @@ export function createWorkbenchNotificationService(
     hasUnreadConversation,
     notify,
     recordUpload,
+    recordDownload,
     project,
     projectServerMessage,
     load,
@@ -1393,7 +1431,8 @@ export function parseStoredWorkbenchNotifications(
 function isNotification(value: unknown): value is LocalNotification {
   if (!isRecord(value)) return false;
   return (
-    value.kind === 'upload' &&
+    (value.kind === 'upload' ||
+      (value.kind === 'download' && value.transient === undefined && value.target === undefined)) &&
     typeof value.id === 'string' &&
     typeof value.title === 'string' &&
     typeof value.message === 'string' &&

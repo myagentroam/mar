@@ -1,3 +1,4 @@
+import { cancelPreviewShare } from './preview-file-share.js';
 import type { FileTransferIntent } from './file-download-action.js';
 import type { WorkspaceDirectFileIdentity } from '../model/workspace-direct-file.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
@@ -90,6 +91,7 @@ export function createWorkspaceFilePreviewService(input: {
     const state = pages.get(id);
     if (state === undefined) return;
     state.operation += 1;
+    cancelPreviewShare(state.sharePreview);
     state.readController?.abort();
     state.loading.value = false;
     state.downloading.value = false;
@@ -137,6 +139,7 @@ export function createWorkspaceFilePreviewService(input: {
     };
     target = fixedTarget;
     const transfers = { ...input.access(target) };
+    cancelPreviewShare(state.sharePreview);
     state.sharePreview = Symbol();
     state.target.value = fixedTarget;
     state.downloading.value = false;
@@ -293,6 +296,7 @@ export function createWorkspaceFilePreviewService(input: {
       state.operation === operation &&
       state.fileContent.value === original
     ) {
+      cancelPreviewShare(state.sharePreview);
       state.sharePreview = Symbol();
       state.fileContent.value = { ...original, content, revision, size };
     }

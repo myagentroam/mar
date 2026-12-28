@@ -1,3 +1,4 @@
+import { cancelPreviewShare } from './preview-file-share.js';
 import type { FileTransferIntent } from './file-download-action.js';
 import {
   fileReference,
@@ -66,11 +67,12 @@ export function createConversationFilePreviewService(options: ConversationFilePr
     return current === undefined ? 'unsupported' : filePreviewKind(current.path, current.encoding);
   });
   let previewSequence = 0;
-  let sharePreview: symbol;
+  let sharePreview = Symbol();
   let lifetime: AbortController | undefined;
   let previewObject: string | undefined;
 
   function release(): void {
+    cancelPreviewShare(sharePreview);
     lifetime?.abort();
     lifetime = undefined;
     if (previewObject !== undefined) revokeWorkspaceDirectObjectUrl(previewObject);

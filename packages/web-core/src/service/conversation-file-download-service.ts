@@ -48,6 +48,7 @@ export function createConversationFileDownloadService(options: {
     { nodeId, ...source }: ConversationFileTarget,
     sink: WorkspaceDownloadSink,
     signal: AbortSignal,
+    size: number | null,
     range?: ConversationFileStreamInput['range']
   ): Promise<void> {
     return receiveFileDownloadBody(
@@ -61,7 +62,7 @@ export function createConversationFileDownloadService(options: {
           signal
         ),
       sink,
-      range?.length ?? null,
+      range?.length ?? size,
       signal
     );
   }
@@ -88,6 +89,7 @@ export function createConversationFileDownloadService(options: {
         async abort() {}
       },
       signal,
+      file.size,
       { offset, length }
     );
     return bytes;
@@ -102,17 +104,15 @@ export function createConversationFileDownloadService(options: {
     await startFileDownload(
       ['conversation', conversationFileUrl(target, 'content')],
       async (deliver, taskSignal) => {
-        // Mobile tasks outlive their preview. Elsewhere the preview owns preparation until handoff.
+        // Workbench tasks outlive their preview. Elsewhere the preview owns preparation until handoff.
         const preparation = new AbortController();
         const owner = taskSignal ?? signal;
         const cancel = () => preparation.abort(owner.reason);
         owner.addEventListener('abort', cancel, { once: true });
         const release = options.retainDownload?.();
         try {
-          const fileName =
-            'path' in target
-              ? target.path.split('/').at(-1)!
-              : (await describe(target, owner)).displayName;
+          const file = await describe(target, owner);
+          const fileName = 'path' in target ? target.path.split('/').at(-1)! : file.displayName;
           owner.throwIfAborted();
           return await deliver({
             fileName,
@@ -120,10 +120,10 @@ export function createConversationFileDownloadService(options: {
             onStarted() {
               owner.removeEventListener('abort', cancel);
             },
-            // Full downloads follow the live stream, not a size observed before opening it.
-            size: null,
+            size: file.size,
             ...(options.activeWorker === undefined ? {} : { activeWorker: options.activeWorker }),
-            download: (sink, sinkSignal) => receive(target, sink, sinkSignal ?? preparation.signal)
+            download: (sink, sinkSignal) =>
+              receive(target, sink, sinkSignal ?? preparation.signal, file.size)
           });
         } finally {
           owner.removeEventListener('abort', cancel);
@@ -146,7 +146,7 @@ export function createConversationFileDownloadService(options: {
       file.displayName,
       file.size,
       signal,
-      (sink) => receive(target, sink, signal),
+      (sink) => receive(target, sink, signal, null),
       'CONVERSATION_FILE_TOO_LARGE'
     );
   }

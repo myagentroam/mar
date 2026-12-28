@@ -6,7 +6,8 @@ export type NotificationUnreadKind = (typeof unreadKinds)[number];
 
 export function notificationUnreadKind(
   notification:
-    Pick<ServerNotification, 'kind' | 'label'> | { readonly kind: 'upload' | 'web-update' }
+    | Pick<ServerNotification, 'kind' | 'label'>
+    | { readonly kind: 'upload' | 'download' | 'web-update' }
 ): NotificationUnreadKind {
   if (notification.kind === 'approval') return 'approval';
   if (notification.kind === 'user-input') return 'userInput';

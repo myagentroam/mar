@@ -1406,7 +1406,7 @@ describe('Workspace direct download stream', () => {
       });
       const stream = await createWorkspaceDirectDownloadStream(
         'current.bin',
-        null,
+        phase === 'write' ? 1 : 0,
         async () => worker as unknown as ServiceWorker
       );
       try {

@@ -1467,42 +1467,139 @@ for (const source of ['conversation', 'attachment']) {
 
 // @test-covers packages/web-core/src/service/mobile-file-transfer.ts
 // @test-covers packages/web-core/src/view/workbench/MobileTransferProgress.vue
-test('Mobile file transfers open without unread notifications, share the staged file and cancel the active stream', async ({
+test('Mobile file transfers open without unread notifications and cancel the active stream', async ({
   page
 }) => {
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'canShare', { value: () => true });
-    Object.defineProperty(navigator, 'share', {
-      value: async ({ files }: ShareData) => {
-        const file = files![0]!;
-        document.title = [file.name, file.type, ...new Uint8Array(await file.arrayBuffer())].join(
-          ':'
-        );
-      }
-    });
-  });
   await page.goto(
     `${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=daylight&read&empty-activity&file-transfers`
   );
+  await expect(page.locator('.activity-center-trigger')).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('start-transfer')));
   const progress = page.locator('.mobile-transfer-progress progress');
-  await expect(progress).toHaveAttribute('value', '50');
+  await expect(progress).toHaveCount(0);
   await page.getByRole('button', { name: 'Sessions & notifications', exact: true }).click();
   const rows = page.locator('.workbench-notification-upload');
-  await expect(rows).toHaveCount(2);
-  await rows
-    .filter({ hasText: 'diagram.pdf' })
-    .getByRole('button', { name: 'Share', exact: true })
-    .click();
-  await expect(page).toHaveTitle('diagram.pdf:application/pdf:1:2:3');
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('50%');
   await rows
     .filter({ hasText: 'report.docx' })
     .getByRole('button', { name: 'Cancel', exact: true })
     .click();
   await expect(rows).toHaveCount(0);
   await expect(progress).toHaveCount(0);
+  await expect(page.locator('.mar-feedback-stack')).toHaveCount(0);
+});
+for (const width of [390, 1280])
+  test('File download stays in local notifications after refresh at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(
+      fixture.url +
+        'workbench-mobile-drawer.html?locale=en-US&theme=dark&read&empty-activity&file-transfers'
+    );
+    const trigger = page.locator('.activity-center-trigger');
+    await expect(trigger).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('start-transfer')));
+    const preview = page.locator('.activity-preview:visible');
+    await expect(preview).toContainText('50%');
+    await page.evaluate(() => window.dispatchEvent(new Event('finish-transfer')));
+    const row = page.locator('[data-notification-id^="download:"]:visible');
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('report.docx');
+    await expect(page.locator('.mar-feedback-stack')).toHaveCount(0);
+    await page.reload();
+    await trigger.click();
+    await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('report.docx');
+    await expect(row).not.toHaveClass(/unread/);
+    await row.locator('.workbench-notification-delete').click();
+    await expect(row).toHaveCount(0);
+  });
+test('A failed desktop download retries in the same notification without a second toast', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await page.goto(
+    fixture.url +
+      'workbench-mobile-drawer.html?locale=en-US&read&empty-activity&file-transfers&fail-once'
+  );
+  const trigger = page.locator('.activity-center-trigger');
+  await expect(trigger).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('start-transfer')));
+  await expect(page.locator('.activity-preview:visible')).toContainText('50%');
+  await trigger.click();
+  const task = page.locator('.workbench-notification-upload:visible');
+  await expect(task).toHaveCount(1);
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-transfer')));
+  await task.getByRole('button', { name: 'Retry' }).click();
+  await expect(task).toContainText('50%');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-transfer')));
+  await expect(task).toHaveCount(0);
+  const result = page.locator('[data-notification-id^="download:"]:visible');
+  await expect(result).toHaveCount(1);
+  await expect(result).toContainText('Transfer complete');
+  await expect(page.locator('.mar-feedback-stack')).toHaveCount(0);
+});
+test('Desktop uploads do not display a mobile strip', async ({ page }) => {
+  const progress = page.locator('.mobile-transfer-progress progress');
   await page.setViewportSize({ width: 768, height: 680 });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?uploads&read`);
   await expect(page.locator('.activity-center-trigger')).toBeVisible();
   await expect(progress).toHaveCount(0);
+});
+
+test('Mobile file sharing stays modal, can cancel and resumes without downloading again', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false } });
+    Object.defineProperty(navigator, 'share', {
+      value: async ({ files }: ShareData) => {
+        const file = files![0]!;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        document.title = [
+          file.name,
+          file.type,
+          bytes.length,
+          bytes[0],
+          bytes[bytes.length - 1]
+        ].join(':');
+      }
+    });
+  });
+  await page.goto(
+    fixture.url +
+      'workbench-mobile-drawer.html?locale=en-US&theme=dark&read&empty-activity&share-preview'
+  );
+  const share = page
+    .locator('.workspace-file-mobile-actions')
+    .getByRole('button', { name: 'Share', exact: true });
+  const dialog = page.locator('.preview-share-dialog');
+  await share.click();
+  await expect(dialog.getByRole('progressbar')).toHaveAttribute('value', '64');
+  await expect(page.locator('.mobile-transfer-progress')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  await share.click();
+  await expect(dialog).toContainText('64%');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-transfer')));
+  await expect(dialog).toContainText('100%');
+  await dialog.getByRole('button', { name: 'Share' }).click();
+  await expect(page).toHaveTitle('Workshop.mp4:video/mp4:5775360:0:0');
+  await expect(dialog).toHaveCount(0);
+  await page.evaluate(() => {
+    Object.assign(navigator.userActivation, { isActive: true });
+    document.title = 'Automatic share';
+  });
+  await share.click();
+  await expect(dialog).toContainText('64%');
+  await page.evaluate(() => window.dispatchEvent(new Event('finish-transfer')));
+  await expect(page).toHaveTitle('Workshop.mp4:video/mp4:5775360:0:0');
+  await expect(dialog).toHaveCount(0);
+  await page.locator('.file-preview-surface [data-file-close]:visible').first().click();
+  await page.getByRole('button', { name: 'Sessions & notifications', exact: true }).click();
+  await expect(page.locator('.workbench-notification-upload')).toHaveCount(0);
 });

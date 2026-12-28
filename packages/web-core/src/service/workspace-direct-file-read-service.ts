@@ -1,9 +1,5 @@
 import { startFileDownload, type FileTransferIntent } from './file-download-action.js';
-import {
-  isComposerAttachmentResourcePath,
-  type DirectTransferDescriptor,
-  type DirectTransferResource
-} from '@myagentroam/protocol';
+import { type DirectTransferDescriptor, type DirectTransferResource } from '@myagentroam/protocol';
 import type { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
 import { readBinaryPreview } from './workspace-binary-preview-service.js';
 import { sha256 } from '../util/sha256.js';
@@ -78,7 +74,7 @@ export async function directFileContentRevision(
   return sha256(file.bytes);
 }
 
-/** Full live reads carry only the authorized target. Git and private attachments stay bound. */
+/** Full reads use current metadata for length checks, not a cached preview size. */
 export function workspaceFileReader(options: {
   nodeId: string;
   files: Pick<ReturnType<typeof createWorkspaceFileStreamClient>, 'download'>;
@@ -98,8 +94,6 @@ export function workspaceFileReader(options: {
   async function fullFile(source: Source, known?: WorkspaceDirectFileIdentity) {
     const { resource } = source;
     const fileName = resource.path.split('/').at(-1) ?? 'file';
-    if (resource.kind === 'WORKSPACE_FILE' && !isComposerAttachmentResourcePath(resource.path))
-      return { direction: 'DOWNLOAD', resource, fileName, size: null } as const;
     const identity = known ?? (await requiredMetadata(source));
     return { direction: 'DOWNLOAD', resource, fileName, ...identity } as const;
   }
