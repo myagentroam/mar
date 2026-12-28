@@ -118,6 +118,8 @@ const upgradeUsageIndexes =
   usageKeys.join(', ADD ') +
   ', ALGORITHM=COPY';
 const accessBoundary = "`access_invalid_before` bigint unsigned NOT NULL DEFAULT '0'";
+const groupingRevision = '`grouping_reviewed_revision` bigint unsigned DEFAULT NULL';
+const addGroupingRevision = 'ALTER TABLE conversation_memory ADD COLUMN ' + groupingRevision;
 const addAccessBoundary = 'ALTER TABLE users ADD COLUMN ' + accessBoundary;
 const dropTemplateNameIndex =
   'ALTER TABLE conversation_templates DROP INDEX conversation_templates_name';
@@ -159,10 +161,16 @@ function coreSchemaAt(version: number): MysqlSchema {
       users: baseline.users
         .replace('  `workbench_notes` json DEFAULT NULL,\n', '')
         .replace('  PRIMARY KEY', '  ' + accessBoundary + ',\n  PRIMARY KEY')
+    }),
+    ...(version >= 77 && {
+      conversation_memory: baseline.conversation_memory.replace(
+        '  PRIMARY KEY',
+        '  ' + groupingRevision + ',\n  PRIMARY KEY'
+      )
     })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(76);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(77);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -386,6 +394,27 @@ export const CORE_MYSQL_MIGRATIONS = [
         throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
       await connection.query(upgradeUsageIndexes);
       await validateMysqlSchema(connection, { model_usage_records: usageWithGlobal });
+    }
+  },
+  {
+    version: 77,
+    name: 'core_memory_grouping_review',
+    checksum: createHash('sha256').update(addGroupingRevision).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [columns] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_memory' AND COLUMN_NAME='grouping_reviewed_revision'"
+      );
+      if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!columns.length) {
+        // DDL commits independently of the ledger. Reject drift before adding the column.
+        await validateMysqlSchema(connection, {
+          conversation_memory: baseline.conversation_memory
+        });
+        await connection.query(addGroupingRevision);
+      }
+      await validateMysqlSchema(connection, {
+        conversation_memory: coreSchemaAt(77).conversation_memory!
+      });
     }
   }
 ] as const;

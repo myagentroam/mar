@@ -1948,3 +1948,58 @@ it('lets migration review discard a mis-scoped grouping without discarding fresh
   expect(result.summary).toBe(flatMarkdown + '\n- Use GC');
   expect(JSON.parse(generate.mock.calls[3]![2].messages[0].content).current).toBe(oldFacts);
 });
+
+it.each([
+  ['legacy', oldFacts, 4],
+  ['Markdown', flatMarkdown, 4],
+  ['grouped', groupedFacts, 3]
+] as const)(
+  'reviews the same %s layout at most once across three batches',
+  async (_, current, count) => {
+    const generate = vi.fn(
+      async (_user: number, _model: string, request: Parameters<MemoryModel['generate']>[2]) => ({
+        text: '',
+        ...(request.tools?.some((t) => t.name === 'submit_cues')
+          ? action('submit_cues', empty)
+          : finish)
+      })
+    );
+    let groupingReviewed = false;
+    for (let i = 0; i < 3; i++) {
+      const learned = await new MemoryDreaming({ generate }).learn(
+        1,
+        'm',
+        AbortSignal.timeout(2000),
+        current,
+        batch,
+        'low',
+        groupingReviewed
+      );
+      expect(learned.summary).toBeNull();
+      groupingReviewed ||= !!learned.groupingReviewed;
+    }
+    expect(generate).toHaveBeenCalledTimes(count);
+  }
+);
+
+it('still applies fresh evidence after a no-group review without marking the new revision', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('Unexpected grouping request'));
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    flatMarkdown,
+    batch,
+    'low',
+    true
+  );
+  expect(result.summary).toBe(flatMarkdown + '\n- Use GC');
+  expect(result.groupingReviewed).toBeUndefined();
+});

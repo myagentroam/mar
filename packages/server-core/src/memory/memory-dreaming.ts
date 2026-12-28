@@ -159,7 +159,8 @@ export class MemoryDreaming {
         return this.search(user, terms, signal, excluded);
       }
     );
-    if (draft.migrationOnly && !draft.canGroup) return null;
+    // Undefined means no grouping decision was requested; null means confirmed unchanged.
+    if (draft.migrationOnly && !draft.canGroup) return undefined;
     return this.#stage<string | null>(
       user,
       model,
@@ -179,7 +180,7 @@ export class MemoryDreaming {
     request: string,
     effort: MemoryReasoningEffort
   ) {
-    return this.#profile(user, model, signal, current, { request }, effort);
+    return (await this.#profile(user, model, signal, current, { request }, effort)) ?? null;
   }
   async learn(
     user: number,
@@ -187,7 +188,8 @@ export class MemoryDreaming {
     signal: AbortSignal,
     current: string,
     batch: MemoryDreamBatch,
-    effort: MemoryReasoningEffort
+    effort: MemoryReasoningEffort,
+    groupingReviewed = false
   ) {
     const data = {
       current,
@@ -225,14 +227,9 @@ export class MemoryDreaming {
     );
     // Migration sees the old snapshot only. Apply fresh evidence separately to
     // its reviewed result; both changes share the original commit and deadline.
-    const migrated = await this.#profile(
-      user,
-      model,
-      signal,
-      current,
-      { profile: [], evidence: [] },
-      effort
-    );
+    const migrated = groupingReviewed
+      ? undefined
+      : await this.#profile(user, model, signal, current, { profile: [], evidence: [] }, effort);
     const updated = profile.length
       ? await this.#profile(
           user,
@@ -244,7 +241,15 @@ export class MemoryDreaming {
           new Set([...changes.retire, ...changes.update.map((cue) => cue.id)])
         )
       : null;
-    const summary = updated ?? migrated;
-    return { ...changes, summary };
+    const summary = updated ?? migrated ?? null;
+    // A successful no-op is a decision about the input revision only. Never
+    // mark a new summary or a skipped/failed stage as reviewed.
+    return {
+      ...changes,
+      summary,
+      ...(migrated !== undefined && (summary === null || summary === current)
+        ? { groupingReviewed: true }
+        : {})
+    };
   }
 }

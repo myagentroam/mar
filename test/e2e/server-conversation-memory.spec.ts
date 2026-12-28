@@ -10,7 +10,15 @@ import {
   MemoryService,
   MemoryRuntime
 } from '../../packages/server-core/src/memory/memory-service.js';
-import { removeMemorySource } from '../../packages/server-core/src/memory/memory-store.js';
+import {
+  CORE_MYSQL_MIGRATIONS,
+  CORE_MYSQL_SCHEMA_V64
+} from '../../packages/server-core/src/mysql-schema.js';
+import { MemoryDreaming } from '../../packages/server-core/src/memory/memory-dreaming.js';
+import {
+  MemoryStore,
+  removeMemorySource
+} from '../../packages/server-core/src/memory/memory-store.js';
 import { ModelUsageQueryService } from '../../packages/server-core/src/model-usage-query.js';
 import { ConversationProjectStore } from '../../packages/server-core/src/conversation-project-store.js';
 import { ConversationDirectoryService } from '../../packages/server-core/src/conversation-directory-service.js';
@@ -546,6 +554,146 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   } finally {
     upstream.closeAllConnections();
     upstream.close();
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('Server SDK: grouping review follows the committed summary revision across runtimes', async () => {
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-grouping-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    await prepareMysqlDatabase(pool);
+    await new MysqlServerDatabase(pool).initialize();
+    const key = randomBytes(32);
+    const store = new MemoryStore(pool, key);
+    const signal = new AbortController().signal;
+    const flat = '# Working style\n- A\n- B';
+    const before = await store.commit(1, await store.read(1), flat, signal);
+    const source = {
+      userId: 1,
+      nodeId: 'a',
+      conversationId: 'origin',
+      progressId: randomUUID(),
+      position: 'first',
+      upper: 'end'
+    };
+    await pool.execute(
+      "INSERT INTO conversation_memory_sources (user_id,node_id,conversation_id,progress_id,position,upper_bound,pending,updated_at) VALUES (1,'a','origin',?,'first','end',1,1)",
+      [source.progressId]
+    );
+    await expect(
+      store.commit(1, before, null, signal, async (db) => {
+        await store.saveBatch(db, source, 'end', [], {
+          create: [],
+          retire: [],
+          update: [],
+          groupingReviewed: true
+        });
+        throw Error('rollback');
+      })
+    ).rejects.toThrow('rollback');
+    expect(await store.read(1)).toEqual(before);
+    const calls: string[] = [];
+    async function learn(position: string, upper: string) {
+      const runtime = new MemoryRuntime(
+        {
+          signal,
+          userSignal: () => signal,
+          stop: () => {},
+          configuration: async () => ({ enabled: true, modelId: 'm', reasoningEffort: 'low' }),
+          store: new MemoryStore(pool, key),
+          dream: new MemoryDreaming({
+            generate: async (_user, _model, input) => {
+              const extract = input.tools?.some((t) => t.name === 'submit_cues');
+              const name = extract ? 'submit_cues' : 'finish_profile';
+              calls.push(name);
+              return {
+                text: '',
+                toolCalls: [{ name, arguments: extract ? { cues: [], retire: [] } : {} }]
+              };
+            }
+          })
+        },
+        {
+          read: async () => ({
+            position: upper,
+            messages: [{ id: upper, role: 'user', time: 1, text: 'hello' }]
+          })
+        }
+      );
+      try {
+        expect(await runtime.learn({ ...source, position, upper }, 'm', signal, 'low')).toBe(true);
+      } finally {
+        await runtime.close();
+      }
+    }
+    await learn('first', 'end');
+    async function advance(position: string, upper: string) {
+      await pool.execute(
+        'UPDATE conversation_memory_sources SET pending=1,upper_bound=? WHERE progress_id=?',
+        [upper, source.progressId]
+      );
+      await learn(position, upper);
+    }
+    await advance('end', 'two');
+    await advance('two', 'three');
+    expect(calls).toEqual(['submit_cues', 'finish_profile', 'submit_cues', 'submit_cues']);
+    expect(await store.read(1)).toEqual({ ...before, groupingReviewed: true });
+    // A restart after DDL but before the migration ledger write must preserve decisions.
+    const connection = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 77)!.up(connection);
+    } finally {
+      connection.release();
+    }
+    expect(await store.read(1)).toEqual({ ...before, groupingReviewed: true });
+    await store.commit(1, before, flat + '\n- C', signal);
+    await advance('three', 'four');
+    expect(calls.slice(4)).toEqual(['submit_cues', 'finish_profile']);
+    expect(await store.read(1)).toMatchObject({ revision: 2, groupingReviewed: true });
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('Core v77 rejects drift before changing a memory table and preserves existing rows on upgrade', async () => {
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-grouping-upgrade-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    const connection = await pool.getConnection();
+    try {
+      const migration = CORE_MYSQL_MIGRATIONS.find((step) => step.version === 77)!;
+      await connection.query(CORE_MYSQL_SCHEMA_V64.conversation_memory!);
+      await connection.execute(
+        'INSERT INTO conversation_memory (user_id,revision,summary) VALUES (1,9,?)',
+        [Buffer.from('fixture')]
+      );
+      await connection.query('ALTER TABLE conversation_memory ADD COLUMN unexpected INT');
+      await expect(migration.up(connection)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
+      const [columns] = await connection.query(
+        "SHOW COLUMNS FROM conversation_memory LIKE 'grouping_reviewed_revision'"
+      );
+      expect(columns).toHaveLength(0);
+      await connection.query('ALTER TABLE conversation_memory DROP COLUMN unexpected');
+      await migration.up(connection);
+      const [rows] = await connection.query<mysql.RowDataPacket[]>(
+        'SELECT revision,summary,grouping_reviewed_revision FROM conversation_memory'
+      );
+      expect(rows).toEqual([
+        { revision: 9, summary: Buffer.from('fixture'), grouping_reviewed_revision: null }
+      ]);
+    } finally {
+      connection.release();
+    }
+  } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);
   }

@@ -113,7 +113,8 @@ export class MemoryService {
     const [data, cfg] = await Promise.all([this.store.read(user), this.configuration()]);
     signal.throwIfAborted();
     return {
-      ...data,
+      personalEnabled: data.personalEnabled,
+      revision: data.revision,
       systemEnabled: cfg.enabled,
       summary: cfg.enabled && data.personalEnabled ? data.summary : ''
     };
@@ -165,7 +166,11 @@ export class MemoryService {
       );
       const result = await this.store.commit(user, before, next, signal);
       this.status?.record('memoryManual', 'success', undefined, performance.now() - started);
-      return result;
+      return {
+        personalEnabled: result.personalEnabled,
+        revision: result.revision,
+        summary: result.summary
+      };
     } catch (error) {
       const skip = memorySkipReason(error, owner);
       this.status?.record(
