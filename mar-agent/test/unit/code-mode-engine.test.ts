@@ -671,6 +671,26 @@ describe('restricted Code Mode engine', () => {
     expect(failure.message.length).toBeLessThan(500);
   });
 
+  it.each(['unexpected end of string', 'invalid redefinition of lexical identifier'])(
+    'does not attach a compiler repair to a runtime error: %s',
+    async (message) => {
+      await expect(
+        execute(`throw new SyntaxError(${JSON.stringify(message)});`)
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_CODE_FAILED',
+        message
+      });
+    }
+  );
+
+  it('reserves the compiler error code for failures before execution', async () => {
+    await expect(
+      execute(
+        'throw Object.assign(new SyntaxError("Runtime failure."), {code:"MAR_AGENT_CODE_SYNTAX_ERROR"});'
+      )
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED', message: 'Runtime failure.' });
+  });
+
   it('does not use runtime exception fields to invent compiler source locations', async () => {
     await expect(
       execute(
@@ -739,7 +759,7 @@ describe('restricted Code Mode engine', () => {
   it('explains unterminated strings using the submitted source and no internal filename', async () => {
     const error = await execute('const message = "hello;').catch((error) => error);
     expect(error).toMatchObject({ code: 'MAR_AGENT_CODE_SYNTAX_ERROR' });
-    expect(error.message).toContain('Unterminated string literal.');
+    expect(error.message).toContain('Unterminated string or template literal.');
     expect(error.message).toContain('No tools were executed.');
     expect(error.message).toContain('1 | const message = "hello;');
     expect(error.message).not.toContain('code-mode.js');

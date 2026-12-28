@@ -4,17 +4,44 @@ import { parseCellSource } from './native-parser.js';
 // A quoted shift followed by JS on the same line cannot introduce a literal body.
 const candidate = /=[ \t]*<<|<<(?:'[^'\r\n]*'|"[^"\r\n]*")[ \t]*\r?\n/u;
 const errors = {
-  invalid_declaration: "Expected <<'TAG' followed by a newline.",
-  missing_tag: 'Missing matching tag at the start of a line.'
+  invalid_declaration: "Use a nonempty single-quoted tag like <<'TAG' followed by a newline.",
+  missing_tag:
+    'Missing matching tag. Put the original tag alone on a line without indentation, quotes or trailing spaces.'
 };
 
-const hints = {
-  regexp: ': unterminated regular expression',
-  template: ': unterminated template literal',
-  string: ': unterminated string literal',
-  syntax: '',
-  limit: ''
+const literals = {
+  string: {
+    name: 'string literal',
+    repair: "Close the string or use a <<'TAG' heredoc for multiline text."
+  },
+  template: {
+    name: 'template literal',
+    repair:
+      "Close the template with a backtick and check ${...} pairs. Use a <<'TAG' heredoc for literal text."
+  },
+  regexp: {
+    name: 'regular expression',
+    repair: 'Close the regular expression with / and escape literal slashes.'
+  },
+  syntax: undefined,
+  limit: undefined
 };
+
+// QuickJS uses one reason for both strings and templates. Only the native
+// parser selects the category. Preserve the worker's location and preview.
+export function explainCompilerFailure(source: string, message: string) {
+  try {
+    const kind = parseCellSource(source).error?.kind;
+    if (kind === 'string' || kind === 'template' || kind === 'regexp') {
+      const { name, repair } = literals[kind];
+      const end = message.indexOf('\n');
+      if (end !== -1) return `Unterminated ${name}. ${repair}${message.slice(end)}`;
+    }
+  } catch {
+    // An unavailable diagnostic pass must not replace the original failure.
+  }
+  return message;
+}
 
 export function readCodeSource(source: string) {
   // A raw JS line terminator ends the comment even inside what looks like a JSON
@@ -51,12 +78,17 @@ export function readCodeSource(source: string) {
     return {
       ...input,
       heredocs: 0,
-      error: { kind, line, message: `Invalid heredoc at line ${line}: ${errors[kind]}` }
+      error: {
+        kind,
+        line,
+        message: `Invalid heredoc at line ${line}: ${errors[kind]} No tools were executed.`
+      }
     };
   // Ordinary JS keeps the worker's failed cell and source preview. Never expose
   // an unfinished raw block through the source diagnostic on a preceding error.
   if (!heredocs && !source.startsWith('<<', offset) && !candidate.test(source.slice(offset)))
     return { ...input, heredocs: 0 };
+  const literal = literals[kind];
   const column = [...lines.at(-1)!].length + 1;
   return {
     ...input,
@@ -64,7 +96,7 @@ export function readCodeSource(source: string) {
     error: {
       kind: 'syntax',
       line,
-      message: `Invalid JavaScript${hints[kind]}. Line ${line}, column ${column}. No tools were executed.`
+      message: `Invalid JavaScript${literal ? `: unterminated ${literal.name}` : ''}. Line ${line}, column ${column}. No tools were executed.${literal ? ` ${literal.repair}` : ''}`
     }
   };
 }

@@ -21,6 +21,7 @@ import {
   stableToolSchema
 } from '../definition-projection.js';
 import { CodeCells, type CellOutput } from './cells.js';
+import { explainCompilerFailure } from './heredoc.js';
 import { parseCodeInput, type CodeProgram } from './source.js';
 import { newObservationId } from './observations.js';
 import { renderObservations } from '../../session/code-observation-projection.js';
@@ -808,14 +809,16 @@ export class CodeModeTool {
             parseCodeModeTouches(frame.stateTouches)
           );
         }
-        if (frame.kind === 'error')
-          fail(
-            new AgentError(
-              typeof frame.code === 'string' ? frame.code.slice(0, 128) : 'MAR_AGENT_CODE_FAILED',
-              String(frame.message).slice(0, 4096)
-            )
-          );
-        else if (pending.size)
+        if (frame.kind === 'error') {
+          const code =
+            typeof frame.code === 'string' ? frame.code.slice(0, 128) : 'MAR_AGENT_CODE_FAILED';
+          const message = String(frame.message).slice(0, 4096);
+          const diagnostic =
+            code === 'MAR_AGENT_CODE_SYNTAX_ERROR' && !program.hasHeredocs
+              ? explainCompilerFailure(program.code, message)
+              : message;
+          fail(new AgentError(code, diagnostic.slice(0, 4096)));
+        } else if (pending.size)
           fail(
             new AgentError(
               'MAR_AGENT_CODE_INCOMPLETE',

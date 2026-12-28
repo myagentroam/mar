@@ -28,10 +28,11 @@ describe('exec input diagnostics', () => {
   });
 
   it('rejects NUL in commands before dispatch without exposing the command', () => {
-    expect(() => execToolInput('run_command', { command: 'PRIVATE_VALUE\0suffix' })).toThrowError(
+    expect(() => execToolInput('run_command', { command: '😀PRIVATE_VALUE\0suffix' })).toThrowError(
       expect.objectContaining({
         code: 'MAR_AGENT_TOOL_INPUT_INVALID',
-        publicMessage: "Field 'command' must not contain NUL characters."
+        publicMessage:
+          "Field 'command' must not contain NUL characters. First NUL at UTF-16 offset 15 (zero-based). Use literal text instead of NUL placeholders. This command was not started."
       })
     );
     expect(execToolInput('run_command', { command: 'literal \\0' })).toEqual({

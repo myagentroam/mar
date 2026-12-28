@@ -4,6 +4,7 @@ import { sourcePreview } from '../input-diagnostics/source-preview.js';
 
 // JS_EVAL_FLAG_CELL is local to a compilation. Setup, eval and Function remain ES.
 const CELL_FLAGS = 1 << 8;
+const COMPILER_ERROR = 'MAR_AGENT_CODE_SYNTAX_ERROR';
 
 // This trusted module runs only in the Host-managed worker, never in the model's JS context.
 /** @returns {Promise<import('./quickjs-contract.js').QuickJSEngine>} */
@@ -158,7 +159,11 @@ function createCell(quickjs, Scope, shared, retained = false) {
         const syntaxError = locateSource && error?.name === 'SyntaxError';
         if (syntaxError) {
           const reason =
-            message === 'unexpected end of string' ? 'Unterminated string literal.' : message;
+            message === 'unexpected end of string'
+              ? 'Unterminated string or template literal.'
+              : message === 'invalid redefinition of lexical identifier'
+                ? 'Duplicate lexical declaration. Rename the binding or use a separate block scope.'
+                : message;
           const location = compilerSourceLocation(error, input.code);
           message = `${reason.slice(0, 256)}\n${location ? `Line ${location.line}${location.column === undefined ? '' : `, column ${location.column}`}. ` : ''}No tools were executed.`;
           // Raw blocks may contain private data. Suppress their source snippets.
@@ -178,11 +183,12 @@ function createCell(quickjs, Scope, shared, retained = false) {
               0,
               4096
             );
+        // Only compiler failures can certify that the cell never ran.
         const code = syntaxError
-          ? 'MAR_AGENT_CODE_SYNTAX_ERROR'
+          ? COMPILER_ERROR
           : message.includes('out of memory')
             ? 'MAR_AGENT_CODE_MEMORY_LIMIT'
-            : typeof error?.code === 'string'
+            : typeof error?.code === 'string' && error.code !== COMPILER_ERROR
               ? error.code
               : 'MAR_AGENT_CODE_FAILED';
         throw diagnostic(code, message);

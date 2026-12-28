@@ -125,7 +125,7 @@ export const execWaitToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Poll, write to, or cancel a run_command process. Check incremental data.stdout and data.stderr on every call, including write. Default poll waits for exit or the end of the wait window, not new output. A new poll that starts waiting on the same process interrupts the old poll (waitOutcome=interrupted, reason=superseded) without taking pending output. Ending a wait does not stop the process. write sends data to stdin. cancel stops the process or clears its cached result. For up to five minutes after final output is collected, polls may replay a bounded result (data.cached=true), not new output. Cannot start a process or extend its timeout.',
+    'Poll, write to, or cancel a run_command process. Check incremental data.stdout and data.stderr on every call, including write. Check data.exitCode on completion. Default poll waits for exit or the end of the wait window, not new output. A new poll that starts waiting on the same process interrupts the old poll (waitOutcome=interrupted, reason=superseded) without taking pending output. Ending a wait does not stop the process. write sends data to stdin. cancel stops the process or clears its cached result. For up to five minutes after final output is collected, polls may replay a bounded result (data.cached=true), not new output. Cannot start a process or extend its timeout.',
   outputSchema: execToolDefinition.outputSchema!,
   inputSchema: {
     type: 'object',
@@ -215,8 +215,11 @@ export function parseExecInput(value: unknown): ParsedExecInput {
   if (action === 'start') {
     if (typeof input.command !== 'string' || input.command.trim() === '')
       return invalidExecInput("Field 'command' must be a nonblank string.");
-    if (input.command.includes('\0'))
-      invalidExecInput("Field 'command' must not contain NUL characters.");
+    const nul = input.command.indexOf('\0');
+    if (nul !== -1)
+      invalidExecInput(
+        `Field 'command' must not contain NUL characters. First NUL at UTF-16 offset ${nul} (zero-based). Use literal text instead of NUL placeholders. This command was not started.`
+      );
     if (input.cwd !== undefined && input.cwd !== null && typeof input.cwd !== 'string')
       return invalidExecInput("Field 'cwd' must be a string.");
     if (input.login !== undefined && input.login !== null && typeof input.login !== 'boolean')

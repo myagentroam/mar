@@ -180,7 +180,7 @@ it.each([
         observeModelProgress(
           async function* (_signal, activity) {
             const call = { toolName: 'run_code' };
-            for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
+            for (let i = 0; i < 3071; i++) activity?.({ kind: 'toolInput', call, blank: true });
             yield { type: 'output.delta' };
             // The final pull settles before a delayed watchdog timer can run.
             now += elapsed;
@@ -197,7 +197,7 @@ it.each([
       expect(run.events).toEqual([{ type: 'output.delta' }]);
       expect(report).toHaveBeenCalledOnce();
       expect(report).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: 'run_code', consecutiveBlankToolInputDeltas: 4096 })
+        expect.objectContaining({ toolName: 'run_code', consecutiveBlankToolInputDeltas: 3072 })
       );
       if (reason === 'MODEL_PROGRESS_TIMEOUT') expect(state).not.toHaveProperty('retryDelayMs');
     } finally {
@@ -217,8 +217,8 @@ it('recovers sustained blank code input once, even without diagnostics, within t
           state.attempts++;
           const call = { toolName: 'run_code' };
           activity?.({ kind: 'toolInput', call, blank: false });
-          for (let i = 0; i < 4095; i++) activity?.({ kind: 'toolInput', call, blank: true });
-          await pause(90_000, signal);
+          for (let i = 0; i < 3071; i++) activity?.({ kind: 'toolInput', call, blank: true });
+          await pause(60_000, signal);
           activity?.({ kind: 'toolInput', call, blank: true });
           yield { type: 'output.delta' };
           for (let i = 0; i < 4; i++) {
@@ -231,7 +231,7 @@ it('recovers sustained blank code input once, even without diagnostics, within t
       )
     );
   const first = start();
-  await vi.advanceTimersByTimeAsync(90_000);
+  await vi.advanceTimersByTimeAsync(60_000);
   expect(first.failure()).toMatchObject({
     code: 'MAR_AGENT_MODEL_TIMEOUT',
     details: { reason: 'MODEL_TOOL_INPUT_STALL' },
@@ -254,6 +254,7 @@ it('recovers sustained blank code input once, even without diagnostics, within t
 
 it.each([
   'short burst',
+  'just before deadline',
   'few blanks',
   'nonblank',
   'reasoning',
@@ -274,13 +275,14 @@ it.each([
             : { toolName: scenario === 'other tool' ? 'run_command' : 'run_code' };
         const blank = () => activity?.({ kind: 'toolInput', call, blank: true });
         if (scenario === 'short burst') await pause(100_000, signal);
-        for (let i = 0; i < (scenario === 'few blanks' ? 4094 : 4095); i++) blank();
+        for (let i = 0; i < (scenario === 'few blanks' ? 3070 : 3071); i++) blank();
         if (scenario === 'nonblank') activity?.({ kind: 'toolInput', call, blank: false });
         if (scenario === 'reasoning') activity?.('reasoningDeltas');
         if (scenario === 'parallel')
           activity?.({ kind: 'toolInput', call: { toolName: 'run_code' }, blank: false });
         if (scenario === 'new attempt') state.attempts = 2;
-        if (scenario !== 'short burst') await pause(100_000, signal);
+        if (scenario !== 'short burst')
+          await pause(scenario === 'just before deadline' ? 59_999 : 100_000, signal);
         blank();
         yield { type: 'output.delta' };
       },

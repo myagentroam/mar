@@ -294,6 +294,53 @@ describe('Code Mode heredocs', () => {
     expect(data(result).output).toContain('U;\r\nliteral\r\n');
   });
 
+  it.each([
+    ["const value = 'open", 'Unterminated string literal.', 'Close the string'],
+    [
+      "const example = '`'; const value = 'open",
+      'Unterminated string literal.',
+      'Close the string'
+    ],
+    ['const value = `prefix${"open', 'Unterminated string literal.', 'Close the string'],
+    ['const value = `open', 'Unterminated template literal.', 'Close the template'],
+    ['const value = `prefix${1', 'Unterminated template literal.', 'Close the template'],
+    ['const value = /open', 'Unterminated regular expression.', 'Close the regular expression'],
+    ['const value = 1; const value = 2;', 'Duplicate lexical declaration.', 'Rename the binding'],
+    [
+      "const value = <<'BLOCK'\nprivate\n BLOCK",
+      'Invalid heredoc at line 1:',
+      'without indentation'
+    ],
+    ['const value = <<EOF\nprivate\nEOF', 'Invalid heredoc at line 1:', 'single-quoted tag']
+  ])('returns a targeted repair without running the cell %#', async (code, title, hint) => {
+    const host = await fixture();
+    const failure = await host
+      .executeTool({ name: 'run_code', arguments: code }, context())
+      .catch((error) => error);
+    expect(failure.publicMessage.startsWith(title)).toBe(true);
+    expect(failure.publicMessage).toContain(hint);
+    expect(failure.publicMessage).toContain('No tools were executed.');
+    expect(failure.publicMessage).not.toContain('private');
+  });
+
+  it.each([
+    'const value = `prefix${',
+    String.raw`const value = "\xgg"`,
+    'const value = /ok/zz;',
+    'const value = 1 / ;',
+    '/* unfinished',
+    'const example = "unexpected end of string"; const broken = ;'
+  ])('does not guess a literal repair from unrelated syntax %#', async (code) => {
+    const host = await fixture();
+    const failure = await host
+      .executeTool({ name: 'run_code', arguments: code }, context())
+      .catch((error) => error);
+    expect(failure.code).toBe('MAR_AGENT_CODE_SYNTAX_ERROR');
+    expect(failure.publicMessage).not.toMatch(
+      /Close the |Rename the binding|Unterminated (string|template) literal/u
+    );
+  });
+
   const syntax = 'MAR_AGENT_CODE_SYNTAX_ERROR';
   const invalid = 'MAR_AGENT_TOOL_INPUT_INVALID';
   it.each([
@@ -426,12 +473,17 @@ describe('Code Mode heredocs', () => {
   });
 
   it.each([
-    ['cmd.replace(/secret\ntest/g, "")', 'unterminated regular expression', 14],
-    ["const x = 'secret", 'unterminated string literal', 11],
-    ['const x = `secret', 'unterminated template literal', 12]
+    [
+      'cmd.replace(/secret\ntest/g, "")',
+      'unterminated regular expression',
+      14,
+      'Close the regular expression'
+    ],
+    ["const x = 'secret", 'unterminated string literal', 11, 'Close the string'],
+    ['const x = `secret', 'unterminated template literal', 12, 'Close the template']
   ] as const)(
     'reports a safe category without echoing the malformed literal %#',
-    async (tail, reason, column) => {
+    async (tail, reason, column, hint) => {
       const host = await fixture();
       const ctx = context();
       const invoke = vi.fn(async () => ({ content: 'ok' }));
@@ -443,12 +495,16 @@ describe('Code Mode heredocs', () => {
         'await tools.run_command({command: cmd});',
         tail
       ].join('\n');
-      await expect(
-        host.executeTool({ name: 'run_code', arguments: code }, ctx)
-      ).rejects.toMatchObject({
+      const failure = await host
+        .executeTool({ name: 'run_code', arguments: code }, ctx)
+        .catch((error) => error);
+      expect(failure).toMatchObject({
         code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
-        publicMessage: `Invalid JavaScript: ${reason}. Line 5, column ${column}. No tools were executed.`
+        publicMessage: expect.stringContaining(
+          `Invalid JavaScript: ${reason}. Line 5, column ${column}. No tools were executed. ${hint}`
+        )
       });
+      expect(failure.publicMessage).not.toMatch(/secret|private/u);
       expect(invoke).not.toHaveBeenCalled();
     }
   );
