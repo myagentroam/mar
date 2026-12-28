@@ -16,7 +16,10 @@ try {
   $reader.BaseStream.Position = $reader.ReadInt32() + 4
   if ($reader.ReadUInt16() -ne 0x8664) { throw 'Expected Windows x64' }
 } finally { $reader.Dispose() }
-if ((Get-Item $app).VersionInfo.ProductVersion.Split('+')[0] -ne $version) { throw 'Wrong installed version' }
+# Electron Builder adds a fourth numeric revision to the Windows product version.
+$installed = (Get-Item $app).VersionInfo.ProductVersion
+if ([version]::Parse($installed).ToString(3) -ne $version) { throw "Expected $version, installed $installed" }
+Write-Host "Verified Windows x64 product version $installed"
 $process = Start-Process $app -PassThru
 try {
   if (!$process.WaitForInputIdle(20000) -or $process.HasExited) { throw 'Failed to start' }
