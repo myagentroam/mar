@@ -50,7 +50,9 @@ People define goals and constraints, make key decisions, and review outcomes. Ag
 
 ## Work Anywhere
 
-**MAR Desktop (experimental)** is currently available only on Windows x64. On other platforms, use the workbench in your browser.
+**We recommend installing MAR as a progressive web app (PWA) on both computers and mobile devices.** Open the workbench in your browser and choose “Install app” or “Add to Home Screen” if available. Otherwise, keep using the workbench in your browser.
+
+**MAR Desktop (experimental)** is a separate app currently available only on Windows x64.
 
 **Your phone is a way to stay involved, not a development machine you need to configure.** Agents run on your work Nodes; your browser is where you check progress, send guidance, and review results. Mobile access is part of the design, not an afterthought: work should not require sitting in front of the machine doing the execution.
 
