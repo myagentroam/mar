@@ -12,6 +12,8 @@ import { createUuid } from '../../util/uuid.js';
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
+import { isHtmlFile, isMarkdownFile } from '../../util/file-preview.js';
+import { needsReadablePreviewCheck } from '../../service/workspace-file-preview-service.js';
 import WorkspaceFileTree from './WorkspaceFileTree.vue';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -55,7 +57,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   refresh: [];
   retryWatch: [];
-  open: [path: string, external: boolean];
+  open: [path: string, external: boolean, render?: 'markdown' | 'html'];
   html: [path: string];
   download: [path: string];
   failure: [error: unknown, action: string];
@@ -173,7 +175,14 @@ async function onFileTreeAction(
       return;
     }
     if (action === 'OPEN_EXTERNAL') {
-      emit('open', node.path, true);
+      // The menu requests a rendered view; modifier-click still opens the editor.
+      const path = node.path;
+      if (!needsReadablePreviewCheck(path)) {
+        if (isMarkdownFile(path)) return emit('open', path, true, 'markdown');
+        if (props.htmlAvailable !== false && isHtmlFile(path))
+          return emit('open', path, true, 'html');
+      }
+      emit('open', path, true);
       return;
     }
     if (action === 'PREVIEW_HTML') {

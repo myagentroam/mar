@@ -1141,6 +1141,7 @@ export function createWorkspaceFileWorkbenchController(options: {
     frames: shallowReadonly(frames),
     suspended: shallowReadonly(suspended),
     suspendForHtml,
+    resumeFromHtml: () => setSuspended(false),
     snapshot,
     draftFor: (identity: string) => drafts.get(identity),
     consumeDraft: (identity: string) => drafts.delete(identity),

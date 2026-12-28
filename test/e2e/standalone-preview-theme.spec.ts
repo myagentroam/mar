@@ -362,89 +362,113 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
   expect(requests).toEqual(['maxWidth=2560&maxHeight=2560', '']);
 });
 
-downloadTest(
-  'Standalone Hosted preview and download share a Relay without HTTP file bodies',
-  async ({ page }) => {
-    await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
-    await page.route('**/api/auth/me', (route) =>
-      route.fulfill({ json: { authenticated: true, userId: 1 } })
-    );
-    const bytes = Buffer.from('Hosted snapshot z\u00e9ro\n');
-    const previous = Buffer.alloc(8192, 65);
-    const filePath = '**/api/nodes/node/conversations/conversation/files/file';
-    const descriptors: Array<{ range?: { offset: number; length: number } }> = [];
-    let carriers = 0;
-    let oldRequests = 0;
-    await page.route(`${filePath}/content**`, (route) => {
-      oldRequests++;
-      return route.abort();
-    });
-    await page.route(`${filePath}/metadata`, (route) =>
-      route.fulfill({
-        json: {
-          id: 'file',
-          conversationId: 'conversation',
-          category: 'UPLOAD',
-          relativePath: 'file.txt',
-          displayName: 'file.txt',
-          mimeType: 'text/plain',
-          size: descriptors.length === 0 ? previous.length : bytes.length,
-          source: 'USER',
-          createdAt: 1,
-          updatedAt: 2
-        }
-      })
-    );
-    await page.route(`${filePath}/stream-ticket`, (route) => {
-      const descriptor = route.request().postDataJSON() as {
-        range?: { offset: number; length: number };
-      };
-      expect(descriptor).not.toHaveProperty('revision');
-      descriptors.push(descriptor);
-      return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
-    });
-    await page.routeWebSocket(/\/api\/relay\/node\?conversationId=conversation$/u, (socket) => {
-      carriers++;
-      const mux = new NodeStreamMux({
-        maxStreams: 2,
-        async send(frame) {
-          socket.send(Buffer.from(frame));
-        },
-        async accept({ kind, grant }) {
-          const descriptor = descriptors[Number(grant)];
-          if (kind !== 'conversation-file-download' || descriptor === undefined) return undefined;
-          return async (stream) => {
-            const { offset, length } = descriptor.range ?? { offset: 0, length: bytes.byteLength };
-            const current = grant === '0' ? previous : bytes;
-            await stream.write(current.subarray(offset, offset + length));
-            await stream.endWrite();
-            for await (const chunk of stream)
-              throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
-          };
-        }
+for (const html of [false, true])
+  downloadTest(
+    html
+      ? 'Standalone conversation HTML attachment stays in the file window'
+      : 'Standalone Hosted preview and download share a Relay without HTTP file bodies',
+    async ({ page }) => {
+      await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
+      await page.route('**/api/auth/me', (route) =>
+        route.fulfill({ json: { authenticated: true, userId: 1 } })
+      );
+      const name = html ? 'note.html' : 'file.txt';
+      const bytes = Buffer.from('Hosted snapshot z\u00e9ro\n');
+      const previous = Buffer.alloc(8192, 65);
+      const filePath = '**/api/nodes/node/conversations/conversation/files/file';
+      const descriptors: Array<{ range?: { offset: number; length: number } }> = [];
+      let carriers = 0;
+      let oldRequests = 0;
+      await page.route(`${filePath}/content**`, (route) => {
+        oldRequests++;
+        return route.abort();
       });
-      socket.onMessage((message) => mux.receive(message));
-      socket.onClose(() => mux.disconnect());
-      socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
-    });
-    await page.goto(
-      `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node&workspaceId=conversation&conversationId=conversation&fileId=file&path=file.txt&mimeType=text/plain&size=${bytes.byteLength}`
-    );
-    await expect(page.locator('.cm-content')).toContainText('Hosted snapshot z\u00e9ro');
-    const downloadEvent = page.waitForEvent('download');
-    await page.getByRole('button', { name: /^(Download file|下载文件)$/iu }).click();
-    const download = await downloadEvent;
-    expect(download.suggestedFilename()).toBe('file.txt');
-    expect(await readFile(await download.path())).toEqual(bytes);
-    expect(descriptors.map((descriptor) => descriptor.range)).toEqual([
-      { offset: 0, length: 4096 },
-      { offset: 0, length: bytes.byteLength },
-      undefined
-    ]);
-    expect(carriers).toBe(1);
-    expect(oldRequests).toBe(0);
-  }
-);
+      await page.route(`${filePath}/metadata`, (route) =>
+        route.fulfill({
+          json: {
+            id: 'file',
+            conversationId: 'conversation',
+            category: html ? 'ATTACHMENT' : 'UPLOAD',
+            relativePath: name,
+            displayName: name,
+            mimeType: html ? 'text/html' : 'text/plain',
+            size: descriptors.length === 0 ? previous.length : bytes.length,
+            source: 'USER',
+            createdAt: 1,
+            updatedAt: 2
+          }
+        })
+      );
+      await page.route(`${filePath}/stream-ticket`, (route) => {
+        const descriptor = route.request().postDataJSON() as {
+          range?: { offset: number; length: number };
+        };
+        expect(descriptor).not.toHaveProperty('revision');
+        descriptors.push(descriptor);
+        return route.fulfill({ json: { ticket: String(descriptors.length - 1) } });
+      });
+      await page.routeWebSocket(/\/api\/relay\/node\?conversationId=conversation$/u, (socket) => {
+        carriers++;
+        const mux = new NodeStreamMux({
+          maxStreams: 2,
+          async send(frame) {
+            socket.send(Buffer.from(frame));
+          },
+          async accept({ kind, grant }) {
+            const descriptor = descriptors[Number(grant)];
+            if (kind !== 'conversation-file-download' || descriptor === undefined) return undefined;
+            return async (stream) => {
+              const { offset, length } = descriptor.range ?? {
+                offset: 0,
+                length: bytes.byteLength
+              };
+              const current = grant === '0' ? previous : bytes;
+              await stream.write(current.subarray(offset, offset + length));
+              await stream.endWrite();
+              for await (const chunk of stream)
+                throw new Error(`Unexpected reverse DATA (${chunk.byteLength} bytes)`);
+            };
+          }
+        });
+        socket.onMessage((message) => mux.receive(message));
+        socket.onClose(() => mux.disconnect());
+        socket.send(Buffer.from(encodeNodeRelayHandshake({ type: 'RELAY_READY' })));
+      });
+      await page.goto(
+        `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node&workspaceId=conversation&conversationId=conversation&fileId=file&path=${name}&mimeType=${html ? 'text/html' : 'text/plain'}&size=${bytes.byteLength}`
+      );
+      await expect(page.locator('.cm-content')).toContainText('Hosted snapshot z\u00e9ro');
+      if (html) {
+        await page
+          .getByRole('button', { name: /Run HTML preview|运行 HTML 预览/ })
+          .click({ timeout: 3000 });
+        await expect(
+          page.frameLocator('.html-preview-frame').frameLocator('iframe').locator('body')
+        ).toContainText('Hosted snapshot', { timeout: 3500 });
+        await expect(
+          page.getByRole('button', { name: /Open in browser|在浏览器中打开/ })
+        ).toHaveCount(0);
+        await page.getByRole('button', { name: /Close preview|关闭预览/ }).click({ timeout: 3000 });
+        await expect(page.locator('.cm-content')).toContainText('Hosted snapshot', {
+          timeout: 3500
+        });
+        expect(oldRequests).toBe(0);
+        return;
+      }
+      const downloadEvent = page.waitForEvent('download');
+      await page.getByRole('button', { name: /^(Download file|下载文件)$/iu }).click();
+      const download = await downloadEvent;
+      expect(download.suggestedFilename()).toBe('file.txt');
+      expect(await readFile(await download.path())).toEqual(bytes);
+      expect(descriptors.map((descriptor) => descriptor.range)).toEqual([
+        { offset: 0, length: 4096 },
+        { offset: 0, length: bytes.byteLength },
+        undefined
+      ]);
+      expect(carriers).toBe(1);
+      expect(oldRequests).toBe(0);
+    }
+  );
 
 for (const width of [1280, 390]) {
   test(`Standalone legacy source remains readable and read-only on a writable Node at ${width}px`, async ({

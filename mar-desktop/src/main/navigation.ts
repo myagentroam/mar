@@ -78,6 +78,17 @@ export function guardNavigation(
   contents.on('did-start-navigation', (event) => {
     if (event.isMainFrame) activation = false;
   });
+  // The issuing document cannot close its hidden reservations after reload or exit.
+  const reservations = new Set<BrowserWindow>();
+  function releaseReservations() {
+    for (const win of reservations) if (!win.isDestroyed()) win.close();
+    reservations.clear();
+  }
+  contents.on('did-navigate', releaseReservations);
+  contents.once('destroyed', releaseReservations);
+  function openBrowser(url: string) {
+    void shell.openExternal(url).catch(() => dialog.showErrorBox(t.browserTitle, t.browserError));
+  }
   contents.setWindowOpenHandler(({ url, frameName, postBody }) => {
     const activated = activation === true || activation === url;
     activation = false;
@@ -86,17 +97,19 @@ export function guardNavigation(
       if (activated && !postBody && URL.canParse(url)) {
         const link = new URL(url);
         if (['https:', 'http:'].includes(link.protocol) && !link.username && !link.password)
-          void shell
-            .openExternal(link.href)
-            .catch(() => dialog.showErrorBox(t.browserTitle, t.browserError));
+          openBrowser(link.href);
       }
+      return { action: 'deny' };
+    }
+    if (!blank && browserPreview(address, url)) {
+      if (activated && !postBody) openBrowser(url);
       return { action: 'deny' };
     }
     return {
       action: 'allow',
       overrideBrowserWindowOptions: {
         autoHideMenuBar: true,
-        show: !fileWindow(frameName),
+        show: !blank && !fileWindow(frameName),
         webPreferences: {
           ...isolated,
           session: contents.session,
@@ -113,19 +126,19 @@ export function guardNavigation(
         : 'file';
     // A user gesture reserves about:blank before the HTTP grant resolves. Intercept
     // only its first navigation, never redirects or later navigation of an editor.
-    if (details.url === 'about:blank' || !details.url) {
-      const pending = win.webContents;
-      pending.once('will-navigate', (event) => {
-        if (!browserPreview(address, event.url)) return;
+    if ((!details.url || details.url === 'about:blank') && !fileWindow(details.frameName)) {
+      reservations.add(win);
+      win.once('closed', () => reservations.delete(win));
+      win.webContents.once('will-navigate', (event) => {
+        if (!reservations.delete(win)) return event.preventDefault();
+        if (!browserPreview(address, event.url)) {
+          if (allowed(event.url)) win.show();
+          else win.close();
+          return;
+        }
         event.preventDefault();
-        void shell.openExternal(event.url).then(
-          () => {
-            if (!win.isDestroyed()) win.close();
-          },
-          () => {
-            if (!win.isDestroyed()) void pending.loadURL(event.url);
-          }
-        );
+        openBrowser(event.url);
+        win.close();
       });
     }
     // Named editors start at about:blank; remote control opens its Console URL directly.

@@ -350,10 +350,23 @@ test('restored unmounted drafts reject close until the user confirms', async ({ 
     await fixture.close();
   }
 });
-for (const width of [1280, 390]) {
-  test(`HTML preview hands off and restores unsaved source at ${width}px`, async ({ page }) => {
+for (const [width, standalone, pwa] of [
+  [1280, false],
+  [390, false],
+  [1280, true, false],
+  [1280, true, true]
+] as const) {
+  test(`HTML preview hands off and restores unsaved source at ${width}px${standalone ? ' in source window' : ''}${pwa ? ' (PWA)' : ''}`, async ({
+    page
+  }) => {
     const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
     try {
+      if (pwa)
+        await page.addInitScript(() => {
+          const original = window.matchMedia.bind(window);
+          window.matchMedia = (query) =>
+            original(query === '(display-mode: standalone)' ? 'all' : query);
+        });
       await page.setViewportSize({ width, height: 800 });
       await page.route('**/api/workspaces/workspace/files/read?*', (route) =>
         route.fulfill({
@@ -372,7 +385,9 @@ for (const width of [1280, 390]) {
       await page.route('**/rendered-html', (route) =>
         route.fulfill({ contentType: 'text/html', body: '<h1>saved disk</h1>' })
       );
-      await page.goto(`${fixture.url}file-tabs.html?html-handoff`);
+      await page.goto(
+        `${fixture.url}file-tabs.html?html-handoff${standalone ? '&source-window' : ''}`
+      );
       await page.locator('#open-html-source').click();
       const editor = page.locator('.cm-content');
       await expect(editor).toBeVisible();
@@ -382,7 +397,8 @@ for (const width of [1280, 390]) {
       await page.keyboard.press('Control+End');
       await page.keyboard.type(' draft');
       await expect(editor).toContainText('draft');
-      if (width < 768) {
+      if (pwa) await page.keyboard.press('Control+Shift+v');
+      else if (width < 768) {
         await page.getByRole('button', { name: 'More file actions' }).click();
         await page.getByRole('menuitem', { name: /Run HTML preview.*saved version/u }).click();
       } else {
@@ -403,6 +419,27 @@ for (const width of [1280, 390]) {
       ).toBeLessThanOrEqual(1);
       if (width === 390)
         await page.screenshot({ path: test.info().outputPath('html-preview-mobile.png') });
+      if (standalone) {
+        expect(page.context().pages()).toHaveLength(1);
+        if (pwa) {
+          await page.evaluate(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture'));
+          await page.route('**/workspaces/workspace/preview-links', (route) =>
+            route.fulfill({ json: { ticket: 'e'.repeat(64) } })
+          );
+          const opened = page.waitForEvent('popup', { timeout: 5000 });
+          await page.getByRole('button', { name: 'Open in browser' }).click({ timeout: 3000 });
+          const browser = await opened;
+          await browser.waitForURL(
+            (url) => url.searchParams.get('__mar_preview') === 'e'.repeat(64),
+            { timeout: 5000 }
+          );
+          await browser.close();
+        }
+        await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+        await expect(editor).toContainText('draft');
+        await expect(page.locator('.html-browser')).toHaveCount(0);
+        return;
+      }
       await page.locator('#snapshot-html-source').click();
       await page.locator('#restore-html-source').click();
       await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);

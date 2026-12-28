@@ -14,6 +14,8 @@ import type { WorkspaceFilePagePort } from '../../model/workspace-file-workbench
 import type { createWorkspaceFileWorkbenchController } from '../../service/workspace-file-workbench-controller.js';
 import WorkspaceTextFilePage from './WorkspaceTextFilePage.vue';
 import WorkspaceFormatFilePage from './WorkspaceFormatFilePage.vue';
+import HtmlPreviewBrowser from './HtmlPreviewBrowser.vue';
+import { workspaceHtmlSite } from '../../service/html-preview-site.js';
 import WorkspaceFileTabs from './WorkspaceFileTabs.vue';
 import WorkspaceGitDiffPage from './WorkspaceGitDiffPage.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
@@ -261,32 +263,43 @@ function isWorkspaceMarkdown(preview: PreviewFrame): boolean {
   );
 }
 
-function openCurrentRenderedPreview(): boolean {
-  if (fileContent.value === undefined) return false;
-  const path = fileContent.value.path;
-  const preview = isMarkdownFile(path) ? 'markdown' : isHtmlFile(path) ? 'html' : undefined;
-  if (preview === undefined || activePreview.value?.repositoryPath !== undefined) return false;
-  if (preview === 'html' && activePreview.value?.worktreePath.value !== undefined) return false;
-  if (
-    preview === 'html' &&
-    props.standaloneFileMode !== true &&
-    (path.startsWith('/') || /^[a-z]:[\\/]/i.test(path) || path.split(/[\\/]/).includes('..'))
-  )
-    return false;
-  if (preview === 'html' && props.standaloneFileMode !== true) {
-    if (props.htmlAvailable === false) return false;
-    suspendFileWindowForHtml(path);
-    return true;
-  }
-  openWorkspaceFileExternal(
-    path,
-    previewTargetLine.value,
-    undefined,
-    preview,
-    activePreview.value?.worktreePath.value,
-    activePreview.value?.repositoryPath
+function canPreviewHtml(frame: PreviewFrame) {
+  const file = frame.fileContent.value;
+  return (
+    props.htmlAvailable !== false &&
+    !frame.historySource &&
+    frame.repositoryPath === undefined &&
+    frame.worktreePath.value === undefined &&
+    file?.encoding === 'utf-8' &&
+    isHtmlFile(file.path) &&
+    !/^(?:[\\/]|[a-z]:)/i.test(file.path) &&
+    !file.path.split(/[\\/]/).includes('..')
   );
+}
+function openCurrentRenderedPreview(): boolean {
+  const frame = activePreview.value;
+  const file = fileContent.value;
+  if (!frame || !file) return false;
+  if (canPreviewHtml(frame)) suspendFileWindowForHtml(file.path);
+  else if (isWorkspaceMarkdown(frame))
+    openWorkspaceFileExternal(
+      file.path,
+      previewTargetLine.value,
+      frame.targetColumn.value,
+      'markdown'
+    );
+  else return false;
   return true;
+}
+
+async function loadWindowHtml(path: string) {
+  const file = fileContent.value;
+  if (!props.nodeId || !props.workspaceId || !file) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+  if (needsReadablePreviewCheck(file.path)) {
+    if (path !== file.path || file.truncated) throw new Error('FILE_PREVIEW_UNAVAILABLE');
+    return { html: file.content };
+  }
+  return { url: workspaceHtmlSite(props.nodeId, props.workspaceId, path) };
 }
 
 function suspendFileWindowForHtml(path: string): void {
@@ -302,7 +315,7 @@ function suspendFileWindowForHtml(path: string): void {
     emit('notice', translate('htmlPreview.saving'), 'info');
     return;
   }
-  emit('openHtmlPreview', path);
+  if (!props.standaloneFileMode) emit('openHtmlPreview', path);
 }
 
 async function canCloseUnmountedTab(id: number): Promise<boolean> {
@@ -445,6 +458,15 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
 
 <template>
   <Teleport to="body">
+    <HtmlPreviewBrowser
+      v-if="standaloneFileMode && fileWindowSuspended && fileContent"
+      in-file-window
+      :key="fileContent.path"
+      :path="fileContent.path"
+      :load="loadWindowHtml"
+      :error-message="filePreviewErrorMessage"
+      @close="fileWorkbench.resumeFromHtml"
+    />
     <WorkspaceFileTabs
       v-if="workspaceFileTabs.length > 0 && !fileWindowSuspended"
       ref="workspaceFileTabsRef"
@@ -516,17 +538,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
             !needsReadablePreviewCheck(preview.fileContent.value.path)
           "
           :markdown-resource-url="preview.markdownResourceUrl"
-          :html="
-            preview.repositoryPath === undefined &&
-            preview.worktreePath.value === undefined &&
-            preview.fileContent.value.encoding === 'utf-8' &&
-            (standaloneFileMode ||
-              (htmlAvailable !== false &&
-                !preview.fileContent.value.path.startsWith('/') &&
-                !/^[a-z]:[\\/]/i.test(preview.fileContent.value.path) &&
-                !preview.fileContent.value.path.split(/[\\/]/).includes('..'))) &&
-            isHtmlFile(preview.fileContent.value.path)
-          "
+          :html="canPreviewHtml(preview)"
           :write-enabled="previewFileWriteEnabled(preview)"
           :save-file="
             (content, expectedRevision) => savePreviewFile(preview, content, expectedRevision)
@@ -560,16 +572,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
               'markdown'
             )
           "
-          @open-html-preview="
-            standaloneFileMode
-              ? openWorkspaceFileExternal(
-                  preview.fileContent.value.path,
-                  undefined,
-                  undefined,
-                  'html'
-                )
-              : suspendFileWindowForHtml(preview.fileContent.value.path)
-          "
+          @open-html-preview="suspendFileWindowForHtml(preview.fileContent.value.path)"
           @navigate-symbol="navigateSymbol"
           @navigate-file="navigateFile"
           @dismiss-navigation="dismissCodeNavigation(preview, $event)"

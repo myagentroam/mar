@@ -351,7 +351,7 @@ createTooltipApp({
           },
           'Resume source directly'
         ),
-        showInspector.value && fileView(),
+        showInspector.value && fileView(query.has('source-window')),
         htmlPath.value &&
           h(WorkspaceHtmlBrowser, {
             nodeId: 'node',

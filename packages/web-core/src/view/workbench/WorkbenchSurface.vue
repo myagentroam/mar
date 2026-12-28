@@ -1281,9 +1281,9 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     :mobile-viewport="page.layout.mobileViewport"
                     @refresh="page.files.workspaceFiles.requestRefresh()"
                     @open="
-                      (path, external) =>
+                      (path, external, render) =>
                         external
-                          ? page.files.openWorkspaceFileExternal(path)
+                          ? page.files.openWorkspaceFileExternal(path, undefined, undefined, render)
                           : page.files.fileWorkbench.openFile(path)
                     "
                     @html="page.aside.openHtmlAside"

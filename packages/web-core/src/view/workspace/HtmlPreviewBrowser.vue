@@ -21,6 +21,7 @@ const props = defineProps<{
   path: string;
   load: HtmlDocumentLoader;
   standalone?: boolean;
+  inFileWindow?: boolean;
   hidden?: boolean;
   download?: ((path: string) => Promise<void>) | undefined;
   errorMessage?: ((error: unknown, path: string) => string) | undefined;
@@ -28,6 +29,11 @@ const props = defineProps<{
 const emit = defineEmits<{ presentation: [value: HtmlPresentation]; close: [] }>();
 const surface = ref<HTMLElement>();
 const downloading = ref(false);
+function closeFilePreview(event: KeyboardEvent) {
+  if (!props.inFileWindow || event.defaultPrevented || event.isComposing || menu.value) return;
+  event.stopPropagation();
+  emit('close');
+}
 function openExternal(url: string) {
   const site = new URL(url);
   site.hash = encodeURIComponent(current.value.hash);
@@ -187,7 +193,7 @@ function loaded(element: HTMLIFrameElement) {
     if (type === 'title' && typeof value === 'string') present(value.slice(0, 256));
     if (type === 'navigate' && typeof value === 'string') void navigate(value);
     if (type === 'dismiss') dismiss();
-    if (type === 'close' && props.standalone) emit('close');
+    if (type === 'close' && (props.standalone || props.inFileWindow)) emit('close');
     if (
       type === 'menu' &&
       !props.hidden &&
@@ -249,7 +255,12 @@ async function toggleFullscreen() {
 void reload();
 </script>
 <template>
-  <section ref="surface" class="html-browser" :class="{ standalone: standalone }">
+  <section
+    ref="surface"
+    class="html-browser"
+    :class="{ standalone, 'in-file-window': inFileWindow }"
+    @keydown.esc="closeFilePreview"
+  >
     <HtmlPreviewToolbar
       :path="current.path"
       :history="history"
@@ -290,6 +301,16 @@ void reload();
         v-tooltip="t('browser.fullscreen')"
         @click="toggleFullscreen"
       />
+      <MarButton
+        v-if="inFileWindow"
+        class="mar-icon-action"
+        text
+        circle
+        icon="close"
+        :aria-label="t('generated.filePreviewDialog.closePreview')"
+        v-tooltip="t('generated.filePreviewDialog.closePreview')"
+        @click="emit('close')"
+      />
     </HtmlPreviewToolbar>
     <p
       v-if="failure"
@@ -328,6 +349,11 @@ void reload();
   min-height: 0;
   flex-direction: column;
   background: var(--mar-ui-bg-panel);
+}
+.in-file-window {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
 }
 .standalone {
   align-self: stretch;

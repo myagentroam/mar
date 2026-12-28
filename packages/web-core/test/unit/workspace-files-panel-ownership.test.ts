@@ -22,6 +22,13 @@ vi.mock('../../src/view/workspace/WorkspaceFileTree.vue?unit-render', async () =
         return () =>
           h('div', [
             slots['read-state']?.(),
+            ...['note.md', 'site.HTM', 'source.ts', '.mar/temp-files/temp.md'].map((path) =>
+              h(
+                'button',
+                { onClick: () => emit('action', 'OPEN_EXTERNAL', { path, kind: 'FILE' }) },
+                path
+              )
+            ),
             h(
               'button',
               {
@@ -37,6 +44,46 @@ vi.mock('../../src/view/workspace/WorkspaceFileTree.vue?unit-render', async () =
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+it('distinguishes standalone rendering from opening a source file in the Files menu', async () => {
+  const files = createWorkspaceFilesController({
+    target: () => ({ nodeId: 'node', workspaceId: 'workspace' }),
+    workspaceName: () => 'Workspace',
+    list: vi.fn(),
+    mutate: vi.fn(),
+    revealLocal: vi.fn(),
+    preflight: vi.fn(),
+    queue: vi.fn(),
+    onFailure: vi.fn(),
+    onWorkspace: vi.fn(),
+    onMutationFailure: vi.fn(),
+    onDeletedSelection: vi.fn(),
+    onRevealSelection: vi.fn()
+  });
+  const open = vi.fn();
+  const view = renderComponent(WorkspaceFilesPanel, {
+    service: files,
+    visible: true,
+    mobileViewport: false,
+    htmlAvailable: true,
+    onOpen: open
+  });
+  try {
+    for (const path of ['note.md', 'site.HTM', 'source.ts', '.mar/temp-files/temp.md'])
+      await trigger(
+        view.findAll('button').find((node) => node.text === path)!,
+        'onClick'
+      );
+    expect(open.mock.calls).toEqual([
+      ['note.md', true, 'markdown'],
+      ['site.HTM', true, 'html'],
+      ['source.ts', true],
+      ['.mar/temp-files/temp.md', true]
+    ]);
+  } finally {
+    view.unmount();
+  }
+});
 
 it.each(['zh-CN', 'en-US'] as const)(
   'projects the host Files Watch state in %s without fetching',
