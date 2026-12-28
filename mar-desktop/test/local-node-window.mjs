@@ -402,10 +402,15 @@ test('local-only installer follows event-first progress, background and removal 
       ).toBeVisible();
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
       await page.screenshot({ path: dir + '/' + locale + '-details.png' });
-      await expect(
-        page.getByRole('button', { name: /编辑设置|Edit settings/ }).locator('svg path')
-      ).toHaveCount(1, { timeout: 700 });
-      await page.getByRole('button', { name: /编辑设置|Edit settings/ }).click({ timeout: 1200 });
+      const editSettings = page.getByRole('button', { name: /编辑设置|Edit settings/ });
+      await expect(editSettings.locator('svg')).toHaveCount(0);
+      const remove = await page.locator('button.remove-node').boundingBox();
+      const repair = await page
+        .getByRole('button', { name: /修复安装|Repair installation/ })
+        .boundingBox();
+      const edit = await editSettings.boundingBox();
+      expect(repair.x - remove.x - remove.width).toBeCloseTo(edit.x - repair.x - repair.width, 0);
+      await editSettings.click({ timeout: 1200 });
       await expect(page.locator('button[type=submit]')).toBeDisabled();
       await page.locator('form > button').click();
       await expect(page.locator('button[type=submit]')).toBeEnabled();

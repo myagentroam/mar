@@ -106,9 +106,6 @@ footer {
 #setup footer button:not(.setup-nodes) {
   min-width: 64px;
 }
-.mar-ui-dialog__footer .remove-node {
-  margin-inline-end: auto;
-}
 #setup footer .setup-nodes {
   margin-inline-end: auto;
   padding-inline: 0;

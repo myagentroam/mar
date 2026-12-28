@@ -526,8 +526,7 @@ export async function renderNodes(
         actions.push(h(MarButton, { type: 'primary', onClick: () => act('retry') }, () => t.retry));
       if (state.server === r.server)
         actions.push(h(MarButton, { onClick: () => act('repair') }, () => t.repair));
-      if (r.nodeId)
-        actions.push(h(MarButton, { icon: 'edit', onClick: () => go('edit', id) }, () => t.edit));
+      if (r.nodeId) actions.push(h(MarButton, { onClick: () => go('edit', id) }, () => t.edit));
       actions.unshift(
         h(
           MarButton,
