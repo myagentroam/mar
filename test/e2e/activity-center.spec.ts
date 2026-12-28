@@ -1216,6 +1216,12 @@ async function loadOfficialBot(page: Page, scale?: number, query = 'empty-activi
       ])
     })
   );
+  await page.route(isGrowthWindow, (route) => {
+    const to = Number(new URL(route.request().url()).searchParams.get('to'));
+    return route.fulfill({
+      json: { asOf: to, availableFrom: to - 30 * 86400000, selected: { totalTokens: '0' } }
+    });
+  });
   await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&preview=run&${query}`);
   if (scale)
     await page.route('**/api/experimental/apps/bot/settings', (route) =>
@@ -1235,7 +1241,12 @@ async function activateBot(page: Page, preview: boolean) {
       accountScope: 'test',
       workbench: {
         getState: () => ({ locale: new URLSearchParams(location.search).get('locale') }),
-        subscribe: () => {}
+        subscribe: (update: (state: unknown) => void) =>
+          window.addEventListener(
+            'switch-bot-tab',
+            () => update({ locale: 'en-US', mobile: true }),
+            { signal: controller.signal }
+          )
       }
     });
     window.addEventListener('end-preview', () => controller.abort(), { once: true });
@@ -1250,7 +1261,7 @@ for (const scale of [1, 3])
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await loadOfficialBot(page, scale);
     const pet = page.locator('[data-mar-bot] #pet');
-    const bubble = page.locator('[data-mar-bot] output');
+    const panel = page.locator('[data-mar-bot] #inbox');
     await expect(pet).toHaveCSS('width', `${112 * scale}px`);
     const box = (await pet.boundingBox())!;
     await page.evaluate(() => {
@@ -1265,30 +1276,38 @@ for (const scale of [1, 3])
     await expect(page.locator('#under-bot')).toHaveText('!', { timeout: 1500 });
     await page.touchscreen.tap(x, box.y + 13 * scale);
     await expect(page.locator('#under-bot')).toHaveText('!!');
-    await expect(bubble).toBeHidden();
+    await expect(panel).toBeHidden();
     const y = box.y + 48 * scale;
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x - 80, y - 20);
     await page.mouse.up();
-    await expect(bubble).toBeHidden();
+    await expect(panel).toBeHidden();
     await page.reload();
     await activateBot(page, false);
     await expect(pet).toHaveCSS('width', `${112 * scale}px`);
     expect(await pet.boundingBox()).toMatchObject({ x: box.x - 80, y: box.y - 20 });
     await page.mouse.click(x - 80, y - 20);
-    await expect(bubble).toBeVisible();
+    await expect(panel).toBeVisible();
     await pet.press('Escape');
-    await expect(bubble).toBeHidden();
+    await expect(panel).toBeHidden();
     await pet.press('Enter');
-    await expect(bubble).toBeVisible();
+    await expect(panel).toBeVisible();
   });
+
+// The initial growth settlement and today's statistics share one API.
+function isGrowthWindow(url: URL) {
+  const from = Number(url.searchParams.get('from'));
+  const to = Number(url.searchParams.get('to'));
+  return url.pathname === '/api/me/usage/overview' && to - from === 30 * 86400000;
+}
 
 test('Official Bot shows cached usage while refreshing and retains it after a failed refresh', async ({
   page
 }) => {
   await page.setViewportSize({ width: 1100, height: 780 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install({ time: new Date(2026, 0, 5, 10) });
   const pending = Promise.withResolvers<void>();
   let calls = 0;
   await page.route('**/api/me/usage/overview?*', async (route) => {
@@ -1296,7 +1315,7 @@ test('Official Bot shows cached usage while refreshing and retains it after a fa
     if (n === 2) await pending.promise;
     if (n === 3) return route.fulfill({ status: 503 });
     if (n === 4)
-      return route.fulfill({ json: { last24Hours: { requests: '0', unknownRequests: '0' } } });
+      return route.fulfill({ json: { selected: { requests: '0', unknownRequests: '0' } } });
     const row = {
       requests: n === 5 ? '0' : '38',
       unknownRequests: '0',
@@ -1306,7 +1325,7 @@ test('Official Bot shows cached usage while refreshing and retains it after a fa
     };
     await route.fulfill({
       json: {
-        last24Hours: row,
+        selected: row,
         last7Days: { ...row, totalTokens: '12469738', cacheReadTokens: '802' }
       }
     });
@@ -1314,11 +1333,15 @@ test('Official Bot shows cached usage while refreshing and retains it after a fa
   await loadOfficialBot(page);
   const bot = page.locator('[data-mar-bot]');
   const pet = bot.locator('#pet'),
-    bubble = bot.locator('output');
+    bubble = bot.locator('#inbox .stats');
   const refresh = bubble.getByRole('progressbar');
   await pet.click();
   await expect(bubble).toContainText('1.83M');
   await expect(bubble).toContainText('12.5M');
+  await pet.click();
+  await pet.click();
+  expect(calls).toBe(1);
+  await page.clock.fastForward(600_001);
   await pet.click();
   await pet.click();
   try {
@@ -1332,24 +1355,27 @@ test('Official Bot shows cached usage while refreshing and retains it after a fa
   }
   await expect(bubble).toContainText('1.95M');
   await expect(refresh).toHaveCount(0);
+  await page.clock.fastForward(600_001);
   await pet.click();
   await pet.click();
   await expect(bubble).toContainText('Refresh failed');
   await expect(bubble).toContainText('1.95M');
+  await page.clock.fastForward(600_001);
   await pet.click();
   await pet.click();
   await expect(bubble).toContainText('Refresh failed', { timeout: 1500 });
   await expect(bubble).toContainText('1.95M');
   await expect(bubble).toContainText('12.5M');
+  await page.clock.fastForward(600_001);
   await pet.click();
   await pet.click();
-  await expect(bubble.locator('span')).toHaveText(['24h', '—', '—', '7d', '—', '—']);
+  await expect(bubble.locator('span')).toHaveText(['Today', '—', '—', '7 days', '—', '—']);
   await expect(bubble).not.toContainText('Refresh failed');
   expect(calls).toBe(5);
 });
 
 test('Official Bot retries stalled usage and rounds across token units', async ({ page }) => {
-  await page.clock.install();
+  await page.clock.install({ time: new Date(2026, 0, 5, 10) });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const stall = Promise.withResolvers<void>();
   let calls = 0;
@@ -1366,26 +1392,126 @@ test('Official Bot retries stalled usage and rounds across token units', async (
       totalTokens: n === 2 ? '12500' : '999500000'
     };
     await route.fulfill({
-      json: { last24Hours: row, last7Days: { ...row, totalTokens: '1250000000' } }
+      json: { selected: row, last7Days: { ...row, totalTokens: '1250000000' } }
     });
   });
   await loadOfficialBot(page);
   const pet = page.locator('[data-mar-bot] #pet'),
-    bubble = page.locator('[data-mar-bot] output');
+    bubble = page.locator('[data-mar-bot] #inbox .stats');
   await pet.click();
   try {
     await expect.poll(() => calls).toBe(1);
     await page.clock.fastForward(5500);
     await expect(bubble).toContainText('Usage unavailable', { timeout: 1200 });
+    await page.clock.fastForward(600_001);
     await pet.click();
     await pet.click();
-    await expect(bubble.locator('span')).toHaveText(['24h', '12.5K', '—', '7d', '1.25B', '—']);
+    await expect(bubble.locator('span')).toHaveText([
+      'Today',
+      '12.5K',
+      '—',
+      '7 days',
+      '1.25B',
+      '—'
+    ]);
+    await page.clock.fastForward(600_001);
     await pet.click();
     await pet.click();
     await expect(bubble.locator('span').nth(1)).toHaveText('1B');
   } finally {
     stall.resolve();
   }
+});
+
+test('Official Bot keeps its right-edge position inside a native notification', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 960, height: 740 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await loadOfficialBot(page, 1);
+  const pet = page.locator('[data-mar-bot] #pet');
+  const before = (await pet.boundingBox())!;
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  const bubble = page.locator('[data-mar-bot] output');
+  await expect(bubble).toBeVisible();
+  await expect.poll(() => pet.boundingBox(), { timeout: 1500 }).toEqual(before);
+  await expect(bubble).toBeInViewport({ ratio: 1 });
+  await bubble.locator('button').click();
+  await expect(bubble).toBeHidden();
+  expect(await pet.boundingBox()).toEqual(before);
+});
+
+const resizeBotViewport = (page: Page, height: number, offsetTop: number) =>
+  page.evaluate(
+    ([height, offsetTop]) => {
+      Object.defineProperties(visualViewport!, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: offsetTop }
+      });
+      visualViewport!.dispatchEvent(new Event('resize'));
+      visualViewport!.dispatchEvent(new Event('scroll'));
+    },
+    [height, offsetTop]
+  );
+
+test('Official Bot restores its saved anchor after visual viewport changes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.addInitScript(() =>
+    localStorage.setItem('mar-bot:test:bot', JSON.stringify({ x: 270, y: 650 }))
+  );
+  await loadOfficialBot(page, 1);
+  const pet = page.locator('[data-mar-bot] #pet');
+  const before = (await pet.boundingBox())!;
+  expect(before).toMatchObject({ x: 270, y: 650 });
+  await resizeBotViewport(page, 420, 50);
+  await expect.poll(async () => (await pet.boundingBox())!.y, { timeout: 1500 }).toBe(374);
+  await page.getByRole('button', { name: 'Preview notification' }).click();
+  const bubble = page.locator('[data-mar-bot] output');
+  await expect(bubble).toBeVisible();
+  const box = (await bubble.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(50);
+  expect(box.y + box.height).toBeLessThanOrEqual(470);
+  await resizeBotViewport(page, 800, 0);
+  await expect.poll(() => pet.boundingBox()).toEqual(before);
+});
+
+test('Official Bot fits a short visual viewport and restores its configured size', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await loadOfficialBot(page, 3);
+  const pet = page.locator('[data-mar-bot] #pet');
+  await expect(pet).toHaveCSS('height', '288px');
+  const before = await pet.boundingBox();
+  await resizeBotViewport(page, 240, 60);
+  await expect(pet).toHaveCSS('height', '192px', { timeout: 1500 });
+  const box = (await pet.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(60);
+  expect(box.y + box.height).toBeLessThanOrEqual(300);
+  await resizeBotViewport(page, 800, 0);
+  await expect.poll(() => pet.boundingBox()).toEqual(before);
+});
+
+test('Official Bot measures the new mobile composer after a tab switch', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await loadOfficialBot(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('switch-bot-tab'));
+    const host = document.createElement('div');
+    host.className = 'composer-host';
+    host.innerHTML =
+      '<div class="composer" style="position:fixed;bottom:0;height:120px;width:100%;box-sizing:border-box"></div>';
+    document.body.append(host);
+  });
+  const pet = page.locator('[data-mar-bot] #pet');
+  const top = async () => (await pet.boundingBox())!.y;
+  await expect.poll(top, { timeout: 1500 }).toBe(576);
+  await resizeBotViewport(page, 681, 0);
+  await expect.poll(top).toBe(576);
+  await resizeBotViewport(page, 679, 0);
+  await expect.poll(top).toBe(575);
+  await resizeBotViewport(page, 800, 0);
+  await expect.poll(top).toBe(576);
 });
 
 test('Official Bot redirects only current notification previews and releases the page on abort', async ({
@@ -1438,7 +1564,7 @@ test('Official Bot wraps text previews on narrow screens and omits empty message
   await expect(page.locator('[data-bot-preview]')).toHaveCount(0);
 });
 
-test('Official Bot prioritizes unread notifications and returns to usage after read confirmation', async ({
+test('Official Bot prioritizes unread notifications and returns to recent runs after read confirmation', async ({
   page
 }) => {
   await page.setViewportSize({ width: 360, height: 680 });
@@ -1446,15 +1572,20 @@ test('Official Bot prioritizes unread notifications and returns to usage after r
   let usage = 0;
   await page.route('**/api/me/usage/overview?*', (route) => {
     usage++;
-    return route.fulfill({ json: { last24Hours: {}, last7Days: {} } });
+    return route.fulfill({
+      json: {
+        selected: { requests: '0', unknownRequests: '0' },
+        last7Days: { requests: '0', unknownRequests: '0' }
+      }
+    });
   });
   await loadOfficialBot(page, undefined, 'priority-notifications&one-notification');
   const bot = page.locator('[data-mar-bot]');
   const pet = bot.locator('#pet');
   const badge = bot.locator('#mail');
-  await expect(badge).toHaveText('2');
+  await expect(badge).toHaveAttribute('aria-label', 'Unread notifications 2');
   await pet.click();
-  const panel = bot.getByRole('region', { name: 'Unread notifications' });
+  const panel = bot.getByRole('region', { name: 'MAR Bot' });
   await expect(panel).toBeInViewport({ ratio: 1 });
   await expect(panel.locator('article button')).toHaveCount(2);
   const first = panel.locator('article button').first();
@@ -1463,23 +1594,25 @@ test('Official Bot prioritizes unread notifications and returns to usage after r
   await expect(page.locator('output[aria-label="Opened target"]')).toHaveText(
     'urgent-notification'
   );
-  await expect(badge).toHaveText('2');
+  await expect(badge).toHaveAttribute('aria-label', 'Unread notifications 2');
   await page.getByText('Confirm notification read').click();
-  await expect(badge).toHaveText('1');
+  await expect(badge).toHaveAttribute('aria-label', 'Unread notifications 1');
   await badge.click();
-  await expect(panel.locator('article button')).toHaveCount(1);
-  await expect(panel.locator('article em')).toHaveCount(0);
+  await expect(panel.locator('article:not(.past) button')).toHaveCount(1);
+  await expect(panel.locator('article.past button')).toContainText('Urgent workbench notification');
+  await expect(panel.locator('article.past em')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
-  expect(usage).toBe(0);
+  await expect.poll(() => usage).toBe(1);
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
   await expect(badge).toBeHidden();
   await pet.press('Enter');
-  await expect(bot.locator('output')).toContainText('24h');
+  await expect(panel.locator('nav button').last()).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.stats')).toContainText('Today');
   expect(usage).toBe(1);
 });
 
-test('Official Bot caps the badge and dismisses a scrolling inbox when all items are read', async ({
+test('Official Bot caps the unread count and retains a scrolling history when all items are read', async ({
   page
 }) => {
   await page.setViewportSize({ width: 320, height: 540 });
@@ -1487,9 +1620,11 @@ test('Official Bot caps the badge and dismisses a scrolling inbox when all items
   const bot = page.locator('[data-mar-bot]');
   const badge = bot.locator('#mail');
   const panel = bot.locator('#inbox');
-  await expect(badge).toHaveText('99+');
+  await expect(badge).toHaveAttribute('aria-label', 'Unread notifications 99+');
   await badge.click();
-  await expect(panel.locator('header b')).toHaveText('120');
+  await expect(badge).toHaveText('!');
+  await expect(panel.locator('header b').first()).toHaveText('99+');
+  await expect(panel.locator('article button')).toHaveCount(120);
   await expect(panel).toBeInViewport({ ratio: 1 });
   await panel.locator('article button').last().scrollIntoViewIfNeeded();
   await expect(panel.locator('article button').last()).toBeInViewport();
@@ -1498,6 +1633,9 @@ test('Official Bot caps the badge and dismisses a scrolling inbox when all items
   await bot.locator('#pet').press('Enter');
   await expect(panel).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
+  await expect(panel.locator('article.past')).toHaveCount(120);
+  await expect(panel.locator('header b').first()).toBeHidden();
+  await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
   await expect(badge).toBeHidden();
   await expect(bot.locator('#pet')).toHaveAccessibleName(/View usage/);
@@ -1507,15 +1645,15 @@ test('Official Bot shares the unread count across preview, badge and inbox', asy
   await loadOfficialBot(page, undefined, 'one-notification');
   const bot = page.locator('[data-mar-bot]');
   const mail = bot.locator('#mail');
-  await expect(mail).toHaveText('1');
+  await expect(mail).toHaveAttribute('aria-label', 'Unread notifications 1');
   await page.getByRole('button', { name: 'Preview notification' }).click();
   const preview = bot.locator('output button');
   await expect(preview.locator('b')).toHaveText('2');
   await preview.press('Escape');
   await expect(bot.locator('#pet')).toBeFocused();
-  await expect(mail).toHaveText('2');
+  await expect(mail).toHaveAttribute('aria-label', 'Unread notifications 2');
   await bot.locator('#pet').press('Enter');
-  await expect(bot.locator('#inbox header b')).toHaveText('2');
+  await expect(bot.locator('#inbox header b').first()).toHaveText('2');
   await expect(bot.locator('output')).toBeHidden();
   await expect(mail).toBeHidden();
 });
@@ -1533,7 +1671,7 @@ test('Official Bot dismisses the inbox on the first Escape after switching from 
   await page.keyboard.press('Escape');
   await expect(bot.locator('#inbox')).toBeHidden();
   await expect(bot.locator('#pet')).toBeFocused();
-  await expect(bot.locator('#mail')).toHaveText('1');
+  await expect(bot.locator('#mail')).toHaveAttribute('aria-label', 'Unread notifications 1');
 });
 
 test('Official Bot keeps keyboard navigation in the inbox when its native preview expires', async ({
@@ -1598,10 +1736,13 @@ test('Official Bot keeps the focused notification across read confirmations', as
   await page
     .getByText('Confirm notification read')
     .evaluate((button) => (button as HTMLButtonElement).click());
-  await expect(buttons).toHaveCount(1);
-  await expect(buttons).toBeFocused({ timeout: 1200 });
+  await expect(bot.locator('article.past')).toHaveCount(1);
+  await expect(buttons.first()).toBeFocused({ timeout: 1200 });
   await page.evaluate(() => window.dispatchEvent(new Event('fixture:read-all')));
-  await expect(bot.locator('#inbox')).toHaveCount(0);
+  await expect(bot.locator('article.past')).toHaveCount(2);
+  await expect(buttons.first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(bot.locator('#inbox')).toBeHidden();
   await expect(bot.locator('#pet')).toBeFocused();
 });
 
