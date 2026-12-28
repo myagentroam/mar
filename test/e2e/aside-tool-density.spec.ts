@@ -51,16 +51,23 @@ for (const width of [1440, 390]) {
     );
     await page.goto('/console');
     await page.getByRole('button', { name: '进入控制台' }).click();
-    await page.getByRole('button', { name: '工作', exact: true }).click();
+    await page
+      .getByRole('button', { name: width < 768 ? '展开侧栏' : '工作', exact: true })
+      .click();
     await page
       .locator('.workspace-tree')
       .getByRole('button', { name: /node-1/ })
       .click();
     await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
-    if (width < 768)
-      await page.getByRole('button', { name: '打开辅助工作面', exact: true }).click();
-
     const aside = page.locator('.workbench-aside');
+    await expect(aside).toBeAttached();
+    if (width < 768) {
+      await expect(aside.locator('.workspace-file-tree')).toHaveCount(0);
+      await page.getByRole('button', { name: '打开辅助工作面', exact: true }).click();
+    }
+
+    await expect(aside.locator('.workspace-search-panel')).toBeVisible();
+    await expect(aside.locator('.file-explorer')).toHaveCount(0);
     for (const theme of ['daylight', 'dark']) {
       await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme);
       for (const [label, selector] of [
@@ -84,9 +91,12 @@ for (const width of [1440, 390]) {
         expect(gap, `${label}/${theme}`).toBeGreaterThanOrEqual(0);
         expect(gap, `${label}/${theme}`).toBeLessThanOrEqual(8);
         if (label === '搜索') {
-          await expect(toolbar).toHaveCSS('height', '30px');
+          await expect(toolbar).toHaveCSS('height', width < 768 ? '32px' : '30px');
           const content = aside.locator('.content-search-toolbar');
           await expect(content).toBeVisible();
+          const query = content.locator('input').first();
+          if (theme === 'daylight') await query.fill('retained query');
+          else await expect(query).toHaveValue('retained query');
           const contentGap = (await content.boundingBox())!.y - (bounds!.y + bounds!.height);
           expect(contentGap).toBeGreaterThanOrEqual(0);
           expect(contentGap).toBeLessThanOrEqual(8);

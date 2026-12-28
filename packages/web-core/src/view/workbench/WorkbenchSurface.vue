@@ -612,6 +612,18 @@ const searchVisible = computed(() => {
     active.id === 'search'
   );
 });
+// Restore only the visible tool. Once opened, keep its local input and scroll
+// state across Aside switches, but never carry a visit into another workspace.
+const filesVisited = ref(false);
+const searchVisited = ref(false);
+watch(
+  [() => props.page.selection.activeWorkspaceTabId, filesVisible, searchVisible],
+  ([id, files, search], [previous]) => {
+    filesVisited.value = files || (id === previous && filesVisited.value);
+    searchVisited.value = search || (id === previous && searchVisited.value);
+  },
+  { immediate: true }
+);
 onMounted(() => props.page.files.mountSurface());
 onBeforeUnmount(() => props.page.files.unmountSurface());
 const cleanupTarget = ref<{ readonly nodeId: string; readonly workspace: Workspace }>();
@@ -1271,7 +1283,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                   />
                   <WorkspaceFilesPanel
                     :html-available="htmlAvailable"
-                    v-if="tool === 'files' && page.selection.workspaceTarget !== undefined"
+                    v-if="
+                      tool === 'files' &&
+                      filesVisited &&
+                      page.selection.workspaceTarget !== undefined
+                    "
                     v-show="filesVisible"
                     :key="`${page.selection.workspaceTarget.nodeId}:${page.selection.workspaceTarget.workspaceId}`"
                     :ref="(instance) => page.files.setWorkspaceFilesPanel(instance as never)"
@@ -1298,7 +1314,11 @@ onBeforeUnmount(mobileToolsFocus.dispose);
                     @retry-watch="page.application.retryWorkspaceWatch"
                   />
                   <WorkspaceSearchPanel
-                    v-if="tool === 'search' && page.selection.workspaceTarget !== undefined"
+                    v-if="
+                      tool === 'search' &&
+                      searchVisited &&
+                      page.selection.workspaceTarget !== undefined
+                    "
                     :key="`${page.selection.workspaceTarget.nodeId}:${page.selection.workspaceTarget.workspaceId}`"
                     :ref="(instance) => page.files.setWorkspaceSearchPanel(instance as never)"
                     :visible="searchVisible"

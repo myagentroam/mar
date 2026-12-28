@@ -32,6 +32,8 @@ const filterQuery = ref('');
 const nodeTreeElement = ref<HTMLElement>();
 const animateBranches = ref(false);
 const movingBranches = new Set<Element>();
+// Avoid flushing the workbench layout while Vue is still switching tabs.
+const nativeBranchHeight = globalThis.CSS?.supports('interpolate-size: allow-keywords');
 let pendingReveal = false;
 
 function enableBranchMotion(): void {
@@ -45,17 +47,19 @@ function enterBranch(element: Element): void {
   branch.inert = false;
   if (!animateBranches.value) return;
   movingBranches.add(branch);
-  branch.style.setProperty('--workspace-branch-height', `${branch.scrollHeight}px`);
+  if (!nativeBranchHeight)
+    branch.style.setProperty('--workspace-branch-height', `${branch.scrollHeight}px`);
 }
 
 function leaveBranch(element: Element): void {
   const branch = element as HTMLElement;
   if (animateBranches.value) {
     movingBranches.add(branch);
-    branch.style.setProperty(
-      '--workspace-branch-height',
-      `${branch.getBoundingClientRect().height}px`
-    );
+    if (!nativeBranchHeight)
+      branch.style.setProperty(
+        '--workspace-branch-height',
+        `${branch.getBoundingClientRect().height}px`
+      );
   }
   branch.inert = true;
 }
@@ -1009,6 +1013,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .workspace-branch-enter-active,
 .workspace-branch-leave-active {
+  interpolate-size: allow-keywords;
   overflow: hidden;
   transition: height var(--mar-motion-duration-collapse) var(--mar-motion-easing-collapse);
 }
@@ -1020,7 +1025,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .workspace-branch-enter-to,
 .workspace-branch-leave-from {
-  height: var(--workspace-branch-height);
+  height: var(--workspace-branch-height, auto);
 }
 
 @media (prefers-reduced-motion: reduce) {

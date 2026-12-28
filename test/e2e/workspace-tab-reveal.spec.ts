@@ -93,6 +93,9 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       await expect(row).toBeInViewport();
       await expect.poll(branchesReady).toBe(true);
     }
+    const nativeHeight = await page.evaluate(() =>
+      CSS.supports('interpolate-size: allow-keywords')
+    );
     const automatic = await measurements();
     const transitions = await page.evaluate(
       () => (window as unknown as { branchTransitions: BranchTransition[] }).branchTransitions
@@ -101,8 +104,11 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       expect(automatic).toEqual({ height: 0, bounds: 0 });
       expect(transitions).toEqual([]);
     } else {
-      expect(automatic.height).toBeGreaterThan(0);
-      expect(automatic.bounds).toBeGreaterThan(0);
+      if (nativeHeight) expect(automatic).toEqual({ height: 0, bounds: 0 });
+      else {
+        expect(automatic.height).toBeGreaterThan(0);
+        expect(automatic.bounds).toBeGreaterThan(0);
+      }
       expect(transitions.some(({ start, end }) => start < end)).toBe(true);
       expect(transitions.some(({ start, end }) => start > end)).toBe(true);
       for (const { start, middle, end, inert } of transitions) {
@@ -125,7 +131,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await target.focus();
     await expect(target).toBeFocused();
     const explicit = await measurements();
-    if (reducedMotion === 'reduce') expect(explicit).toEqual({ height: 0, bounds: 0 });
+    if (reducedMotion === 'reduce' || nativeHeight)
+      expect(explicit).toEqual({ height: 0, bounds: 0 });
     else {
       expect(explicit.height).toBeGreaterThan(automatic.height);
       expect(explicit.bounds).toBeGreaterThan(automatic.bounds);

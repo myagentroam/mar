@@ -185,6 +185,8 @@ test('Ctrl+Shift+F searches Workspace file contents and jumps to matching lines'
   await expect(preview.locator('.cm-content')).toContainText('export {}');
   await expect(preview.locator('.cm-activeLine')).toContainText('const 中文内容 = true;');
   expect(relay().descriptors.at(-1)?.resource.path).toBe('src/main.ts');
+  await expect(page.locator('.workbench-aside .workspace-search-panel')).toBeVisible();
+  await expect(page.locator('.workbench-aside .file-explorer')).toHaveCount(0);
 });
 test('Text files default to read-only and support editing, saving, replacement, symbols, and unsaved-close confirmation', async ({
   page,
@@ -751,6 +753,8 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  // Quick Open reveals the target in the tree, but never switches Aside tools.
+  await page.locator('.workbench-aside').getByRole('tab', { name: '文件', exact: true }).click();
   await page.keyboard.press('Control+Shift+O');
   const dialog = page.getByRole('dialog', { name: '快速打开' });
   await expect(dialog.getByLabel('快速打开')).toBeFocused();

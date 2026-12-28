@@ -888,6 +888,49 @@ describe('Workbench surface composition behavior', () => {
     }
   });
 
+  it('retains a visited search panel only for the current workspace', async () => {
+    const page = extendPage(pageFixture(), {
+      resources: {
+        workspaceHost: { connected: true },
+        selectedWorkspace: { id: 'one', kind: 'DIRECTORY' },
+        workspaceKindLabel: () => '',
+        workspaceBranchLabel: () => ''
+      },
+      selection: { workspaceTabLabel: () => 'Workspace' },
+      aside: {
+        asideState: {
+          tools: ['files', 'search'],
+          sessions: [],
+          active: { kind: 'tool', id: 'search' }
+        }
+      },
+      files: { filesReady: true, contentSearchReady: true }
+    });
+    installMainPane(page);
+    const view = renderComponent(Surface, { page });
+    const search = () =>
+      view.findAll('div').find((node) => node.props.class === 'workspace-search-panel');
+    try {
+      await flushComponent();
+      const first = search();
+      expect(first).toBeDefined();
+      const initial = page.aside.asideState;
+      page.aside.asideState = { ...initial, active: { kind: 'tool', id: 'files' } };
+      await flushComponent();
+      expect(search() === first).toBe(true);
+      page.selection.workspaceTarget = { nodeId: 'node', workspaceId: 'two' };
+      page.selection.activeWorkspaceTabId = 'two';
+      await flushComponent();
+      expect(search()).toBeUndefined();
+      page.aside.asideState = initial;
+      await flushComponent();
+      expect(search()).toBeDefined();
+      expect(search() === first).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it.each([
     ['search', 'aside', 'success'],
     ['search', 'aside', 'failure'],
