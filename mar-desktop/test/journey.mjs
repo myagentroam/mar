@@ -480,7 +480,20 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     ),
     0
   );
-  if (process.platform === 'win32') await expect.poll(() => offset(page)).toBe(32);
+  const captionMenu = page.locator('.mar-caption-menu');
+  if (process.platform === 'win32') {
+    await expect.poll(() => offset(page)).toBe(32);
+    await page.bringToFront();
+    await captionMenu.click({ timeout: 3000 });
+    const menu = await activeMenu();
+    const opening = client.waitForEvent('window', { timeout: 5000 });
+    await menu.getByRole('menuitem', { name: menuLabels[0] }).click({ timeout: 3000 });
+    const setup = await opening;
+    await setup.waitForURL((u) => u.hash === '#setup', { timeout: 5000 });
+    await expect(setup.getByRole('dialog')).toBeVisible();
+    await setup.keyboard.press('Escape');
+    await expect.poll(() => setup.isClosed()).toBe(true);
+  }
   await page.evaluate(() => {
     window.marDesktop.overlay(true);
     window.marDesktop.appearance({
@@ -493,6 +506,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
   });
   await expect.poll(() => offset(page)).toBe(0);
+  await expect(captionMenu).toHaveCount(0);
   if (process.platform === 'win32') {
     const top = await page.evaluate(() => {
       const dialog = document.createElement('dialog');
@@ -788,7 +802,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     history.pushState(null, '', '/share/sample');
   });
   if (process.platform === 'win32') await expect.poll(() => offset(page)).toBe(32);
+  await expect(captionMenu).toHaveCount(0);
   await page.evaluate(() => history.replaceState(null, '', '/console'));
+  if (process.platform === 'win32') await expect(captionMenu).toBeVisible();
   const resetOpening = client.waitForEvent('window', { timeout: 5000 });
   await page.evaluate(() => window.marDesktop.showDownloads());
   const reset = await resetOpening;

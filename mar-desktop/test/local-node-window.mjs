@@ -494,7 +494,7 @@ test('Desktop owns local node shortcuts without a Web hook', async (t) => {
     content: `{
     const process={isMainFrame:true,platform:'win32',arch:location.search.includes('arm')?'arm64':'x64',argv:['--mar-origin=https://desktop.test/']};
     window.opens=0;
-    const require=()=>({contextBridge:{exposeInMainWorld:(key,value)=>window[key]=value},webFrame:{insertCSS(){}},ipcRenderer:{on(){},send(channel){if(channel==='desktop:nodes') window.opens++}}});
+    const require=()=>({contextBridge:{exposeInMainWorld:(key,value)=>window[key]=value},webFrame:{getZoomFactor:()=>1,insertCSS(){}},ipcRenderer:{on(){},send(channel){if(channel==='desktop:nodes') window.opens++}}});
     ${preload}
   }`
   });
@@ -559,10 +559,15 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
     deviceScaleFactor: 1.75
   });
   const preload = await readFile(new URL('../dist/remote.cjs', import.meta.url), 'utf8');
+  await page.route('https://mar.test/console', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html>' })
+  );
+  await page.goto('https://mar.test/console');
   const html = await readFile(new URL('../../mar-web-console/index.html', import.meta.url), 'utf8');
   await page.setContent(html.replace(/<script type="module".*?<\/script>/, ''));
   await page.evaluate((code) => {
     const webFrame = {
+      getZoomFactor: () => 1,
       insertCSS(css) {
         const style = document.createElement('style');
         style.textContent = css;
@@ -574,22 +579,52 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
       }
     };
     new Function('process', 'require', code)(
-      { isMainFrame: true, platform: 'win32', argv: [] },
+      { isMainFrame: true, platform: 'win32', argv: ['--mar-origin=https://mar.test/'] },
       () => ({
         webFrame,
+        contextBridge: { exposeInMainWorld() {} },
         ipcRenderer: {
+          send(channel, ...args) {
+            if (channel === 'desktop:menu') window.sentMenu = args;
+          },
           on(channel, fn) {
             if (channel === 'desktop:caption')
-              window.caption = (height, zoom) => fn({}, height, zoom);
+              window.caption = (height, zoom, enabled = true) => fn({}, height, zoom, enabled);
           }
         }
       })
     );
   }, preload);
+  const more = page.getByRole('button', { name: /^(More|更多)$/ });
+  await expect(more).toHaveCount(1);
+  await page.evaluate(() => window.caption(40));
+  // The navigation commit can arrive before the body; a deferred script may hold dom-ready.
+  await page.evaluate(() => {
+    const body = document.body;
+    body.remove();
+    window.caption(32, 1.5);
+    document.documentElement.append(body);
+  });
+  assert.equal(await more.count(), 1);
+  assert.equal(await more.evaluate((el) => innerWidth - el.getBoundingClientRect().right), 98);
+  await page.evaluate(() => {
+    const body = document.body;
+    body.remove();
+    window.caption(32);
+    window.caption(40);
+    document.documentElement.append(body);
+  });
+  assert.equal(await more.count(), 0);
   for (const height of [32, 40, 0, 32]) {
     await page.evaluate((h) => window.caption(h), height);
+    assert.equal(await more.count(), height === 32 ? 1 : 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
   }
+  await page.evaluate(() => (document.documentElement.lang = 'en-US'));
+  await expect(more).toHaveAccessibleName('More');
+  await page.evaluate(() => (document.documentElement.lang = 'zh-CN'));
+  await expect(more).toHaveAccessibleName('更多');
+  await expect(more.locator('svg circle')).toHaveCount(3);
   // The bootstrap can still be visible when Console's global body minimum takes effect.
   const styles = await readFile(
     new URL('../../packages/web-core/src/styles.css', import.meta.url),
@@ -624,6 +659,17 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
       document.querySelector('#app').innerHTML =
         '<div class="console-shell console-shell--gate" style="overflow:auto;min-height:100vh"><div style="height:150vh"></div></div>';
     });
+    await page.evaluate(() => window.caption(32, 0.8));
+    await more.click({ timeout: 2000 });
+    assert.deepEqual(await page.evaluate(() => window.sentMenu), [
+      false,
+      { right: width - 183, bottom: 32 }
+    ]);
+    await more.press('Enter');
+    assert.equal(await page.evaluate(() => window.sentMenu[0]), true);
+    await page.evaluate(() => window.caption(32, 1, false));
+    assert.equal(await more.count(), 0);
+    await page.evaluate(() => window.caption(32, 1));
     assert.deepEqual(
       await page.evaluate(() => {
         const gate = document.querySelector('.console-shell');

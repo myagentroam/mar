@@ -38,6 +38,9 @@ test(
     const page = await opening;
     await page.waitForURL(url);
     await page.bringToFront();
+    // Renderer readiness can precede the native window's first themed paint.
+    const workbenchWindow = await app.browserWindow(page);
+    await expect.poll(() => workbenchWindow.evaluate((win) => win.isFocused())).toBe(true);
     const readable = (target) =>
       target.evaluate(async () => {
         try {
@@ -58,8 +61,7 @@ test(
       });
     });
     const initial = await page.evaluate(() => performance.timeOrigin);
-    await app.evaluate(({ BrowserWindow }) => {
-      const web = BrowserWindow.getFocusedWindow().webContents;
+    await workbenchWindow.evaluate(({ webContents: web }) => {
       for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode: 'F5' });
     });
     await page.waitForFunction(

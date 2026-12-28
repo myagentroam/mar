@@ -2,7 +2,7 @@ import { app, BrowserWindow, type Session, systemPreferences, nativeTheme } from
 import { join } from 'node:path';
 import { workbenchControls } from './workbench-controls.ts';
 import { isolated } from './navigation.ts';
-import type { Palette } from './policy.ts';
+import { workbench, type Palette } from './policy.ts';
 /** The server document owns the native window directly, including its persistent session. */
 export function createFrame(
   address: string,
@@ -56,12 +56,20 @@ export function createFrame(
     appearance(colors);
   }
   function syncCaption() {
-    web.send('desktop:caption', win.isFullScreen() ? 0 : fused ? 40 : height, web.getZoomFactor());
+    web.send(
+      'desktop:caption',
+      win.isFullScreen() ? 0 : fused ? 40 : height,
+      web.getZoomFactor(),
+      workbench(address, web.getURL())
+    );
   }
   if (overlay) {
     win.on('enter-full-screen', syncCaption);
     win.on('leave-full-screen', syncCaption);
     web.on('dom-ready', syncCaption);
+    web.on('did-navigate-in-page', (_event, _url, main) => {
+      if (main) syncCaption();
+    });
   }
   const controls = workbenchControls(win, address, prefs, downloads, () => {
     if (overlay) {
