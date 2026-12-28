@@ -54,6 +54,7 @@ let resizeObserver: ResizeObserver | undefined;
 let resizeAnimationFrame: number | undefined;
 let focusRequested = false;
 let resizeSyncPending = false;
+let revealing = false;
 let reconnectTerminal: (() => void) | undefined;
 const terminalService = createTerminalService({
   terminalId: props.terminalId,
@@ -91,10 +92,21 @@ function resize(): void {
   const addon = fitAddon;
   if (!props.active || !props.visible || terminal === undefined || addon === undefined) return;
   if (!host.value?.clientWidth || !host.value.clientHeight) return;
-  // Fitting a transient Aside width irreversibly clamps the cursor. Recheck on
-  // the next frame even if the animation ends without another ResizeObserver event.
+  // A remounted Aside can briefly be only a few columns wide even without an
+  // animation. Reflowing to that width can evict scrollback before it expands.
   const size = addon.proposeDimensions();
   if (!size) return;
+  if (size.cols < terminal.cols && revealing) {
+    // ResizeObserver runs after animation callbacks. Allow its layout corrections
+    // to paint before fitting, even when they run in the following frame.
+    revealing = false;
+    resizeAnimationFrame = window.requestAnimationFrame(() => {
+      resizeAnimationFrame = undefined;
+      scheduleResize();
+    });
+    return;
+  }
+  revealing = false;
   if (size.cols < terminal.cols && asideIsMoving(host.value)) {
     scheduleResize();
     return;
@@ -280,7 +292,10 @@ onMounted(() => {
 watch(
   () => [props.active, props.visible] as const,
   ([active, visible]) => {
-    if (!active || !visible) closeContextMenu();
+    if (!active || !visible) {
+      revealing = true;
+      closeContextMenu();
+    }
     if (active && visible)
       void nextTick().then(() => {
         scheduleResize();

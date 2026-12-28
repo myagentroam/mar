@@ -894,3 +894,96 @@ test('Terminal creation, attachment, resizing, and closure require explicit Node
     ])
   );
 });
+
+test('Terminal retains command output across Automations navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 1563, height: 1041 });
+  const relay = await mockTerminalRelay(page);
+  await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
+  await mockEmptyWorkspaceFiles(page, ['workspace-1']);
+  const terminal = {
+    id: 'terminal-1',
+    workspaceId: 'workspace-1',
+    profileId: 'default',
+    state: 'RUNNING',
+    latestSequence: 0
+  };
+  let opens = 0;
+  await page.route('**/api/terminals**', (route) => {
+    const request = route.request();
+    if (request.url().endsWith('/attach-ticket'))
+      return json(route, {
+        ticket: relay.ticket(terminal.id, request.postDataJSON().afterSequence)
+      });
+    if (request.method() === 'POST') {
+      opens++;
+      return json(route, { terminal });
+    }
+    return json(route, { terminals: opens ? [terminal] : [] });
+  });
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) =>
+    json(route, {
+      items: [],
+      nodes: [],
+      unavailableNodeIds: [],
+      page: 1,
+      pageSize: 20,
+      total: 0,
+      hasMore: false
+    })
+  );
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  const rail = page.locator('.activity-rail');
+  const work = rail.getByRole('button', { name: '工作', exact: true });
+  await work.click();
+  const tree = page.locator('.workspace-tree');
+  await tree.getByRole('button', { name: /node-1/ }).click();
+  await tree.getByRole('button', { name: 'project', exact: true }).click();
+  await expect(page.getByRole('button', { name: '添加辅助面标签页' })).toBeVisible();
+  await page.keyboard.press('Control+Shift+Backquote');
+  const rows = page.locator('.xterm-rows');
+  await expect(rows).toContainText('replayed output');
+  const attached = relay.count();
+
+  const lines = Array.from({ length: 40 }, (_, i) => `upload [${i}] ` + 'x'.repeat(50));
+  await relay.output(terminal.id, lines.slice(0, 15).join('\r\n') + '\r\n', 2);
+  await expect(rows).toContainText(lines[14]!);
+  await rail.getByRole('button', { name: '自动化', exact: true }).click();
+  await expect(page.locator('.schedule-filters')).toBeVisible();
+  await expect(rows).toBeHidden();
+  await relay.output(terminal.id, lines.slice(15).join('\r\n') + '\r\ndone\r\n', 3);
+  // A newly mounted grid can report a narrow first layout without a CSS transition.
+  const priorFrames = relay.frames().length;
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const aside = document.querySelector<HTMLElement>('.workspace-aside');
+      if (!aside) return;
+      observer.disconnect();
+      aside.dataset.restoring = 'true';
+      aside.style.minWidth = '0';
+      aside.style.width = '24px';
+      const layout = new ResizeObserver(() => {
+        layout.disconnect();
+        requestAnimationFrame(() => {
+          aside.style.removeProperty('width');
+          aside.style.removeProperty('min-width');
+          aside.dataset.restoring = 'false';
+        });
+      });
+      layout.observe(aside);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  });
+  await work.click();
+  await expect(page.locator('.workspace-aside')).toHaveAttribute('data-restoring', 'false');
+  await expect(rows).toBeVisible();
+  await expect(rows.locator(':scope > div')).toContainText(['replayed output', ...lines, 'done']);
+  expect(opens).toBe(1);
+  expect(relay.count()).toBe(attached);
+  expect(
+    relay
+      .frames()
+      .slice(priorFrames)
+      .filter((frame) => frame.type === 'resize')
+  ).toEqual([]);
+});
