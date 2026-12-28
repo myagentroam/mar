@@ -250,11 +250,19 @@ test('automation search leads one wrapping row with consistent filter labels', a
     expect(rect.y + rect.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
     right = rect.x + rect.width;
   }
-  await filters.screenshot({ path: info.outputPath('filters.png') });
-  await page.setViewportSize({ width: 360, height: 720 });
   await filters.getByRole('radio', { name: '工作', exact: true }).check();
-  await expect(filters.getByText('工作区：', { exact: true })).toHaveCSS('font-size', size);
-  expect(await filters.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const controls = filters.locator('.mar-ui-input, [role=radiogroup], .mar-ui-select__field');
+  await expect(controls).toHaveCount(4);
+  for (const width of [1280, 360, 320]) {
+    await page.setViewportSize({ width, height: 720 });
+    const heights = await controls.evaluateAll((items) =>
+      items.map((el) => el.getBoundingClientRect().height)
+    );
+    expect(new Set(heights).size).toBe(1);
+    await expect(filters.getByText('工作区：', { exact: true })).toHaveCSS('font-size', size);
+    expect(await filters.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await filters.screenshot({ path: info.outputPath(`filters-${width}.png`) });
+  }
 });
 
 for (const section of ['mine', 'history']) {

@@ -149,7 +149,7 @@ defineExpose({ reload });
 
 <template>
   <div class="execution-history">
-    <div v-if="!task" class="history-filters">
+    <div v-if="!task" class="history-filters mar-management-tools">
       <AutomationWorkspaceFilter
         v-model="workspace"
         v-model:source="source"

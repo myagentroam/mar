@@ -469,7 +469,7 @@ watch(
     <template v-else>
       <div
         v-if="!sessionContext"
-        class="schedule-filters"
+        class="schedule-filters mar-management-tools"
         role="search"
         :aria-label="msg('filters')"
       >
