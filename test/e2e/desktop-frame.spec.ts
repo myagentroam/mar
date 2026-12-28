@@ -184,6 +184,23 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await expect(page.locator('html')).toHaveAttribute('data-fused', 'false');
     await expect(toolbar).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => Reflect.has(window, 'notify'))).toBe(false);
+    // Sign-in keeps its own palette even when the native toolbar is not fused.
+    await page.route('**/api/auth/me', (route) =>
+      json(route, { authenticated: false, mustChangePassword: false })
+    );
+    for (const theme of ['dark', 'daylight']) {
+      await page.emulateMedia({ colorScheme: theme === 'dark' ? 'light' : 'dark' });
+      await page.evaluate((value) => localStorage.setItem('mar.theme', value), theme);
+      await page.reload();
+      await expect(page.locator('input[type=password]')).toBeVisible();
+      await expect(page.locator('html')).toHaveAttribute('data-fused', 'false');
+      const pageColor = await page.evaluate(() =>
+        getComputedStyle(document.documentElement).getPropertyValue('--mar-bg-page').trim()
+      );
+      await expect(page.locator('html')).toHaveAttribute('data-page-color', pageColor, {
+        timeout: 2000
+      });
+    }
   } finally {
     await fixture.close();
   }

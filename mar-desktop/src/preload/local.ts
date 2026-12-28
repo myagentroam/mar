@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 // Trusted local pages have separate capabilities, never available in remote documents.
-if (process.isMainFrame && location.protocol === 'file:') {
+if (process.isMainFrame && location.protocol === 'file:' && location.hash === '#actions') {
+  contextBridge.exposeInMainWorld('hostActions', {
+    listen: (render: (value: unknown) => void) => {
+      ipcRenderer.on('actions:state', (_, state) => render(state));
+    },
+    open: (kind: string, keyboard: boolean) => ipcRenderer.send('actions:open', kind, keyboard)
+  });
+} else if (process.isMainFrame && location.protocol === 'file:') {
   // Capture attachment even when IPC arrives before the initial snapshot resolves.
   const embedded = location.search === '?embedded';
   const attached =

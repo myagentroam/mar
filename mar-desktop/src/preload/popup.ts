@@ -33,6 +33,27 @@ ipcRenderer.on('popup:hide', async (_, id: number) => {
   await Promise.allSettled(menu.getAnimations().map((animation) => animation.finished));
   ipcRenderer.send('popup:hidden', id);
 });
+function applyPalette(colors: Palette | undefined, dark: boolean) {
+  const root = document.documentElement;
+  root.removeAttribute('style');
+  root.dataset.theme = (colors?.dark ?? dark) ? 'dark' : '';
+  if (colors) {
+    root.style.setProperty('--mar-ui-overlay-surface', colors.panel);
+    root.style.setProperty('--mar-ui-text-primary', colors.text);
+    root.style.setProperty('--mar-ui-control-primary-bg', colors.accent);
+    root.style.setProperty(
+      '--mar-ui-overlay-row-hover',
+      'color-mix(in srgb, var(--mar-ui-text-primary) 9%, transparent)'
+    );
+    root.style.setProperty(
+      '--mar-ui-border-subtle',
+      'color-mix(in srgb, var(--mar-ui-text-primary) 12%, transparent)'
+    );
+  }
+}
+ipcRenderer.on('popup:palette', (_, id: number, colors: Palette | undefined, dark: boolean) => {
+  if (id === active) applyPalette(colors, dark);
+});
 ipcRenderer.on(
   'popup:open',
   (
@@ -48,24 +69,9 @@ ipcRenderer.on(
     function hint(label: string, keys: string) {
       return locale === 'zh-CN' ? label + '（' + keys + '）' : label + ' (' + keys + ')';
     }
-    const root = document.documentElement;
     session?.abort();
     session = new AbortController();
-    root.removeAttribute('style');
-    root.dataset.theme = (colors?.dark ?? dark) ? 'dark' : '';
-    if (colors) {
-      root.style.setProperty('--mar-ui-overlay-surface', colors.panel);
-      root.style.setProperty('--mar-ui-text-primary', colors.text);
-      root.style.setProperty('--mar-ui-control-primary-bg', colors.accent);
-      root.style.setProperty(
-        '--mar-ui-overlay-row-hover',
-        'color-mix(in srgb, var(--mar-ui-text-primary) 9%, transparent)'
-      );
-      root.style.setProperty(
-        '--mar-ui-border-subtle',
-        'color-mix(in srgb, var(--mar-ui-text-primary) 12%, transparent)'
-      );
-    }
+    applyPalette(colors, dark);
     const menu = document.querySelector<HTMLElement>('[role=menu]')!;
     menu.classList.remove('shown');
     menu.inert = false;

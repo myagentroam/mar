@@ -1,14 +1,16 @@
+import { windowBackground } from './surface.ts';
 import { app, BrowserWindow, type Session, systemPreferences, nativeTheme } from 'electron';
 import { join } from 'node:path';
 import { workbenchControls } from './workbench-controls.ts';
+import { hostActions } from './host-actions.ts';
 import { isolated } from './navigation.ts';
-import { workbench, type Palette } from './policy.ts';
-/** The server document owns the native window directly, including its persistent session. */
+import type { Palette } from './policy.ts';
+/** Keep the server session in the main renderer and window controls in an isolated local view. */
 export function createFrame(
   address: string,
   session: Session,
   prefs: { zoom: number },
-  downloads: () => void
+  commands: Parameters<typeof hostActions>[1]
 ) {
   const overlay = process.platform === 'win32';
   const height = 32;
@@ -33,12 +35,14 @@ export function createFrame(
     }
   });
   const web = win.webContents;
+  const actions = hostActions(win, commands);
   let fused = false;
   let palette: Palette | undefined;
   function appearance(colors?: Palette) {
     palette = colors;
+    actions.appearance(colors);
     const system = nativeTheme.shouldUseHighContrastColors;
-    const background = system ? systemPreferences.getColor('window') : (colors?.page ?? '#1a1a1a');
+    const background = system ? systemPreferences.getColor('window') : windowBackground(colors);
     win.setBackgroundColor(background);
     if (overlay)
       win.setTitleBarOverlay({
@@ -47,35 +51,32 @@ export function createFrame(
         color: system ? background : fused ? '#00000000' : (colors?.chrome ?? background),
         symbolColor: system
           ? systemPreferences.getColor('window-text')
-          : (colors?.text ?? '#ffffff')
+          : (colors?.text ?? (nativeTheme.shouldUseDarkColors ? '#ffffff' : '#1a1a1a'))
       });
   }
   function layout(ready: boolean, colors?: Palette) {
     fused = ready;
-    if (overlay) syncCaption();
+    syncCaption();
     appearance(colors);
   }
   function syncCaption() {
-    web.send(
-      'desktop:caption',
-      win.isFullScreen() ? 0 : fused ? 40 : height,
-      web.getZoomFactor(),
-      workbench(address, web.getURL())
-    );
+    actions.layout(fused);
+    web.send('desktop:caption', win.isFullScreen() ? 0 : fused ? 40 : height, web.getZoomFactor());
   }
-  if (overlay) {
-    win.on('enter-full-screen', syncCaption);
-    win.on('leave-full-screen', syncCaption);
-    web.on('dom-ready', syncCaption);
-    web.on('did-navigate-in-page', (_event, _url, main) => {
-      if (main) syncCaption();
-    });
-  }
-  const controls = workbenchControls(win, address, prefs, downloads, () => {
-    if (overlay) {
+  win.on('enter-full-screen', syncCaption);
+  win.on('leave-full-screen', syncCaption);
+  web.on('dom-ready', syncCaption);
+  const controls = workbenchControls(
+    win,
+    address,
+    prefs,
+    () => commands.downloads(actions.downloadAnchor()),
+    () => {
       appearance(palette);
       syncCaption();
     }
-  });
-  return { win, web, layout, appearance, controls };
+  );
+  actions.web.on('before-input-event', controls.handleInput);
+  appearance();
+  return { win, web, layout, appearance, controls, actions };
 }

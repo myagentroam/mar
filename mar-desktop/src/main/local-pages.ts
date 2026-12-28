@@ -1,9 +1,9 @@
-import { surface, anchored, type Anchor } from './surface.ts';
+import { surface, anchored, windowBackground, type Anchor } from './surface.ts';
 import type { NodeConfirmation } from '../local-node.ts';
 import { localNodes } from './local-node/controller.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
-import { app, BrowserWindow, nativeTheme, ipcMain } from 'electron';
+import { app, BrowserWindow, WebContentsView, ipcMain } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isolated } from './navigation.ts';
@@ -130,7 +130,7 @@ export function localPages(
         minWidth: 340,
         minHeight: setupHeight,
         show: false,
-        backgroundColor: colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff'),
+        backgroundColor: windowBackground(colors),
         autoHideMenuBar: true,
         webPreferences: {
           ...isolated,
@@ -153,7 +153,8 @@ export function localPages(
       if (original)
         parent.setContentSize(Math.max(700, original.width), Math.max(620, original.height));
       const enlarged = original && parent.getBounds();
-      const view = surface(parent, 'local.cjs');
+      // A slow first response must not dismiss the server picker while the user is typing.
+      const view = surface(parent, 'local.cjs', kind === 'setup' ? 'window' : 'document');
       web = view.webContents;
       const downloads = kind === 'downloads';
       // Measure at the available limit, not a guessed height that can flash a scrollbar.
@@ -223,7 +224,14 @@ export function localPages(
           if (now.width === enlarged.width && now.height === enlarged.height)
             parent.setBounds(original);
         }
-        if (parent.isFocused() && (!downloads || !parent.contentView.children.length))
+        if (
+          parent.isFocused() &&
+          (!downloads ||
+            !parent.contentView.children.some(
+              (child) =>
+                child !== view && child instanceof WebContentsView && child.webContents.isFocused()
+            ))
+        )
           parent.webContents.focus();
       });
     } else return;
@@ -250,9 +258,7 @@ export function localPages(
     return { locale, t, address, failed, colors, entries: files?.entries() ?? [] };
   }
   function appearance(colors?: Palette) {
-    startup?.setBackgroundColor(
-      colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff')
-    );
+    startup?.setBackgroundColor(windowBackground(colors));
     for (const web of [setup, nodes, list, permission]) web?.send('local:palette', colors);
   }
   function update() {

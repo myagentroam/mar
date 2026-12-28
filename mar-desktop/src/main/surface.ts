@@ -1,11 +1,20 @@
-import { WebContentsView, type BrowserWindow } from 'electron';
+import { nativeTheme, WebContentsView, type BrowserWindow } from 'electron';
 import { join } from 'node:path';
 import { isolated } from './navigation.ts';
+import type { Palette } from './policy.ts';
+
+export function windowBackground(colors?: Palette) {
+  return colors?.page ?? (nativeTheme.shouldUseDarkColors ? '#1a1a1a' : '#f8fbff');
+}
 
 export type Anchor = { right: number; bottom: number };
 
 /** Local content stays isolated, but has no OS window, taskbar entry or native title bar. */
-export function surface(owner: BrowserWindow, preload: string) {
+export function surface(
+  owner: BrowserWindow,
+  preload: string,
+  lifetime: 'document' | 'window' = 'document'
+) {
   const view = new WebContentsView({
     webPreferences: {
       ...isolated,
@@ -23,7 +32,7 @@ export function surface(owner: BrowserWindow, preload: string) {
   const source = owner.webContents;
   // Attachment navigations never commit a document and must keep the list alive.
   owner.once('closed', close);
-  source.on('did-navigate', close);
+  if (lifetime === 'document') source.on('did-navigate', close);
   web.once('destroyed', () => {
     owner.off('closed', close);
     source.off('did-navigate', close);

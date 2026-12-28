@@ -1,5 +1,6 @@
 export const messages = {
   'en-US': {
+    more: 'More',
     undo: 'Undo',
     redo: 'Redo',
     copyLink: 'Copy link address',
@@ -51,6 +52,7 @@ export const messages = {
     error: 'Could not complete the operation.'
   },
   'zh-CN': {
+    more: '更多',
     undo: '撤销',
     redo: '重做',
     copyLink: '复制链接地址',

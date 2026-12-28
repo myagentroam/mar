@@ -584,47 +584,22 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
         webFrame,
         contextBridge: { exposeInMainWorld() {} },
         ipcRenderer: {
-          send(channel, ...args) {
-            if (channel === 'desktop:menu') window.sentMenu = args;
-          },
+          send() {},
           on(channel, fn) {
             if (channel === 'desktop:caption')
-              window.caption = (height, zoom, enabled = true) => fn({}, height, zoom, enabled);
+              window.caption = (height, zoom) => fn({}, height, zoom);
           }
         }
       })
     );
   }, preload);
-  const more = page.getByRole('button', { name: /^(More|更多)$/ });
-  await expect(more).toHaveCount(1);
-  await page.evaluate(() => window.caption(40));
-  // The navigation commit can arrive before the body; a deferred script may hold dom-ready.
-  await page.evaluate(() => {
-    const body = document.body;
-    body.remove();
-    window.caption(32, 1.5);
-    document.documentElement.append(body);
-  });
-  assert.equal(await more.count(), 1);
-  assert.equal(await more.evaluate((el) => innerWidth - el.getBoundingClientRect().right), 98);
-  await page.evaluate(() => {
-    const body = document.body;
-    body.remove();
-    window.caption(32);
-    window.caption(40);
-    document.documentElement.append(body);
-  });
-  assert.equal(await more.count(), 0);
+  // The server document must never create a second copy of the host controls.
+  const more = page.locator('.mar-caption-menu');
   for (const height of [32, 40, 0, 32]) {
     await page.evaluate((h) => window.caption(h), height);
-    assert.equal(await more.count(), height === 32 ? 1 : 0);
+    assert.equal(await more.count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight), 0);
   }
-  await page.evaluate(() => (document.documentElement.lang = 'en-US'));
-  await expect(more).toHaveAccessibleName('More');
-  await page.evaluate(() => (document.documentElement.lang = 'zh-CN'));
-  await expect(more).toHaveAccessibleName('更多');
-  await expect(more.locator('svg circle')).toHaveCount(3);
   // The bootstrap can still be visible when Console's global body minimum takes effect.
   const styles = await readFile(
     new URL('../../packages/web-core/src/styles.css', import.meta.url),
@@ -660,15 +635,6 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
         '<div class="console-shell console-shell--gate" style="overflow:auto;min-height:100vh"><div style="height:150vh"></div></div>';
     });
     await page.evaluate(() => window.caption(32, 0.8));
-    await more.click({ timeout: 2000 });
-    assert.deepEqual(await page.evaluate(() => window.sentMenu), [
-      false,
-      { right: width - 183, bottom: 32 }
-    ]);
-    await more.press('Enter');
-    assert.equal(await page.evaluate(() => window.sentMenu[0]), true);
-    await page.evaluate(() => window.caption(32, 1, false));
-    assert.equal(await more.count(), 0);
     await page.evaluate(() => window.caption(32, 1));
     assert.deepEqual(
       await page.evaluate(() => {
@@ -701,6 +667,7 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
     [40, 1, 146]
   ]) {
     await page.evaluate(([h, z]) => window.caption(h, z), [height, zoom]);
+    await expect(page.locator('.desktop-actions')).toBeHidden();
     await expect(page.locator('.desktop-actions')).toHaveCSS('margin-inline-end', `${margin}px`);
   }
   await expect(page.locator('.desktop-titlebar')).toHaveCSS('background-color', 'rgb(22, 31, 62)');

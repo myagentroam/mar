@@ -88,10 +88,7 @@ if (host) {
   watchEffect(() => host.overlay(integrated.value), { flush: 'post' });
   watchEffect(
     () => {
-      if (gated.value) {
-        host.appearance(null);
-        return;
-      }
+      // Sign-in and lock screens share the page palette, not the fused toolbar.
       void paletteRevision.value;
       publishAppearance(host);
     },

@@ -1,5 +1,5 @@
-import type { Anchor } from './surface.ts';
-import { prepareMenu, type Command } from './popup.ts';
+import { windowBackground, type Anchor } from './surface.ts';
+import { prepareMenu, updateMenuPalette, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
 import {
@@ -77,7 +77,12 @@ function start() {
   const { local, update } = pages;
   function publishAppearance(value?: Palette) {
     colors = value;
-    for (const child of children) child.setBackgroundColor(value?.page ?? '#1a1a1a');
+    if (main) updateMenuPalette(main.win, value);
+    if (pages.setup) updateMenuPalette(pages.setup, value);
+    for (const child of children) {
+      child.setBackgroundColor(windowBackground(value));
+      updateMenuPalette(child, value);
+    }
     pages.appearance(value);
   }
   function showDownloads(anchor?: Anchor) {
@@ -162,11 +167,10 @@ function start() {
       locale
     );
   }
-  function attach(win: BrowserWindow, web: WebContents, key: string) {
-    contextMenu(web, t, () => colors, win);
-    // A bare Alt opens the same trusted menu even when the toolbar is hidden.
+  // A bare Alt opens the same trusted menu even when the toolbar is hidden.
+  function bindMenuKey(win: BrowserWindow, source: WebContents, web: WebContents) {
     let alt = false;
-    web.on('before-input-event', (event, input) => {
+    source.on('before-input-event', (event, input) => {
       if (reloadShortcut(input) && filePage(web)) {
         event.preventDefault();
         if (!input.isAutoRepeat) web.send('desktop:reload');
@@ -182,9 +186,14 @@ function start() {
         }
       }
     });
+  }
+  function attach(win: BrowserWindow, web: WebContents, key: string) {
+    contextMenu(web, t, () => colors, win);
+    bindMenuKey(win, web, web);
+    if (main?.win === win) bindMenuKey(win, main.actions.web, web);
     guardNavigation(web, address, t, (win, kind) => {
       children.add(win);
-      if (colors || kind === 'file') win.setBackgroundColor(colors?.page ?? '#1a1a1a');
+      if (colors || kind === 'file') win.setBackgroundColor(windowBackground(colors));
       prefs.track(win, key + kind);
       attach(win, win.webContents, key);
       win.on('close', (e) => {
@@ -210,8 +219,21 @@ function start() {
     const ses = session.fromPartition('persist:mar-' + key);
 
     configureTransport(ses, address);
-    files = downloads(ses, update, publishDownloads, prefs);
-    const frame = (main = createFrame(address, ses, prefs, showDownloads));
+    files = downloads(
+      ses,
+      update,
+      (status) => {
+        main?.actions.downloads(status);
+        publishDownloads(status);
+      },
+      prefs
+    );
+    const frame = (main = createFrame(address, ses, prefs, {
+      locale,
+      menu: (keyboard, anchor) => showMenu(frame.win, frame.web, keyboard, anchor),
+      downloads: showDownloads,
+      dismiss: pages.dismissDownloads
+    }));
     const { win, web } = frame;
     const grant = prefs.notifications(key);
     permissions(ses, address, pages.askNotifications, web, grant);
@@ -220,12 +242,14 @@ function start() {
     attach(win, web, key);
     function connectionFailed() {
       if (main !== frame || closing || win.isDestroyed()) return;
+      frame.actions.connected();
       failed = true;
       // Settle first-paint presentation before the retry window takes focus.
       if (!win.isVisible()) win.showInactive();
       local('setup');
     }
     function resetDocument() {
+      frame.actions.language();
       frame.layout(false);
       publishAppearance();
     }
@@ -234,6 +258,7 @@ function start() {
     let loaded = false;
     let recorded = false;
     web.on('did-navigate', (_, url, status) => {
+      frame.actions.connected();
       resetDocument();
       loaded = status >= 200 && status < 300;
       if (status >= 400 && workbench(address, url)) connectionFailed();
@@ -257,7 +282,10 @@ function start() {
         failed = false;
       }
     });
-    web.on('render-process-gone', connectionFailed);
+    web.on('render-process-gone', () => {
+      resetDocument();
+      connectionFailed();
+    });
     win.on('page-title-updated', (event, title) => {
       event.preventDefault();
       win.setTitle(title + ' — MAR Desktop');
@@ -282,6 +310,15 @@ function start() {
       closing = false;
       next?.();
     });
+    // Only time out the first response. Never replace a running workbench or dirty editor.
+    const timeout = setTimeout(() => {
+      if (main !== frame || closing || failed || web.isDestroyed()) return;
+      web.stop();
+      connectionFailed();
+    }, 20000);
+    const clearConnectionTimer = () => clearTimeout(timeout);
+    web.once('did-navigate', clearConnectionTimer);
+    win.once('closed', clearConnectionTimer);
     showAfterPaint(win, web);
     pages.setup?.close();
     void win.loadURL(address).catch((error) => {

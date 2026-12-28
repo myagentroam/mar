@@ -1,3 +1,4 @@
+import { renderHostActions } from './host-actions.ts';
 import { tooltips } from './tooltips.ts';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -432,4 +433,5 @@ async function start() {
     }
   };
 }
-void start();
+if (location.hash === '#actions') renderHostActions(applyTheme);
+else void start();

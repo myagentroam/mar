@@ -33,9 +33,14 @@ test(
     });
     const form = await app.firstWindow();
     await form.fill('input', url);
-    const opening = app.context().waitForEvent('page');
     await form.click('button[type=submit]');
-    const page = await opening;
+    const workbench = () =>
+      app
+        .context()
+        .pages()
+        .find((target) => target.url() === url);
+    await expect.poll(() => !!workbench()).toBe(true);
+    const page = workbench();
     await page.waitForURL(url);
     await page.bringToFront();
     // Renderer readiness can precede the native window's first themed paint.

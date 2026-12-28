@@ -29,6 +29,10 @@ export function prepareMenu(owner: BrowserWindow) {
   }
   return menu;
 }
+// Update existing surfaces only. A pending open must also use the latest palette.
+export function updateMenuPalette(owner: BrowserWindow, colors?: Palette) {
+  menus.get(owner)?.appearance(colors);
+}
 function createMenu(owner: BrowserWindow) {
   const view = surface(owner, 'popup.cjs');
   view.setBounds({ x: 0, y: 0, width: 220, height: 360 });
@@ -37,6 +41,7 @@ function createMenu(owner: BrowserWindow) {
   let request:
     | {
         id: number;
+        colors?: Palette;
         source: WebContents;
         items: Command[];
         zoom?: ZoomMenu;
@@ -140,7 +145,7 @@ function createMenu(owner: BrowserWindow) {
     if (item && item.enabled !== false) item.click();
   });
   const ready = web.loadFile(join(__dirname, 'popup.html')).catch(dispose);
-  return async (
+  const open = async (
     source: WebContents,
     items: Command[],
     colors?: Palette,
@@ -154,7 +159,7 @@ function createMenu(owner: BrowserWindow) {
     dismiss();
     if (toggle) return;
     const id = ++sequence;
-    request = { id, source, items, point, anchor, zoom };
+    request = { id, source, items, point, anchor, zoom, colors };
     source.once('destroyed', dismiss);
     source.once('did-start-navigation', dismiss);
     await ready;
@@ -172,10 +177,17 @@ function createMenu(owner: BrowserWindow) {
             enabled: item.enabled
           }
       ),
-      colors,
+      request.colors,
       nativeTheme.shouldUseDarkColors,
       zoom && { labels: zoom.labels, state: zoom.controls.zoom() },
       locale
     );
   };
+  return Object.assign(open, {
+    appearance(colors?: Palette) {
+      if (!request || web.isDestroyed()) return;
+      request.colors = colors;
+      web.send('popup:palette', request.id, colors, nativeTheme.shouldUseDarkColors);
+    }
+  });
 }

@@ -474,13 +474,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(
     await client.evaluate(
       ({ BrowserWindow }, url) =>
-        BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)?.contentView
-          .children.length,
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL() === url)
+          ?.contentView.children.filter((v) => !v.webContents?.getURL().endsWith('#actions'))
+          .length,
       url
     ),
     0
   );
-  const captionMenu = page.locator('.mar-caption-menu');
+  const hostActions = client.windows().find((w) => w.url().endsWith('#actions'));
+  const captionMenu = hostActions.locator('.desktop-menu');
+  await expect(captionMenu).toHaveAccessibleName(/^(More|更多)$/);
+  await expect(captionMenu.locator('svg circle')).toHaveCount(3);
   if (process.platform === 'win32') {
     await expect.poll(() => offset(page)).toBe(32);
     await page.bringToFront();
@@ -506,7 +511,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
   });
   await expect.poll(() => offset(page)).toBe(0);
-  await expect(captionMenu).toHaveCount(0);
+  await expect(captionMenu).toHaveCount(1);
+  await expect(page.locator('.mar-caption-menu')).toHaveCount(0);
   if (process.platform === 'win32') {
     const top = await page.evaluate(() => {
       const dialog = document.createElement('dialog');
@@ -548,10 +554,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     await expect(panel.getByRole('dialog')).toBeVisible();
     return panel;
   };
-  const trigger = page.locator('.desktop-menu');
-  await trigger.evaluate((button) => {
-    button.onclick = () => window.marDesktop.showMenu();
-  });
+  const trigger = captionMenu;
   await trigger.click();
   const popup = await activeMenu();
   await expect(popup.getByRole('menu')).toHaveCSS('opacity', '1');
@@ -569,6 +572,52 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(popup.getByRole('menu')).toBeInViewport({ ratio: 1 });
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
   await expect(popup.locator('[role=menu] > button:not(:has(svg))')).toHaveCount(0);
+  const recolor = async (panel, dark) => {
+    await page.evaluate(
+      (dark) =>
+        window.marDesktop.appearance(
+          dark
+            ? {
+                page: '#112233',
+                panel: '#233445',
+                chrome: '#334455',
+                text: '#ffffff',
+                accent: '#dddddd',
+                dark
+              }
+            : {
+                page: '#f8fafc',
+                panel: '#ffffff',
+                chrome: '#ffffff',
+                text: '#161616',
+                accent: '#0055aa',
+                dark
+              }
+        ),
+      dark
+    );
+    await expect(panel.locator('.mar-ui-dialog,main.downloads,[role=menu]')).toHaveCSS(
+      'background-color',
+      dark ? 'rgb(35, 52, 69)' : 'rgb(255, 255, 255)'
+    );
+  };
+  // A theme extension may finish loading while the host menu is already visible.
+  await recolor(popup, false);
+  await expect(captionMenu).toHaveCSS('color', 'rgb(22, 22, 22)');
+  await recolor(popup, true);
+  await expect(captionMenu).toHaveCSS('color', 'rgb(255, 255, 255)');
+  const systemTheme = (source) =>
+    client.evaluate(({ nativeTheme }, source) => {
+      nativeTheme.themeSource = source;
+    }, source);
+  await systemTheme('light');
+  await expect(popup.getByRole('menu')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
+  await page.evaluate(() => window.marDesktop.appearance(null));
+  await expect(popup.locator('html')).toHaveAttribute('data-theme', '');
+  await systemTheme('dark');
+  await expect(popup.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await systemTheme('system');
+  await recolor(popup, true);
   const zoom = popup.getByRole('group', { name: /Zoom|缩放/ });
   await expect(zoom.getByRole('menuitem')).toHaveCount(3);
   await zoom.getByRole('menuitem', { name: /Zoom out|缩小/ }).click();
@@ -626,35 +675,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const manage = await manageOpening;
   await manage.waitForURL((u) => u.hash === '#nodes', { timeout: 3000 });
   await expect(manage.getByRole('dialog')).toHaveAccessibleName(/Local nodes|本机节点/);
-  const recolor = async (panel, dark) => {
-    await page.evaluate(
-      (dark) =>
-        window.marDesktop.appearance(
-          dark
-            ? {
-                page: '#112233',
-                panel: '#233445',
-                chrome: '#334455',
-                text: '#ffffff',
-                accent: '#dddddd',
-                dark
-              }
-            : {
-                page: '#f8fafc',
-                panel: '#ffffff',
-                chrome: '#ffffff',
-                text: '#161616',
-                accent: '#0055aa',
-                dark
-              }
-        ),
-      dark
-    );
-    await expect(panel.locator('.mar-ui-dialog,main.downloads')).toHaveCSS(
-      'background-color',
-      dark ? 'rgb(35, 52, 69)' : 'rgb(255, 255, 255)'
-    );
-  };
+
   await checkEntry(manage);
   await recolor(manage, false);
   await recolor(manage, true);
@@ -668,6 +689,11 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     });
   await expect.poll(() => manage.isClosed()).toBe(true);
   await page.bringToFront();
+  await page.evaluate(() =>
+    document.addEventListener('contextmenu', (event) => event.preventDefault(), { once: true })
+  );
+  await page.mouse.click(300, 160, { button: 'right' });
+  await menusHidden();
   await page.mouse.click(300, 160, { button: 'right' });
   await menusHidden();
   await page.evaluate(async () => {
@@ -723,7 +749,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(list.locator('section')).toHaveText(/No downloads yet|暂无下载/);
   await inWorkbench('#downloads');
   const bounds = await client.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0].contentView.children[0].getBounds()
+    BrowserWindow.getAllWindows()[0]
+      .contentView.children.find((v) => v.webContents?.getURL().endsWith('#downloads'))
+      .getBounds()
   );
   assert.equal(bounds.y, 41);
   assert.equal(bounds.x + bounds.width, await page.evaluate(() => innerWidth - 186));
@@ -802,7 +830,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     history.pushState(null, '', '/share/sample');
   });
   if (process.platform === 'win32') await expect.poll(() => offset(page)).toBe(32);
-  await expect(captionMenu).toHaveCount(0);
+  await expect(captionMenu).toHaveCount(1);
+  await expect(page.locator('.mar-caption-menu')).toHaveCount(0);
   await page.evaluate(() => history.replaceState(null, '', '/console'));
   if (process.platform === 'win32') await expect(captionMenu).toBeVisible();
   const resetOpening = client.waitForEvent('window', { timeout: 5000 });
@@ -1203,7 +1232,13 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
   await expect.poll(height).toBe(196);
   await expect(field).toHaveValue(url);
   offline = false;
-  const recovered = client.waitForEvent('window', { timeout: 4000 });
+  const recovered = client.waitForEvent('window', {
+    predicate: async (w) => {
+      await w.waitForLoadState();
+      return w.url() === url;
+    },
+    timeout: 4000
+  });
   await setup.locator('button[type=submit]').click();
   await expect(await recovered).toHaveTitle('Server');
   assert.deepEqual((await saved()).recent, [url]);
@@ -1418,7 +1453,13 @@ test(
         throw new Error('Icon handler unavailable');
       };
     });
+    const indicator = client
+      .windows()
+      .find((w) => w.url().endsWith('#actions'))
+      .locator('.desktop-downloads');
     await page.click('#slow', { noWaitAfter: true });
+    await expect(indicator).toHaveAccessibleName(/Downloading|下载中/);
+    await expect(indicator.locator('.download-dot')).toBeVisible();
     await expect.poll(() => initialList.isClosed()).toBe(true);
     const opening = client.waitForEvent('window', { timeout: 3000 });
     await page.evaluate(() => window.marDesktop.showDownloads());
@@ -1520,6 +1561,8 @@ test(
         .toEqual({ active: false, failed: true });
     };
     await checkFailure();
+    await expect(indicator).toHaveAccessibleName(/Interrupted|已中断/);
+    await expect(indicator.locator('.download-failed')).toBeVisible();
     await page.bringToFront();
     await toggleDownloads();
     await expect.poll(() => downloads.isClosed()).toBe(true);
@@ -1539,6 +1582,7 @@ test(
     const reopenedList = client.waitForEvent('window', { timeout: 3000 });
     await toggleDownloads();
     const reviewed = await reopenedList;
+    await expect(indicator.locator('.download-dot')).toHaveCount(0);
     await expect(reviewed.locator('main.shown article[data-state=interrupted]')).toContainText(
       'interrupted.txt'
     );
@@ -1654,5 +1698,177 @@ test(
     assert.equal(await readFile(displayed, 'utf8'), 'shown');
     assert.ok(entries >= 2);
     assert.equal(assets, 1);
+  }
+);
+
+for (const delayed of [true, false])
+  test(
+    'host actions survive an unresponsive server and switch ' +
+      (delayed ? 'after a late response' : 'before the first document'),
+    { timeout: 25000 },
+    async (t) => {
+      let late;
+      const server = createServer((req, res) => {
+        if (req.url === '/console') {
+          late = res;
+          return;
+        }
+        res.end('<title>Recovered</title><main>Ready</main>');
+      });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      t.after(() => {
+        server.closeAllConnections();
+        server.close();
+      });
+      const root = 'http://127.0.0.1:' + server.address().port;
+      const id = randomUUID();
+      const client = await _electron.launch({
+        executablePath: createRequire(import.meta.url)('electron'),
+        args: [resolve(import.meta.dirname, '..')],
+        env: { ...process.env, MAR_TEST_RUN_ID: id }
+      });
+      const dir = await client.evaluate(({ app }) => app.getPath('userData'));
+      t.after(async () => {
+        await client.close();
+        if (dir.endsWith(id)) await rm(dir, { recursive: true, force: true });
+      });
+      const form = await client.firstWindow();
+      const find = (suffix) => client.windows().find((w) => w.url().endsWith(suffix));
+      const panel = async (suffix) => {
+        await expect.poll(() => !!find(suffix), { timeout: 4500 }).toBe(true);
+        return find(suffix);
+      };
+      await form.fill('input', root + '/console');
+      await form.click('button[type=submit]');
+      const actions = await panel('#actions');
+      await expect
+        .poll(() =>
+          client.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getFocusedWindow()?.webContents.isLoadingMainFrame()
+          )
+        )
+        .toBe(true);
+      const downloads = actions.getByRole('button', { name: /Downloads|下载管理/ });
+      const more = actions.getByRole('button', { name: /More|更多/ });
+      await expect(actions.locator('button.mar-ui-button')).toHaveCount(2);
+      await downloads.click();
+      const list = await panel('#downloads');
+      await expect(list.getByRole('checkbox')).toBeVisible();
+      await actions.locator('.connecting').click({ position: { x: 200, y: 140 } });
+      await expect.poll(() => list.isClosed()).toBe(true);
+      await more.click();
+      const menu = await panel('/popup.html');
+      await expect.poll(() => list.isClosed()).toBe(true);
+      await menu.getByRole('menuitem', { name: /Change server|更换服务器/ }).click();
+      const setup = await panel('#setup');
+      await expect(setup.getByRole('dialog')).toBeVisible();
+      const field = setup.getByRole('combobox');
+      await field.fill(root + '/other/console');
+      if (delayed) {
+        late.end('<title>Late response</title>');
+        await expect(await panel(root + '/console')).toHaveTitle('Late response');
+      }
+      await expect(field).toHaveValue(root + '/other/console');
+      await field.click({ button: 'right' });
+      const editMenu = await panel('/popup.html');
+      await expect(editMenu.getByRole('menuitem', { name: /Paste|粘贴/ })).toBeVisible();
+      await expect(editMenu.getByRole('menuitem', { name: /Reload|重新加载/ })).toHaveCount(0);
+      await editMenu.keyboard.press('Escape');
+      await setup.locator('button[type=submit]').click();
+      const page = await panel('/other/console');
+      await expect(page).toHaveTitle('Recovered');
+      await expect.poll(() => actions.isClosed()).toBe(true);
+      const next = await panel('#actions');
+      await page.evaluate(() => {
+        window.marDesktop.overlay(true);
+        window.marDesktop.appearance({
+          page: '#112233',
+          panel: '#112233',
+          chrome: '#334455',
+          text: '#ffffff',
+          accent: '#dddddd',
+          dark: true
+        });
+      });
+      await expect(next.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await expect(next.locator('button')).toHaveCount(2);
+      await expect(next.locator('.desktop-menu')).toHaveCSS('color', 'rgb(255, 255, 255)');
+      await page.evaluate(() => (document.documentElement.lang = 'zh-CN'));
+      await expect(next.locator('.desktop-menu')).toHaveAccessibleName('更多');
+      await page.evaluate(() => (document.documentElement.lang = 'en-US'));
+      await expect(next.locator('.desktop-menu')).toHaveAccessibleName('More');
+      await expect(next.locator('.desktop-menu svg circle')).toHaveCount(3);
+      await next.locator('.desktop-menu').press('Enter');
+      const popup = await panel('/popup.html');
+      await expect(popup.getByRole('menuitem').first()).toBeFocused();
+      await popup.keyboard.press('Escape');
+      await page.reload();
+      await expect(next.locator('button')).toHaveCount(2);
+      await page.bringToFront();
+      await client.evaluate(({ BrowserWindow }) => {
+        const web = BrowserWindow.getAllWindows()[0].webContents;
+        web.focus();
+        for (const type of ['keyDown', 'keyUp'])
+          web.sendInputEvent({ type, keyCode: '-', modifiers: ['control'] });
+      });
+      const bounds = () =>
+        client.evaluate(({ BrowserWindow }) => {
+          const owner = BrowserWindow.getAllWindows()[0];
+          const view = owner.contentView.children.find((c) =>
+            c.webContents?.getURL().endsWith('#actions')
+          );
+          return [view.getBounds(), owner.getContentSize()[0], owner.webContents.getZoomFactor()];
+        });
+      await expect.poll(async () => (await bounds())[2]).toBeCloseTo(0.9);
+      const [rect, width, scale] = await bounds();
+      assert.equal(rect.x + rect.width, width - (process.platform === 'win32' ? 146 : 0));
+      assert.equal(rect.width, Math.ceil(68 * scale));
+      await expect(next.locator('.desktop-downloads')).toBeInViewport({
+        ratio: 0.98,
+        timeout: 1000
+      });
+      await expect(next.locator('.desktop-menu')).toBeInViewport({ ratio: 0.98 });
+    }
+  );
+
+test(
+  'first connection times out locally and retry reaches the server',
+  { timeout: 35000 },
+  async (t) => {
+    let respond = false;
+    const server = createServer((_, res) => {
+      if (respond) res.end('<title>Back online</title>');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const url = 'http://127.0.0.1:' + server.address().port + '/console';
+    const id = randomUUID();
+    const client = await _electron.launch({
+      executablePath: createRequire(import.meta.url)('electron'),
+      args: [resolve(import.meta.dirname, '..')],
+      env: { ...process.env, MAR_TEST_RUN_ID: id }
+    });
+    const dir = await client.evaluate(({ app }) => app.getPath('userData'));
+    t.after(async () => {
+      await client.close();
+      if (dir.endsWith(id)) await rm(dir, { recursive: true, force: true });
+    });
+    const form = await client.firstWindow();
+    await form.fill('input', url);
+    await form.click('button[type=submit]');
+    const retry = () => client.windows().find((w) => w !== form && w.url().endsWith('#setup'));
+    await expect.poll(() => !!retry(), { timeout: 26000 }).toBe(true);
+    await expect(retry().getByRole('combobox')).toHaveValue(url);
+    respond = true;
+    await retry()
+      .getByRole('button', { name: /Retry|重试/ })
+      .click({ timeout: 3000 });
+    const remote = () => client.windows().find((w) => w.url() === url);
+    await expect.poll(async () => remote()?.title()).toBe('Back online');
   }
 );

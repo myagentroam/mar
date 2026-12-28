@@ -45,6 +45,9 @@ export function installBridge(
   ipcMain.on('desktop:downloads', (e, anchor) => {
     if (allowed(e)?.win.isFocused()) showDownloads(anchor);
   });
+  ipcMain.on('desktop:language', (event, value) => {
+    if (value === 'zh-CN' || value === 'en-US') allowed(event)?.actions.language(value);
+  });
   ipcMain.on('desktop:appearance', (e, value) => {
     const frame = allowed(e);
     if (!frame) return;
@@ -55,7 +58,11 @@ export function installBridge(
   ipcMain.on('desktop:overlay', (e, value) => {
     if (typeof value === 'boolean') allowed(e)?.layout(value, current().colors);
   });
-  nativeTheme.on('updated', () => current().main?.appearance(current().colors));
+  nativeTheme.on('updated', () => {
+    const { main, colors } = current();
+    main?.appearance(colors);
+    if (!colors) publish();
+  });
   return (status: DownloadStatus) => {
     const { main, address } = current();
     if (main && !main.web.isDestroyed() && workbench(address, main.web.getURL()))
