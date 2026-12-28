@@ -48,6 +48,27 @@ test(
         }
       });
     await expect.poll(() => readable(page)).toBe(true);
+    // A remote input surface consumes keydown and forwards it before keyup arrives.
+    await page.evaluate(() => {
+      const input = document.querySelector('textarea');
+      input.focus();
+      input.addEventListener('keydown', (event) => {
+        event.preventDefault();
+        sessionStorage.setItem('forwarded', event.key);
+      });
+    });
+    const initial = await page.evaluate(() => performance.timeOrigin);
+    await app.evaluate(({ BrowserWindow }) => {
+      const web = BrowserWindow.getFocusedWindow().webContents;
+      for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode: 'F5' });
+    });
+    await page.waitForFunction(
+      (start) => sessionStorage.getItem('forwarded') || performance.timeOrigin !== start,
+      initial,
+      { timeout: 4000 }
+    );
+    expect(await page.evaluate(() => sessionStorage.getItem('forwarded'))).toBeNull();
+    await page.waitForLoadState();
     await page.evaluate(() => {
       const iframe = document.createElement('iframe');
       iframe.src = '/console';
@@ -81,12 +102,10 @@ test(
       if (query === file && name === 'mar-file-preview') {
         await child.evaluate(() => {
           window.addEventListener(
-            'keydown',
+            'mar-desktop-reload',
             (event) => {
-              if (event.ctrlKey && event.key.toLowerCase() === 'r') {
-                event.preventDefault();
-                document.title = 'File refreshed';
-              }
+              event.preventDefault();
+              document.title = 'File refreshed';
             },
             { once: true }
           );

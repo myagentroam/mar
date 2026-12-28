@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import './file-tooltip-trigger.css';
-import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
+import {
+  activeShortcutModal,
+  consoleKeyboardShortcutService
+} from '../../service/console-keyboard-shortcut-service.js';
 import { fileKeys } from '../../service/console-shortcut-keys.js';
 import './file-preview.css';
 import './view-toolbar-control.css';
-import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useSlots, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
@@ -33,7 +36,25 @@ const props = defineProps<{
 const pathLabel = computed(() => (props.path === props.fileName ? undefined : props.path));
 const emit = defineEmits<{ retry: [] }>();
 const root = ref<HTMLElement>();
-// Tab headers and the editor share one reload target. Never fall through to page reload while busy.
+// A host command is not text input. Claim it even while a read or confirmation is pending.
+function activeFile() {
+  return (
+    props.active !== false &&
+    !!root.value?.getClientRects().length &&
+    !root.value.closest('[inert]')
+  );
+}
+function reloadFile() {
+  if (!props.loading) emit('retry');
+}
+function onDesktopReload(event: Event) {
+  if (event.defaultPrevented || !activeFile()) return;
+  const modal = activeShortcutModal();
+  event.preventDefault();
+  if (!modal || modal.contains(root.value!)) reloadFile();
+}
+onMounted(() => window.addEventListener('mar-desktop-reload', onDesktopReload));
+onBeforeUnmount(() => window.removeEventListener('mar-desktop-reload', onDesktopReload));
 onBeforeUnmount(
   consoleKeyboardShortcutService.register({
     command: 'filePreview.reload',
@@ -41,12 +62,9 @@ onBeforeUnmount(
     scope: 'file-preview',
     modalOwner: () => root.value,
     keys: fileKeys.reload,
-    when: () =>
-      props.active !== false &&
-      !!root.value?.getClientRects().length &&
-      !root.value.closest('[inert]'),
+    when: activeFile,
     execute: (event) => {
-      if (!event.repeat && !props.loading) emit('retry');
+      if (!event.repeat) reloadFile();
       return 'HANDLED';
     }
   })

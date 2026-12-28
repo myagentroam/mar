@@ -470,6 +470,8 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
     >
       <WorkspaceFilePageFrame
         v-if="pendingComparison?.tab.id === tab.id"
+        :active="active"
+        @retry="pendingComparison?.error?.retry()"
         contained
         fullscreen
         :path="tab.path"

@@ -313,6 +313,15 @@ test('Text files default to read-only and support editing, saving, replacement, 
       )
     )
   ).resolves.toBe(false);
+  const hostReload = () =>
+    page.evaluate(() =>
+      window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true }))
+    );
+  expect(await hostReload()).toBe(false);
+  await expect(confirmation).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(confirmation).toBeHidden();
+  expect(await hostReload()).toBe(false);
   await expect(confirmation).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(editor).toContainText('return 44');
@@ -893,6 +902,13 @@ test('Standalone Markdown previews render Mermaid and allow HTTP images', async 
   await markdown.press('Control+r');
   await expect.poll(() => relay().descriptors.length).toBeGreaterThan(reads);
   await expect(markdown).toContainText('Refreshed content');
+  previewContent += '\nDesktop refresh';
+  expect(
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true }))
+    )
+  ).toBe(false);
+  await expect(markdown).toContainText('Desktop refresh');
   await expect(markdown).toHaveAttribute('contenteditable', 'true');
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentStart);
   await dialog.getByRole('button', { name: '只读文件', exact: true }).click();

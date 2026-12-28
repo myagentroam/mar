@@ -5,14 +5,8 @@ import { ipcRenderer } from 'electron';
 if (process.isMainFrame) {
   // Give the active Console surface first refusal, including commands from the native menu.
   ipcRenderer.on('desktop:reload', () => {
-    const event = new KeyboardEvent('keydown', {
-      key: 'r',
-      code: 'KeyR',
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true
-    });
-    if ((document.activeElement ?? document).dispatchEvent(event)) location.reload();
+    if (window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true })))
+      location.reload();
   });
   function activate(event: MouseEvent) {
     if (!event.isTrusted || event.button > 1) return;

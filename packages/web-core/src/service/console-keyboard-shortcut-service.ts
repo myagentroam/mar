@@ -67,6 +67,35 @@ export interface ConsoleKeyboardShortcutService {
   handle(event: KeyboardEvent, scope?: ConsoleShortcutScope): void;
 }
 
+export function activeShortcutModal(): Element | undefined {
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    const dialogs = [
+      ...document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]')
+    ].filter((dialog) => dialog.getClientRects().length > 0);
+    const zIndex = (element: Element): number => {
+      if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 0;
+      let highest = 0;
+      for (
+        let current: Element | null = element;
+        current !== null;
+        current = current.parentElement
+      ) {
+        const value = Number.parseInt(window.getComputedStyle(current).zIndex, 10);
+        if (Number.isFinite(value)) highest = Math.max(highest, value);
+      }
+      return highest;
+    };
+    const nativeModal = document.activeElement?.closest('dialog:modal');
+    return (
+      nativeModal ??
+      dialogs.reduce<Element | undefined>(
+        (top, dialog) => (top === undefined || zIndex(dialog) >= zIndex(top) ? dialog : top),
+        undefined
+      )
+    );
+  }
+}
+
 export function createConsoleKeyboardShortcutService(): ConsoleKeyboardShortcutService {
   const targets = new Set<ConsoleShortcutBinding>();
   const regions = new Set<ConsoleShortcutRegion>();
@@ -108,43 +137,18 @@ export function createConsoleKeyboardShortcutService(): ConsoleKeyboardShortcutS
       )
     )
       return 'IGNORED';
-    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
-      const dialogs = [
-        ...document.querySelectorAll('[role="dialog"][aria-modal="true"], dialog[open]')
-      ].filter((dialog) => dialog.getClientRects().length > 0);
-      const zIndex = (element: Element): number => {
-        if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function')
-          return 0;
-        let highest = 0;
-        for (
-          let current: Element | null = element;
-          current !== null;
-          current = current.parentElement
-        ) {
-          const value = Number.parseInt(window.getComputedStyle(current).zIndex, 10);
-          if (Number.isFinite(value)) highest = Math.max(highest, value);
-        }
-        return highest;
-      };
-      const nativeModal = document.activeElement?.closest('dialog:modal');
-      const modal =
-        nativeModal ??
-        dialogs.reduce<Element | undefined>(
-          (top, dialog) => (top === undefined || zIndex(dialog) >= zIndex(top) ? dialog : top),
-          undefined
-        );
-      if (modal !== undefined) {
-        const owner = binding.modalOwner?.() ?? binding.owner?.();
-        if (owner === undefined || !modal.contains(owner)) {
-          // A confirmation above the file must block both the command and the browser reload.
-          if (
-            binding.command === 'filePreview.reload' &&
-            matchesShortcut(binding.keys, event) &&
-            binding.when(event)
-          )
-            return 'HANDLED';
-          return 'IGNORED';
-        }
+    const modal = activeShortcutModal();
+    if (modal !== undefined) {
+      const owner = binding.modalOwner?.() ?? binding.owner?.();
+      if (owner === undefined || !modal.contains(owner)) {
+        // A confirmation above the file must block both the command and the browser reload.
+        if (
+          binding.command === 'filePreview.reload' &&
+          matchesShortcut(binding.keys, event) &&
+          binding.when(event)
+        )
+          return 'HANDLED';
+        return 'IGNORED';
       }
     }
     return invokeConsoleShortcut(binding, event);

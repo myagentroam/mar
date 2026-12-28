@@ -181,10 +181,9 @@ for (const changed of [false, true]) {
   });
 }
 
-for (const closeEarly of [false, true]) {
-  test(`keeps failed Changes in the dialog (${closeEarly ? 'early close' : 'inline retry'})`, async ({
-    page
-  }) => {
+for (const mode of ['inline retry', 'early close', 'desktop reload']) {
+  const closeEarly = mode === 'early close';
+  test(`keeps failed Changes in the dialog (${mode})`, async ({ page }) => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     let queries = 0;
@@ -213,13 +212,22 @@ for (const closeEarly of [false, true]) {
     await page.getByRole('button', { name: 'Open comparison' }).click();
     await expect(dialog.locator('.file-preview-state')).toContainText('Unable to load the file');
     expect(reads).toBe(0);
-    await dialog.getByRole('button', { name: 'Retry' }).press('Enter');
+    const retry = dialog.getByRole('button', { name: 'Retry' });
+    const reload = () =>
+      page.evaluate(() =>
+        window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true }))
+      );
     try {
+      if (mode === 'desktop reload') {
+        await retry.focus();
+        expect(await reload()).toBe(false);
+      } else await retry.press('Enter');
       await expect.poll(() => queries).toBe(2);
       const busy = dialog.getByRole('button', { name: 'Loading…' });
       await expect(busy).toHaveAttribute('aria-busy', 'true');
       await expect(busy).toBeFocused();
       await page.keyboard.press('Enter');
+      if (mode === 'desktop reload') expect(await reload()).toBe(false);
       expect(queries).toBe(2);
       if (closeEarly) {
         await page.keyboard.press('Escape');
