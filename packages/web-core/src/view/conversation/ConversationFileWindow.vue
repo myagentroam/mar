@@ -47,12 +47,11 @@ function pageProps(id: number) {
     v-if="tabs.tabs.value.length"
     ref="windowRef"
     :presentation="standalone ? 'window' : 'overlay'"
-    :collapsible="!standalone"
+    :retain="!standalone"
     :suspended="suspended"
     initial-focus-close
     :tabs="tabs.tabs.value"
     :active-tab-id="tabs.activeTabId.value"
-    @suspend="suspended = true"
     @activate="owner.activate"
     @move="tabs.move"
     @close="owner.close"

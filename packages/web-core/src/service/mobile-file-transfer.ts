@@ -9,7 +9,7 @@ import {
   type ComputedRef
 } from 'vue';
 import type { WorkspaceUploadTask } from './workspace-upload-service.js';
-import { filePreviewMimeType } from '../util/file-preview.js';
+import { fileShareData } from '../util/file-share.js';
 import {
   revokeWorkspaceDirectObjectUrl,
   stagedFile
@@ -42,6 +42,8 @@ export const transferUploadsKey: InjectionKey<ComputedRef<readonly WorkspaceUplo
   Symbol('transferUploads');
 export const mobile = ref(false);
 let viewingTransfers = false;
+// The system sheet cannot be cancelled by the page. Disown stale callbacks on account changes.
+let activeShare: symbol | undefined;
 export function setViewingTransfers(visible: boolean) {
   viewingTransfers = visible;
 }
@@ -87,6 +89,7 @@ export function dismissTransfer(task: MobileTransfer) {
   if (task.url) revokeWorkspaceDirectObjectUrl(task.url);
 }
 export function clearTransfers() {
+  activeShare = undefined;
   for (const task of mobileTransfers.value) dismissTransfer(task);
 }
 export function beginTransfer(
@@ -116,34 +119,35 @@ export function beginTransfer(
 }
 export function finishTransfer(task: MobileTransfer) {
   if (task.url) {
+    // The final name and byte length may differ from the preview metadata.
+    const file = stagedFile(task.url);
+    if (!file || !fileShareData(task.name, file)) {
+      dismissTransfer(task);
+      showMessage(translate('activityCenter.shareUnavailable'), 'info');
+      return;
+    }
     task.status = 'ready';
     transferFeedback(translate('activityCenter.shareReady'));
     return;
   }
   task.status = 'done';
+  // Browser handoff is observable; saving to the device is not.
+  if (!viewingTransfers)
+    showMessage(translate('activityCenter.downloadComplete', { name: task.name }), 'success');
   task.timer = setTimeout(() => dismissTransfer(task), 5000);
 }
 export function usePreparedShare(key: string, preview: symbol) {
   const task = mobileTransfers.value.find((t) => t.key === key);
   if (task?.url && task.sharePreview === preview) return shareTransfer(task);
 }
-function shareFile(name: string, blob: Blob) {
-  return new File([blob], name, { type: filePreviewMimeType(name) });
-}
-export function canShareFile(path: string) {
-  if (
-    !mobile.value ||
-    typeof navigator.share !== 'function' ||
-    typeof navigator.canShare !== 'function'
-  )
-    return false;
-  return navigator.canShare({ files: [shareFile(path.split('/').at(-1)!, new Blob())] });
+export function canShareFile(path: string, size?: number) {
+  return mobile.value && fileShareData(path, undefined, size) !== undefined;
 }
 // The preview retains its own URL. Only transfer-owned copies are released here.
 export function sharePreviewFile(url: string | undefined, path: string) {
   const blob = url && stagedFile(url);
   if (!blob) return false;
-  void shareFileCopy(blob, path.split('/').at(-1)!);
+  void shareFileCopy(blob, path);
   return true;
 }
 export async function shareTransfer(task: MobileTransfer) {
@@ -151,22 +155,29 @@ export async function shareTransfer(task: MobileTransfer) {
   const blob = stagedFile(task.url);
   if (!blob) return;
   task.status = 'sharing';
-  if ((await shareFileCopy(blob, task.name)) !== 'retry') dismissTransfer(task);
+  const result = await shareFileCopy(blob, task.name);
+  if (!mobileTransfers.value.includes(task)) return;
+  if (result !== 'retry') dismissTransfer(task);
   else task.status = 'ready';
 }
 // Call from a fresh tap. Retain a prepared copy only if the user can try it again.
 async function shareFileCopy(blob: Blob, name: string) {
-  const files = [shareFile(name, blob)];
-  if (!navigator.canShare?.({ files })) {
+  if (activeShare) return 'retry';
+  const data = fileShareData(name, blob);
+  if (!data) {
     showMessage(translate('activityCenter.shareUnavailable'), 'info');
     return 'unsupported';
   }
+  const owner = Symbol();
+  activeShare = owner;
   try {
-    await navigator.share({ files });
+    await navigator.share(data);
     return 'shared';
   } catch (error) {
-    if (!(error instanceof DOMException && error.name === 'AbortError'))
+    if (activeShare === owner && !(error instanceof DOMException && error.name === 'AbortError'))
       showMessage(translate('activityCenter.shareUnavailable'), 'error');
     return 'retry';
+  } finally {
+    if (activeShare === owner) activeShare = undefined;
   }
 }

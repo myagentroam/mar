@@ -1116,3 +1116,24 @@ for (const source of ['workspace', 'parent'] as const) {
     });
   }
 }
+
+test('Chat file header keeps only Close on mobile and desktop', async ({ page }) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(fixture.url + 'file-tabs.html?chat-preview&tab-style-preview');
+    const close = page.locator('.workspace-file-window-close');
+    const minimize = page.locator('.workspace-file-window-collapse');
+    await expect(close).toBeVisible();
+    await expect(minimize).toBeHidden();
+    await expect(page.locator('.file-preview-header')).toHaveCSS('padding-inline-end', '50px');
+    await page.setViewportSize({ width: 768, height: 800 });
+    await expect(minimize).toHaveCount(0);
+    await expect(page.locator('.file-preview-header')).toHaveCSS('padding-inline-end', '50px');
+    await page.setViewportSize({ width: 320, height: 640 });
+    await close.click();
+    await expect(close).toBeHidden();
+  } finally {
+    await fixture.close();
+  }
+});

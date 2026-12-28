@@ -223,7 +223,7 @@ defineExpose({
         @click="imagePage.showOriginal()"
       />
       <MarButton
-        v-if="!imageControls && canDownload && shareEnabled && canShareFile(file.path)"
+        v-if="!imageControls && canDownload && shareEnabled && canShareFile(file.path, file.size)"
         circle
         icon="share"
         :disabled="downloading"
@@ -249,7 +249,7 @@ defineExpose({
     </template>
     <template v-if="imageControls && canDownload" #mobile-menu>
       <MarDropdownItem
-        v-if="shareEnabled && canShareFile(file.path)"
+        v-if="shareEnabled && canShareFile(file.path, file.size)"
         icon="share"
         :disabled="downloading"
         @click="share"

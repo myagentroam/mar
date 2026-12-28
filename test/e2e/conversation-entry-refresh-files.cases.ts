@@ -595,7 +595,9 @@ test('Hosted independent file window retains same-name attachments and isolates 
     await chips.first().click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.locator('video')).toHaveAttribute('src', /first\/content/);
-    await dialog.getByRole('button', { name: 'Minimize file window' }).click();
+    await expect(dialog.getByRole('button', { name: 'Minimize file window' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close file window' }).click();
+    await expect(dialog).toBeHidden();
     const popup = page.waitForEvent('popup');
     await chips.first().click({ modifiers: ['Control'] });
     const external = await popup;
@@ -611,7 +613,8 @@ test('Hosted independent file window retains same-name attachments and isolates 
     await expect(video).toHaveAttribute('src', /first\/content/);
     await external.getByRole('tab').last().click();
     await expect(video).toHaveAttribute('src', /second\/content/);
-    await chips.last().click();
+    // Open both links in the same turn, before the first lookup presents the overlay.
+    await chips.evaluateAll((items) => items.forEach((item) => (item as HTMLElement).click()));
     await expect(dialog.getByRole('tab')).toHaveCount(2);
     await dialog.getByRole('tab').first().click();
     await expect(dialog.locator('video:visible')).toHaveAttribute('src', /first\/content/);
@@ -809,23 +812,37 @@ test('Hosted image links request bounded previews and expose only resized origin
   await expect(original).toHaveCount(0);
   await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
   await expect(dialog.getByRole('tab')).toHaveCount(0);
-  const minimize = dialog.getByRole('button', { name: 'Minimize file window' });
-  await minimize.click();
+  await expect(dialog.getByRole('button', { name: 'Minimize file window' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close file window' }).click();
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: 'Restore file window' }).click();
-  await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
-  await minimize.click();
-  await page.getByRole('link', { name: 'Small' }).click();
+  // Hold the older request until the newer tab is showing the original image.
+  const pending = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(root + '/metadata?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('path') === '/tmp/small.png') {
+      pending.resolve();
+      await release.promise;
+    }
+    await route.fallback();
+  });
+  try {
+    await page.getByRole('link', { name: 'Small' }).click();
+    await pending.promise;
+    await page.getByRole('link', { name: 'Large' }).click();
+    await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 24);
+    await original.click();
+    await expect(original).toHaveCount(0);
+    await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 48);
+  } finally {
+    release.resolve();
+  }
   await expect(dialog.getByRole('tab')).toHaveCount(2);
+  const small = dialog.getByRole('tab', { name: 'small.png' });
+  await small.click();
+  await expect(small).toHaveAttribute('aria-selected', 'true');
   await dialog.getByRole('tab', { name: 'big.png' }).click();
   await expect(dialog.locator('img:visible')).toHaveJSProperty('naturalWidth', 48);
-  await minimize.click();
-  await page.getByRole('link', { name: 'Small' }).click();
-  await expect(dialog.getByRole('tab')).toHaveCount(2);
-  await expect(dialog.getByRole('tab', { name: 'small.png' })).toHaveAttribute(
-    'aria-selected',
-    'true'
-  );
+  await small.click();
   await page.keyboard.press('Alt+w');
   await expect(dialog.getByRole('tab')).toHaveCount(0);
   await expect(dialog.locator('.file-preview-header h2')).toHaveText('big.png');
@@ -835,6 +852,8 @@ test('Hosted image links request bounded previews and expose only resized origin
   await expect(dialog).toBeHidden();
   await expect(page.getByRole('link', { name: 'Small' })).toBeVisible();
   expect(requests).toEqual([
+    '/workspace/scratch/big.png?maxWidth=2560&maxHeight=2560',
+    '/workspace/scratch/big.png?',
     '/workspace/scratch/big.png?maxWidth=2560&maxHeight=2560',
     '/workspace/scratch/big.png?',
     '/tmp/small.png?maxWidth=2560&maxHeight=2560'

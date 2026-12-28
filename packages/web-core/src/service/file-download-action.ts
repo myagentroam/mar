@@ -62,7 +62,6 @@ async function runDownload(
   const handoff = Promise.withResolvers<'STARTED'>();
   function onStarted() {
     started = true;
-    showMessage(translate('filePreview.downloadStarted'), 'info');
     handoff.resolve('STARTED');
   }
   // Sources supply authorized bytes. Only this action selects a destination and owns task feedback.
@@ -113,9 +112,6 @@ async function runDownload(
         if (result === 'CANCELLED') dismissTransfer(task);
         else finishTransfer(task);
       }
-      // Empty streams and staged files have no first chunk at the browser bridge.
-      if (!started && !task?.sharePreview && result === 'COMPLETED')
-        showMessage(translate('filePreview.downloadStarted'), 'info');
       return result;
     } catch (error) {
       if (task) {

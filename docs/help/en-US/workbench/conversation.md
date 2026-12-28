@@ -13,7 +13,7 @@ After a successful reply, finished files such as reports, slides, images and HTM
 
 In Work, links open in the [file window](files.md). Markdown uses your reading or editing preference. Images, audio, video, PDFs and Office files open directly in their viewers.
 
-In Chat, files open read-only. To compare files, select **Minimize file window**, then open another file from a reply, a delivery card, or **Related files**. You can also select **Restore file window** at the top of the chat. The tab strip appears when you open a second file. Reopening the same file selects its tab. The × on a tab closes that file. The × at the top right closes the entire file window. The tab strip disappears when one file remains.
+In Chat, files open read-only. Select × at the top right to close the preview and return to the chat. To return to files hidden by a webpage preview, select **Restore file window** at the top of the chat. The tab strip appears when you open a second file. Reopening the same file selects its tab. The × on a tab closes that file. The × at the top right closes the entire file window. The tab strip disappears when one file remains.
 
 Switching chats closes the file window on the current page. To keep files open across chats, Ctrl-click (⌘-click on macOS) each file and switch tabs in the separate window. Refreshing that window restores only files your current account can still access.
 

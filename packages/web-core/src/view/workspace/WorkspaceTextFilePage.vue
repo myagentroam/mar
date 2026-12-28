@@ -1585,7 +1585,7 @@ defineExpose({
         </MarDropdownItem>
       </template>
       <MarDropdownItem
-        v-if="shareEnabled && canShareFile(file.path)"
+        v-if="shareEnabled && canShareFile(file.path, file.size)"
         icon="share"
         :disabled="downloading"
         @click="emit('download', true)"

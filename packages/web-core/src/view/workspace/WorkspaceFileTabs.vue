@@ -45,11 +45,10 @@ const props = defineProps<{
   readonly prepareConfirmedClose?: (ids: readonly number[]) => () => void;
   readonly initialFocusClose?: boolean;
   readonly suspended?: boolean;
-  readonly collapsible?: boolean;
+  readonly retain?: boolean;
 }>();
 
 const emit = defineEmits<{
-  suspend: [];
   activate: [id: number];
   close: [id: number];
   closeAll: [ids: readonly number[]];
@@ -315,7 +314,7 @@ defineExpose({
     :overlay="props.presentation !== 'window'"
     :label="previewLabel"
     :suspended="suspended"
-    :retain="collapsible"
+    :retain="retain"
     @focus="focusActivePage"
     :request-dismiss="requestCloseAll"
     :block-external-dismiss="hasPendingSave"
@@ -324,7 +323,6 @@ defineExpose({
       ref="root"
       class="workspace-file-tabs"
       :class="{
-        'is-collapsible': collapsible,
         'is-window': props.presentation === 'window',
         'is-single': !multiple
       }"
@@ -371,17 +369,6 @@ defineExpose({
           @tab-activate="activate"
           @tab-close="requestClose"
         />
-        <button
-          v-if="collapsible"
-          type="button"
-          class="mar-icon-button mar-icon-action workspace-file-window-collapse"
-          :disabled="closing"
-          :aria-label="translate('filePreviewDialog.collapseWindow')"
-          v-tooltip="translate('filePreviewDialog.collapseWindow')"
-          @click="emit('suspend')"
-        >
-          <MarIcon name="subtract" />
-        </button>
         <button
           ref="closeButton"
           v-tooltip="
@@ -471,10 +458,6 @@ defineExpose({
   color: var(--mar-text-secondary);
 }
 
-.workspace-file-tabs.is-single.is-collapsible :deep(.file-preview-header) {
-  padding-inline-end: 82px;
-}
-.workspace-file-window-collapse,
 .workspace-file-window-close {
   display: grid;
   width: 24px;
@@ -487,7 +470,6 @@ defineExpose({
   font-size: 13px;
 }
 
-.workspace-file-window-collapse:focus-visible,
 .workspace-file-window-close:focus-visible {
   outline-offset: -2px;
 }
@@ -523,7 +505,6 @@ defineExpose({
     flex: 0 0 40px;
   }
 
-  .workspace-file-window-collapse,
   .workspace-file-window-close {
     width: 36px;
     min-width: 36px;

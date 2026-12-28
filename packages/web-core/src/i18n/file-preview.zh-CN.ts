@@ -3,7 +3,6 @@ import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewZhCN = {
   filePreview: {
-    downloadStarted: '已开始下载',
     downloadInProgress: '该文件正在下载，请勿重复下载',
     downloadInterrupted: '下载中断，请重试',
     loadFailed: '无法读取此文件，请重试'
@@ -160,7 +159,6 @@ export const filePreviewZhCN = {
       more: '更多',
       close: '关闭'
     },
-    collapseWindow: '收起文件窗口',
     restoreWindow: '恢复文件窗口',
     closeFileWindow: '关闭文件窗口',
     moreActions: '更多文件操作',

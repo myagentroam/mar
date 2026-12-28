@@ -470,7 +470,7 @@ createTooltipApp({
         ? h(
             Tabs,
             {
-              tabs: tabs.value,
+              tabs: query.has('chat-preview') ? tabs.value.slice(0, 1) : tabs.value,
               presentation,
               activeTabId: active.value,
               onActivate: (id: number) => {

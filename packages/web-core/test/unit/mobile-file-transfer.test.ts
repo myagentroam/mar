@@ -5,15 +5,19 @@ import {
 } from '../../src/service/workspace-direct-object-url-service.js';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
+  setViewingTransfers,
   mountMobileTransfers,
   canShareFile,
   shareTransfer,
+  sharePreviewFile,
   mobileTransfers,
   transferProgress,
   setMobileTransfers,
   clearTransfers,
   dismissTransfer
 } from '../../src/service/mobile-file-transfer.js';
+import { showMessage } from '../../src/service/message-feedback-service.js';
+import { translate } from '../../src/service/locale-preference-service.js';
 import { startFileDownload, type Deliver } from '../../src/service/file-download-action.js';
 vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
 vi.mock('../../src/service/workspace-direct-object-url-service.js', () => ({
@@ -23,6 +27,9 @@ vi.mock('../../src/service/workspace-direct-object-url-service.js', () => ({
 }));
 describe('Mobile file transfers', () => {
   afterEach(() => {
+    setViewingTransfers(false);
+    vi.mocked(showMessage).mockClear();
+    vi.mocked(revokeWorkspaceDirectObjectUrl).mockClear();
     clearTransfers();
     setMobileTransfers(false);
     vi.unstubAllGlobals();
@@ -193,9 +200,122 @@ describe('Mobile file transfers', () => {
       (deliver) => deliver({ fileName: 'paper.pdf', size: 3, download: vi.fn() }),
       { name: 'paper.pdf', sharePreview: Symbol() }
     );
+    expect(showMessage).not.toHaveBeenCalledWith(
+      translate('activityCenter.shareReady'),
+      'info',
+      undefined
+    );
+    expect(revokeWorkspaceDirectObjectUrl).toHaveBeenCalledWith('blob:staged');
+    expect(share).not.toHaveBeenCalled();
+    expect(mobileTransfers.value).toHaveLength(0);
+  });
+  it('confirms handoff once on mobile, without repeating visible task results or confirming cancellation', async () => {
+    setMobileTransfers(true);
+    const save = (result: 'COMPLETED' | 'CANCELLED') =>
+      startFileDownload(['report'], async () => result, { name: 'report.pdf' });
+    await save('CANCELLED');
+    expect(showMessage).not.toHaveBeenCalled();
+    await save('COMPLETED');
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+      translate('activityCenter.downloadComplete', { name: 'report.pdf' }),
+      'success'
+    );
+    setViewingTransfers(true);
+    await save('COMPLETED');
+    expect(showMessage).toHaveBeenCalledOnce();
+  });
+  it.each(['Chrome/131.0 Mobile Safari/537.36', 'Chrome/131.0 Mobile Safari/537.36 EdgA/131.0'])(
+    'checks Android file types before trusting %s',
+    async (browser) => {
+      setMobileTransfers(true);
+      const share = vi.fn();
+      vi.stubGlobal('navigator', {
+        userAgent: 'Mozilla/5.0 (Linux; Android 14) ' + browser,
+        share,
+        canShare: () => true
+      });
+      for (const ext of ['docx', 'xlsx', 'pptx', 'zip', 'md', 'aac', 'mov', 'bin'])
+        expect(canShareFile('report.' + ext)).toBe(false);
+      for (const ext of ['PDF', 'png', 'jpg', 'txt', 'csv', 'webm', 'mp3', 'm4a'])
+        expect(canShareFile('report.' + ext)).toBe(true);
+      expect(canShareFile('file.pdf', 50 * 1024 * 1024)).toBe(true);
+      expect(canShareFile('file.pdf', 50 * 1024 * 1024 + 1)).toBe(false);
+      sharePreviewFile('blob:preview', 'file.docx');
+      expect(share).not.toHaveBeenCalled();
+      sharePreviewFile('blob:preview', 'file.m4a');
+      expect(share.mock.calls[0]![0].files[0].type).toBe('audio/x-m4a');
+    }
+  );
+  it('respects Safari file capability without Android restrictions', () => {
+    setMobileTransfers(true);
+    const share = vi.fn();
+    const canShare = vi.fn(() => true);
+    vi.stubGlobal('navigator', {
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 Version/18.4 Mobile/15E148 Safari/604.1',
+      share,
+      canShare
+    });
+    expect(canShareFile('报告.DOCX')).toBe(true);
+    sharePreviewFile('blob:preview', '报告.DOCX');
+    expect(share.mock.calls[0]![0].files[0].type).toBe(
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    );
+    canShare.mockReturnValue(false);
+    expect(canShareFile('报告.DOCX')).toBe(false);
+  });
+  it('opens only one native sheet while a preview share is pending and lets the user retry', async () => {
+    const gate = Promise.withResolvers<void>();
+    const share = vi.fn().mockReturnValueOnce(gate.promise).mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { share, canShare: () => true });
+    expect(sharePreviewFile('blob:preview', 'file.pdf')).toBe(true);
+    expect(sharePreviewFile('blob:preview', 'file.pdf')).toBe(true);
+    expect(share).toHaveBeenCalledOnce();
+    gate.reject(new DOMException('Cancelled', 'AbortError'));
+    await gate.promise.catch(() => {});
+    sharePreviewFile('blob:preview', 'file.pdf');
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(showMessage).not.toHaveBeenCalled();
+  });
+  it('rechecks the actual file on tap even when the preparation check passed', async () => {
+    setMobileTransfers(true);
+    const share = vi.fn(),
+      canShare = vi.fn(() => true);
+    vi.stubGlobal('navigator', { share, canShare });
+    await startFileDownload(
+      ['changed'],
+      (deliver) => deliver({ fileName: 'paper.pdf', size: 3, download: vi.fn() }),
+      { name: 'paper.pdf', sharePreview: Symbol() }
+    );
     const task = mobileTransfers.value[0]!;
+    expect(task.status).toBe('ready');
+    canShare.mockReturnValue(false);
     await shareTransfer(task);
     expect(share).not.toHaveBeenCalled();
     expect(mobileTransfers.value).toHaveLength(0);
+  });
+  it('isolates a pending native share and its late rejection across account switches', async () => {
+    const old = Promise.withResolvers<void>(),
+      current = Promise.withResolvers<void>();
+    const share = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    vi.stubGlobal('navigator', { share, canShare: () => true });
+    const scope = effectScope(),
+      account = ref('old');
+    scope.run(() => mountMobileTransfers(account, ref(true)));
+    try {
+      sharePreviewFile('blob:old', 'old.pdf');
+      account.value = 'current';
+      sharePreviewFile('blob:current', 'new.pdf');
+      expect(share).toHaveBeenCalledTimes(2);
+      old.reject(new DOMException('Permission denied', 'NotAllowedError'));
+      await old.promise.catch(() => {});
+      expect(showMessage).not.toHaveBeenCalled();
+      sharePreviewFile('blob:current', 'new.pdf');
+      expect(share).toHaveBeenCalledTimes(2);
+    } finally {
+      old.resolve();
+      current.resolve();
+      scope.stop();
+    }
   });
 });

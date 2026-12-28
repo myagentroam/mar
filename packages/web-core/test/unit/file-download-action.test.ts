@@ -31,10 +31,11 @@ describe('Page file downloads', () => {
     expect(showMessage).toHaveBeenCalledWith(translate('filePreview.downloadInProgress'), 'info');
     vi.mocked(downloadWorkspaceFileToBrowser).mock.calls[0]![0].onStarted!();
     await expect(first).resolves.toBe('STARTED');
-    expect(showMessage).toHaveBeenCalledWith(translate('filePreview.downloadStarted'), 'info');
+    expect(showMessage).toHaveBeenCalledTimes(1);
     await expect(startFileDownload(file, transfer)).resolves.toBe('DUPLICATE');
     expect(transfer).toHaveBeenCalledOnce();
     await expect(startFileDownload(other, async () => 'COMPLETED')).resolves.toBe('COMPLETED');
+    expect(showMessage).toHaveBeenCalledTimes(2);
     const failure = new Error('stream failed');
     gate.reject(failure);
     await vi.waitFor(() =>
