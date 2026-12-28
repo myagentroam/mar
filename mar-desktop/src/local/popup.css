@@ -63,3 +63,32 @@ hr {
   border: none;
   border-top: 1px solid var(--mar-ui-border-subtle);
 }
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--mar-ui-menu-row-gap);
+  padding-inline: var(--mar-ui-menu-row-padding);
+  min-height: var(--mar-ui-menu-row-height);
+}
+.zoom > div {
+  margin-inline-start: auto;
+  display: flex;
+  border: 1px solid var(--mar-ui-border-subtle);
+  border-radius: var(--mar-ui-radius-control);
+  overflow: clip;
+}
+.zoom button {
+  width: 26px;
+  min-height: 24px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 0;
+}
+.zoom button + button {
+  border-inline-start: 1px solid var(--mar-ui-border-subtle);
+}
+.zoom button:nth-child(2) {
+  width: 6ch;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}

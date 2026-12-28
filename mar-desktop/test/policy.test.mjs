@@ -90,3 +90,37 @@ test('only explicit same-server rendered links open in the system browser', () =
   ])
     assert.equal(browserPreview(base, invalid), false);
 });
+
+import { clipboardPage, effectiveZoom, mainMinimum } from '../src/main/policy.ts';
+
+test('clipboard routes distinguish the workbench, file editors and remote control from previews', () => {
+  const url = 'https://host/mar/console';
+  const file = url + '?standaloneFile=1&nodeId=n&workspaceId=w&path=a';
+  assert.equal(clipboardPage(url, url), 'main');
+  assert.equal(clipboardPage(url, file), 'file');
+  assert.equal(clipboardPage(url, url + '?remoteDesktop=1&nodeId=n'), 'remote');
+  assert.equal(clipboardPage(url, file + '&htmlPreview=1'), 'html');
+  for (const other of [
+    file + '&markdownPreview=1',
+    url + '?standaloneFile=1',
+    url + '?fencePreview=1',
+    url + '?share=1',
+    'https://host/console',
+    'https://other/mar/console',
+    'https://host/mar/api/file'
+  ])
+    assert.equal(clipboardPage(url, other), undefined);
+});
+
+test('only workbench bounds use the desktop minimum, clipped to the available display', () => {
+  const area = { x: 0, y: 0, width: 1360, height: 860 };
+  const old = { x: 0, y: 0, width: 520, height: 430 };
+  assert.deepEqual(restoreBounds(old, [area]), old);
+  assert.deepEqual(restoreBounds(old, [area], mainMinimum), { ...old, width: 800, height: 600 });
+  const small = { ...area, width: 720, height: 510 };
+  assert.deepEqual(restoreBounds(old, [small], mainMinimum), small);
+  assert.equal(effectiveZoom(150, 1360), 150);
+  assert.equal(effectiveZoom(150, 800), 100);
+  assert.equal(effectiveZoom(100, 720), 90);
+  assert.equal(effectiveZoom(80, 1360), 80);
+});

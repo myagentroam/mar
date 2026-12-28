@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { desktopHost } from '../../service/desktop-host.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { composerHistoryDirection } from '../../service/composer-shortcut-service.js';
 import { createLongTextAttachment } from '../../service/composer-paste-service.js';
@@ -153,7 +154,13 @@ async function pasteTextAsAttachment(editor: HTMLTextAreaElement): Promise<void>
   try {
     text = await navigator.clipboard.readText();
   } catch {
-    if (current()) showMessage(translate('composer.clipboardReadFailed'), 'warning');
+    if (current())
+      showMessage(
+        translate(
+          desktopHost() ? 'composer.desktopClipboardReadFailed' : 'composer.clipboardReadFailed'
+        ),
+        'warning'
+      );
     return;
   }
   if (!current()) return;

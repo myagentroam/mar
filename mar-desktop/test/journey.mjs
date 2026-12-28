@@ -401,7 +401,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
   await inWorkbench('/popup.html');
   await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
-  await expect(popup.locator('button')).toHaveText([
+  await expect(popup.locator('[role=menu] > button')).toHaveText([
     /Change server|更换服务器/,
     /Local nodes|本机节点/,
     /Quit|退出/
@@ -409,7 +409,19 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(popup.locator('html')).toHaveCSS('overflow', 'clip');
   await expect(popup.getByRole('menu')).toBeInViewport({ ratio: 1 });
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
-  await expect(popup.locator('button:not(:has(svg))')).toHaveCount(0);
+  await expect(popup.locator('[role=menu] > button:not(:has(svg))')).toHaveCount(0);
+  const zoom = popup.getByRole('group', { name: /Zoom|缩放/ });
+  await expect(zoom.getByRole('menuitem')).toHaveCount(3);
+  await zoom.getByRole('menuitem', { name: /Zoom out|缩小/ }).click();
+  await expect(zoom).toContainText('90%');
+  await zoom.getByRole('menuitem', { name: /Zoom in|放大/ }).click();
+  await expect(zoom).toContainText('100%');
+  await zoom.getByRole('menuitem', { name: /Zoom in|放大/ }).click();
+  await expect(zoom).toContainText('110%');
+  await popup.mouse.move(2, 2);
+  await popup.screenshot({ path: join('test/runs', id, 'zoom-menu.png') });
+  await zoom.getByRole('menuitem', { name: /Reset zoom|恢复默认缩放/ }).click();
+  await expect(zoom).toContainText('100%');
   await expect(popup.getByText(/MAR Desktop|Downloads|下载管理|Edit|编辑/)).toHaveCount(0);
   await expect(popup.locator('button:focus')).toHaveCount(0);
   await popup.locator('button').last().hover();
@@ -506,9 +518,12 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     function sample() {
       const root = document.documentElement;
       const panel = document.querySelector('main');
+      const tasks = panel?.querySelector('section');
       if (
         innerHeight &&
-        (root.scrollHeight > innerHeight || (panel && panel.scrollHeight > panel.clientHeight))
+        (root.scrollHeight > innerHeight ||
+          (panel && panel.scrollHeight > panel.clientHeight) ||
+          (tasks && tasks.scrollHeight > tasks.clientHeight))
       )
         window.overflowFrames.push([innerHeight, root.scrollHeight]);
       window.sampleFrame = requestAnimationFrame(sample);
@@ -555,14 +570,25 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     const section = document.querySelector('section');
     for (let i = 0; i < 20; i++) {
       const row = document.createElement('article');
-      row.textContent = 'Download ' + i;
+      row.appendChild(document.createElement('button')).textContent = 'Download ' + i;
       section.append(row);
     }
   });
   await expect.poll(() => list.evaluate(() => innerHeight)).toBe(440);
   await list.mouse.move(150, 100);
   await list.mouse.wheel(0, 200);
-  await expect.poll(() => list.locator('main').evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await expect
+    .poll(() => list.locator('section').evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  const actions = list.locator('article button');
+  await actions.first().focus();
+  for (let i = 1; i < 10; i++) {
+    await list.keyboard.press('Tab');
+    await expect(actions.nth(i)).toBeFocused();
+    await expect(actions.nth(i)).toBeInViewport({ ratio: 1 });
+  }
+  await expect(list.getByRole('checkbox')).toBeInViewport({ ratio: 1 });
+  await expect(list.locator('h1')).toBeInViewport({ ratio: 1 });
   await list.evaluate(() => document.querySelectorAll('article').forEach((row) => row.remove()));
   await expect.poll(() => list.evaluate(() => innerHeight)).toBe(bounds.height);
   // Pause the exit itself to verify the host waits for completion, not a timer.
@@ -1010,7 +1036,7 @@ import { createServer as secureServer } from 'node:https';
 import { execFileSync, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
 test(
   'self-signed MAR server, direct download and restart use the selected profile',
   { timeout: 45000 },
@@ -1120,6 +1146,16 @@ test(
     await expect
       .poll(() => page.evaluate(() => window.states[0]))
       .toEqual({ active: false, failed: false });
+    await client.evaluate(({ app }, path) => app.setPath('downloads', path), temp);
+    const openingSettings = client.waitForEvent('window');
+    await page.evaluate(() => window.marDesktop.showDownloads());
+    const settings = await openingSettings;
+    const preference = settings.getByRole('checkbox', {
+      name: /Save to Downloads by default|默认保存到系统下载目录/
+    });
+    await expect(preference).toBeChecked();
+    await preference.press('Space');
+    await expect(preference).not.toBeChecked();
     // Buffered bytes do not imply that the user accepted the Save As dialog.
     const prompts = await client.evaluate(async ({ webContents, BrowserWindow, dialog }, url) => {
       const source = webContents.getAllWebContents().find((w) => w.getURL() === url);
@@ -1159,15 +1195,10 @@ test(
       return count;
     }, url);
     assert.equal(prompts, 1);
-    await client.evaluate(
-      ({ webContents }, [url, path]) => {
-        webContents
-          .getAllWebContents()
-          .find((w) => w.getURL() === url)
-          .session.once('will-download', (_, item) => item.setSavePath(path));
-      },
-      [url, join(temp, 'result.txt')]
-    );
+    await preference.check();
+    await settings.keyboard.press('Escape');
+    await expect.poll(() => settings.isClosed()).toBe(true);
+    await writeFile(join(temp, 'result.txt'), 'original');
     await page.click('a[href="/file"]');
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
@@ -1188,6 +1219,12 @@ test(
     );
     await initialList.waitForSelector('article[data-state=completed]', { timeout: 5000 });
     await expect(initialList.locator('article')).toHaveCount(1);
+    await expect(initialList.locator('article')).toContainText('result (1).txt');
+    await expect(initialList.getByRole('checkbox')).toBeChecked();
+    await initialList.screenshot({ path: join('test/runs', id, 'default-download.png') });
+    await initialList.getByRole('checkbox').uncheck();
+    await initialList.mouse.move(2, 2);
+    await initialList.screenshot({ path: join('test/runs', id, 'ask-download.png') });
     const icon = initialList.locator('article[data-state=completed] img');
     await expect(icon).toHaveAttribute('src', /^data:image\/png;base64,/);
     assert.equal(await icon.evaluate((image) => image.naturalWidth > 0), true);
@@ -1197,15 +1234,9 @@ test(
     await expect(initialList.getByRole('tooltip')).toBeInViewport({ ratio: 1 });
     await initialList.screenshot({ path: join('test/runs', id, 'remove-record.png') });
     assert.equal(await initialList.evaluate(() => window.localDesktop.icon(-1)), undefined);
-    assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'sample');
-    await client.evaluate(
-      ({ webContents }, [url, path]) =>
-        webContents
-          .getAllWebContents()
-          .find((w) => w.getURL() === url)
-          .session.once('will-download', (_, item) => item.setSavePath(path)) && true,
-      [url, join(temp, 'slow.txt')]
-    );
+    assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'original');
+    assert.equal(await readFile(join(temp, 'result (1).txt'), 'utf8'), 'sample');
+    await initialList.getByRole('checkbox').check();
     await client.evaluate(({ app }) => {
       app.getFileIcon = async () => {
         throw new Error('Icon handler unavailable');
@@ -1216,6 +1247,8 @@ test(
     const opening = client.waitForEvent('window', { timeout: 3000 });
     await page.evaluate(() => window.marDesktop.showDownloads());
     const downloads = await opening;
+    await expect(downloads.getByRole('checkbox')).toBeChecked();
+    await downloads.getByRole('checkbox').uncheck();
     await downloads.waitForSelector('article[data-state=progressing]');
     await expect
       .poll(() => page.evaluate(() => window.states.at(-1)))
@@ -1241,7 +1274,8 @@ test(
     await expect(downloads.locator('article[data-state=progressing] button')).toHaveCount(1);
     await downloads.getByRole('button', { name: remove }).click();
     await expect(downloads.locator('article[data-state=completed]')).toHaveCount(0);
-    assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'sample');
+    assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'original');
+    assert.equal(await readFile(join(temp, 'result (1).txt'), 'utf8'), 'sample');
     await expect(downloads.locator('article[data-state=progressing]')).toHaveCount(1);
     // Preserve the missing-file path without deleting the downloaded sample.
     await client.evaluate(({ webContents }, url) => {
@@ -1265,6 +1299,10 @@ test(
     await downloads.getByRole('button', { name: remove }).click();
     await downloads.locator('article[data-state=progressing] button').click({ timeout: 5000 });
     await downloads.waitForSelector('article[data-state=cancelled]', { timeout: 5000 });
+    await assert.rejects(readFile(join(temp, 'slow.txt')), { code: 'ENOENT' });
+    await expect
+      .poll(async () => (await readdir(temp)).sort())
+      .toEqual(['cert.pem', 'key.pem', 'result (1).txt', 'result.txt']);
     await expect(downloads.locator('article[data-state=cancelled] i')).toHaveCSS(
       'mask-image',
       /data:image\/svg/
@@ -1372,6 +1410,18 @@ test(
       }),
       true
     );
+    await client.evaluate(({ BrowserWindow }) => {
+      const web = BrowserWindow.getAllWindows()[0].webContents;
+      for (const type of ['keyDown', 'keyUp'])
+        web.sendInputEvent({ type, keyCode: '-', modifiers: ['control'] });
+    });
+    await expect
+      .poll(() =>
+        client.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].webContents.getZoomFactor()
+        )
+      )
+      .toBeCloseTo(0.9);
     await client.close();
     // Start a fresh native process without a debugger attaching mid-navigation.
     const probe = join(temp, 'restart.cjs');
@@ -1392,12 +1442,25 @@ test(
       const {app,dialog}=require('electron');
       dialog.showMessageBoxSync=()=>0;
       app.on('web-contents-created',(_,web)=>web.on('did-finish-load',async()=>{
+        if(web.getURL().endsWith('#downloads')) {
+          const automatic=await web.executeJavaScript('window.localDesktop.init().then(s=>s.useDownloadsFolder)');
+          if(automatic!==false)return app.exit(4);
+          require('node:fs').writeFileSync(${JSON.stringify(displayed)},'shown');
+          return app.quit();
+        }
         if(web.getURL()!==${JSON.stringify(url)}||web.getTitle()!=='Self signed')return;
+        if (Math.round(web.getZoomFactor()*100)!==90)return app.exit(5);
         if (!await web.executeJavaScript('window.cachedAsset')) return app.exit(3);
         const delivered=await web.executeJavaScript(${JSON.stringify('(' + verifyDisplay.toString() + ')()')});
         if(!delivered)return app.exit(2);
-        require('node:fs').writeFileSync(${JSON.stringify(displayed)},'shown');
-        app.quit();
+        const win=require('electron').BrowserWindow.fromWebContents(web);
+        const open=()=>web.executeJavaScript('window.marDesktop.showDownloads()');
+        if(win.isFocused())open();
+        else {
+          win.once('focus',open);
+          win.show();
+          win.focus();
+        }
       }));
       require(${JSON.stringify(fileURLToPath(new URL('../dist/main.cjs', import.meta.url)))});`
     );

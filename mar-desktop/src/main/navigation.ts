@@ -1,6 +1,13 @@
 import { join } from 'node:path';
 import { dialog, shell, type Session, type BrowserWindow, type WebContents } from 'electron';
-import { browserPreview, inside, workbench, isMarCertificate, serverRoot } from './policy.ts';
+import {
+  clipboardPage,
+  browserPreview,
+  inside,
+  workbench,
+  isMarCertificate,
+  serverRoot
+} from './policy.ts';
 import type { Messages } from '../messages.ts';
 export const isolated = {
   nodeIntegration: false,
@@ -40,6 +47,8 @@ export function showAfterPaint(win: BrowserWindow, web: WebContents) {
   win.once('closed', cleanup);
   win.once('show', cleanup);
 }
+type ClipboardRole = NonNullable<ReturnType<typeof clipboardPage>>;
+const clipboardWindows = new WeakMap<WebContents, ClipboardRole>();
 const fileWindow = (name: string) => /^mar-(?:chat-)?file-preview(?:$|:)/.test(name);
 
 /** Cross-site authentication may redirect over HTTPS, but it never receives a native bridge. */
@@ -107,6 +116,19 @@ export function guardNavigation(
         );
       });
     }
+    // Named editors start at about:blank; remote control opens its Console URL directly.
+    const opener = clipboardPage(address, contents.getURL());
+    if (
+      opener &&
+      clipboardWindows.get(contents) === opener &&
+      (opener === 'main' || opener === 'file')
+    ) {
+      const role = clipboardPage(address, details.url);
+      if (fileWindow(details.frameName)) clipboardWindows.set(win.webContents, 'file');
+      else if (details.frameName.startsWith('mar-html-preview'))
+        clipboardWindows.set(win.webContents, 'html');
+      else if (role && role !== 'main') clipboardWindows.set(win.webContents, role);
+    }
     child(win, kind);
     // Apply placement and the workbench background first, not the network-bound palette wait.
     if (fileWindow(details.frameName)) {
@@ -135,7 +157,26 @@ export function permissions(
   notifications: { readonly granted: boolean; grant(): void }
 ) {
   const server = serverRoot(address);
+  clipboardWindows.set(owner, 'main');
+  function clipboardAllowed(
+    wc: WebContents | null,
+    details: { isMainFrame: boolean; requestingUrl?: string }
+  ) {
+    if (!wc || !details.isMainFrame || !details.requestingUrl || owner.isDestroyed()) return false;
+    const role = clipboardWindows.get(wc);
+    return (
+      !!role &&
+      clipboardPage(address, wc.getURL()) === role &&
+      clipboardPage(address, details.requestingUrl) === role
+    );
+  }
   session.setPermissionCheckHandler((wc, permission, origin, details) => {
+    if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
+      return (
+        URL.canParse(origin) &&
+        new URL(origin).origin === server.origin &&
+        clipboardAllowed(wc, details)
+      );
     if (
       permission !== 'notifications' ||
       !notifications.granted ||
@@ -150,6 +191,8 @@ export function permissions(
     return wc === owner && details.isMainFrame;
   });
   session.setPermissionRequestHandler((wc, permission, reply, details) => {
+    if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
+      return reply(clipboardAllowed(wc, details));
     if (
       wc !== owner ||
       !details.isMainFrame ||
@@ -157,8 +200,7 @@ export function permissions(
       !workbench(address, details.requestingUrl)
     )
       return reply(false);
-    if (permission === 'clipboard-sanitized-write' || permission === 'fullscreen')
-      return reply(true);
+    if (permission === 'fullscreen') return reply(true);
     if (permission !== 'notifications') return reply(false);
     if (!notifications.granted && confirm(t, t.notify + '\n' + server.href, t.allow, t.deny))
       notifications.grant();

@@ -42,7 +42,7 @@ export function anchored(
   const [w, h] = owner.getContentSize();
   const scale = owner.webContents.getZoomFactor();
   const right = anchor ? Math.round(anchor.right * scale) : w - 148;
-  const top = anchor ? Math.round(anchor.bottom * scale) + 5 : 44;
+  const top = anchor ? Math.round(anchor.bottom * scale) + 5 : Math.round(40 * scale) + 4;
   const x = Math.max(0, Math.min(right, w - 8) - width);
   const y = Math.max(0, Math.min(top, h - 40));
   return { x, y, width: Math.min(w, width), height: Math.min(height, h - y) };

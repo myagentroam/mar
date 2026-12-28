@@ -60,7 +60,15 @@ function start() {
   const pages = localPages(
     locale,
     t,
-    () => ({ address, failed, files, colors, owner: main?.win, session: main?.web.session }),
+    () => ({
+      address,
+      failed,
+      files,
+      colors,
+      owner: main?.win,
+      handleInput: main?.controls.handleInput,
+      session: main?.web.session
+    }),
     (value) => stop(() => connect(value)),
     prefs
   );
@@ -109,7 +117,20 @@ function start() {
       null,
       { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
     ];
-    void prepareMenu(win)(web, commands, colors, undefined, keyboard, anchor);
+    const controls =
+      main?.win === win && workbench(address, web.getURL()) ? main.controls : undefined;
+    void prepareMenu(win)(
+      web,
+      commands,
+      colors,
+      undefined,
+      keyboard,
+      anchor,
+      controls && {
+        controls,
+        labels: { zoom: t.zoom, out: t.zoomOut, reset: t.zoomReset, in: t.zoomIn }
+      }
+    );
   }
   function attach(win: BrowserWindow, web: WebContents, key: string) {
     contextMenu(web, t, () => colors, win);
@@ -154,11 +175,11 @@ function start() {
     const ses = session.fromPartition('persist:mar-' + key);
 
     configureTransport(ses, address);
-    files = downloads(ses, update, publishDownloads);
-    const frame = (main = createFrame(address, ses));
+    files = downloads(ses, update, publishDownloads, prefs);
+    const frame = (main = createFrame(address, ses, prefs, showDownloads));
     const { win, web } = frame;
     permissions(ses, address, t, web, prefs.notifications(key));
-    prefs.track(win, key + 'main');
+    prefs.track(win, key + 'main', true);
     attach(win, web, key);
     function connectionFailed() {
       if (main !== frame || closing || win.isDestroyed()) return;

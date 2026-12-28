@@ -141,6 +141,7 @@ export const composerZhCN = {
     quoteToolChange: '当次修改',
     quoteWorkingTree: '工作区版本',
     quoteUnsaved: '未保存编辑',
+    desktopClipboardReadFailed: '无法读取剪贴板。请切回工作台重试，或用 Ctrl+V 粘贴文本。',
     clipboardReadFailed: '无法读取剪贴板，请检查浏览器权限。',
     clipboardEmpty: '剪贴板中没有可添加的文本。',
     quoteTooLarge: '无法加入引用，请缩小选区或移除部分引用。',

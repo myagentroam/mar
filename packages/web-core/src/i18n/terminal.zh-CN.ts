@@ -1,6 +1,8 @@
 export const terminalZhCN = {
   generated: {
     terminalTabView: {
+      desktopCopyFailed: '复制失败，请重新选中文本后重试。',
+      desktopPasteFailed: '粘贴失败，请选中终端并按 Ctrl+Shift+V。',
       terminalCopyFailedCheckBrowserClipboardPermissions: '终端复制失败，请检查浏览器剪贴板权限。',
       terminalPasteFailedCheckClipboardPermissions:
         '终端粘贴失败，请检查剪贴板权限或使用 Ctrl+Shift+V。',

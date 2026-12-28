@@ -138,7 +138,7 @@ export const personalSettingsEnUS = {
     openRecentSessions: 'Global: Open or close Sessions & notifications',
     cycleWorkspaceTabs: 'Workspace: Switch to the previous or next tab (wraps around)',
     cycleWorkspaceTabsWithCtrlTab: 'Workspace: Switch to the next or previous tab (wraps around)',
-    selectWorkspaceTab: 'Workspace: Select a tab by number (0 selects the tenth)',
+    selectWorkspaceTab: 'Workspace: Select a tab by number',
     openNewSession: 'Workspace: Create a new session',
     closeWorkspaceTab:
       'Tabs: Close the focused Aside session/Browser, otherwise the active unpinned Workspace (also in Composer; other inputs, terminal, and dialogs excluded)',

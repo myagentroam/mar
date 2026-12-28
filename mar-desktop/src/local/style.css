@@ -219,7 +219,7 @@ article small {
 article[data-state='interrupted'] small {
   color: var(--mar-ui-color-danger-text);
 }
-/* The viewport follows the content over IPC. Only the panel scrolls at its native limit. */
+/* The viewport follows the content over IPC. Only the task list scrolls at the native limit. */
 html:has(body.download-layer),
 body.download-layer {
   height: 100%;
@@ -250,8 +250,9 @@ body.download-layer {
   }
 }
 .downloads {
-  overflow: auto;
-  padding: 12px 16px 6px;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 0;
   max-width: none;
   box-sizing: border-box;
   border: 1px solid var(--mar-ui-overlay-border);
@@ -263,6 +264,17 @@ body.download-layer {
   margin: 0;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--mar-ui-border-subtle);
+}
+/* Keep keyboard-focused actions clear of the preference row. */
+.downloads section {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+}
+.downloads > footer {
+  justify-content: flex-start;
+  padding-block: 6px;
+  border-top: 1px solid var(--mar-ui-border-subtle);
 }
 .downloads article {
   gap: 12px;

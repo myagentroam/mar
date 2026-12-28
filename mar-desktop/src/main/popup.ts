@@ -3,6 +3,15 @@ import { join } from 'node:path';
 import { surface, anchored, type Anchor } from './surface.ts';
 import type { Palette } from './policy.ts';
 
+import type { workbenchControls, ZoomAction } from './workbench-controls.ts';
+type ZoomMenu = {
+  controls: ReturnType<typeof workbenchControls>;
+  labels: Record<ZoomAction | 'zoom', string>;
+};
+export type ZoomView = {
+  labels: ZoomMenu['labels'];
+  state: ReturnType<ZoomMenu['controls']['zoom']>;
+};
 export type Command = {
   label: string;
   icon: string;
@@ -25,7 +34,14 @@ function createMenu(owner: BrowserWindow) {
   const web = view.webContents;
   let sequence = 0;
   let request:
-    | { id: number; source: WebContents; items: Command[]; point?: Electron.Point; anchor?: Anchor }
+    | {
+        id: number;
+        source: WebContents;
+        items: Command[];
+        zoom?: ZoomMenu;
+        point?: Electron.Point;
+        anchor?: Anchor;
+      }
     | undefined;
   function dismiss() {
     const last = request;
@@ -85,6 +101,23 @@ function createMenu(owner: BrowserWindow) {
     web.focus();
     web.send('popup:show', id);
   });
+  web.on('before-input-event', (event, input) => {
+    if (!request?.zoom) return;
+    const { id, zoom } = request;
+    const state = zoom.controls.handleInput(event, input);
+    if (state) web.send('popup:zoom', id, state);
+  });
+  web.ipc.on('popup:zoom', (event, id, action) => {
+    if (
+      !request?.zoom ||
+      request.id !== id ||
+      event.senderFrame !== web.mainFrame ||
+      !owner.contentView.children.includes(view)
+    )
+      return;
+    if (action === 'in' || action === 'out' || action === 'reset')
+      web.send('popup:zoom', id, request.zoom.controls.zoom(action));
+  });
   web.ipc.on('popup:select', (_, id: number, index: number) => {
     if (!request || request.id !== id || !owner.contentView.children.includes(view)) return;
     const { source, items } = request;
@@ -102,13 +135,14 @@ function createMenu(owner: BrowserWindow) {
     colors?: Palette,
     point?: Electron.Point,
     keyboard = false,
-    anchor?: Anchor
+    anchor?: Anchor,
+    zoom?: ZoomMenu
   ) => {
     const toggle = request && !point && !request.point && !keyboard;
     dismiss();
     if (toggle) return;
     const id = ++sequence;
-    request = { id, source, items, point, anchor };
+    request = { id, source, items, point, anchor, zoom };
     source.once('destroyed', dismiss);
     source.once('did-start-navigation', dismiss);
     await ready;
@@ -126,7 +160,8 @@ function createMenu(owner: BrowserWindow) {
           }
       ),
       colors,
-      nativeTheme.shouldUseDarkColors
+      nativeTheme.shouldUseDarkColors,
+      zoom && { labels: zoom.labels, state: zoom.controls.zoom() }
     );
   };
 }

@@ -55,9 +55,9 @@ export const workspaceKeys = {
     { key: 'Tab', ctrl: true },
     { key: 'Tab', ctrl: true, shift: true }
   ],
-  numbered: Array.from({ length: 10 }, (_, index) => ({
-    key: String(index),
-    code: `Digit${index}`,
+  numbered: Array.from({ length: 9 }, (_, index) => ({
+    key: String(index + 1),
+    code: `Digit${index + 1}`,
     ctrl: true
   })),
   preview: controlOrMetaShift('v'),

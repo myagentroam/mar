@@ -37,19 +37,50 @@ export function workbench(address: string, input: string) {
       root + '/index.html/'
     ].includes(url.pathname) &&
     ![...url.searchParams.keys()].some((key) =>
-      /^(standalone|share|htmlPreview|markdownPreview)/i.test(key)
+      /^(standalone|share|htmlPreview|markdownPreview|fencePreview|remoteDesktop)/i.test(key)
     )
   );
 }
+/** Clipboard access follows the Console document, not the entire server origin. */
+export function clipboardPage(address: string, input: string) {
+  if (workbench(address, input)) return 'main';
+  if (!inside(address, input)) return;
+  const { pathname, searchParams: q } = new URL(input);
+  if (
+    pathname !== serverRoot(address).pathname + 'console' ||
+    !q.get('nodeId') ||
+    [...q.keys()].some((key) => /^(share|markdownPreview|fencePreview)/i.test(key))
+  )
+    return;
+  if (q.get('remoteDesktop') === '1' && !q.has('standaloneFile') && !q.has('htmlPreview'))
+    return 'remote';
+  if (
+    q.get('standaloneFile') === '1' &&
+    q.get('workspaceId') &&
+    q.get('path') &&
+    !q.has('remoteDesktop')
+  )
+    return q.get('htmlPreview') === '1' ? 'html' : 'file';
+}
+
+export const mainMinimum = { width: 800, height: 600 };
+// Keep the CSS viewport above the Web breakpoint without changing the user's preference.
+export function effectiveZoom(preferred: number, width: number) {
+  return Math.max(80, Math.min(preferred, 150, Math.floor((width / 768) * 10) * 10));
+}
 type Bounds = { x: number; y: number; width: number; height: number };
-export function restoreBounds(bounds: Bounds, areas: Bounds[]) {
+export function restoreBounds(
+  bounds: Bounds,
+  areas: Bounds[],
+  minimum = { width: 420, height: 300 }
+) {
   const area =
     areas.find(
       (a) =>
         bounds.x >= a.x && bounds.y >= a.y && bounds.x < a.x + a.width && bounds.y < a.y + a.height
     ) ?? areas[0];
-  const width = Math.min(area.width, Math.max(420, bounds.width)),
-    height = Math.min(area.height, Math.max(300, bounds.height));
+  const width = Math.min(area.width, Math.max(minimum.width, bounds.width)),
+    height = Math.min(area.height, Math.max(minimum.height, bounds.height));
   return {
     width,
     height,

@@ -1,12 +1,27 @@
 import { app, shell, type Session, type DownloadItem, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
+import { stageDownload } from './download-path.ts';
 import type { Entry, DownloadStatus } from '../download-entry.ts';
+
+function saveToDownloads(item: DownloadItem, filename: string) {
+  let target;
+  try {
+    target = stageDownload(app.getPath('downloads'), filename);
+    if (target) item.setSavePath(target.path);
+    return target;
+  } catch {
+    // If the OS cannot resolve or accept the destination, keep the native Save As dialog.
+    target?.release();
+  }
+}
+
 /** Attach once per active partition. Paths and live items never cross the renderer boundary. */
 export function downloads(
   session: Session,
   changed: () => void,
-  notify: (status: DownloadStatus) => void
+  notify: (status: DownloadStatus) => void,
+  prefs: { readonly useDownloadsFolder: boolean }
 ) {
   const tasks = new Map<
     number,
@@ -35,6 +50,11 @@ export function downloads(
       active++;
       notify({ ...status(), event: 'start' });
     }
+    const target = prefs.useDownloadsFolder ? saveToDownloads(item, entry.name) : undefined;
+    if (target) {
+      activate();
+      changed();
+    }
     item.on('updated', () => {
       if (pending.has(item) && item.getSavePath()) activate();
       if (!tasks.has(id)) return;
@@ -43,6 +63,11 @@ export function downloads(
       changed();
     });
     item.once('done', (_, state) => {
+      let path: string | undefined;
+      if (state === 'completed') {
+        path = target ? target.complete() : item.getSavePath();
+        if (!path && target) state = 'interrupted';
+      } else target?.release();
       if (pending.has(item)) {
         if (state === 'completed') activate();
         else {
@@ -57,7 +82,6 @@ export function downloads(
       );
       entry.state = state;
       entry.received = item.getReceivedBytes();
-      const path = state === 'completed' ? item.getSavePath() : undefined;
       if (path) entry.name = basename(path);
       tasks.set(id, { entry, source: origin, path });
       changed();

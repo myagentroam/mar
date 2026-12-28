@@ -15,6 +15,7 @@ export function localPages(
   t: Messages,
   current: () => {
     owner?: BrowserWindow;
+    handleInput?: (event: Electron.Event, input: Electron.Input) => void;
     session?: Electron.Session;
     address: string;
     failed: boolean;
@@ -22,7 +23,7 @@ export function localPages(
     colors?: Palette;
   },
   select: (value: string) => void,
-  history: { recent: string[]; forget(value: string): string[] }
+  prefs: { useDownloadsFolder: boolean; recent: string[]; forget(value: string): string[] }
 ) {
   let nodes: Electron.WebContents | undefined,
     list: Electron.WebContents | undefined,
@@ -50,7 +51,7 @@ export function localPages(
     else current.send('local:hide');
   }
   function local(kind: 'setup' | 'downloads' | 'nodes', anchor?: Anchor) {
-    const { owner, failed, colors } = current();
+    const { owner, failed, colors, handleInput } = current();
     if (kind === 'downloads') {
       if (nodes || setup) return;
       if (list) return dismissDownloads();
@@ -106,7 +107,9 @@ export function localPages(
       const layout = () => {
         const [width, h] = parent.getContentSize();
         const top =
-          parent === owner && process.platform === 'win32' && !parent.isFullScreen() ? 40 : 0;
+          parent === owner && process.platform === 'win32' && !parent.isFullScreen()
+            ? Math.round(40 * parent.webContents.getZoomFactor())
+            : 0;
         view.setBounds(
           downloads
             ? anchored(parent, anchor, 380, height)
@@ -131,6 +134,7 @@ export function localPages(
         if (list === web) dismissDownloads();
       };
       if (downloads) {
+        if (handleInput) web.on('before-input-event', handleInput);
         web.ipc.on('local:hide', hide);
         view.setBorderRadius(10);
         layout();
@@ -239,7 +243,7 @@ export function localPages(
     if (height !== target) startup.setContentSize(width, target);
   });
   ipcMain.handle('local:forget', (e, value) => {
-    if (localSender(e, setup) && typeof value === 'string') return history.forget(value);
+    if (localSender(e, setup) && typeof value === 'string') return prefs.forget(value);
   });
   ipcMain.handle('local:init', (e) => {
     if (localSender(e, nodes))
@@ -256,12 +260,15 @@ export function localPages(
         locale,
         t,
         version: app.getVersion(),
-        recent: history.recent,
+        recent: prefs.recent,
         colors: current().colors,
         address: current().address,
         failed: current().failed
       };
-    if (localSender(e, list)) return state();
+    if (localSender(e, list)) return { ...state(), useDownloadsFolder: prefs.useDownloadsFolder };
+  });
+  ipcMain.on('local:use-downloads-folder', (e, value) => {
+    if (localSender(e, list) && typeof value === 'boolean') prefs.useDownloadsFolder = value;
   });
   ipcMain.handle(
     'local:download',

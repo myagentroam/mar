@@ -1,4 +1,5 @@
 import { tooltips } from './tooltips.ts';
+import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createApp, h, nextTick, shallowRef, type VNode } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -22,6 +23,7 @@ export interface LocalState {
   failed: boolean;
   colors?: Palette;
   recent?: string[];
+  useDownloadsFolder?: boolean;
   entries: Entry[];
 }
 const host = (
@@ -35,6 +37,7 @@ const host = (
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
       dismiss(): void;
+      useDownloadsFolder(value: boolean): void;
       hideDownloads(): void;
       onVisibility(change: (visible: boolean, limit?: number) => void): void;
       height(value: number): void;
@@ -190,6 +193,19 @@ async function start() {
     main.classList.add('downloads');
     const section = document.querySelector('section')!;
     section.hidden = false;
+    const preference = document.createElement('footer');
+    main.append(preference);
+    const automatic = shallowRef(state.useDownloadsFolder);
+    createApp(() =>
+      h(MarCheckbox, {
+        label: t.useDownloadsFolder,
+        modelValue: automatic.value,
+        'onUpdate:modelValue': (value: boolean) => {
+          automatic.value = value;
+          host.useDownloadsFolder(value);
+        }
+      })
+    ).mount(preference);
     function render({ entries }: LocalState) {
       const visible = new Set(entries.map((entry) => 'task-' + entry.id));
       for (const row of section.querySelectorAll('article')) if (!visible.has(row.id)) row.remove();

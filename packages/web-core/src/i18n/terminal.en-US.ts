@@ -1,6 +1,8 @@
 export const terminalEnUS = {
   generated: {
     terminalTabView: {
+      desktopCopyFailed: 'Copy failed. Select the text and try again.',
+      desktopPasteFailed: 'Paste failed. Focus the terminal and press Ctrl+Shift+V.',
       terminalCopyFailedCheckBrowserClipboardPermissions:
         'Terminal copy failed. Check browser clipboard permissions.',
       terminalPasteFailedCheckClipboardPermissions:

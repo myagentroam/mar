@@ -1,6 +1,6 @@
 import { ipcRenderer } from 'electron';
 import type { Palette } from '../main/policy.ts';
-import type { Command } from '../main/popup.ts';
+import type { Command, ZoomView } from '../main/popup.ts';
 declare const MENU_ICONS: Record<string, string>;
 function icon(name: string) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -40,7 +40,8 @@ ipcRenderer.on(
     keyboard: boolean,
     items: Command[],
     colors: Palette | undefined,
-    dark: boolean
+    dark: boolean,
+    zoom?: ZoomView
   ) => {
     const root = document.documentElement;
     session?.abort();
@@ -66,8 +67,46 @@ ipcRenderer.on(
     menu.replaceChildren();
     const select = (i: number) => ipcRenderer.send('popup:select', id, i);
     const buttons: HTMLButtonElement[] = [];
+
+    function addZoom({ labels, state }: ZoomView) {
+      const row = document.createElement('div');
+      row.className = 'zoom';
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', labels.zoom);
+      const controls = document.createElement('div');
+      row.append(icon('search'), labels.zoom, controls);
+      const [out, reset, plus] = (['out', 'reset', 'in'] as const).map((action) => {
+        const button = document.createElement('button');
+        button.setAttribute('role', 'menuitem');
+        button.setAttribute('aria-label', labels[action]);
+        button.tabIndex = -1;
+        if (action !== 'reset') button.append(icon(action === 'out' ? 'subtract' : 'plus'));
+        button.onclick = () => ipcRenderer.send('popup:zoom', id, action);
+        controls.append(button);
+        buttons.push(button);
+        return button;
+      });
+      function update({ percent, limit, canReset }: ZoomView['state']) {
+        reset.textContent = percent + '%';
+        reset.setAttribute('aria-label', labels.reset + ' · ' + percent + '%');
+        out.disabled = percent <= 80;
+        plus.disabled = percent >= limit;
+        reset.disabled = !canReset;
+      }
+      update(state);
+      const changed = (_: unknown, token: number, next: ZoomView['state']) => {
+        if (token === id) update(next);
+      };
+      ipcRenderer.on('popup:zoom', changed);
+      session!.signal.addEventListener('abort', () => ipcRenderer.off('popup:zoom', changed));
+      menu.append(row);
+    }
     items.forEach((item, i) => {
       if (!item) {
+        if (zoom) {
+          addZoom(zoom);
+          zoom = undefined;
+        }
         menu.append(document.createElement('hr'));
         return;
       }
@@ -83,8 +122,9 @@ ipcRenderer.on(
     document.addEventListener(
       'keydown',
       (e) => {
-        const n = buttons.length,
-          i = buttons.findIndex((b) => b === document.activeElement);
+        const enabled = buttons.filter((button) => !button.disabled);
+        const n = enabled.length,
+          i = enabled.findIndex((b) => b === document.activeElement);
         if (e.key === 'Escape' || e.key === 'Tab') {
           e.preventDefault();
           select(-1);
@@ -100,7 +140,7 @@ ipcRenderer.on(
         )[e.key];
         if (next !== undefined) {
           e.preventDefault();
-          buttons[next]?.focus();
+          enabled[next]?.focus();
         }
       },
       { signal: session.signal }

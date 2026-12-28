@@ -1,9 +1,15 @@
 import { app, BrowserWindow, type Session, systemPreferences, nativeTheme } from 'electron';
 import { join } from 'node:path';
+import { workbenchControls } from './workbench-controls.ts';
 import { isolated } from './navigation.ts';
 import type { Palette } from './policy.ts';
 /** The server document owns the native window directly, including its persistent session. */
-export function createFrame(address: string, session: Session) {
+export function createFrame(
+  address: string,
+  session: Session,
+  prefs: { zoom: number },
+  downloads: () => void
+) {
   const overlay = process.platform === 'win32';
   const height = 32;
   const win = new BrowserWindow({
@@ -28,14 +34,16 @@ export function createFrame(address: string, session: Session) {
   });
   const web = win.webContents;
   let fused = false;
+  let palette: Palette | undefined;
   function appearance(colors?: Palette) {
+    palette = colors;
     const system = nativeTheme.shouldUseHighContrastColors;
     const background = system ? systemPreferences.getColor('window') : (colors?.page ?? '#1a1a1a');
     win.setBackgroundColor(background);
     if (overlay)
       win.setTitleBarOverlay({
         // The integrated toolbar includes the workbench's 8 DIP top gutter.
-        height: fused ? 40 : height,
+        height: Math.round((fused ? 40 : height) * web.getZoomFactor()),
         color: system ? background : fused ? '#00000000' : (colors?.chrome ?? background),
         symbolColor: system
           ? systemPreferences.getColor('window-text')
@@ -48,12 +56,18 @@ export function createFrame(address: string, session: Session) {
     appearance(colors);
   }
   function syncCaption() {
-    web.send('desktop:caption', win.isFullScreen() ? 0 : fused ? 40 : height);
+    web.send('desktop:caption', win.isFullScreen() ? 0 : fused ? 40 : height, web.getZoomFactor());
   }
   if (overlay) {
     win.on('enter-full-screen', syncCaption);
     win.on('leave-full-screen', syncCaption);
     web.on('dom-ready', syncCaption);
   }
-  return { win, web, layout, appearance };
+  const controls = workbenchControls(win, address, prefs, downloads, () => {
+    if (overlay) {
+      appearance(palette);
+      syncCaption();
+    }
+  });
+  return { win, web, layout, appearance, controls };
 }

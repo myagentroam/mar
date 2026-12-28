@@ -1,7 +1,7 @@
 import { app, screen, type BrowserWindow, type Rectangle } from 'electron';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { restoreBounds, serverAddress, serverRoot } from './policy.ts';
+import { mainMinimum, restoreBounds, serverAddress, serverRoot } from './policy.ts';
 interface Placement {
   bounds: Rectangle;
   maximized: boolean;
@@ -10,6 +10,8 @@ interface Placement {
 export function preferences() {
   const path = join(app.getPath('userData'), 'windows.json');
   let data: {
+    zoom?: number;
+    useDownloadsFolder?: boolean;
     notificationGrants?: Record<string, true>;
     address?: string;
     recent?: string[];
@@ -36,6 +38,21 @@ export function preferences() {
   const areas = () => screen.getAllDisplays().map((d) => d.workArea);
   return {
     address: data.address,
+    get zoom() {
+      const value = data.zoom;
+      return value && value >= 80 && value <= 150 && value % 10 === 0 ? value : 100;
+    },
+    set zoom(value: number) {
+      data.zoom = value;
+      save();
+    },
+    get useDownloadsFolder() {
+      return data.useDownloadsFolder !== false;
+    },
+    set useDownloadsFolder(value: boolean) {
+      data.useDownloadsFolder = value;
+      save();
+    },
     get recent() {
       return recent;
     },
@@ -68,9 +85,18 @@ export function preferences() {
       );
       save();
     },
-    track(win: BrowserWindow, key: string) {
+    track(win: BrowserWindow, key: string, main = false) {
+      function minimum(bounds: Rectangle) {
+        if (!main) return;
+        const { width, height } = screen.getDisplayMatching(bounds).workArea;
+        win.setMinimumSize(
+          Math.min(mainMinimum.width, width),
+          Math.min(mainMinimum.height, height)
+        );
+      }
       function place(bounds: Rectangle) {
-        const target = restoreBounds(bounds, areas());
+        const target = restoreBounds(bounds, areas(), main ? mainMinimum : undefined);
+        minimum(target);
         win.setBounds(target);
         // Fractional Windows scaling can round the outward DIP edges up on each reopen.
         const actual = win.getBounds();
@@ -89,14 +115,18 @@ export function preferences() {
       const bounds = previous?.bounds;
       if (bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger))
         place(bounds);
+      else if (main) place(win.getBounds());
       if (previous?.maximized) {
         // Maximizing a hidden window can expose its unpainted renderer.
         if (win.isVisible()) win.maximize();
         else win.once('show', () => win.maximize());
       }
       function adjust() {
-        if (!win.isMaximized() && !win.isFullScreen()) place(win.getBounds());
+        if (win.isMaximized() || win.isFullScreen()) minimum(win.getBounds());
+        else place(win.getBounds());
       }
+      const moved = () => minimum(win.getBounds());
+      if (main) win.on('moved', moved);
       screen.on('display-removed', adjust);
       screen.on('display-metrics-changed', adjust);
       // A script or renderer can destroy the child without sending a native close event.

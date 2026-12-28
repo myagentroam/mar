@@ -548,7 +548,7 @@ describe('Workbench page file interaction', () => {
     expect(f.activateWorkspaceTab).not.toHaveBeenCalled();
   });
 
-  it('activates Workspace tabs by one-based Ctrl+number shortcuts, with zero selecting the tenth', () => {
+  it('activates Workspace tabs by one-based Ctrl+number shortcuts, leaving zero to native zoom', () => {
     const f = fixture();
     const event = {
       shiftKey: false,
@@ -572,9 +572,12 @@ describe('Workbench page file interaction', () => {
       workspaceId: `workspace-${index + 1}`
     }));
     expect(dispatch(f.service, { ...event, code: 'Digit0', key: '0' } as KeyboardEvent)).toBe(
+      'IGNORED'
+    );
+    expect(dispatch(f.service, { ...event, code: 'Digit9', key: '9' } as KeyboardEvent)).toBe(
       'HANDLED'
     );
-    expect(f.activateWorkspaceTab).toHaveBeenLastCalledWith(f.workspaceTabs.value[9]);
+    expect(f.activateWorkspaceTab).toHaveBeenLastCalledWith(f.workspaceTabs.value[8]);
   });
 
   it.each([

@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-28
 ---
 
 # Keyboard Shortcuts
@@ -13,6 +13,10 @@ With focus in the Aside tab strip, content, or Composer, `Ctrl+W` / `Alt+W` (`Co
 
 While typing into a page in the [Workspace browser](../workbench/browser.md), `Esc` exits text input without closing the side pane. On a narrow screen, press `Esc` again to close the pane. Reopen it to continue on the same page.
 
+In the main MAR Desktop workbench on Windows, press `Ctrl++` to zoom in, `Ctrl+-` to zoom out, or `Ctrl+0` to reset zoom. Use `Ctrl+J` for Downloads and `F11` to toggle full screen. Save your work before reloading with `Ctrl+R` or `F5`. The browser and PWA also leave `Ctrl+0` free instead of using it to switch tabs.
+
+In a Composer that supports attachments, press `Ctrl+Alt+V` to attach clipboard text to your draft. If the read fails, focus the workbench and try again. Use `Ctrl+V` to paste the text directly.
+
 | Scope                         | Windows/Linux                                               | macOS                                                             | Action                                                                         | Available when                                                                                               |
 | ----------------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
 | Composer                      | `Enter`                                                     | `Enter`                                                           | Send a message                                                                 | The desktop Composer is focused and the IME is not composing                                                 |
@@ -24,7 +28,7 @@ While typing into a page in the [Workspace browser](../workbench/browser.md), `E
 | Composer                      | `@`                                                         | `@`                                                               | Reference a Workspace file, folder, or Session                                 | The Composer is focused                                                                                      |
 | Composer                      | `/`                                                         | `/`                                                               | Open commands available to the current Agent                                   | `/` is entered at the start of the message                                                                   |
 | Workbench tabs                | `Alt+←/→` / `Ctrl+Tab` / `Ctrl+Shift+Tab`                   | `Option+←/→` / `Control+Tab` / `Control+Shift+Tab`                | Cycle to the previous or next workbench tab                                    | An active tab exists in Work mode; also in Composer; other inputs, editors, terminals, and dialogs excluded  |
-| Workbench tabs                | `Ctrl+1…9` / `Ctrl+0`                                       | `Control+1…9` / `Control+0`                                       | Select workbench tab 1…9 / 10                                                  | The numbered tab exists; also in Composer; other inputs, editors, terminals, and dialogs excluded            |
+| Workbench tabs                | `Ctrl+1…9`                                                  | `Control+1…9`                                                     | Select workbench tab 1…9                                                       | The numbered tab exists; also in Composer; other inputs, editors, terminals, and dialogs excluded            |
 | New session                   | `Ctrl+N / Alt+N`                                            | `Control+N / Option+N`                                            | Open a new-session draft in the current Workspace                              | The Node and Workspace are ready; also in Composer; other inputs, editors, terminals, and dialogs excluded   |
 | Workbench tabs                | `Ctrl+W / Alt+W`                                            | `Ctrl+W / Option+W`                                               | Close the active unpinned tab, including any Workspace terminals               | Work, including the main Composer. Pinned tabs stay open. Aside and file windows have separate shortcuts.    |
 | Workbench tabs                | `Ctrl+Shift+W / Alt+Shift+W`                                | `Ctrl+Shift+W / Option+Shift+W`                                   | Close other unpinned tabs and their Workspace terminals                        | In Work, including the main Composer. Pinned tabs stay open. Not available in Aside.                         |
@@ -70,6 +74,6 @@ Workbench tab shortcuts apply to Workspaces, chats, and **New chat** in display 
 
 `Ctrl+Tab` and `Ctrl+Shift+Tab` are equivalent to `Alt+→` and `Alt+←`, cycling in visible tab order with wraparound; macOS also uses Control. With one workbench tab or a repeated key, cycle shortcuts are consumed without reactivating the tab. Tab switching, new-session, and close shortcuts also work in Composer; other inputs, editors, terminals, and dialogs retain their native behavior. Ctrl+Tab combinations also require the browser or PWA to deliver the key event to the page.
 
-Numbered workbench tab shortcuts use Control on all platforms and have no Alt/Option equivalent. Repeated keys are consumed without reactivating an existing target. If the browser handles `Ctrl+1…9/0` itself, click the workbench tab or use `Alt+←/→` (`Option+←/→` on macOS).
+Numbered workbench tab shortcuts use Control on all platforms and have no Alt/Option equivalent. Repeated keys are consumed without reactivating an existing target. If the browser handles `Ctrl+1…9` itself, click the workbench tab or use `Alt+←/→` (`Option+←/→` on macOS).
 
 When Prompt Tab is enabled in Work mode, press `Tab Tab` in the foreground Composer to request a prediction, or press one `Tab` while pending to cancel. With a suggestion, `Tab` accepts and `Esc` dismisses without stopping the Agent. Plain `Tab` always stays in the editor, even when prediction is unavailable; `Shift+Tab` keeps its original behavior. See [Prompt Tab](../workbench/composer.md#prompt-tab).

@@ -152,6 +152,8 @@ export const composerEnUS = {
     quoteToolChange: 'This change',
     quoteWorkingTree: 'Working tree',
     quoteUnsaved: 'Unsaved edits',
+    desktopClipboardReadFailed:
+      'Cannot read the clipboard. Focus the workbench and try again, or press Ctrl+V to paste text.',
     clipboardReadFailed: 'Cannot read the clipboard. Check your browser permissions.',
     clipboardEmpty: 'No text on the clipboard to attach.',
     quoteTooLarge: 'Cannot add this quote. Select less text or remove some references.',

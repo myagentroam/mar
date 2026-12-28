@@ -74,7 +74,7 @@ export function createWorkbenchPageShortcuts(
     }),
     workspaceBinding('workspace.numberedTab', workspaceKeys.numbered, (event) => {
       const digit = /^Digit([0-9])$/.exec(event.code)?.[1] ?? event.key;
-      const index = digit === '0' ? 9 : Number(digit) - 1;
+      const index = Number(digit) - 1;
       const tab = options.workspaceTabs.value[index];
       if (tab === undefined) return 'IGNORED';
       if (!event.repeat) void options.activateWorkspaceTab(tab);

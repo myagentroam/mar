@@ -6,12 +6,13 @@ import { workbench } from '../main/policy.ts';
 // Fusing the toolbar removes page padding, not the native caption buttons above dialogs.
 if (process.isMainFrame && process.platform === 'win32') {
   let sheet: string | undefined;
-  function caption(height: number) {
+  function caption(height: number, zoom = 1) {
     if (sheet !== undefined) webFrame.removeInsertedCSS(sheet);
     const standalone = height === 32;
     sheet = webFrame.insertCSS(
       `
       /* Match the Web workbench's wide layout instead of its transparent frame override. */
+      .desktop-frame .desktop-actions { margin-inline-end: ${height ? Math.ceil(146 / zoom) : 0}px !important; }
       .desktop-frame > .desktop-titlebar { background: var(--mar-bg-chrome) !important; }
       .desktop-frame .workbench .workbench-header { background: var(--mar-bg-panel) !important; }
       body:has(> #mar-bootstrap) { margin: 0 !important; }
@@ -29,7 +30,7 @@ if (process.isMainFrame && process.platform === 'win32') {
       { cssOrigin: 'user' }
     );
   }
-  ipcRenderer.on('desktop:caption', (_, height: number) => caption(height));
+  ipcRenderer.on('desktop:caption', (_, height: number, zoom: number) => caption(height, zoom));
   caption(32);
 }
 // Only fixed UI intents cross the bridge, never local paths or native command names.

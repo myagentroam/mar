@@ -23,6 +23,8 @@ if (process.isMainFrame && location.protocol === 'file:') {
         }
       : location.hash === '#downloads'
         ? {
+            useDownloadsFolder: (value: boolean) =>
+              ipcRenderer.send('local:use-downloads-folder', value),
             hideDownloads: () => ipcRenderer.send('local:hide'),
             onVisibility: (change: (visible: boolean, limit?: number) => void) => {
               ipcRenderer.once('local:show', (_, limit: number) => change(true, limit));

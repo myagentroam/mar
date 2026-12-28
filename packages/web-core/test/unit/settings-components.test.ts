@@ -52,6 +52,7 @@ async function render(section: SettingsSection, slots = {}) {
         {
           section,
           webVersion: 'test-version',
+          serverVersion: 'v0.21.1',
           sessions: [],
           newPassword: '',
           changePassword: async () => false,
@@ -73,6 +74,24 @@ async function render(section: SettingsSection, slots = {}) {
 }
 
 describe('Shared personal settings components', () => {
+  it.each(['zh-CN', 'en-US'] as const)(
+    'shows actual Desktop, Web and Server versions without a new request: %s',
+    async (locale) => {
+      localePreferenceService().setLocale(locale);
+      vi.stubGlobal('marDesktop', {
+        version: 1,
+        platform: 'win32',
+        desktopVersion: '0.20.3',
+        overlay: vi.fn(),
+        appearance: vi.fn()
+      });
+      const { html, request } = await render('about');
+      for (const value of ['MAR Desktop', 'Desktop 0.20.3', 'Web test-version', 'Server 0.21.1'])
+        expect(html).toContain(value);
+      expect(html).toContain(locale === 'zh-CN' ? '安装包' : 'installer');
+      expect(request).not.toHaveBeenCalled();
+    }
+  );
   it.each(
     (['en-US', 'zh-CN'] as const).flatMap((locale) =>
       [

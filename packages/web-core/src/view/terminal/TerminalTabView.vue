@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { desktopHost } from '../../service/desktop-host.js';
 import {
   MarDropdown,
   MarDropdownItem,
@@ -167,7 +168,11 @@ async function copySelection(): Promise<void> {
   } catch {
     emit(
       'notice',
-      translate('generated.terminalTabView.terminalCopyFailedCheckBrowserClipboardPermissions'),
+      translate(
+        desktopHost()
+          ? 'generated.terminalTabView.desktopCopyFailed'
+          : 'generated.terminalTabView.terminalCopyFailedCheckBrowserClipboardPermissions'
+      ),
       'error'
     );
   }
@@ -183,7 +188,11 @@ async function pasteFromClipboard(): Promise<void> {
   } catch {
     emit(
       'notice',
-      translate('generated.terminalTabView.terminalPasteFailedCheckClipboardPermissions'),
+      translate(
+        desktopHost()
+          ? 'generated.terminalTabView.desktopPasteFailed'
+          : 'generated.terminalTabView.terminalPasteFailedCheckClipboardPermissions'
+      ),
       'error'
     );
   }

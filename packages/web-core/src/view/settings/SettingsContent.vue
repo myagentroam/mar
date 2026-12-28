@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { desktopHost } from '../../service/desktop-host.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarLink } from '@myagentroam/mar-ui/link';
@@ -82,6 +83,7 @@ const props = defineProps<{
   readonly managementWritable?: boolean | undefined;
   readonly username?: string | undefined;
   readonly webVersion: string;
+  readonly serverVersion?: string | undefined;
   readonly pwaState?: PwaApplicationState;
   readonly checkingForUpdates?: boolean;
   readonly sessions: readonly UserSessionSummary[];
@@ -121,10 +123,12 @@ const fileEditorMode = fileEditorService.mode;
 const localeService = localePreferenceService();
 const locale = localeService.locale;
 const { t } = useI18n();
+const host = desktopHost();
 const standaloneWindow = ref(false);
 let removeDisplayModeListener: (() => void) | undefined;
 onMounted(() => {
   if (typeof window === 'undefined') return;
+  if (host) return;
   const media = window.matchMedia('(display-mode: standalone)');
   const updateDisplayMode = () => {
     standaloneWindow.value =
@@ -150,6 +154,16 @@ function setIconTheme(value: IconThemeId): void {
   }
 }
 const webVersion = props.webVersion;
+const desktopVersions = computed(() =>
+  [
+    host?.desktopVersion && t('navigation.desktopVersion', { version: host.desktopVersion }),
+    t('webUpdate.webVersion', { version: webVersion.replace(/^v/i, '') }),
+    props.serverVersion &&
+      t('navigation.serverVersion', { version: props.serverVersion.replace(/^v/i, '') })
+  ]
+    .filter(Boolean)
+    .join(' · ')
+);
 const thirdPartyGroups = ['web', 'server', 'execution', 'tools', 'icons', 'computerUse'] as const;
 const currentPassword = ref('');
 const password = ref('');
@@ -581,9 +595,9 @@ async function confirmLogout(): Promise<void> {
           <div>
             <dt>
               <kbd
-                >{{ shortcutKeysLabel([workspaceKeys.numbered[1]!]) }}…{{
-                  workspaceKeys.numbered[9]!.key
-                }}/{{ workspaceKeys.numbered[0]!.key }}</kbd
+                >{{ shortcutKeysLabel([workspaceKeys.numbered[0]!]) }}…{{
+                  workspaceKeys.numbered.at(-1)!.key
+                }}</kbd
               >
             </dt>
             <dd>{{ translate('keyboardShortcuts.selectWorkspaceTab') }}</dd>
@@ -809,13 +823,24 @@ async function confirmLogout(): Promise<void> {
         <img :src="logoIcon" alt="" />
         <div>
           <strong>{{ translate('common.productName') }}</strong
-          ><code>v{{ webVersion }}</code>
+          ><code v-if="!host">v{{ webVersion }}</code>
+          <code v-else>{{ desktopVersions }}</code>
         </div>
       </div>
       <dl class="about-details">
         <div>
           <dt>{{ t('webUpdate.displayModeLabel') }}</dt>
-          <dd>{{ t(`webUpdate.displayMode.${standaloneWindow ? 'standalone' : 'browser'}`) }}</dd>
+          <dd>
+            {{
+              t(
+                `webUpdate.displayMode.${host ? 'desktop' : standaloneWindow ? 'standalone' : 'browser'}`
+              )
+            }}
+          </dd>
+        </div>
+        <div v-if="host">
+          <dt>{{ t('webUpdate.desktopUpdates') }}</dt>
+          <dd>{{ t('webUpdate.desktopUpdateHint') }}</dd>
         </div>
         <div v-if="pwaState">
           <dt>{{ t('webUpdate.offlineLabel') }}</dt>

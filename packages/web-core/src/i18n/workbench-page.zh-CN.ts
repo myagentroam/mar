@@ -61,7 +61,10 @@ export const workbenchPageZhCN = {
     message: '新版本 v{value0} 可用，点击更新并刷新所有应用窗口。',
     unavailable: '更新尚不能应用，请检查更新后重试。',
     displayModeLabel: '运行方式',
-    displayMode: { browser: '浏览器标签页', standalone: 'PWA 独立窗口' },
+    webVersion: 'Web {version}',
+    desktopUpdates: '版本更新',
+    desktopUpdateHint: '工作台更新仅更新 Web 界面。升级 MAR Desktop 需另行下载并运行新版安装包。',
+    displayMode: { desktop: 'MAR Desktop', browser: '浏览器标签页', standalone: 'PWA 独立窗口' },
     offlineLabel: '应用资源缓存',
     offline: {
       preparing: '正在准备应用界面资源。',

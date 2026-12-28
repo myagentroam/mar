@@ -478,7 +478,8 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
         webFrame,
         ipcRenderer: {
           on(channel, fn) {
-            if (channel === 'desktop:caption') window.caption = (height) => fn({}, height);
+            if (channel === 'desktop:caption')
+              window.caption = (height, zoom) => fn({}, height, zoom);
           }
         }
       })
@@ -496,8 +497,17 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
         .desktop-frame .workbench-header { background: transparent; }
       </style>
       <div class="console-shell desktop-frame" style="--mar-bg-page:rgb(11, 16, 34);--mar-bg-chrome:rgb(22, 31, 62);--mar-bg-panel:rgb(26, 33, 63);background-image:radial-gradient(white 2px,transparent 2px)">
-      <div class="desktop-titlebar">Desktop</div><div class="workbench"><header class="workbench-header">Tabs</header></div></div>`;
+      <div class="desktop-titlebar">Desktop<div class="desktop-actions"></div></div><div class="workbench"><header class="workbench-header">Tabs</header></div></div>`;
   });
+  for (const [height, zoom, margin] of [
+    [40, 0.8, 183],
+    [40, 1.5, 98],
+    [0, 1.5, 0],
+    [40, 1, 146]
+  ]) {
+    await page.evaluate(([h, z]) => window.caption(h, z), [height, zoom]);
+    await expect(page.locator('.desktop-actions')).toHaveCSS('margin-inline-end', `${margin}px`);
+  }
   await expect(page.locator('.desktop-titlebar')).toHaveCSS('background-color', 'rgb(22, 31, 62)');
   await expect(page.locator('.workbench-header')).toHaveCSS('background-color', 'rgb(26, 33, 63)');
   await page.locator('.console-shell').evaluate((shell) => {

@@ -12,7 +12,7 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "dev": "pnpm build && electron .",
-    "test:e2e": "node --test test/journey.mjs test/local-node-window.mjs",
+    "test:e2e": "node --test --test-concurrency=1 test/journey.mjs test/local-node-window.mjs test/workbench-window.mjs",
     "test:unit": "node --test test/*.test.mjs",
     "package:win": "pnpm build && electron-builder --win nsis --x64 --publish never"
   },

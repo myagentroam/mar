@@ -1,0 +1,168 @@
+import { _electron, expect } from '@playwright/test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { rm } from 'node:fs/promises';
+import test from 'node:test';
+
+// Run on an isolated display. Never log clipboard contents or modify the user's clipboard.
+test(
+  'workbench clipboard boundaries, native commands and zoom constraints',
+  { timeout: 35000 },
+  async (t) => {
+    const id = randomUUID();
+    const server = createServer((_, res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<html><title>Controls</title><textarea></textarea></html>');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port + '/console';
+    const app = await _electron.launch({
+      executablePath: createRequire(import.meta.url)('electron'),
+      args: [resolve(import.meta.dirname, '..')],
+      env: { ...process.env, MAR_TEST_RUN_ID: id }
+    });
+    const dir = await app.evaluate(({ app }) => app.getPath('userData'));
+    t.after(async () => {
+      await app.close();
+      if (dir.endsWith(id)) await rm(dir, { recursive: true, force: true });
+    });
+    const form = await app.firstWindow();
+    await form.fill('input', url);
+    const opening = app.context().waitForEvent('page');
+    await form.click('button[type=submit]');
+    const page = await opening;
+    await page.waitForURL(url);
+    await page.bringToFront();
+    const readable = (target) =>
+      target.evaluate(async () => {
+        try {
+          await navigator.clipboard.readText();
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    await expect.poll(() => readable(page)).toBe(true);
+    await page.evaluate(() => {
+      const iframe = document.createElement('iframe');
+      iframe.src = '/console';
+      iframe.allow = 'clipboard-read';
+      document.body.append(iframe);
+    });
+    await page.frameLocator('iframe').locator('textarea').focus();
+    expect(await readable(page.frames()[1])).toBe(false);
+    const file = 'standaloneFile=1&nodeId=n&workspaceId=w&path=a';
+    for (const [name, query, allowed] of [
+      ['mar-file-preview', file, true],
+      ['_blank', 'remoteDesktop=1&nodeId=n', true],
+      ['mar-html-preview', file + '&htmlPreview=1', true],
+      ['mar-file-preview', file + '&markdownPreview=1', false],
+      ['_blank', file, true],
+      ['_blank', 'other=1', false],
+      ['mar-file-preview', 'standaloneFile=1', false]
+    ]) {
+      const next = app.context().waitForEvent('page');
+      await page.evaluate(
+        ([name, q]) => {
+          window.open('/console?' + q, name, name === '_blank' ? 'noopener' : '');
+        },
+        [name, query]
+      );
+      const child = await next;
+      await child.waitForURL(url + '?' + query);
+      await child.bringToFront();
+      await child.locator('textarea').focus();
+      await expect.poll(() => readable(child)).toBe(allowed);
+      await child.close();
+      await page.bringToFront();
+    }
+    const key = (keyCode, modifiers = ['control'], overlay = false) =>
+      app.evaluate(
+        ({ BrowserWindow }, [keyCode, modifiers, overlay]) => {
+          const owner = BrowserWindow.getAllWindows()[0];
+          const web = overlay ? owner.contentView.children.at(-1).webContents : owner.webContents;
+          for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode, modifiers });
+        },
+        [keyCode, modifiers, overlay]
+      );
+    const zoom = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        Math.round(BrowserWindow.getAllWindows()[0].webContents.zoomFactor * 100)
+      );
+    const resize = (width) =>
+      app.evaluate(
+        ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 620),
+        width
+      );
+    await page.locator('textarea').focus();
+    expect(
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize())
+    ).toEqual([800, 600]);
+    await resize(1100);
+    await key('=', ['control', 'shift']);
+    await expect.poll(zoom).toBe(110);
+    await resize(800);
+    await expect.poll(zoom).toBe(100);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeGreaterThanOrEqual(768);
+    expect(
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getMinimumSize())
+    ).toEqual([800, 600]);
+    await resize(1100);
+    await expect.poll(zoom).toBe(110);
+    await key('0');
+    await expect.poll(zoom).toBe(100);
+    await key('-');
+    await expect.poll(zoom).toBe(90);
+    for (const [code, modifiers] of [
+      ['r', ['control']],
+      ['F5', []]
+    ]) {
+      const loaded = page.waitForEvent('load');
+      await key(code, modifiers);
+      await loaded;
+      await expect.poll(zoom).toBe(90);
+    }
+    const fullscreen = () =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
+    for (const full of [true, false]) {
+      await key('F11', []);
+      await expect.poll(fullscreen).toBe(full);
+    }
+    await page.evaluate(() => window.marDesktop.showMenu(true));
+    const findMenu = () =>
+      app
+        .context()
+        .pages()
+        .find((p) => p.url().endsWith('/popup.html'));
+    await expect.poll(() => !!findMenu()).toBe(true);
+    const menu = findMenu();
+    const group = menu.getByRole('group', { name: /Zoom|缩放/ });
+    await expect(group).toContainText('90%');
+    await expect.poll(() => menu.evaluate(() => document.hasFocus())).toBe(true);
+    await key('0', ['control'], true);
+    await expect(group).toContainText('100%');
+    await expect.poll(zoom).toBe(100);
+    await menu.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+    async function openDownloads() {
+      const opening = app.context().waitForEvent('page');
+      await key('j');
+      const panel = await opening;
+      await expect(panel.getByRole('checkbox')).toBeVisible();
+      return panel;
+    }
+    const panel = await openDownloads();
+    await key('j', ['control'], true);
+    await expect.poll(() => panel.isClosed()).toBe(true);
+    await key('F11', []);
+    await expect.poll(fullscreen).toBe(true);
+    await openDownloads();
+    await key('F11', [], true);
+    await expect.poll(fullscreen).toBe(false);
+  }
+);

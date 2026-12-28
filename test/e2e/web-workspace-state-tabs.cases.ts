@@ -589,10 +589,10 @@ test('Workspace Tabs support Alt switching and Alt+W closure while bulk close pr
   expect(await dispatchCtrlClose(true)).toBe(false);
   await expect(page.getByText('工作区：切换到前一个或后一个标签（首尾循环）')).toBeVisible();
   await expect(page.getByText('工作区：切换到下一个或前一个标签（首尾循环）')).toBeVisible();
-  await expect(page.getByText('工作区：按序号切换标签（0 表示第十个）')).toBeVisible();
+  await expect(page.getByText('工作区：按序号切换标签')).toBeVisible();
   await expect(
     page.locator('.shortcut-list > div').filter({ hasText: '工作区：按序号切换标签' }).locator('dt')
-  ).toHaveText('Ctrl+1…9/0');
+  ).toHaveText('Ctrl+1…9');
   await expect(page.getByText('工作区：新建会话')).toBeVisible();
   await expect(
     page.locator('.shortcut-list > div').filter({ hasText: '工作区：新建会话' }).locator('dt')

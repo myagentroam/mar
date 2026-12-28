@@ -137,7 +137,7 @@ export const personalSettingsZhCN = {
     openRecentSessions: '全局：打开或关闭会话与通知',
     cycleWorkspaceTabs: '工作区：切换到前一个或后一个标签（首尾循环）',
     cycleWorkspaceTabsWithCtrlTab: '工作区：切换到下一个或前一个标签（首尾循环）',
-    selectWorkspaceTab: '工作区：按序号切换标签（0 表示第十个）',
+    selectWorkspaceTab: '工作区：按序号切换标签',
     openNewSession: '工作区：新建会话',
     closeWorkspaceTab:
       '标签：优先关闭焦点所在 Aside 的会话/Browser，否则关闭当前非固定工作区（Composer 内也生效；其他输入框、终端或弹窗除外）',
