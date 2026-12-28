@@ -774,6 +774,14 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
+  const openingPermission = client.waitForEvent('window', { timeout: 4000 });
+  const pendingPermission = page.evaluate(() => Notification.requestPermission());
+  const permissionPanel = await openingPermission;
+  await expect(permissionPanel.getByRole('dialog')).toBeVisible();
+  await page.evaluate(() => history.pushState(null, '', '/share/sample'));
+  await expect.poll(() => permissionPanel.isClosed(), { timeout: 2000 }).toBe(true);
+  assert.notEqual(await pendingPermission, 'granted');
+  await page.evaluate(() => history.replaceState(null, '', '/console'));
   assert.equal(await requestNotifications(client, page, true), 'granted');
   await page.evaluate(() => {
     localStorage.setItem('mar-test-profile', 'selected');

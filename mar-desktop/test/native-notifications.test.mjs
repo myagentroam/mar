@@ -108,4 +108,12 @@ test('Windows notifications are scoped to the granted, unfocused workbench and i
   const after = actions.length;
   Toast.activate({ type: 'click', arguments: 'tag=' + shown[5].id });
   assert.equal(actions.length, after);
+  send(6);
+  web.emit('did-navigate-in-page', {}, address + '#settings', true);
+  web.emit('did-navigate-in-page', {}, 'https://example.test/share/test', false);
+  assert.equal(actions.length, after);
+  web.emit('did-navigate-in-page', {}, 'https://example.test/share/test', true);
+  assert.deepEqual(actions.slice(after), ['close']);
+  shown[6].emit('click');
+  assert.equal(actions.length, after + 1);
 });

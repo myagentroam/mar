@@ -76,8 +76,8 @@ export function localPages(
     else current.send('local:hide');
   }
   function askNotifications(): Promise<boolean> {
-    if (permission || setup || nodes || !current().owner || current().failed)
-      return Promise.resolve(false);
+    const { owner, address, failed } = current();
+    if (permission || setup || nodes || !owner || failed) return Promise.resolve(false);
     local('permission');
     const web = permission as Electron.WebContents | undefined;
     if (!web) return Promise.resolve(false);
@@ -86,7 +86,23 @@ export function localPages(
       web.ipc.once('local:allow-notifications', (event) => {
         if (localSender(event, permission)) allowed = true;
       });
-      web.once('destroyed', () => resolve(allowed));
+      // A History API transition leaves the same main frame alive. Do not carry a
+      // pending permission decision through a share page and back to the Console.
+      const source = owner.webContents;
+      const invalidate = () => {
+        resolve(false);
+        if (!web.isDestroyed()) web.close();
+      };
+      const onRoute = (_event: Electron.Event, url: string, main: boolean) => {
+        if (main && !workbench(address, url)) invalidate();
+      };
+      source.on('did-navigate-in-page', onRoute);
+      source.once('render-process-gone', invalidate);
+      web.once('destroyed', () => {
+        source.off('did-navigate-in-page', onRoute);
+        source.off('render-process-gone', invalidate);
+        resolve(allowed);
+      });
       web.once('render-process-gone', () => web.close());
       web.once('did-fail-load', () => web.close());
     });

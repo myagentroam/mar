@@ -41,6 +41,9 @@ export function nativeNotifications(
     for (const [id, toast] of live) if (toast.id === tag) return activate(id, toast);
   });
   web.on('did-navigate', clear);
+  web.on('did-navigate-in-page', (_event, url, main) => {
+    if (main && !workbench(address, url)) clear();
+  });
   web.on('render-process-gone', clear);
   web.once('destroyed', clear);
   web.ipc.on('desktop:notification', (event, id: number, title: string, body: string) => {
