@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
+import { transferUploadsKey } from '../../service/mobile-file-transfer.js';
 import {
   quickOpenKeys,
   shortcutKeysLabel,
@@ -57,6 +58,10 @@ const gated = computed(
     props.page.identity.locked
 );
 const host = desktopHost();
+provide(
+  transferUploadsKey,
+  computed(() => props.page.uploads.workspaceUploadTasks)
+);
 const integrated = computed(
   () =>
     host?.platform === 'win32' &&

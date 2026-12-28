@@ -1,3 +1,4 @@
+import type { FileTransferIntent } from './file-download-action.js';
 import {
   conversationFileUrl,
   fileReference,
@@ -317,9 +318,13 @@ export function createConversationFileReader(options: {
       const context = options.requireContext();
       return options.downloads.describe(fileTarget(context, reference), signal);
     },
-    downloadFile: (reference: ConversationFileReference, signal: AbortSignal) => {
+    downloadFile: (
+      reference: ConversationFileReference,
+      signal: AbortSignal,
+      intent?: FileTransferIntent
+    ) => {
       const context = options.requireContext();
-      return options.downloads.download(fileTarget(context, reference), signal);
+      return options.downloads.download(fileTarget(context, reference), signal, intent);
     },
     async previewObjectUrl(reference: ConversationFileReference, signal: AbortSignal) {
       const context = options.requireContext();

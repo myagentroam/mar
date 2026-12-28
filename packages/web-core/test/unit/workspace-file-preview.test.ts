@@ -600,7 +600,10 @@ describe('Workspace file preview service', () => {
     expect(preview.page(1).contentUrl.value).toBe('blob:preview');
     await preview.download(1);
 
-    expect(directFileDownload).toHaveBeenCalledExactlyOnceWith('report.pdf', undefined, undefined);
+    expect(directFileDownload).toHaveBeenCalledExactlyOnceWith('report.pdf', undefined, undefined, {
+      sharePreview: undefined,
+      size: 4
+    });
     expect(preview.page(1).contentUrl.value).toBe('blob:preview');
   });
 
@@ -796,6 +799,7 @@ describe('Workspace file preview service', () => {
 
       expect(directFileDownload).toHaveBeenCalledExactlyOnceWith(
         'docs/guide.txt',
+        undefined,
         undefined,
         undefined
       );

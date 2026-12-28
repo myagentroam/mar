@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { canShareFile, shareStagedFile } from '../../service/mobile-file-transfer.js';
+import { stagedFile } from '../../service/workspace-direct-object-url-service.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import ImagePreviewControls from '@myagentroam/file-preview/image-controls';
@@ -38,6 +40,7 @@ const props = withDefaults(
     readonly loadError?: string | undefined;
     readonly fullscreen?: boolean;
     readonly contained?: boolean;
+    readonly shareEnabled?: boolean;
     readonly downloading: boolean;
     readonly active?: boolean;
   }>(),
@@ -46,11 +49,16 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: [];
-  download: [];
+  download: [share?: boolean];
   reload: [];
   imageError: [source: string];
 }>();
 
+function share() {
+  if (props.contentUrl && stagedFile(props.contentUrl))
+    void shareStagedFile(props.contentUrl, props.file.path.split('/').at(-1)!);
+  else emit('download', true);
+}
 const root = ref<{ readonly root: HTMLElement | undefined }>();
 // The caller owns the authorized URL; this page owns window and download actions.
 const imagePage = ref<InstanceType<typeof DecodedPreviewImage>>();
@@ -216,6 +224,14 @@ defineExpose({
         icon="image"
         @click="imagePage.showOriginal()"
       />
+      <MarButton
+        v-if="!imageControls && canDownload && shareEnabled && canShareFile(file.path)"
+        circle
+        icon="share"
+        :disabled="downloading"
+        :aria-label="translate('activityCenter.share')"
+        @click="share"
+      />
       <ImagePreviewControls
         v-if="imageControls"
         class="workspace-floating-actions-group"
@@ -234,6 +250,13 @@ defineExpose({
       />
     </template>
     <template v-if="imageControls && canDownload" #mobile-menu>
+      <MarDropdownItem
+        v-if="shareEnabled && canShareFile(file.path)"
+        icon="share"
+        :disabled="downloading"
+        @click="share"
+        >{{ translate('activityCenter.share') }}</MarDropdownItem
+      >
       <MarDropdownItem
         :icon="downloading ? 'loading-action' : 'download'"
         :disabled="downloading"

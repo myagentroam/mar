@@ -1,3 +1,4 @@
+import type { FileTransferIntent } from './file-download-action.js';
 import {
   fileReference,
   type ConversationFileReference
@@ -38,7 +39,8 @@ interface ConversationFilePreviewOptions {
     readonly contentUrl: (file: ConversationFileProjection) => string;
     readonly downloadFile: (
       reference: ConversationFileReference,
-      signal: AbortSignal
+      signal: AbortSignal,
+      intent?: FileTransferIntent
     ) => Promise<void>;
     readonly previewObjectUrl: (
       reference: ConversationFileReference,
@@ -64,6 +66,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
     return current === undefined ? 'unsupported' : filePreviewKind(current.path, current.encoding);
   });
   let previewSequence = 0;
+  let sharePreview: symbol;
   let lifetime: AbortController | undefined;
   let previewObject: string | undefined;
 
@@ -83,6 +86,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
     release();
     const controller = new AbortController();
     lifetime = controller;
+    sharePreview = Symbol();
     const path = projectedFilePath(nextFile);
     const nativeHttp = usesNativeHttpFilePreview(path);
     const text = !nativeHttp && shouldReadTextFilePreview(path, nextFile.mimeType);
@@ -182,7 +186,7 @@ export function createConversationFilePreviewService(options: ConversationFilePr
     contentUrl.value = undefined;
   }
 
-  async function download(): Promise<void> {
+  async function download(share = false): Promise<void> {
     const currentFile = file.value;
     const current = lifetime;
     const conversationId = options.source.selectedConversationId.value;
@@ -196,7 +200,10 @@ export function createConversationFilePreviewService(options: ConversationFilePr
       return;
     downloading.value = true;
     try {
-      await options.source.downloadFile(fileReference(currentFile), current.signal);
+      await options.source.downloadFile(fileReference(currentFile), current.signal, {
+        sharePreview: share ? sharePreview : undefined,
+        size: currentFile.size
+      });
     } catch (failure) {
       if (!current.signal.aborted) options.onDownloadError?.(failure);
     } finally {

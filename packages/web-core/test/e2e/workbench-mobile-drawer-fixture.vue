@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { startFileDownload } from '../../src/service/file-download-action.js';
+import { setMobileTransfers, clearTransfers } from '../../src/service/mobile-file-transfer.js';
 import { MarDialog, dismissMarDialogs } from '@myagentroam/mar-ui/dialog';
 import { nextTick, onBeforeUnmount, provide, reactive, ref, watch } from 'vue';
 import {
@@ -205,6 +207,34 @@ const uploads = reactive<WorkspaceUploadTask[]>(
       }))
     : []
 );
+if (params.has('file-transfers')) {
+  setMobileTransfers(true);
+  onBeforeUnmount(() => {
+    clearTransfers();
+    setMobileTransfers(false);
+  });
+  for (const share of [false, true]) {
+    const name = share ? 'diagram.pdf' : 'report.docx';
+    void startFileDownload(
+      [name],
+      async (deliver) =>
+        deliver({
+          fileName: name,
+          size: share ? 3 : 6,
+          async download(sink, signal) {
+            await sink.write(new Uint8Array([1, 2, 3]));
+            if (!share)
+              await new Promise<void>((_, reject) => {
+                signal!.throwIfAborted();
+                signal!.addEventListener('abort', () => reject(signal!.reason), { once: true });
+              });
+            await sink.close();
+          }
+        }),
+      { name, sharePreview: share ? Symbol() : undefined }
+    );
+  }
+}
 const activeUpload = uploads.find((task) => task.status === 'UPLOADING');
 const quickOpen = ref(false);
 let quickOpenOrigin: HTMLElement | undefined;

@@ -2,7 +2,9 @@
 import FileReadingScope from './FileReadingScope.js';
 import '../../styles/workbench-tab-header.css';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { mobile, transferUploadsKey } from '../../service/mobile-file-transfer.js';
+import MobileTransferProgress from '../workbench/MobileTransferProgress.vue';
+import { inject, computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import {
   closeAllTabsKeys,
   closeTabKeys,
@@ -32,6 +34,7 @@ export interface WorkspaceFilePageHandle {
   prepareForConfirmedClose?(): void;
 }
 
+const transferUploads = inject(transferUploadsKey, undefined);
 const props = defineProps<{
   readonly tabs: readonly WorkspaceFileTab[];
   readonly presentation?: 'overlay' | 'window';
@@ -330,6 +333,11 @@ defineExpose({
       :role="props.presentation === 'window' && multiple ? 'region' : undefined"
       :aria-label="multiple ? translate('generated.filePreviewDialog.filePreviewTabs') : undefined"
     >
+      <MobileTransferProgress
+        v-if="mobile && transferUploads && presentation !== 'window'"
+        class="file-transfer-strip"
+        :uploads="transferUploads"
+      />
       <header
         :class="
           multiple ? 'workspace-file-tab-header mar-tab-header' : 'workspace-file-single-close'
@@ -498,6 +506,16 @@ defineExpose({
 }
 
 @media (max-width: 767px) {
+  .workspace-file-tabs:not(.is-window) {
+    position: relative;
+  }
+  .workspace-file-tabs .file-transfer-strip {
+    inset-block: 37px auto;
+    z-index: 2;
+  }
+  .workspace-file-tabs.is-single .file-transfer-strip {
+    inset-block-start: calc(var(--mar-workbench-header-height) - 3px);
+  }
   .workspace-file-tab-header {
     --mar-ui-tab-strip-item-height: 36px;
     height: 40px;

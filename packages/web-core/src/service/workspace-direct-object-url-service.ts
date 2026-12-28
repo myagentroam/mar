@@ -30,12 +30,15 @@ export interface WorkspaceDirectObjectUrlSink {
   objectUrl(): Promise<string>;
 }
 
-const entriesByUrl = new Map<string, () => Promise<void>>();
+const entriesByUrl = new Map<string, { file: File; remove: () => Promise<void> }>();
+export function stagedFile(url: string) {
+  return entriesByUrl.get(url)?.file;
+}
 const previewLockName = (name: string) => `mar-direct-preview:${name}`;
 
 export function revokeWorkspaceDirectObjectUrl(url: string): void {
   URL.revokeObjectURL(url);
-  const remove = entriesByUrl.get(url);
+  const remove = entriesByUrl.get(url)?.remove;
   if (remove === undefined) return;
   entriesByUrl.delete(url);
   void remove();
@@ -149,7 +152,7 @@ export async function createWorkspaceDirectObjectUrlSink(
         if (aborted) throw new DOMException('Preview was aborted', 'AbortError');
         const url = URL.createObjectURL(file);
         createdUrl = url;
-        entriesByUrl.set(url, remove);
+        entriesByUrl.set(url, { file, remove });
         return url;
       } catch (error) {
         await remove();

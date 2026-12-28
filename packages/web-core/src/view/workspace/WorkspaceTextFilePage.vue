@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { canShareFile } from '../../service/mobile-file-transfer.js';
 import { useScrollPosition } from './FileReadingScope.js';
 // Owns file-body selection and preview commands; CodeFileEditor owns editing.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
@@ -127,6 +128,7 @@ const props = withDefaults(
     readonly loadError?: string | undefined;
     readonly fullscreen?: boolean;
     readonly contained?: boolean;
+    readonly shareEnabled?: boolean;
     readonly downloading: boolean;
     readonly targetLine: number | undefined;
     readonly targetColumn?: number | undefined;
@@ -154,7 +156,7 @@ const emit = defineEmits<{
   viewed: [range: { startLine: number; endLine: number }];
   close: [];
   quoted: [];
-  download: [];
+  download: [share?: boolean];
   'open-markdown-preview': [];
   'open-html-preview': [];
   'open-markdown-file': [path: string, external: boolean];
@@ -1578,6 +1580,13 @@ defineExpose({
           {{ translate('markdownPreview.settings') }}
         </MarDropdownItem>
       </template>
+      <MarDropdownItem
+        v-if="shareEnabled && canShareFile(file.path)"
+        icon="share"
+        :disabled="downloading"
+        @click="emit('download', true)"
+        >{{ translate('activityCenter.share') }}</MarDropdownItem
+      >
       <MarDropdownItem
         :icon="downloading ? 'loading-action' : 'download'"
         :disabled="downloading"

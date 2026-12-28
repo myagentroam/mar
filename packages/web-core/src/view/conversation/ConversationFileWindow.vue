@@ -37,6 +37,7 @@ function pageProps(id: number) {
       failure === undefined ? undefined : filePreviewErrorSummary(failure, file.relativePath),
     downloading: preview.downloading.value,
     onReload: preview.retry,
+    shareEnabled: !props.standalone,
     onDownload: preview.download
   };
 }

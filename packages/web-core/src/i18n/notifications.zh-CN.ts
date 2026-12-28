@@ -1,5 +1,16 @@
 export const notificationsZhCN = {
   activityCenter: {
+    downloading: '正在下载',
+    preparing: '正在准备分享',
+    sent: '已交给浏览器保存',
+    ready: '可分享',
+    share: '分享',
+    shareReady: '文件已就绪，请在「会话与通知」中分享。',
+    shareUnavailable: '此文件暂时无法分享，请下载后用其他应用打开。',
+    transferFailed: '传输失败，请在「会话与通知」中重试。',
+    failed: '传输失败',
+    transferCount: '文件传输：{count}',
+
     dismissBlocked: '请先完成当前操作，再重试跳转。',
     title: '会话与通知',
     shortcut: '会话与通知（Ctrl/Cmd+Shift+E）',

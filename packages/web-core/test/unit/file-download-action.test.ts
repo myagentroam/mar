@@ -1,6 +1,6 @@
 import { workspaceFileReader } from '../../src/service/workspace-direct-file-read-service.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { startFileDownload } from '../../src/service/file-download-action.js';
+import { startFileDownload, type Deliver } from '../../src/service/file-download-action.js';
 import { showMessage } from '../../src/service/message-feedback-service.js';
 import { translate } from '../../src/service/locale-preference-service.js';
 import { createConversationFileDownloadService } from '../../src/service/conversation-file-download-service.js';
@@ -21,12 +21,15 @@ describe('Page file downloads', () => {
     const file = ['workspace', 'a', 'demo.zip'];
     const other = ['workspace', 'b', 'demo.zip'];
     const gate = Promise.withResolvers<'COMPLETED'>();
-    const transfer = vi.fn((_start: () => void) => gate.promise);
+    vi.mocked(downloadWorkspaceFileToBrowser).mockReturnValueOnce(gate.promise);
+    const transfer = vi.fn((deliver: Deliver) =>
+      deliver({ fileName: 'demo.zip', size: null, download: vi.fn() })
+    );
     const first = startFileDownload(file, transfer);
     expect(showMessage).not.toHaveBeenCalled();
     await expect(startFileDownload([...file], transfer)).resolves.toBe('DUPLICATE');
     expect(showMessage).toHaveBeenCalledWith(translate('filePreview.downloadInProgress'), 'info');
-    transfer.mock.calls[0]![0]();
+    vi.mocked(downloadWorkspaceFileToBrowser).mock.calls[0]![0].onStarted!();
     await expect(first).resolves.toBe('STARTED');
     expect(showMessage).toHaveBeenCalledWith(translate('filePreview.downloadStarted'), 'info');
     await expect(startFileDownload(file, transfer)).resolves.toBe('DUPLICATE');

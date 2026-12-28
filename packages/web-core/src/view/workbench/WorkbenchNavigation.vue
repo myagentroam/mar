@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string">
+import MobileTransferProgress from './MobileTransferProgress.vue';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarLink } from '@myagentroam/mar-ui/link';
 import {
@@ -323,6 +324,7 @@ function runBlankMenuCommand(command: string): void {
 
 <template>
   <div class="workbench-navigation-bar">
+    <MobileTransferProgress v-if="mobileViewport" :uploads="uploads" />
     <header ref="brand" class="workbench-brand" data-testid="workbench-brand">
       <!-- @vue-generic {BrandCommand} -->
       <MarDropdown
@@ -1009,6 +1011,7 @@ function runBlankMenuCommand(command: string): void {
 
 @media (max-width: 767px) {
   .workbench-navigation-bar {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 8px;

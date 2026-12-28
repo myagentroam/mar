@@ -31,7 +31,6 @@ import { uploadBrowserFiles } from './browser-upload.js';
 import type { WorkbenchHttpService } from './workbench-http-service.js';
 import { ApiError } from '../util/api-error.js';
 import type { OpenWorkbenchNodeStream } from './workbench-node-connection-service.js';
-import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
 import { receiveFileDownloadBody } from './workspace-download-stream.js';
 
 type Scope = { nodeId: string; workspaceId: string };
@@ -760,25 +759,27 @@ export function createWorkbenchBrowserService(options: {
       return grant.ticket;
     };
     // The Server binds admission to the live Browser instance; hiding its picture does not stop an admitted save.
-    await startFileDownload(['browser', nodeId, visibleBrowserId.value, id], (onStarted) =>
-      downloadWorkspaceFileToBrowser({
-        onStarted,
-        fileName: name,
-        size,
-        ...(activeDownloadWorker === undefined ? {} : { activeWorker: activeDownloadWorker }),
-        download: (sink, cancellation = new AbortController().signal) =>
-          receiveFileDownloadBody(
-            () =>
-              openStream(
-                nodeId,
-                { kind: 'browser-file-download', issueTicket, ...relay },
-                cancellation
-              ),
-            sink,
-            size,
-            cancellation
-          )
-      })
+    await startFileDownload(
+      ['browser', nodeId, visibleBrowserId.value, id],
+      (deliver) =>
+        deliver({
+          fileName: name,
+          size,
+          ...(activeDownloadWorker === undefined ? {} : { activeWorker: activeDownloadWorker }),
+          download: (sink, cancellation = new AbortController().signal) =>
+            receiveFileDownloadBody(
+              () =>
+                openStream(
+                  nodeId,
+                  { kind: 'browser-file-download', issueTicket, ...relay },
+                  cancellation
+                ),
+              sink,
+              size,
+              cancellation
+            )
+        }),
+      { name, size }
     );
   }
 

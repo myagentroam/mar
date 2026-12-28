@@ -3,6 +3,7 @@
  * Captures full resource identity; attachment checks intentionally use uncached relay reads.
  * Preview UI/generations, file tab state and subscription lifetimes remain with their callers.
  */
+import type { FileTransferIntent } from './file-download-action.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import type { WorkspaceDirectFileIdentity } from '../model/workspace-direct-file.js';
 import type { WorkspaceFilePreviewTarget } from '../model/workspace-file-preview.js';
@@ -142,7 +143,7 @@ export function createWorkspaceFileAccessService(input: {
     });
     function fileSource(file: FileSource, signal = new AbortController().signal) {
       const resource = previewResource(file);
-      return { resource, signal, metadata: () => previewMetadata(resource, signal) };
+      return { resource, signal, metadata: (owner = signal) => previewMetadata(resource, owner) };
     }
     function readPreviewObject(file: FileSource, signal: AbortSignal) {
       return reader.preview(fileSource(file, signal));
@@ -150,23 +151,29 @@ export function createWorkspaceFileAccessService(input: {
     function directWorkspaceFileDownload(
       path: string,
       worktreePath?: string,
-      repositoryPath?: string
+      repositoryPath?: string,
+      intent?: FileTransferIntent
     ) {
       return reader.download(
         fileSource({
           path,
           ...(worktreePath === undefined ? {} : { worktreePath }),
           ...(repositoryPath === undefined ? {} : { repositoryPath })
-        })
+        }),
+        intent
       );
     }
     function directGitFileDownload(
       commit: string,
       path: string,
       repositoryPath: string,
-      refs: readonly string[]
+      refs: readonly string[],
+      intent?: FileTransferIntent
     ) {
-      return reader.download(fileSource({ path, history: { commit, repositoryPath, refs } }));
+      return reader.download(
+        fileSource({ path, history: { commit, repositoryPath, refs } }),
+        intent
+      );
     }
 
     return {

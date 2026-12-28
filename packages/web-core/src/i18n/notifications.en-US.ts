@@ -1,5 +1,16 @@
 export const notificationsEnUS = {
   activityCenter: {
+    downloading: 'Downloading',
+    preparing: 'Preparing to share',
+    sent: 'Sent to browser for saving',
+    ready: 'Ready to share',
+    share: 'Share',
+    shareReady: 'File ready. Open Sessions & notifications to share it.',
+    shareUnavailable: 'Cannot share this file. Download it and open it in another app.',
+    transferFailed: 'Transfer failed. Retry in Sessions & notifications.',
+    failed: 'Transfer failed',
+    transferCount: 'File transfers: {count}',
+
     dismissBlocked: 'Finish the current action, then try opening the target again.',
     title: 'Sessions & notifications',
     shortcut: 'Sessions & notifications (Ctrl/Cmd+Shift+E)',

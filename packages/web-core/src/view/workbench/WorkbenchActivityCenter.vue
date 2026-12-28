@@ -4,6 +4,11 @@ import { getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import {
+  activeUpload,
+  mobileTransfers,
+  setViewingTransfers
+} from '../../service/mobile-file-transfer.js';
 import WorkbenchActivityPanel from './WorkbenchActivityPanel.vue';
 import WorkbenchNotificationList from './WorkbenchNotificationList.vue';
 import type {
@@ -38,6 +43,10 @@ const emit = defineEmits<{
   cancelUpload: [task: WorkspaceUploadTask];
   removeUpload: [task: WorkspaceUploadTask];
 }>();
+
+const transferCount = computed(() =>
+  props.mobileMode ? mobileTransfers.value.length + props.uploads.filter(activeUpload).length : 0
+);
 const trigger = ref<HTMLElement>();
 const desktopOpen = ref(false);
 const page = ref<'recent-sessions' | 'notifications'>('recent-sessions');
@@ -66,6 +75,11 @@ const popoverOpen = computed({
     }
   }
 });
+watch(
+  [open, page],
+  ([visible, current]) => setViewingTransfers(visible && current === 'notifications'),
+  { immediate: true }
+);
 const activeRuns = computed(() =>
   props.service.recentRuns.value.filter(
     (run) => run.sessionGroup !== 'CHILD' && activeRecentRunStatus(run.status)
@@ -73,6 +87,9 @@ const activeRuns = computed(() =>
 );
 const entryDescription = computed(() =>
   [
+    ...(transferCount.value
+      ? [translate('activityCenter.transferCount', { count: transferCount.value })]
+      : []),
     translate('activityCenter.activeTaskCount', { count: activeRuns.value.length }),
     translate('activityCenter.unreadCount', { count: props.service.unreadCount.value })
   ].join(', ')
@@ -95,7 +112,10 @@ watch(
     dismissPreview();
     if (!visible) return;
     previewId.value = undefined;
-    page.value = props.service.unreadCount.value > 0 ? 'notifications' : 'recent-sessions';
+    page.value =
+      props.service.unreadCount.value > 0 || transferCount.value > 0
+        ? 'notifications'
+        : 'recent-sessions';
     void props.service.load().catch(() => undefined);
   },
   { immediate: true }
@@ -176,6 +196,7 @@ onMounted(() => {
   });
 });
 onBeforeUnmount(() => {
+  setViewingTransfers(false);
   dismissPreview();
   unregisterShortcut?.();
   unregisterEscape?.();

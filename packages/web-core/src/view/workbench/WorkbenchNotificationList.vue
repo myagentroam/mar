@@ -1,4 +1,11 @@
 <script setup lang="ts">
+import {
+  mobileTransfers,
+  dismissTransfer,
+  shareStagedFile,
+  transferProgress,
+  type MobileTransfer
+} from '../../service/mobile-file-transfer.js';
 import NotificationUnreadBadge from '../session/NotificationUnreadBadge.vue';
 import '../session/session-markers.css';
 import './activity-list.css';
@@ -38,6 +45,21 @@ const emit = defineEmits<{
   cancelUpload: [task: WorkspaceUploadTask];
   removeUpload: [task: WorkspaceUploadTask];
 }>();
+function downloadStatus(task: MobileTransfer) {
+  switch (task.status) {
+    case 'running':
+      return task.sharePreview
+        ? translate('activityCenter.preparing')
+        : translate('activityCenter.downloading');
+    case 'failed':
+      return translate('activityCenter.failed');
+    case 'done':
+      return translate('activityCenter.sent');
+    default:
+      return translate('activityCenter.ready');
+  }
+}
+const downloads = computed(() => (props.previewId === undefined ? mobileTransfers.value : []));
 const transferTasks = computed(() =>
   props.uploads.filter(
     (task) =>
@@ -197,7 +219,8 @@ async function retrySnapshot(): Promise<void> {
     <div ref="notificationSection" class="workbench-notification-section">
       <div
         v-if="
-          showSnapshotStatus || (visibleNotifications.length === 0 && transferTasks.length === 0)
+          showSnapshotStatus ||
+          (visibleNotifications.length === 0 && transferTasks.length === 0 && !downloads.length)
         "
         class="workbench-notification-empty mar-activity-empty mar-region-status mar-region-status--list"
       >
@@ -226,10 +249,70 @@ async function retrySnapshot(): Promise<void> {
       </div>
       <template v-for="group in notificationGroups" :key="group.kind">
         <section
-          v-if="group.kind === 'transfers' && transferTasks.length"
+          v-if="group.kind === 'transfers' && (transferTasks.length || downloads.length)"
           class="workbench-notification-upload-list"
           :aria-label="translate('generated.workbenchNotificationCenter.fileTransfers')"
         >
+          <div v-for="task in downloads" :key="task.key" class="workbench-notification-upload">
+            <MarIcon :name="task.sharePreview ? 'share' : 'download'" />
+            <div>
+              <strong v-tooltip="task.name">{{ task.name }}</strong>
+              <small>
+                <span>{{ downloadStatus(task) }}</span>
+                <span class="workbench-upload-size"
+                  >{{ fileSizeLabel(task.receivedBytes)
+                  }}<template
+                    v-if="task.status === 'running' && task.size && task.size >= task.receivedBytes"
+                  >
+                    / {{ fileSizeLabel(task.size) }}</template
+                  ></span
+                >
+              </small>
+              <MarProgress
+                v-if="task.status === 'running'"
+                :percentage="transferProgress([task]) ?? 0"
+                :indeterminate="transferProgress([task]) == null"
+                :show-text="false"
+                :stroke-width="4"
+                :aria-label="task.name"
+              />
+            </div>
+            <div class="workbench-notification-upload-actions">
+              <MarButton
+                v-if="task.status === 'running'"
+                class="mar-text-action"
+                link
+                @click="dismissTransfer(task)"
+                >{{ translate('generated.workbenchNotificationCenter.cancel') }}</MarButton
+              >
+              <template v-else>
+                <MarButton
+                  v-if="task.status === 'failed'"
+                  link
+                  class="mar-text-action"
+                  @click="task.retry()"
+                  >{{ translate('generated.workbenchNotificationCenter.retry') }}</MarButton
+                >
+                <MarButton
+                  v-if="task.url"
+                  link
+                  class="mar-text-action"
+                  :loading="task.status === 'sharing'"
+                  @click="shareStagedFile(task.url, task.name, task)"
+                  >{{ translate('activityCenter.share') }}</MarButton
+                >
+                <MarButton
+                  v-if="task.status !== 'sharing'"
+                  link
+                  icon="close"
+                  :aria-label="
+                    translate('generated.workbenchNotificationCenter.delete', { value0: task.name })
+                  "
+                  @click="dismissTransfer(task)"
+                />
+              </template>
+            </div>
+          </div>
           <div v-for="task in transferTasks" :key="task.id" class="workbench-notification-upload">
             <MarIcon name="upload" />
             <div>

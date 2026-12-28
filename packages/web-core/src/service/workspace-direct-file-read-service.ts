@@ -1,11 +1,10 @@
-import { startFileDownload } from './file-download-action.js';
+import { startFileDownload, type FileTransferIntent } from './file-download-action.js';
 import {
   isComposerAttachmentResourcePath,
   type DirectTransferDescriptor,
   type DirectTransferResource
 } from '@myagentroam/protocol';
 import type { createWorkspaceFileStreamClient } from './workspace-file-stream-client.js';
-import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
 import { readBinaryPreview } from './workspace-binary-preview-service.js';
 import { sha256 } from '../util/sha256.js';
 import type { createWorkspaceDirectTransferService } from './workspace-direct-transfer-service.js';
@@ -87,11 +86,11 @@ export function workspaceFileReader(options: {
 }) {
   type Source = {
     resource: DirectTransferResource;
-    metadata: () => Promise<WorkspaceDirectFileIdentity | undefined>;
+    metadata: (signal?: AbortSignal) => Promise<WorkspaceDirectFileIdentity | undefined>;
     signal: AbortSignal;
   };
   async function requiredMetadata(source: Source) {
-    const identity = await source.metadata();
+    const identity = await source.metadata(source.signal);
     source.signal.throwIfAborted();
     if (!identity) throw new Error('NODE_RESPONSE_INVALID');
     return identity;
@@ -117,7 +116,7 @@ export function workspaceFileReader(options: {
     );
     return { ...identity, ...result };
   }
-  async function download(source: Source) {
+  async function download(source: Source, intent?: FileTransferIntent) {
     const { signal } = source;
     signal.throwIfAborted();
     const file = source.resource;
@@ -133,10 +132,9 @@ export function workspaceFileReader(options: {
         file.path,
         file.kind === 'GIT_COMMIT_BLOB' ? file.commit : undefined
       ],
-      async (onStarted) => {
-        const descriptor = await fullFile(source);
-        return downloadWorkspaceFileToBrowser({
-          onStarted,
+      async (deliver, taskSignal) => {
+        const descriptor = await fullFile(taskSignal ? { ...source, signal: taskSignal } : source);
+        return deliver({
           fileName: descriptor.fileName,
           signal,
           size: descriptor.size,
@@ -149,7 +147,8 @@ export function workspaceFileReader(options: {
               signal: cancel ?? signal
             })
         });
-      }
+      },
+      { name: file.path.split('/').at(-1) ?? 'file', ...intent }
     );
   }
   return { preview, download };

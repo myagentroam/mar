@@ -349,9 +349,9 @@ async function downloadFile(
   }
 }
 
-async function downloadPreviewFile(preview: PreviewFrame): Promise<void> {
+async function downloadPreviewFile(preview: PreviewFrame, share = false): Promise<void> {
   try {
-    await fileWorkbench.downloadFile(preview.id);
+    await fileWorkbench.downloadFile(preview.id, share);
   } catch (error) {
     markFailure(error, translate('generated.workspaceInspector.fileDownload'));
   }
@@ -545,7 +545,8 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           :initial-dirty-draft="fileWorkbench.draftFor(tab.identity)"
           @close="requestClose"
           @quoted="requestCloseAll"
-          @download="downloadPreviewFile(preview)"
+          :share-enabled="true"
+          @download="downloadPreviewFile(preview, $event)"
           @open-markdown-file="
             (path, external) => (external ? openWorkspaceFileExternal(path) : openFile(path))
           "
@@ -590,7 +591,8 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           :load-error="previewErrorFor(preview)"
           @reload="reloadPreviewFile(preview)"
           @close="requestClose"
-          @download="downloadPreviewFile(preview)"
+          :share-enabled="true"
+          @download="downloadPreviewFile(preview, $event)"
         />
       </template>
       <WorkspaceGitDiffPage

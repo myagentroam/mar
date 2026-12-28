@@ -1,3 +1,4 @@
+import type { FileTransferIntent } from './file-download-action.js';
 import type { WorkspaceDirectFileIdentity } from '../model/workspace-direct-file.js';
 import { isComposerAttachmentResourcePath } from '@myagentroam/protocol';
 import { computed, readonly, ref, shallowRef } from 'vue';
@@ -55,6 +56,7 @@ export function createWorkspaceFilePreviewService(input: {
       error: shallowRef<unknown>(),
       downloading: ref(false),
       readController: undefined as AbortController | undefined,
+      sharePreview: Symbol(),
       operation: 0
     };
   }
@@ -135,6 +137,7 @@ export function createWorkspaceFilePreviewService(input: {
     };
     target = fixedTarget;
     const transfers = { ...input.access(target) };
+    state.sharePreview = Symbol();
     state.target.value = fixedTarget;
     state.downloading.value = false;
     releaseUrl(state);
@@ -289,8 +292,10 @@ export function createWorkspaceFilePreviewService(input: {
       pages.get(id) === state &&
       state.operation === operation &&
       state.fileContent.value === original
-    )
+    ) {
+      state.sharePreview = Symbol();
       state.fileContent.value = { ...original, content, revision, size };
+    }
     // Writing has succeeded. Refresh failures must never turn it into a retryable write failure.
     try {
       void Promise.resolve(input.onWritten(target)).catch(() => undefined);
@@ -300,7 +305,7 @@ export function createWorkspaceFilePreviewService(input: {
     return revision;
   }
 
-  async function download(id: number): Promise<void> {
+  async function download(id: number, share = false): Promise<void> {
     const state = pages.get(id),
       target = state?.target.value;
     if (state === undefined || target === undefined) return;
@@ -308,14 +313,18 @@ export function createWorkspaceFilePreviewService(input: {
     state.downloading.value = true;
     try {
       // A preview URL represents a displayed snapshot, not an explicit file download.
-      await downloadTarget(target);
+      await downloadTarget(target, undefined, {
+        sharePreview: share ? state.sharePreview : undefined,
+        size: state.fileContent.value?.size
+      });
     } finally {
       if (pages.get(id) === state && operation === state.operation) state.downloading.value = false;
     }
   }
   async function downloadTarget(
     target: WorkspaceFilePreviewTarget,
-    transfers = input.access(target)
+    transfers = input.access(target),
+    intent?: FileTransferIntent
   ): Promise<void> {
     target = {
       ...target,
@@ -327,13 +336,19 @@ export function createWorkspaceFilePreviewService(input: {
     const history = target.history;
     // Native preview URLs are not a fallback for explicit file downloads.
     if (history === undefined) {
-      await transfers.directFileDownload(target.path, target.worktreePath, target.repositoryPath);
+      await transfers.directFileDownload(
+        target.path,
+        target.worktreePath,
+        target.repositoryPath,
+        intent
+      );
     } else {
       await transfers.directGitFileDownload(
         history.commit,
         target.path,
         history.repositoryPath,
-        history.refs
+        history.refs,
+        intent
       );
     }
   }

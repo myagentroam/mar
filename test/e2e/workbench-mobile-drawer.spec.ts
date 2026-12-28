@@ -1464,3 +1464,45 @@ for (const source of ['conversation', 'attachment']) {
     });
   }
 }
+
+// @test-covers packages/web-core/src/service/mobile-file-transfer.ts
+// @test-covers packages/web-core/src/view/workbench/MobileTransferProgress.vue
+test('Mobile file transfers open without unread notifications, share the staged file and cancel the active stream', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', {
+      value: async ({ files }: ShareData) => {
+        const file = files![0]!;
+        document.title = [file.name, file.type, ...new Uint8Array(await file.arrayBuffer())].join(
+          ':'
+        );
+      }
+    });
+  });
+  await page.goto(
+    `${fixture.url}workbench-mobile-drawer.html?locale=en-US&theme=daylight&read&empty-activity&file-transfers`
+  );
+  const progress = page.locator('.mobile-transfer-progress progress');
+  await expect(progress).toHaveAttribute('value', '50');
+  await page.getByRole('button', { name: 'Sessions & notifications', exact: true }).click();
+  const rows = page.locator('.workbench-notification-upload');
+  await expect(rows).toHaveCount(2);
+  await rows
+    .filter({ hasText: 'diagram.pdf' })
+    .getByRole('button', { name: 'Share', exact: true })
+    .click();
+  await expect(page).toHaveTitle('diagram.pdf:application/pdf:1:2:3');
+  await rows
+    .filter({ hasText: 'report.docx' })
+    .getByRole('button', { name: 'Cancel', exact: true })
+    .click();
+  await expect(rows).toHaveCount(0);
+  await expect(progress).toHaveCount(0);
+  await page.setViewportSize({ width: 768, height: 680 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?uploads&read`);
+  await expect(page.locator('.activity-center-trigger')).toBeVisible();
+  await expect(progress).toHaveCount(0);
+});

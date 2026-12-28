@@ -1,3 +1,5 @@
+import type { FileTransferIntent } from './file-download-action.js';
+import { translate } from './locale-preference-service.js';
 import { startFileDownload } from './file-download-action.js';
 import {
   conversationFileProjectionSchema,
@@ -10,7 +12,6 @@ import {
   receiveFileDownloadBody,
   type WorkspaceDownloadSink
 } from './workspace-download-stream.js';
-import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
 import { readBinaryPreview } from './workspace-binary-preview-service.js';
 import {
   conversationFileUrl,
@@ -92,29 +93,32 @@ export function createConversationFileDownloadService(options: {
     return bytes;
   }
 
-  async function download(target: ConversationFileTarget, signal: AbortSignal): Promise<void> {
+  async function download(
+    target: ConversationFileTarget,
+    signal: AbortSignal,
+    intent?: FileTransferIntent
+  ): Promise<void> {
     signal.throwIfAborted();
     await startFileDownload(
       ['conversation', conversationFileUrl(target, 'content')],
-      async (onStarted) => {
-        // Until handoff the preview may cancel preparation. After that only the
-        // browser or the page's connection can end the admitted stream.
+      async (deliver, taskSignal) => {
+        // Mobile tasks outlive their preview. Elsewhere the preview owns preparation until handoff.
         const preparation = new AbortController();
-        const cancel = () => preparation.abort(signal.reason);
-        signal.addEventListener('abort', cancel, { once: true });
+        const owner = taskSignal ?? signal;
+        const cancel = () => preparation.abort(owner.reason);
+        owner.addEventListener('abort', cancel, { once: true });
         const release = options.retainDownload?.();
         try {
           const fileName =
             'path' in target
               ? target.path.split('/').at(-1)!
-              : (await describe(target, signal)).displayName;
-          signal.throwIfAborted();
-          return await downloadWorkspaceFileToBrowser({
+              : (await describe(target, owner)).displayName;
+          owner.throwIfAborted();
+          return await deliver({
             fileName,
             signal: preparation.signal,
             onStarted() {
-              signal.removeEventListener('abort', cancel);
-              onStarted();
+              owner.removeEventListener('abort', cancel);
             },
             // Full downloads follow the live stream, not a size observed before opening it.
             size: null,
@@ -122,9 +126,16 @@ export function createConversationFileDownloadService(options: {
             download: (sink, sinkSignal) => receive(target, sink, sinkSignal ?? preparation.signal)
           });
         } finally {
-          signal.removeEventListener('abort', cancel);
+          owner.removeEventListener('abort', cancel);
           release?.();
         }
+      },
+      {
+        name:
+          'path' in target
+            ? target.path.split('/').at(-1)!
+            : translate('generated.filePreviewDialog.downloadFile'),
+        ...intent
       }
     );
   }
