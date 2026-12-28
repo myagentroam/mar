@@ -437,8 +437,7 @@ export class MemoryRuntime {
             signal,
             before.summary,
             { candidates, messages, remaining: Math.max(0, cueLimit - items.length) },
-            effort,
-            before.groupingReviewed
+            effort
           );
         } finally {
           if (!owner.aborted) this.#gauge({ inferring: 0, progressAt: Date.now() });

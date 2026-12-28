@@ -9,8 +9,6 @@ const corrections = {
   MEMORY_SEARCH_QUERY: 'Use concise search terms instead of long passages.',
   MEMORY_SECTION_INVALID:
     'Use a declared section, optional plain topic name and single-line items without bullets or headings.',
-  MEMORY_GROUP_TARGET:
-    'Use at least two distinct positions in the same section per topic. Never reuse a position or a topic within a section.',
   MEMORY_ITEM_TARGET:
     'Select distinct exact statements from the latest draft in this section and topic without bullets. To add, use replace: [] and nonempty items.',
   MEMORY_DIRECTIVE_EVIDENCE:

@@ -81,9 +81,7 @@ export class MemoryDreaming {
       ? draft.instructions +
         (stage === 'manual'
           ? ' Change facts only as requested. Explicit deletion is allowed.'
-          : draft.migrationOnly
-            ? ''
-            : ' Your task is to apply the proposed changes in profile, grounded in the numbered user evidence. Before finishing check EACH proposal: add missing persistent defaults, replace superseded ones and skip unsupported, temporary or already satisfied claims. Only fresh user evidence can change facts. Preserve standing rules unless directly corrected. Consolidate redundant expressions, not complementary requirements: keep separate statements if merging would lose a distinct instruction. Drop incidental task details but never delete a fact just to meet a length target.')
+          : ' Your task is to apply the proposed changes in profile, grounded in the numbered user evidence. Before finishing check EACH proposal: add missing persistent defaults, replace superseded ones and skip unsupported, temporary or already satisfied claims. Only fresh user evidence can change facts. Preserve standing rules unless directly corrected. Consolidate redundant expressions, not complementary requirements: keep separate statements if merging would lose a distinct instruction. Drop incidental task details but never delete a fact just to meet a length target.')
       : extract;
     let feedback = '';
     let attempts = 1;
@@ -159,15 +157,13 @@ export class MemoryDreaming {
         return this.search(user, terms, signal, excluded);
       }
     );
-    // Undefined means no grouping decision was requested; null means confirmed unchanged.
-    if (draft.migrationOnly && !draft.canGroup) return undefined;
     return this.#stage<string | null>(
       user,
       model,
       signal,
       effort,
       manual ? 'manual' : 'profile',
-      draft.migrationOnly ? { current } : { current, ...input },
+      { current, ...input },
       (name, args) => draft.act(name, args),
       draft
     );
@@ -180,7 +176,7 @@ export class MemoryDreaming {
     request: string,
     effort: MemoryReasoningEffort
   ) {
-    return (await this.#profile(user, model, signal, current, { request }, effort)) ?? null;
+    return this.#profile(user, model, signal, current, { request }, effort);
   }
   async learn(
     user: number,
@@ -188,8 +184,7 @@ export class MemoryDreaming {
     signal: AbortSignal,
     current: string,
     batch: MemoryDreamBatch,
-    effort: MemoryReasoningEffort,
-    groupingReviewed = false
+    effort: MemoryReasoningEffort
   ) {
     const data = {
       current,
@@ -225,31 +220,17 @@ export class MemoryDreaming {
     const evidence = batch.messages.flatMap(({ time, text }, index) =>
       cited.has(index + 1) ? [{ number: index + 1, time, text }] : []
     );
-    // Migration sees the old snapshot only. Apply fresh evidence separately to
-    // its reviewed result; both changes share the original commit and deadline.
-    const migrated = groupingReviewed
-      ? undefined
-      : await this.#profile(user, model, signal, current, { profile: [], evidence: [] }, effort);
-    const updated = profile.length
+    const summary = profile.length
       ? await this.#profile(
           user,
           model,
           signal,
-          migrated ?? current,
+          current,
           { profile, evidence },
           effort,
           new Set([...changes.retire, ...changes.update.map((cue) => cue.id)])
         )
       : null;
-    const summary = updated ?? migrated ?? null;
-    // A successful no-op is a decision about the input revision only. Never
-    // mark a new summary or a skipped/failed stage as reviewed.
-    return {
-      ...changes,
-      summary,
-      ...(migrated !== undefined && (summary === null || summary === current)
-        ? { groupingReviewed: true }
-        : {})
-    };
+    return { ...changes, summary };
   }
 }

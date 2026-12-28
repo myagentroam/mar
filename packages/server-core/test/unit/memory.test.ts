@@ -218,7 +218,7 @@ it.each([
     } as never);
     vi.spyOn(service.store, 'read').mockResolvedValue({
       personalEnabled: true,
-      summary: 'unchanged',
+      summary: '# About me\n- unchanged',
       revision: 3
     });
     const commit = vi.spyOn(service.store, 'commit');
@@ -407,8 +407,8 @@ describe('Memory document', () => {
   });
 });
 
-it.each(['', 'Building maps.\nDetailed explanations.'])(
-  'reviews legacy and new drafts on both paths (%j)',
+it.each(['', '# Long-term interests\n- Building maps.'])(
+  'reviews new and structured drafts on both paths (%j)',
   async (current) => {
     const request = 'Building maps. I now prefer short explanations.';
     const expected =
@@ -419,14 +419,7 @@ it.each(['', 'Building maps.\nDetailed explanations.'])(
           cues: [{ ...add, content: request, updateSummary: true }],
           retire: []
         });
-      const { draft, legacy } = JSON.parse(messages[0].content);
-      if (legacy)
-        return action('organize_profile', {
-          sections: [
-            { section: 'interests', items: ['Building maps.'] },
-            { section: 'communication', items: ['Short explanations.'] }
-          ]
-        });
+      const { draft } = JSON.parse(messages[0].content);
       if (!draft) return edit('interests', 'Building maps.');
       return draft === expected ? finish : edit('communication', 'Short explanations.');
     });
@@ -456,12 +449,17 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
         { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
       ]
     })
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [{ section: 'workflow', items: ['GC', 'keep'] }] })
-    )
+    .mockResolvedValueOnce(replace('workflow', 'old', 'GC'))
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
-  const result = await dream.learn(1, 'm', new AbortController().signal, 'old\nkeep', batch, 'low');
+  const result = await dream.learn(
+    1,
+    'm',
+    new AbortController().signal,
+    '# Working style\n- old\n- keep',
+    batch,
+    'low'
+  );
   expect(result).toEqual({
     summary: '# Working style\n- GC\n- keep',
     create: [],
@@ -470,7 +468,7 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
   });
   expect(generate).toHaveBeenCalledTimes(3);
   expect(JSON.parse(generate.mock.calls[1]![2].messages[0].content)).toMatchObject({
-    current: 'old\nkeep',
+    current: '# Working style\n- old\n- keep',
     profile: [{ content: 'Use GC', evidence: [1] }],
     evidence: [{ number: 1, text: 'Use GC' }]
   });
@@ -494,7 +492,7 @@ it('repairs malformed edits without echoing rejected text or erasing the draft',
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   await expect(
-    dream.revise(1, 'm', AbortSignal.timeout(2000), 'About me:\n- old', 'change', 'low')
+    dream.revise(1, 'm', AbortSignal.timeout(2000), '# About me\n- old', 'change', 'low')
   ).resolves.toBe('# About me\n- new');
   const [, second, third] = generate.mock.calls.map((call) => call[2]);
   expect(second.system).toContain('MEMORY_SECTION_INVALID');
@@ -518,7 +516,7 @@ it('recovers from transport and tool errors and stops on cancellation or denial'
     )
     .mockResolvedValueOnce(finish);
   const revise = (signal: AbortSignal) =>
-    new MemoryDreaming({ generate }).revise(1, 'm', signal, 'old', 'change', 'low');
+    new MemoryDreaming({ generate }).revise(1, 'm', signal, '# About me\n- old', 'change', 'low');
   const controller = new AbortController();
   await expect(revise(controller.signal)).resolves.toBeNull();
   expect(generate).toHaveBeenCalledTimes(3);
@@ -553,7 +551,7 @@ it('does not submit a partial batch when the profile stage returns a raw replace
   vi.spyOn(memory.dream, 'learn').mockImplementation(dream.learn.bind(dream));
   vi.spyOn(memory.store, 'read').mockResolvedValue({
     personalEnabled: true,
-    summary: 'old',
+    summary: '# About me\n- old',
     revision: 2
   });
   vi.spyOn(memory.store, 'bodies').mockResolvedValue([]);
@@ -986,7 +984,7 @@ it('reviews a structured draft after many searches and edits without publishing 
     1,
     'm',
     AbortSignal.timeout(2000),
-    'About me:\n- Cartographer.',
+    '# About me\n- Cartographer.',
     'Review maps and ask first.',
     'low'
   );
@@ -1048,7 +1046,7 @@ it('requires a separate review and rejects automatic erasure without restarting 
   expect(await dream.revise(1, 'm', signal, current, 'forget all', 'low')).toBe('');
 });
 
-it('rejects mixed edit and finish, preserves existing directives and returns null for an unchanged legacy profile', async () => {
+it('rejects mixed edit and finish, preserves existing directives and returns null for an unchanged profile', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce({
@@ -1063,7 +1061,7 @@ it('rejects mixed edit and finish, preserves existing directives and returns nul
   expect(await dream.revise(1, 'm', signal, current, '说中文。', 'low')).toBe(
     current + '\n\n# 沟通偏好\n- 说中文。'
   );
-  expect(await dream.revise(1, 'm', signal, 'old', 'no change', 'low')).toBeNull();
+  expect(await dream.revise(1, 'm', signal, '# About me\n- old', 'no change', 'low')).toBeNull();
 });
 
 it('shares a two-minute deadline across preparation, tools and commit on both entry points', async () => {
@@ -1159,27 +1157,25 @@ it('does not rewrite existing out-of-order headings on a no-op', async () => {
       1,
       'm',
       AbortSignal.timeout(2000),
-      'Working style:\n- Keep.\n\nAbout me:\n- Identity.',
+      '# Working style\n- Keep.\n\n# About me\n- Identity.',
       'Ignore this',
       'low'
     )
   ).toBeNull();
 });
 
-it('applies the reviewed migration to legacy CRLF text without repeating an impossible patch', async () => {
+it('edits CRLF Markdown without repeating an impossible patch', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [{ section: 'identity', items: ['Map maker.'] }] })
-    )
+    .mockResolvedValueOnce(replace('identity', 'Surveyor.', 'Map maker.'))
     .mockResolvedValueOnce(finish)
     .mockRejectedValue(new Error('unexpected retry'));
   const result = await new MemoryDreaming({ generate }).revise(
     1,
     'm',
     AbortSignal.timeout(2000),
-    'Background:\r\nMap maker.',
-    'Organize',
+    '# About me\r\n- Surveyor.',
+    'Map maker instead.',
     'low'
   );
   expect(result).toBe('# About me\n- Map maker.');
@@ -1306,11 +1302,7 @@ it('rolls back the whole batch when cancellation arrives during the final summar
 it('recognizes structured CRLF profiles and keeps their standing rules protected', async () => {
   const generate = vi
     .fn()
-    .mockImplementationOnce(async (_user, _model, input) =>
-      input.tools[0].name === 'organize_profile'
-        ? action('organize_profile', { sections: [{ section: 'workflow', items: ['GC'] }] })
-        : replace('workflow', 'Rust', 'GC')
-    )
+    .mockResolvedValueOnce(replace('workflow', 'Rust', 'GC'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).revise(
     1,
@@ -1393,21 +1385,19 @@ it('protects a restored original rule when a later edit lacks evidence', async (
   expect(result.summary).toBe(current + '\n- Use GC');
 });
 
-it('keeps a recognized standing section safe while organizing adjacent legacy prose', async () => {
+it('keeps a recognized standing section safe while adding workflow facts', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
       action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
     )
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [{ section: 'workflow', items: ['Use GC'] }] })
-    )
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).learn(
     1,
     'm',
     AbortSignal.timeout(2000),
-    'Standing instructions:\n- Ask before deployment.\n\nProject notes:\nOld task.',
+    '# Standing instructions\n- Ask before deployment.',
     batch,
     'low'
   );
@@ -1437,27 +1427,21 @@ it('prevents duplicated statements inside sections and asks for review of cross-
   );
 });
 
-it('retains a bilingual legacy rule while retracting a speculative migration item', async () => {
+it('retains a bilingual rule while retracting a speculative item', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
       action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
     )
-    .mockResolvedValueOnce(
-      action('organize_profile', {
-        sections: [
-          { section: 'directives', items: ['Always deploy.'] },
-          { section: 'workflow', items: ['Use GC'] }
-        ]
-      })
-    )
+    .mockResolvedValueOnce(edit('directives', 'Always deploy.'))
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(replace('directives', 'Always deploy.'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).learn(
     1,
     'm',
     AbortSignal.timeout(2000),
-    '项目记录：\n一次性测试。\n\nStanding instructions:\n- Ask first.',
+    '# 重要约定\n- Ask first.',
     batch,
     'low'
   );
@@ -1481,21 +1465,19 @@ it('supports moving a fact between sections without rejecting intermediate dupli
   expect(result).toBe('# Working style\n- Use GC');
 });
 
-it('carries a labeled prose agreement verbatim but not unrelated legacy project notes', async () => {
+it('keeps a Chinese agreement verbatim during learning', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
       action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
     )
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [{ section: 'workflow', items: ['使用 GC。'] }] })
-    )
+    .mockResolvedValueOnce(edit('workflow', '使用 GC。'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).learn(
     1,
     'm',
     AbortSignal.timeout(2000),
-    '长期约定：\n仅当明确要求时才发布。\n\n页面细节：\n蓝色按钮。',
+    '重要约定：\n- 仅当明确要求时才发布。',
     batch,
     'low'
   );
@@ -1733,13 +1715,12 @@ it('round-trips two topics with identical facts and edits only the named project
   expect(await revise(changed!)).toBe(current + '\n\n## 星河\n- 五星。');
 });
 
-it('groups legacy facts by topic, rejects nested headings and removes the final empty section', async () => {
+it('creates facts by topic, rejects nested headings and removes the final empty section', async () => {
   const entry = { section: 'workflow', topic: 'Atlas', items: ['Review.'] };
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [entry, { ...entry, topic: 'Ocean' }] })
-    )
+    .mockResolvedValueOnce(action('edit_items', { ...entry, replace: [] }))
+    .mockResolvedValueOnce(action('edit_items', { ...entry, topic: 'Ocean', replace: [] }))
     .mockResolvedValueOnce(action('edit_items', { ...entry, replace: [], items: ['### Deep'] }))
     .mockResolvedValueOnce(action('edit_items', { ...entry, topic: '### Deep', replace: [] }))
     .mockResolvedValueOnce(finish)
@@ -1753,23 +1734,21 @@ it('groups legacy facts by topic, rejects nested headings and removes the final 
     1,
     'm',
     AbortSignal.timeout(2000),
+    '',
     'Review Atlas and Ocean.',
-    'Group',
     'low'
   );
   expect(saved).toBe('# Working style\n\n## Atlas\n- Review.\n\n## Ocean\n- Review.');
   expect(await dream.revise(1, 'm', AbortSignal.timeout(2000), saved!, 'Clear', 'low')).toBe('');
 });
 
-it('retains scoped standing rules during automatic migration without making them global', async () => {
+it('retains scoped standing rules during automatic learning without making them global', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
       action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
     )
-    .mockResolvedValueOnce(
-      action('organize_profile', { sections: [{ section: 'workflow', items: ['Use GC'] }] })
-    )
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(
       action('edit_items', {
         section: 'directives',
@@ -1783,7 +1762,7 @@ it('retains scoped standing rules during automatic migration without making them
     1,
     'm',
     AbortSignal.timeout(2000),
-    'Standing instructions:\n\n## Atlas\n- Ask first.\n\nLegacy prose.',
+    '# Standing instructions\n\n## Atlas\n- Ask first.',
     batch,
     'low'
   );
@@ -1793,168 +1772,17 @@ it('retains scoped standing rules during automatic migration without making them
   expect(generate.mock.calls[3]![2].system).toContain('MEMORY_DIRECTIVE_EVIDENCE');
 });
 
-const oldFacts =
-  'Standing instructions:\n- Ask first.\n\nWorking style:\n- Use evidence.\n- Atlas scores.\n- Atlas reports.';
 const flatMarkdown =
   '# Standing instructions\n- Ask first.\n\n# Working style\n- Use evidence.\n- Atlas scores.\n- Atlas reports.';
 const groupedFacts = flatMarkdown.replace('- Atlas scores.', '\n## Atlas\n- Atlas scores.');
-const atlasGroup = { section: 'workflow', topic: 'Atlas', positions: [2, 3] };
-const migrateAtlas = action('group_topics', { groups: [atlasGroup] });
-it('migrates an old profile without changing any facts, then leaves it alone on the next quiet batch', async () => {
-  const generate = vi
-    .fn()
-    .mockResolvedValueOnce(action('submit_cues', empty))
-    .mockResolvedValueOnce(
-      action('group_topics', { groups: [atlasGroup, { ...atlasGroup, topic: 'Other' }] })
-    )
-    .mockResolvedValueOnce(
-      action('group_topics', { groups: [{ ...atlasGroup, items: ['Rewritten.'] }] })
-    )
-    .mockResolvedValueOnce(migrateAtlas)
-    .mockResolvedValueOnce(replace('workflow', 'Use evidence.'))
-    .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(action('submit_cues', empty));
-  const dream = new MemoryDreaming({ generate });
-  const learned = await dream.learn(1, 'm', AbortSignal.timeout(2000), oldFacts, batch, 'low');
-  expect(learned.summary).toBe(groupedFacts);
-  expect(generate.mock.calls[2]![2].system).toContain('MEMORY_GROUP_TARGET');
-  expect(generate.mock.calls[3]![2].system).toContain('MEMORY_GROUP_TARGET');
-  expect(generate.mock.calls[4]![2].tools.map((t: { name: string }) => t.name)).toEqual([
-    'finish_profile'
-  ]);
-  expect(
-    (await dream.learn(1, 'm', AbortSignal.timeout(2000), learned.summary!, batch, 'low')).summary
-  ).toBeNull();
-  expect(generate).toHaveBeenCalledTimes(7);
-});
-it('starts normal learning from the reviewed migration rather than mixing new evidence into grouping', async () => {
-  const generate = vi
-    .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
-    .mockResolvedValueOnce(migrateAtlas)
-    .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
-    .mockResolvedValueOnce(finish);
-  const result = await new MemoryDreaming({ generate }).learn(
-    1,
-    'm',
-    AbortSignal.timeout(2000),
-    oldFacts,
-    batch,
-    'low'
-  );
-  expect(result.summary).toBe(groupedFacts.replace('Use evidence.', 'Use evidence.\n- Use GC'));
-  const input = (n: number) => JSON.parse(generate.mock.calls[n]![2].messages[0].content);
-  expect(input(1).evidence).toBeUndefined();
-  expect(input(3).current).toBe(groupedFacts);
-  expect(input(3).evidence).toHaveLength(1);
-});
-
-it('falls back to the original for an unrepairable duplicate during grouping and still learns the fresh preference', async () => {
-  const current = '# About me\n- Use evidence.\n\n' + oldFacts;
-  const generate = vi
-    .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
-    .mockResolvedValueOnce(migrateAtlas)
-    .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(replace('identity', 'Use evidence.'))
-    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
-    .mockResolvedValueOnce(finish)
-    .mockRejectedValue(new Error('Unexpected confirmation retry'));
-  const learned = await new MemoryDreaming({ generate }).learn(
-    1,
-    'm',
-    AbortSignal.timeout(2000),
-    current,
-    batch,
-    'low'
-  );
-  expect(learned.summary).toBe(flatMarkdown + '\n- Use GC');
-});
-
-it('keeps the original available to learning if topic headings exceed the character limit', async () => {
-  const current = oldFacts + 'x'.repeat(8000 - oldFacts.length);
-  const generate = vi
-    .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
-    .mockResolvedValueOnce(migrateAtlas)
-    .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(replace('workflow', 'Use evidence.', 'Use GC'))
-    .mockResolvedValueOnce(finish);
-  const learned = await new MemoryDreaming({ generate }).learn(
-    1,
-    'm',
-    AbortSignal.timeout(2000),
-    current,
-    batch,
-    'low'
-  );
-  expect(learned.summary).toBe(
-    flatMarkdown.replace('Use evidence.', 'Use GC') + 'x'.repeat(8000 - oldFacts.length)
-  );
-});
-
-it('does not silently drop an unselected duplicate or shift positions when moving a flat group', async () => {
-  const source = 'Working style:\n- General.\n- General.\n- Atlas scores.\n- Atlas reports.';
-  const generate = vi
-    .fn()
-    .mockResolvedValueOnce(action('submit_cues', empty))
-    .mockResolvedValueOnce(
-      action('group_topics', { groups: [{ ...atlasGroup, positions: [3, 4] }] })
-    )
-    .mockResolvedValueOnce(finish);
-  const result = await new MemoryDreaming({ generate }).learn(
-    1,
-    'm',
-    AbortSignal.timeout(2000),
-    source,
-    batch,
-    'low'
-  );
-  expect(result.summary).toBe(
-    source
-      .replace('Working style:', '# Working style')
-      .replace('- Atlas scores.', '\n## Atlas\n- Atlas scores.')
-  );
-});
-
-it('lets migration review discard a mis-scoped grouping without discarding fresh evidence', async () => {
-  const generate = vi
-    .fn()
-    .mockRejectedValue(new Error('Unexpected retry after discarded migration'))
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
-    .mockResolvedValueOnce(
-      action('group_topics', { groups: [{ ...atlasGroup, positions: [1, 2] }] })
-    )
-    .mockResolvedValueOnce(action('finish_profile', { discard: true }))
-    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
-    .mockResolvedValueOnce(finish);
-  const result = await new MemoryDreaming({ generate }).learn(
-    1,
-    'm',
-    AbortSignal.timeout(2000),
-    oldFacts,
-    batch,
-    'low'
-  );
-  expect(result.summary).toBe(flatMarkdown + '\n- Use GC');
-  expect(JSON.parse(generate.mock.calls[3]![2].messages[0].content).current).toBe(oldFacts);
-});
 
 it.each([
-  ['legacy', oldFacts, 4],
-  ['Markdown', flatMarkdown, 4],
+  ['empty', '', 3],
+  ['colon headings', 'Working style:\n- A\n- B', 3],
+  ['Markdown', flatMarkdown, 3],
   ['grouped', groupedFacts, 3]
 ] as const)(
-  'reviews the same %s layout at most once across three batches',
+  'never requests grouping for a %s layout across three batches',
   async (_, current, count) => {
     const generate = vi.fn(
       async (_user: number, _model: string, request: Parameters<MemoryModel['generate']>[2]) => ({
@@ -1964,7 +1792,7 @@ it.each([
           : finish)
       })
     );
-    let groupingReviewed = false;
+
     for (let i = 0; i < 3; i++) {
       const learned = await new MemoryDreaming({ generate }).learn(
         1,
@@ -1972,17 +1800,15 @@ it.each([
         AbortSignal.timeout(2000),
         current,
         batch,
-        'low',
-        groupingReviewed
+        'low'
       );
       expect(learned.summary).toBeNull();
-      groupingReviewed ||= !!learned.groupingReviewed;
     }
     expect(generate).toHaveBeenCalledTimes(count);
   }
 );
 
-it('still applies fresh evidence after a no-group review without marking the new revision', async () => {
+it('applies fresh evidence directly to flat Markdown', async () => {
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
@@ -1997,9 +1823,55 @@ it('still applies fresh evidence after a no-group review without marking the new
     AbortSignal.timeout(2000),
     flatMarkdown,
     batch,
-    'low',
-    true
+    'low'
   );
   expect(result.summary).toBe(flatMarkdown + '\n- Use GC');
-  expect(result.groupingReviewed).toBeUndefined();
+  expect(generate).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  'Standing instructions:\n- Ask first.\n\nWorking style:\n- Ask first.',
+  '# Standing instructions\n- Ask first.\n\n# Working style\n- Ask first.'
+])('does not force unrelated duplicate cleanup while learning from %s', async (current) => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(
+      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
+    )
+    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('Unrelated duplicate blocked learning'));
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    current,
+    batch,
+    'low'
+  );
+  expect(result.summary).toBe(
+    '# Standing instructions\n- Ask first.\n\n# Working style\n- Ask first.\n- Use GC'
+  );
+});
+
+it('rejects a new duplicate even when two other sections already share that fact', async () => {
+  const current = '# Standing instructions\n- Ask first.\n\n# Working style\n- Ask first.';
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(edit('identity', 'Ask first.'))
+    .mockResolvedValueOnce(finish)
+    .mockResolvedValueOnce(replace('identity', 'Ask first.'))
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('Unexpected retry'));
+  expect(
+    await new MemoryDreaming({ generate }).revise(
+      1,
+      'm',
+      AbortSignal.timeout(2000),
+      current,
+      'Review',
+      'low'
+    )
+  ).toBeNull();
+  expect(generate.mock.calls[2]![2].system).toContain('MEMORY_PROFILE_DUPLICATE');
 });

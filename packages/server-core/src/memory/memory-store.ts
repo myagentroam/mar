@@ -3,6 +3,7 @@ import { MemoryError } from './memory-error.js';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolConnection, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { lockMysqlUsers, withMysqlTransaction } from '../mysql-reference-store.js';
+import { parseProfile } from './memory-profile.js';
 import { MemoryCipher } from './memory-cipher.js';
 import { cueLimit, type MemoryCue, type MemoryCueChanges } from './memory-cues.js';
 
@@ -103,20 +104,20 @@ export class MemoryStore {
     );
     return claim.affectedRows === 1;
   }
-  async read(user: number): Promise<MemorySnapshot & { groupingReviewed?: boolean }> {
+  async read(user: number): Promise<MemorySnapshot> {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT enabled,revision,summary,grouping_reviewed_revision=revision AS grouping_reviewed FROM conversation_memory WHERE user_id=?',
+      'SELECT enabled,revision,summary FROM conversation_memory WHERE user_id=?',
       [user]
     );
     const row = rows[0];
-    return row
-      ? {
-          personalEnabled: Boolean(row.enabled),
-          revision: Number(row.revision),
-          ...(row.grouping_reviewed ? { groupingReviewed: true } : {}),
-          summary: this.#cipher.open(user, 'summary', row.summary)
-        }
-      : { personalEnabled: true, revision: 0, summary: '' };
+    if (!row) return { personalEnabled: true, revision: 0, summary: '' };
+    const personalEnabled = Boolean(row.enabled),
+      revision = Number(row.revision);
+    // Never confuse a failed decryption with a retired document format.
+    const summary = this.#cipher.open(user, 'summary', row.summary);
+    // Only expose editable documents. A read never mutates the snapshot; a
+    // later successful edit replaces unsupported content at the same revision guard.
+    return { personalEnabled, revision, summary: parseProfile(summary) ? summary : '' };
   }
   async setPersonal(user: number, enabled: boolean) {
     await withMysqlTransaction(this.pool, async (db) => {
@@ -196,7 +197,7 @@ export class MemoryStore {
     s: MemorySource,
     position: string,
     candidates: MemoryCue[],
-    change: MemoryCueChanges & { groupingReviewed?: boolean }
+    change: MemoryCueChanges
   ) {
     const [rows] = await db.execute<RowDataPacket[]>(
       `SELECT position,progress_id FROM conversation_memory_sources WHERE ${owner} FOR UPDATE`,
@@ -204,13 +205,6 @@ export class MemoryStore {
     );
     if (rows[0]?.progress_id !== s.progressId || rows[0]?.position !== s.position)
       throw new MemoryError('MEMORY_CONFLICT');
-    // commit holds the verified summary revision lock. A content change
-    // advances revision, making the previous decision inapplicable.
-    if (change.groupingReviewed)
-      await db.execute(
-        'UPDATE conversation_memory SET grouping_reviewed_revision=revision WHERE user_id=?',
-        [s.userId]
-      );
     // Another source may have added cues without changing the summary revision.
     // The user lock held by commit serializes this capacity check with all cue writers.
     let additions = change.create;

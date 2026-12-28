@@ -559,7 +559,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
   }
 });
 
-test('Server SDK: grouping review follows the committed summary revision across runtimes', async () => {
+test('Server SDK: ignore incompatible snapshots but never regroup unchanged Markdown across runtimes', async () => {
   const target = resolvePlaywrightTestDatabase(
     `${process.env['MAR_TEST_RUN_ID']}-grouping-${randomUUID()}`
   );
@@ -572,7 +572,16 @@ test('Server SDK: grouping review follows the committed summary revision across 
     const store = new MemoryStore(pool, key);
     const signal = new AbortController().signal;
     const flat = '# Working style\n- A\n- B';
-    const before = await store.commit(1, await store.read(1), flat, signal);
+    const old = await store.commit(1, await store.read(1), 'Working style:\n- A\n- B', signal);
+    await expect(new MemoryStore(pool, randomBytes(32)).read(1)).rejects.toThrow();
+    expect(await store.read(1)).toEqual(old);
+    const prose = await store.commit(1, old, 'Free text', signal);
+    const fresh = await store.read(1);
+    expect(fresh).toEqual({ ...prose, summary: '' });
+    await store.commit(1, fresh, null, signal);
+    expect(await store.read(1)).toEqual(fresh);
+    const before = await store.commit(1, fresh, flat, signal);
+    await expect(store.commit(1, fresh, '', signal)).rejects.toThrow('MEMORY_CONFLICT');
     const source = {
       userId: 1,
       nodeId: 'a',
@@ -590,8 +599,7 @@ test('Server SDK: grouping review follows the committed summary revision across 
         await store.saveBatch(db, source, 'end', [], {
           create: [],
           retire: [],
-          update: [],
-          groupingReviewed: true
+          update: []
         });
         throw Error('rollback');
       })
@@ -641,20 +649,20 @@ test('Server SDK: grouping review follows the committed summary revision across 
     }
     await advance('end', 'two');
     await advance('two', 'three');
-    expect(calls).toEqual(['submit_cues', 'finish_profile', 'submit_cues', 'submit_cues']);
-    expect(await store.read(1)).toEqual({ ...before, groupingReviewed: true });
-    // A restart after DDL but before the migration ledger write must preserve decisions.
+    expect(calls).toEqual(['submit_cues', 'submit_cues', 'submit_cues']);
+    expect(await store.read(1)).toEqual(before);
+    // A restart after DDL but before the migration ledger write must preserve Markdown.
     const connection = await pool.getConnection();
     try {
       await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 77)!.up(connection);
     } finally {
       connection.release();
     }
-    expect(await store.read(1)).toEqual({ ...before, groupingReviewed: true });
-    await store.commit(1, before, flat + '\n- C', signal);
+    expect(await store.read(1)).toEqual(before);
+    const updated = await store.commit(1, before, flat + '\n- C', signal);
     await advance('three', 'four');
-    expect(calls.slice(4)).toEqual(['submit_cues', 'finish_profile']);
-    expect(await store.read(1)).toMatchObject({ revision: 2, groupingReviewed: true });
+    expect(calls.slice(3)).toEqual(['submit_cues']);
+    expect(await store.read(1)).toEqual(updated);
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);
