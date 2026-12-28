@@ -278,6 +278,13 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     .toBe(true);
   await existingNodes.keyboard.press('Escape');
   await expect.poll(() => existingNodes.isClosed()).toBe(true);
+  // On Windows the Playwright page closes before its native window is removed.
+  async function closeFile(file) {
+    await file.close();
+    await expect
+      .poll(() => client.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length))
+      .toBe(1);
+  }
   const menuLabels = [
     /Change server|更换服务器/,
     /Local nodes|本机节点/,
@@ -309,7 +316,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       return [win.isAlwaysOnTop(), win.getBounds()];
     });
     assert.equal(shape[0], false);
-    await child.close();
+    await closeFile(child);
     const again = client.context().waitForEvent('page', { timeout: 5000 });
     await page.evaluate(() => {
       window.open('/console?standaloneFile=1', 'mar-file-preview');
@@ -324,8 +331,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       return [w.isAlwaysOnTop(), w.getBounds()];
     });
     assert.deepEqual(actual, shape);
-    await restored.close();
-  } else await child.close();
+    await closeFile(restored);
+  } else await closeFile(child);
   const offset = (target) =>
     target.evaluate(() => parseFloat(getComputedStyle(document.documentElement).paddingTop));
   assert.equal(
