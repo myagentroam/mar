@@ -62,7 +62,7 @@ describe('T008 Claude Agent SDK adapter', () => {
       prompt: 'hello',
       cwd: '/workspace',
       resumeSessionId: 'existing-session',
-      environment: { API_KEY: 'run-secret' },
+      environment: { API_KEY: 'run-secret', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '0' },
       personalInstructions: 'Check the tests before execution',
       onPermission: async () => denyPermission(),
       onMessage: (message) => seen.push(message.type)
@@ -73,7 +73,11 @@ describe('T008 Claude Agent SDK adapter', () => {
     expect(options).toMatchObject({
       cwd: '/workspace',
       resume: 'existing-session',
-      env: { API_KEY: 'run-secret', CLAUDE_CODE_ENTRYPOINT: 'claude-vscode' },
+      env: {
+        API_KEY: 'run-secret',
+        CLAUDE_CODE_ENTRYPOINT: 'claude-vscode',
+        CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
+      },
       settings: { showThinkingSummaries: true },
       systemPrompt: {
         type: 'preset',

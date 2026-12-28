@@ -128,7 +128,9 @@ export class ClaudeAgentSdkAdapter {
         env: {
           ...minimalRunnerEnvironment(),
           ...input.environment,
-          CLAUDE_CODE_ENTRYPOINT: 'claude-vscode'
+          CLAUDE_CODE_ENTRYPOINT: 'claude-vscode',
+          // Idle confirms background work has drained even without another parent result.
+          CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1'
         },
         ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
         ...(input.model === undefined || input.model === null ? {} : { model: input.model }),

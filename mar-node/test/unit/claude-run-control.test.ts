@@ -538,6 +538,7 @@ describe('Claude Run queue and lifecycle', () => {
     { status: 'failed', end: 'review' },
     { status: 'stopped', end: 'review' },
     { status: 'completed', end: 'idle' },
+    { status: 'completed', end: 'review-idle' },
     { status: 'completed', end: 'eof' },
     { status: 'completed', end: 'restart-eof' },
     { status: 'completed', end: 'error' }
@@ -550,8 +551,9 @@ describe('Claude Run queue and lifecycle', () => {
       const task = { task_id: 'child', task_type: 'local_agent', run_id: '02' };
       const result = { type: 'result', subtype: 'success' };
       const peer = { task_id: 'peer', task_type: 'local_agent' };
+      const expectsIdle = end === 'idle' || end === 'review-idle';
       const frames = [
-        ...(end === 'idle'
+        ...(expectsIdle
           ? [{ type: 'system', subtype: 'session_state_changed', state: 'running' }]
           : []),
         {
@@ -628,23 +630,45 @@ describe('Claude Run queue and lifecycle', () => {
             ]),
         ...(end === 'error'
           ? [{ type: 'result', subtype: 'error_during_execution', is_error: true }]
-          : end === 'review'
+          : end === 'review' || end === 'review-idle'
             ? [result]
             : []),
-        ...(end === 'idle' || end === 'restart-eof'
+        ...(expectsIdle || end === 'restart-eof'
           ? [{ type: 'system', subtype: 'session_state_changed', state: 'idle' }]
           : [])
       ];
-      let index = 0;
-      stream.next = async () =>
-        index < frames.length
-          ? { done: false, value: { ...frames[index++], session_id: 'native-1' } as never }
-          : { done: true, value: undefined };
+      let idleDelivered = false;
+      let closedAfterIdle = false;
+      close.mockImplementation(() => {
+        closedAfterIdle = idleDelivered;
+      });
       const connector = new NodeConnector({
         reconnect: false,
         capabilities: capabilities(),
         database: preparedDatabase(),
-        claudeClient: new ClaudeAgentSdkAdapter(bindings(() => stream))
+        claudeClient: new ClaudeAgentSdkAdapter(
+          bindings(({ options }) => {
+            const emitState = options?.env?.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS === '1';
+            const pending = stream.next.bind(stream);
+            const messages = frames.values();
+            stream.next = async () => {
+              while (close.mock.calls.length === 0) {
+                const next = messages.next();
+                if (next.done) break;
+                const frame = next.value;
+                if ('subtype' in frame && frame.subtype === 'session_state_changed') {
+                  if (!emitState) continue;
+                  if ('state' in frame && frame.state === 'idle') idleDelivered = true;
+                }
+                return { done: false, value: { ...frame, session_id: 'native-1' } as never };
+              }
+              // Keep the transport open: idle, not EOF, must release the lease.
+              if (expectsIdle && !close.mock.calls.length) return pending();
+              return { done: true, value: undefined };
+            };
+            return stream;
+          })
+        )
       });
       attachSocket(connector);
       const { runtime, runEventService } = connector as unknown as {
@@ -688,6 +712,7 @@ describe('Claude Run queue and lifecycle', () => {
           'IN_PROGRESS',
           status === 'completed' ? 'COMPLETED' : status === 'failed' ? 'FAILED' : 'INTERRUPTED'
         ]);
+        if (expectsIdle) expect(closedAfterIdle).toBe(true);
         const failed = end.endsWith('eof') || end === 'error';
         expect(
           events
