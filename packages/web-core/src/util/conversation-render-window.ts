@@ -1,3 +1,4 @@
+import { CONVERSATION_RENDER_BATCH_ITEMS } from './conversation-history.js';
 import type { ConversationProcessBlock } from './conversation-work-process.js';
 
 type Entry = ConversationProcessBlock['entries'][number];
@@ -17,8 +18,7 @@ export function entryKey({ turn, displayItem }: Entry) {
  * process is its heading; child rows remain inside that keyed section in the DOM. */
 export function indexConversationRows(
   blocks: readonly ConversationProcessBlock[],
-  expanded: (block: ConversationProcessBlock) => boolean,
-  replyEstimate?: (block: ConversationProcessBlock) => number
+  expanded: (block: ConversationProcessBlock) => boolean
 ) {
   const rows: {
     key: string;
@@ -41,45 +41,62 @@ export function indexConversationRows(
       rows.push({ key, block, entry, top: 0, end: 0 });
     }
   }
-  function baseHeight(i: number, estimate: number) {
-    const row = rows[i]!;
-    return row.entry
-      ? 44
-      : row.block.groupId
-        ? 36
-        : Math.max(estimate, replyEstimate?.(row.block) ?? 0);
+  // Walk from the live viewport, never from an absolute scroll offset. Only
+  // measured records can consume pixels. Discover unknown neighbors in batches.
+  function around(
+    first: number,
+    last: number,
+    above: number,
+    below: number,
+    heights: ReadonlyMap<string, number>
+  ) {
+    function edge(at: number, direction: -1 | 1, left: number) {
+      while (left > 0 && rows[at + direction]) {
+        const next = at + direction;
+        const height = heights.get(rows[next]!.key);
+        if (height === undefined)
+          return Math.max(
+            0,
+            Math.min(rows.length - 1, at + direction * CONVERSATION_RENDER_BATCH_ITEMS)
+          );
+        left -=
+          height +
+          (direction < 0 ? rows[at]!.top - rows[next]!.end : rows[next]!.top - rows[at]!.end);
+        at = next;
+      }
+      return at;
+    }
+    return { first: edge(first, -1, above), last: edge(last, 1, below) };
   }
 
-  // Only borrow from nearby, unmeasured rows. Bound both the work and the
-  // error carried into the next window; the top of history has no spare space.
-  function balancePrefix(
+  // Redistribute only unused scrollbar space. Already visited records keep
+  // their real dimensions; this never selects records for normal reading.
+  function distributeTrack(
     first: number,
     delta: number,
     heights: ReadonlyMap<string, number>,
-    estimates: Map<string, number>,
-    estimate: number,
+    slots: Map<string, number>,
+    step: number,
     travel = 0
   ) {
     const start = Math.max(0, first - 256);
-    // Release deferred corrections during upward travel, not all at the top.
-    // Spend only part of the movement so the thumb still advances.
-    let debt = delta;
-    let total = 0;
+    let count = 0,
+      space = -delta;
     for (let i = start; i < first; i++) {
       const key = rows[i]!.key;
       if (heights.has(key)) continue;
-      const base = baseHeight(i, estimate);
-      total += base;
-      debt += base - (estimates.get(key) ?? base);
+      count++;
+      space += slots.get(key) ?? step;
     }
-    if (!total || (!delta && debt <= 0)) return first;
-    const remaining = debt > 0 ? Math.max(0, debt - travel * 0.8) : debt;
-    const scale = Math.max(1 / 3, Math.min(2, 1 - remaining / total));
+    if (!count) return first;
+    // Return borrowed space as the user advances, never while stationary.
+    space += travel;
+    const unit = Math.max(1, space / count);
     for (let i = start; i < first; i++) {
       const key = rows[i]!.key;
       if (heights.has(key)) continue;
-      if (scale === 1) estimates.delete(key);
-      else estimates.set(key, baseHeight(i, estimate) * scale);
+      if (unit === step) slots.delete(key);
+      else slots.set(key, unit);
     }
     return start;
   }
@@ -89,17 +106,16 @@ export function indexConversationRows(
     heights: ReadonlyMap<string, number>,
     blockGap: number,
     recordGap: number,
-    estimate: number,
+    navigationStep: number,
     from = 0,
-    estimates?: ReadonlyMap<string, number>
+    slots?: ReadonlyMap<string, number>
   ) {
     let end = rows[from - 1]?.end ?? 0;
     for (let i = from; i < rows.length; i++) {
       const row = rows[i]!;
       const gap = row.entry ? (rows[i - 1]?.entry ? recordGap : 0) : i ? blockGap : 0;
       row.top = end + gap;
-      row.end = end =
-        row.top + (heights.get(row.key) ?? estimates?.get(row.key) ?? baseHeight(i, estimate));
+      row.end = end = row.top + (heights.get(row.key) ?? slots?.get(row.key) ?? navigationStep);
     }
   }
   function at(offset: number) {
@@ -112,7 +128,7 @@ export function indexConversationRows(
     }
     return lo;
   }
-  return { rows, positions, layout, at, balancePrefix };
+  return { rows, positions, layout, at, around, distributeTrack };
 }
 
 export type ConversationRowIndex = ReturnType<typeof indexConversationRows>;

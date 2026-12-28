@@ -705,7 +705,7 @@ describe('Conversation render window', () => {
     expect(measuredReplyPrefix(full, heights, 300, tail.rows[1]!.key)?.first).toBe(9);
   });
 
-  it('absorbs measurement error only in bounded, unmeasured prefix rows', () => {
+  it('redistributes scrollbar space only across unvisited records', () => {
     const index = indexConversationRows(blocks, () => false);
     const heights = new Map([[index.rows[1]!.key, 120]]);
     const estimates = new Map<string, number>();
@@ -715,14 +715,26 @@ describe('Conversation render window', () => {
       const row = index.rows[3]!;
       const delta = height - (row.end - row.top);
       heights.set(row.key, height);
-      const from = index.balancePrefix(3, delta, heights, estimates, 64);
+      const from = index.distributeTrack(3, delta, heights, estimates, 64);
       index.layout(heights, 0, 4, 64, from, estimates);
       expect(index.rows[4]!.top).toBe(top);
       expect(estimates.has(index.rows[1]!.key)).toBe(false);
     }
-    index.balancePrefix(3, 9000, heights, estimates, 64);
-    expect([...estimates.values()]).toEqual([64 / 3, 64 / 3]);
-    expect(index.balancePrefix(0, 9000, heights, estimates, 64)).toBe(0);
+    index.distributeTrack(3, 9000, heights, estimates, 64);
+    expect([...estimates.values()]).toEqual([1, 1]);
+    expect(index.distributeTrack(0, 9000, heights, estimates, 64)).toBe(0);
+  });
+  it('moves the reading window by real neighbors regardless of the scrollbar scale', () => {
+    const index = indexConversationRows(blocks, () => false);
+    const heights = new Map([
+      [index.rows[99]!.key, 9000],
+      [index.rows[101]!.key, 80]
+    ]);
+    for (const scale of [1, 64, 4000]) {
+      index.layout(heights, 0, 0, scale);
+      expect(index.around(100, 100, 500, 80, heights)).toEqual({ first: 99, last: 101 });
+      expect(index.around(100, 100, 500, 81, heights)).toEqual({ first: 99, last: 105 });
+    }
   });
   it('reflows measured heights from the first changed row without shifting earlier rows', () => {
     const index = indexConversationRows(blocks, () => false);
@@ -743,7 +755,7 @@ describe('Conversation render window', () => {
       entries: blocks.flatMap((b) => b.entries)
     };
     const index = indexConversationRows([group], () => true);
-    index.layout(new Map(), 12, 4, 64);
+    index.layout(new Map([[index.rows[0]!.key, 36]]), 12, 4, 44);
     const { blocks: mounted } = conversationRowWindow(index, 201, 220, []);
     expect(mounted[0]?.block).toBe(group);
     expect(mounted[0]?.entries).toHaveLength(20);

@@ -85,6 +85,15 @@ const checkIconSvg = marIconSvg('check').replace(
 const playIconSvg = marIconSvg('play');
 const imageIconSvg = marIconSvg('image');
 
+// Keep the native table and its column alignment, but let each cell wrap
+// independently of later rows. A wider value must not reflow earlier text.
+for (const tag of ['th', 'td']) {
+  renderer.renderer.rules[`${tag}_open`] = (tokens, index, options, _env, self) =>
+    self.renderToken(tokens, index, options) + '<span class="markdown-cell">';
+  renderer.renderer.rules[`${tag}_close`] = (tokens, index, options, _env, self) =>
+    '</span>' + self.renderToken(tokens, index, options);
+}
+
 const defaultFenceRenderer = renderer.renderer.rules.fence ?? (() => '');
 const interactiveFence = /^ui\/tsx(?:\s|$)/iu;
 renderer.renderer.rules.fence = (tokens, index, options, environment, self) => {
@@ -944,6 +953,15 @@ function onLinkClick(event: MouseEvent): void {
   vertical-align: top;
   /* Tables own horizontal overflow; do not split identifiers to fit the row. */
   overflow-wrap: normal;
+}
+
+.agent-markdown :deep(.markdown-cell) {
+  /* Let the cell align the whole wrapping box, without baseline space below it. */
+  display: inline-block;
+  vertical-align: top;
+  width: max-content;
+  min-width: min-content;
+  max-width: min(24em, 65vw);
 }
 
 .agent-markdown :deep(th) {

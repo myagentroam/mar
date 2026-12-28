@@ -86,12 +86,19 @@ function loadTimelineHistory(): void {
   );
 }
 let sequence = 0;
+let tableStarted = false;
 function streamReply() {
-  conversation.projection.mergeTextDelta(
-    'running',
-    { itemId: 'stream', text: 'Streaming line.\n\n' },
-    ++sequence
-  );
+  const text = parameters.has('stream-table')
+    ? tableStarted
+      ? '| `0123456789abcdef0123456789abcdef` | A | B |\n'
+      : '| Name | Value | Notes |\n|---:|:---:|---|\n' +
+        Array.from(
+          { length: 48 },
+          (_, i) => `| Row ${i} | A | Some longer explanatory text that fills the row |\n`
+        ).join('')
+    : 'Streaming line.\n\n';
+  tableStarted = true;
+  conversation.projection.mergeTextDelta('running', { itemId: 'stream', text }, ++sequence);
   conversation.projection.flushPendingTextDeltas();
 }
 function appendLiveRows(count = 500) {
@@ -105,11 +112,16 @@ function appendLiveRows(count = 500) {
       text:
         'Live message ' +
         (offset + i) +
-        (parameters.has('mixed-live') && i % 9 === 0
-          ? parameters.has('compact-history') && i % 18 === 0
-            ? ' A long paragraph that wraps across the reading column.'.repeat(102)
-            : '\n\nA longer historical paragraph.'.repeat(36)
-          : '')
+        (parameters.has('table-history') && i % 9 === 0
+          ? '\n\n| Name | Value | Notes |\n|---:|:---:|---|' +
+            '\n| Row | `0123456789abcdef0123456789abcdef` | Some longer explanatory text that fills the row |'.repeat(
+              48
+            )
+          : parameters.has('mixed-live') && i % 9 === 0
+            ? parameters.has('compact-history') && i % 18 === 0
+              ? ' A long paragraph that wraps across the reading column.'.repeat(102)
+              : '\n\nA longer historical paragraph.'.repeat(36)
+            : '')
     }
   }));
   conversation.projection.mergeLiveSegments(

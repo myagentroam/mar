@@ -21,6 +21,7 @@ function patchMarkdown(element: HTMLElement, value: string): void {
     value.includes('data-image-source=') && element.querySelector('img[data-image-source]');
   if (
     !images &&
+    !(value.includes('<table') && element.querySelector('table')) &&
     !(value.includes('data-fence-key=') && element.querySelector('[data-fence-key]'))
   ) {
     element.innerHTML = value;
@@ -82,6 +83,9 @@ function patchTail(element: HTMLElement, frame: MarkdownFrame, old: MarkdownFram
     .slice(keep)
     .map((block) => block.html)
     .join('');
+  // Only a table in the changing suffix needs morphing to retain its rows
+  // and horizontal scroll offset. A completed table above it stays untouched.
+  if (first && suffix.includes('<table') && element.querySelector('table')) return false;
   if (first) {
     // Install the new suffix before removing the old one. An intermediate
     // shorter scroll range can otherwise displace a reader during a live edit.

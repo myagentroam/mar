@@ -21,6 +21,23 @@ export function atConversationBottom(element: HTMLElement): boolean {
   return element.scrollHeight - element.clientHeight - element.scrollTop <= 1;
 }
 
+// Client rects include CSS zoom; native scroll offsets and spacer styles do not.
+export function conversationScale(viewport: HTMLElement) {
+  if (viewport.currentCSSZoom) return viewport.currentCSSZoom;
+  // Older WebKit exposes only the scaled border box and integer layout size.
+  const height = viewport.offsetHeight;
+  if (!height) return 1;
+  const rendered = viewport.getBoundingClientRect().height;
+  return rendered && Math.abs(rendered - height) > 0.5 ? rendered / height : 1;
+}
+
+function scrollDisplacement(viewport: HTMLElement, pixels: number) {
+  const scale = conversationScale(viewport);
+  const delta = pixels / scale;
+  // Older WebKit truncates fractional writes on a zoomed scroll container.
+  return scale !== 1 && !viewport.currentCSSZoom ? Math.round(delta) : delta;
+}
+
 const FOLLOW_RETENTION_PX = 28;
 const LOAD_OLDER_THRESHOLD_PX = 48;
 
@@ -369,7 +386,10 @@ export function createConversationScrollService(
       // A virtual swap must use a row, never total growth, for compensation.
       let displacement = 0;
       if (pageAnchor && target.contains(pageAnchor.element)) {
-        displacement = pageAnchor.element.getBoundingClientRect().top - pageAnchor.top;
+        displacement = scrollDisplacement(
+          target,
+          pageAnchor.element.getBoundingClientRect().top - pageAnchor.top
+        );
       } else if (landingKey) {
         // A fast jump can land entirely in a spacer. After reflow the old
         // offset may still fit but point at a different message.
@@ -379,7 +399,7 @@ export function createConversationScrollService(
           const bounds = row.getBoundingClientRect();
           const viewport = target.getBoundingClientRect();
           if (bounds.bottom <= viewport.top || bounds.top >= viewport.bottom)
-            displacement = bounds.top - viewport.top;
+            displacement = scrollDisplacement(target, bounds.top - viewport.top);
         }
       } else if (!pageAnchor && mode !== 'window') {
         displacement = target.scrollHeight - previousHeight;

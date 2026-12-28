@@ -846,3 +846,143 @@ for (const height of [36, 60])
     expect(misses).toEqual([]);
     await expect(page.getByTestId('following')).toHaveText('false');
   });
+
+for (const step of [0, 80])
+  test(`Mobile streaming keeps the same table row under the reader: upward step ${step}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&compact-history&stream-table`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 64', { exact: true })).toBeInViewport();
+    await page.getByTestId('stream-reply').click();
+    await expect(region.locator('tbody tr')).toHaveCount(48);
+    const result = await region.evaluate(async (el, step) => {
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      const row = el.querySelector('tbody tr:nth-child(31)')!;
+      const table = row.closest('table')!;
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 220;
+      for (let i = 0; i < 5; i++) await tick();
+      const y = row.getBoundingClientRect().top;
+      el.scrollTop -= step;
+      push.click();
+      const drift = [];
+      for (let i = 0; i < 6; i++) {
+        await tick();
+        drift.push(row.getBoundingClientRect().top - y - step);
+      }
+      table.scrollLeft = 60;
+      const left = table.scrollLeft;
+      push.click();
+      await tick();
+      // text-align alone can be correct while the wrapping box stays on the left.
+      const [right, center] = Array.from(table.tBodies[0]!.rows[0]!.cells, (cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell.querySelector('.markdown-cell') ?? cell);
+        const text = range.getBoundingClientRect();
+        const box = cell.getBoundingClientRect();
+        return { left: text.left - box.left, right: box.right - text.right };
+      });
+      return {
+        right,
+        center,
+        retained: row.isConnected,
+        drift,
+        left,
+        after: table.scrollLeft,
+        count: table.rows.length
+      };
+    }, step);
+    expect(result.retained).toBe(true);
+    expect(result.count).toBe(51);
+    expect(result.left).toBeGreaterThan(0);
+    expect(result.after).toBe(result.left);
+    expect(result.right!.right).toBeLessThan(result.right!.left);
+    expect(Math.abs(result.center!.left - result.center!.right)).toBeLessThanOrEqual(1);
+    for (const drift of result.drift) expect(Math.abs(drift)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('following')).toHaveText('false');
+  });
+
+test('Mobile virtual reading preserves visible rows through tall tables and streaming pauses', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&compact-history&table-history`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 64', { exact: true })).toBeInViewport();
+  const result = await region.evaluate(async (el) => {
+    const tick = () => new Promise(requestAnimationFrame);
+    const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+    push.click();
+    for (let i = 0; i < 6; i++) await tick();
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    const bounds = el.getBoundingClientRect();
+    const tables = new Set<string>();
+    let drift = 0,
+      missing = 0;
+    for (let i = 0; i < 350 && el.scrollTop > 0; i++) {
+      const hit = document.elementFromPoint(bounds.left + 100, bounds.top + bounds.height / 2);
+      const row = hit?.closest('tr') ?? hit?.closest('[data-window-block]');
+      const y = row?.getBoundingClientRect().top;
+      if (row?.matches('tr'))
+        tables.add(row.closest<HTMLElement>('[data-window-block]')!.dataset.windowBlock!);
+      const step = Math.min(i % 12 < 3 ? 0 : 150, el.scrollTop);
+      el.scrollTop -= step;
+      push.click();
+      await tick();
+      if (!row?.isConnected || y === undefined) missing++;
+      else drift = Math.max(drift, Math.abs(row.getBoundingClientRect().top - y - step));
+    }
+    return { missing, drift, tables: tables.size, top: el.scrollTop };
+  });
+  expect(result.missing).toBe(0);
+  expect(result.drift).toBeLessThanOrEqual(1);
+  expect(result.tables).toBe(8);
+  expect(result.top).toBe(0);
+  await expect(page.getByTestId('following')).toHaveText('false');
+});
+
+for (const zoom of [1, 1.25])
+  test(`Mobile virtual reading accumulates only the user movement inside a tall table: zoom=${zoom}`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older&compact-history&table-history`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 64', { exact: true })).toBeInViewport();
+    const drift = await region.evaluate(async (el, zoom) => {
+      el.style.zoom = String(zoom);
+      const tick = () => new Promise(requestAnimationFrame);
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      push.click();
+      for (let i = 0; i < 8; i++) await tick();
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      const table = el.querySelector('table')!;
+      el.scrollTop +=
+        (table.getBoundingClientRect().top - el.getBoundingClientRect().top) / zoom + 1100;
+      for (let i = 0; i < 8; i++) await tick();
+      const initial = table.getBoundingClientRect().top;
+      let expected = 0,
+        max = 0;
+      for (let i = 0; i < 100; i++) {
+        const step = i < 60 ? 1 : [2, 7, 0, 81, 0][i % 5]!;
+        const before = table.getBoundingClientRect().top;
+        el.scrollTop -= step;
+        // Fractional zoom can round a native scroll before the stream patch.
+        expected += zoom === 1 ? step : table.getBoundingClientRect().top - before;
+        push.click();
+        await tick();
+        max = Math.max(max, Math.abs(table.getBoundingClientRect().top - initial - expected));
+      }
+      return max;
+    }, zoom);
+    expect(drift).toBeLessThanOrEqual(1);
+  });
