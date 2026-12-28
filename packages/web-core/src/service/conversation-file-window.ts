@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, shallowRef, shallowReactive, type ShallowRef } from 'vue';
 import type { ConversationFileProjection } from '@myagentroam/protocol';
 import { markdownHeadingLine } from '@myagentroam/markdown-preview/heading';
+import type { StandaloneFileWindowService } from './standalone-file-window-service.js';
 import type { WorkspaceFilePagePort } from '../model/workspace-file-workbench.js';
 import { isMarkdownFile, shouldReadTextFilePreview } from '../util/file-preview.js';
 import { fileReference } from '../util/conversation-file-reference.js';
@@ -54,7 +55,8 @@ export interface ConversationFileFrame {
 
 /** Tabs own ordering and selection. Each resource owns its read and object URL, not an admitted download. */
 export function createConversationFileWindow(
-  onDownloadError: NonNullable<PreviewOptions['onDownloadError']>
+  onDownloadError: NonNullable<PreviewOptions['onDownloadError']>,
+  windows: StandaloneFileWindowService
 ) {
   const tabs = createWorkspaceFileTabService();
   const frames = shallowReactive(new Map<number, ConversationFileFrame>());
@@ -125,6 +127,10 @@ export function createConversationFileWindow(
       });
     return tab.id;
   }
+  function openRenderedPreview(id: number, kind: 'html' | 'markdown') {
+    const frame = frames.get(id);
+    if (frame) windows.open(conversationPreviewUrl(frame.nodeId, frame.file, {}, kind));
+  }
   function activate(id: number) {
     const from = current();
     tabs.activate(id);
@@ -150,5 +156,16 @@ export function createConversationFileWindow(
     history.clear();
     suspended.value = false;
   }
-  return { tabs, frames, page, suspended, open, activate, travel, close, clear };
+  return {
+    tabs,
+    frames,
+    page,
+    suspended,
+    open,
+    openRenderedPreview,
+    activate,
+    travel,
+    close,
+    clear
+  };
 }

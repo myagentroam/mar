@@ -58,10 +58,10 @@ export function useFileReadingScope(identity: string) {
         /* Storage is optional. */
       }
     }
-    for (const event of ['beforeunload', 'pagehide']) {
-      window.addEventListener(event, save);
-      onBeforeUnmount(() => window.removeEventListener(event, save));
-    }
+    // beforeunload may be cancelled. Capture offsets in memory there, but only
+    // hand them to a subsequent document when this one actually leaves.
+    window.addEventListener('pagehide', save);
+    onBeforeUnmount(() => window.removeEventListener('pagehide', save));
   } catch {
     /* Restricted browser contexts still support in-page refresh. */
   }
@@ -107,8 +107,11 @@ export function useScrollPosition(
       if (!el.clientHeight) return;
       cancel?.();
       cancel = undefined;
-      el.scrollTop = saved.y;
-      el.scrollLeft = saved.x;
+      // A newer explicit jump can supersede restoration while the editor mounts.
+      if (positions[view] === saved) {
+        el.scrollTop = saved.y;
+        el.scrollLeft = saved.x;
+      }
       listen(el);
     };
     const observer = new ResizeObserver(restore);
@@ -130,7 +133,10 @@ export function useScrollPosition(
         window.removeEventListener(event, remember, true);
     detach();
   });
-  return { attach, detach, savedChange: () => positions?.[view]?.change };
+  function discardPosition() {
+    if (positions) delete positions[view];
+  }
+  return { attach, detach, discardPosition, savedChange: () => positions?.[view]?.change };
 }
 export default defineComponent({
   props: { identity: { type: String, required: true } },

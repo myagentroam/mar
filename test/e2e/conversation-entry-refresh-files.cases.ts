@@ -323,56 +323,89 @@ test('Hosted directory links skip previews without hiding invalid file errors', 
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(page.context().pages()).toHaveLength(1);
 });
-test('Hosted Markdown renders sibling images relative to its temporary directory', async ({
-  page
-}) => {
-  const turn = conversationHistoryTurn('session-1', 'Summary');
-  turn.items.push({
-    ...turn.items[0]!,
-    id: 'report-link',
-    kind: 'assistant_message',
-    payload: { text: '[Report](/tmp/report.md)', format: 'markdown', model: null }
-  });
-  const { uploads } = await installConversationFileRelay(page);
-  const bytes = Buffer.from('![Chart](chart%20%231.svg)');
-  const name = 'report.md';
-  const mimeType = 'text/markdown';
-  const size = bytes.length;
-  uploads.set('upload-2', { name, mimeType, size, parts: [bytes], purpose: 'CONVERSATION_FILE' });
-  const root = '**/conversations/conversation-1/files';
-  await page.route(root + '/metadata?*', (route) =>
-    route.fulfill({
-      json: {
-        id: 'report',
-        conversationId: 'conversation-1',
-        category: 'FILE',
-        logicalPath: '/tmp/report.md',
-        relativePath: name,
-        displayName: name,
-        mimeType,
-        size,
-        createdAt: 1,
-        updatedAt: 2
-      }
-    })
-  );
-  await page.route(root + '/stream-ticket', (route) => route.fulfill({ json: { ticket: '0' } }));
-  await page.route(root + '/content?*', (route) => {
-    expect(new URL(route.request().url()).searchParams.get('path')).toBe('/tmp/chart #1.svg');
-    return route.fulfill({
-      contentType: 'image/svg+xml',
-      body: '<svg xmlns="http://www.w3.org/2000/svg" width="33" height="20"/>'
+for (const persistent of [false, true])
+  test(`Hosted Markdown renders sibling images and opens a ${persistent ? 'saved' : 'temporary'} preview`, async ({
+    page
+  }) => {
+    const directory = persistent ? '/workspace/files' : '/tmp';
+    const turn = conversationHistoryTurn('session-1', 'Summary');
+    turn.items.push({
+      ...turn.items[0]!,
+      id: 'report-link',
+      kind: 'assistant_message',
+      payload: { text: `[Report](${directory}/report.md)`, format: 'markdown', model: null }
     });
+    const { uploads } = await installConversationFileRelay(page);
+    const bytes = Buffer.from('![Chart](chart%20%231.svg)');
+    const name = 'report.md';
+    const mimeType = 'text/markdown';
+    const size = bytes.length;
+    uploads.set('upload-2', { name, mimeType, size, parts: [bytes], purpose: 'CONVERSATION_FILE' });
+    const root = '**/conversations/conversation-1/files';
+    await page.route(root + '/metadata?*', (route) =>
+      route.fulfill({
+        json: {
+          id: 'report',
+          conversationId: 'conversation-1',
+          category: 'FILE',
+          logicalPath: `${directory}/report.md`,
+          ...(persistent ? { sitePath: name } : {}),
+          relativePath: name,
+          displayName: name,
+          mimeType,
+          size,
+          createdAt: 1,
+          updatedAt: 2
+        }
+      })
+    );
+    await page.route(root + '/stream-ticket', (route) => route.fulfill({ json: { ticket: '0' } }));
+    await page.route(root + '/content?*', (route) => {
+      expect(new URL(route.request().url()).searchParams.get('path')).toBe(
+        `${directory}/chart #1.svg`
+      );
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: '<svg xmlns="http://www.w3.org/2000/svg" width="33" height="20"/>'
+      });
+    });
+    await openHostedSend(page, { paged: true, historyTurns: [turn] });
+    await page.getByRole('link', { name: 'Report', exact: true }).click();
+    await expect(page.getByRole('dialog').locator('img')).toHaveJSProperty('naturalWidth', 33);
+    const openPreview = page.getByRole('button', { name: 'Open Markdown preview' });
+    await expect(openPreview).toBeVisible({ timeout: 2000 });
+    await page.getByRole('dialog').getByRole('button', { name: 'More file actions' }).click();
+    await expect(page.getByRole('menuitem', { name: /Markdown/i })).toBeVisible();
+    await page.keyboard.press('Escape');
+    const grants: string[] = [];
+    await page.route('**/conversations/conversation-1/preview-links', (route) => {
+      grants.push(route.request().postDataJSON().path);
+      return route.fulfill({ json: { ticket: 'b'.repeat(64) } });
+    });
+    if (!persistent) {
+      const dialog = page.getByRole('dialog');
+      const read = page.waitForResponse((response) => response.url().endsWith('/stream-ticket'));
+      await dialog.getByRole('button', { name: 'Reload', exact: true }).click();
+      await read;
+      await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 33);
+    }
+    const popup = page.context().waitForEvent('page', { timeout: 4000 });
+    if (persistent) await openPreview.click();
+    else await page.keyboard.press('Control+Shift+v');
+    const rendered = await popup;
+    await rendered.waitForURL((url) => url.searchParams.get('markdownPreview') === '1', {
+      timeout: 3500
+    });
+    expect(new URL(rendered.url()).searchParams.get('logicalPath')).toBe(`${directory}/report.md`);
+    expect(grants).toEqual(persistent ? [name] : []);
+    await rendered.close();
+    if (persistent) return;
+    await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
+    await page.goto(
+      `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node-1&workspaceId=conversation-1&conversationId=conversation-1&logicalPath=/tmp/report.md&path=/tmp/report.md&markdownPreview=1`
+    );
+    await expect(page.locator('.markdown-preview-page img')).toHaveJSProperty('naturalWidth', 33);
   });
-  await openHostedSend(page, { paged: true, historyTurns: [turn] });
-  await page.getByRole('link', { name: 'Report', exact: true }).click();
-  await expect(page.getByRole('dialog').locator('img')).toHaveJSProperty('naturalWidth', 33);
-  await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
-  await page.goto(
-    `${fixture.url}standalone-preview.html?standaloneFile=1&source=conversation&nodeId=node-1&workspaceId=conversation-1&conversationId=conversation-1&logicalPath=/tmp/report.md&path=/tmp/report.md&markdownPreview=1`
-  );
-  await expect(page.locator('.markdown-preview-page img')).toHaveJSProperty('naturalWidth', 33);
-});
 downloadTest(
   'Chat ZIP links download the original archive without a delivery card',
   async ({ page }, testInfo) => {

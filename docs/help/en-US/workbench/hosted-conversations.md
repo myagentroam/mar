@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-27
+lastUpdated: 2026-12-28
 ---
 
 # Choose an Environment and Start a Chat
@@ -95,6 +95,10 @@ You can preview files yourself even if the environment has no browser.
 Only preview trusted files. Page scripts can read other files in **Related files** in this chat. Click an `.html` or `.htm` link in a reply. The side panel tab shows the page title or, if there is none, the filename. Opening another HTML file replaces the page and discards unsaved input. Close the preview tab to return to **Related files**.
 
 **Only share the full preview URL with people you trust.** Anyone with the link can view the saved file and its preview resources without signing in for up to one hour, including changes saved during that time. Copying or refreshing the link does not extend it. If access ends or the link expires, reopen the preview from the original Workspace or chat.
+
+### Preview Markdown in a separate window
+
+Open a Markdown file in the chat or in a separate file window. Select **Preview** to see the formatted document on its own. To add a watermark, select **More** → **Markdown Preview Settings**.
 
 Standalone HTML and Markdown previews of saved files open in your current browser on the web and in the installed web app. MAR Desktop uses your system’s default browser.
 

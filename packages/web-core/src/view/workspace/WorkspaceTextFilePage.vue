@@ -613,6 +613,9 @@ watch(
     if (loading) {
       sourceScroll.detach();
       markdownScroll.detach();
+      // Keep keyboard commands scoped to this page when reload disables the focused action.
+      const root = previewRoot.value?.root;
+      if (root?.querySelector('[data-file-reload]:focus')) root.focus({ preventScroll: true });
     }
   },
   { flush: 'sync' }
@@ -745,7 +748,10 @@ function navigationPreviewHtml(target: NavigationTarget): string | undefined {
   if (target.preview === undefined) return undefined;
   return highlightCodeLines(target.preview, target.path)[0] ?? target.preview;
 }
-watch(markdownPreview, () => {
+watch(markdownPreview, (preview, previous) => {
+  // The Markdown viewport becomes a non-scrolling editor shell on the next patch.
+  if (previous && !preview) markdownScroll.detach();
+  if (!previous && preview) sourceScroll.detach();
   fallbackFindOpen.value = false;
   symbolsOpen.value = false;
 });
@@ -847,6 +853,7 @@ watch([() => props.active, () => props.file.path, () => props.editorIdentity, ed
 });
 
 function navigateTo(line: number, column?: number, moveFocus = true): void {
+  sourceScroll.discardPosition();
   // A repeated jump may target the same line after the user switched back to reading.
   if (markdownPreview.value) sourceLocation.value = true;
   if (codeEditorEnabled.value) {
@@ -1360,6 +1367,7 @@ defineExpose({
         :disabled="!reloadCommandEnabled"
         :aria-label="translate('filePreviewContext.reload')"
         icon="refresh"
+        data-file-reload
         @click="reloadContent"
         >{{ translate('filePreviewDialog.tools.reload') }}</MarButton
       >
@@ -1512,6 +1520,7 @@ defineExpose({
         circle
         :disabled="!reloadCommandEnabled"
         :aria-label="translate('filePreviewContext.reload')"
+        data-file-reload
         @click="reloadContent"
         ><MarIcon name="refresh" />
       </MarButton>

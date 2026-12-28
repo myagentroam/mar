@@ -28,8 +28,7 @@ onBeforeUnmount(files.dispose);
   <ConversationFileWindow
     :owner="files.owner"
     standalone
-    @html="(id) => files.render(id, 'html')"
-    @markdown="(id) => files.render(id, 'markdown')"
+    @html="(id) => files.owner.openRenderedPreview(id, 'html')"
     @link="files.link"
     @closed="files.close"
   />

@@ -14,7 +14,8 @@ async function prepareFiles(
   contentFor: (path: string, workspaceId: string) => string = (path: string) =>
     path.endsWith('.md') ? '# Preview\n' : `export const value = '${path}';\n`,
   htmlAvailable = false,
-  workspaces: string | readonly string[] = 'workspace-1'
+  workspaces: string | readonly string[] = 'workspace-1',
+  reloadBeforeLogin = false
 ) {
   await mockConsoleApi(
     page,
@@ -76,6 +77,7 @@ async function prepareFiles(
     });
   });
   await page.goto('/console');
+  if (reloadBeforeLogin) await page.reload();
   await page.getByRole('button', { name: '进入控制台' }).click();
   await page.getByRole('button', { name: '工作', exact: true }).click();
   await page
@@ -451,6 +453,99 @@ test('Workspace Markdown and source reload retain separate reading positions', a
     await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
     await expect.poll(() => viewport.evaluate((el) => el.scrollTop)).toBe(offset);
   }
+});
+
+test('Markdown preserves both reading positions when switching the same file between render and source', async ({
+  page
+}) => {
+  await prepareFiles(page, [], () => 'A line of text.\n\n'.repeat(400));
+  await openFile(page, 'README.md');
+  const panel = page.locator('.workspace-file-tab-panel:visible');
+  const body = panel.locator('.mar-file-preview-content');
+  const source = panel.locator('.cm-scroller');
+  await body.evaluate((el) => (el.scrollTop = 860));
+  await page.keyboard.press('Control+e');
+  await expect(source).toBeVisible();
+  await source.evaluate((el) => (el.scrollTop = 1120));
+  await page.keyboard.press('Control+e');
+  await expect(panel.locator('.markdown-file-preview')).toBeVisible();
+  await expect.poll(() => body.evaluate((el) => el.scrollTop), { timeout: 2000 }).toBe(860);
+  const old = await panel.locator('.markdown-file-preview').elementHandle();
+  await panel
+    .getByRole('button', { name: /^(重新加载|Reload)$/ })
+    .first()
+    .click();
+  await expect.poll(() => old!.evaluate((el) => el.isConnected)).toBe(false);
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(860);
+  await expect(panel.getByRole('button', { name: '编辑文件', exact: true })).toBeEnabled();
+  await page.keyboard.press('Control+e');
+  await expect(source).toBeVisible();
+  await expect.poll(() => source.evaluate((el) => el.scrollTop)).toBe(1120);
+});
+
+test('A Markdown line link overrides the previous source viewport', async ({ page }) => {
+  await prepareFiles(
+    page,
+    [],
+    () => 'Body\n\n'.repeat(150) + 'Destination\n\n' + 'Body\n\n'.repeat(120)
+  );
+  await page.locator('.session-list button').first().click();
+  await emitMockSessionEvent(page, 'conversation', {
+    sessionId: 'session-1',
+    runId: 'run-1',
+    item: {
+      itemId: 'markdown-line',
+      kind: 'assistant_message',
+      status: 'COMPLETED',
+      segmentId: 'turn-1:segment:0',
+      segmentIndex: 0,
+      payload: { text: '[Read](README.md) [Jump](README.md#L301)', format: 'markdown', model: null }
+    }
+  });
+  const message = page.locator('.agent-markdown').filter({ hasText: 'Jump' });
+  await message.getByRole('link', { name: 'Read', exact: true }).click();
+  const panel = page.locator('.workspace-file-tab-panel:visible');
+  await expect(panel.locator('.markdown-file-preview')).toBeVisible();
+  await page.keyboard.press('Control+e');
+  await panel.locator('.cm-scroller').evaluate((el) => (el.scrollTop = 640));
+  await page.keyboard.press('Control+e');
+  await expect(panel.locator('.markdown-file-preview')).toBeVisible();
+  await message
+    .locator('a')
+    .filter({ hasText: 'Jump' })
+    .evaluate((el: HTMLElement) => el.click());
+  await expect(panel.locator('.cm-activeLine')).toHaveText('Destination', { timeout: 3000 });
+  await expect(panel.locator('.cm-activeLine')).toBeInViewport();
+});
+
+test('Cancelled reload cannot restore a closed file when reopened in the same document', async ({
+  page
+}) => {
+  await prepareFiles(page, [], () => 'A line of text.\n\n'.repeat(400), false, 'workspace-1', true);
+  await openFile(page, 'first.ts');
+  const source = page.locator('.workspace-file-tab-panel:visible .cm-scroller');
+  await expect
+    .poll(() => source.evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeGreaterThan(1120);
+  await source.evaluate((el) => (el.scrollTop = 1120));
+  await expect.poll(() => source.evaluate((el) => el.scrollTop)).toBe(1120);
+  const before = await page.evaluate(() => sessionStorage.getItem('mar:file-position'));
+  await page.evaluate(() => {
+    window.addEventListener('beforeunload', (event) => event.preventDefault(), { once: true });
+    window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  });
+  expect(await page.evaluate(() => sessionStorage.getItem('mar:file-position'))).toBe(before);
+  await page.keyboard.press('Escape');
+  await expect(source).toHaveCount(0);
+  await openFile(page, 'first.ts');
+  await source.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
+  expect(await source.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(await page.evaluate(() => sessionStorage.getItem('mar:file-position'))).toBe(before);
 });
 
 test('Markdown Find keeps the selected match across file tabs and releases inactive highlights', async ({

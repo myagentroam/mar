@@ -17,7 +17,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   html: [id: number];
-  markdown: [id: number];
   link: [id: number, path: string, external: boolean];
   closed: [];
 }>();
@@ -75,8 +74,8 @@ function pageProps(id: number) {
       :target-column="frames.get(tab.id)!.location.value.column"
       :html="isHtmlFile(tab.path)"
       :render-markdown="isMarkdownFile(tab.path)"
-      :external-markdown="standalone && isMarkdownFile(tab.path)"
-      @open-markdown-preview="emit('markdown', tab.id)"
+      :external-markdown="isMarkdownFile(tab.path)"
+      @open-markdown-preview="owner.openRenderedPreview(tab.id, 'markdown')"
       :markdown-resource-url="
         (path) =>
           conversationFileUrl(

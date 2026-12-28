@@ -102,8 +102,8 @@ export function createStandaloneConversationFiles(
   const failure = shallowRef<unknown>();
   const report = (error: unknown) =>
     showMessage(filePreviewErrorMessage(error, ''), 'error', error);
-  const owner = createConversationFileWindow(report);
   const windows = createStandaloneFileWindowService();
+  const owner = createConversationFileWindow(report, windows);
   const readers = new Map<string, ReturnType<typeof readerFor>>();
   const key = (nodeId: string, conversationId: string) => JSON.stringify([nodeId, conversationId]);
   const lifetime = new AbortController();
@@ -285,10 +285,6 @@ export function createStandaloneConversationFiles(
           await open(frame.nodeId, frame.file.conversationId, { path }, {}, true);
       });
   }
-  function render(id: number, kind: 'html' | 'markdown') {
-    const frame = owner.frames.get(id);
-    if (frame) windows.open(conversationPreviewUrl(frame.nodeId, frame.file, {}, kind));
-  }
   function start() {
     window.addEventListener(STANDALONE_FILE_OPEN_EVENT, receive, { signal });
     document.addEventListener(
@@ -312,7 +308,6 @@ export function createStandaloneConversationFiles(
     failure,
     start,
     dispose,
-    render,
     link,
     retry: () => enqueue(restore),
     close: () => {

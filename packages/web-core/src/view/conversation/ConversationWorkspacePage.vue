@@ -814,8 +814,9 @@ const conversationImages = createConversationImageService(props.workspace.select
     return `/api/nodes/${encodeURIComponent(nodeId)}/conversations/${encodeURIComponent(conversationId)}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`;
   }
 });
-const fileWindow = createConversationFileWindow((failure) =>
-  showMessage(conversationErrorMessage(failure), 'error', failure)
+const fileWindow = createConversationFileWindow(
+  (failure) => showMessage(conversationErrorMessage(failure), 'error', failure),
+  standaloneFileWindow
 );
 
 function closeMobileHistory(): void {
