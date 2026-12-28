@@ -10,6 +10,7 @@ import {
   beginTransfer,
   dismissTransfer,
   finishTransfer,
+  stopPendingNotice,
   type TransferOptions
 } from './mobile-file-transfer.js';
 import { errorMessage } from '../util/error-presentation.js';
@@ -116,6 +117,7 @@ async function runDownload(
     } catch (error) {
       if (task) {
         if (task.controller.signal.aborted) return 'CANCELLED' as const;
+        stopPendingNotice(task);
         task.status = 'failed';
         transferFeedback(translate('activityCenter.transferFailed'), error);
         return 'FAILED' as const;

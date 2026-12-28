@@ -16,10 +16,13 @@ import {
   clearTransfers,
   dismissTransfer
 } from '../../src/service/mobile-file-transfer.js';
-import { showMessage } from '../../src/service/message-feedback-service.js';
+import { showMessage, showPendingMessage } from '../../src/service/message-feedback-service.js';
 import { translate } from '../../src/service/locale-preference-service.js';
 import { startFileDownload, type Deliver } from '../../src/service/file-download-action.js';
-vi.mock('../../src/service/message-feedback-service.js', () => ({ showMessage: vi.fn() }));
+vi.mock('../../src/service/message-feedback-service.js', () => ({
+  showMessage: vi.fn(),
+  showPendingMessage: vi.fn()
+}));
 vi.mock('../../src/service/workspace-direct-object-url-service.js', () => ({
   readWorkspaceFileObjectUrl: vi.fn(async () => 'blob:staged'),
   stagedFile: () => new Blob(['pdf']),
@@ -33,6 +36,8 @@ describe('Mobile file transfers', () => {
     clearTransfers();
     setMobileTransfers(false);
     vi.unstubAllGlobals();
+    vi.mocked(showPendingMessage).mockReset();
+    vi.useRealTimers();
   });
   it('weights bytes and never invents a total for a live stream', () => {
     expect(transferProgress([])).toBeUndefined();
@@ -217,8 +222,8 @@ describe('Mobile file transfers', () => {
     expect(showMessage).not.toHaveBeenCalled();
     await save('COMPLETED');
     expect(showMessage).toHaveBeenCalledExactlyOnceWith(
-      translate('activityCenter.downloadComplete', { name: 'report.pdf' }),
-      'success'
+      translate('activityCenter.downloadHandoff', { name: 'report.pdf' }),
+      'info'
     );
     setViewingTransfers(true);
     await save('COMPLETED');
@@ -317,5 +322,77 @@ describe('Mobile file transfers', () => {
       current.resolve();
       scope.stop();
     }
+  });
+  it.each(['success', 'failure', 'cancel'])(
+    'replaces only the slow download notice on %s',
+    async (outcome) => {
+      vi.useFakeTimers();
+      setMobileTransfers(true);
+      const close = vi.fn();
+      vi.mocked(showPendingMessage).mockReturnValue(close);
+      const gate = Promise.withResolvers<'COMPLETED'>();
+      const run = startFileDownload(['slow'], () => gate.promise, { name: 'report.pdf' });
+      const task = mobileTransfers.value[0]!;
+      vi.advanceTimersByTime(999);
+      expect(showPendingMessage).not.toHaveBeenCalled();
+      if (outcome === 'success') task.receivedBytes = 1;
+      vi.advanceTimersByTime(1001);
+      expect(showPendingMessage).toHaveBeenCalledExactlyOnceWith(
+        translate(
+          outcome === 'success'
+            ? 'activityCenter.downloadActive'
+            : 'activityCenter.downloadPreparing',
+          { name: 'report.pdf' }
+        )
+      );
+      if (outcome === 'cancel') dismissTransfer(task);
+      if (outcome === 'failure') gate.reject(new Error('failed'));
+      else gate.resolve('COMPLETED');
+      await run;
+      expect(close).toHaveBeenCalledOnce();
+      expect(showMessage).toHaveBeenCalledTimes(outcome === 'cancel' ? 0 : 1);
+    }
+  );
+  it('keeps short downloads, sharing, desktop and visible transfer details free of start notices', async () => {
+    vi.useFakeTimers();
+    setMobileTransfers(true);
+    await startFileDownload(['quick'], async () => 'COMPLETED', { name: 'quick.pdf' });
+    const gate = Promise.withResolvers<'CANCELLED'>();
+    const share = startFileDownload(['share'], () => gate.promise, {
+      name: 'share.pdf',
+      sharePreview: Symbol()
+    });
+    setMobileTransfers(false);
+    const desktop = startFileDownload(['desktop'], () => gate.promise, { name: 'desktop.pdf' });
+    vi.advanceTimersByTime(1200);
+    setMobileTransfers(true);
+    setViewingTransfers(true);
+    const visible = startFileDownload(['visible'], () => gate.promise, { name: 'visible.pdf' });
+    vi.advanceTimersByTime(1200);
+    setViewingTransfers(false);
+    vi.advanceTimersByTime(1200);
+    gate.resolve('CANCELLED');
+    await Promise.all([share, desktop, visible]);
+    expect(showPendingMessage).not.toHaveBeenCalled();
+  });
+  it('retires an active notice when transfer details open and does not replay it', async () => {
+    vi.useFakeTimers();
+    setMobileTransfers(true);
+    const close = vi.fn();
+    vi.mocked(showPendingMessage).mockReturnValue(close);
+    const gate = Promise.withResolvers<'COMPLETED'>();
+    const run = startFileDownload(['pending'], () => gate.promise, { name: 'Download file' });
+    vi.advanceTimersByTime(1000);
+    expect(showPendingMessage).toHaveBeenCalledExactlyOnceWith(
+      translate('activityCenter.downloadPreparing')
+    );
+    setViewingTransfers(true);
+    expect(close).toHaveBeenCalledOnce();
+    setViewingTransfers(false);
+    vi.advanceTimersByTime(2000);
+    gate.resolve('COMPLETED');
+    await run;
+    expect(showPendingMessage).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
   });
 });

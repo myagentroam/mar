@@ -16,6 +16,19 @@ export const showMessage = (
   );
 };
 
+/** Retire only this operation's progress notice, even if it settles before the UI flush. */
+export function showPendingMessage(message: string) {
+  let closed = false;
+  let dismiss: (() => void) | undefined;
+  void nextTick(() => {
+    if (!closed) dismiss = presentMessage(message, 'info');
+  });
+  return () => {
+    closed = true;
+    dismiss?.();
+  };
+}
+
 /** Used only when the owning application or authenticated identity ends. */
 export function clearMessages(): void {
   dismissMessages();

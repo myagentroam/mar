@@ -2,7 +2,9 @@ export const notificationsZhCN = {
   activityCenter: {
     downloading: '正在下载',
     preparing: '正在准备分享',
-    downloadComplete: '文件「{name}」已下载',
+    downloadActive: '正在下载「{name}」',
+    downloadPreparing: '正在准备下载',
+    downloadHandoff: '「{name}」已交给浏览器下载',
     sent: '传输完成',
     ready: '可分享',
     share: '分享',

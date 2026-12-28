@@ -2,7 +2,9 @@ export const notificationsEnUS = {
   activityCenter: {
     downloading: 'Downloading',
     preparing: 'Preparing to share',
-    downloadComplete: 'Downloaded {name}',
+    downloadActive: 'Downloading {name}',
+    downloadPreparing: 'Preparing to download',
+    downloadHandoff: 'Sent {name} to your browser for download',
     sent: 'Transfer complete',
     ready: 'Ready to share',
     share: 'Share',

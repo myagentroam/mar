@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
-import { clearMessages, showMessage } from '../../src/service/message-feedback-service.js';
+import {
+  clearMessages,
+  showMessage,
+  showPendingMessage
+} from '../../src/service/message-feedback-service.js';
 import { dismissMessages, presentMessage } from '../../src/service/mar-message-presenter.js';
 import { AuthenticationContextChangedError } from '../../src/service/workbench-http-service.js';
 
@@ -68,5 +72,16 @@ describe('Message feedback service', () => {
     expect(vi.mocked(presentMessage).mock.calls).toEqual(
       ['success', 'info', 'warning', 'error', 'error'].map((type) => [text, type])
     );
+  });
+  it('withdraws a pending notice before rendering or after display without clearing other messages', async () => {
+    showPendingMessage('Cancelled')();
+    const dismiss = vi.fn();
+    vi.mocked(presentMessage).mockReturnValueOnce(dismiss);
+    const close = showPendingMessage('In progress');
+    await nextTick();
+    expect(presentMessage).toHaveBeenCalledExactlyOnceWith('In progress', 'info');
+    close();
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(dismissMessages).not.toHaveBeenCalled();
   });
 });

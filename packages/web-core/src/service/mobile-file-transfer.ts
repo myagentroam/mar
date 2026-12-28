@@ -15,7 +15,7 @@ import {
   stagedFile
 } from './workspace-direct-object-url-service.js';
 import { translate } from './locale-preference-service.js';
-import { showMessage } from './message-feedback-service.js';
+import { showMessage, showPendingMessage } from './message-feedback-service.js';
 
 interface Progress {
   receivedBytes: number;
@@ -35,6 +35,7 @@ export interface MobileTransfer extends Progress {
   retry: () => Promise<unknown>;
   url?: string;
   timer?: ReturnType<typeof setTimeout>;
+  closePending?: () => void;
 }
 // Only the mounted workbench owns these ephemeral tasks. Never persist private file handles.
 export const mobileTransfers = shallowRef<MobileTransfer[]>([]);
@@ -46,6 +47,9 @@ let viewingTransfers = false;
 let activeShare: symbol | undefined;
 export function setViewingTransfers(visible: boolean) {
   viewingTransfers = visible;
+  if (visible)
+    for (const task of mobileTransfers.value)
+      if (task.status === 'running') stopPendingNotice(task);
 }
 export function transferFeedback(message: string, error?: unknown) {
   if (!viewingTransfers) showMessage(message, error === undefined ? 'info' : 'error', error);
@@ -82,9 +86,14 @@ export function transferProgress(tasks: readonly Progress[]) {
   }
   return (received / total) * 100;
 }
+export function stopPendingNotice(task: MobileTransfer) {
+  clearTimeout(task.timer);
+  task.closePending?.();
+  delete task.closePending;
+}
 export function dismissTransfer(task: MobileTransfer) {
   mobileTransfers.value = mobileTransfers.value.filter((t) => t !== task);
-  clearTimeout(task.timer);
+  stopPendingNotice(task);
   if (task.status === 'running') task.controller.abort();
   if (task.url) revokeWorkspaceDirectObjectUrl(task.url);
 }
@@ -114,6 +123,16 @@ export function beginTransfer(
       if (task.status === 'failed' && mobileTransfers.value.includes(task)) return retry();
     }
   });
+  // Slow metadata and slow streams need different feedback. The task owns both timers, in sequence.
+  if (!task.sharePreview)
+    task.timer = setTimeout(() => {
+      if (viewingTransfers || !mobile.value) return;
+      task.closePending = showPendingMessage(
+        task.receivedBytes > 0
+          ? translate('activityCenter.downloadActive', { name: task.name })
+          : translate('activityCenter.downloadPreparing')
+      );
+    }, 1000);
   mobileTransfers.value = [task, ...mobileTransfers.value];
   return task;
 }
@@ -130,10 +149,11 @@ export function finishTransfer(task: MobileTransfer) {
     transferFeedback(translate('activityCenter.shareReady'));
     return;
   }
+  stopPendingNotice(task);
   task.status = 'done';
   // Browser handoff is observable; saving to the device is not.
   if (!viewingTransfers)
-    showMessage(translate('activityCenter.downloadComplete', { name: task.name }), 'success');
+    showMessage(translate('activityCenter.downloadHandoff', { name: task.name }), 'info');
   task.timer = setTimeout(() => dismissTransfer(task), 5000);
 }
 export function usePreparedShare(key: string, preview: symbol) {

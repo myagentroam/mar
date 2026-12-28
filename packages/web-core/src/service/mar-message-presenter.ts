@@ -16,7 +16,10 @@ interface Feedback {
 
 export type MessageSurface = Readonly<{ owner: HTMLElement; signal: AbortSignal }>;
 
-const surfaces = new Map<HTMLElement, { add(feedback: Feedback): void; dispose(): void }>();
+const surfaces = new Map<
+  HTMLElement,
+  { add(feedback: Feedback): void; remove(id: number): void; dispose(): void }
+>();
 let sequence = 0;
 
 /** Owns transient rendering in the document, a dialog, or a caller-owned local surface. */
@@ -46,7 +49,8 @@ function mount(owner: HTMLElement, signal?: AbortSignal) {
 
   function remove(id: number) {
     const index = entries.findIndex((feedback) => feedback.id === id);
-    if (index >= 0) entries.splice(index, 1);
+    if (index < 0) return;
+    entries.splice(index, 1);
     if (!entries.length) dispose();
   }
 
@@ -69,18 +73,31 @@ function mount(owner: HTMLElement, signal?: AbortSignal) {
         );
     }
   };
-  const surface = { add: (item: Feedback) => entries.push(item), dispose };
+  const surface = { add: (item: Feedback) => entries.push(item), remove, dispose };
   surfaces.set(owner, surface);
   render(h(Surface), container);
   return surface;
 }
 
-export function presentMessage(message: string, type: MessageType, surface?: MessageSurface): void {
+export function presentMessage(
+  message: string,
+  type: MessageType,
+  surface?: MessageSurface
+): (() => void) | undefined {
   if (typeof document === 'undefined' || !document.body) return;
   if (surface && (surface.signal.aborted || !surface.owner.isConnected)) return;
   // Body-level feedback cannot paint above, or receive input through, a native modal.
   const owner = surface?.owner ?? getActiveMarDialog(document) ?? document.body;
-  (surfaces.get(owner) ?? mount(owner, surface?.signal)).add({ id: ++sequence, type, message });
+  const id = ++sequence;
+  (surfaces.get(owner) ?? mount(owner, surface?.signal)).add({ id, type, message });
+  return dismissById(id);
+}
+
+// Long-running tasks may outlive the dialog and its entire DOM subtree.
+function dismissById(id: number) {
+  return () => {
+    for (const surface of surfaces.values()) surface.remove(id);
+  };
 }
 
 export function dismissMessages(): void {
