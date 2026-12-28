@@ -120,10 +120,18 @@ worker.addEventListener('message', (event) => {
       } else {
         // Requesting pages reload themselves after controllerchange. Coalesce
         // requests during the handoff without navigating those pages twice.
+        // A prior attempt may have timed out in another window. Only callers
+        // sharing this handoff can still be expected to reload themselves.
+        if (!activationRequest) updateSourceIds.clear();
         updateSourceIds.add(source.id);
         activationRequest ??= new Promise<void>((resolve) =>
           setTimeout(resolve, ACTIVATION_HANDOFF_MS)
-        ).then(() => worker.skipWaiting());
+        )
+          .then(() => worker.skipWaiting())
+          .finally(() => {
+            // Coalesce only in-flight requests. A completed attempt may leave us waiting.
+            activationRequest = undefined;
+          });
         port.postMessage({ applied: true });
         await activationRequest;
       }

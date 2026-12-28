@@ -751,6 +751,50 @@ describe('PWA application update coordination', () => {
     f.service.dispose();
   });
 
+  it('rechecks a temporarily unavailable update on click and applies the recovered target', async () => {
+    const f = fixture('active');
+    const health = { degraded: false, entry: true };
+    const waiting = f.makeWorker('next', health);
+    const status = waiting.postMessage.getMockImplementation()!;
+    waiting.postMessage.mockImplementation((data, ports) => {
+      if (data.type !== 'MAR_PWA_APPLY') return status(data, ports);
+      ports[0]!.postMessage({ applied: true });
+      f.container.controller = f.registration.waiting;
+      f.registration.active = f.registration.waiting;
+      f.registration.waiting = null;
+      f.container.dispatchEvent(new Event('controllerchange'));
+    });
+    f.registration.waiting = waiting as unknown as ServiceWorker;
+    await f.service.start();
+    await vi.waitFor(() => expect(f.service.state.value.update?.buildId).toBe('next'));
+    health.entry = false;
+    await expect(f.service.applyUpdate()).resolves.toBe('UNAVAILABLE');
+    expect(f.service.state.value.unavailableUpdate?.buildId).toBe('next');
+    health.entry = true;
+    await expect(f.service.applyUpdate()).resolves.toBe('APPLIED');
+    expect(f.reload).toHaveBeenCalledOnce();
+    f.service.dispose();
+  });
+
+  it('does not apply a replacement discovered while retrying a stale notification', async () => {
+    const f = fixture('active');
+    const health = { degraded: false, entry: true };
+    f.registration.waiting = f.makeWorker('next', health) as unknown as ServiceWorker;
+    await f.service.start();
+    await vi.waitFor(() => expect(f.service.state.value.update?.buildId).toBe('next'));
+    health.entry = false;
+    await expect(f.service.applyUpdate()).resolves.toBe('UNAVAILABLE');
+    const replacement = f.makeWorker('replacement');
+    f.registration.waiting = replacement as unknown as ServiceWorker;
+    await expect(f.service.applyUpdate()).resolves.toBe('UNAVAILABLE');
+    expect(f.service.state.value.update?.buildId).toBe('replacement');
+    expect(
+      replacement.postMessage.mock.calls.every(([message]) => message.type === 'MAR_PWA_STATUS')
+    ).toBe(true);
+    expect(f.reload).not.toHaveBeenCalled();
+    f.service.dispose();
+  });
+
   it('does not reload after disposal while activation is pending', async () => {
     const f = fixture('active');
     const waiting = f.makeWorker('next');

@@ -90,7 +90,7 @@ async function workerFixture(
       scope: `${origin}/`
     },
     clients: {
-      get: async () => source,
+      get: async (id: string) => (id === otherWindow.id ? otherWindow : source),
       matchAll: async () => (fixtureOptions.otherWindow ? [source, otherWindow] : [source]),
       claim
     },
@@ -120,6 +120,7 @@ async function workerFixture(
     clientMessage,
     claim,
     navigateOtherWindow,
+    otherWindow,
     async install() {
       const promises: Promise<unknown>[] = [];
       listeners.get('install')!({
@@ -148,12 +149,12 @@ async function workerFixture(
       });
       return response === undefined ? undefined : await response;
     },
-    async message(data: { type: string; pageBuildId?: string }) {
+    async message(data: { type: string; pageBuildId?: string }, sender: { id: string } = source) {
       const messages: unknown[] = [];
       const promises: Promise<unknown>[] = [];
       listeners.get('message')!({
         data,
-        source,
+        source: sender,
         ports: [{ postMessage: (value: unknown) => messages.push(value) }],
         waitUntil: (promise: Promise<unknown>) => promises.push(promise)
       });
@@ -229,12 +230,35 @@ describe('PWA worker app shell and user-requested updates', () => {
   it('coalesces concurrent activation requests during the browser handoff', async () => {
     const cache = new FixtureCache();
     await cache.put(`${origin}/index.html?__WB_REVISION__=index`, new Response('entry'));
-    const waiting = await workerFixture(cache, 'C');
-    await expect(Promise.all([waiting.apply('B'), waiting.apply('B')])).resolves.toEqual([
-      { applied: true },
-      { applied: true }
-    ]);
+    const waiting = await workerFixture(cache, 'C', { otherWindow: true });
+    await expect(
+      Promise.all([
+        waiting.apply('B'),
+        waiting.message({ type: 'MAR_PWA_APPLY', pageBuildId: 'B' }, waiting.otherWindow)
+      ])
+    ).resolves.toEqual([{ applied: true }, { applied: true }]);
     expect(waiting.skipWaiting).toHaveBeenCalledOnce();
+    await waiting.activate();
+    expect(waiting.navigateOtherWindow).not.toHaveBeenCalled();
+  });
+
+  it('retries activation when the previous request finished without taking control', async () => {
+    const cache = new FixtureCache();
+    await cache.put(`${origin}/index.html?__WB_REVISION__=index`, new Response('entry'));
+    const waiting = await workerFixture(cache, 'C');
+    await waiting.apply('B');
+    await waiting.apply('B');
+    expect(waiting.skipWaiting).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes the previous requester when another window retries a stalled activation', async () => {
+    const cache = new FixtureCache();
+    await cache.put(`${origin}/index.html?__WB_REVISION__=index`, new Response('entry'));
+    const waiting = await workerFixture(cache, 'C', { otherWindow: true });
+    await waiting.message({ type: 'MAR_PWA_APPLY', pageBuildId: 'B' }, waiting.otherWindow);
+    await waiting.apply('B');
+    await waiting.activate();
+    expect(waiting.navigateOtherWindow).toHaveBeenCalledOnce();
   });
 
   it('activates on request and refreshes other app windows after taking control', async () => {

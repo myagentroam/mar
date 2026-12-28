@@ -462,8 +462,15 @@ export function createPwaApplicationService(
 
   async function performApplyUpdate(): Promise<'APPLIED' | 'UNAVAILABLE'> {
     if (identity === undefined || disposed) return 'UNAVAILABLE';
+    const pendingTarget = state.value.unavailableUpdate;
+    if (pendingTarget) {
+      // An unavailable target stays in the inbox. A click must recheck it without
+      // silently applying a different build discovered during the check.
+      await checkForUpdate().catch(() => undefined);
+    }
     const update = state.value.update ?? state.value.reload;
-    if (update === undefined) return 'UNAVAILABLE';
+    if (disposed || !update || (pendingTarget && update.buildId !== pendingTarget.buildId))
+      return 'UNAVAILABLE';
     const clearUpdate = () => {
       if ((state.value.update ?? state.value.reload) === update)
         publish({
