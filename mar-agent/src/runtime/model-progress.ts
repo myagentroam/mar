@@ -12,7 +12,7 @@ const MODEL_PROGRESS_TIMEOUT_MS = 180_000;
 const MODEL_VISIBLE_PROGRESS_TIMEOUT_MS = 300_000;
 // A long indent or slow private reasoning alone is not a stalled code call.
 const CODE_BLANK_RUN_MS = 60_000;
-const CODE_BLANK_RUN_DELTAS = 3072;
+const CODE_BLANK_RUN_DELTAS = 1024;
 const SAMPLE_INTERVAL_MS = 60_000;
 
 function emptyCounters() {

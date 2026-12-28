@@ -149,6 +149,11 @@ describe('partial patch execution facts', () => {
           (message) => message.role === 'tool' && message.callId === 'patch-call'
         )!;
         expect(output.content).toContain('MAR_AGENT_PATCH_PARTIAL');
+        expect(output.content).toContain('Patch hunk 1 could not find expected lines');
+        if (codeMode && !observeError) {
+          expect(output.content).toContain('pending.txt');
+          expect(output.content).toContain('applied.txt');
+        }
         if (!codeMode) expect(JSON.parse(output.content)).toMatchObject({ data: partialData });
         const restored = await restoreMessages(store, session.id, records, {
           includeImages: false

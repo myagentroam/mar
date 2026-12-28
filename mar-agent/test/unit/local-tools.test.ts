@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { ok } from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { describeAgentError } from '../../src/error.js';
 import { LocalAgentHost } from '../../src/host.js';
 import { LocalWorkspaceTools } from '../support/local-workspace-tools.js';
 import { AGENT_EXECUTION_POLICY } from '../../src/runtime/execution-policy.js';
@@ -1103,6 +1104,40 @@ describe('local workspace tools', () => {
     expect(await readFile(join(root, 'first.txt'), 'utf8')).toBe('before\n');
     expect(await readFile(join(root, 'unchanged.txt'), 'utf8')).toBe('keep\n');
   });
+  it('keeps the failed hunk and retry scope visible after many long applied paths', async () => {
+    const { root, tools } = await fixture();
+    const applied = Array.from({ length: 8 }, (_, i) => i + 'a'.repeat(110));
+    const failed = 'b'.repeat(102);
+    const pending = 'c'.repeat(108);
+    await writeFile(join(root, failed), 'before\n');
+    const patch = [
+      '*** Begin Patch',
+      ...applied.flatMap((path) => ['*** Add File: ' + path, '+created']),
+      '*** Update File: ' + failed,
+      '@@',
+      '-missing',
+      '+after',
+      '*** Add File: ' + pending,
+      '+pending',
+      '*** End Patch'
+    ].join('\n');
+    const error = await tools.applyPatch(patch).catch((error) => error);
+    expect(error).toMatchObject({
+      code: 'MAR_AGENT_PATCH_PARTIAL',
+      details: {
+        appliedFiles: applied,
+        failedFile: failed,
+        pendingFiles: [pending]
+      }
+    });
+    const { message } = describeAgentError(error, 'MAR_AGENT_TOOL_FAILED');
+    expect(message).toContain('Failed: ' + failed);
+    expect(message).toContain('Applied: 8. Pending: 1. Retry only failed and pending paths.');
+    expect(message).toContain('Patch hunk 1 could not find expected lines');
+    expect(message).toContain(pending);
+    expect(message).not.toContain(applied[0]);
+  });
+
   it('excludes validation-only files from partial-failure retry diagnostics', async () => {
     const { root, tools } = await fixture();
     await writeFile(join(root, 'first.txt'), 'before\n');
@@ -1114,7 +1149,8 @@ describe('local workspace tools', () => {
       )
     ).rejects.toMatchObject({
       code: 'MAR_AGENT_PATCH_PARTIAL',
-      message: expect.stringContaining('Applied: first.txt. Failed: last.txt. Pending: (none).')
+      message: expect.stringContaining('Failed: last.txt. Applied: 1. Pending: 0.'),
+      details: { appliedFiles: ['first.txt'], failedFile: 'last.txt', pendingFiles: [] }
     });
     expect(await readFile(join(root, 'first.txt'), 'utf8')).toBe('after\n');
     expect(await readFile(join(root, 'unchanged.txt'), 'utf8')).toBe('keep\n');
@@ -1239,7 +1275,7 @@ describe('local workspace tools', () => {
       }
     });
     await expect(operation).rejects.toThrow(
-      'Applied: a.txt. Failed: b.txt. Pending: c.txt. Retry only failed and pending paths.'
+      'Failed: b.txt. Applied: 1. Pending: 1. Retry only failed and pending paths.'
     );
     expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('a-after\n');
     expect(await readFile(join(root, 'b.txt'), 'utf8')).toBe('b-before\n');

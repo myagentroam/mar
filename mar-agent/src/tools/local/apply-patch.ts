@@ -449,9 +449,23 @@ function partialPatchError(
   const appliedFiles = appliedResults.map(resultPath);
   const failedFile = changePath(pendingChanges[0]!.change);
   const pendingFiles = pendingChanges.slice(1).map(({ change }) => changePath(change));
+  // Leave room for the chained cause; structured data keeps every complete path.
+  const pathChars = [...failedFile];
+  const target = pathChars.length > 320 ? `${pathChars.slice(0, 320).join('')}…` : failedFile;
+  // Uncaught Code Mode errors relay only the message, not the nested tool data.
+  let paths = '';
+  for (const [label, files] of [
+    ['Pending', pendingFiles],
+    ['Applied', appliedFiles]
+  ] as const) {
+    if (!files.length) continue;
+    const section = ` ${label} paths: ${files.join(', ')}.`;
+    if (paths.length + section.length > 240) break;
+    paths += section;
+  }
   return new AgentError(
     'MAR_AGENT_PATCH_PARTIAL',
-    `Patch partially applied. Applied: ${summarizePaths(appliedFiles)}. Failed: ${failedFile}. Pending: ${summarizePaths(pendingFiles)}. Retry only failed and pending paths.`,
+    `Patch partially applied. Failed: ${target}. Applied: ${appliedFiles.length}. Pending: ${pendingFiles.length}. Retry only failed and pending paths.${paths}`,
     {
       cause,
       retryable: true,
@@ -478,13 +492,6 @@ function changePath(change: Change) {
   return change.kind === 'update' && change.targetPath !== undefined
     ? `${change.path} -> ${change.targetPath}`
     : change.path;
-}
-
-function summarizePaths(paths: readonly string[]) {
-  if (!paths.length) return '(none)';
-  const visible = paths.slice(0, 12);
-  const suffix = paths.length > visible.length ? `, … (${paths.length} total)` : '';
-  return `${visible.join(', ')}${suffix}`;
 }
 
 async function optionalLstat(path: string) {

@@ -1117,11 +1117,11 @@ describe('Responses retry boundaries', () => {
           },
           { ...delta, delta: 'const unfinishedCellInput = ' },
           delta,
-          ...Array(3071).fill(delta)
+          ...Array(1023).fill(delta)
         ],
         completed()
       ],
-      responseFrameDelaysByRequest: [[...Array(3073).fill(0), 65_000]]
+      responseFrameDelaysByRequest: [[...Array(1025).fill(0), 65_000]]
     });
     servers.push(server.server);
     const { home, directory } = await workspace();

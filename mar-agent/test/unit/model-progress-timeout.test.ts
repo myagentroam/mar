@@ -180,7 +180,7 @@ it.each([
         observeModelProgress(
           async function* (_signal, activity) {
             const call = { toolName: 'run_code' };
-            for (let i = 0; i < 3071; i++) activity?.({ kind: 'toolInput', call, blank: true });
+            for (let i = 0; i < 1023; i++) activity?.({ kind: 'toolInput', call, blank: true });
             yield { type: 'output.delta' };
             // The final pull settles before a delayed watchdog timer can run.
             now += elapsed;
@@ -197,7 +197,7 @@ it.each([
       expect(run.events).toEqual([{ type: 'output.delta' }]);
       expect(report).toHaveBeenCalledOnce();
       expect(report).toHaveBeenCalledWith(
-        expect.objectContaining({ toolName: 'run_code', consecutiveBlankToolInputDeltas: 3072 })
+        expect.objectContaining({ toolName: 'run_code', consecutiveBlankToolInputDeltas: 1024 })
       );
       if (reason === 'MODEL_PROGRESS_TIMEOUT') expect(state).not.toHaveProperty('retryDelayMs');
     } finally {
@@ -217,7 +217,7 @@ it('recovers sustained blank code input once, even without diagnostics, within t
           state.attempts++;
           const call = { toolName: 'run_code' };
           activity?.({ kind: 'toolInput', call, blank: false });
-          for (let i = 0; i < 3071; i++) activity?.({ kind: 'toolInput', call, blank: true });
+          for (let i = 0; i < 1023; i++) activity?.({ kind: 'toolInput', call, blank: true });
           await pause(60_000, signal);
           activity?.({ kind: 'toolInput', call, blank: true });
           yield { type: 'output.delta' };
@@ -275,7 +275,7 @@ it.each([
             : { toolName: scenario === 'other tool' ? 'run_command' : 'run_code' };
         const blank = () => activity?.({ kind: 'toolInput', call, blank: true });
         if (scenario === 'short burst') await pause(100_000, signal);
-        for (let i = 0; i < (scenario === 'few blanks' ? 3070 : 3071); i++) blank();
+        for (let i = 0; i < (scenario === 'few blanks' ? 1022 : 1023); i++) blank();
         if (scenario === 'nonblank') activity?.({ kind: 'toolInput', call, blank: false });
         if (scenario === 'reasoning') activity?.('reasoningDeltas');
         if (scenario === 'parallel')
