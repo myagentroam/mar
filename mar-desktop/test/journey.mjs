@@ -71,6 +71,31 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(nodePanel.locator('.mar-ui-dialog__footer .mar-ui-button--primary')).toBeDisabled();
   assert.equal(await nodePanel.evaluate(() => typeof window.localDesktop.connect), 'undefined');
   assert.equal(await form.evaluate(() => typeof window.localDesktop.manage), 'undefined');
+  assert.equal(await form.evaluate(() => typeof window.localDesktop.onNodeConfirm), 'undefined');
+  // Exercise the isolated preload without executing a real local installation.
+  for (const approved of [false, true]) {
+    await client.evaluate(({ webContents }, approved) => {
+      const web = webContents.getAllWebContents().find((w) => w.getURL().endsWith('#nodes'));
+      globalThis.nodeReply = undefined;
+      web.ipc.once('local:node-answer', (event, id, value) => {
+        globalThis.nodeReply = [event.senderFrame === web.mainFrame, id, value];
+      });
+      web.send('local:node-confirm', approved ? 2 : 1, {
+        title: 'Uninstall node',
+        detail: 'Test node',
+        button: 'Uninstall',
+        danger: true
+      });
+    }, approved);
+    const question = nodePanel.getByRole('dialog', { name: 'Uninstall node' });
+    await expect(question.getByRole('button', { name: /^(Cancel|取消)$/ })).toBeFocused();
+    if (approved) await question.getByRole('button', { name: 'Uninstall' }).click();
+    else await nodePanel.keyboard.press('Escape');
+    await expect
+      .poll(() => client.evaluate(() => globalThis.nodeReply))
+      .toEqual([true, approved ? 2 : 1, approved]);
+    await expect(question).toHaveCount(0);
+  }
   await nodePanel.keyboard.down('Escape').catch((e) => {
     if (!nodePanel.isClosed()) throw e;
   });

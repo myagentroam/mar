@@ -51,6 +51,9 @@ test('local-only installer follows event-first progress, background and removal 
                 : undefined
           }),
           onPalette: () => {},
+          onNodeConfirm: (callback) => {
+            window.confirmNode = callback;
+          },
           listenNodes: (f) => {
             window.sendNodes = f;
           },
@@ -88,6 +91,16 @@ test('local-only installer follows event-first progress, background and removal 
               };
             if (c.kind === 'pick' && state.items.length) return { ...state, directory: 'C:\\Work' };
             if (c.kind === 'pick') return { ...state, directory: 'D:\\Projects' };
+            if (c.kind === 'install' || c.settings?.roots || c.action === 'remove') {
+              const accepted = await window.confirmNode({
+                title: 'Node operation',
+                detail: state.server + '\nMy PC 2',
+                button: 'Apply',
+                danger: c.action === 'remove'
+              });
+              if (!accepted) return { ...state, cancelled: true };
+              if (c.action === 'remove') window.removed = true;
+            }
             if (c.kind === 'install') {
               window.installCommand = c;
               state.items = [
@@ -311,6 +324,14 @@ test('local-only installer follows event-first progress, background and removal 
       expect(Math.round(right.x - left.x - left.width)).toBe(8);
       await page.screenshot({ path: dir + '/' + locale + '-install.png' });
       await page.locator('button[type=submit]').click();
+      const confirm = page.getByRole('dialog', { name: 'Node operation' });
+      await expect(confirm).toContainText('https://team.example/', { timeout: 1500 });
+      await confirm.getByRole('button', { name: /^(取消|Cancel)$/ }).click();
+      await expect(confirm).toHaveCount(0);
+      expect(await page.evaluate(() => window.installCommand)).toBeUndefined();
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      await expect(confirm).toHaveCount(0);
       const command = await page.evaluate(() => window.installCommand);
       expect(command.userId).toBe(3);
       expect(command.selection.ownerOrganizationId).toBe(locale === 'zh-CN' ? 12 : undefined);
@@ -417,6 +438,8 @@ test('local-only installer follows event-first progress, background and removal 
       await page.locator('input[type=checkbox]').first().uncheck();
       await page.screenshot({ path: dir + '/' + locale + '-edit.png' });
       await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      await expect(confirm).toHaveCount(0);
       expect(await page.evaluate(() => window.edit)).toEqual({
         kind: 'settings',
         id: '1',
@@ -428,6 +451,19 @@ test('local-only installer follows event-first progress, background and removal 
       expect(await page.evaluate(() => window.edit.settings)).toEqual({ auto: true });
       await page.locator('button.remove-node').click();
       await expect(page.locator('input[type=checkbox]:checked')).toHaveCount(0);
+      const uninstall = page.locator('.mar-ui-dialog__footer .mar-ui-button--danger');
+      const erase = page.locator('input[type=checkbox]').first();
+      await erase.check();
+      await uninstall.click({ timeout: 1500 });
+      await expect(confirm.getByRole('button', { name: /^(取消|Cancel)$/ })).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(confirm).toHaveCount(0);
+      expect(await page.evaluate(() => window.removed)).toBeUndefined();
+      await expect(erase).toBeChecked({ timeout: 800 });
+      await expect(uninstall).toBeFocused({ timeout: 800 });
+      await uninstall.click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      await expect.poll(() => page.evaluate(() => window.removed)).toBe(true);
       await page.close();
     }
   } finally {

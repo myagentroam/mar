@@ -7,6 +7,7 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
+  type NodeConfirmation,
   type Command,
   type Action,
   type Instance,
@@ -16,6 +17,7 @@ import {
 } from '../local-node.ts';
 import { installationLog, type NodeLabels } from '../node-labels.ts';
 export interface NodeHost {
+  onNodeConfirm(ask: (request: NodeConfirmation) => Promise<boolean>): void;
   manage(c: Command): Promise<NodeView | undefined>;
   listenNodes(fn: (view: NodeView) => void): void;
 }
@@ -399,7 +401,7 @@ export async function renderNodes(
     const id = r.id;
     async function act(action: Action, erase = false, remote = false) {
       const result = await send({ kind: 'action', id, action, erase, remote });
-      if (result) {
+      if (result && !result.cancelled) {
         if (result.error && remote && !result.items.some((item) => item.id === id))
           status.textContent = t.remoteFailed;
         else if (action === 'cancel' && !result.error) status.textContent = t.pending;

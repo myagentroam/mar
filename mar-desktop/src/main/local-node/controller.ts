@@ -5,7 +5,13 @@ import { createManager, RegistrationReadOnly } from './manager.ts';
 import { windows } from './windows.ts';
 import { registration } from './server.ts';
 import { serverRoot } from '../policy.ts';
-import type { Command, NodeView, InstallOwners, OwnerOption } from '../../local-node.ts';
+import type {
+  Command,
+  NodeView,
+  NodeConfirmation,
+  InstallOwners,
+  OwnerOption
+} from '../../local-node.ts';
 import { installationLog, type NodeLabels } from '../../node-labels.ts';
 
 /** Only an authenticated local window can submit commands; the remote bridge is open-only. */
@@ -32,21 +38,12 @@ export function localNodes(
   function view(): NodeView {
     return { items: manager?.list() ?? [], available, server: server(), machine: hostname() };
   }
-  async function ask(message: string, detail: string, button: string) {
-    return (
-      (
-        await dialog.showMessageBox({
-          type: 'warning',
-          buttons: [labels.back, button],
-          defaultId: 0,
-          cancelId: 0,
-          message,
-          detail
-        })
-      ).response === 1
-    );
-  }
-  async function command(c: Command): Promise<NodeView> {
+  async function command(
+    c: Command,
+    confirm: (request: NodeConfirmation) => Promise<boolean>
+  ): Promise<NodeView> {
+    const ask = (title: string, detail: string, button: string, danger = false) =>
+      confirm({ title, detail, button, danger });
     if (!manager) return view();
     try {
       const loaded = !!ready;
@@ -95,13 +92,14 @@ export function localNodes(
         const existing = manager.list().some((r) => r.server === x.server);
         if (
           !(await ask(
-            x.admin ? labels.adminWarning : labels.install,
+            labels.install,
             [
               x.name,
               x.server,
               choices.username,
               labels.owner + ': ' + description,
               existing ? labels.duplicate : '',
+              x.admin ? labels.adminWarning : '',
               labels.trust
             ]
               .filter(Boolean)
@@ -109,7 +107,7 @@ export function localNodes(
             labels.install
           ))
         )
-          return view();
+          return { ...view(), cancelled: true };
         if (revision !== directoryRevision || server() !== x.server) throw Error('SERVER_CHANGED');
         const created = await manager.install(x, c.userId);
         return { ...view(), created };
@@ -125,7 +123,7 @@ export function localNodes(
             labels.save
           ))
         )
-          return view();
+          return { ...view(), cancelled: true };
         await manager.configure(row.id, c.settings);
         return { ...view(), saved: true };
       }
@@ -140,7 +138,7 @@ export function localNodes(
           if (
             ['stop', 'restart', 'repair', 'remove'].includes(c.action) &&
             !(await ask(
-              labels[c.action],
+              c.action === 'remove' ? labels.removeTitle : labels[c.action],
               row.name +
                 '\n' +
                 row.server +
@@ -150,10 +148,11 @@ export function localNodes(
                       .filter(Boolean)
                       .join('\n')
                   : labels.interrupt),
-              labels[c.action]
+              labels[c.action],
+              c.action === 'remove'
             ))
           )
-            return view();
+            return { ...view(), cancelled: true };
           await manager.action(row.id, c.action, c.erase, c.remote);
         }
       }

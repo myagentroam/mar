@@ -7,6 +7,7 @@ import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import en from '@myagentroam/mar-ui/locale/en';
 import zh from '@myagentroam/mar-ui/locale/zh-cn';
 import { serverHistory } from './history.ts';
+import type { NodeConfirmation } from '../local-node.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { renderNodes, type NodeHost } from './nodes.ts';
 import type { Messages } from '../messages.ts';
@@ -137,7 +138,64 @@ async function start() {
     const root = document.createElement('div');
     document.body.append(root);
     main.querySelector('h1')!.remove();
-    const app = createApp(() =>
+    const uiLocale = { 'zh-CN': zh, 'en-US': en }[state.locale];
+    const cancelAction = shallowRef<{ focus(options?: FocusOptions): void }>();
+    const question = shallowRef<NodeConfirmation>();
+    let answer: ((value: boolean) => void) | undefined;
+    if (nodes)
+      host.onNodeConfirm(
+        (request) =>
+          new Promise<boolean>((resolve) => {
+            if (!open.value || question.value) return resolve(false);
+            answer = resolve;
+            question.value = request;
+          })
+      );
+    function settle(value: boolean) {
+      question.value = undefined;
+      answer?.(value);
+      answer = undefined;
+    }
+    function confirmation(q: NodeConfirmation) {
+      return h(
+        MarDialog,
+        {
+          modelValue: true,
+          title: q.title,
+          alignCenter: true,
+          blockExternalDismiss: true,
+          width: 'min(420px, calc(100vw - 32px))',
+          'aria-describedby': 'node-confirm-detail',
+          onFocus: (options: FocusOptions) => {
+            if (q.danger) cancelAction.value?.focus(options);
+          },
+          'onUpdate:modelValue': (value: boolean) => {
+            if (!value) settle(false);
+          }
+        },
+        {
+          default: () =>
+            h(
+              'div',
+              { id: 'node-confirm-detail' },
+              q.detail.split('\n').map((line) => h('div', line))
+            ),
+          footer: () => [
+            h(
+              MarButton,
+              { ref: cancelAction, onClick: () => settle(false) },
+              () => uiLocale.messageBox.cancel
+            ),
+            h(
+              MarButton,
+              { type: q.danger ? 'danger' : 'primary', onClick: () => settle(true) },
+              () => q.button
+            )
+          ]
+        }
+      );
+    }
+    const app = createApp(() => [
       h(
         MarDialog,
         {
@@ -147,6 +205,7 @@ async function start() {
           width: nodes ? 660 : 440,
           closeOnClickModal: !nodes,
           'onUpdate:modelValue': (value: boolean) => {
+            if (!value) settle(false);
             open.value = value;
           },
           onClosed: () => host.dismiss()
@@ -160,9 +219,10 @@ async function start() {
               }
             })
         }
-      )
-    );
-    app.provide(marUiLocaleKey, shallowRef({ 'zh-CN': zh, 'en-US': en }[state.locale]));
+      ),
+      question.value ? confirmation(question.value) : null
+    ]);
+    app.provide(marUiLocaleKey, shallowRef(uiLocale));
     app.mount(root);
     await host.whenAttached();
     // Present the transparent view before MarDialog starts its top-layer animation.

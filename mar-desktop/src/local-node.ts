@@ -62,6 +62,12 @@ export function canRetry(row: Instance) {
 export type Action =
   'start' | 'stop' | 'restart' | 'retry' | 'remove' | 'cancel' | 'logs' | 'data' | 'repair';
 export type Settings = Partial<Pick<Selection, 'roots' | 'auto'>>;
+export interface NodeConfirmation {
+  title: string;
+  detail: string;
+  button: string;
+  danger: boolean;
+}
 export type Command =
   | { kind: 'settings'; id: string; settings: Settings }
   | { kind: 'owners' }
@@ -76,6 +82,7 @@ export interface NodeView {
   owners?: InstallOwners;
   created?: string;
   saved?: boolean;
+  cancelled?: boolean;
   directory?: string;
   error?: boolean;
   readOnly?: boolean;

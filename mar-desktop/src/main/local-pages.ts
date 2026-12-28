@@ -1,4 +1,5 @@
 import { surface, anchored, type Anchor } from './surface.ts';
+import type { NodeConfirmation } from '../local-node.ts';
 import { localNodes } from './local-node/controller.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
@@ -210,13 +211,40 @@ export function localPages(
       e.sender.getURL().split(/[?#]/)[0] === pathToFileURL(localPath).href
     );
   }
+  // Bind approval to the initiating local document and one pending command.
+  let confirmationId = 0;
+  function askNode(web: Electron.WebContents, request: NodeConfirmation) {
+    if (web !== nodes || web.isDestroyed()) return Promise.resolve(false);
+    const id = ++confirmationId;
+    return new Promise<boolean>((resolve) => {
+      function cancel() {
+        finish(false);
+      }
+      function reply(event: Electron.IpcMainEvent, key: number, approved: boolean) {
+        if (key === id && localSender(event, nodes)) finish(approved === true);
+      }
+      const ipc = web.ipc;
+      function finish(approved: boolean) {
+        ipc.off('local:node-answer', reply);
+        web.off('destroyed', cancel);
+        web.off('did-start-navigation', cancel);
+        web.off('render-process-gone', cancel);
+        resolve(approved);
+      }
+      ipc.on('local:node-answer', reply);
+      web.once('destroyed', cancel);
+      web.once('did-start-navigation', cancel);
+      web.once('render-process-gone', cancel);
+      web.send('local:node-confirm', id, request);
+    });
+  }
   ipcMain.handle('local:manage', (e, command) => {
     if (!localSender(e, nodes)) return;
     if (command.kind === 'background') {
       nodes?.close();
       return;
     }
-    return manager.command(command);
+    return manager.command(command, (request) => askNode(e.sender, request));
   });
   ipcMain.on('local:show-nodes', (e) => {
     if (startup && localSender(e, startup.webContents)) local('nodes');

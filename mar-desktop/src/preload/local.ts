@@ -16,6 +16,16 @@ if (process.isMainFrame && location.protocol === 'file:') {
     },
     ...(location.hash === '#nodes'
       ? {
+          onNodeConfirm: (ask: (request: unknown) => Promise<boolean>) => {
+            ipcRenderer.on('local:node-confirm', async (_, id, request) => {
+              let approved = false;
+              try {
+                approved = await ask(request);
+              } finally {
+                ipcRenderer.send('local:node-answer', id, approved);
+              }
+            });
+          },
           manage: (c: unknown) => ipcRenderer.invoke('local:manage', c),
           listenNodes: (fn: (s: unknown) => void) => {
             ipcRenderer.on('local:nodes', (_, s) => fn(s));
