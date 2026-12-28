@@ -3,6 +3,9 @@ run-name: desktop-${{ inputs.target }}-${{ inputs.request }}
 on:
   workflow_dispatch:
     inputs:
+      source:
+        type: string
+        required: true
       target:
         type: string
         required: true
@@ -13,7 +16,7 @@ permissions:
   contents: read
 jobs:
   plan:
-    if: github.repository == 'myagentroam/mar' && startsWith(github.ref, 'refs/tags/desktop-v')
+    if: github.repository == 'myagentroam/mar' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
       runner: ${{ steps.check.outputs.runner }}
@@ -25,11 +28,12 @@ jobs:
         env:
           TARGET: ${{ inputs.target }}
           REQUEST: ${{ inputs.request }}
+          SOURCE: ${{ inputs.source }}
         run: |
           node - <<'JS'
           const target = require('./mar-desktop/targets.json')[process.env.TARGET];
           if (!target?.enabled || !/^[a-f0-9-]{36}$/.test(process.env.REQUEST) ||
-              process.env.GITHUB_REF_NAME !== 'desktop-v' + require('./mar-desktop/package.json').version) process.exit(1);
+              process.env.GITHUB_SHA !== process.env.SOURCE) process.exit(1);
           require('fs').appendFileSync(process.env.GITHUB_OUTPUT, 'runner='+target.runner+'\n');
           JS
   candidate:
