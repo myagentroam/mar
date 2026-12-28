@@ -278,6 +278,12 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     .toBe(true);
   await existingNodes.keyboard.press('Escape');
   await expect.poll(() => existingNodes.isClosed()).toBe(true);
+  const menuLabels = [
+    /Change server|更换服务器/,
+    /Local nodes|本机节点/,
+    /View latest version|查看最新版本/,
+    /Quit|退出/
+  ];
   await child.bringToFront();
   if (process.platform === 'win32') {
     await client.evaluate(({ BrowserWindow }) => {
@@ -293,7 +299,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       web.sendInputEvent({ type: 'keyUp', keyCode: 'Alt' });
     });
     const fileMenu = await activeMenu();
-    await expect(fileMenu.getByRole('menuitem')).toHaveCount(3);
+    await expect(fileMenu.getByRole('menuitem')).toHaveText(menuLabels);
     await fileMenu.keyboard.press('Escape');
     await menusHidden();
     const shape = await client.evaluate(({ BrowserWindow }) => {
@@ -401,12 +407,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
   await inWorkbench('/popup.html');
   await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
-  await expect(popup.locator('[role=menu] > button')).toHaveText([
-    /Change server|更换服务器/,
-    /Local nodes|本机节点/,
-    /View latest version|查看最新版本/,
-    /Quit|退出/
-  ]);
+  await expect(popup.locator('[role=menu] > button')).toHaveText(menuLabels);
   await expect(popup.locator('html')).toHaveCSS('overflow', 'clip');
   await expect(popup.getByRole('menu')).toBeInViewport({ ratio: 1 });
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
