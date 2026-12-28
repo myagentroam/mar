@@ -555,7 +555,7 @@ export class AutomationStore {
   /** Callers supply only currently authorized scopes; filter before count and pagination. */
   async taskPage(
     scopes: readonly AutomationScope[],
-    filter: AutomationListFilter & { state?: ScheduledTaskState },
+    filter: AutomationListFilter & { state?: ScheduledTaskState; q?: string },
     query: ManagementPageQuery
   ) {
     if (scopes.length === 0) return emptyPage(query.limit);
@@ -563,6 +563,10 @@ export class AutomationStore {
     if (filter.sessionId !== undefined) {
       where.push('task.session_id=?');
       params.push(filter.sessionId);
+    }
+    if (filter.q) {
+      where.push("INSTR(LOWER(task.configuration->>'$.name'), LOWER(?)) > 0");
+      params.push(filter.q);
     }
     if (filter.state !== undefined) where.push(caseFilter[filter.state]);
     const source = `FROM workspace_automations task WHERE ${where.join(' AND ')}`;

@@ -13,6 +13,7 @@ import {
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
+import { MarInput } from '@myagentroam/mar-ui/input';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarTag } from '@myagentroam/mar-ui/tag';
@@ -74,6 +75,7 @@ const emit = defineEmits<{
 }>();
 const client = automationClient(props.request);
 const panelTitleId = useId();
+const searchId = useId();
 const msg = (key: string, args?: Record<string, number | string>) =>
   translate(`generated.automation.${key}`, args);
 const sessionContext = computed(() => (props.section === 'history' ? undefined : props.session));
@@ -115,6 +117,16 @@ const canCreate = computed(() =>
     : nodes.value?.some((node) => node.connected && node.supported !== false) === true
 );
 const source = ref<AutomationSource>('all');
+const search = ref('');
+const taskName = ref('');
+function applySearch() {
+  taskName.value = search.value.trim();
+}
+watch(search, (value, _, onCleanup) => {
+  if (!value.trim()) return applySearch();
+  const timer = setTimeout(applySearch, 250);
+  onCleanup(() => clearTimeout(timer));
+});
 const workspace = shallowRef<AutomationScope>();
 const workspaces = shallowRef<AutomationWorkspaceOption[]>([]);
 const page = ref(1);
@@ -151,6 +163,7 @@ const context = computed(() =>
   JSON.stringify([
     props.section,
     mineOnly.value,
+    taskName.value,
     source.value,
     sessionScope.value ?? workspace.value,
     props.mobile === true
@@ -180,7 +193,12 @@ async function load(next: number, reset = false, incremental = props.mobile === 
   }
   const fixedSession = sessionScope.value;
   const target = fixedSession ?? workspace.value;
-  const filters = { mine: mineOnly.value, source: source.value, ...(target ? { target } : {}) };
+  const filters = {
+    ...(taskName.value ? { q: taskName.value } : {}),
+    mine: mineOnly.value,
+    source: source.value,
+    ...(target ? { target } : {})
+  };
   const readContext = context.value;
   const current = () => !read.signal.aborted && readContext === context.value;
   let requestPage = next;
@@ -248,13 +266,17 @@ function closeDetail() {
   editor.value = undefined;
 }
 watch([() => props.section, sessionScope], () => {
+  search.value = '';
+  taskName.value = '';
   source.value = 'all';
   workspace.value = undefined;
 });
+// A delayed name search or a layout change must not dismiss an open editor.
+watch([() => props.section, mineOnly, sessionScope, source, workspace], closeDetail);
+// The creation catalog belongs to the scope instance, even when the pagination key is unchanged.
 watch(
-  [() => props.section, mineOnly, sessionScope, source, workspace],
+  [context, sessionScope],
   () => {
-    closeDetail();
     cancelRefresh();
     listRead?.abort();
     if (props.section === 'history') {
@@ -264,7 +286,6 @@ watch(
   },
   { immediate: true }
 );
-watch(() => props.mobile === true, reload);
 watch(
   () => props.invalidation,
   (change) => {
@@ -448,26 +469,42 @@ watch(
     <template v-else>
       <div
         v-if="!sessionContext"
-        class="schedule-filters"
+        class="schedule-filters mar-management-list"
         role="search"
         :aria-label="msg('filters')"
       >
-        <AutomationWorkspaceFilter
-          v-model="workspace"
-          v-model:source="source"
-          :workspaces="workspaces"
-        />
-        <div v-if="source !== 'chat'" class="scope-filter">
-          <span>{{ msg('taskScope') }}</span>
-          <MarSegmented
-            :label="msg('taskScope')"
-            :model-value="props.ownership ?? 'owned'"
-            :options="[
-              { value: 'owned', label: msg('onlyMine') },
-              { value: 'all', label: msg('allVisible') }
-            ]"
-            @update:model-value="emit('update:ownership', $event)"
+        <div class="schedule-scopes">
+          <AutomationWorkspaceFilter
+            v-model="workspace"
+            v-model:source="source"
+            :workspaces="workspaces"
           />
+          <div v-if="source !== 'chat'" class="scope-filter">
+            <span>{{ msg('taskScope') }}</span>
+            <MarSegmented
+              :label="msg('taskScope')"
+              :model-value="props.ownership ?? 'owned'"
+              :options="[
+                { value: 'owned', label: msg('onlyMine') },
+                { value: 'all', label: msg('allVisible') }
+              ]"
+              @update:model-value="emit('update:ownership', $event)"
+            />
+          </div>
+        </div>
+        <div class="mar-resource-filters">
+          <div class="mar-filter-field">
+            <label :for="searchId">{{ $t('common.filterLabel', { label: msg('name') }) }}</label>
+            <MarInput
+              :id="searchId"
+              v-model="search"
+              clearable
+              :maxlength="160"
+              :clear-icon="marIcon('clear-input')"
+              :placeholder="msg('searchTasks')"
+              @keydown.enter="!$event.isComposing && applySearch()"
+            />
+          </div>
         </div>
       </div>
       <div class="schedule-toolbar">
@@ -507,7 +544,17 @@ watch(
       </div>
       <template v-else>
         <p v-if="!tasks.length && listComplete" class="panel-empty">
-          {{ msg(chatScope ? 'emptyChat' : sessionContext ? 'emptySessionTasks' : 'emptyTasks') }}
+          {{
+            msg(
+              taskName
+                ? 'noMatchingTasks'
+                : chatScope
+                  ? 'emptyChat'
+                  : sessionContext
+                    ? 'emptySessionTasks'
+                    : 'emptyTasks'
+            )
+          }}
         </p>
         <ul v-else-if="tasks.length" class="cards" :aria-label="msg('tasks')" :aria-busy="loading">
           <AutomationCard
@@ -680,10 +727,23 @@ watch(
   max-inline-size: 1560px;
 }
 .schedule-filters {
+  display: grid;
+  gap: 12px;
+}
+.schedule-scopes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+}
+.schedule-filters .mar-filter-field {
+  align-items: center;
+  gap: 6px;
+}
+.mar-filter-field > label {
+  font-size: var(--mar-font-size-detail);
+  font-weight: inherit;
+  white-space: nowrap;
 }
 .scope-filter {
   display: flex;

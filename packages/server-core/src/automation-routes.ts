@@ -32,6 +32,7 @@ const filters = scope.partial().extend({
   source: z.enum(['work', 'chat']).optional(),
   mine: z.enum(['true', 'false']).optional(),
   sessionId: z.string().min(1).max(512).optional(),
+  q: z.string().trim().max(160).optional(),
   state: scheduledTaskStateSchema.optional(),
   taskId: taskId.optional()
 });
@@ -308,6 +309,7 @@ export function registerAutomationRoutes(options: Options): void {
           workspaces,
           {
             ...conditions,
+            ...(query.q ? { q: query.q } : {}),
             ...(query.state === undefined ? {} : { state: query.state })
           },
           page

@@ -171,6 +171,7 @@ export function automationClient(request: AutomationRequest) {
     list: (
       filters: {
         mine: boolean;
+        q?: string;
         page: number;
         source?: AutomationSource;
         target?: AutomationScope & { sessionId?: string };
@@ -186,7 +187,7 @@ export function automationClient(request: AutomationRequest) {
           workspaces?: AutomationWorkspaceOption[];
         }
       >(
-        `${tasks}${query({ ...filters.target, source: filters.source === 'all' ? undefined : filters.source, mine: filters.mine, page: String(filters.page) })}`,
+        `${tasks}${query({ ...filters.target, q: filters.q, source: filters.source === 'all' ? undefined : filters.source, mine: filters.mine, page: String(filters.page) })}`,
         {
           signal
         }

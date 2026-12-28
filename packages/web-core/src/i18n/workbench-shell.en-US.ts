@@ -196,6 +196,8 @@ export const workbenchShellEnUS = {
       close: 'Close',
       cancel: 'Cancel',
       noUpcoming: 'No upcoming trigger',
+      searchTasks: 'Enter a task name',
+      noMatchingTasks: 'No matching tasks. Try another name or change the filters.',
       emptyTasks: 'No automations to show.',
       emptySessionTasks: 'No automations for this session.',
       emptyHistory: 'No execution records in this scope.',

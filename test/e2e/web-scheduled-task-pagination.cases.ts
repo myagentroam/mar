@@ -2,6 +2,107 @@ import { expect, test } from '@playwright/test';
 import { selectMobileMode } from './support/mobile-mode.js';
 import { json, mockConsoleApi } from './support/web-console-api.js';
 
+test('Automation name search filters all pages and clears on desktop and mobile', async ({
+  page
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.addInitScript(() => localStorage.setItem('mar.theme', 'dark'));
+  await mockConsoleApi(page, 'MANAGED', ['session.schedule'], []);
+  const examples = [
+    ['每日构建检查', '检查主分支最新构建，汇总失败步骤和对应的提交。', 'Web Console'],
+    ['构建产物归档', '整理通过测试的安装包，按平台记录版本号与校验值。', 'Desktop'],
+    ['构建耗时周报', '比较本周与上周的耗时，列出变化最大的三个步骤。', 'CI Tools'],
+    ['夜间构建回归', '运行核心流程的冒烟测试，记录失败用例和复现步骤。', 'Server']
+  ] as const;
+  const data = [
+    ...Array.from({ length: 20 }, (_, i) => [`Review ${i}`, '', 'Project'] as const),
+    ...examples
+  ];
+  const tasks = data.map(([name, objectivePreview, workspaceName], i) => ({
+    id: `task-${i}`,
+    name,
+    objectivePreview,
+    nodeId: 'node-1',
+    nodeName: 'Linux',
+    workspaceId: `workspace-${i}`,
+    workspaceName,
+    sessionId: null,
+    targetKind: 'newSession',
+    enabled: i !== 23,
+    nextRunAt: i === 23 ? null : Date.UTC(2027, 0, 4, 1, 30 * (i - 20)),
+    mine: true,
+    ownerName: 'Alex'
+  }));
+  await page.route(/\/api\/automations(?:\?.*)?$/, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const q = params.get('q') ?? '';
+    const current = Number(params.get('page'));
+    const results = tasks.filter((task) => task.name.includes(q));
+    return json(route, {
+      items: results.slice((current - 1) * 20, current * 20),
+      page: current,
+      pageSize: 20,
+      total: results.length,
+      hasMore: results.length > current * 20,
+      unavailableNodeIds: [],
+      nodes: [{ id: 'node-1', name: 'Linux', connected: true, supported: true }],
+      workspaces: []
+    });
+  });
+  await page.goto('/console');
+  await page.getByRole('button', { name: '进入控制台' }).click();
+  await page.getByRole('button', { name: '自动化', exact: true }).click();
+  const panel = page.getByRole('region', { name: '我的自动化', exact: true });
+  const search = panel.getByRole('textbox', { name: '任务名称：', exact: true });
+  await expect(search).toHaveAttribute('placeholder', '请输入任务名称');
+  const cards = panel.getByRole('list', { name: '任务', exact: true }).getByRole('listitem');
+  await expect(cards).toHaveCount(20);
+  await panel.getByRole('button', { name: '下一页' }).click();
+  await expect(cards).toHaveCount(4);
+  await page.mouse.move(1, 1);
+  await page.screenshot({
+    path: info.outputPath('automation-filter-empty.png'),
+    animations: 'disabled'
+  });
+  const filtered = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/automations' && url.searchParams.get('q') === '构建';
+  });
+  await search.fill('  构建  ');
+  await search.press('Enter');
+  expect(new URL((await filtered).url()).searchParams.get('page')).toBe('1');
+  await expect(cards).toHaveCount(4);
+  await search.fill('未匹配');
+  await expect(panel.getByText(/没有匹配的任务/)).toBeVisible();
+  await search.dispatchEvent('compositionstart');
+  await search.fill('gou');
+  await search.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await search.fill('构建');
+  await search.dispatchEvent('compositionend', { data: '构建' });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await expect(cards).toHaveCount(4);
+    await expect(cards.first()).toContainText('每日构建检查');
+    await expect(search).toHaveValue('构建');
+    await search.blur();
+    await page.mouse.move(1, 1);
+    await page.screenshot({
+      path: info.outputPath(`automation-search-${width}.png`),
+      animations: 'disabled'
+    });
+  }
+  const combined = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname === '/api/automations' && url.searchParams.get('source') === 'work';
+  });
+  await panel.getByRole('radio', { name: '工作', exact: true }).click();
+  expect(new URL((await combined).url()).searchParams.get('q')).toBe('构建');
+  await search.focus();
+  await panel.locator('.mar-filter-field .mar-ui-input__clear').click();
+  await expect(cards).toHaveCount(20);
+  await expect(panel.getByRole('radio', { name: '工作', exact: true })).toBeChecked();
+});
+
 test('Scheduled task cards replace desktop pages and append mobile pages with retry', async ({
   page
 }) => {

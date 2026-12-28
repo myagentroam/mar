@@ -189,6 +189,8 @@ export const workbenchShellZhCN = {
       close: '关闭',
       cancel: '取消',
       noUpcoming: '没有后续触发',
+      searchTasks: '请输入任务名称',
+      noMatchingTasks: '没有匹配的任务，试试其他名称或调整筛选条件。',
       emptyTasks: '暂无可显示的自动化。',
       emptySessionTasks: '此会话暂无自动化。',
       emptyHistory: '此范围暂无执行记录。',

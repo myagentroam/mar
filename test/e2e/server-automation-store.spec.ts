@@ -270,6 +270,12 @@ test('Server automation owns the cursor, revision and deletion without a Node co
       items: [{ id: task.id, targetKind: 'newSession' }]
     });
     expect(await store.taskPage([scope], { ownerUserId: 2 }, page)).toMatchObject({ total: 0 });
+    for (const q of ['%', '_', '\\']) {
+      expect(await store.taskPage([scope], { q }, page)).toMatchObject({ total: 0 });
+    }
+    expect(await store.taskPage([scope], { q: 'ask', ownerUserId: 2 }, page)).toMatchObject({
+      total: 0
+    });
     expect(await store.due(now, 10)).toEqual([task]);
     expect(await store.due(now, 10, [scope.nodeId])).toEqual([]);
     expect(await store.nextWake([scope.nodeId])).toBeNull();

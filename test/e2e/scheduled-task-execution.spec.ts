@@ -323,7 +323,7 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
         }
       })
     );
-    const taskPage = async (page: number) =>
+    const taskPage = async (page: number, q = '') =>
       await read<{
         items: { id: string; offline: boolean }[];
         page: number;
@@ -333,7 +333,7 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
         nodes: { id: string; supported: boolean }[];
       }>(
         await request.get('/api/automations', {
-          params: { ...scope, sessionId, page, limit: 1 }
+          params: { ...scope, sessionId, page, limit: 1, ...(q && { q }) }
         })
       );
     const [firstId, secondId] = [a.id, b.id].sort();
@@ -352,6 +352,14 @@ test('Scheduled tasks run through the real Server, Node and execution history', 
       total: 2,
       hasMore: false
     });
+    const secondName = secondId === a.id ? 'aTeR' : 'uE t';
+    expect(await taskPage(1, ` ${secondName} `)).toMatchObject({
+      items: [{ id: secondId }],
+      total: 1,
+      hasMore: false
+    });
+    expect(await taskPage(1, 'revised instruction')).toMatchObject({ items: [], total: 0 });
+    expect(await taskPage(1, '   ')).toMatchObject({ total: 2 });
     const history = async () =>
       await read<{
         page: number;

@@ -103,6 +103,38 @@ function deferred<T>() {
 }
 
 describe('Automations workbench', () => {
+  it('resets task search, ignores late results and keeps the ownership filter', async () => {
+    const slow = deferred<ReturnType<typeof taskPage>>();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(taskPage([task]))
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(taskPage([]))
+      .mockResolvedValueOnce(taskPage([task]));
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine', ownership: 'all' });
+    try {
+      await flushComponent();
+      const search = view.findAll('MarInput')[0]!;
+      await trigger(search, 'onUpdate:modelValue', ' Task ');
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      const params = new URL(request.mock.calls[1]![0], 'https://example.org').searchParams;
+      expect(Object.fromEntries(params)).toMatchObject({ mine: 'false', q: 'Task', page: '1' });
+      await trigger(search, 'onUpdate:modelValue', 'missing');
+      await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+      expect(request.mock.calls[1]![1].signal.aborted).toBe(true);
+      slow.resolve(taskPage([task]));
+      await flushComponent();
+      expect(view.findAll('h3')).toHaveLength(0);
+      expect(view.findAll('p').map(textContent).join(' ')).toContain('No matching tasks');
+      await trigger(search, 'onUpdate:modelValue', '');
+      await flushComponent();
+      expect(request.mock.calls[3]![0]).not.toContain('q=');
+      expect(view.findAll('h3').map(textContent)).toEqual(['Task A']);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('labels task states independently of the displayed next execution time', async () => {
     const nextRunAt = new Date(2028, 1, 29, 0, 5, 42).getTime();
     const request = vi.fn().mockResolvedValue(
@@ -320,6 +352,22 @@ describe('Automations workbench', () => {
       expect(button(taskView, 'Save').props.disabled).toBe(true);
     } finally {
       taskView.unmount();
+    }
+  });
+
+  it('refreshes the creation catalog when reopening the same session scope', async () => {
+    const request = vi.fn().mockResolvedValue(taskPage([]));
+    const props = reactive({ request, section: 'mine', session: sessionContext });
+    const view = renderComponent(AutomationsPanel, props);
+    try {
+      await flushComponent();
+      expect(button(view, 'New automation').props.disabled).toBe(false);
+      props.session = { ...sessionContext, scope: { ...sessionContext.scope } };
+      await flushComponent();
+      expect(button(view, 'New automation').props.disabled).toBe(false);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      view.unmount();
     }
   });
 
