@@ -8,6 +8,35 @@ if (process.isMainFrame) {
     if (window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true })))
       location.reload();
   });
+  function grant(value: true | string) {
+    ipcRenderer.send('desktop:link-activation', value);
+    setTimeout(() => ipcRenderer.send('desktop:link-activation', false), 0);
+  }
+  // The preview command is not permission to open arbitrary external links.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (
+        !event.isTrusted ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey === event.metaKey ||
+        !event.shiftKey ||
+        event.key.toLowerCase() !== 'v'
+      )
+        return;
+      // Only the file editor and its read-only fallback override paste as plain text.
+      const target = event.composedPath()[0];
+      if (target instanceof HTMLElement) {
+        if (target.matches('input, textarea:not(.file-text-preview[readonly]), select')) return;
+        if (target.isContentEditable && !target.closest('.file-preview-content-code .cm-content'))
+          return;
+      }
+      grant('preview');
+    },
+    true
+  );
   function activate(event: MouseEvent) {
     if (!event.isTrusted || event.button > 1) return;
     const path = event.composedPath();
@@ -17,11 +46,7 @@ if (process.isMainFrame) {
     );
     if ((event.type === 'mouseup') !== (terminal && event.detail > 0)) return;
     const link = path.find((node) => node instanceof HTMLAnchorElement);
-    ipcRenderer.send(
-      'desktop:link-activation',
-      link instanceof HTMLAnchorElement ? link.href : true
-    );
-    setTimeout(() => ipcRenderer.send('desktop:link-activation', false), 0);
+    grant(link instanceof HTMLAnchorElement ? link.href : true);
   }
   window.addEventListener('mouseup', activate, true);
   window.addEventListener('click', activate, true);

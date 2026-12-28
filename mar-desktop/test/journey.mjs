@@ -1,3 +1,4 @@
+import { checkPreviewHandoff, checkPreviewCleanup } from './preview-handoff.mjs';
 import { _electron, expect } from '@playwright/test';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -264,64 +265,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     }
   }
   await checkExternal(page, 'https://example.org/docs?q=desktop#start');
-  await client.evaluate(({ dialog }) => {
-    globalThis.originalPrompt = dialog.showMessageBoxSync;
-    globalThis.externalPrompts = 0;
-    dialog.showMessageBoxSync = () => ++globalThis.externalPrompts;
-  });
-  try {
-    for (const kind of ['markdown', 'html', 'site']) {
-      const preview = await page.evaluate((kind) => {
-        const w = window.open('', kind === 'site' ? '_blank' : 'mar-' + kind + '-preview:linked');
-        w.opener = null;
-        w.focus();
-        window.pendingPreview = w;
-        return (
-          location.origin +
-          (kind === 'site'
-            ? '/api/nodes/n/conversations/w/html-preview/example.html?q=1&__mar_preview=' +
-              'b'.repeat(64) +
-              '#part'
-            : '/console?standaloneFile=1&nodeId=n&workspaceId=w&path=doc.' +
-              (kind === 'html' ? 'html' : 'md') +
-              '&' +
-              kind +
-              'Preview=1#preview=' +
-              'a'.repeat(64))
-        );
-      }, kind);
-      const visible = await client.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some(
-          (win) => win.isVisible() && ['', 'about:blank'].includes(win.webContents.getURL())
-        )
-      );
-      await page.evaluate((url) => window.pendingPreview.location.replace(url), preview);
-      await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(preview);
-      await expect.poll(() => page.evaluate(() => window.pendingPreview.closed)).toBe(true);
-      assert.equal(visible, false);
-    }
-    const direct = await page.evaluate(() => {
-      const url =
-        location.origin +
-        '/console?standaloneFile=1&markdownPreview=1&nodeId=n&workspaceId=w&path=other.md#preview=' +
-        'c'.repeat(64);
-      const link = document.createElement('a');
-      link.href = url;
-      link.target = '_blank';
-      link.id = 'direct-preview';
-      link.textContent = 'Direct preview';
-      document.body.append(link);
-      return url;
-    });
-    await page.locator('#direct-preview').click({ timeout: 2500 });
-    await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(direct);
-    await page.locator('#direct-preview').evaluate((el) => el.remove());
-    assert.equal(await client.evaluate(() => globalThis.externalPrompts), 0);
-  } finally {
-    await client.evaluate(({ dialog }) => {
-      dialog.showMessageBoxSync = globalThis.originalPrompt;
-    });
-  }
+  await checkPreviewHandoff(client, page);
   const opened = client.context().waitForEvent('page', { timeout: 5000 });
   await page.evaluate(() => {
     const w = window.open('', 'mar-file-preview');
@@ -334,50 +278,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await child.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
   assert.equal(await child.evaluate(() => typeof window.marDesktop), 'undefined');
   await reveal(child, true);
-  // A browser failure must not silently load a ticket in another Desktop window.
-  await client.evaluate(({ shell, dialog }) => {
-    globalThis.restoreBrowser = [shell.openExternal, dialog.showErrorBox];
-    globalThis.browserFailures = 0;
-    shell.openExternal = async () => {
-      throw new Error('No browser');
-    };
-    dialog.showErrorBox = () => {
-      globalThis.browserFailures++;
-    };
-  });
-  try {
-    await child.evaluate(() => {
-      const w = window.open('', 'mar-markdown-preview:linked');
-      window.pendingPreview = w;
-      w.opener = null;
-      w.location.replace(
-        '/console?standaloneFile=1&markdownPreview=1&nodeId=n&workspaceId=w&path=doc.md#preview=' +
-          'd'.repeat(64)
-      );
-    });
-    await expect.poll(() => client.evaluate(() => globalThis.browserFailures)).toBe(1);
-    await expect.poll(() => child.evaluate(() => window.pendingPreview.closed)).toBe(true);
-  } finally {
-    await client.evaluate(({ shell, dialog }) => {
-      [shell.openExternal, dialog.showErrorBox] = globalThis.restoreBrowser;
-    });
-  }
-  // A reload discards the issuing script before it can dispose of the reservation.
-  const reservations = () =>
-    client.evaluate(
-      ({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().filter((win) =>
-          ['', 'about:blank'].includes(win.webContents.getURL())
-        ).length
-    );
-  const baseline = await reservations();
-  await child.evaluate(() => {
-    const w = window.open('', 'mar-html-preview:linked');
-    w.opener = null;
-  });
-  await expect.poll(reservations).toBe(baseline + 1);
-  await child.reload();
-  await expect.poll(reservations, { timeout: 1500 }).toBe(baseline);
+  await checkPreviewCleanup(client, child);
   await checkExternal(child, 'http://example.org/guide');
   await child.evaluate(() =>
     window.addEventListener('mar-open-standalone-file', (event) => event.preventDefault())

@@ -91,6 +91,7 @@ export function guardNavigation(
   }
   contents.setWindowOpenHandler(({ url, frameName, postBody }) => {
     const activated = activation === true || activation === url;
+    const previewAllowed = !postBody && (activated || activation === 'preview');
     activation = false;
     const blank = url === 'about:blank' || url === '';
     if (!inside(address, contents.getURL()) || (!blank && !inside(address, url))) {
@@ -102,21 +103,21 @@ export function guardNavigation(
       return { action: 'deny' };
     }
     if (!blank && browserPreview(address, url)) {
-      if (activated && !postBody) openBrowser(url);
+      if (previewAllowed) openBrowser(url);
       return { action: 'deny' };
     }
-    return {
-      action: 'allow',
-      overrideBrowserWindowOptions: {
-        autoHideMenuBar: true,
-        show: !blank && !fileWindow(frameName),
-        webPreferences: {
-          ...isolated,
-          session: contents.session,
-          preload: join(__dirname, fileWindow(frameName) ? 'file.cjs' : 'external.cjs')
-        }
+    // Always overwrite this option, including false: window features are untrusted.
+    const options = {
+      marPreviewAllowed: blank && previewAllowed,
+      autoHideMenuBar: true,
+      show: !blank && !fileWindow(frameName),
+      webPreferences: {
+        ...isolated,
+        session: contents.session,
+        preload: join(__dirname, fileWindow(frameName) ? 'file.cjs' : 'external.cjs')
       }
     };
+    return { action: 'allow', overrideBrowserWindowOptions: options };
   });
   contents.on('did-create-window', (win, details) => {
     const kind = details.frameName.startsWith('mar-html-preview')
@@ -137,7 +138,12 @@ export function guardNavigation(
           return;
         }
         event.preventDefault();
-        openBrowser(event.url);
+        if (
+          'marPreviewAllowed' in details.options &&
+          details.options.marPreviewAllowed === true &&
+          !details.postBody
+        )
+          openBrowser(event.url);
         win.close();
       });
     }
