@@ -83,6 +83,7 @@ export class ClaudeUsageNormalizer {
 
 export interface ClaudeToolResultMetadata {
   readonly agentId?: string;
+  readonly asyncLaunched?: true;
   readonly task_id?: string;
   readonly task_type?: string;
 }
@@ -143,6 +144,7 @@ export function extractClaudeToolResults(message: Record<string, unknown>): read
     const taskId = boundedId(fields?.task_id);
     const taskType = boundedId(fields?.task_type);
     const claudeResult: ClaudeToolResultMetadata = {
+      ...(fields?.status === 'async_launched' ? { asyncLaunched: true } : {}),
       ...(agentId === undefined ? {} : { agentId }),
       ...(taskId === undefined ? {} : { task_id: taskId }),
       ...(taskType === undefined ? {} : { task_type: taskType })

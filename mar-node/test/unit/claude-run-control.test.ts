@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEnvelope } from '../../../packages/protocol/src/index.js';
+import { ClaudeBackgroundAgents } from '../../src/runner/claude/background-agents.js';
 import { ClaudeAgentSdkAdapter } from '../../src/runner/claude/claude-agent-sdk.js';
 import { NodeConnector } from '../../src/connector.js';
 import { NodeDatabase } from '../../src/database.js';
@@ -35,8 +36,62 @@ function temporaryWorkspace(): string {
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const directory of temporaryWorkspaces.splice(0))
     rmSync(directory, { recursive: true, force: true });
+});
+
+describe('Claude background agent activity', () => {
+  function fixture() {
+    const publish = vi.fn();
+    const agents = new ClaudeBackgroundAgents(publish);
+    const task = { task_id: 'child', run_id: '02', task_type: 'local_agent' };
+    const send = (subtype: string, fields: Record<string, unknown>) =>
+      agents.observe({ type: 'system', subtype, ...fields } as never);
+    const start = (fields: Record<string, unknown> = {}) =>
+      send('task_started', { ...task, is_backgrounded: true, tool_use_id: 'spawn', ...fields });
+    const snapshot = (...tasks: unknown[]) => send('background_tasks_changed', { tasks });
+    return { agents, publish, task, send, start, snapshot };
+  }
+  it.each(['ambient', 'skip_transcript'])(
+    'excludes %s agents without needing a later snapshot',
+    (flag) => {
+      const { agents, start, send } = fixture();
+      send('session_state_changed', { state: 'running' });
+      start({ [flag]: true });
+      expect(agents.pending).toBe(false);
+    }
+  );
+  it('does not resurrect a removed agent from a late start or receipt', () => {
+    const { agents, task, start, snapshot } = fixture();
+    snapshot(task);
+    snapshot();
+    start();
+    expect(agents.receipt('child', 'spawn', true)).toBe('INTERRUPTED');
+    expect(agents.pending).toBe(false);
+  });
+  it('keeps a resumed run alive across old notifications and closes the previous card', () => {
+    const { agents, start, publish, send, task } = fixture();
+    start();
+    agents.receipt('child', 'spawn', true);
+    start({ run_id: '03', tool_use_id: 'resume' });
+    send('task_notification', { ...task, status: 'completed' });
+    expect(agents.pending).toBe(true);
+    expect(publish).toHaveBeenCalledExactlyOnceWith('spawn', 'INTERRUPTED');
+    expect(agents.receipt('child', 'resume', true)).toBe('IN_PROGRESS');
+    expect(agents.receipt('child', 'spawn', true)).toBe('INTERRUPTED');
+    send('task_notification', { ...task, run_id: '03', status: 'completed' });
+    expect(publish).toHaveBeenLastCalledWith('resume', 'COMPLETED');
+  });
+  it('keeps terminal notifications authoritative across stale snapshots', () => {
+    const { agents, start, task, send, snapshot } = fixture();
+    start();
+    send('task_notification', { ...task, status: 'failed' });
+    snapshot({ ...task, ambient: true });
+    snapshot(task);
+    expect(agents.pending).toBe(false);
+    expect(agents.receipt('child', 'spawn', true)).toBe('FAILED');
+  });
 });
 
 describe('Claude Run queue and lifecycle', () => {
@@ -477,6 +532,178 @@ describe('Claude Run queue and lifecycle', () => {
     expect(internals.runtime.getRun(active.id)).toMatchObject({ status: 'RUNNING', startedAt });
     connector.stop();
   });
+
+  it.each([
+    { status: 'completed', end: 'review' },
+    { status: 'failed', end: 'review' },
+    { status: 'stopped', end: 'review' },
+    { status: 'completed', end: 'idle' },
+    { status: 'completed', end: 'eof' },
+    { status: 'completed', end: 'restart-eof' },
+    { status: 'completed', end: 'error' }
+  ])(
+    'keeps Claude alive through background agent $status and parent $end',
+    async ({ status, end }) => {
+      vi.stubEnv('HOME', temporaryWorkspace());
+      const stream = pendingStream();
+      const close = vi.spyOn(stream, 'close');
+      const task = { task_id: 'child', task_type: 'local_agent', run_id: '02' };
+      const result = { type: 'result', subtype: 'success' };
+      const peer = { task_id: 'peer', task_type: 'local_agent' };
+      const frames = [
+        ...(end === 'idle'
+          ? [{ type: 'system', subtype: 'session_state_changed', state: 'running' }]
+          : []),
+        {
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'tool_use', id: 'spawn', name: 'Agent', input: { description: 'Audit' } }
+            ]
+          }
+        },
+        {
+          type: 'system',
+          subtype: 'task_started',
+          ...task,
+          tool_use_id: 'spawn',
+          is_backgrounded: true
+        },
+        { type: 'system', subtype: 'background_tasks_changed', tasks: [task, peer] },
+        {
+          type: 'user',
+          tool_use_result:
+            status === 'failed' ? undefined : { status: 'async_launched', agentId: 'child' },
+          message: { content: [{ type: 'tool_result', tool_use_id: 'spawn', content: 'Launched' }] }
+        },
+        result,
+        {
+          type: 'assistant',
+          parent_tool_use_id: 'spawn',
+          message: {
+            content: [
+              { type: 'text', text: 'private child summary' },
+              { type: 'tool_use', id: 'hidden', name: 'Read', input: {} }
+            ]
+          }
+        },
+        { type: 'system', subtype: 'task_notification', ...task, run_id: '01', status: 'failed' },
+        {
+          type: 'system',
+          subtype: 'task_notification',
+          ...task,
+          status,
+          summary: 'private child summary'
+        },
+        {
+          type: 'system',
+          subtype: 'background_tasks_changed',
+          tasks: [peer]
+        },
+        result,
+        { type: 'system', subtype: 'task_notification', task_id: 'peer', status: 'completed' },
+        {
+          type: 'system',
+          subtype: 'background_tasks_changed',
+          tasks: [
+            { task_id: 'shell', task_type: 'local_bash' },
+            { task_id: 'ambient', task_type: 'local_agent', ambient: true }
+          ]
+        },
+        {
+          type: 'tool_progress',
+          tool_use_id: 'spawn',
+          tool_name: 'Agent',
+          parent_tool_use_id: null,
+          elapsed_time_seconds: 5
+        },
+        ...(end === 'restart-eof' ? [{ type: 'system', subtype: 'init' }] : []),
+        ...(end === 'idle' || end === 'restart-eof'
+          ? []
+          : [
+              {
+                type: 'assistant',
+                message: { content: [{ type: 'text', text: 'Review finished' }] }
+              }
+            ]),
+        ...(end === 'error'
+          ? [{ type: 'result', subtype: 'error_during_execution', is_error: true }]
+          : end === 'review'
+            ? [result]
+            : []),
+        ...(end === 'idle' || end === 'restart-eof'
+          ? [{ type: 'system', subtype: 'session_state_changed', state: 'idle' }]
+          : [])
+      ];
+      let index = 0;
+      stream.next = async () =>
+        index < frames.length
+          ? { done: false, value: { ...frames[index++], session_id: 'native-1' } as never }
+          : { done: true, value: undefined };
+      const connector = new NodeConnector({
+        reconnect: false,
+        capabilities: capabilities(),
+        database: preparedDatabase(),
+        claudeClient: new ClaudeAgentSdkAdapter(bindings(() => stream))
+      });
+      attachSocket(connector);
+      const { runtime, runEventService } = connector as unknown as {
+        runtime: NodeRuntimeState;
+        runEventService: { emit(...args: unknown[]): void };
+      };
+      const emitted = vi.spyOn(runEventService, 'emit');
+      try {
+        const session = runtime.createAgentSession({
+          workspaceId: 'workspace-1',
+          runner: 'claude-code',
+          cwd: '/workspace'
+        });
+        const run = runtime.createMessageRun({
+          sessionId: session.id,
+          clientMessageId: 'audit',
+          content: 'Review'
+        }).run;
+        receive(
+          connector,
+          createEnvelope('run.start', {
+            runId: run.id,
+            sessionId: session.id,
+            runner: 'claude-code',
+            input: 'Review',
+            cwd: '/workspace'
+          })
+        );
+        await eventually(() => close.mock.calls.length > 0);
+        const events = emitted.mock.calls;
+        const items = events
+          .filter(([, type]) => type === 'conversation.item')
+          .map(([, , item]) => item as { kind: string; status: string });
+        if (end !== 'idle' && end !== 'restart-eof')
+          expect(JSON.stringify(items)).toContain('Review finished');
+        expect(JSON.stringify(items)).not.toContain('private child summary');
+        expect(
+          items.filter((item) => item.kind === 'tool_call').map((item) => item.status)
+        ).toEqual([
+          'IN_PROGRESS',
+          'IN_PROGRESS',
+          status === 'completed' ? 'COMPLETED' : status === 'failed' ? 'FAILED' : 'INTERRUPTED'
+        ]);
+        const failed = end.endsWith('eof') || end === 'error';
+        expect(
+          events
+            .filter(([, type]) => type === 'run.completed' || type === 'run.failed')
+            .map(([, type]) => type)
+        ).toEqual([failed ? 'run.failed' : 'run.completed']);
+        expect(events.filter(([, type]) => type === 'turn.completed')).toHaveLength(
+          end.endsWith('eof') ? 0 : 1
+        );
+        expect(runtime.activeWorkspaceLeaseCount()).toBe(0);
+        expect(close).toHaveBeenCalledOnce();
+      } finally {
+        await connector.stop();
+      }
+    }
+  );
 
   it('settles the Run and releases its lease when the SDK stream remains open after result', async () => {
     const database = preparedDatabase();

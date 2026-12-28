@@ -1,3 +1,4 @@
+import { ClaudeBackgroundAgents } from './background-agents.js';
 import { claudeAssistantBlocks, extractClaudeThinkingText } from './conversation-parser.js';
 import { ClaudeUsageNormalizer } from './tool-normalizer.js';
 import type {
@@ -234,6 +235,18 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
     const toolKinds = new Map<string, PublicConversationItem['kind']>();
     const toolInputs = new Map<string, { name: string; input: unknown; inputTruncated: boolean }>();
     const knownSubagents = new Map<string, string>();
+    const agents = new ClaudeBackgroundAgents((toolId, status) =>
+      this.host.emitItem(runId, {
+        itemId: boundedConversationItemId('claude-tool', toolId),
+        kind: 'tool_call',
+        status,
+        payload: {
+          progressLabel: null,
+          errorCode: status === 'FAILED' ? 'TOOL_EXECUTION_FAILED' : null
+        },
+        merge: true
+      })
+    );
     const usage = new ClaudeUsageNormalizer(
       runId,
       (value) => this.host.emit(runId, 'run.usage', value),
@@ -248,6 +261,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
     ) => {
       if (terminal) return;
       terminal = true;
+      agents.finish();
       const projected =
         status === 'FAILED'
           ? runnerErrorProjection(failure ?? eventPayload, fallbackCode)
@@ -276,6 +290,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
       handle?.cancel();
     };
     try {
+      let pendingSuccess: (() => void) | undefined;
       const responseLatency = new ResponseLatencyTracker();
       const generationTiming = new GenerationTimingTracker();
       const finalOutputTokens = new Map<string, number>();
@@ -395,6 +410,26 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
           }
           const mainTask =
             record.parent_tool_use_id === undefined || record.parent_tool_use_id === null;
+          // A new main response supersedes any deferred result from the launch turn.
+          if (
+            mainTask &&
+            (message.type === 'assistant' ||
+              message.type === 'stream_event' ||
+              (message.type === 'system' && message.subtype === 'init'))
+          )
+            pendingSuccess = undefined;
+          if (mainTask && message.type === 'system') {
+            agents.observe(message);
+            if (
+              message.subtype === 'session_state_changed' &&
+              message.state === 'idle' &&
+              !agents.pending &&
+              pendingSuccess
+            ) {
+              pendingSuccess();
+              return;
+            }
+          }
           if (mainTask && contextCompactionItemId === undefined && message.type === 'system') {
             if (message.subtype === 'status') {
               if (message.status === 'compacting' && pendingCompactId === undefined) {
@@ -487,13 +522,13 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
               observeResponse(responseMessageId, event?.type === 'content_block_delta');
             }
           }
-          if (record.type === 'assistant') {
+          // Sidechain usage is tracked above, but its private messages are not parent output.
+          if (mainTask && record.type === 'assistant') {
             const snapshotMessage = record.message as Record<string, unknown> | undefined;
             const snapshotId =
               typeof snapshotMessage?.id === 'string' ? snapshotMessage.id : undefined;
             const snapshotUsage = snapshotMessage?.usage as Record<string, unknown> | undefined;
             if (
-              mainTask &&
               snapshotId !== undefined &&
               typeof snapshotUsage?.output_tokens === 'number' &&
               (completedMessages.has(snapshotId) ||
@@ -508,10 +543,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
               record
             )) {
               const text = extractClaudeText(blockRecord);
-              if (
-                mainTask &&
-                (text.length > 0 || extractClaudeThinkingText(blockRecord).length > 0)
-              )
+              if (text.length > 0 || extractClaudeThinkingText(blockRecord).length > 0)
                 observeResponse(
                   typeof (record.message as Record<string, unknown> | undefined)?.id === 'string'
                     ? ((record.message as Record<string, unknown>).id as string)
@@ -556,7 +588,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
                 });
               }
               for (const tool of extractClaudeToolUses(blockRecord)) {
-                const latencyMs = mainTask ? responseLatency.toolStarted(tool.id) : undefined;
+                const latencyMs = responseLatency.toolStarted(tool.id);
                 if (latencyMs !== undefined)
                   this.host.emit(runId, 'run.performance', { latencyMs });
                 if (tool.name === 'AskUserQuestion') {
@@ -610,7 +642,11 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
               }
             }
           }
-          if (record.type === 'tool_progress' && typeof record.tool_use_id === 'string') {
+          if (
+            mainTask &&
+            record.type === 'tool_progress' &&
+            typeof record.tool_use_id === 'string'
+          ) {
             const kind = toolKinds.get(record.tool_use_id);
             if (kind === 'tool_call') {
               const elapsed =
@@ -661,10 +697,23 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
                 tool.inputTruncated,
                 result.truncated ? 'HEAD' : undefined
               );
+              // After the launch receipt, only task events may advance this card.
+              if (normalized.payload.subagentOperation === 'START') {
+                toolKinds.delete(result.toolUseId);
+                toolInputs.delete(result.toolUseId);
+              }
               this.host.emitItem(runId, {
                 itemId: boundedConversationItemId('claude-tool', result.toolUseId),
                 kind,
-                status: result.failed ? 'FAILED' : 'COMPLETED',
+                status: result.failed
+                  ? 'FAILED'
+                  : normalized.payload.subagentOperation === 'START'
+                    ? agents.receipt(
+                        result.claudeResult?.agentId,
+                        result.toolUseId,
+                        result.claudeResult?.asyncLaunched === true
+                      )
+                    : 'COMPLETED',
                 payload:
                   kind === 'command_execution'
                     ? normalized.payload
@@ -679,7 +728,7 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
               });
             }
           }
-          if (record.type === 'result') {
+          if (mainTask && record.type === 'result') {
             const nativeTtft = [record.ttft_ms, record.ttft_stream_ms].find(
               (value): value is number =>
                 typeof value === 'number' &&
@@ -692,19 +741,21 @@ export class ClaudeManagedRunController<TAttachment extends ClaudeRunnerImageAtt
             const subtype = typeof record.subtype === 'string' ? record.subtype : 'unknown';
             const completedNativeSessionId =
               this.runner.execution.runs.get(runId)?.nativeSessionId ?? nativeSessionId;
-            this.host.emit(runId, 'turn.completed', {
-              subtype
-            });
-            // The SDK input stays open for control until this result. Settle the
-            // Execution here rather than holding the WorkspaceLease until stream closure.
-            finish(
-              subtype === 'success' && record.is_error !== true ? 'SUCCEEDED' : 'FAILED',
-              subtype === 'success' && record.is_error !== true ? 'run.completed' : 'run.failed',
-              { subtype },
-              record
-            );
-            if (completedNativeSessionId !== undefined)
-              void this.host.syncTitle(sessionId, completedNativeSessionId, cwd);
+            const success = subtype === 'success' && record.is_error !== true;
+            const settle = () => {
+              this.host.emit(runId, 'turn.completed', { subtype });
+              finish(
+                success ? 'SUCCEEDED' : 'FAILED',
+                success ? 'run.completed' : 'run.failed',
+                { subtype },
+                record
+              );
+              if (completedNativeSessionId !== undefined)
+                void this.host.syncTitle(sessionId, completedNativeSessionId, cwd);
+            };
+            // Closing the query at an intermediate result kills the agent and its review turn.
+            if (success && agents.pending) pendingSuccess = settle;
+            else settle();
           }
         }
       });
