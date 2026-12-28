@@ -50,6 +50,8 @@ People define goals and constraints, make key decisions, and review outcomes. Ag
 
 ## Work Anywhere
 
+**MAR Desktop (experimental)** is currently available only on Windows x64. On other platforms, use the workbench in your browser.
+
 **Your phone is a way to stay involved, not a development machine you need to configure.** Agents run on your work Nodes; your browser is where you check progress, send guidance, and review results. Mobile access is part of the design, not an afterthought: work should not require sitting in front of the machine doing the execution.
 
 Closing the browser or putting it in the background does not automatically stop an active session on the Node. Use your phone for progress, notifications, files, and short replies; keep complex diffs and long terminal work on desktop. Anywhere access requires connectivity to your self-hosted Server and the relevant Node to be online for live work — it is not offline execution. [Continue from mobile](docs/help/en-US/workbench/mobile.md).
