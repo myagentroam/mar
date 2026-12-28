@@ -67,7 +67,7 @@ export function registerWebSearchRoutes(input: {
           // A JSON parser error may quote the raw upstream body.
           if (error instanceof SyntaxError) return null;
           throw error;
-        })) as { results?: unknown } | null;
+        })) as { results?: unknown; unresponsive_engines?: unknown } | null;
         if (!Array.isArray(body?.results))
           return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
             details: 'The upstream response is not a JSON search result.'
@@ -80,6 +80,19 @@ export function registerWebSearchRoutes(input: {
             url: item.url,
             snippet: typeof item.content === 'string' ? item.content.slice(0, 2_000) : ''
           }));
+        // SearXNG can return HTTP 200 during engine outages. Keep partial hits, but
+        // do not report an incomplete empty search as evidence of no matches.
+        if (results.length === 0) {
+          if (Array.isArray(body.unresponsive_engines) && body.unresponsive_engines.length > 0)
+            return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
+              details:
+                'No usable results were returned and one or more search engines failed. Try again later.'
+            });
+          if (body.results.length > 0)
+            return sendError(reply, 502, 'WEB_SEARCH_UPSTREAM_FAILED', {
+              details: 'The upstream response contained no usable search results.'
+            });
+        }
         return reply.send({ query: query.trim(), results });
       } catch (error) {
         const details = upstreamFailureDetails(error);
@@ -94,7 +107,15 @@ export function registerWebSearchRoutes(input: {
 function isSearchResult(
   item: unknown
 ): item is { url: string; title?: unknown; content?: unknown } {
-  return typeof item === 'object' && item !== null && 'url' in item && typeof item.url === 'string';
+  // Filter before applying the limit: one oversized URL would invalidate the entire Node response.
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    'url' in item &&
+    typeof item.url === 'string' &&
+    item.url.length <= 8192 &&
+    URL.canParse(item.url)
+  );
 }
 
 function upstreamFailureDetails(error: unknown): string | undefined {

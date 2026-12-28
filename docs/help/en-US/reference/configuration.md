@@ -1,6 +1,6 @@
 ---
 title: Configuration Reference
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 ---
 
 # Configuration Reference
@@ -64,6 +64,8 @@ Reopen the dialog to verify the saved settings. Leave the engine selection empty
 If the saved search settings cannot be read, choose new settings or keep the defaults, click **Save**, then try again.
 
 **Selected engines are deployment-wide defaults, not an access allowlist.** An explicit engine or category in a query (such as `!g` or `!images`) may override these defaults. Engines no longer listed are excluded from the default selection. If you selected specific engines, built-in search stops sending queries when the list is unavailable or all selected engines have been removed. Retry when the list is available again or choose other engines. Even if the list fails to load, you can click **Restore defaults** and then **Save** to send future queries to the default engines.
+
+Built-in search reports a failure if an engine fails and no usable results are available, or if all returned links are invalid. This does not mean there are no matching pages. Try again later. If the problem persists, a system administrator can select engines that work on the current network. Results from other engines remain available when some engines fail.
 
 ## Per-conversation storage limits on Linux {#conversation-quota}
 

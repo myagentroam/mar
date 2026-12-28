@@ -42,9 +42,13 @@ describe('Server web search proxy', () => {
         expect(String(url)).toContain('/search?q=MAR+Agent&format=json');
         return new Response(
           JSON.stringify({
+            unresponsive_engines: [['secondary', 'timeout']],
             results: [
               null,
               { url: 42 },
+              { url: 'https://example.test/' + 'x'.repeat(8192) },
+              { url: '  ' },
+              { url: 'not a URL' },
               { title: 'MAR', url: 'https://example.test/page', content: 'summary' }
             ]
           }),
@@ -146,16 +150,29 @@ describe('Server web search proxy', () => {
     });
   });
 
-  it.each(['{}', '<html>upstream service page</html>'])(
-    'rejects an invalid success response (%s) and accepts empty search results on retry',
-    async (body) => {
+  it.each([
+    ['{}', 'The upstream response is not a JSON search result.'],
+    ['{"results":[{"url":"  "}]}', 'The upstream response contained no usable search results.'],
+    ['<html>upstream service page</html>', 'The upstream response is not a JSON search result.'],
+    [
+      '{"results":[{"url":""}],"unresponsive_engines":[["primary","timeout"]]}',
+      'No usable results were returned and one or more search engines failed. Try again later.'
+    ],
+    [
+      '{"results":[],"unresponsive_engines":[["primary","CAPTCHA"],["secondary","suspended"]]}',
+      'No usable results were returned and one or more search engines failed. Try again later.'
+    ]
+  ])(
+    'rejects an invalid or incomplete search response (%s) and accepts empty search results on retry',
+    async (body, details) => {
       const app = Fastify();
       let attempts = 0;
       registerWebSearchRoutes({
         app,
         database: { authenticateNode: async () => ({ id: 'node-1' }) },
         endpoint: 'http://searxng:8080',
-        request: async () => new Response(attempts++ === 0 ? body : '{"results":[]}')
+        request: async () =>
+          new Response(attempts++ === 0 ? body : '{"results":[],"unresponsive_engines":[]}')
       });
       const search = () =>
         app.inject({
@@ -170,7 +187,7 @@ describe('Server web search proxy', () => {
         expect(invalid.json()).toMatchObject({
           error: {
             code: 'WEB_SEARCH_UPSTREAM_FAILED',
-            details: 'The upstream response is not a JSON search result.'
+            details
           }
         });
         const valid = await search();
