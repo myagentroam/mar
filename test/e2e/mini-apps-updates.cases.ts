@@ -211,7 +211,7 @@ test('Manual extension updates keep the approved release through refresh and fai
     await expect(clock).toHaveCount(0);
     await extensions.check();
     await expect(clock).toBeVisible();
-    await expect(launcher.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0);
+    await expect(launcher.getByRole('button', { name: '更多操作', exact: true })).toBeVisible();
   };
   await showExtensions();
   await expect(clock).not.toContainText('1.1.0');
@@ -224,7 +224,17 @@ test('Manual extension updates keep the approved release through refresh and fai
   await expect(upgrade).toBeInViewport();
   await expect(upgrade).toHaveText('1.2.0');
   expect(await clock.evaluate(releaseStyle)).toEqual(settingsStyle);
-  await filter.clear();
+  await launcher.getByRole('button', { name: '更多操作', exact: true }).click();
+  await page.getByRole('menuitem', { name: '进入编辑模式' }).click();
+  await expect(filter).toHaveValue('时钟');
+  await expect(upgrade).toHaveCount(0);
+  await clock.getByRole('button', { name: '工作台时钟的更多操作' }).click();
+  await page.getByRole('menuitem', { name: '更新 1.2.0' }).click();
+  await confirm.getByRole('button', { name: '取消' }).click();
+  await expect(body).toHaveAttribute('data-clock', '1.1.0');
+  await expect(launcher).toBeHidden();
+  await trigger.click();
+  await showExtensions();
   const iconBounds = (await clock.locator('.symbol').boundingBox())!;
   const badgeBounds = (await upgrade.locator('.mar-ui-tag').boundingBox())!;
   expect(badgeBounds.x).toBeLessThan(iconBounds.x + iconBounds.width);
@@ -244,7 +254,9 @@ test('Manual extension updates keep the approved release through refresh and fai
   await showExtensions();
   await expect(clock).toHaveText('工作台时钟');
   await expect(upgrade).toHaveCount(0);
-  await trigger.click();
+  await clock.getByRole('button', { name: '工作台时钟', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '配置' })).toContainText('此应用无需配置');
+  await page.keyboard.press('Escape');
   await expect(launcher).toBeHidden();
   await page.setViewportSize({ width: 1280, height: 820 });
   await publish(newest.draftSnapshotId, newest.draftSnapshotId, 'unpublish');

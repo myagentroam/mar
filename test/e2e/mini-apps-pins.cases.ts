@@ -942,8 +942,13 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(mixedTile).toHaveCount(0);
   await extensions.check();
   await expect(mixedTile).toHaveText('Mixed');
-  await expect(mixedTile.getByRole('button')).toHaveCount(0);
   await expect(mixedTile.getByRole('link')).toHaveCount(0);
+  await mixedTile.getByRole('button', { name: 'Mixed' }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: '配置' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /固定|独立打开|更新|停用/ })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: '扩展详情' }).click();
+  await expect(page.getByRole('dialog', { name: '扩展详情' })).toContainText('当前扩展 1.0.0');
+  await page.keyboard.press('Escape');
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
   await manager.getByRole('button', { name: '我的应用', exact: true }).click();
   await expect(row).toBeVisible();
@@ -981,7 +986,12 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(launcher.getByRole('textbox')).toHaveValue('');
   await expect(mixedTile).toHaveCount(0);
   await expect(launcher.getByRole('status')).toHaveText('此浏览器没有已启用的扩展');
+  await expect(launcher.getByRole('button', { name: '更多操作' })).toHaveCount(0);
   await extensions.press('ArrowLeft');
   await expect(mixedTile.getByRole('link')).toBeVisible();
   await expect(mixedTile.getByRole('button')).toHaveCount(0);
+  await mixedTile.getByRole('link').click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: /停用|更新/ })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: '应用详情' }).click();
+  await expect(details).toContainText('发布版本 1.1.0');
 });

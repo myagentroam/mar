@@ -14,6 +14,7 @@ export const miniAppsZhCN = {
   versionUnavailable: '原版本已不可用，请更新',
   upToDate: '已是最新版本',
   updateFailed: '更新失败，未更改版本选择，请重试。',
+  extensionDetails: '扩展详情',
   enableExtension: '启用扩展',
   previewExtension: '预览扩展',
   startPreview: '开始预览',

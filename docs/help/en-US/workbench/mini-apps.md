@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-28
 ---
 
 # MAR Mini Apps
@@ -11,7 +11,7 @@ When you reopen a widget in the same tab, you can usually pick up where you left
 
 On desktop, drag the top-right or bottom-right corner to resize a widget. You can also press Tab to focus **Resize widget** in the title bar, then use the arrow keys. Your browser remembers the size for that app.
 
-Next to the search field, select **… → Enter edit mode**. Use **…** at the top right of the icon to pin or unpin the app, open it separately, or change its settings. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Pinning and reordering take effect immediately. To open apps normally again, select **… → Exit edit mode** beside the search field. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
+Next to the search field, select **… → Enter edit mode**. Use **…** at the top right of the icon to pin or unpin the app, open it separately, change its settings, or view app details. Drag the pin at the top left to reorder apps, or choose **Move pin up** or **Move pin down** from the menu. Pinning and reordering take effect immediately. To open apps normally again, select **… → Exit edit mode** beside the search field. If your browser supports context menus, you can also right-click an app in the launcher without entering edit mode.
 
 Pinned apps appear first. The desktop rail shows only the first five pins and supports drag and drop. On mobile, pinned apps appear after **MAR Mini Apps** in the top bar. If they don’t all fit, tap **…** at the end to see the full list. Unpinning an app does not disable it.
 
@@ -29,7 +29,11 @@ An extension runs in your signed-in workbench. It can read content, call APIs as
 
 Use **Preview extension** on the Chat card to try a draft you can manage in this tab. Exit at the top right to return to the published version if enabled. Exiting does not undo actions. If the workbench is unusable, open `/console?extensions=off` and turn off the extension in My apps.
 
-The launcher opens on **Apps**. Switch to **Extensions** to find extensions enabled in this browser. Switching sections clears the search and exits edit mode. When an update is available, a badge at the top right of the icon shows the new version. Check the source and version, then select the badge and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
+The launcher opens on **Apps**. Switch to **Extensions** to find extensions enabled in this browser. Switching sections clears the search and exits edit mode. Select an extension icon to open its settings.
+
+Select **… → Enter edit mode** beside the search field, then **…** on an extension icon to change settings, view extension details, or apply an available update. You can also right-click the icon. To disable or re-enable an extension, go to **Settings → My apps**.
+
+Outside edit mode, when an update is available, a badge at the top right of the icon shows the new version. Check the source and version, then select the badge and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
 
 A red exclamation mark above **MAR Bot** means you have unread notifications. The blue number shows how many tasks are running. Select the exclamation mark or the robot to see the unread count and notification list. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides both indicators. The robot still opens unread notifications, or shows usage when none remain.
 

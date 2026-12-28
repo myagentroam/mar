@@ -9,6 +9,7 @@ import { MarPopover } from '@myagentroam/mar-ui/popover';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
+import { MarMessageBox } from '../../service/message-box-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import {
@@ -99,31 +100,38 @@ const label = (a: MiniAppSummary, group: readonly MiniAppSummary[] = launchable.
       : '')
   );
 };
-const matches = computed(() =>
-  [...pins.value, ...launchable.value.filter((a) => a.pinOrder === null)]
-    .filter(matchesSearch)
-    .map((app) => {
-      const name = label(app);
-      const caption = name === app.published?.name ? (app.published.shortName ?? name) : name;
-      const hint = app.indicator?.title || (caption !== name ? name : null);
-      return { app, name, caption, hint };
-    })
-);
-
-const extensionRows = computed(() =>
-  enabledExtensions.value.filter(matchesSearch).map((app) => {
-    const state = stateOf(app.appId);
-    return {
-      app,
-      name: label(app, enabledExtensions.value),
-      update: app.extensionUpdate && versions(app).latest,
-      notice:
-        releaseNotice(app) ??
-        (state === 'skipped' || state === 'previewing'
-          ? t('miniApps.extensionState.' + state)
-          : undefined)
-    };
-  })
+// Both sections share menu handling, but only app tiles can participate in pin ordering.
+type Tile = {
+  app: MiniAppSummary;
+  name: string;
+  caption?: string;
+  hint?: string | null;
+  update?: string | undefined;
+  notice?: string | undefined;
+};
+const tiles = computed<Tile[]>(() =>
+  inApps.value
+    ? [...pins.value, ...launchable.value.filter((a) => a.pinOrder === null)]
+        .filter(matchesSearch)
+        .map((app) => {
+          const name = label(app);
+          const caption = name === app.published?.name ? (app.published.shortName ?? name) : name;
+          const hint = app.indicator?.title || (caption !== name ? name : null);
+          return { app, name, caption, hint };
+        })
+    : enabledExtensions.value.filter(matchesSearch).map((app) => {
+        const state = stateOf(app.appId);
+        return {
+          app,
+          name: label(app, enabledExtensions.value),
+          update: app.extensionUpdate && versions(app).latest,
+          notice:
+            releaseNotice(app) ??
+            (state === 'skipped' || state === 'previewing'
+              ? t('miniApps.extensionState.' + state)
+              : undefined)
+        };
+      })
 );
 
 // Keep insertion order stable: moving a connected iframe reloads its document.
@@ -203,6 +211,30 @@ function menu(app: MiniAppSummary, action: unknown) {
   if (action === 'settings') {
     open.value = false;
     settings.value = app;
+  } else if (action === 'details') {
+    open.value = false;
+    const version = versions(app);
+    // A mixed package may be running an older extension alongside its latest app.
+    const message = [
+      app.published?.name || app.published?.shortName || app.appId,
+      catalog.ownerLabel(app.organizationId),
+      inApps.value
+        ? t('miniApps.publishedVersion') + ' ' + version.latest
+        : t('miniApps.currentExtension', { version: version.current }),
+      !inApps.value &&
+        app.extensionUpdate &&
+        t('miniApps.latestExtension', { version: version.latest }),
+      app.published?.description
+    ]
+      .filter(Boolean)
+      .join('\n');
+    void MarMessageBox.alert(
+      message,
+      t(inApps.value ? 'miniApps.details' : 'miniApps.extensionDetails')
+    ).catch(() => {});
+  } else if (action === 'update') {
+    open.value = false;
+    void toggleExtension(app, true, true);
   } else if (action === 'open') window.open(miniAppUrl(app), '_blank', 'noopener,noreferrer');
   else if (action === 'pin')
     void catalog.togglePin(app).catch((e) => showMessage(errorMessage(e), 'error', e));
@@ -577,7 +609,7 @@ onBeforeUnmount(() => {
           :aria-label="searchLabel"
         />
         <MarDropdown
-          v-if="inApps && (editing || launchable.length)"
+          v-if="editing || (inApps ? launchable.length : enabledExtensions.length)"
           placement="bottom-end"
           @command="toggleEditing"
         >
@@ -601,11 +633,7 @@ onBeforeUnmount(() => {
         {{ errorMessage(error) }}
         <MarButton text @click="catalog.refresh">{{ t('miniApps.refresh') }}</MarButton>
       </p>
-      <MarRegionStatus
-        v-else-if="inApps ? !matches.length : !extensionRows.length"
-        class="mar-region-status--list"
-        role="status"
-      >
+      <MarRegionStatus v-else-if="!tiles.length" class="mar-region-status--list" role="status">
         {{
           loading
             ? t('miniApps.loading')
@@ -614,18 +642,19 @@ onBeforeUnmount(() => {
               : t(searchTerm ? 'miniApps.noExtensionsFound' : 'miniApps.noExtensions')
         }}
       </MarRegionStatus>
-      <div v-if="inApps && matches.length" class="mini-app-grid" :class="{ editing }">
+      <div v-if="tiles.length" class="mini-app-grid" :class="{ editing }">
         <div
           class="mini-app-tile"
-          :data-pin-id="app.pinOrder !== null ? app.appId : undefined"
-          v-for="{ app, name, caption, hint } in matches"
-          :key="app.appId"
+          :data-pin-id="inApps && app.pinOrder !== null ? app.appId : undefined"
+          v-for="{ app, name, caption, hint, update, notice } in tiles"
+          :key="section + app.appId"
           :class="{ 'pin-target': dropTarget === app.appId }"
-          @dragover="dragOver($event, app)"
+          @dragover="inApps && dragOver($event, app)"
           @dragleave="dropTarget = undefined"
-          @drop.prevent="drop(app)"
+          @drop.prevent="inApps && drop(app)"
         >
           <a
+            v-if="inApps"
             :draggable="editing && app.pinOrder !== null"
             @contextmenu="openTileMenu($event, app)"
             @dragstart="dragging = app"
@@ -652,8 +681,35 @@ onBeforeUnmount(() => {
             >
           </a>
 
+          <button
+            v-else
+            type="button"
+            class="extension-entry"
+            :aria-label="name"
+            :aria-disabled="editing"
+            :tabindex="editing ? -1 : 0"
+            @contextmenu="openTileMenu($event, app)"
+            @click="!editing && menu(app, 'settings')"
+          >
+            <span class="tile-icon"><MiniAppIcon :app="app" :size="48" hide-indicator /></span>
+            <small v-tooltip="{ content: name, overflowOnly: true }">{{ name }}</small>
+            <small v-if="notice" v-tooltip="notice">{{ notice }}</small>
+          </button>
+          <MarButton
+            v-if="update && !editing"
+            link
+            class="version-badge"
+            :aria-label="name + ' · ' + t('miniApps.applyUpdate', { version: update })"
+            v-tooltip="t('miniApps.applyUpdate', { version: update })"
+            :disabled="updateDisabled(app.appId)"
+            @click="menu(app, 'update')"
+          >
+            <MarTag type="warning" compact
+              ><span>{{ update }}</span></MarTag
+            >
+          </MarButton>
           <span
-            v-if="app.pinOrder !== null"
+            v-if="inApps && app.pinOrder !== null"
             class="pin-mark"
             :class="{ sortable: editing && pins.length > 1 }"
             aria-hidden="true"
@@ -681,59 +737,47 @@ onBeforeUnmount(() => {
             </button>
             <template #dropdown
               ><MarDropdownMenu>
-                <MarDropdownItem v-if="app.published?.app" icon="external-link" command="open">{{
-                  t('miniApps.open')
-                }}</MarDropdownItem>
-                <MarDropdownItem
-                  command="pin"
-                  :icon="app.pinOrder === null ? 'pin' : 'pin-off'"
-                  :disabled="catalog.busy.value"
-                  >{{
-                    t(app.pinOrder === null ? 'miniApps.pin' : 'miniApps.unpin')
-                  }}</MarDropdownItem
-                >
-                <template v-if="app.pinOrder !== null && pins.length > 1">
+                <template v-if="inApps">
+                  <MarDropdownItem v-if="app.published?.app" icon="external-link" command="open">{{
+                    t('miniApps.open')
+                  }}</MarDropdownItem>
                   <MarDropdownItem
-                    v-for="step in [-1, 1]"
-                    :key="step"
-                    :icon="step < 0 ? 'arrow-up' : 'arrow-down'"
-                    :disabled="catalog.busy.value || !adjacent(app, step)"
-                    @click="movePin(app, adjacent(app, step))"
+                    command="pin"
+                    :icon="app.pinOrder === null ? 'pin' : 'pin-off'"
+                    :disabled="catalog.busy.value"
                     >{{
-                      t(step < 0 ? 'miniApps.pinEarlier' : 'miniApps.pinLater')
+                      t(app.pinOrder === null ? 'miniApps.pin' : 'miniApps.unpin')
                     }}</MarDropdownItem
                   >
+                  <template v-if="app.pinOrder !== null && pins.length > 1">
+                    <MarDropdownItem
+                      v-for="step in [-1, 1]"
+                      :key="step"
+                      :icon="step < 0 ? 'arrow-up' : 'arrow-down'"
+                      :disabled="catalog.busy.value || !adjacent(app, step)"
+                      @click="movePin(app, adjacent(app, step))"
+                      >{{
+                        t(step < 0 ? 'miniApps.pinEarlier' : 'miniApps.pinLater')
+                      }}</MarDropdownItem
+                    >
+                  </template>
                 </template>
                 <MarDropdownItem icon="settings" command="settings">{{
                   t('miniApps.settings')
                 }}</MarDropdownItem>
+                <MarDropdownItem
+                  v-if="update"
+                  icon="upload"
+                  command="update"
+                  :disabled="updateDisabled(app.appId)"
+                  >{{ t('miniApps.applyUpdate', { version: update }) }}</MarDropdownItem
+                >
+                <MarDropdownItem icon="info" command="details">{{
+                  t(inApps ? 'miniApps.details' : 'miniApps.extensionDetails')
+                }}</MarDropdownItem>
               </MarDropdownMenu></template
             >
           </MarDropdown>
-        </div>
-      </div>
-      <div v-if="!inApps && extensionRows.length" class="mini-app-grid">
-        <div
-          v-for="{ app, name, update, notice } in extensionRows"
-          :key="app.appId"
-          class="mini-app-tile extension-tile"
-        >
-          <div class="tile-icon"><MiniAppIcon :app="app" :size="48" hide-indicator /></div>
-          <small v-tooltip="{ content: name, overflowOnly: true }">{{ name }}</small>
-          <MarButton
-            v-if="update"
-            link
-            class="version-badge"
-            :aria-label="name + ' · ' + t('miniApps.applyUpdate', { version: update })"
-            v-tooltip="t('miniApps.applyUpdate', { version: update })"
-            :disabled="updateDisabled(app.appId)"
-            @click="toggleExtension(app, true, true)"
-          >
-            <MarTag type="warning" compact
-              ><span>{{ update }}</span></MarTag
-            >
-          </MarButton>
-          <small v-if="notice" v-tooltip="notice">{{ notice }}</small>
         </div>
       </div>
     </section>
@@ -802,7 +846,7 @@ onBeforeUnmount(() => {
   margin-block-start: 12px;
 }
 header,
-.mini-app-grid a {
+.mini-app-grid :is(a, .extension-entry) {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -903,12 +947,15 @@ small {
 .launcher-sections {
   margin-bottom: 12px;
 }
-.extension-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding-top: var(--tile-inset);
+.extension-entry {
+  width: 100%;
+  font: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.editing .extension-entry {
+  cursor: default;
 }
 .version-badge {
   position: absolute;
@@ -950,7 +997,7 @@ small {
   justify-content: center;
   padding: 0;
 }
-.mini-app-grid a {
+.mini-app-grid :is(a, .extension-entry) {
   min-width: 0;
   flex-direction: column;
   color: inherit;
@@ -1025,16 +1072,16 @@ small {
 .mini-app-tile > a[draggable='true'] {
   cursor: grab;
 }
-.mini-app-tile > a {
+.mini-app-tile > :is(a, .extension-entry) {
   --tile-highlight: color-mix(in srgb, var(--mar-fill-selection), var(--mar-text-primary) 6%);
   padding: var(--tile-inset) 0 0;
   border-radius: var(--mar-radius-surface);
 }
-.mini-app-tile > a:focus-visible {
+.mini-app-tile > :is(a, .extension-entry):focus-visible {
   background: var(--tile-highlight);
 }
 @media (hover: hover) {
-  .mini-app-grid:not(.editing) .mini-app-tile > a:hover {
+  .mini-app-grid:not(.editing) .mini-app-tile > :is(a, .extension-entry):hover {
     background: var(--tile-highlight);
   }
 }

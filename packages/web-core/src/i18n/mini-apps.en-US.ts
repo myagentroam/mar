@@ -14,6 +14,7 @@ export const miniAppsEnUS = {
   versionUnavailable: 'Previous version unavailable. Update required.',
   upToDate: 'Up to date',
   updateFailed: 'Update failed. Your version selection is unchanged. Try again.',
+  extensionDetails: 'Extension details',
   enableExtension: 'Enable extension',
   previewExtension: 'Preview extension',
   startPreview: 'Start preview',
