@@ -69,15 +69,27 @@ export function guardNavigation(
   contents.on('will-prevent-unload', (event) => {
     if (confirm(t, t.unsaved)) event.preventDefault();
   });
-  contents.setWindowOpenHandler(({ url, frameName }) => {
+  // Only the isolated main-frame preload can grant a single launch during activation.
+  let activation: boolean | string = false;
+  contents.ipc.on('desktop:link-activation', (event, value: boolean | string) => {
+    if (event.senderFrame === contents.mainFrame && inside(address, contents.getURL()))
+      activation = value;
+  });
+  contents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame) activation = false;
+  });
+  contents.setWindowOpenHandler(({ url, frameName, postBody }) => {
+    const activated = activation === true || activation === url;
+    activation = false;
     const blank = url === 'about:blank' || url === '';
     if (!inside(address, contents.getURL()) || (!blank && !inside(address, url))) {
-      if (
-        URL.canParse(url) &&
-        /^https?:\/\//.test(url) &&
-        confirm(t, t.open + '\n' + new URL(url).origin, t.allow, t.cancel)
-      )
-        void shell.openExternal(url);
+      if (activated && !postBody && URL.canParse(url)) {
+        const link = new URL(url);
+        if (['https:', 'http:'].includes(link.protocol) && !link.username && !link.password)
+          void shell
+            .openExternal(link.href)
+            .catch(() => dialog.showErrorBox(t.browserTitle, t.browserError));
+      }
       return { action: 'deny' };
     }
     return {
@@ -88,7 +100,7 @@ export function guardNavigation(
         webPreferences: {
           ...isolated,
           session: contents.session,
-          preload: fileWindow(frameName) ? join(__dirname, 'file.cjs') : ''
+          preload: join(__dirname, fileWindow(frameName) ? 'file.cjs' : 'external.cjs')
         }
       }
     };

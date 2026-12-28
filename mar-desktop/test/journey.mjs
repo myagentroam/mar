@@ -136,26 +136,116 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
       globalThis.previewOpened = url;
     };
   });
-  const external = await page.evaluate(() => {
-    const w = window.open('', 'mar-markdown-preview');
-    w.opener = null;
-    const target =
-      location.origin + '/console?standaloneFile=1&markdownPreview=1#preview=' + 'a'.repeat(64);
-    w.location.replace(target);
-    return target;
+  async function checkExternal(target, href) {
+    await client.evaluate(({ dialog }) => {
+      globalThis.originalPrompt = dialog.showMessageBoxSync;
+      globalThis.externalPrompts = 0;
+      dialog.showMessageBoxSync = () => ++globalThis.externalPrompts;
+    });
+    try {
+      await target.evaluate((url) => {
+        const link = document.createElement('a');
+        link.id = 'external-link';
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.href = url;
+        link.textContent = 'External';
+        document.body.append(link);
+      }, href);
+      const link = target.locator('#external-link');
+      if (target === page) await link.click({ timeout: 2500 });
+      else {
+        await link.focus();
+        await client.evaluate(({ BrowserWindow }, address) => {
+          const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === address);
+          win.focus();
+          for (const type of ['keyDown', 'keyUp'])
+            win.webContents.sendInputEvent({ type, keyCode: 'Enter' });
+        }, target.url());
+      }
+      await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(href);
+      await target.evaluate(() => {
+        window.open('https://example.org/automatic');
+        const input = document.createElement('textarea');
+        input.id = 'external-typing';
+        input.onkeyup = () => {
+          window.open('https://example.org/unrelated');
+          input.remove();
+        };
+        document.body.append(input);
+        input.focus();
+      });
+      await client.evaluate(({ BrowserWindow }, address) => {
+        const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === address);
+        win.focus();
+        for (const type of ['keyDown', 'keyUp'])
+          win.webContents.sendInputEvent({ type, keyCode: 'Space' });
+      }, target.url());
+      await expect(target.locator('#external-typing')).toHaveCount(0, { timeout: 1500 });
+      for (const invalid of [
+        'custom-scheme://example.org/',
+        'https://user:password@example.org/'
+      ]) {
+        await link.evaluate((el, url) => {
+          el.href = url;
+        }, invalid);
+        await link.click({ timeout: 2500 });
+      }
+      await link.evaluate((el) => el.remove());
+      assert.deepEqual(
+        await client.evaluate(() => [globalThis.externalPrompts, globalThis.previewOpened]),
+        [0, href]
+      );
+      if (target === page) {
+        await target.evaluate(() => {
+          const terminal = document.createElement('div');
+          terminal.className = 'xterm';
+          terminal.textContent = 'Terminal URL';
+          terminal.onmouseup = () =>
+            window.open('https://example.org/terminal', '_blank', 'noopener,noreferrer');
+          terminal.onclick = () => window.open('https://example.org/duplicate');
+          document.body.append(terminal);
+        });
+        await target.locator('.xterm').click({ modifiers: ['Control'], timeout: 2000 });
+        await target.locator('.xterm').evaluate((el) => el.remove());
+        assert.equal(
+          await client.evaluate(() => globalThis.previewOpened),
+          'https://example.org/terminal'
+        );
+      }
+    } finally {
+      await client.evaluate(({ dialog }) => {
+        dialog.showMessageBoxSync = globalThis.originalPrompt;
+      });
+    }
+  }
+  await checkExternal(page, 'https://example.org/docs?q=desktop#start');
+  await client.evaluate(({ dialog }) => {
+    globalThis.originalPrompt = dialog.showMessageBoxSync;
+    globalThis.externalPrompts = 0;
+    dialog.showMessageBoxSync = () => ++globalThis.externalPrompts;
   });
-  await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(external);
-  const siteLink = await page.evaluate(() => {
-    const w = window.open('', '_blank');
-    w.opener = null;
-    const href =
-      location.origin +
-      '/api/nodes/n/workspaces/w/html-preview/example.html?__mar_preview=' +
-      'b'.repeat(64);
-    w.location.replace(href);
-    return href;
-  });
-  await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(siteLink);
+  try {
+    for (const kind of ['markdown', 'html', 'site']) {
+      const preview = await page.evaluate((kind) => {
+        const w = window.open('', kind === 'site' ? '_blank' : 'mar-' + kind + '-preview');
+        w.opener = null;
+        const target =
+          location.origin +
+          (kind === 'site'
+            ? '/api/nodes/n/workspaces/w/html-preview/example.html?__mar_preview=' + 'b'.repeat(64)
+            : '/console?standaloneFile=1&' + kind + 'Preview=1#preview=' + 'a'.repeat(64));
+        w.location.replace(target);
+        return target;
+      }, kind);
+      await expect.poll(() => client.evaluate(() => globalThis.previewOpened)).toBe(preview);
+    }
+    assert.equal(await client.evaluate(() => globalThis.externalPrompts), 0);
+  } finally {
+    await client.evaluate(({ dialog }) => {
+      dialog.showMessageBoxSync = globalThis.originalPrompt;
+    });
+  }
   const opened = client.context().waitForEvent('page', { timeout: 5000 });
   await page.evaluate(() => {
     const w = window.open('', 'mar-file-preview');
@@ -168,6 +258,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await child.waitForURL('**/*standaloneFile=1', { timeout: 5000 });
   assert.equal(await child.evaluate(() => typeof window.marDesktop), 'undefined');
   await reveal(child, true);
+  await checkExternal(child, 'http://example.org/guide');
   await child.evaluate(() =>
     window.addEventListener('mar-open-standalone-file', (event) => event.preventDefault())
   );

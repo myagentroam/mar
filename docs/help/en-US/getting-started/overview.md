@@ -41,6 +41,8 @@ Connect only to a server you fully trust. Desktop opens the workbench directly f
 
 After signing in, look below the product name on the left of the top toolbar for the Desktop and Server versions. Select **Quick Open** in the center to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
 
+When you click an external link that opens in a new window from the workbench or a separate file window, Desktop opens it in your default browser without asking for confirmation. If it fails, check your system’s default browser setting and try again.
+
 Select **More** (···) on the right of the toolbar or press Alt to open the menu. From there, you can change servers, manage local nodes, zoom the workbench, or quit Desktop. Right-click an empty area to reload, or an input to edit text.
 
 - **Zoom**: Select **−** or **+** to adjust the zoom level. Select the percentage to reset it. Desktop remembers your choice. Narrow windows limit zoom temporarily. Widen the window to restore your preferred level.

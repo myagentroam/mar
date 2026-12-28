@@ -1,3 +1,4 @@
+import './external.ts';
 import './first-paint.ts';
 import { installNodeAction } from './node-action.ts';
 import type { DownloadStatus } from '../download-entry.ts';

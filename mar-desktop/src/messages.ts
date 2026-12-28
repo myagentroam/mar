@@ -45,7 +45,7 @@ export const messages = {
     notify: 'Allow desktop notifications from this server?',
     allow: 'Allow',
     deny: 'Deny',
-    open: 'Open in the default browser?',
+    browserTitle: 'Open link',
     busy: 'Connecting…',
     save: 'Save as',
     error: 'Could not complete the operation.'
@@ -95,7 +95,7 @@ export const messages = {
     notify: '允许此服务器发送桌面通知？',
     allow: '允许',
     deny: '拒绝',
-    open: '在默认浏览器中打开？',
+    browserTitle: '打开链接',
     busy: '正在连接…',
     save: '另存为',
     error: '无法完成操作。'

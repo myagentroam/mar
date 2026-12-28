@@ -1,3 +1,4 @@
+import './external.ts';
 import { ipcRenderer } from 'electron';
 
 // A reused WindowProxy delivers the intent in the child, without creating a new window.

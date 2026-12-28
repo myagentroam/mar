@@ -13,6 +13,7 @@ await build({
     popup: 'src/preload/popup.ts',
     remote: 'src/preload/remote.ts',
     file: 'src/preload/file.ts',
+    external: 'src/preload/external.ts',
     local: 'src/preload/local.ts'
   },
   bundle: true,
