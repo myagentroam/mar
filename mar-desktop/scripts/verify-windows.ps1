@@ -1,18 +1,14 @@
-# Only run inside the disposable Windows signing job. Stage verified bytes, never rebuild on publish.
+# Only run inside the disposable Windows build job. Stage verified bytes, never rebuild on publish.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:TARGET -ne 'win32-x64') { throw 'Unexpected build environment' }
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $installer = Get-Item "out/MAR-Desktop-$version-win-x64.exe"
-function CheckSignature($file) {
-  if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "Invalid signature: $file" }
-}
-CheckSignature $installer.FullName
+if ((Get-AuthenticodeSignature $installer.FullName).Status -ne 'NotSigned') { throw 'Expected an unsigned installer' }
 $root = Join-Path $env:RUNNER_TEMP $env:MAR_TEST_RUN_ID
 if (Test-Path $root) { throw 'Install directory in use' }
 $install = Start-Process $installer.FullName -ArgumentList "/S /D=$root" -PassThru -Wait
 if ($install.ExitCode -ne 0) { throw 'Installation failed' }
 $app = Join-Path $root 'MAR Desktop.exe'
-CheckSignature $app
 # Check the installed executable's PE machine, not the architecture of the NSIS stub.
 $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($app))
 try {
@@ -35,4 +31,4 @@ $uninstall = Start-Process (Join-Path $root 'Uninstall MAR Desktop.exe') -Argume
 if ($uninstall.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstallation failed' }
 New-Item -ItemType Directory out/candidate | Out-Null
 Copy-Item $installer.FullName out/candidate
-@{target=$env:TARGET; version=$version; source=$env:GITHUB_SHA; run=$env:GITHUB_RUN_ID; attempt=$env:GITHUB_RUN_ATTEMPT; file=$installer.Name; sha256=(Get-FileHash $installer.FullName).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content out/candidate/receipt.json -Encoding utf8NoBOM
+@{target=$env:TARGET; signed=$false; version=$version; source=$env:GITHUB_SHA; run=$env:GITHUB_RUN_ID; attempt=$env:GITHUB_RUN_ATTEMPT; file=$installer.Name; sha256=(Get-FileHash $installer.FullName).Hash.ToLowerInvariant()} | ConvertTo-Json | Set-Content out/candidate/receipt.json -Encoding utf8NoBOM

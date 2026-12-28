@@ -404,6 +404,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(popup.locator('[role=menu] > button')).toHaveText([
     /Change server|更换服务器/,
     /Local nodes|本机节点/,
+    /View latest version|查看最新版本/,
     /Quit|退出/
   ]);
   await expect(popup.locator('html')).toHaveCSS('overflow', 'clip');
@@ -422,6 +423,15 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await popup.screenshot({ path: join('test/runs', id, 'zoom-menu.png') });
   await zoom.getByRole('menuitem', { name: /Reset zoom|恢复默认缩放/ }).click();
   await expect(zoom).toContainText('100%');
+  await popup.mouse.move(2, 2);
+  await popup.screenshot({ path: join('test/runs', id, 'releases.png') });
+  await popup.getByRole('menuitem', { name: /View latest version|查看最新版本/ }).click();
+  await menusHidden();
+  await expect
+    .poll(() => client.evaluate(() => globalThis.previewOpened))
+    .toBe('https://github.com/myagentroam/mar/releases?q=desktop+prerelease%3Afalse+draft%3Afalse');
+  await trigger.click();
+  await activeMenu();
   await expect(popup.getByText(/MAR Desktop|Downloads|下载管理|Edit|编辑/)).toHaveCount(0);
   await expect(popup.locator('button:focus')).toHaveCount(0);
   await popup.locator('button').last().hover();

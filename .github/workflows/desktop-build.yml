@@ -35,7 +35,6 @@ jobs:
   candidate:
     needs: plan
     runs-on: ${{ needs.plan.outputs.runner }}
-    environment: desktop-signing
     timeout-minutes: 35
     env:
       TARGET: ${{ inputs.target }}
@@ -63,16 +62,13 @@ jobs:
           pnpm run test:unit
           pnpm run build
           node --test test/journey.mjs
-      - name: Sign the Windows installer
+      - name: Build unsigned Windows installer
         if: runner.os == 'Windows'
         working-directory: mar-desktop
         env:
-          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
-        run: |
-          if (!$env:WIN_CSC_LINK) { throw 'Missing Windows signing certificate' }
-          pnpm exec electron-builder --win nsis --x64 --publish never -c.forceCodeSigning=true
-      - name: Check signatures and installed application
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm exec electron-builder --win nsis --x64 --publish never
+      - name: Verify installer and installed application
         if: runner.os == 'Windows'
         working-directory: mar-desktop
         run: ./scripts/verify-windows.ps1

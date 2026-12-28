@@ -2,7 +2,7 @@ import type { Anchor } from './surface.ts';
 import { prepareMenu, type Command } from './popup.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { contextMenu } from './context-menu.ts';
-import { app, BrowserWindow, Menu, session, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, Menu, session, shell, type WebContents } from 'electron';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { localPages } from './local-pages.ts';
@@ -115,6 +115,15 @@ function start() {
       { icon: 'connection', label: t.change, click: () => local('setup') },
       { icon: 'node', label: nodeLabels[locale].title, click: () => local('nodes') },
       null,
+      {
+        icon: 'external-link',
+        label: t.latest,
+        click: () => {
+          const url =
+            'https://github.com/myagentroam/mar/releases?q=desktop+prerelease%3Afalse+draft%3Afalse';
+          void shell.openExternal(url).catch(() => dialog.showErrorBox(t.latest, t.browserError));
+        }
+      },
       { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
     ];
     const controls =

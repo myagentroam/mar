@@ -20,7 +20,7 @@ await build({
   define: {
     MENU_ICONS: JSON.stringify(
       Object.fromEntries(
-        'undo redo copy paste clear keyboard link image refresh connection node power search subtract plus'
+        'undo redo copy paste clear keyboard link image refresh connection node power external-link search subtract plus'
           .split(' ')
           .map((key) => [key, iconShapes[key === 'redo' ? 'undo' : key]])
       )

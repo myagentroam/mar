@@ -29,6 +29,9 @@ export const messages = {
     cancelled: 'Cancelled',
     missing: 'The file was moved or deleted.',
     window: 'Window',
+    latest: 'View latest version',
+    browserError:
+      'Could not open the default browser. Check the default browser setting and try again.',
     quit: 'Quit',
     removeRecent: 'Remove from history',
     cut: 'Cut',
@@ -77,6 +80,8 @@ export const messages = {
     cancelled: '已取消',
     missing: '文件已移动或删除。',
     window: '窗口',
+    latest: '查看最新版本',
+    browserError: '无法打开默认浏览器，请检查系统默认浏览器设置后重试。',
     quit: '退出',
     removeRecent: '从历史记录移除',
     cut: '剪切',
