@@ -17,7 +17,7 @@ it('writes the Win32 profile password and an authenticated loopback-only configu
   expect(() => ultraVncConfig(0, password)).toThrow('DESKTOP_BACKEND_CONFIG_INVALID');
 });
 
-it('requests 30 FPS Desktop Duplication with polling available and hooks disabled in the profile', () => {
+it('requests 15 FPS Desktop Duplication with polling available and hooks disabled in the profile', () => {
   const config = ultraVncConfig(50030, Buffer.from('testvnc1'));
   const sections = config.split('[poll]\r\n');
   expect(sections).toHaveLength(2);
@@ -26,7 +26,7 @@ it('requests 30 FPS Desktop Duplication with polling available and hooks disable
     'EnableDriver=1',
     'EnableHook=0',
     'MaxCpu2=100',
-    'MaxFPS=30',
+    'MaxFPS=15',
     'PollFullScreen=1'
   ]);
 });

@@ -35,7 +35,8 @@ export function ultraVncConfig(port: number, password: Uint8Array): string {
     'EnableDriver=1',
     'EnableHook=0',
     'PollFullScreen=1',
-    'MaxFPS=30',
+    // Reduce capture work on bandwidth-limited links without capping RFB updates.
+    'MaxFPS=15',
     'MaxCpu2=100',
     '[UltraVNC]',
     `passwd=${ultraVncProfilePassword(password)}`,
