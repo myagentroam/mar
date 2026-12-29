@@ -62,9 +62,8 @@ describe('Enterprise resource ownership extension', () => {
       expect(request).not.toHaveBeenCalled();
       expect(service.organizations.value).toEqual([]);
       expect(service.users.value).toEqual([]);
-      expect(service.registrationOwnerOptions.value.map((item) => item.value)).toEqual([
-        'PERSONAL'
-      ]);
+      expect(service.organizationOptions.value).toEqual([]);
+      expect(service.registrationOwner.value).toBe('PERSONAL');
       expect(service.registrationBody('Personal resource')).toEqual({
         displayName: 'Personal resource'
       });

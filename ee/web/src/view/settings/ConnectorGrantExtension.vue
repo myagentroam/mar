@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { FormInstance, FormRules } from '@myagentroam/mar-ui/form';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
@@ -304,13 +304,10 @@ defineExpose({ open });
           prop="targetOrganizationId"
           :label="translate('marAgentModels.targetOrganization')"
         >
-          <MarCascader
+          <OrganizationPicker
             v-model="opening.draft.targetOrganizationId"
             :placeholder="translate('marAgentModels.selectOrganization')"
-            :clear-icon="marIcon('clear-input')"
             :options="organizationOptions"
-            :props="{ checkStrictly: true, emitPath: false }"
-            filterable
           />
         </MarFormItem>
         <MarFormItem v-else prop="targetUserId" :label="translate('marAgentModels.targetUser')">

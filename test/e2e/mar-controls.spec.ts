@@ -897,6 +897,14 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
   });
   await expand.hover();
   await expect(row).toHaveCSS('background-color', hoverFill);
+  await expect(row).toHaveCSS('background-clip', 'padding-box');
+  await expect(row).toHaveCSS('border-block-start-width', '1px');
+  await expect(row).toHaveCSS('border-block-end-width', '1px');
+  for (const button of [choose, expand]) {
+    const bounds = (await button.boundingBox())!;
+    const area = (await row.boundingBox())!;
+    expect([bounds.y, bounds.height]).toEqual([area.y, area.height]);
+  }
   await expect(expand).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await choose.hover();
   await expect(row).toHaveCSS('background-color', hoverFill);
@@ -929,6 +937,9 @@ test('Organization cascader highlights the entire row and shows the confirmed pa
   expect(selectedFill).not.toBe('rgba(0, 0, 0, 0)');
   await popup.getByRole('button', { name: 'Operations', expanded: false }).click();
   await expect(popup.getByRole('button', { name: 'Support', exact: true })).toBeVisible();
+  await page.mouse.move(0, 0);
+  const browsing = popup.getByRole('button', { name: 'Operations', expanded: true });
+  await expect(browsing.locator('..')).not.toHaveCSS('background-color', selectedFill);
   await expect(selectedRow).toHaveCSS('background-color', selectedFill);
   await expect(owner).toHaveValue('Platform / Release');
   await choose.click();
@@ -962,6 +973,7 @@ for (const theme of ['light', 'dark']) {
     await match.hover();
     await expect(match.locator('svg')).toBeVisible();
     await expect(match).toHaveCSS('background-color', fill);
+    await expect(match).toHaveCSS('background-clip', 'padding-box');
     await expect(page.getByLabel('Owner value')).toHaveText('2');
     await owner.fill('');
     await popup
@@ -976,6 +988,24 @@ for (const theme of ['light', 'dark']) {
     await expect(page.getByLabel('Owner value')).toHaveText('1');
   });
 }
+
+test('Cascader starts a new search without editing the confirmed path', async ({ page }) => {
+  await page.goto(`${fixture.url}mar-controls.html`);
+  const owner = page.getByRole('combobox', { name: 'Owner' });
+  await owner.fill('Release');
+  await owner.press('Enter');
+  await expect(owner).toHaveValue('Platform / Release');
+  await owner.click();
+  await owner.pressSequentially('Support');
+  await expect(owner).toHaveValue('Support');
+  await expect(page.getByRole('button', { name: 'Platform / Operations / Support' })).toBeVisible();
+  await owner.press('Escape');
+  await expect(owner).toHaveValue('Platform / Release');
+  await expect(page.getByLabel('Owner value')).toHaveText('2');
+  await owner.pressSequentially('Support');
+  await owner.press('Enter');
+  await expect(owner).toHaveValue('Platform / Operations / Support');
+});
 
 test('Cascader arrow navigation starts from the focused expansion row', async ({ page }) => {
   await page.goto(`${fixture.url}mar-controls.html`);

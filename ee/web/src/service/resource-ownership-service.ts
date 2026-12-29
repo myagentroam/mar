@@ -72,14 +72,6 @@ export function createResourceOwnershipService(
   const registrationOwner = ref<'PERSONAL' | number>('PERSONAL');
   const path = (id: number) => organizationDisplayLabel(organizations.value, id);
   const organizationOptions = computed(() => organizationCascaderOptions(organizations.value));
-  const registrationOwnerOptions = computed(() => [
-    {
-      value: 'PERSONAL' as const,
-      label: translate('generated.resourceSharingPage.personal5'),
-      children: []
-    },
-    ...organizationOptions.value
-  ]);
   const ownerType = ref<'' | 'PERSONAL' | 'ORGANIZATION'>('');
   const ownerOrganizationId = ref<number>();
   const ownerUserId = ref<number>();
@@ -210,7 +202,6 @@ export function createResourceOwnershipService(
     organizations,
     users,
     organizationOptions,
-    registrationOwnerOptions,
     ownerUserOptions,
     ownerType,
     ownerOrganizationId,

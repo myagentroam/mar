@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '../common/OrganizationPicker.vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   mountMobileDialogReturn,
@@ -36,13 +36,10 @@ const title = computed(() =>
           : props.kind)
   )
 );
-const owner = ref(props.kind === 'copy' ? props.managed[0] : 0);
-const ownerOptions = computed(() => {
-  const organizations = catalog.managedOptions.value;
-  return props.kind === 'import'
-    ? [{ value: 0, label: t('miniApps.personal') }, ...organizations]
-    : organizations;
-});
+const selection = ref<number | 'PERSONAL' | undefined>(
+  props.kind === 'copy' ? props.managed[0] : 'PERSONAL'
+);
+const owner = computed(() => (selection.value === 'PERSONAL' ? 0 : selection.value));
 const invalidOwner = computed(() => {
   if (props.kind !== 'import' && props.kind !== 'copy') return false;
   const id = retry.value?.owner ?? owner.value;
@@ -128,15 +125,15 @@ async function submit(asNew = false) {
       </div>
       <MarFormItem
         v-if="kind === 'copy' || (kind === 'import' && (managed.length || invalidOwner))"
-        :label="t('miniApps.importOwner')"
+        :label="t('miniApps.scope')"
       >
-        <MarCascader
-          v-model="owner"
-          filterable
-          :options="ownerOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
+        <OrganizationPicker
+          v-model="selection"
+          :placeholder="t('miniApps.chooseScope')"
+          :options="catalog.managedOptions.value"
+          :personal-label="kind === 'import' ? t('miniApps.personal') : undefined"
           :disabled="saving || !!retry"
-          :aria-label="t('miniApps.importOwner')"
+          :aria-label="t('miniApps.scope')"
         />
       </MarFormItem>
       <template v-if="kind === 'publish' && app">

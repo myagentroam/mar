@@ -113,7 +113,6 @@ export const miniAppsZhCN = {
   chooseScope: '请选择归属',
   scope: '归属',
   status: '发布状态',
-  importOwner: '导入到',
   defaults: '组织默认设置',
   defaultEnabled: '默认启用',
   grant: '授权',

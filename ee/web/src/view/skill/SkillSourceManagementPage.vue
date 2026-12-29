@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarFormItem, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -70,15 +70,12 @@ const submitFavorite = (input: Parameters<typeof submissions.submitFavorite>[0])
         v-if="sourceDraft.scope === 'ORGANIZATION'"
         :label="translate('generated.skillSourceManagementPage.organization3')"
         prop="organizationId"
-        ><MarCascader
+        ><OrganizationPicker
           v-model="sourceDraft.organizationId"
-          filterable
           :placeholder="
             translate('generated.skillSourceManagementPage.selectAManageableOrganization')
           "
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
       /></MarFormItem>
     </template>
     <template #catalog-ownership>
@@ -100,15 +97,12 @@ const submitFavorite = (input: Parameters<typeof submissions.submitFavorite>[0])
         v-if="catalogDraft.scope === 'ORGANIZATION'"
         :label="translate('generated.skillSourceManagementPage.organization4')"
         prop="organizationId"
-        ><MarCascader
+        ><OrganizationPicker
           v-model="catalogDraft.organizationId"
-          filterable
           :placeholder="
             translate('generated.skillSourceManagementPage.selectAManageableOrganization2')
           "
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
       /></MarFormItem>
     </template>
   </CorePage>

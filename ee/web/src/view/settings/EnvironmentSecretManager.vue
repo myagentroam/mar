@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarFormItem, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -125,14 +125,11 @@ async function submitCreate(input: CoreInput<string>): Promise<void> {
         :label="translate('generated.environmentSecretManager.organization3')"
         prop="organizationId"
       >
-        <MarCascader
+        <OrganizationPicker
           v-model="organizationId"
           :disabled="disabled"
-          filterable
           :placeholder="translate('generated.environmentSecretManager.selectAnOrganization2')"
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
       </MarFormItem>
     </template>

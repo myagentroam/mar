@@ -74,8 +74,7 @@ if (unregister) onBeforeUnmount(unregister);
   gap: var(--mar-ui-menu-row-gap);
   min-height: var(--mar-ui-menu-row-height, var(--mar-ui-compact-control-size));
   /* Inset the painted state without opening gaps between pointer targets. */
-  --mar-ui-select-option-inset-block: 1px;
-  border-block: var(--mar-ui-select-option-inset-block) solid transparent;
+  border-block: var(--mar-ui-option-inset-block, 1px) solid transparent;
   background-clip: padding-box;
   border-radius: var(--mar-ui-menu-row-radius);
   padding-inline: var(--mar-ui-compact-option-padding-inline);
@@ -91,7 +90,7 @@ if (unregister) onBeforeUnmount(unregister);
   flex: 1;
   min-width: 0;
   /* Wrapped labels must keep their intrinsic row height including the transparent edges. */
-  margin-block: calc(-1 * var(--mar-ui-select-option-inset-block));
+  margin-block: calc(-1 * var(--mar-ui-option-inset-block, 1px));
   overflow-wrap: anywhere;
 }
 .mar-ui-option__check {

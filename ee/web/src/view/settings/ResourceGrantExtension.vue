@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormRules, type FormInstance } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
@@ -286,13 +286,10 @@ defineExpose({ open: openShare });
         :label="translate('generated.resourceSharingPage.targetOrganization')"
         prop="targetOrganizationId"
       >
-        <MarCascader
+        <OrganizationPicker
           v-model="targetOrganizationId"
-          filterable
           :placeholder="translate('generated.resourceSharingPage.selectATargetOrganization2')"
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
       </MarFormItem>
       <MarFormItem

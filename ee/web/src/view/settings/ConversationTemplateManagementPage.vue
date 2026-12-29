@@ -2,7 +2,7 @@
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
@@ -280,15 +280,12 @@ onBeforeUnmount(() => {
         :title="translate('conversationTemplates.accessHint')"
       />
       <div v-if="writable" class="grant-form">
-        <MarCascader
+        <OrganizationPicker
           v-model="targetOrganizationId"
           :disabled="grantBusy"
-          filterable
           :placeholder="translate('conversationTemplates.selectOrganization')"
           :aria-label="translate('conversationTemplates.organization')"
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
         <MarButton
           type="primary"

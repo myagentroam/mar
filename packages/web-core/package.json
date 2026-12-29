@@ -29,6 +29,7 @@
     "./messages": "./src/i18n/messages.ts",
     "./locale-config": "./src/i18n/locale-config.ts",
     "./locale": "./src/service/locale-preference-service.ts",
+    "./OrganizationPicker.vue": "./src/view/common/OrganizationPicker.vue",
     "./organization-label": "./src/service/organization-label.ts",
     "./management": "./src/service/management-composition.ts",
     "./watch-coordinator": "./src/service/workbench-watch-coordinator.ts",

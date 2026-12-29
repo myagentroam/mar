@@ -13,6 +13,7 @@
 .mar-ui-dropdown__popup,
 .mar-ui-cascader__popup,
 .mar-ui-time-picker__popup {
+  --mar-ui-option-inset-block: 1px;
   --mar-ui-menu-row-padding: 10px;
   --mar-ui-menu-row-gap: 8px;
   --mar-ui-menu-icon-size: 16px;

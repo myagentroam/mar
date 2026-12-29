@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { canSelectOrganization as allowsOrganizationScope } from '@/service/management-scopes';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -88,13 +88,10 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         :label="translate('marAgentModels.organization')"
         prop="ownerOrganizationId"
       >
-        <MarCascader
+        <OrganizationPicker
           v-model="modelOwnership.draft.ownerOrganizationId"
           :disabled="editing ? true : undefined"
-          filterable
           :options="modelOwnership.organizationOptions.value"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
       </MarFormItem>
       <p v-if="!editing" class="ownership-hint">
@@ -125,13 +122,10 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         :label="translate('marAgentModels.organization')"
         prop="ownerOrganizationId"
       >
-        <MarCascader
+        <OrganizationPicker
           v-model="catalogOwnership.draft.ownerOrganizationId"
           :disabled="!writable"
-          filterable
           :options="catalogOwnership.organizationOptions.value"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
       </MarFormItem>
       <p class="ownership-hint">{{ translate('marAgentModels.modelOwnershipHint') }}</p>
@@ -159,12 +153,9 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         :label="translate('marAgentModels.organization')"
         prop="ownerOrganizationId"
       >
-        <MarCascader
+        <OrganizationPicker
           v-model="credentialDraft.ownerOrganizationId"
-          filterable
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
         />
       </MarFormItem>
     </template>

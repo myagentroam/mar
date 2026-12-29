@@ -605,10 +605,10 @@ for (const mobile of [false, true])
       const details = page.getByRole('dialog', { name: '应用详情', exact: true });
       await details.getByRole('button', { name: '复制为组织应用' }).click();
       const copy = page.getByRole('dialog', { name: '复制为组织应用' });
-      const copyTarget = copy.getByRole('combobox', { name: '导入到' });
+      const copyTarget = copy.getByRole('combobox', { name: '归属' });
       await expect(copyTarget).toHaveValue('研发中心');
       await copyTarget.click();
-      const picker = page.getByRole('dialog', { name: '导入到', exact: true });
+      const picker = page.getByRole('dialog', { name: '归属', exact: true });
       await expect(picker.getByRole('button', { name: '平台组' })).toBeVisible();
       await expect(picker.getByText('个人', { exact: true })).toHaveCount(0);
       await copyTarget.fill('平台');
@@ -629,7 +629,7 @@ for (const mobile of [false, true])
       const refreshApps = appManager.getByRole('button', { name: '刷新', exact: true });
       const importZip = appManager.getByRole('button', { name: '导入 ZIP', exact: true });
       const importDialog = page.getByRole('dialog', { name: '导入 ZIP' });
-      const destination = importDialog.getByRole('combobox', { name: '导入到' });
+      const destination = importDialog.getByRole('combobox', { name: '归属' });
       const submitZip = importDialog.getByRole('button', { name: '导入 ZIP' });
       try {
         await refreshApps.click();
@@ -641,8 +641,14 @@ for (const mobile of [false, true])
         await picker.getByRole('button', { name: '研发中心', expanded: false }).click();
         await expect(picker.getByText('外部团队')).toHaveCount(0);
         await expect(picker.getByRole('button', { name: '平台组' })).toBeVisible();
+        await expect(destination).toHaveValue('个人');
+        await capture('app-import-browse');
         await picker.getByText('研发中心', { exact: true }).click();
         await expect(destination).toHaveValue('研发中心');
+        await destination.click();
+        await expect(picker.getByRole('button', { name: '研发中心', pressed: true })).toBeVisible();
+        await expect(picker.getByRole('button', { name: '平台组' })).toBeVisible();
+        await capture('app-import-parent');
         await destination.fill('平台');
         await picker.getByRole('button', { name: '研发中心 / 平台组' }).click();
         await expect(destination).toHaveValue('研发中心 / 平台组');
@@ -661,7 +667,7 @@ for (const mobile of [false, true])
       await expect(submitZip).toBeDisabled();
       await destination.click();
       await page
-        .getByRole('dialog', { name: '导入到' })
+        .getByRole('dialog', { name: '归属' })
         .getByRole('button', { name: '个人', exact: true })
         .click();
       await expect(submitZip).toBeEnabled();

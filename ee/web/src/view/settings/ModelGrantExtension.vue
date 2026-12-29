@@ -3,7 +3,7 @@ import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-s
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
@@ -335,14 +335,11 @@ defineExpose({ open: openGrants });
           :label="translate('marAgentModels.targetOrganization')"
           prop="targetOrganizationId"
         >
-          <MarCascader
+          <OrganizationPicker
             v-model="opening.draft.targetOrganizationId"
             :disabled="!writable || opening.loading || opening.saving"
             :placeholder="translate('marAgentModels.selectOrganization')"
-            filterable
             :options="organizationOptions"
-            :props="{ checkStrictly: true, emitPath: false }"
-            :clear-icon="marIcon('clear-input')"
           />
         </MarFormItem>
         <MarFormItem

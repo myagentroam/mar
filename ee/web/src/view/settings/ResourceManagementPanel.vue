@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -40,7 +40,6 @@ const {
   organizations,
   users,
   organizationOptions,
-  registrationOwnerOptions,
   ownerUserOptions,
   ownerType,
   ownerOrganizationId,
@@ -120,14 +119,11 @@ function detailsExtension(
           v-if="editing.ownership.ownerType === 'PERSONAL'"
           :model-value="translate('generated.resourceSharingPage.personal3')"
           disabled />
-        <MarCascader
+        <OrganizationPicker
           v-else
           v-model="editOrganizationId"
-          filterable
           :placeholder="translate('generated.resourceSharingPage.selectAnOrganization')"
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
       /></MarFormItem>
       <p
         v-if="editing.resourceType === 'NODE' && editing.ownership.ownerType === 'ORGANIZATION'"
@@ -142,14 +138,12 @@ function detailsExtension(
           v-if="edition === 'COMMUNITY'"
           :model-value="translate('generated.resourceSharingPage.personal4')"
           disabled />
-        <MarCascader
+        <OrganizationPicker
           v-else
           v-model="registrationOwner"
-          filterable
           :placeholder="translate('generated.resourceSharingPage.selectAnOwner')"
-          :options="registrationOwnerOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
+          :options="organizationOptions"
+          :personal-label="translate('generated.resourceSharingPage.personal5')"
       /></MarFormItem>
     </template>
     <template #resource-actions="{ resource: row }">

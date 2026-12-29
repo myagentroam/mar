@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { canSelectOrganization as allowsOrganizationScope } from '@/service/management-scopes';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -64,12 +64,9 @@ const connectorGrants = ref<InstanceType<typeof ConnectorGrantExtension>>();
           :label="translate('marAgentModels.organization')"
           prop="ownerOrganizationId"
         >
-          <MarCascader
+          <OrganizationPicker
             v-model="connectorOwnership.draft.ownerOrganizationId"
-            filterable
             :options="connectorOwnership.organizationOptions.value"
-            :props="{ checkStrictly: true, emitPath: false }"
-            :clear-icon="marIcon('clear-input')"
           />
         </MarFormItem>
         <p class="ownership-hint">{{ translate('marAgentModels.connectorOwnershipHint') }}</p>

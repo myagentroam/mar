@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -56,15 +56,12 @@ const status = defineModel<'' | 'online' | 'offline' | 'disabled'>('status', { r
       class="mar-filter-field"
     >
       <span>{{ translate('generated.resourceSharingPage.organization2') }}</span>
-      <MarCascader
+      <OrganizationPicker
         v-model="ownerOrganizationId"
         :aria-label="translate('generated.resourceSharingPage.organization2')"
         clearable
-        filterable
         :placeholder="translate('generated.resourceSharingPage.selectAnOwnerOrganization')"
         :options="organizationOptions"
-        :props="{ checkStrictly: true, emitPath: false }"
-        :clear-icon="marIcon('clear-input')"
       />
     </label>
     <label v-if="scope === 'ALL' && ownerType === 'PERSONAL'" class="mar-filter-field">

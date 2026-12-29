@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarFormItem, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { marIcon } from '@myagentroam/mar-ui/icons';
@@ -85,12 +85,7 @@ async function submitCatalog(input: {
         v-if="sourceDraft.scope === 'ORGANIZATION'"
         :label="translate('generated.mcpSourceManagementPage.organization3')"
         prop="organizationId"
-        ><MarCascader
-          v-model="sourceDraft.organizationId"
-          filterable
-          :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
+        ><OrganizationPicker v-model="sourceDraft.organizationId" :options="organizationOptions"
       /></MarFormItem>
     </template>
     <template #catalog-ownership>
@@ -109,12 +104,7 @@ async function submitCatalog(input: {
         v-if="catalogDraft.scope === 'ORGANIZATION'"
         :label="translate('generated.mcpSourceManagementPage.organization5')"
         prop="organizationId"
-        ><MarCascader
-          v-model="catalogDraft.organizationId"
-          filterable
-          :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
+        ><OrganizationPicker v-model="catalogDraft.organizationId" :options="organizationOptions"
       /></MarFormItem>
     </template>
   </CorePage>

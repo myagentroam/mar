@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { computed, ref, useId, watch } from 'vue';
 import CorePicker from '@myagentroam/web-core/WorkspaceRegistrationPicker.vue';
 import type { WorkspaceDirectoryListing } from '@myagentroam/web-core/workspace-registration';
@@ -137,13 +137,11 @@ function submit(): void {
           <label :for="ownerControlId">{{
             translate('generated.workspaceRegistrationPicker.resourceOwner')
           }}</label>
-          <MarCascader
+          <OrganizationPicker
             :id="ownerControlId"
             v-model="ownerOrganizationId"
             :disabled="role === 'MEMBER' || loading"
             :options="organizationOptions"
-            :props="{ checkStrictly: true, emitPath: false }"
-            filterable
           />
         </div>
         <small

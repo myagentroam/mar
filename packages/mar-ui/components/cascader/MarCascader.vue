@@ -204,6 +204,7 @@ function onFocusOut(event: FocusEvent) {
         :placeholder="placeholder ?? locale.select"
         :disabled="form.disabled.value"
         :readonly="!filterable"
+        @beforeinput="search === undefined && selected && input?.select()"
         @input="onInput"
         @click="show"
       />
@@ -261,7 +262,7 @@ function onFocusOut(event: FocusEvent) {
               v-for="option in column"
               :key="option.value"
               class="mar-ui-cascader__row"
-              :data-current="path[index] === option.value"
+              :data-selected-path="selected?.path[index]?.value === option.value"
             >
               <button
                 v-if="props.props?.checkStrictly || !option.children?.length"
@@ -397,6 +398,15 @@ input:disabled {
   text-align: start;
   cursor: pointer;
 }
+/* Inset only the paint. Branch labels and arrows still cover the full row. */
+.mar-ui-cascader__row,
+.mar-ui-cascader__column > .mar-ui-cascader__option {
+  border-block: var(--mar-ui-option-inset-block) solid transparent;
+  background-clip: padding-box;
+}
+.mar-ui-cascader__row > .mar-ui-cascader__option {
+  margin-block: calc(-1 * var(--mar-ui-option-inset-block));
+}
 .mar-ui-cascader__option :deep(.mar-icon) {
   flex: none;
   font-size: var(--mar-ui-menu-icon-size);
@@ -407,12 +417,12 @@ input:disabled {
 @media (hover: hover) {
   .mar-ui-cascader__column > .mar-ui-cascader__option:where(:enabled:hover),
   .mar-ui-cascader__row:where(:has(.mar-ui-cascader__option:enabled):hover) {
-    background: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
+    background-color: var(--mar-ui-overlay-row-hover, var(--mar-ui-fill-row-hover));
   }
 }
 .mar-ui-cascader__column > .mar-ui-cascader__option[aria-pressed='true'],
-.mar-ui-cascader__row:is([data-current='true'], :has(> [aria-pressed='true'])) {
-  background: var(--mar-ui-fill-selection);
+.mar-ui-cascader__row[data-selected-path='true'] {
+  background-color: var(--mar-ui-fill-selection);
 }
 .mar-ui-cascader__option:focus-visible {
   outline-offset: -2px;

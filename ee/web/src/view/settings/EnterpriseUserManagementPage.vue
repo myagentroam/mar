@@ -4,7 +4,7 @@ import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -527,14 +527,11 @@ onUnmounted(() => {
       ></label>
       <label class="mar-filter-field"
         ><span>{{ translate('generated.organizationUserManagementPage.organization2') }}</span
-        ><MarCascader
+        ><OrganizationPicker
           v-model="organizationFilter"
           clearable
-          filterable
           :placeholder="translate('generated.organizationUserManagementPage.selectAnOrganization2')"
           :options="organizationOptions"
-          :props="{ checkStrictly: true, emitPath: false }"
-          :clear-icon="marIcon('clear-input')"
       /></label>
       <label class="mar-filter-field"
         ><span :id="enabledFilterLabel">{{
@@ -750,16 +747,13 @@ onUnmounted(() => {
             <span class="user-form-organization__name">{{
               translate('generated.organizationUserManagementPage.organization4')
             }}</span>
-            <MarCascader
+            <OrganizationPicker
               v-model="userForm.organizationId"
               :disabled="savingUser || userForm.role === 'ADMIN'"
-              filterable
               :placeholder="
                 translate('generated.organizationUserManagementPage.selectAnOrganization3')
               "
               :options="organizationOptions"
-              :props="{ checkStrictly: true, emitPath: false }"
-              :clear-icon="marIcon('clear-input')"
             /> </label></MarFormItem></MarForm
       ><template #footer
         ><MarButton :disabled="savingUser" @click="userOpen = false">{{

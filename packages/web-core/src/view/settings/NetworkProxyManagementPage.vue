@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
-import { MarCascader } from '@myagentroam/mar-ui/cascader';
+import type { OrganizationCascaderOption } from '../../service/organization-label.js';
+import OrganizationPicker from '../common/OrganizationPicker.vue';
 import '../../styles/management-detail.css';
 import ManagementDetailButton from './ManagementDetailButton.vue';
 import ManagementPagination from './ManagementPagination.vue';
@@ -54,17 +55,12 @@ import {
   updateNetworkProxy
 } from '../../service/network-proxy-service.js';
 
-interface OrganizationOption {
-  value: number;
-  label: string;
-  children?: readonly OrganizationOption[];
-}
 const props = defineProps<{
   organizationScope?: boolean;
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
   readonly writable: boolean;
   readonly userId?: number | undefined;
-  readonly organizationOptions?: readonly OrganizationOption[];
+  readonly organizationOptions?: readonly OrganizationCascaderOption[];
   readonly ownershipLabel?: (ownership: ResourceOwnership) => string;
 }>();
 const {
@@ -636,11 +632,9 @@ onBeforeUnmount(() => {
           :label="translate('networkProxyManagement.organizationOwner')"
           prop="ownerOrganizationId"
         >
-          <MarCascader
+          <OrganizationPicker
             v-model="form.ownerOrganizationId"
-            filterable
             :options="organizationOptions ?? []"
-            :props="{ checkStrictly: true, emitPath: false }"
           />
         </MarFormItem>
         <MarFormItem v-if="editing" :label="translate('networkProxyManagement.owner')">
