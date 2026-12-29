@@ -29,11 +29,14 @@ export function ultraVncConfig(port: number, password: Uint8Array): string {
     'QuerySetting=0',
     'FileTransferEnabled=0',
     'secondary=1',
-    // Use self-contained GDI capture rather than optional drivers or injected hooks.
+    // Prefer Desktop Duplication. Keep polling available if the driver check fails:
+    // UltraVNC otherwise enables hooks when all three update sources are off.
     '[poll]',
-    'EnableDriver=0',
+    'EnableDriver=1',
     'EnableHook=0',
     'PollFullScreen=1',
+    'MaxFPS=30',
+    'MaxCpu2=100',
     '[UltraVNC]',
     `passwd=${ultraVncProfilePassword(password)}`,
     ''
