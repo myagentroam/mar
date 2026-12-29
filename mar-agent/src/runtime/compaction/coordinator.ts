@@ -123,6 +123,8 @@ export class CompactCoordinator {
         flight.settled = true;
         ready();
         controller.signal.removeEventListener('abort', abort);
+        // A replacement already owns this storage while it waits for speculation to drain.
+        if (this.#flight === flight) this.#owner.disable();
       }
     });
     // The result remains observable at the next checkpoint, including asynchronous failures.

@@ -291,6 +291,33 @@ describe('SDK async context ownership', () => {
     }
   });
 
+  it('keeps the replacement Compact owner active while speculation drains', async () => {
+    const contexts = trackAsyncContexts();
+    const coordinator = new CompactCoordinator();
+    try {
+      const previous = coordinator.start(
+        'speculative',
+        undefined,
+        async (prepare) => {
+          await prepare();
+          return true;
+        },
+        true
+      );
+      coordinator.start('explicit', undefined, async () => {
+        expect(contexts.active.size).toBe(1);
+        expect(() => coordinator.assertNotReentrant()).toThrow('Recursive');
+        return true;
+      });
+      await expect(previous.result).rejects.toMatchObject({ code: 'MAR_AGENT_CANCELLED' });
+      expect(await coordinator.checkpoint(true)).toBe(true);
+      expect(contexts.active.size).toBe(0);
+    } finally {
+      await coordinator.close(new Error('closed'));
+      contexts.restore();
+    }
+  });
+
   it.each(['success', 'failure', 'cancel'] as const)(
     'releases Compact context after %s and permits a new flight',
     async (outcome) => {
