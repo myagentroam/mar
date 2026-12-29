@@ -94,6 +94,9 @@ export interface SessionStoreCompactInput {
   environment?: EnvironmentContextState;
   automatic?: boolean;
   modelId?: string;
+  workUpstreamModelId?: string;
+  executionUpstreamModelId?: string;
+  pendingModelSwitch?: boolean;
   contextWindowTokens?: number;
   usage?: ModelUsage;
   executionId?: string;

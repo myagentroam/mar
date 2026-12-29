@@ -58,6 +58,7 @@ export async function restoreMessages(
     includeImages: boolean;
     strictImages?: boolean;
     currentTurnId?: string;
+    activeExecutionId?: string;
     projection?: ContextProjection;
     messageSources?: WeakMap<
       ModelMessage,
@@ -68,7 +69,8 @@ export async function restoreMessages(
   const messages: ModelMessage[] = [];
   const outcomes = new Map<string, { isError: boolean; result?: unknown }>();
   const toolOutcomes = new WeakMap<ModelMessage, { isError: boolean; result?: unknown }>();
-  const projection = options.projection ?? buildContextProjection(records);
+  const projection =
+    options.projection ?? buildContextProjection(records, undefined, options.activeExecutionId);
   const summaries = new Map<
     string,
     { record: SessionRecord; value: NonNullable<ReturnType<typeof parsePreparedCompact>> }[]
@@ -200,6 +202,9 @@ export async function restoreMessages(
         }
         const item = retained[i];
         if (!item || typeof item !== 'object') continue;
+        // Non-tool tail rows may not have a GC evidence entry.
+        if (projection.workHistory.hidesBoundary(item.modelSwitch, options.activeExecutionId))
+          continue;
         const id = retainedGcId(record, i);
         const message = projection.byRecordId.has(id)
           ? projection.byRecordId.get(id)
@@ -295,6 +300,7 @@ export async function restoreMessages(
       paired.push(message);
   }
   return {
+    workHistory: projection.workHistory,
     toolOutcomes,
     summaryReceipts: projection.checkpoint?.summaryReceipts,
     pendingInputs,

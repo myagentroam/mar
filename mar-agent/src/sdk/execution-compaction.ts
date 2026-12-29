@@ -49,7 +49,7 @@ export function createExecutionCompaction(ports: {
   readonly messageSources: WeakMap<SessionModelMessage, SessionRecord>;
   readonly modelContext: Pick<
     ReturnType<typeof createExecutionModelContext>,
-    'worldState' | 'replaceCompactMessages' | 'adoptCompactCheckpoint'
+    'worldState' | 'replaceCompactMessages' | 'adoptCompactCheckpoint' | 'modelWork'
   >;
   readonly resourceInput: Pick<ResourceInputProjection, 'captureReplay' | 'checkpoint'>;
   readonly store: Pick<SessionStore, 'compact' | 'append'>;
@@ -113,7 +113,15 @@ export function createExecutionCompaction(ports: {
   };
   const selectCut = (input: ExecutionCompactInput, manual: boolean) => {
     const { messages, rollouts } = ports;
-    const cutoff = Math.min(ports.boundary(), messages.length);
+    let cutoff = Math.min(ports.boundary(), messages.length);
+    // A switch queued for the first request belongs to the unprocessed input,
+    // not to the history being summarized (including overflow recovery).
+    if (ports.modelContext.modelWork().pendingModelSwitch) {
+      const handoff = messages.findLastIndex(
+        (message) => message.modelSwitch === ports.executionId
+      );
+      if (handoff >= 0) cutoff = Math.min(cutoff, handoff);
+    }
     let latest = cutoff;
     if (!manual) {
       // Leave pending user input intact even when context rows follow its text.
@@ -368,6 +376,7 @@ export function createExecutionCompaction(ports: {
             automatic: !manual,
             environment: ports.environment(),
             modelId: ports.model.id,
+            ...modelContext.modelWork(),
             contextWindowTokens: ports.model.contextWindowTokens,
             ...(candidate.usage === undefined ? {} : { usage: candidate.usage }),
             executionId: ports.executionId,

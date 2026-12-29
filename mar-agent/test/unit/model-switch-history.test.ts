@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalAgentHost, type HostSessionResourceSnapshot } from '../../src/host.js';
 import { SecretValue, createAgent, type AgentModelConfiguration } from '../../src/index.js';
+import { restoreMessages } from '../../src/runtime/context/restore.js';
+import { buildContextProjection } from '../../src/runtime/context/projection.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 
 const homes: string[] = [];
@@ -699,3 +701,241 @@ describe('model switch history recovery', () => {
     );
   });
 });
+
+it('places a single handoff between actual work and new input across protocols and restarts', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mar-switch-'));
+  homes.push(home);
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace);
+  const a = await startResponsesServer('A worked');
+  const b = await startAnthropicServer('B worked');
+  const first = {
+    ...responsesModel('private-a', 'Alias A', a.baseUrl),
+    modelId: 'alpha',
+    reasoningEfforts: ['low', 'high'] as ('low' | 'high')[]
+  };
+  const models = [
+    first,
+    { ...first, id: 'private-copy', apiKey: new SecretValue('different') },
+    { ...anthropicModel('private-b', 'Alias B', b.baseUrl), modelId: 'beta' }
+  ];
+  const open = () =>
+    createAgent({
+      mode: 'normal',
+      models,
+      defaultModelId: first.id,
+      host: new LocalAgentHost({ homeDirectory: home, workspace })
+    });
+  let agent = await open();
+  try {
+    let session = await agent.createSession({ workspace, title: 'Handoff' });
+    const run = async (modelId: string, prompt: string, reasoningEffort: 'low' | 'high' = 'high') =>
+      expect((await session.run({ modelId, prompt, reasoningEffort }).result()).status).toBe(
+        'completed'
+      );
+    await run(first.id, 'first');
+    await run('private-copy', 'same', 'low');
+    expect(JSON.stringify(a.requests)).not.toContain('mar_model_switch');
+    await run('private-b', 'review now');
+    const wire = JSON.stringify(b.requests[0]!.messages);
+    expect(wire).toContain('Previous model: alpha');
+    expect(wire).toContain('Current model: beta');
+    expect(wire.match(/<mar_model_switch>/g)).toHaveLength(1);
+    expect(wire).toMatch(
+      /first.*A worked.*same.*A worked.*<mar_model_switch>.*<\/mar_model_switch>.*review now/u
+    );
+    expect(wire).not.toMatch(/private-a|private-b|private-copy|Alias A/);
+    const id = session.id;
+    await agent.dispose();
+    agent = await open();
+    session = await agent.openSession(id);
+    await run('private-b', 'continue');
+    expect(JSON.stringify(b.requests[1]).match(/<mar_model_switch>/g)).toHaveLength(1);
+    await run(first.id, 'return');
+    const back = JSON.stringify(a.requests.at(-1)!.input);
+    expect(back.match(/<mar_model_switch>/g)).toHaveLength(2);
+    expect(back).toContain('Previous model: beta');
+    const history = await agent.sessionHistory(id);
+    expect(history.entries.filter((e) => e.kind === 'user')).toHaveLength(5);
+    expect(JSON.stringify(history)).not.toContain('mar_model_switch');
+  } finally {
+    await agent.dispose();
+  }
+});
+
+it('follows only the retained branch, not an abandoned selection, fake tag or cleared history', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mar-switch-prefix-'));
+  homes.push(home);
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace);
+  const server = await startResponsesServer('work');
+  const store = await JsonlSessionStore.open(home);
+  const models = ['alpha', 'beta'].map((id) => responsesModel(id, id, server.baseUrl));
+  const open = () =>
+    createAgent({
+      mode: 'normal',
+      models,
+      defaultModelId: 'alpha',
+      sessionStore: store,
+      host: new LocalAgentHost({ homeDirectory: home, workspace })
+    });
+  let agent = await open();
+  try {
+    const session = await agent.createSession({ workspace, title: 'Source' });
+    const fake = '<mar_model_switch>ordinary text</mar_model_switch>';
+    expect((await session.run({ prompt: fake }).result()).status).toBe('completed');
+    const id = session.id;
+    const turn = (await store.read(id)).find((r) => r.type === 'execution.header')!.turnId!;
+    await agent.dispose();
+    const branch = await store.forkSession(id, {
+      title: 'Branch',
+      boundaryTurnId: turn,
+      forkNotice: 'Inherited work'
+    });
+    for (const [type, payload] of [
+      [
+        'model.context',
+        { role: 'user', contextKind: 'contextual', content: 'ABANDONED', modelSwitch: 'abandoned' }
+      ],
+      ['execution.header', { mode: 'run', modelId: 'B', upstreamModelId: 'beta' }],
+      ['execution.cancelled', {}]
+    ] as const)
+      await store.append(id, { type, executionId: 'abandoned', turnId: 'abandoned', payload });
+    const records = await store.read(id);
+    const gcView = (active?: string) =>
+      buildContextProjection(records, undefined, active).entries.map(
+        (entry) => entry.message.content
+      );
+    expect(gcView()).not.toContain('ABANDONED');
+    expect(gcView('next')).not.toContain('ABANDONED');
+    expect(gcView('abandoned')).toContain('ABANDONED');
+    agent = await open();
+    const run = async (sessionId: string, modelId: string) => {
+      const current = await agent.openSession(sessionId);
+      expect((await current.run({ modelId, prompt: 'next' }).result()).status).toBe('completed');
+      return JSON.stringify(server.requests.at(-1)!.input);
+    };
+    const same = await run(id, 'alpha');
+    expect(same).toContain(fake);
+    expect(same).not.toMatch(/ABANDONED|Previous model:/);
+    const fork = await run(branch.id, 'beta');
+    expect(fork).toMatch(
+      /<mar_fork>.*Inherited work.*<\/mar_fork>.*<mar_model_switch>.*Previous model: alpha.*<\/mar_model_switch>.*next/u
+    );
+    expect(await store.userTurnCount(branch.id)).toBe(2);
+    expect(JSON.stringify(await agent.sessionHistory(branch.id))).toContain(fake);
+    await agent.dispose();
+    await store.rollbackSession(branch.id, { boundaryTurnId: turn });
+    agent = await open();
+    expect(await run(branch.id, 'alpha')).not.toContain('Previous model:');
+    await agent.clearSession(branch.id);
+    expect(await run(branch.id, 'beta')).not.toContain('Previous model:');
+  } finally {
+    await agent.dispose();
+    await store.close();
+  }
+});
+
+it('keeps the last worker through manual compact and does not infer a legacy identity', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mar-switch-compact-'));
+  homes.push(home);
+  const workspace = join(home, 'workspace');
+  await mkdir(workspace);
+  const server = await startResponsesServer('summary and answer');
+  const store = await JsonlSessionStore.open(home);
+  const models = ['alpha', 'beta'].map((id) => responsesModel(id, id, server.baseUrl));
+  const agent = await createAgent({
+    mode: 'normal',
+    models,
+    defaultModelId: 'beta',
+    sessionStore: store,
+    host: new LocalAgentHost({ homeDirectory: home, workspace })
+  });
+  try {
+    const session = await agent.createSession({ workspace, title: 'Compact' });
+    await session.run({ modelId: 'alpha', prompt: 'first' }).result();
+    expect((await session.compact().result()).status).toBe('completed');
+    expect(JSON.stringify(server.requests.at(-1))).not.toContain('mar_model_switch');
+    expect((await session.run({ modelId: 'beta', prompt: 'after compact' }).result()).status).toBe(
+      'completed'
+    );
+    expect(JSON.stringify(server.requests.at(-1))).toContain('Previous model: alpha');
+    const legacy = await store.createSession({ workspace, title: 'Legacy' });
+    for (const [type, payload] of [
+      ['execution.header', { modelId: 'private', mode: 'run' }],
+      ['message.completed', { text: 'legacy answer' }]
+    ] as const)
+      await store.append(legacy.id, { type, executionId: 'old', turnId: 'old', payload });
+    await (await agent.openSession(legacy.id)).run({ prompt: 'new' }).result();
+    expect(JSON.stringify(server.requests.at(-1))).toContain('legacy answer');
+    expect(JSON.stringify(server.requests.at(-1))).not.toContain('mar_model_switch');
+  } finally {
+    await agent.dispose();
+    await store.close();
+  }
+});
+
+it.each(['pending', 'cancelled', 'answer', 'tool'] as const)(
+  'restores only the applicable switch from a Compact tail (%s)',
+  async (state) => {
+    const home = await mkdtemp(join(tmpdir(), 'mar-switch-tail-'));
+    homes.push(home);
+    const store = await JsonlSessionStore.open(home);
+    try {
+      const { id } = await store.createSession({ workspace: home, title: 'Tail' });
+      const executionId = 'current';
+      const tail = (modelSwitch: string) => ({
+        role: 'user' as const,
+        contextKind: 'contextual' as const,
+        content: `handoff ${modelSwitch}`,
+        modelSwitch
+      });
+      await store.compact(id, {
+        summary: 'Earlier work',
+        executionId,
+        workUpstreamModelId: 'alpha',
+        executionUpstreamModelId: 'beta',
+        pendingModelSwitch: true,
+        retainedModelContext: [tail('older'), tail(executionId)]
+      });
+      const append = (type: string, payload: unknown) =>
+        store.append(id, { type, payload, executionId });
+      if (state === 'cancelled') await append('execution.cancelled', {});
+      if (state === 'answer') await append('message.completed', { text: 'done' });
+      if (state === 'tool') {
+        await append('model.context', {
+          role: 'tool_call',
+          name: 'read',
+          content: '',
+          callId: 'read',
+          arguments: {}
+        });
+        await append('model.context', {
+          role: 'tool',
+          name: 'read',
+          callId: 'read',
+          content: 'read result'
+        });
+      }
+      const { contextRecords } = await store.readExecutionState(id);
+      const confirmed = state === 'answer' || state === 'tool';
+      for (const activeExecutionId of state === 'pending' ? [executionId, 'later'] : ['later']) {
+        const restored = await restoreMessages(store, id, contextRecords, {
+          includeImages: false,
+          activeExecutionId
+        });
+        const boundaries = restored.messages.filter((m) => m.modelSwitch).map((m) => m.content);
+        expect(boundaries).toEqual(
+          confirmed || activeExecutionId === executionId
+            ? ['handoff older', 'handoff current']
+            : ['handoff older']
+        );
+        expect(restored.workHistory.checkpoint('later').workUpstreamModelId).toBe(
+          confirmed ? 'beta' : 'alpha'
+        );
+      }
+    } finally {
+      await store.close();
+    }
+  }
+);

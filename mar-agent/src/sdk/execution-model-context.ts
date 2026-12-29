@@ -158,6 +158,22 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
   return {
     messages,
     rollouts,
+    async recordModelSwitch(upstreamModelId: string) {
+      const boundary = restored.workHistory.boundary(upstreamModelId, executionId);
+      if (!boundary) return;
+      // The same contextual row feeds the first request, retries and tool rounds.
+      // Restoration drops it if this execution never produces durable work.
+      const record = await store.append(sessionId, {
+        type: 'model.context',
+        payload: boundary,
+        executionId,
+        turnId
+      });
+      restored.workHistory.observe(record);
+      messages.push(boundary);
+      messageSources.set(boundary, record);
+    },
+    modelWork: () => restored.workHistory.checkpoint(executionId),
     async closeRollout(signal: AbortSignal) {
       signal.throwIfAborted();
       await store.append(
@@ -267,6 +283,7 @@ export function createExecutionModelContext(ports: ExecutionModelContextPorts) {
       const refreshed = await restoreMessages(store, sessionId, committed.records, {
         includeImages: true,
         currentTurnId: turnId,
+        activeExecutionId: executionId,
         messageSources,
         projection: committed.projection
       });

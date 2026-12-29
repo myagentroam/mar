@@ -63,6 +63,7 @@ describe('execution compaction', () => {
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
       modelContext: {
+        modelWork: () => ({}),
         worldState: worldState('g'),
         replaceCompactMessages: unused,
         adoptCompactCheckpoint: unused
@@ -145,69 +146,79 @@ describe('execution compaction', () => {
     ]);
   });
 
-  it('does not commit a generated candidate when the source generation changes', async () => {
-    const messages: SessionModelMessage[] = [
-      { role: 'user', content: 'old' },
-      { role: 'assistant', content: 'answer' }
-    ];
-    const world = worldState('before');
-    const contextual: SessionModelMessage = {
-      role: 'user',
-      contextKind: 'contextual',
-      content: 'CAPTURED_CONTEXT'
-    };
-    const compact = vi.fn();
-    const { run: leaf } = createExecutionCompaction({
-      mode: 'compact',
-      history: emptyHistory,
-      sessionId: 'session',
-      executionId: 'execution',
-      turnId: 'turn',
-      model: { id: 'model', contextWindowTokens: 1000, inputCapabilities: ['TEXT', 'IMAGE'] },
-      messages,
-      pendingInputs: new Map(),
-      messageSources: new WeakMap(),
-      modelContext: {
-        worldState: world,
-        replaceCompactMessages: unused,
-        adoptCompactCheckpoint: unused
-      },
-      resourceInput: resourceInput(),
-      store: { compact, append: unused },
-      coordinator: new CompactCoordinator(),
-      rollouts: new CompactRollouts(messages, false),
-      boundary: () => messages.length,
-      updateBoundary: () => {},
-      snapshotTools: () => [],
-      projectRequest: (history, tools) => ({ messages: [contextual, ...history], tools }),
-      usage: () => undefined,
-      effort: () => 'low',
-      environment,
-      compose: async () => {
-        contextual.content = 'LATER_CONTEXT';
-        return { text: 'system' };
-      },
-      generate: async (snapshot) => {
-        expect(snapshot.nativeRequest.messages[0]!.content).toBe('CAPTURED_CONTEXT');
-        expect(snapshot.history).toEqual(messages);
-        world.generation = 'after';
-        return { summary: 'summary' };
-      },
-      retainedResources: async () => undefined,
-      withProjection: (action) => action(),
-      recordCommit: () => {},
-      invalidateContext: () => {},
-      ensureCompactTailSource: unused,
-      invalidateUsage: () => {},
-      emit: async () => {}
-    });
-    await expect(
-      leaf({}, new AbortController().signal, async () => {}, 'compact')
-    ).rejects.toMatchObject({
-      code: 'MAR_AGENT_COMPACT_STALE'
-    });
-    expect(compact).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    'does not commit a stale candidate or summarize pending handoff (switch=%s)',
+    async (switching) => {
+      const messages: SessionModelMessage[] = [
+        { role: 'user', content: 'old' },
+        { role: 'assistant', content: 'answer' }
+      ];
+      const prior = [...messages];
+      if (switching)
+        messages.push(
+          { role: 'user', contextKind: 'contextual', content: 'handoff', modelSwitch: 'execution' },
+          { role: 'user', content: 'unprocessed' }
+        );
+      const world = worldState('before');
+      const contextual: SessionModelMessage = {
+        role: 'user',
+        contextKind: 'contextual',
+        content: 'CAPTURED_CONTEXT'
+      };
+      const compact = vi.fn();
+      const { run: leaf } = createExecutionCompaction({
+        mode: switching ? 'run' : 'compact',
+        history: emptyHistory,
+        sessionId: 'session',
+        executionId: 'execution',
+        turnId: 'turn',
+        model: { id: 'model', contextWindowTokens: 1000, inputCapabilities: ['TEXT', 'IMAGE'] },
+        messages,
+        pendingInputs: new Map(),
+        messageSources: new WeakMap(),
+        modelContext: {
+          modelWork: () => (switching ? { pendingModelSwitch: true } : {}),
+          worldState: world,
+          replaceCompactMessages: unused,
+          adoptCompactCheckpoint: unused
+        },
+        resourceInput: resourceInput(),
+        store: { compact, append: unused },
+        coordinator: new CompactCoordinator(),
+        rollouts: new CompactRollouts(messages, false),
+        boundary: () => messages.length,
+        updateBoundary: () => {},
+        snapshotTools: () => [],
+        projectRequest: (history, tools) => ({ messages: [contextual, ...history], tools }),
+        usage: () => undefined,
+        effort: () => 'low',
+        environment,
+        compose: async () => {
+          contextual.content = 'LATER_CONTEXT';
+          return { text: 'system' };
+        },
+        generate: async (snapshot) => {
+          expect(snapshot.nativeRequest.messages[0]!.content).toBe('CAPTURED_CONTEXT');
+          expect(snapshot.history).toEqual(prior);
+          world.generation = 'after';
+          return { summary: 'summary' };
+        },
+        retainedResources: async () => undefined,
+        withProjection: (action) => action(),
+        recordCommit: () => {},
+        invalidateContext: () => {},
+        ensureCompactTailSource: unused,
+        invalidateUsage: () => {},
+        emit: async () => {}
+      });
+      await expect(
+        leaf({}, new AbortController().signal, async () => {}, 'compact')
+      ).rejects.toMatchObject({
+        code: 'MAR_AGENT_COMPACT_STALE'
+      });
+      expect(compact).not.toHaveBeenCalled();
+    }
+  );
 
   it('preserves the committed receipt and poisons the execution if live projection fails', async () => {
     const messages: SessionModelMessage[] = [
@@ -243,6 +254,7 @@ describe('execution compaction', () => {
       pendingInputs: new Map(),
       messageSources: new WeakMap(),
       modelContext: {
+        modelWork: () => ({}),
         worldState: worldState('g'),
         replaceCompactMessages: () => {
           throw failure;

@@ -21,6 +21,7 @@ export interface ContextGcRuntimeInput {
   readonly beforePrepare?: boolean;
   readonly store: ContextGcStore;
   readonly sessionId: string;
+  readonly activeExecutionId?: string;
   readonly records?: readonly SessionRecord[];
   readonly mediaView?: (messages: readonly ModelMessage[]) => readonly ModelMessage[];
   readonly system: string;
@@ -137,7 +138,7 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
     records =
       input.records ?? (await input.store.readExecutionState(input.sessionId)).contextRecords;
     const checkpointCache = new ContextGcCheckpointCache();
-    const projection = buildContextProjection(records, checkpointCache);
+    const projection = buildContextProjection(records, checkpointCache, input.activeExecutionId);
     priorSummaryReceipts = projection.checkpoint?.summaryReceipts;
     const messages = projection.entries.map((entry) => entry.message);
     const inspection = inspectContextGc({
@@ -182,6 +183,7 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
         draft,
         records,
         priorSummaryReceipts,
+        input.activeExecutionId,
         committed
       )
     };
@@ -192,7 +194,8 @@ async function attemptContextGc(input: ContextGcRuntimeInput): Promise<ContextGc
         input.sessionId,
         draft,
         records,
-        priorSummaryReceipts
+        priorSummaryReceipts,
+        input.activeExecutionId
       );
       if (result) return { ...deferred, result };
     } catch {
@@ -209,6 +212,7 @@ async function matchingCheckpointWasPersisted(
   draft: ContextGcCheckpointDraft,
   records: readonly SessionRecord[],
   priorSummaryReceipts: readonly number[] | undefined,
+  activeExecutionId: string | undefined,
   committed?: SessionRecord
 ): Promise<ContextGcCommitResult | false> {
   const record =
@@ -222,7 +226,7 @@ async function matchingCheckpointWasPersisted(
   if (record?.sequence !== draft.boundarySequence + 1 || record.type !== 'context.gc.completed')
     return false;
   const updatedRecords = [...records, record];
-  const projection = buildContextProjection(updatedRecords);
+  const projection = buildContextProjection(updatedRecords, undefined, activeExecutionId);
   const payload = projection.checkpoint;
   if (!payload || payload.boundarySequence !== draft.boundarySequence) return false;
   const result = {

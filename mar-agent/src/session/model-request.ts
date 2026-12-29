@@ -7,6 +7,8 @@ import type { McpDiscoveryReceipt } from './mcp-discovery.js';
 export interface SessionModelMessage extends ModelMessage {
   /** Preserve progress classification through native tails without replaying it as an answer. */
   commentary?: true;
+  /** Internal source of a handoff, including across a retained Compact tail. */
+  modelSwitch?: string;
   /** Original execution before a retained row is rebound to its Compact checkpoint. */
   dialogueExecutionId?: string;
   calls?: readonly CodeToolCallRecord[];

@@ -1676,3 +1676,52 @@ describe('context GC runtime integration', () => {
     }
   );
 });
+
+it('replays one handoff across tool rounds, committed GC and a cold restart', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'mar-switch-gc-'));
+  homes.push(home);
+  await writeFile(join(home, 'large.txt'), `before\n${'old context '.repeat(2_000)}\n`);
+  const adapter = new ContextGcAdapter();
+  const store = await JsonlSessionStore.open(home);
+  const create = () =>
+    createMarAgent(
+      {
+        mode: 'normal',
+        sessionStore: store,
+        host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+        models: [model]
+      },
+      () => adapter
+    );
+  let agent = await create();
+  try {
+    const session = await agent.createSession({ workspace: home, title: 'Switch GC' });
+    for (const [type, payload] of [
+      ['execution.header', { modelId: 'old-private', upstreamModelId: 'old<&>', mode: 'run' }],
+      ['message.completed', { text: 'old work' }]
+    ] as const)
+      await store.append(session.id, { type, executionId: 'old', turnId: 'old', payload });
+    expect((await session.run({ prompt: 'Update the file.' }).result()).status).toBe('completed');
+    const records = await store.read(session.id);
+    expect(records.some((r) => r.type === 'context.gc.completed')).toBe(true);
+    expect(
+      records.filter(
+        (r) => r.type === 'model.context' && (r.payload as { modelSwitch?: string }).modelSwitch
+      )
+    ).toHaveLength(1);
+    await agent.dispose();
+    agent = await create();
+    const reopened = await agent.openSession(session.id);
+    expect((await reopened.run({ prompt: 'Continue.' }).result()).status).toBe('completed');
+    expect(adapter.requests.length).toBeGreaterThan(3);
+    for (const req of adapter.requests) {
+      const handoffs = req.messages.filter((m) => m.content.startsWith('<mar_model_switch>'));
+      expect(handoffs).toHaveLength(1);
+      expect(handoffs[0]!.content).toContain('Previous model: old&lt;&amp;&gt;');
+      expect(handoffs[0]).not.toHaveProperty('modelSwitch');
+    }
+  } finally {
+    await agent.dispose();
+    await store.close();
+  }
+});

@@ -30,6 +30,7 @@ const resultFields = [
 
 function projectMessage(message: SessionModelMessage): ModelMessage {
   const {
+    modelSwitch: _switch,
     calls: _calls,
     observations: _observations,
     observationId: _id,

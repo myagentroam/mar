@@ -48,6 +48,7 @@ export function restoreCompactTail(value: unknown): ModelMessage | undefined {
       role: input.role,
       content: input.content,
       ...origin,
+      ...(projected?.modelSwitch && { modelSwitch: projected.modelSwitch }),
       ...(input.role === 'assistant' && input.commentary === true ? { commentary: true } : {}),
       ...(contextKind
         ? { contextKind }

@@ -2415,6 +2415,11 @@ export class JsonlSessionStore implements SessionStore {
             boundarySequence: meta.nextSequence - 1,
             automatic: input.automatic === true,
             ...(input.modelId === undefined ? {} : { modelId: input.modelId }),
+            ...(input.workUpstreamModelId && { workUpstreamModelId: input.workUpstreamModelId }),
+            ...(input.executionUpstreamModelId && {
+              executionUpstreamModelId: input.executionUpstreamModelId
+            }),
+            ...(input.pendingModelSwitch && { pendingModelSwitch: true }),
             ...(input.contextWindowTokens === undefined
               ? {}
               : { contextWindowTokens: input.contextWindowTokens }),

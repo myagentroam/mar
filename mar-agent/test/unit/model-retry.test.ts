@@ -554,6 +554,42 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
       }
     );
 
+    it('does not duplicate a handoff on retries or attribute an exhausted attempt to the next turn', async () => {
+      const home = await mkdtemp(join(tmpdir(), 'mar-switch-retry-'));
+      const first = adapter().configuration;
+      const second = { ...first, id: 'alternate', modelId: 'alternate-model' };
+      const bodies: string[] = [];
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        bodies.push(String(init?.body));
+        return bodies.length > 1 && bodies.length <= 6
+          ? new Response('busy', { status: 503 })
+          : stream(protocol);
+      });
+      const agent = await createAgent({
+        mode: 'normal',
+        host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+        models: [first, second],
+        defaultModelId: first.id
+      });
+      try {
+        const session = await agent.createSession({ workspace: home, title: 'Switch retry' });
+        for (const [modelId, status] of [
+          [first.id, 'completed'],
+          [second.id, 'failed'],
+          [first.id, 'completed'],
+          [second.id, 'completed']
+        ] as const) {
+          expect((await session.run({ modelId, prompt: 'review' }).result()).status).toBe(status);
+        }
+        expect(bodies.map((body) => body.split('<mar_model_switch>').length - 1)).toEqual([
+          0, 1, 1, 1, 1, 1, 0, 1
+        ]);
+      } finally {
+        await agent.dispose();
+        await rm(home, { recursive: true, force: true });
+      }
+    });
+
     it.each([false, true])(
       'shares five attempts across HTTP failures and empty completed responses, exhausted=%s',
       async (exhausted) => {

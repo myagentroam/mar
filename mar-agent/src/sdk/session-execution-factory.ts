@@ -307,6 +307,7 @@ export function createSessionExecutionFactory(ports: {
     // and commit. Leave ordinary input appends and Host publication outside the lane.
     const appendCompactDiagnostic = (record: Parameters<typeof store.append>[1]) =>
       publishHistory(() => store.append(sessionId, record));
+    let workHistory: import('../session/model-switch.js').ModelWorkHistory | undefined;
     const persistEvent = async (
       full: import('./types.js').AgentEvent,
       persistent: import('./types.js').AgentEvent,
@@ -324,6 +325,7 @@ export function createSessionExecutionFactory(ports: {
         (full.type === 'usage.updated' && full.purpose === 'compact')
           ? await appendCompactDiagnostic(draft)
           : await store.append(sessionId, draft);
+      workHistory?.observe(record);
       if (completedMessage) messageSources.set(completedMessage, record);
     };
     const eventPorts = {
@@ -443,6 +445,7 @@ export function createSessionExecutionFactory(ports: {
           // Restore references only; each request projects media from its visual window.
           includeImages: true
         });
+        workHistory = restored.workHistory;
         let applyCompactBoundary: (value: number) => void = () => {};
         const executionModelId = input.modelId ?? executionDefaultModelId;
         const selectedModel = executionModels.get(executionModelId)!;
@@ -888,6 +891,7 @@ export function createSessionExecutionFactory(ports: {
           }
         });
         if (mode !== 'compact') {
+          await modelContext.recordModelSwitch(selectedModel.modelId);
           const entered = await startInitialInput({
             input,
             internal,
@@ -984,22 +988,24 @@ export function createSessionExecutionFactory(ports: {
                     })
                 })
           });
-          await store.append(sessionId, {
-            type: 'execution.header',
-            payload: {
-              promptVersion: MAR_AGENT_PROMPT_VERSION,
-              promptHash: createHash('sha256').update(initialSystemPrompt).digest('hex'),
-              modelId: selectedModel.id,
-              // Shared homes can span hosts whose configuration IDs differ.
-              upstreamModelId: selectedModel.modelId,
-              modelName: selectedModel.name,
-              reasoningEffort,
-              contextWindowTokens: selectedModel.contextWindowTokens,
-              mode
-            },
-            executionId,
-            turnId
-          });
+          restored.workHistory.observe(
+            await store.append(sessionId, {
+              type: 'execution.header',
+              payload: {
+                promptVersion: MAR_AGENT_PROMPT_VERSION,
+                promptHash: createHash('sha256').update(initialSystemPrompt).digest('hex'),
+                modelId: selectedModel.id,
+                // Shared homes can span hosts whose configuration IDs differ.
+                upstreamModelId: selectedModel.modelId,
+                modelName: selectedModel.name,
+                reasoningEffort,
+                contextWindowTokens: selectedModel.contextWindowTokens,
+                mode
+              },
+              executionId,
+              turnId
+            })
+          );
           const contextGcMode = selectedModel.contextGcMode ?? 'off';
           const compactBase = contextRecords.findLast(
             (record) => compactSummaryFromCheckpoint(record) !== undefined
@@ -1024,6 +1030,7 @@ export function createSessionExecutionFactory(ports: {
                 : undefined,
             gc: contextGc,
             gcBase: {
+              activeExecutionId: executionId,
               store,
               sessionId,
               modelId: selectedModel.id,
@@ -1402,6 +1409,7 @@ export function createSessionExecutionFactory(ports: {
                   executionId,
                   turnId
                 });
+                restored.workHistory.observe(stored);
                 messageSources.set(projected ?? message, stored);
               }),
             prepareRound,

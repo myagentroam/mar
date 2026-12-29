@@ -1,3 +1,4 @@
+import { ModelWorkHistory } from '../../session/model-switch.js';
 import { historyMarkerText } from '../../prompts/markup.js';
 import { historyResultText } from '../../session/history-result-projection.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
@@ -34,6 +35,7 @@ export interface ContextProjectionEntry {
 }
 
 export interface ContextProjection {
+  readonly workHistory: ModelWorkHistory;
   readonly entries: readonly ContextProjectionEntry[];
   /** A present key with no message is a retained item excluded by the projection. */
   readonly byRecordId: ReadonlyMap<string, ModelMessage | undefined>;
@@ -44,12 +46,15 @@ const MAX_MODEL_CONTEXT_BYTES = 1024 * 1024;
 
 export function buildContextProjection(
   records: readonly SessionRecord[],
-  checkpointCache?: ContextGcCheckpointCache
+  checkpointCache?: ContextGcCheckpointCache,
+  activeExecutionId?: string
 ): ContextProjection {
+  const workHistory = new ModelWorkHistory();
   let activeModelId: string | undefined;
   const rawEntries: ContextProjectionEntry[] = [];
   const byRecordId = new Map<string, ModelMessage | undefined>();
   for (const record of records) {
+    workHistory.observe(record);
     if (record.type === 'execution.header') {
       activeModelId = modelIdFromPayload(record.payload);
       continue;
@@ -87,8 +92,13 @@ export function buildContextProjection(
   const valid = checkpointCache
     ? checkpointCache.read(records)
     : latestValidContextGcCheckpoint(records);
-  const messages = rawEntries.flatMap((entry) => (entry.message ? [entry.message] : []));
-  const sources = rawEntries.flatMap((entry) => (entry.message ? [entry.record] : []));
+  const messages: ModelMessage[] = [];
+  const sources: SessionRecord[] = [];
+  for (const { message, record } of rawEntries) {
+    if (workHistory.hidesBoundary(message.modelSwitch, activeExecutionId)) continue;
+    messages.push(message);
+    sources.push(record);
+  }
   const applied = applyContextGcReplacementsToMessages(
     messages,
     sources,
@@ -100,7 +110,7 @@ export function buildContextProjection(
     byRecordId.set(record.recordId, message);
     return { message, record };
   });
-  return { entries, byRecordId, ...(valid ? { checkpoint: valid.payload } : {}) };
+  return { entries, byRecordId, workHistory, ...(valid ? { checkpoint: valid.payload } : {}) };
 }
 
 export function applyContextGcReplacementsToMessages(
@@ -299,6 +309,7 @@ export function restoreModelContext(
       role: 'user',
       content: payload.content,
       contextKind: 'contextual',
+      ...(typeof payload.modelSwitch === 'string' && { modelSwitch: payload.modelSwitch }),
       ...(discovery ? { mcpDiscovery: discovery } : {}),
       ...(textBlocks === undefined ? {} : { textBlocks })
     };
