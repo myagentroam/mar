@@ -17,6 +17,7 @@ import type {
 } from './contracts.js';
 import {
   boundedModelToolOutput,
+  boundedToolFailureText,
   publicToolEventInput,
   structuredToolArtifacts,
   publicExtensionToolEventData,
@@ -294,8 +295,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
         call,
         content:
           partial === undefined
-            ? boundedModelToolOutput(
-                call.name,
+            ? boundedToolFailureText(
                 JSON.stringify({
                   error: diagnostic.code,
                   message: diagnostic.message,
@@ -303,9 +303,8 @@ function createRoundToolExecutor(scope: RoundToolScope) {
                     ? { permissionStop: permissionStopFromError(error)! }
                     : {}),
                   ...(failureData === undefined ? {} : { data: failureData })
-                }),
-                failureData
-              ).content
+                })
+              )
             : boundedModelToolOutput(call.name, partial.content, partial.data).content,
         ...(partial?.media?.length ? { media: partial.media } : {}),
         ...(partial?.images?.length ? { images: partial.images } : {}),

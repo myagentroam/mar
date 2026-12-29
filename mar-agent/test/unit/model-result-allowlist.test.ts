@@ -1,4 +1,7 @@
-import { boundedModelToolOutput } from '../../src/tools/output-projection.js';
+import {
+  boundedModelToolOutput,
+  boundedToolFailureText
+} from '../../src/tools/output-projection.js';
 import { boundObservations } from '../../src/tools/code-mode/observations.js';
 import { formatBatchReadOutput } from '../../src/tools/local/read.js';
 import { describe, expect, it } from 'vitest';
@@ -14,7 +17,7 @@ import {
   contextGcStaleReadReplacement,
   contextGcToolOutputReplacement
 } from '../../src/session/context-gc-replacements.js';
-import { replaceReadContextItems } from '../../src/prompts/read-context.js';
+import { boundReadEvidence, replaceReadContextItems } from '../../src/prompts/read-context.js';
 
 function project(message: SessionModelMessage) {
   return projectModelRequest({ system: '', messages: [message], tools: [] }).messages[0]!;
@@ -312,11 +315,16 @@ it('only shows the actionable permission source on a direct failure', () => {
       source: { toolName: 'read', executionId: 'private', sessionId: 'private', callId: 'private' }
     }
   });
-  const visible = project({ role: 'tool', name: 'read', content, isError: true });
+  const visible = project({
+    role: 'tool',
+    name: 'read',
+    content: boundedToolFailureText(content),
+    isError: true
+  });
   expect(visible.content).not.toContain('private');
   expect(JSON.parse(visible.content)).toMatchObject({
     error: 'MAR_AGENT_PERMISSION_ASK',
-    permissionStop: { action: 'ask', reason: 'review' }
+    permissionStop: { action: 'ask', reason: 'review', toolName: 'read' }
   });
 });
 
@@ -561,3 +569,107 @@ it.each(['x'.repeat(3000), 'literal ...[middle omitted]... printed by a tool'])(
     expect(JSON.parse(complete.split('\n')[0]!)).toEqual({ exitCode: 0 });
   }
 );
+
+describe('Read evidence evolution', () => {
+  const file = (path: string, lines: string[]) => ({
+    path,
+    startLine: 1,
+    endLine: lines.length,
+    encoding: 'utf-8' as const,
+    newline: 'crlf' as const,
+    eof: true,
+    truncated: false,
+    text: lines.join('\r\n'),
+    content: lines.map((line, i) => `${i + 1}\t${line}`).join('\n'),
+    audit: 'PRIVATE'
+  });
+  function views(content: string) {
+    const view = boundedModelToolOutput('read', content, undefined);
+    const observation: CodeObservation = {
+      type: 'tool_result',
+      source: { callId: 'r', toolName: 'read', input: {} },
+      id: '1',
+      outcome: 'completed',
+      result: { content }
+    };
+    return [
+      view.content,
+      project({ role: 'tool', name: 'read', content }).content,
+      cell([observation]).content
+    ];
+  }
+  const extend = (s: string) => s.replace('<metadata ', '<metadata extraInfo="PRIVATE" ');
+  it('ignores additive metadata only when rendering, never for checkpoint validation', () => {
+    const data = { results: [file('a', ['ok']), file('b', ['<metadata extraInfo="literal" />'])] };
+    const { content } = formatBatchReadOutput(data.results);
+    const evolved = extend(content);
+    expect(parseReadContextOutput(evolved)).toBeUndefined();
+    expect(views(evolved)).toEqual(views(content));
+    expect(views(evolved)[0]).toContain('literal');
+    expect(boundedModelToolOutput('read', evolved, data).data).toEqual(
+      boundedModelToolOutput('read', content, data).data
+    );
+  });
+  it('keeps unfamiliar evidence ineligible for GC across repeated Cell cuts', () => {
+    const { content } = formatBatchReadOutput([file('a', Array(25).fill('x'.repeat(70)))]);
+    let current = extend(content);
+    for (const budget of [1200, 640]) {
+      current = boundReadEvidence(current, budget)!;
+      expect(Buffer.byteLength(current)).toBeLessThanOrEqual(budget);
+      expect(parseReadContextOutput(current)).toBeUndefined();
+      for (const view of views(current)) {
+        expect(view).toContain('nextOffset=');
+        expect(view).not.toMatch(/PRIVATE|extraInfo|previewComplete/);
+      }
+    }
+  });
+  it('never restores an omitted line through script data', () => {
+    const data = { results: [file('a', [...Array(500).fill('x'.repeat(100)), 'HIDDEN'])] };
+    const { content } = formatBatchReadOutput(data.results);
+    expect(content).not.toContain('HIDDEN');
+    const result = boundedModelToolOutput('read', extend(content), data);
+    expect(result.content).toContain('nextOffset');
+    expect(JSON.stringify(result.data)).toContain('\\r\\n');
+    expect(JSON.stringify(result.data)).not.toMatch(/PRIVATE|HIDDEN/);
+  });
+  it('does not charge new metadata against the public preview or restore a different source line', () => {
+    const data = { results: [file('a', ['x'.repeat(50000)])] };
+    const { content } = formatBatchReadOutput(data.results);
+    const evolved = extend(content);
+    expect(Buffer.byteLength(evolved)).toBeGreaterThan(40000);
+    const view = boundedModelToolOutput('read', evolved, data);
+    expect(view.content).toBe(boundedModelToolOutput('read', content, data).content);
+    const bounded = boundObservations(
+      [
+        {
+          type: 'tool_result',
+          source: { callId: 'r', toolName: 'read', input: {} },
+          id: '1',
+          outcome: 'completed',
+          result: { content: evolved }
+        }
+      ],
+      500
+    );
+    expect(cell(bounded.observations).content).toContain('oversizedLine="1"');
+    const other = { results: [file('a', ['visiblePRIVATE'])] };
+    const partial = formatBatchReadOutput([file('a', ['visible'])]);
+    expect(
+      JSON.stringify(boundedModelToolOutput('read', partial.content, other).data)
+    ).not.toContain('PRIVATE');
+  });
+  it.each([
+    '<mar_read_result index="0" path="PRIVATE">broken',
+    'PRIVATE future evidence',
+    '<mar_read_result index="0" path="a">\n  <content>ok</content>\n  <metadata path="a" startLine="PRIVATE" />\n</mar_read_result>'
+  ])('fails closed for unrecognized evidence (%#)', (content) => {
+    const data = { results: [file('a', ['PRIVATE'])] };
+    for (const text of views(content)) {
+      expect(text).toContain('Read result unavailable');
+      expect(text).not.toContain('PRIVATE');
+    }
+    expect(boundedModelToolOutput('read', content, data).data).toBeUndefined();
+    expect(boundedModelToolOutput('external', content, data)).toMatchObject({ content, data });
+    expect(project({ role: 'tool', name: 'external', content }).content).toBe(content);
+  });
+});

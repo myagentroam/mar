@@ -134,9 +134,10 @@ export function observationModelParts(message: {
   )
     return undefined;
   if (message.observations === undefined) {
-    const text = message.content
-      ? toolModelText(message.name, message.content, message.isError)
-      : undefined;
+    const text =
+      message.content !== undefined
+        ? toolModelText(message.name, message.content, message.isError)
+        : undefined;
     return text === undefined ? undefined : [{ type: 'text', text }];
   }
   const prefix: ModelContentPart[] = [];

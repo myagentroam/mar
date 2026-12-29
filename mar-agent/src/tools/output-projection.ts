@@ -1,4 +1,4 @@
-import { readModelResult } from '../prompts/read-context.js';
+import { readModelResult, readModelText } from '../prompts/read-context.js';
 import { codeActivity } from './shared/code-input.js';
 import { AgentError } from '../error.js';
 import { parseApplyPatchResult, parseApplyPatchPartialResult } from './shared/patch-result.js';
@@ -9,7 +9,7 @@ import {
   execModelResult,
   boundedExecResult
 } from '../session/tool-result-projection.js';
-import { countModelTokens } from '../runtime/token-budget.js';
+import { countModelTokens, truncateModelText } from '../runtime/token-budget.js';
 import type {
   ApplyPatchResult,
   ApplyPatchPartialResult,
@@ -68,10 +68,17 @@ export function currentExecutionImages(
 // more than this in its evidence tags; cutting that record can erase an entire line.
 const visibleToolBudget = AGENT_EXECUTION_POLICY.modelToolOutputTokens - 32;
 export function exceedsModelToolBudget(name: string, content: string) {
-  return (
-    countModelTokens(content) >
-    (name === 'read' ? AGENT_EXECUTION_POLICY.modelToolOutputTokens : visibleToolBudget)
-  );
+  if (name !== 'read') return countModelTokens(content) > visibleToolBudget;
+  // An additive internal attribute can push evidence over the limit without
+  // changing the model view. Do not cut an otherwise complete numbered line.
+  const limit = AGENT_EXECUTION_POLICY.modelToolOutputTokens;
+  return countModelTokens(content) > limit && countModelTokens(readModelText(content)) > limit;
+}
+
+/** Failure receipts are not successful domain evidence, even when the tool is Read. */
+export function boundedToolFailureText(content: string) {
+  // Keep permission source evidence until the failure is projected for the request.
+  return truncateModelText(content, visibleToolBudget).content;
 }
 
 /** The only tool-return boundary for direct calls and the JS worker. The host keeps
@@ -102,7 +109,7 @@ export function boundedModelToolOutput(toolName: string, value: string, data: un
   const evidence = truncated ? boundToolEvidence(toolName, { content: value, data }, limit) : value;
   if (toolName === 'read') {
     const view = readModelResult(evidence, data);
-    if (view) return { ...view, truncated, evidenceContent: evidence };
+    return { ...view, truncated: truncated || !view.data, evidenceContent: evidence };
   }
   const content = toolModelText(toolName, evidence) ?? evidence;
   let visible = truncated ? undefined : data;

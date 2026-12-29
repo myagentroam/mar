@@ -13,6 +13,7 @@ export interface ParsedReadContextItem {
   readonly content: string;
   readonly history?: true;
   readonly metadata: Record<string, unknown>;
+  readonly unknownMetadata?: Record<string, string>;
   readonly blockStart: number;
   readonly blockEnd: number;
   readonly contentStart: number;
@@ -33,36 +34,44 @@ export interface ParsedReadContextOutput {
 export function formatReadContextItem(
   index: number,
   metadata: Record<string, unknown>,
-  content: string
+  content: string,
+  unknownMetadata?: Record<string, string>
 ): string {
   const { oversizedLine, ...values } = metadata;
+  const attributes =
+    markupAttributes(values) + (unknownMetadata ? markupAttributes(unknownMetadata) : '');
   const header = `<mar_read_result${markupAttributes({ index, path: metadata.path, pathTruncated: metadata.pathTruncated })}>`;
   const info =
     oversizedLine && typeof oversizedLine === 'object'
-      ? `<metadata${markupAttributes(values)}>\n    <oversized_line${markupAttributes(oversizedLine)} />\n  </metadata>`
-      : `<metadata${markupAttributes(values)} />`;
+      ? `<metadata${attributes}>\n    <oversized_line${markupAttributes(oversizedLine)} />\n  </metadata>`
+      : `<metadata${attributes} />`;
   return [header, '  ' + markupText('content', content), '  ' + info, '</mar_read_result>'].join(
     '\n'
   );
 }
 
-function metadataValues(values: Record<string, string>): Record<string, unknown> {
+function metadataValues(values: Record<string, string>, mode: ReadMode) {
+  let unknownMetadata: Record<string, string> | undefined;
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(values)) {
     if (key === 'path') result[key] = value;
-    else if (key === 'encoding' && ['utf-8', 'utf-16le', 'utf-16be'].includes(value))
+    else if (key === 'encoding' || key === 'newline') {
+      const allowed = key === 'encoding' ? ['utf-8', 'utf-16le', 'utf-16be'] : ['lf', 'crlf'];
+      if (!allowed.includes(value)) throw new Error('MAR_AGENT_MARKUP_INVALID');
       result[key] = value;
-    else if (key === 'newline' && ['lf', 'crlf'].includes(value)) result[key] = value;
-    else if (['pathTruncated', 'eof', 'truncated', 'previewComplete'].includes(key)) {
+    } else if (['pathTruncated', 'eof', 'truncated', 'previewComplete'].includes(key)) {
       if (value !== 'true' && value !== 'false') throw new Error('MAR_AGENT_MARKUP_INVALID');
       result[key] = value === 'true';
     } else if (['startLine', 'endLine', 'nextOffset'].includes(key)) {
       if (!/^[0-9]+$/u.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 1)
         throw new Error('MAR_AGENT_MARKUP_INVALID');
       result[key] = Number(value);
-    } else throw new Error('MAR_AGENT_MARKUP_INVALID');
+    } else if (mode === 'evidence') throw new Error('MAR_AGENT_MARKUP_INVALID');
+    // Re-bounding must not turn an unknown schema into GC-valid evidence. Keep
+    // extensions separate so they can never populate a recognized model field.
+    else (unknownMetadata ??= {})[key] = value;
   }
-  return result;
+  return { metadata: result, unknownMetadata };
 }
 
 // Only a structural marker can replace <content>. Decoded file text is never a marker.
@@ -95,6 +104,13 @@ function isReadHistory(body: string): boolean {
 }
 
 export function parseReadContextOutput(value: string): ParsedReadContextOutput | undefined {
+  return parseRead(value, 'evidence');
+}
+
+// Only the model view can discard unknown metadata. GC and checkpoint validation
+// must never treat a newer evidence schema as proof of complete coverage.
+type ReadMode = 'model' | 'evidence';
+function parseRead(value: string, mode: ReadMode): ParsedReadContextOutput | undefined {
   try {
     if (!value.startsWith('<mar_read_')) return undefined;
     const items: ParsedReadContextItem[] = [];
@@ -169,7 +185,7 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
         const meta =
           /^<metadata([^<>]*?)(?: \/>|>\s*<oversized_line([^<>]*) \/>\s*<\/metadata>)$/u.exec(info);
         if (!meta) return undefined;
-        const metadata = metadataValues(parseMarkupAttributes(meta[1]!));
+        const { metadata, unknownMetadata } = metadataValues(parseMarkupAttributes(meta[1]!), mode);
         if (
           metadata.path !== attrs.path ||
           (metadata.pathTruncated === true) !== (attrs.pathTruncated === 'true')
@@ -198,6 +214,7 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
           content,
           ...(history ? { history: true as const } : {}),
           metadata,
+          ...(unknownMetadata && { unknownMetadata }),
           blockStart: offset,
           blockEnd: end + 1 + '</mar_read_result>'.length,
           contentStart,
@@ -237,12 +254,16 @@ export function replaceReadContextItems(
 
 /** Render only validated host spans. Error blocks and escaped file bytes stay untouched. */
 export function readModelText(value: string) {
-  return readModelResult(value)?.content;
+  return readModelResult(value).content;
 }
 
 export function readModelResult(value: string, raw?: unknown) {
-  const parsed = parseReadContextOutput(value);
-  if (!parsed) return undefined;
+  const parsed = parseRead(value, 'model');
+  if (!parsed)
+    return {
+      content: 'Read result unavailable: unrecognized evidence. Read again.',
+      data: undefined
+    };
   let cursor = 0;
   const parts: string[] = [];
   const results: unknown[] = [];
@@ -275,17 +296,7 @@ export function readModelResult(value: string, raw?: unknown) {
     const attributes = markupAttributes(fields);
     const original = source?.[item.index];
     if (original && !item.history) {
-      const lines =
-        typeof m.endLine === 'number' && typeof m.startLine === 'number'
-          ? m.endLine - m.startLine + 1
-          : 0;
-      // Keep actual line endings, but never recover source beyond the visible range.
-      const text =
-        typeof original.text !== 'string' || m.oversizedLine
-          ? undefined
-          : m.previewComplete === true
-            ? original.text
-            : original.text.split(/(?<=\n)/u, lines).join('');
+      const text = m.oversizedLine ? undefined : visibleSourceText(item, original.text);
       results[item.index] = { ...fields, content: item.content, text };
     }
     parts.push(
@@ -297,6 +308,21 @@ export function readModelResult(value: string, raw?: unknown) {
     cursor = item.blockEnd;
   }
   return { content: parts.join('') + value.slice(cursor), data: { results } };
+}
+
+// Retain actual line endings only for lines proven by the visible numbered text.
+function visibleSourceText(item: ParsedReadContextItem, source: unknown) {
+  if (typeof source !== 'string') return undefined;
+  if (!item.content) return '';
+  const lines = item.content.split('\n');
+  const original = source.split(/(?<=\n)/u, lines.length);
+  if (original.length !== lines.length || typeof item.metadata.startLine !== 'number')
+    return undefined;
+  for (const [index, line] of original.entries()) {
+    const text = line.replace(/\r?\n$|\r$/u, '');
+    if (lines[index] !== `${item.metadata.startLine + index}\t${text}`) return undefined;
+  }
+  return original.join('');
 }
 
 export function oversizedLinePreview(
@@ -340,7 +366,7 @@ function isUtf8ContinuationByte(value: number | undefined): boolean {
 /** A Cell can have less room than the original batch. Keep complete numbered lines,
  * errors and item boundaries; a cut must never become evidence for full coverage. */
 export function boundReadEvidence(value: string, maximumBytes: number): string | undefined {
-  const parsed = parseReadContextOutput(value);
+  const parsed = parseRead(value, 'model');
   if (!parsed) return undefined;
   const entries = parsed.items.map((item) => ({ item, lines: item.content.split('\n') }));
   const render = (limit: number, previewBytes = 0) => {
@@ -377,7 +403,8 @@ export function boundReadEvidence(value: string, maximumBytes: number): string |
                 omittedBytes: preview.omittedBytes
               }
             },
-            prefix + preview.value
+            prefix + preview.value,
+            item.unknownMetadata
           )
         );
         cursor = item.blockEnd;
@@ -395,7 +422,8 @@ export function boundReadEvidence(value: string, maximumBytes: number): string |
             truncated: true,
             previewComplete: false
           },
-          lines.slice(0, count).join('\n')
+          lines.slice(0, count).join('\n'),
+          item.unknownMetadata
         )
       );
       cursor = item.blockEnd;

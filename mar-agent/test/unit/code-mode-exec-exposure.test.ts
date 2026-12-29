@@ -1,3 +1,4 @@
+import { formatReadContextItem } from '../../src/prompts/read-context.js';
 import { toolDirectory } from './support/code-mode-directory.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -95,7 +96,13 @@ describe('Code Mode exec exposure', () => {
                   'tool.invoke',
                   async (input, _call, next) => {
                     await next(input);
-                    return { content: 'filtered' };
+                    return {
+                      content: formatReadContextItem(
+                        0,
+                        { path: 'input.txt', startLine: 1, endLine: 1, previewComplete: true },
+                        '1\tfiltered'
+                      )
+                    };
                   },
                   { toolNames: ['read'] }
                 );
@@ -121,6 +128,7 @@ describe('Code Mode exec exposure', () => {
       const output = adapter.requests[1]!.messages.findLast((m) => m.role === 'tool')?.content;
       expect(output).toContain('filtered');
       expect(output).not.toContain('raw-chunk');
+      expect(output).not.toContain('previewComplete');
     } finally {
       await cleanupCoreFixtures();
     }

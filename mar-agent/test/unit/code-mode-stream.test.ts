@@ -30,7 +30,14 @@ async function run(code: string, invoke: Invoke, signal = new AbortController().
       sessionId: 'session',
       executionId: 'execution',
       signal,
-      codeMode: { tools: [readToolDefinition, applyPatchToolDefinition], invoke }
+      codeMode: {
+        tools: [
+          readToolDefinition,
+          applyPatchToolDefinition,
+          { ...readToolDefinition, name: 'echo' }
+        ],
+        invoke
+      }
     });
   } finally {
     await runner.dispose();
@@ -170,7 +177,7 @@ describe('Code Mode tool streams', () => {
     const result = await run(
       `
       const collect = async n => {
-        const it = tools.read.stream({n});
+        const it = tools.echo.stream({n});
         const entries = await Promise.all([it.next(),it.next(),it.next(),it.next()]);
         return entries.map(x => x.done ? 'end' : x.value);
       };
