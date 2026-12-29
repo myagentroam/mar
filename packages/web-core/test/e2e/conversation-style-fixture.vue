@@ -660,12 +660,14 @@ if (fileChangeResultFixture) {
       ]
     }
   ];
+  if (new URL(location.href).searchParams.has('no-final-reply')) turns.value.pop();
 }
 function finishFileChangeResult() {
   previewRunStatus.value = 'SUCCEEDED';
   turns.value = turns.value.map((turn) => ({
     ...turn,
     status: 'SUCCEEDED',
+    completedAt: 1_700_000_032_000,
     items: turn.items.map((item) =>
       item.id === 'result-reply'
         ? { ...item, status: 'COMPLETED', payload: { text: 'File-change result final reply' } }
@@ -675,6 +677,20 @@ function finishFileChangeResult() {
 }
 function backfillFileChangeResult() {
   turns.value = [
+    {
+      ...turns.value[0]!,
+      id: 'file-result-request',
+      segmentIndex: 0,
+      items: [
+        {
+          id: 'result-user',
+          kind: 'user_message',
+          status: 'COMPLETED',
+          startedAt: 1_700_000_000_000,
+          payload: { text: 'Review changes' }
+        }
+      ]
+    },
     {
       ...turns.value[0]!,
       id: 'file-result-prefix',

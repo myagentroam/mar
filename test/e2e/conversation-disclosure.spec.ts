@@ -86,14 +86,39 @@ for (const [width, theme] of [
     await expect(changes).toHaveCount(1);
     await expect(changes.getByRole('button', { name: /src\/older\.ts/u })).toBeVisible();
     await expect(changes.getByRole('button', { name: /src\/current\.ts/u })).toHaveCount(1);
+    const duration = page.locator('.conversation-run-duration');
+    const footerGap = () =>
+      duration.evaluate((footer) => {
+        const previous = footer.parentElement!.previousElementSibling!;
+        return footer.getBoundingClientRect().top - previous.getBoundingClientRect().bottom;
+      });
+    await expect(duration).toBeVisible();
+    expect(await footerGap()).toBeCloseTo(8, 1);
+    await details.locator(':scope > summary').click();
+    await expect(changes.locator('.conversation-file-change-list')).toBeHidden();
+    expect(await footerGap()).toBeCloseTo(8, 1);
     await page.getByTestId('next-file-result-round').click();
     await expect(page.getByText('Next round request', { exact: true })).toBeVisible();
     await expect(reply.locator('..').locator('.file-change-group')).toHaveCount(0);
+    expect(await footerGap()).toBeCloseTo(0, 1);
     await heading.click();
     await expect(process.locator('.conversation-file-change-details')).toBeVisible();
     await expect(page.locator('.file-change-group')).toHaveCount(1);
   });
 }
+
+test('File changes inside a process do not add a result gap before the duration', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}conversation-style.html?file-change-result&no-final-reply`);
+  await page.getByTestId('finish-file-result').click();
+  await page.getByTestId('backfill-file-result').click();
+  const footer = page.locator(
+    '[data-process-id="result-process"] + .conversation-turn .conversation-run-duration'
+  );
+  await expect(footer).toBeVisible();
+  await expect(footer.locator('..')).toHaveCSS('padding-top', '0px');
+});
 
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture('test/e2e/support/conversation-style.html');
