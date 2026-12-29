@@ -1,6 +1,6 @@
 ---
 title: 配置和使用 MAR Agent
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-29
 ---
 
 # 配置和使用 MAR Agent
@@ -408,7 +408,7 @@ cell 支持顶层 `await` 和 `Promise.all`，但没有 Node.js 全局对象、�
 
 要让模型看到图片、听到音频或查看本地视频采样，请将原始结果传给 `observe.result()`，例如 `observe.result(await tools.view_image({ path: 'chart.png' }))`。JavaScript 只收到媒体元数据，不接收媒体字节。要在一个 cell 中比较多个视频片段，对每个区间调用一次 `tools.view_video`，按希望模型查看的顺序逐个传入结果。若超限，请缩短区间或降低采样帧率。模型支持时，开启 Code Mode 后，`view_video` 和 `audio_read` 只列在 `run_code` 的工具目录中；关闭后可直接调用。原生 `video_read` 仅支持直接调用。
 
-把工具返回的对象或捕获的工具错误直接传给 `observe.result()`，模型看到的是原始输出。若只想展示修改后的字段，用 `observe.text(result.content)` 等方式单独传入该字段。
+Code Mode 加工前能拿到的信息与直接调用相同。将工具结果或捕获的工具错误传给 `observe.result()` 可原样展示，也可以用 `observe.text(result.data.exitCode)` 只展示命令退出码。命令结果中，`incomplete` 表示输出有丢失，`fragment` 表示只显示片段。脚本无法从 `data` 找回省略的正文。文件分页时，从 `nextOffset` 继续读取。
 
 `run_code`、`run_code_wait`、`question` 和仅限直接调用的工具不能在 cell 内调用。使用 `tools.tool_search` 查找延迟加载的工具；找到的工具从下一次模型请求起可用。每个 cell 的输入和文本输出各限 1 MiB，最多调用 128 次工具；同步 JavaScript 最多运行 120 秒，异步等待不占用该时限。取消、超时或输出超限可能发生在部分操作已完成之后；失败不会回滚已完成的更改。Code Mode 不会把有写入权限的工具变成只读，也不替代节点和操作系统的权限控制。
 

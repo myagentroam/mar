@@ -1,3 +1,5 @@
+import { modelFields, modelRows } from '../../util/model-fields.js';
+import { isPlainRecord } from '../../util/records.js';
 import type { Recall, MessageFollows } from '../../hosting/runtime-contracts.js';
 export type { Recall, MessageFollows } from '../../hosting/runtime-contracts.js';
 import { AgentError, type AgentSessionHistoryEntry } from '@myagentroam/agent';
@@ -208,7 +210,13 @@ export function memoryTools(
       if (!parsed.success)
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid memory query.');
       const data = await recall(id, parsed.data, ctx.signal);
-      return { content: JSON.stringify(data), data };
+      const results =
+        isPlainRecord(data) &&
+        modelRows(data.results, (hit) => ({
+          ...modelFields(hit, ['nodeId', 'conversationId', 'occurredAt', 'cue']),
+          excerpts: modelRows(hit.excerpts, (excerpt) => modelFields(excerpt, ['role', 'text']))
+        }));
+      return { content: JSON.stringify({ results }), data: { results } };
     }
   };
 }

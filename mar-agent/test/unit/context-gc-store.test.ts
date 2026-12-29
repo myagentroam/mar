@@ -317,7 +317,10 @@ describe('context GC checkpoint store', () => {
       expect(
         restored.entries.find((entry) => entry.record.recordId === replacement.target.recordId)
           ?.message
-      ).toMatchObject({ role: 'tool_call', arguments: replacement.replacementArguments });
+      ).toMatchObject({
+        role: 'tool_call',
+        arguments: String(replacement.replacementArguments).replace(/ originalBytes="[0-9]+"/u, '')
+      });
     } finally {
       await store.close();
     }

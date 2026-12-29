@@ -199,3 +199,30 @@ it('preserves omitted-update counts when oversized agent details fall back to a 
     detailsTruncated: true
   });
 });
+
+it('selects nested list and detail fields without losing approvals, message boundaries or goal status', () => {
+  const probe = { internalProbe: 'INTERNAL' };
+  const session = { id: 'a', title: 'test', status: 'RUNNING', ...probe };
+  expect(
+    agentNetworkModelOutput('list', { sessions: [session], truncated: true, ...probe })
+  ).toEqual({ sessions: [{ id: 'a', title: 'test', status: 'RUNNING' }], truncated: true });
+  const result = agentNetworkModelOutput('view', {
+    ...probe,
+    session: {
+      ...session,
+      latestMessage: { text: 'answer', truncated: true, ...probe },
+      recentTools: [{ name: 'read', state: 'failed', ...probe }],
+      pendingApprovals: [{ approvalId: 'use-me', ...probe }]
+    },
+    goal: { status: 'active', ...probe }
+  });
+  expect(result).toMatchObject({
+    session: {
+      latestMessage: { text: 'answer', truncated: true },
+      recentTools: [{ name: 'read', state: 'failed' }],
+      pendingApprovals: [{ approvalId: 'use-me' }]
+    },
+    goal: { status: 'active' }
+  });
+  expect(JSON.stringify(result)).not.toContain('INTERNAL');
+});

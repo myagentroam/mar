@@ -261,7 +261,9 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         );
         expect(toolIndex).toBeGreaterThanOrEqual(0);
         expect(steerIndex).toBeGreaterThan(toolIndex);
-        expect(JSON.parse(next.messages[toolIndex]!.content as string)).toMatchObject({
+        expect(
+          JSON.parse((next.messages[toolIndex]!.content as string).split('\n')[0]!)
+        ).toMatchObject({
           status: 'running',
           waitOutcome: 'interrupted',
           reason: 'steer'

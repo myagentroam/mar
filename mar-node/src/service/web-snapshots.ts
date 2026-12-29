@@ -87,7 +87,8 @@ export class WebSnapshots {
     )
       throw invalidCursor();
     const startLine = line;
-    const header = `Ref: ${ref}\nTitle: ${short(entry.title ?? '', 160)}\nURL: ${short(entry.url, 240)}\n`;
+    const format = /^text\/html\b/iu.test(entry.contentType) ? 'markdown' : 'text';
+    const header = `Ref: ${ref}\nFormat: ${format}\nTitle: ${short(entry.title ?? '', 160)}\nURL: ${short(entry.url, 240)}\n`;
     let body = '';
     let lastLine = line;
     for (let seen = 0; line < lines.length && seen < 200; seen++) {
@@ -118,16 +119,14 @@ export class WebSnapshots {
     }
     const hasMore = line < lines.length;
     const nextCursor = hasMore ? `${line}:${column}` : undefined;
-    const footer = `Lines: ${startLine}-${lastLine} / ${lines.length}\nsourceTruncated: ${entry.sourceTruncated}\nhasMore: ${hasMore}${nextCursor ? `\nnextCursor: ${nextCursor}` : ''}`;
+    const footer = `Lines: ${startLine}-${lastLine} / ${lines.length}${entry.sourceTruncated ? '\nsourceTruncated: true' : ''}${nextCursor ? `\nnextCursor: ${nextCursor}` : ''}`;
     return {
       content: header + body + footer,
       data: {
         ref,
-        url: entry.url,
-        title: entry.title,
-        status: entry.status,
-        contentType: entry.contentType,
-        format: /^text\/html\b/iu.test(entry.contentType) ? 'markdown' : 'text',
+        format,
+        url: short(entry.url, 240),
+        title: short(entry.title ?? '', 160),
         totalLines: lines.length,
         startLine,
         endLine: lastLine,
@@ -149,7 +148,7 @@ export class WebSnapshots {
       if (lines[i]!.toLowerCase().includes(needle)) matchLines.push(i);
     if (!matchLines.length)
       return {
-        content: `Ref: ${ref}\nNo matches in the retained snapshot.\nsourceTruncated: ${entry.sourceTruncated}`,
+        content: `Ref: ${ref}\nNo matches in the retained snapshot.${entry.sourceTruncated ? '\nsourceTruncated: true' : ''}`,
         data: { ref, matchLines: [], sourceTruncated: entry.sourceTruncated, partial: false }
       };
     const first = matchLines[0]!;

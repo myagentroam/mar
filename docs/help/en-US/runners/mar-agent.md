@@ -1,6 +1,6 @@
 ---
 title: Configure and Use MAR Agent
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-29
 ---
 
 # Configure and Use MAR Agent
@@ -412,7 +412,7 @@ Cells support top-level `await` and `Promise.all`, but have no Node.js globals, 
 
 For images, audio, or local video samples, pass the original result to `observe.result()`, for example `observe.result(await tools.view_image({ path: 'chart.png' }))`. JavaScript receives metadata, not media bytes. To compare several intervals in one cell, call `tools.view_video` for each interval and observe the results in the order you want the model to see them. If the batch is too large, shorten the intervals or reduce the frame rate. When supported by the model, `view_video` and `audio_read` appear only in the `run_code` tool directory while Code Mode is on. With Code Mode off, you can call them directly. Native `video_read` is direct only.
 
-Pass the returned object or caught tool error directly to `observe.result()` to show the original output. To show an edited field instead, pass just that field, for example `observe.text(result.content)`.
+Code Mode starts with the same information as a direct call. Pass the result or a caught tool error to `observe.result()` to show it unchanged, or use `observe.text(result.data.exitCode)` to show just a command’s exit code. Check `incomplete` for lost output and `fragment` for a shortened preview. The script cannot recover omitted text from `data`. For a paged file, continue at `nextOffset`.
 
 `run_code`, `run_code_wait`, `question`, and direct-only tools cannot run inside a cell. Use `tools.tool_search` to find deferred tools; discovered tools are available from the next model request. Each cell is limited to 1 MiB of input and text output, 128 tool calls, and 120 seconds of synchronous JavaScript. Asynchronous waits do not use the JavaScript budget. Cancellation, timeout, or output limits may occur after some operations finish; failure does not roll back completed changes. Code Mode does not make writable tools read-only or replace Node and operating-system access controls.
 

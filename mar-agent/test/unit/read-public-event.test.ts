@@ -66,7 +66,7 @@ describe('read public events', () => {
               callId: 'call',
               name: codeMode ? 'run_code' : 'read',
               arguments: codeMode
-                ? `const result = await tools.read(${JSON.stringify(reads)}); observe.result(result); observe.text(JSON.stringify(result.data));`
+                ? `const result = await tools.read(${JSON.stringify(reads)}); if (result.content.includes("previewComplete") || result.content.includes("<metadata") || "mode" in result.data) throw new Error("Private evidence in JS"); observe.result(result); observe.text(JSON.stringify(result.data));`
                 : reads
             };
             yield { type: 'completed', reason: 'tool_use' };
@@ -126,12 +126,13 @@ describe('read public events', () => {
           expect(modelOutput!.content).toContain('1\t  😀 content\n2\t    indented');
           if (largeBatch) expect(modelOutput!.content).toContain('x'.repeat(4000));
         } else {
-          const cell = JSON.parse(modelOutput!.content);
-          const observation = cell.observations.find(
-            (item: { type: string }) => item.type === 'value'
+          const observation = modelOutput!.contentParts!.find(
+            (part) => part.type === 'text' && part.text.startsWith('{"type":"value"')
           );
-          expect(JSON.parse(observation.value).results[0]).toMatchObject({ text: originalText });
-          expect(JSON.parse(observation.value).results[3]).toMatchObject({ text: laterText });
+          if (observation?.type !== 'text') throw new Error('Missing selected result');
+          const selected = JSON.parse(observation.text.split('\n')[1]!);
+          expect(selected.results[0]).toMatchObject({ text: originalText });
+          expect(selected.results[3]).toMatchObject({ text: laterText });
         }
         const store = await JsonlSessionStore.open(home);
         try {

@@ -248,7 +248,9 @@ describe('ordinary GC and legacy child-result checkpoints', () => {
       const restored = buildContextProjection(structuredClone(f.values)).entries.find(
         (entry) => entry.record.recordId === result.recordId
       )?.message.content;
-      expect(restored).toBe(replacements![0]!.replacementContent);
+      expect(restored).toContain('tool="' + toolName + '"');
+      expect(restored).toContain('...[middle omitted]...');
+      expect(restored).not.toContain('originalBytes');
       expect(restored).not.toBe(original);
     }
   );

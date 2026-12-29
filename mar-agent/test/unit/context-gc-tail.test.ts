@@ -276,9 +276,9 @@ describe('GC after rolling Compact', () => {
       const restored = await restoreMessages(store, id, await history(), { includeImages: false });
       const results = restored.messages.filter((m) => m.role === 'tool');
       expect(results).toHaveLength(4);
-      expect(results[3]!.content).toContain('Cell output preview only');
-      expect(results[2]!.content).toContain('Tool output preview only');
-      expect(results[0]!.content).toContain('Cell output preview only');
+      expect(results[3]!.content).toContain('...[middle omitted]...');
+      expect(results[2]!.content).toContain('...[middle omitted]...');
+      expect(results[0]!.content).toContain('...[middle omitted]...');
       expect(results[1]!.observations).toEqual(tail[3]!.observations);
       expect(restored.messages.some((m) => m.content.includes('Keep this summary'))).toBe(true);
       expect(

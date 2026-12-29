@@ -679,9 +679,7 @@ it.each([false, true])(
         expect(serialized).not.toContain(internal);
       expect(serialized).toContain('child');
       const envelope = JSON.parse(context!.content);
-      expect(nested ? JSON.parse(envelope.observations[0].value) : envelope).toEqual(
-        entry.expected
-      );
+      expect(envelope).toEqual(entry.expected);
       expect(entry.result).toEqual(original);
     }
   }

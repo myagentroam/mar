@@ -227,7 +227,7 @@ export class ExecutionMedia {
           mimeType: audio.mimeType,
           byteSize: audio.byteSize
         },
-        content: `Audio ${startSeconds}–${end}s (${audio.mimeType}); resourceId: ${saved.type === 'audio' ? saved.audio.resourceId : ''}`,
+        content: `Audio ${startSeconds}–${end}s (${audio.mimeType}, ${audio.sampleRate} Hz, ${audio.channels} channels); resourceId: ${saved.type === 'audio' ? saved.audio.resourceId : ''}`,
         media: [saved]
       };
     }

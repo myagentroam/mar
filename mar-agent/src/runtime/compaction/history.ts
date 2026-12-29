@@ -1,3 +1,4 @@
+import { observationModelText } from '../../session/code-observation-projection.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 
 import type { CompactHistoryMessage, SessionRecord } from '../../session/record-contract.js';
@@ -174,7 +175,8 @@ function renderMessage(message: ModelMessage): string {
     .join(' ');
   const argumentsText =
     message.arguments === undefined ? '' : `\narguments: ${safeJson(message.arguments)}`;
-  return `[${label}${metadata ? ` ${metadata}` : ''}]\n${message.content}${argumentsText}`;
+  const text = message.role === 'tool' ? observationModelText(message) : undefined;
+  return `[${label}${metadata ? ` ${metadata}` : ''}]\n${text ?? message.content}${argumentsText}`;
 }
 
 function safeJson(value: unknown): string {

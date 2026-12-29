@@ -1264,11 +1264,12 @@ observe.result(await tools.effect({target:'blocked',permission:{action:'deny',re
         })
       ])
     );
-    expect(JSON.parse(modelMessage.content)).toMatchObject({
-      observations: expect.arrayContaining([
-        expect.objectContaining({ toolName: 'effect', outcome: 'failed' })
-      ])
-    });
+    expect(modelMessage.contentParts).toContainEqual(
+      expect.objectContaining({
+        type: 'text',
+        text: expect.stringContaining('{"toolName":"effect","outcome":"failed"}')
+      })
+    );
     expect(completed).not.toHaveProperty('permissionStop');
     expect(completed).not.toHaveProperty('data.permissionStop');
   });

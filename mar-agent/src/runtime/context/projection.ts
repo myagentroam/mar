@@ -1,3 +1,5 @@
+import { historyMarkerText } from '../../prompts/markup.js';
+import { historyResultText } from '../../session/history-result-projection.js';
 import type { SessionModelMessage as ModelMessage } from '../../session/model-request.js';
 import { retainedGcMessages } from '../../session/context-gc-tail.js';
 import { restoreNativeModelContext } from '../../model/native-context.js';
@@ -140,8 +142,20 @@ export function applyContextGcReplacementsToMessages(
           };
         if ('replacementContent' in item)
           return value.type === 'tool_result'
-            ? { ...value, result: { ...value.result, content: item.replacementContent } }
-            : { ...value, value: item.replacementContent };
+            ? {
+                ...value,
+                result: {
+                  ...value.result,
+                  content: historyResultText(item, value.result.content),
+                  truncated: false
+                }
+              }
+            : {
+                ...value,
+                value: historyResultText(item),
+                format: 'text' as const,
+                truncated: false
+              };
         return value;
       });
       next = {
@@ -164,7 +178,14 @@ export function applyContextGcReplacementsToMessages(
           content: replaceReadContextItems(next.content, replacement.items)
         };
       else if (replacement.kind === 'TOOL_CALL_INPUT' && next.role === 'tool_call')
-        next = { ...next, arguments: structuredClone(replacement.replacementArguments) };
+        next = {
+          ...next,
+          arguments:
+            replacement.toolName === 'apply_patch' &&
+            typeof replacement.replacementArguments === 'string'
+              ? historyMarkerText(replacement.replacementArguments)
+              : structuredClone(replacement.replacementArguments)
+        };
       else if (
         (replacement.kind === 'EXEC_OUTPUT' ||
           replacement.kind === 'CODE_MODE_OUTPUT' ||
@@ -175,7 +196,7 @@ export function applyContextGcReplacementsToMessages(
       )
         next = {
           ...next,
-          content: replacement.replacementContent,
+          content: historyResultText(replacement, message.content),
           ...(replacement.kind === 'TOOL_OUTPUT' &&
           replacement.retainedToolNames !== undefined &&
           next.toolSearchTools !== undefined

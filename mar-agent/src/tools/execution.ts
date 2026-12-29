@@ -243,7 +243,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
       return {
         call,
         output,
-        content: modelOutput.content,
+        content: modelOutput.evidenceContent ?? modelOutput.content,
         ...(rawOutput.images?.length ? { sourceImages: rawOutput.images } : {}),
         ...(output.calls
           ? { calls: output.calls.map(({ resultExtensions: _evidence, ...call }) => call) }
@@ -302,8 +302,7 @@ function createRoundToolExecutor(scope: RoundToolScope) {
                   ...(permissionStopFromError(error)
                     ? { permissionStop: permissionStopFromError(error)! }
                     : {}),
-                  ...(failureData === undefined ? {} : { data: failureData }),
-                  ...(error instanceof AgentError && error.retryable ? { retryable: true } : {})
+                  ...(failureData === undefined ? {} : { data: failureData })
                 }),
                 failureData
               ).content

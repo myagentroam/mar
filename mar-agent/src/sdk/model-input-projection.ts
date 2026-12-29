@@ -1,6 +1,6 @@
 import type { ModelMessage, ModelRequest, ModelToolDefinition } from '../model/contracts.js';
 import type { SessionModelMessage, SessionModelRequest } from '../session/model-request.js';
-import { observationModelParts } from '../session/code-observation-projection.js';
+import { modelResultBody } from '../session/code-observation-projection.js';
 
 function projectTool(tool: ModelToolDefinition): ModelToolDefinition {
   return {
@@ -12,6 +12,22 @@ function projectTool(tool: ModelToolDefinition): ModelToolDefinition {
   };
 }
 
+// Explicit protocol fields, not the rest of the durable Session message. Discovery
+// receipts belong to contextual user messages, never to tool results.
+const resultFields = [
+  'callId',
+  'name',
+  'isError',
+  'media',
+  'images',
+  'textBlocks',
+  'contentParts',
+  'provider',
+  'providerModelId',
+  'item',
+  'inputMode'
+] as const satisfies readonly (keyof ModelMessage)[];
+
 function projectMessage(message: SessionModelMessage): ModelMessage {
   const {
     calls: _calls,
@@ -19,11 +35,19 @@ function projectMessage(message: SessionModelMessage): ModelMessage {
     observationId: _id,
     toolSearchTools,
     ...input
-  } = message;
-  const parts = message.role === 'tool' ? observationModelParts(message) : undefined;
+  }: SessionModelMessage = modelResultBody(message);
+  const body =
+    input.role === 'tool'
+      ? {
+          role: input.role,
+          content: input.content,
+          ...Object.fromEntries(
+            resultFields.flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))
+          )
+        }
+      : input;
   return {
-    ...input,
-    ...(parts === undefined ? {} : { contentParts: parts }),
+    ...body,
     ...(toolSearchTools === undefined ? {} : { toolSearchTools: toolSearchTools.map(projectTool) })
   };
 }

@@ -1,5 +1,5 @@
 import type { ClientToolDefinition } from '../contracts.js';
-import { formatReadContextItem } from '../../prompts/read-context.js';
+import { formatReadContextItem, oversizedLinePreview } from '../../prompts/read-context.js';
 import { markupAttributes, markupText } from '../../prompts/markup.js';
 import { AGENT_EXECUTION_POLICY } from '../../runtime/execution-policy.js';
 import { modelTokenBudgetBytes } from '../../runtime/token-budget.js';
@@ -19,21 +19,19 @@ export const readToolDefinition: ClientToolDefinition = {
   parallelSafety: 'safe',
   outputSchema: {
     type: 'object',
-    required: ['content', 'data', 'truncated'],
+    required: ['content', 'data'],
     properties: {
       content: { type: 'string' },
       truncated: { type: 'boolean' },
       data: {
         type: 'object',
-        required: ['mode', 'results', 'truncated'],
+        required: ['results'],
         properties: {
-          mode: { enum: ['batch'] },
-          truncated: { type: 'boolean' },
           results: {
             type: 'array',
             items: {
               type: 'object',
-              required: ['path'],
+
               properties: {
                 path: { type: 'string' },
                 content: { type: 'string' },
@@ -41,8 +39,11 @@ export const readToolDefinition: ClientToolDefinition = {
                 startLine: { type: 'number' },
                 endLine: { type: 'number' },
                 nextOffset: { type: 'number' },
-                eof: { type: 'boolean' },
-                truncated: { type: 'boolean' },
+                index: { type: 'number' },
+                pathTruncated: { type: 'boolean' },
+                detailsTruncated: { type: 'boolean' },
+                incomplete: { type: 'boolean' },
+                oversizedLine: { type: 'number' },
                 encoding: { enum: ['utf-8', 'utf-16le', 'utf-16be'] },
                 newline: { enum: ['lf', 'crlf'] },
                 error: {
@@ -59,7 +60,7 @@ export const readToolDefinition: ClientToolDefinition = {
   },
   description: `Read text files or line ranges by path. Supports strict UTF-8 (BOM optional) and BOM-marked UTF-16LE/BE. When run_command is available, the built-in rg can list paths (rg --files) or locate matching lines (rg -n).
 
-Results follow input order; failures set the item's error. For display, use the item's path and numbered data.results[].content; for processing, use data.results[].text (decoded source without line numbers). Both cover the same returned range. Top-level content is a bounded batch preview: it may show fewer lines or only a long line's head/tail without a cursor. A line exceeding the read limit fails that item. Continue with nextOffset, when present, from whichever preview or item you use.`,
+Results follow input order; failures set the item's error. For display, use the item's path and numbered data.results[].content; for processing, use data.results[].text (decoded source without line numbers). Both cover the same visible lines. A long line preview has oversizedLine but no source text or cursor. A line exceeding the read limit fails that item. Continue with nextOffset, when present, for that item.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -461,37 +462,6 @@ function boundedUtf8Prefix(
     bytes += characterBytes;
   }
   return { value: `${result}${marker}`, truncated: true };
-}
-
-function oversizedLinePreview(
-  value: string,
-  retainedBytes: number,
-  lineNumber: number
-): {
-  value: string;
-  shownBytes: number;
-  omittedBytes: number;
-} {
-  const bytes = Buffer.from(value, 'utf8');
-  if (retainedBytes >= bytes.length) return { value, shownBytes: bytes.length, omittedBytes: 0 };
-  const headTarget = Math.floor(retainedBytes / 2);
-  const tailTarget = retainedBytes - headTarget;
-  let head = Math.min(headTarget, bytes.length);
-  while (head > 0 && isUtf8ContinuationByte(bytes[head])) head--;
-  let tail = Math.max(head, bytes.length - tailTarget);
-  while (tail < bytes.length && isUtf8ContinuationByte(bytes[tail])) tail++;
-  const shownBytes = head + bytes.length - tail;
-  const omittedBytes = bytes.length - shownBytes;
-  const marker = `...[${omittedBytes} bytes omitted from line ${lineNumber}]...`;
-  return {
-    value: `${bytes.toString('utf8', 0, head)}${marker}${bytes.toString('utf8', tail)}`,
-    shownBytes,
-    omittedBytes
-  };
-}
-
-function isUtf8ContinuationByte(value: number | undefined): boolean {
-  return value !== undefined && (value & 0xc0) === 0x80;
 }
 
 function formatBatchReadResult(

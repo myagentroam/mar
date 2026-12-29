@@ -1267,7 +1267,7 @@ describe('local workspace tools', () => {
     );
     await expect(operation).rejects.toMatchObject({
       code: 'MAR_AGENT_PATCH_PARTIAL',
-      retryable: true,
+      retryable: false,
       details: {
         appliedFiles: ['a.txt'],
         failedFile: 'b.txt',

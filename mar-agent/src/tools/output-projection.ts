@@ -1,8 +1,15 @@
+import { readModelResult } from '../prompts/read-context.js';
 import { codeActivity } from './shared/code-input.js';
 import { AgentError } from '../error.js';
 import { parseApplyPatchResult, parseApplyPatchPartialResult } from './shared/patch-result.js';
 import { AGENT_EXECUTION_POLICY } from '../runtime/execution-policy.js';
-import { countModelTokens, countTextLines, truncateModelText } from '../runtime/token-budget.js';
+import {
+  toolModelText,
+  boundToolEvidence,
+  execModelResult,
+  boundedExecResult
+} from '../session/tool-result-projection.js';
+import { countModelTokens } from '../runtime/token-budget.js';
 import type {
   ApplyPatchResult,
   ApplyPatchPartialResult,
@@ -57,34 +64,108 @@ export function currentExecutionImages(
     .map((image) => ({ mimeType: image.mimeType, data: Buffer.from(image.data) }));
 }
 
-export function boundedModelToolOutput(
-  toolName: string,
-  value: string,
-  data: unknown
-): { content: string; truncated: boolean } {
+// Leave room for a single observation header on either route. Read already reserves
+// more than this in its evidence tags; cutting that record can erase an entire line.
+const visibleToolBudget = AGENT_EXECUTION_POLICY.modelToolOutputTokens - 32;
+export function exceedsModelToolBudget(name: string, content: string) {
+  return (
+    countModelTokens(content) >
+    (name === 'read' ? AGENT_EXECUTION_POLICY.modelToolOutputTokens : visibleToolBudget)
+  );
+}
+
+/** The only tool-return boundary for direct calls and the JS worker. The host keeps
+ * evidence for replay and events; the guest receives only content and its public facts. */
+export function boundedModelToolOutput(toolName: string, value: string, data: unknown) {
   if (
     (toolName === 'run_code' || toolName === 'run_code_wait') &&
     isRecord(data) &&
     Array.isArray(data.observations)
   )
-    return { content: value, truncated: data.truncated === true };
-  const execDiagnostics =
-    (toolName === 'run_command' || toolName === 'run_command_wait') &&
-    isRecord(data) &&
-    typeof data.stdout === 'string' &&
-    typeof data.stderr === 'string'
-      ? {
-          originalTokenCount: countModelTokens(data.stdout) + countModelTokens(data.stderr),
-          totalLines: countTextLines(data.stdout) + countTextLines(data.stderr)
-        }
-      : undefined;
-  const result = truncateModelText(
-    value,
-    AGENT_EXECUTION_POLICY.modelToolOutputTokens,
-    'tool output',
-    execDiagnostics
-  );
-  return { content: result.content, truncated: result.truncated };
+    return {
+      content: value,
+      truncated: data.truncated === true,
+      data: undefined,
+      evidenceContent: undefined
+    };
+  const limit = visibleToolBudget;
+  const truncated = exceedsModelToolBudget(toolName, value);
+  if (toolName === 'run_command' || toolName === 'run_command_wait') {
+    const view = truncated ? boundedExecResult(data, limit) : execModelResult(value);
+    if (view)
+      return {
+        ...view,
+        truncated: view.data.fragment === true,
+        evidenceContent: truncated ? undefined : value
+      };
+  }
+  const evidence = truncated ? boundToolEvidence(toolName, { content: value, data }, limit) : value;
+  if (toolName === 'read') {
+    const view = readModelResult(evidence, data);
+    if (view) return { ...view, truncated, evidenceContent: evidence };
+  }
+  const content = toolModelText(toolName, evidence) ?? evidence;
+  let visible = truncated ? undefined : data;
+  if (toolName === 'apply_patch' && !truncated) visible = parseApplyPatchResult(data);
+
+  if (toolName === 'view_image' && isRecord(data)) {
+    const { path, resourceId, width, height, mimeType, bytes, sourceWidth, sourceHeight, region } =
+      data;
+    visible = {
+      path,
+      resourceId,
+      width,
+      height,
+      mimeType,
+      bytes,
+      sourceWidth,
+      sourceHeight,
+      region: isRecord(region)
+        ? { x: region.x, y: region.y, width: region.width, height: region.height }
+        : undefined
+    };
+  }
+  if (toolName === 'audio_read' && isRecord(data)) {
+    const { startSeconds, endSeconds, mimeType, channels, sampleRate } = data;
+    visible = { startSeconds, endSeconds, mimeType, channels, sampleRate };
+  }
+  if (toolName === 'view_video' && isRecord(data)) {
+    const {
+      durationSeconds,
+      width,
+      height,
+      fps,
+      hasAudio,
+      startSeconds,
+      endSeconds,
+      frameCount,
+      hasSpectrogram
+    } = data;
+    visible = {
+      durationSeconds,
+      width,
+      height,
+      fps,
+      hasAudio,
+      startSeconds,
+      endSeconds,
+      frameCount,
+      hasSpectrogram,
+      ...(Array.isArray(data.frames)
+        ? {
+            frames: data.frames
+              .filter(isRecord)
+              .map(({ timestampSeconds, mimeType }) => ({ timestampSeconds, mimeType }))
+          }
+        : {})
+    };
+  }
+  return {
+    content,
+    truncated,
+    data: visible,
+    evidenceContent: content === evidence ? undefined : evidence
+  };
 }
 
 /** The opted-in allowlist fails closed and never mutates the invocation arguments. */

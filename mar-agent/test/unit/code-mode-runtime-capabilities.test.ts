@@ -569,10 +569,9 @@ describe('Code Mode SDK and protocol integration', () => {
               type: 'function_call_output',
               call_id: 'call-code',
               output: [
-                { type: 'input_text', text: expect.stringContaining('"status":"completed"') },
                 {
                   type: 'input_text',
-                  text: '{"type":"value","format":"json"}\n{"read":true,"files":1}'
+                  text: '{"read":true,"files":1}'
                 }
               ]
             }
@@ -687,10 +686,7 @@ describe('Code Mode SDK and protocol integration', () => {
             {
               type: 'tool_result',
               tool_use_id: 'call-code',
-              content: [
-                { type: 'text', text: expect.stringContaining('"status":"completed"') },
-                { type: 'text', text: '{"type":"value","format":"json"}\n{"read":true,"files":1}' }
-              ]
+              content: [{ type: 'text', text: '{"read":true,"files":1}' }]
             }
           ]
         }

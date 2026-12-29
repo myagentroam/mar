@@ -1,3 +1,4 @@
+import { scheduleModelResult } from './builtin-tool-results.js';
 import { AgentError } from '@myagentroam/agent';
 import { z } from 'zod';
 import { scheduleToolInputs, type AutomationToolRequest } from '@myagentroam/protocol';
@@ -43,9 +44,13 @@ export class ScheduleMcpBridge {
           },
           async (args, extra) => {
             const { claims, signal } = context();
-            return mcpResult(
-              await this.#dispatch(claims, key, args, AbortSignal.any([signal, extra.signal]))
+            const result = await this.#dispatch(
+              claims,
+              key,
+              args,
+              AbortSignal.any([signal, extra.signal])
             );
+            return mcpResult(scheduleModelResult(key, result));
           }
         );
       }

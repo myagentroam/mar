@@ -600,7 +600,8 @@ describe('context GC planner', () => {
         projected.messages.find(
           (message) => message.role === 'tool' && message.callId === 'code-mode-1'
         )?.content
-      ).toBe(outputReplacement?.replacementContent);
+      ).toContain('...[middle omitted]...');
+      expect(outputReplacement?.replacementContent).toContain('previewComplete');
 
       const tampered = structuredClone(checkpoint);
       const tamperedPayload = tampered.payload as ContextGcCheckpointPayload;
@@ -638,7 +639,8 @@ describe('context GC planner', () => {
         restored.entries.find(
           ({ message }) => message?.role === 'tool' && message.callId === 'code-mode-1'
         )?.message?.content
-      ).toBe(outputReplacement?.replacementContent);
+      ).toContain('...[middle omitted]...');
+      expect(outputReplacement?.replacementContent).toContain('previewComplete');
     }
   );
   it.each([
@@ -838,10 +840,9 @@ describe('context GC planner', () => {
         ({ record }) => record.sequence === result.sequence
       )?.message;
       expect(projectedResult?.role).toBe('tool');
-      expect(JSON.parse(projectedResult!.content)).toMatchObject({
-        previewComplete: false,
-        note: expect.stringMatching(/preview/)
-      });
+      expect(projectedResult!.content).toContain('...[middle omitted]...');
+      expect(projectedResult!.content).toContain('tool="' + toolName + '"');
+      expect(projectedResult!.content).not.toMatch(/previewComplete|originalBytes/u);
     }
   );
   it('rejects incomplete web tool evidence and preserves small web outputs', () => {

@@ -3,20 +3,31 @@ import { AgentError } from '../../error.js';
 import { TOOL_EXECUTION_LIMITS } from '../execution-limits.js';
 export type { ExecResult } from '../contracts.js';
 
-/** Share the model-facing body across direct calls and original Code Mode observations. */
+/** Share replayable process evidence across direct calls and original Code Mode observations. */
 export function formatExecResult(result: ExecResult): ToolExecutionResult {
   const { displayOutput, executionSource, ...modelResult } = result;
-  const visible: Partial<ExecResult> = { ...modelResult };
-  if (result.stderr === '') delete visible.stderr;
-  if (!result.truncated) {
-    delete visible.truncated;
-    // Incremental output may be smaller than the cumulative stream counts.
-    if (result.stdoutBytes === Buffer.byteLength(result.stdout)) delete visible.stdoutBytes;
-    if (result.stderrBytes === Buffer.byteLength(result.stderr)) delete visible.stderrBytes;
-  }
-  if (result.stdoutDroppedBytes === 0) delete visible.stdoutDroppedBytes;
-  if (result.stderrDroppedBytes === 0) delete visible.stderrDroppedBytes;
-  if (result.cached === false) delete visible.cached;
+  // This is the bounded, replayable evidence body, not the final model rendering.
+  const visible = {
+    status: result.status,
+    processId: result.processId,
+    stdout: result.stdout,
+    stderr: result.stderr || undefined,
+    exitCode: result.exitCode,
+    truncated: result.truncated || undefined,
+    stdoutBytes:
+      result.truncated || result.stdoutBytes !== Buffer.byteLength(result.stdout)
+        ? result.stdoutBytes
+        : undefined,
+    stderrBytes:
+      result.truncated || result.stderrBytes !== Buffer.byteLength(result.stderr)
+        ? result.stderrBytes
+        : undefined,
+    stdoutDroppedBytes: result.stdoutDroppedBytes || undefined,
+    stderrDroppedBytes: result.stderrDroppedBytes || undefined,
+    cached: result.cached || undefined,
+    waitOutcome: result.waitOutcome,
+    reason: result.reason
+  };
   return {
     content: JSON.stringify(visible),
     data: executionSource === undefined && displayOutput === undefined ? result : modelResult,
@@ -46,24 +57,14 @@ export const execToolDefinition: ClientToolDefinition = {
   allowedCallers: ['direct', 'programmatic'],
   parallelSafety: 'safe',
   description:
-    'Start a platform-native command, script, or program (cwd defaults to the workspace). Use data.processId with run_command_wait to poll, write stdin, or cancel. data.status shows the process state; data.waitOutcome shows why the wait ended. Wait timeouts and output truncation do not stop the process. The process may continue after your turn ends or is cancelled. Steer interrupts direct waits (waitOutcome=interrupted, reason=steer), not waits inside cells. Returns bounded data.stdout and data.stderr, cumulative and dropped byte counts per stream, and data.truncated. Check data.exitCode and data.stderr even if completed.',
+    'Start a platform-native command, script, or program (cwd defaults to the workspace). Use data.processId with run_command_wait to poll, write stdin, or cancel. Running processes return data.status and data.processId; exceptional waits include data.waitOutcome. Wait timeouts and output truncation do not stop the process. The process may continue after your turn ends or is cancelled. Steer interrupts direct waits (waitOutcome=interrupted, reason=steer), not waits inside cells. Returns bounded data.stdout and data.stderr when nonempty. Check data.exitCode and data.stderr; truncated output is indicated by data.incomplete (loss) or data.fragment (preview).',
   outputSchema: {
     type: 'object',
-    required: ['content', 'data'],
+    required: ['data'],
     properties: {
       content: { type: 'string' },
       data: {
         type: 'object',
-        required: [
-          'status',
-          'stdout',
-          'stderr',
-          'truncated',
-          'stdoutBytes',
-          'stderrBytes',
-          'stdoutDroppedBytes',
-          'stderrDroppedBytes'
-        ],
         properties: {
           status: { enum: ['running', 'completed', 'cancelled'] },
           waitOutcome: { enum: ['snapshot', 'completion', 'timeout', 'yield', 'interrupted'] },
@@ -72,11 +73,11 @@ export const execToolDefinition: ClientToolDefinition = {
           stdout: { type: 'string' },
           stderr: { type: 'string' },
           exitCode: { type: ['number', 'null'] },
-          truncated: { type: 'boolean' },
-          stdoutBytes: { type: 'number' },
-          stderrBytes: { type: 'number' },
-          stdoutDroppedBytes: { type: 'number' },
-          stderrDroppedBytes: { type: 'number' },
+          incomplete: {
+            anyOf: [{ type: 'boolean' }, { type: 'array', items: { enum: ['stdout', 'stderr'] } }]
+          },
+          fragment: { type: 'boolean' },
+          incremental: { type: 'boolean' },
           cached: { type: 'boolean' }
         }
       }

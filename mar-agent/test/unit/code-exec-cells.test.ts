@@ -1017,8 +1017,8 @@ observe.text('after');`
       {
         name: 'run_code',
         arguments: `const result = await tools.run_command(${JSON.stringify(args)});
-          if (result.data.stdoutBytes !== 7 || result.data.stderrBytes !== 0 || result.data.truncated !== false)
-            throw new Error("Programmatic exec data changed");
+          if (JSON.stringify(result.data)!==JSON.stringify({exitCode:0,stdout:'example'}) || result.content!==undefined)
+            throw new Error("Unexpected programmatic process fields");
           observe.result(result);`
       },
       input
@@ -1433,9 +1433,9 @@ observe.text('after');`
     input.codeMode!.commitState = commitState;
     const command = `${JSON.stringify(process.execPath)} -e "process.stdout.write('x'.repeat(1200000));process.stderr.write('y'.repeat(1200000));process.exitCode=7"`;
     const source = `const result = await tools.run_command(${JSON.stringify({ command, yieldMs: 10000 })});
-      if (result.content !== undefined || result.data.exitCode !== 7 || !result.data.truncated ||
-          result.data.stdout.length !== 1000000 || result.data.stderr.length !== 1000000 ||
-          result.data.stdoutBytes !== 1200000 || result.data.stdoutDroppedBytes !== 200000)
+      if (result.data.exitCode !== 7 || !result.data.fragment || !result.truncated ||
+          result.data.incomplete.join(',')!=='stdout,stderr' || !result.content.includes('middle omitted') ||
+          result.data.stdout.length+result.data.stderr.length>40000 || 'stdoutBytes' in result.data || 'stdoutDroppedBytes' in result.data)
         throw new Error("Invalid exec truncation or programmatic projection");
       observe.text(result);
       await tools.apply_patch("*** Begin Patch\\n*** Add File: after.txt\\n+completed\\n*** End Patch");

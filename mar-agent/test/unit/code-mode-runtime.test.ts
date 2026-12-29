@@ -285,7 +285,8 @@ describe('Code Mode SDK and protocol integration', () => {
                     )
             };
           } else {
-            expect(result).toMatchObject({ status: 'completed', exitCode: 0 });
+            expect(result).toMatchObject({ exitCode: 0 });
+            expect(result).not.toHaveProperty('status');
             yield { type: 'text.completed', itemId: 'answer', text: 'done' };
             yield { type: 'completed', reason: 'completed' };
             return;
@@ -668,9 +669,9 @@ describe('Code Mode SDK and protocol integration', () => {
       const result = requests[1]!.messages.find(
         (message) => message.role === 'tool' && message.callId === 'partial-cell'
       )!;
-      expect(JSON.parse(result.content)).toMatchObject({
+      expect(result.contentParts?.at(-1)).toEqual({ type: 'text', text: 'hello\n' });
+      expect(JSON.parse(result.content.split('\n')[0]!)).toMatchObject({
         status: 'failed',
-        observations: [{ type: 'value', format: 'text', value: 'hello\n' }],
         error: { code: 'MAR_AGENT_TOOL_INPUT_INVALID' }
       });
       expect(events).toContainEqual(
@@ -748,7 +749,6 @@ describe('Code Mode SDK and protocol integration', () => {
         )!;
         expect(JSON.parse(toolResult.content)).toMatchObject({
           status: 'failed',
-          observations: [],
           error: {
             code: 'MAR_AGENT_CODE_SYNTAX_ERROR',
             message: expect.stringMatching(
@@ -953,11 +953,9 @@ describe('Code Mode SDK and protocol integration', () => {
         const result = requests[3]!.messages.find(
           (message) => message.role === 'tool' && message.callId === 'cell-3'
         )!;
-        expect(JSON.parse(result.content)).toMatchObject({
-          status: 'completed',
-          observations: [{ type: 'value', format: 'text', value: 'phase-two' }],
-          cached: false
-        });
+        expect(result.content).toBe('phase-two');
+        expect(result.isError).toBe(false);
+        expect(result.contentParts).toEqual([{ type: 'text', text: 'phase-two' }]);
         expect(
           observedJSON(
             requests[4]!.messages.find(

@@ -68,6 +68,7 @@ interface Cell {
   imageOffset: number;
   yielded: boolean;
   truncated: boolean;
+  observationsOmitted?: boolean;
   listeners: Set<() => void>;
   outputListeners: Set<(output: ExecOutputSnapshot) => void>;
   done: Promise<void>;
@@ -504,6 +505,9 @@ export class CodeCells {
             ...data,
             output: undefined,
             calls: undefined,
+            observationsOmitted:
+              cell.observationsOmitted ||
+              bounded.observations.length < cell.terminal.observations.length,
             observations: visible.observations.map(visibleObservation)
           }),
           data,
@@ -571,17 +575,20 @@ export class CodeCells {
       calls: [...cell.calls.values()],
       // The worker can finish before Session settlement. Only publish success metadata once settled.
       ...(cell.status === 'completed' ? (cell.result?.data as object) : {}),
+
       outputBytes: captured.originalBytes,
       outputDroppedBytes: captured.droppedBytes,
       truncated: cell.truncated,
       ...(error ? { error: { code: error.code, message: error.message } } : {}),
       cached: false
     };
+    cell.observationsOmitted = pending.length > remapped.length;
     const result: ToolExecutionResult = {
       content: JSON.stringify({
         ...data,
         output: undefined,
         calls: undefined,
+        observationsOmitted: cell.observationsOmitted,
         observations: remapped.map(visibleObservation)
       }),
       // The call ledger is cumulative, but each completed note is delivered

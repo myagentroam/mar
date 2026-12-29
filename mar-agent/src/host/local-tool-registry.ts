@@ -152,7 +152,20 @@ export class LocalToolRegistry {
         'apply_patch',
         async (arguments_: unknown, context: LocalToolContext) => {
           const result = await patch.execute(applyPatchToolInput(arguments_), context.signal);
-          return { content: JSON.stringify(result), data: result };
+          const { files, addedLines, deletedLines } = result.totals;
+          const receipt = {
+            files: result.files.map(
+              ({ path, targetPath, operation, addedLines, deletedLines }) => ({
+                path,
+                targetPath,
+                operation,
+                addedLines,
+                deletedLines
+              })
+            ),
+            totals: { files, addedLines, deletedLines }
+          };
+          return { content: JSON.stringify(receipt), data: result };
         }
       ],
       ...(['run_command', 'run_command_wait'] as const).map(

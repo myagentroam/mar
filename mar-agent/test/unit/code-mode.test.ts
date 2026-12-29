@@ -1117,7 +1117,7 @@ HDOC_TEXT
     }
   });
 
-  it('returns exec status and exitCode inside data, without adding top-level aliases', async () => {
+  it('returns terminal exitCode without redundant status or top-level aliases', async () => {
     const { home, workspace } = await fixture();
     const host = new LocalAgentHost({ homeDirectory: home, workspace });
     const input = context();
@@ -1141,7 +1141,6 @@ HDOC_TEXT
       );
       expectCellEnvelope(result, 'completed');
       expect(JSON.parse(observedText(result))).toEqual({
-        status: 'completed',
         exitCode: 0,
         stdout: 'ENVELOPE_OK',
         topLevelAlias: false

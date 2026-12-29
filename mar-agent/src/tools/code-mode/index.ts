@@ -36,7 +36,8 @@ import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
 import { createToolCallScheduler } from '../scheduler.js';
 import { WorkspacePathResolver } from '../shared/path-resolver.js';
 import { guestResult, CellAttachments } from './attachments.js';
-import { structuredToolFailureData } from '../output-projection.js';
+import { visibleProcessStream } from '../../session/tool-result-projection.js';
+import { structuredToolFailureData, boundedModelToolOutput } from '../output-projection.js';
 import { failedToolResultExtensions } from '../result-extensions.js';
 
 const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits have a ${limits.minYieldMs} ms floor plus ${limits.codeYieldGraceMs} ms grace, capped at ${limits.maxYieldMs} ms total.`;
@@ -74,7 +75,7 @@ HDOC_PATCH
 Tool calls:
 - tools.NAME(input) returns an awaitable. Only parameterless tools accept omitted input. Input signatures are API docs, not code: ? marks optional fields; objects in signatures allow only listed keys unless additional keys are indicated. Write JavaScript.
 - Process results in JavaScript and observe only what you need.
-- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams {channel, text} chunks during its initial wait. Chunks may split lines. Don't double-count final output. Breaking doesn't cancel the call.
+- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams an initial {channel, text} prefix. Use the final result for the full visible range; do not count the prefix twice. Breaking doesn't cancel the call.
 - Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
 - Tool execution errors reject with code/message and optional public data. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
@@ -689,11 +690,19 @@ export class CodeModeTool {
                 'The requested nested tool is unavailable.'
               );
             if (frame.stream === true) streams.add(id);
+            const publishData = (data: unknown) => publish(id, data);
             rawOutput = await invoke({
               name: frame.name as string,
               arguments: frame.arguments,
               callId: source.callId,
-              ...(frame.stream === true ? { onData: (data: unknown) => publish(id, data) } : {})
+              ...(frame.stream === true
+                ? {
+                    onData:
+                      source.toolName === 'run_command'
+                        ? visibleProcessStream(publishData)
+                        : publishData
+                  }
+                : {})
             }).finally(() => streams.delete(id));
           } catch (error) {
             const diagnostic = describeAgentError(error, 'MAR_AGENT_HOST_OPERATION_FAILED');
@@ -765,8 +774,26 @@ export class CodeModeTool {
             }
           });
           attachments.retain(output);
-          toolResults.set(operationId, { source, outcome: 'completed', result: output });
-          await write({ id, ok: true, output: guestResult(output) });
+          const visible = boundedModelToolOutput(source.toolName, output.content, output.data);
+          const truncated = output.truncated === true || visible.truncated;
+          toolResults.set(operationId, {
+            source,
+            outcome: 'completed',
+            result: { ...output, content: visible.evidenceContent ?? visible.content, truncated }
+          });
+          await write({
+            id,
+            ok: true,
+            output: guestResult({
+              content: visible.content,
+              data: visible.data,
+              ...(output.images ? { images: output.images } : {}),
+              ...(visible.truncated ||
+              (visible.evidenceContent === undefined && output.truncated === true)
+                ? { truncated: true }
+                : {})
+            })
+          });
         })().catch(fail);
         pending.add(job);
         void job.finally(() => pending.delete(job));

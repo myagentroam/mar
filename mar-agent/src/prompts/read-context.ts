@@ -1,4 +1,10 @@
-import { decodeMarkupText, markupAttributes, markupText, parseMarkupAttributes } from './markup.js';
+import {
+  historyMarkerText,
+  decodeMarkupText,
+  markupAttributes,
+  markupText,
+  parseMarkupAttributes
+} from './markup.js';
 
 export interface ParsedReadContextItem {
   readonly index: number;
@@ -7,12 +13,21 @@ export interface ParsedReadContextItem {
   readonly content: string;
   readonly history?: true;
   readonly metadata: Record<string, unknown>;
+  readonly blockStart: number;
+  readonly blockEnd: number;
   readonly contentStart: number;
   readonly contentEnd: number;
 }
 
 export interface ParsedReadContextOutput {
   readonly items: readonly ParsedReadContextItem[];
+  readonly errors?: readonly {
+    index: number;
+    path?: string;
+    error: { code: string; message: string };
+    pathTruncated?: boolean;
+    detailsTruncated?: boolean;
+  }[];
 }
 
 export function formatReadContextItem(
@@ -83,6 +98,7 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
   try {
     if (!value.startsWith('<mar_read_')) return undefined;
     const items: ParsedReadContextItem[] = [];
+    const errors: NonNullable<ParsedReadContextOutput['errors']>[number][] = [];
     const indexes = new Set<number>();
     let offset = 0;
     while (offset < value.length) {
@@ -110,10 +126,18 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
         const end = value.indexOf('</mar_read_error>', offset + header[0].length);
         if (end < 0) return undefined;
         const body = value.slice(offset + header[0].length, end).trim();
+        let message = '';
         if (body !== '<message />') {
           if (!body.startsWith('<message>') || !body.endsWith('</message>')) return undefined;
-          decodeMarkupText(body.slice(9, -10));
+          message = decodeMarkupText(body.slice(9, -10));
         }
+        errors.push({
+          index,
+          ...(attrs.path ? { path: attrs.path } : {}),
+          error: { code: attrs.code, message },
+          ...(attrs.pathTruncated === 'true' ? { pathTruncated: true } : {}),
+          ...(attrs.detailsTruncated === 'true' ? { detailsTruncated: true } : {})
+        });
         offset = end + '</mar_read_error>'.length;
       } else {
         if (
@@ -174,6 +198,8 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
           content,
           ...(history ? { history: true as const } : {}),
           metadata,
+          blockStart: offset,
+          blockEnd: end + 1 + '</mar_read_result>'.length,
           contentStart,
           contentEnd
         });
@@ -184,7 +210,7 @@ export function parseReadContextOutput(value: string): ParsedReadContextOutput |
         offset++;
       }
     }
-    return { items };
+    return { items, ...(errors.length ? { errors } : {}) };
   } catch {
     return undefined;
   }
@@ -207,4 +233,190 @@ export function replaceReadContextItems(
   for (const { item, replacement } of selected)
     result = `${result.slice(0, item.contentStart)}${replacement}${result.slice(item.contentEnd)}`;
   return result;
+}
+
+/** Render only validated host spans. Error blocks and escaped file bytes stay untouched. */
+export function readModelText(value: string) {
+  return readModelResult(value)?.content;
+}
+
+export function readModelResult(value: string, raw?: unknown) {
+  const parsed = parseReadContextOutput(value);
+  if (!parsed) return undefined;
+  let cursor = 0;
+  const parts: string[] = [];
+  const results: unknown[] = [];
+  for (const error of parsed.errors ?? []) results[error.index] = error;
+  const source =
+    raw && typeof raw === 'object' && 'results' in raw && Array.isArray(raw.results)
+      ? raw.results
+      : undefined;
+  for (const item of parsed.items) {
+    const m = item.metadata;
+
+    const body = value.slice(item.contentStart, item.contentEnd);
+    const fields = {
+      index: item.index,
+      path: item.path,
+      pathTruncated: item.pathTruncated || undefined,
+      encoding: m.encoding === 'utf-8' ? undefined : m.encoding,
+      newline: m.newline === 'lf' ? undefined : m.newline,
+      startLine: item.history || !item.content ? m.startLine : undefined,
+      endLine: item.history ? m.endLine : undefined,
+      nextOffset: item.history ? undefined : m.nextOffset,
+      ...(item.history
+        ? {}
+        : m.oversizedLine
+          ? { oversizedLine: m.startLine }
+          : m.previewComplete === false || (m.truncated && !m.nextOffset)
+            ? { incomplete: true }
+            : {})
+    };
+    const attributes = markupAttributes(fields);
+    const original = source?.[item.index];
+    if (original && !item.history) {
+      const lines =
+        typeof m.endLine === 'number' && typeof m.startLine === 'number'
+          ? m.endLine - m.startLine + 1
+          : 0;
+      // Keep actual line endings, but never recover source beyond the visible range.
+      const text =
+        typeof original.text !== 'string' || m.oversizedLine
+          ? undefined
+          : m.previewComplete === true
+            ? original.text
+            : original.text.split(/(?<=\n)/u, lines).join('');
+      results[item.index] = { ...fields, content: item.content, text };
+    }
+    parts.push(
+      value.slice(cursor, item.blockStart),
+      `<mar_read_result${attributes}>\n  `,
+      item.history ? historyMarkerText(body) : body,
+      '\n</mar_read_result>'
+    );
+    cursor = item.blockEnd;
+  }
+  return { content: parts.join('') + value.slice(cursor), data: { results } };
+}
+
+export function oversizedLinePreview(
+  value: string,
+  retainedBytes: number,
+  lineNumber: number,
+  previous?: { bytes: number; shownBytes: number }
+): {
+  value: string;
+  shownBytes: number;
+  omittedBytes: number;
+} {
+  const bytes = Buffer.from(value, 'utf8');
+  if (previous) {
+    // Each half was rounded down by at most three UTF-8 continuation bytes.
+    // Use the smaller guaranteed share on both ends to avoid the old marker.
+    const safeHalf = Math.max(0, Math.floor(previous.shownBytes / 2) - 3);
+    retainedBytes = Math.min(retainedBytes, 2 * safeHalf);
+  }
+  if (retainedBytes >= bytes.length) return { value, shownBytes: bytes.length, omittedBytes: 0 };
+  const headTarget = Math.floor(retainedBytes / 2);
+  const tailTarget = retainedBytes - headTarget;
+  let head = Math.min(headTarget, bytes.length);
+  while (head > 0 && isUtf8ContinuationByte(bytes[head])) head--;
+  let tail = Math.max(head, bytes.length - tailTarget);
+  while (tail < bytes.length && isUtf8ContinuationByte(bytes[tail])) tail++;
+  const shownBytes = head + bytes.length - tail;
+  const omittedBytes = (previous?.bytes ?? bytes.length) - shownBytes;
+  const marker = `...[${omittedBytes} bytes omitted from line ${lineNumber}]...`;
+  return {
+    value: `${bytes.toString('utf8', 0, head)}${marker}${bytes.toString('utf8', tail)}`,
+    shownBytes,
+    omittedBytes
+  };
+}
+
+function isUtf8ContinuationByte(value: number | undefined): boolean {
+  return value !== undefined && (value & 0xc0) === 0x80;
+}
+
+/** A Cell can have less room than the original batch. Keep complete numbered lines,
+ * errors and item boundaries; a cut must never become evidence for full coverage. */
+export function boundReadEvidence(value: string, maximumBytes: number): string | undefined {
+  const parsed = parseReadContextOutput(value);
+  if (!parsed) return undefined;
+  const entries = parsed.items.map((item) => ({ item, lines: item.content.split('\n') }));
+  const render = (limit: number, previewBytes = 0) => {
+    const blocks: string[] = [];
+    let cursor = 0;
+    for (const { item, lines } of entries) {
+      const start = item.metadata.startLine;
+      if (item.history || !item.content || typeof start !== 'number') continue;
+      const count = Math.min(lines.length, limit);
+      limit -= count;
+      if (count === lines.length) continue;
+      const { oversizedLine, ...metadata } = item.metadata;
+      // The original preview is not a pageable line. Keep its identity and never
+      // count the first omission marker as file bytes when shortening it again.
+      if (oversizedLine) {
+        const { bytes, shownBytes } = oversizedLine as { bytes: number; shownBytes: number };
+        const prefix = start + '\t';
+        const preview = oversizedLinePreview(
+          item.content.slice(prefix.length),
+          previewBytes,
+          start,
+          { bytes, shownBytes }
+        );
+        blocks.push(
+          value.slice(cursor, item.blockStart),
+          formatReadContextItem(
+            item.index,
+            {
+              ...metadata,
+              oversizedLine: {
+                line: start,
+                bytes,
+                shownBytes: preview.shownBytes,
+                omittedBytes: preview.omittedBytes
+              }
+            },
+            prefix + preview.value
+          )
+        );
+        cursor = item.blockEnd;
+        continue;
+      }
+      blocks.push(
+        value.slice(cursor, item.blockStart),
+        formatReadContextItem(
+          item.index,
+          {
+            ...metadata,
+            endLine: count ? start + count - 1 : undefined,
+            nextOffset: start + count,
+            eof: false,
+            truncated: true,
+            previewComplete: false
+          },
+          lines.slice(0, count).join('\n')
+        )
+      );
+      cursor = item.blockEnd;
+    }
+    return blocks.join('') + value.slice(cursor);
+  };
+  let low = 0,
+    high = entries.reduce((n, entry) => n + entry.lines.length, 0);
+  if (Buffer.byteLength(render(0)) > maximumBytes) return undefined;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (Buffer.byteLength(render(mid)) <= maximumBytes) low = mid;
+    else high = mid - 1;
+  }
+  if (!entries.some(({ item }) => item.metadata.oversizedLine)) return render(low);
+  let retained = 0;
+  high = maximumBytes;
+  while (retained < high) {
+    const mid = Math.ceil((retained + high) / 2);
+    if (Buffer.byteLength(render(low, mid)) <= maximumBytes) retained = mid;
+    else high = mid - 1;
+  }
+  return render(low, retained);
 }

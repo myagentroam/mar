@@ -625,9 +625,14 @@ function extensionModel(codeMode: boolean, useResourceUrl = false) {
   }).models[0]!;
 }
 
-it.each([false, true])(
-  'delivers only explicit public failure data to the caller (codeMode=%s)',
-  async (codeMode) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true]
+] as const)(
+  'delivers only explicit public failure data to the caller (codeMode=%s, retryable=%s)',
+  async (codeMode, retryable) => {
     const { home, workspace } = await fixture();
     const model = extensionModel(codeMode);
     const data = { version: 7, predecessor: null };
@@ -639,6 +644,7 @@ it.each([false, true])(
         executeTool: async () => {
           throw new AgentError('VERSION_CONFLICT', 'Read again.', {
             details: { secret: 'internal-only' },
+            retryable,
             publicToolData: data
           });
         }
@@ -657,7 +663,7 @@ it.each([false, true])(
               name: codeMode ? 'run_code' : tool.name,
               callId: 'version',
               arguments: codeMode
-                ? `try {await tools.host_action({})} catch(e){observe.text({error:e.code,data:e.data});observe.result(e)}`
+                ? `try {await tools.host_action({})} catch(e){observe.text({error:e.code,data:e.data,retryable:e.retryable});observe.result(e)}`
                 : {}
             };
             yield { type: 'completed', reason: 'tool_use' };
@@ -678,12 +684,18 @@ it.each([false, true])(
       for await (const event of run) events.push(event);
       expect(output).toBeDefined();
       expect(output).not.toContain('internal-only');
-      const result = JSON.parse(output!);
-      const expected = { error: 'VERSION_CONFLICT', data };
+      const expected = {
+        error: 'VERSION_CONFLICT',
+        data
+      };
+      expect(output).not.toContain('retryable');
       if (codeMode) {
-        expect(JSON.parse(result.observations[0].value)).toEqual(expected);
-        expect(JSON.parse(result.observations[1].content)).toMatchObject(expected);
-      } else expect(result).toMatchObject(expected);
+        const [header, value, tool, failure] = output!.split('\n');
+        expect(JSON.parse(header!)).toEqual({ type: 'value', format: 'json' });
+        expect(JSON.parse(value!)).toEqual(expected);
+        expect(JSON.parse(tool!)).toMatchObject({ outcome: 'failed' });
+        expect(JSON.parse(failure!)).toMatchObject(expected);
+      } else expect(JSON.parse(output!)).toMatchObject(expected);
       expect(
         events.find((e) => e.type === 'tool.failed' && e.toolName === tool.name)
       ).toMatchObject({ code: 'VERSION_CONFLICT', data });

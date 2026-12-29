@@ -1,3 +1,4 @@
+import { scheduleModelResult } from '../../service/builtin-tool-results.js';
 import { deliveryEventData } from './delivery-event.js';
 import type { ConversationRuntimeRunInput } from '../../hosting/runtime-contracts.js';
 import { randomUUID } from 'node:crypto';
@@ -140,7 +141,8 @@ export function conversationAutomationTools(
       if (call.name !== automation.name || !invoke || !parsed.success)
         throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid chat automation command.');
       const data = await invoke(parsed.data, ctx.signal);
-      return { content: JSON.stringify(data), data };
+      const visible = scheduleModelResult(parsed.data.action, data);
+      return { content: JSON.stringify(visible), data: visible };
     }
   };
 }

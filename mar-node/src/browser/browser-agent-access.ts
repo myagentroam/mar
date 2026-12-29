@@ -1,3 +1,5 @@
+import { modelFields, modelRows } from '../util/model-fields.js';
+import { isPlainRecord } from '../util/records.js';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -32,7 +34,15 @@ export function browserTool(
   return async (action, signal) => {
     const result = await execute(action, signal);
     if (action.action === 'select' && !signal.aborted) present();
-    return { content: JSON.stringify(result), data: result };
+    const visible = {
+      ...modelFields(result, ['browserId', 'resourceId', 'endpointFile', 'activeTabId']),
+      tabs: isPlainRecord(result)
+        ? modelRows(result.tabs, (tab) =>
+            modelFields(tab, ['id', 'title', 'url', 'pageIndex', 'pageMode'])
+          )
+        : undefined
+    };
+    return { content: JSON.stringify(visible), data: visible };
   };
 }
 export type BrowserAgentExecution = {

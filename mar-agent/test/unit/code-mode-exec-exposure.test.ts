@@ -49,6 +49,34 @@ describe('Code Mode exec exposure', () => {
     }
   });
 
+  it('does not expose omitted process text through the guest stream or data', async () => {
+    const command =
+      JSON.stringify(process.execPath) +
+      ` -e "process.stdout.write('A'.repeat(30000)+'HIDDEN_MIDDLE'+'B'.repeat(30000))"`;
+    const code = `let chunks='';for await(const e of tools.run_command.stream(${JSON.stringify({ command, login: false })})) {
+      if(e.type==='data') chunks+=e.data.text;
+      else {
+        const data=e.result.data;
+        if(!chunks.length || !data.stdout.startsWith(chunks) || (chunks+JSON.stringify(e.result)).includes('HIDDEN_MIDDLE') || !data.fragment || 'stdoutBytes' in data) throw Error('unexpected visible range');
+        observe.result(e.result);
+      }
+    }`;
+    try {
+      const { session, adapter } = await fixture(
+        [],
+        (_, i) => (i === 0 ? call('run_code', { code }) : answer()),
+        true
+      );
+      await session.run({ prompt: 'check', permissionMode: 'full-access' }).result();
+      const msg = adapter.requests[1]!.messages.findLast((m) => m.role === 'tool')!;
+      expect(msg.isError, msg.content).toBe(false);
+      expect(msg.content).toContain('middle omitted');
+      expect(msg.content).not.toMatch(/HIDDEN_MIDDLE|stdoutBytes/);
+    } finally {
+      await cleanupCoreFixtures();
+    }
+  });
+
   it('withholds raw stream data when an interceptor is installed during approval', async () => {
     let install!: () => void;
     const code = `for await (const e of tools.read.stream({reads:[{path:'input.txt'}],

@@ -201,7 +201,7 @@ export class WebToolService {
       };
       return {
         content,
-        data,
+        data: { results, truncated },
         eventData: { ...data, sourcesOnly: true },
         truncated
       };

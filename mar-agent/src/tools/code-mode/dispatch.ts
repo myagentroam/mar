@@ -1,4 +1,5 @@
 import type { ClientToolDefinition } from '../contracts.js';
+import { observationModelText } from '../../session/code-observation-projection.js';
 import { randomUUID } from 'node:crypto';
 import { AgentError, describeAgentError } from '../../error.js';
 
@@ -12,7 +13,7 @@ import type {
   ToolExecutionResult
 } from '../contracts.js';
 import {
-  boundedModelToolOutput,
+  exceedsModelToolBudget,
   publicToolEventInput,
   publicExtensionToolEventData,
   publicEventOutputData,
@@ -98,7 +99,12 @@ export function createCodeToolDispatch(input: {
           'programmatic',
           onData
         );
-        const bounded = boundedModelToolOutput(call.name, result.content, result.data);
+        // A nested wait has no separate provider message to render its observations.
+        const content =
+          call.name === 'run_code_wait'
+            ? (observationModelText(result) ?? result.content)
+            : result.content;
+        const clipped = exceedsModelToolBudget(call.name, content);
         const data =
           call.name === 'read' ||
           call.name === 'web_search' ||
@@ -126,17 +132,17 @@ export function createCodeToolDispatch(input: {
           ...(preview.truncated ? { summaryTruncated: true } : {}),
           ...(outputTruncation ? { outputTruncation } : {}),
           ...(data === undefined ? {} : { data: publicEventOutputData(data) }),
-          truncated: result.truncated === true || bounded.truncated,
+          truncated: result.truncated === true || clipped,
           ...(result.artifacts ? { artifacts: result.artifacts } : {})
         });
         // The outer cell consumes retained calls for once-only Thought delivery.
         if (call.name === 'run_code_wait')
           return {
-            content: bounded.content,
-            data,
+            content,
+            ...(result.media ? { media: result.media } : {}),
             ...(result.images ? { images: result.images } : {}),
             ...(result.calls ? { calls: result.calls } : {}),
-            truncated: result.truncated === true || bounded.truncated
+            truncated: result.truncated === true || clipped
           };
         const { eventData: _eventData, eventSummary: _eventSummary, ...guestResult } = result;
         return {
@@ -145,8 +151,7 @@ export function createCodeToolDispatch(input: {
           data !== undefined
             ? { eventData: { ...data } }
             : {}),
-          content: bounded.content,
-          truncated: result.truncated === true || bounded.truncated
+          truncated: result.truncated === true
         };
       } catch (error) {
         // Retirement must not enqueue a failure event into the replacement Session epoch.

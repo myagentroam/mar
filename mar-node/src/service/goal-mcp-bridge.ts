@@ -1,3 +1,4 @@
+import { goalModelResult } from './builtin-tool-results.js';
 import { z } from 'zod';
 import { BuiltinMcpEndpoint, mcpResult } from '../mcp/builtin-endpoint.js';
 import { McpCapabilityToken } from '../mcp/capability-token.js';
@@ -30,7 +31,10 @@ export class GoalMcpBridge {
         {
           description: 'Get the authoritative current Goal, status, and objective.'
         },
-        async () => mcpResult(this.current(this.scope(context().claims)))
+        async () => {
+          const goal = this.current(this.scope(context().claims));
+          return mcpResult(goalModelResult(goal));
+        }
       );
       server.registerTool(
         NODE_MCP.goal.tools.update,
@@ -48,11 +52,11 @@ export class GoalMcpBridge {
             status
           );
           this.changed(capability.sessionId);
-          return mcpResult(
+          const result =
             goal.status === 'active'
               ? goal
-              : { ...goal, elapsedWallMs: this.goals.elapsedWallMs(goal) }
-          );
+              : { ...goal, elapsedWallMs: this.goals.elapsedWallMs(goal) };
+          return mcpResult(goalModelResult(result));
         }
       );
     }

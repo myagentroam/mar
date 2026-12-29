@@ -468,7 +468,6 @@ function partialPatchError(
     `Patch partially applied. Failed: ${target}. Applied: ${appliedFiles.length}. Pending: ${pendingFiles.length}. Retry only failed and pending paths.${paths}`,
     {
       cause,
-      retryable: true,
       details: {
         appliedFiles,
         failedFile,

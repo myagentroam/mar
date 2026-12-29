@@ -375,10 +375,7 @@ describe('Host-provided skills', () => {
         )!;
         expect(toolResult.isError).toBe(false);
         if (codeMode) {
-          expect(JSON.parse(toolResult.content)).toMatchObject({
-            status: 'completed',
-            observations: []
-          });
+          expect(JSON.parse(toolResult.content)).toEqual({ status: 'completed' });
           expect(toolResult.content).not.toContain('Revision 1');
         } else expect(toolResult.content).toBe('{"success":true}');
         expect(loadedSkills(followUp)).toEqual([

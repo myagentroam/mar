@@ -136,21 +136,20 @@ describe('Code Mode model observation projection', () => {
     const message = fixture();
     const snapshot = JSON.stringify(message);
     const parts = observationModelParts(message)!;
-    expect(parts).toHaveLength(3);
-    expect(parts[0]).toEqual({
-      type: 'text',
-      text: '{"cellId":"fixture-cell","status":"completed"}'
-    });
-    expect(parts[1]).toEqual({
-      type: 'text',
-      text: '{"type":"tool_result","toolName":"run_command","outcome":"completed"}\n' + body
-    });
-    expect(parts[2]).toEqual({
-      type: 'text',
-      text:
-        '{"type":"value","format":"json"}\n' +
-        (message.observations![1] as Extract<CodeObservation, { type: 'value' }>).value
-    });
+    expect(parts).toEqual([
+      {
+        type: 'text',
+        text:
+          '{"toolName":"run_command"}\n' +
+          JSON.stringify({ exitCode: 0, stdout: JSON.parse(body).stdout })
+      },
+      {
+        type: 'text',
+        text:
+          '{"type":"value","format":"json"}\n' +
+          (message.observations![1] as Extract<CodeObservation, { type: 'value' }>).value
+      }
+    ]);
     expect(modelText(message)).not.toContain('PRIVATE_');
     expect(JSON.stringify(message)).toBe(snapshot);
   });
@@ -162,7 +161,7 @@ describe('Code Mode model observation projection', () => {
       content: '[]',
       observations: [{ type: 'value', id: 'opaque', format: 'text', value }]
     };
-    expect(modelText(message)).toBe('{"type":"value","format":"text"}\n' + value);
+    expect(modelText(message)).toBe(value);
   });
 
   it('keeps failed outcomes, truncation and each image beside its original record', () => {
@@ -173,14 +172,12 @@ describe('Code Mode model observation projection', () => {
     first.result.imageIndices = [0];
     message.images = [{ mimeType: 'image/png', dataBase64: 'unchanged-pixels' }];
     const parts = observationModelParts(message)!;
-    expect(parts.map((part) => part.type)).toEqual(['text', 'text', 'image', 'text']);
-    expect(parts[1]).toEqual({
+    expect(parts.map((part) => part.type)).toEqual(['text', 'image', 'text']);
+    expect(parts[0]).toEqual({
       type: 'text',
-      text:
-        '{"type":"tool_result","toolName":"run_command","outcome":"failed","truncated":true}\n' +
-        body
+      text: '{"toolName":"run_command","outcome":"failed","truncated":true}\n' + body
     });
-    expect(parts[2]).toEqual({ type: 'image', image: message.images[0] });
+    expect(parts[1]).toEqual({ type: 'image', image: message.images[0] });
   });
 
   it('leaves ordinary and empty-observation tool results on the existing path', () => {
@@ -211,9 +208,9 @@ describe('Code Mode model observation projection', () => {
     const parts = observationModelParts(message)!;
     expect(parts).toHaveLength(1);
     expect(JSON.parse((parts[0] as { text: string }).text)).toEqual({
-      cellId: metadata.cellId,
+      ...(state.status === 'completed' ? {} : { cellId: metadata.cellId }),
       status: state.status,
-      ...(state.outputDroppedBytes ? { outputDroppedBytes: state.outputDroppedBytes } : {}),
+
       ...(state.truncated ? { truncated: true } : {}),
       ...(state.cached ? { cached: true } : {}),
       ...('error' in metadata ? { error: metadata.error } : {})
@@ -466,9 +463,15 @@ describe('Code Mode model observation projection', () => {
         expect(blocks.map((block: { text: string }) => block.text)).toEqual(
           observationModelParts(message)!.map((part) => (part.type === 'text' ? part.text : ''))
         );
-        if (empty) expect(blocks).toHaveLength(1);
-        else expect(blocks[1]!.text).toContain(body);
-        expect(blocks[0]!.text).toBe('{"cellId":"fixture-cell","status":"completed"}');
+        if (empty) expect(blocks.map((b) => b.text)).toEqual(['{"status":"completed"}']);
+        else {
+          expect(blocks).toHaveLength(2);
+          expect(JSON.parse(blocks[0]!.text.split('\n')[1]!)).toEqual({
+            exitCode: 0,
+            stdout: JSON.parse(body).stdout
+          });
+        }
+        expect(JSON.stringify(blocks)).not.toMatch(/fixture-cell|outputBytes|PRIVATE_/u);
         expect(JSON.parse(message.content!)).toMatchObject({ toolCalls: 1, outputBytes: 512 });
       } finally {
         await adapter.close?.();

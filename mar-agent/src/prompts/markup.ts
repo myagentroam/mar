@@ -1,3 +1,8 @@
+/** Only for a structurally verified, host-produced marker, never for an embedded user string. */
+export function historyMarkerText(marker: string) {
+  return marker.replace(/^(<mar_history[^>]*) originalBytes="[0-9]+"/u, '$1');
+}
+
 export function escapeMarkupText(value: string): string {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }

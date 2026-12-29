@@ -987,7 +987,7 @@ describe('context GC high-water policy', () => {
           (entry) => entry.message.callId === id && entry.message.role === role
         )!.message;
       expect(message(after, 'long-output', 'tool_call').arguments).toEqual({ command });
-      expect(message(after, 'long-output', 'tool').content).toContain('stdoutPreview');
+      expect(message(after, 'long-output', 'tool').content).toContain('<stdout>line ');
       expect(message(after, 'long-input', 'tool_call').arguments).toMatchObject({
         command: expect.stringContaining('type="command"')
       });
@@ -1214,7 +1214,7 @@ describe('context GC high-water policy', () => {
       for (const entry of restored.entries.filter(
         (e) => e.message.role === 'tool' && e.message.callId?.startsWith('medium-')
       )) {
-        expect(JSON.parse(entry.message.content)).toHaveProperty('exitCode', 1);
+        expect(JSON.parse(entry.message.content.split('\n')[0]!)).toHaveProperty('exitCode', 1);
         expect(entry.message.content).not.toContain('line '.repeat(700));
       }
       expect(
@@ -1278,7 +1278,8 @@ describe('context GC high-water policy', () => {
       const web = restored.entries.find(
         (e) => e.message.callId === 'web-0' && e.message.role === 'tool'
       );
-      expect(JSON.parse(web!.message.content)).toHaveProperty('previewComplete', false);
+      expect(web!.message.content).toContain('...[middle omitted]...');
+      expect(web!.message.content).not.toMatch(/previewComplete|originalBytes/u);
     }
   );
 

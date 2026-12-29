@@ -113,7 +113,7 @@ export class BuiltinMcpEndpoint<Claims extends object> {
 }
 
 export function mcpResult(value: unknown) {
-  // MCP structuredContent is an object; text-only clients still receive the same JSON.
+  // MCP structuredContent is an object; both channels carry the same domain view.
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(value) }],
     ...(isPlainRecord(value) ? { structuredContent: value } : {})

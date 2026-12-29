@@ -187,9 +187,10 @@ describe('tool event summary projection', () => {
         const result = requests[1]?.messages.find((message) => message.role === 'tool');
         expect(result?.content).not.toContain(marker);
         expect(result?.content).toContain('x'.repeat(2500));
-        const body = JSON.parse(result!.content);
+        const body = JSON.parse(result!.content.split('\n').at(-1)!);
         if (codeMode) {
-          expect(body).toMatchObject({ truncated: false, outputDroppedBytes: 0 });
+          expect(body).toMatchObject({ stdout: 'x'.repeat(2500), exitCode: 0 });
+          expect(result!.content).not.toMatch(/truncated|outputDroppedBytes/u);
           expect(result?.contentParts).toEqual(
             expect.arrayContaining([
               expect.objectContaining({

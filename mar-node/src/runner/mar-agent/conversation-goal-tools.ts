@@ -1,3 +1,4 @@
+import { goalModelResult } from '../../service/builtin-tool-results.js';
 import { isPlainRecord } from '../../util/records.js';
 import { AgentError } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
@@ -42,7 +43,8 @@ export function conversationGoalTools(
           throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid Goal status.');
         data = goal.update(status);
       }
-      return { content: JSON.stringify(data), data };
+      const visible = goalModelResult(data);
+      return { content: JSON.stringify(visible), data: visible };
     }
   };
 }

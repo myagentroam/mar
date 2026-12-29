@@ -983,7 +983,9 @@ describe('context GC planner', () => {
           ({ message }) => message.role === 'tool_call' && message.callId === 'patch-1'
         )?.message.arguments
       ).toEqual(
-        replacement.kind === 'TOOL_CALL_INPUT' ? replacement.replacementArguments : undefined
+        replacement.kind === 'TOOL_CALL_INPUT'
+          ? String(replacement.replacementArguments).replace(/ originalBytes="[0-9]+"/u, '')
+          : undefined
       );
       expect(projection.entries.at(-1)?.message.content).toBe('Continue with the retained facts.');
     }

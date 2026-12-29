@@ -115,7 +115,7 @@ describe('Core tool invocation facts', () => {
     );
   });
 
-  it('returns background source through a nested wait and delivers a Thought only once', async () => {
+  it('keeps background source on the nested wait event and delivers a Thought only once', async () => {
     let cellId = '';
     const { session } = await fixture(
       [],
@@ -124,8 +124,8 @@ describe('Core tool invocation facts', () => {
           ? answer()
           : call('run_code', {
               code: cellId
-                ? `const r=await tools.run_code_wait({cellId:'${cellId}'});if(r.calls||!r.data.executionSource.text.includes('reuse note'))throw Error('unexpected wait result');`
-                : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'reuse note'});`
+                ? `const r=await tools.run_code_wait({cellId:'${cellId}'});if(r.calls||r.data||r.truncated||r.content!=='"'.repeat(22000))throw Error('unexpected wait result');`
+                : `// @options: {"yieldMs":0}\nawait cell.sleep(50);await tools.thought({title:'Later',content:'reuse note'});observe.text('"'.repeat(22000));`
             }),
       true
     );
@@ -143,6 +143,16 @@ describe('Core tool invocation facts', () => {
     expect(events.filter((e) => e.type === 'thought.recorded')).toEqual([
       expect.objectContaining({ title: 'Later' })
     ]);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool.completed',
+        toolName: 'run_code_wait',
+        data: expect.objectContaining({
+          status: 'completed',
+          executionSource: expect.objectContaining({ text: expect.stringContaining('reuse note') })
+        })
+      })
+    );
     expect(events).toContainEqual(
       expect.objectContaining({
         type: 'tool.completed',

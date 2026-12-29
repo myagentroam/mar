@@ -7,7 +7,7 @@ import { anthropicMessages } from '../../model/anthropic-messages.js';
 import { projectCodeModeSearchResult } from '../../session/code-mode-search-projection.js';
 import { countModelTokens } from '../token-budget.js';
 import {
-  observationModelParts,
+  modelResultBody,
   observationModelText
 } from '../../session/code-observation-projection.js';
 
@@ -70,10 +70,7 @@ function serializedEntries(input: TokenContext, messages: readonly ModelMessage[
       (input.messages ?? messages).some((message) => message.provider === 'OPENAI_RESPONSES'));
   const values: readonly unknown[] = responses
     ? openAiInput(
-        messages.map((message) => {
-          const contentParts = message.role === 'tool' ? observationModelParts(message) : undefined;
-          return contentParts === undefined ? message : { ...message, contentParts };
-        }),
+        messages.map(modelResultBody),
         undefined,
         input.modelId,
         true,
@@ -81,11 +78,7 @@ function serializedEntries(input: TokenContext, messages: readonly ModelMessage[
       )
     : input.modelProtocol === 'ANTHROPIC_MESSAGES'
       ? anthropicMessages(
-          messages.map((message) => {
-            const contentParts =
-              message.role === 'tool' ? observationModelParts(message) : undefined;
-            return contentParts === undefined ? message : { ...message, contentParts };
-          }),
+          messages.map(modelResultBody),
           undefined,
           input.tools,
           input.modelId,

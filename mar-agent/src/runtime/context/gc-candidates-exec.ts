@@ -7,6 +7,7 @@ import {
 import {
   contextGcExecInputReplacement,
   contextGcExecOutputReplacement,
+  hasGenericContextGcPreview,
   normalizeContextGcExecResult,
   type ContextGcExecResult
 } from '../../session/context-gc-replacements.js';
@@ -121,7 +122,14 @@ export function collectExecCandidates(
         )
           replacements.push(replacement);
       }
-      if (!existingTargets.has(contextGcTargetKey(resultTarget)))
+      // Do not reclaim an already complete, short process receipt just to change its encoding.
+      const result = invocation.result;
+      if (
+        (result.source === 'MODEL_CONTEXT_TRUNCATED' ||
+          hasGenericContextGcPreview(result.stdout) ||
+          hasGenericContextGcPreview(result.stderr)) &&
+        !existingTargets.has(contextGcTargetKey(resultTarget))
+      )
         replacements.push({
           kind: 'EXEC_OUTPUT',
           callId: invocation.group.callId,

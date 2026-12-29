@@ -1,3 +1,4 @@
+import { projectModelRequest } from '../../src/sdk/model-input-projection.js';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -161,7 +162,9 @@ describe('partial patch execution facts', () => {
         const restoredOutput = restored.messages.find(
           (message) => message.role === 'tool' && message.callId === 'patch-call'
         );
-        expect(restoredOutput).toMatchObject({ content: output.content });
+        expect(
+          projectModelRequest({ messages: [restoredOutput!], tools: [], system: '' }).messages[0]
+        ).toMatchObject({ content: output.content });
         if (codeMode) {
           expect(output).not.toHaveProperty('calls');
           expect(output).not.toHaveProperty('observations');

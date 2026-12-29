@@ -1,3 +1,4 @@
+import { modelFields, modelRows } from '../../util/model-fields.js';
 import { isPlainRecord } from '../../util/records.js';
 
 function pick(input: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
@@ -129,7 +130,45 @@ export function agentNetworkModelOutput(action: string, input: unknown): unknown
       agents: agents.map((item) => (isPlainRecord(item) ? projectAgent(item, budget) : item))
     };
   }
-  if (!['start', 'send', 'stop'].includes(action)) return input;
+  if (action === 'list')
+    return {
+      ...modelFields(input, ['scope', 'currentAgentId', 'truncated']),
+      sessions: modelRows(input.sessions, (row) =>
+        modelFields(row, ['id', 'parentSessionId', 'title', 'status'])
+      )
+    };
+  if (action === 'view') {
+    const session = isPlainRecord(input.session) ? input.session : {};
+    return {
+      session: {
+        ...modelFields(session, [
+          'id',
+          'title',
+          'runner',
+          'status',
+          'modelId',
+          'effort',
+          'queuedCount',
+          'pendingApprovalsTruncated'
+        ]),
+        latestMessage:
+          session.latestMessage === null
+            ? null
+            : modelFields(session.latestMessage, ['text', 'state', 'at', 'truncated']),
+        recentTools: modelRows(session.recentTools, (tool) =>
+          modelFields(tool, ['name', 'state', 'summary', 'at', 'truncated'])
+        ),
+        pendingApprovals: modelRows(session.pendingApprovals, (approval) =>
+          modelFields(approval, ['approvalId', 'name', 'summary', 'truncated'])
+        )
+      },
+      goal:
+        input.goal === null
+          ? null
+          : modelFields(input.goal, ['id', 'objective', 'status', 'revision', 'startedAt', 'turns'])
+    };
+  }
+  if (!['start', 'send', 'stop'].includes(action)) return {};
   const result = pick(input, ['agentId']);
   if (input.start !== undefined) result.start = receipt(input.start);
   for (const field of ['message', 'goal', 'approval', 'cancel', 'observation'])

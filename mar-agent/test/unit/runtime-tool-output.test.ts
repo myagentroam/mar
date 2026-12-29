@@ -1430,16 +1430,18 @@ describe('agent runtime', () => {
         expect.objectContaining({
           role: 'tool',
           callId: 'large-exec-preview',
-          content: expect.stringContaining('Warning: truncated output (original token count:')
+          content: expect.stringContaining('<stderr>')
         })
       ])
     );
     const modelContent = adapter.requests[1]?.messages.find(
       (message) => message.role === 'tool' && message.callId === 'large-exec-preview'
     )?.content;
-    expect(modelContent).toContain('original token count: 14000');
-    expect(modelContent).toContain('Total output lines: 14000');
-    expect(modelContent).toContain('tokens of tool output omitted');
+    expect(modelContent).toContain('<stdout>out');
+    expect(modelContent).toContain('...[middle omitted]...');
+    expect(modelContent).not.toMatch(/original token count|Total output lines/u);
+    expect(JSON.parse(modelContent!.split('\n')[0]!)).toEqual({ exitCode: 0, fragment: true });
+    expect(Buffer.byteLength(modelContent!)).toBeLessThanOrEqual(40000);
     expect(modelContent).not.toContain('out\n'.repeat(7_000));
     expect(modelContent).not.toContain('err\n'.repeat(7_000));
     await agent.dispose();

@@ -1,3 +1,4 @@
+import { modelFields, modelRows } from '../../util/model-fields.js';
 import { AgentError } from '@myagentroam/agent';
 import type { ExtensionToolSpec } from '@myagentroam/agent/extensions';
 import { z } from 'zod';
@@ -130,22 +131,45 @@ export function whiteboardTool(
         const input = payload as WhiteboardToolInput;
         const result = invoke(executionId, input);
         const eventData = whiteboardOperationEvent(input, result);
-        return {
-          data: result.data,
-          content: JSON.stringify(result.data),
-          ...(eventData ? { eventData } : {})
-        };
+        const data = boardModelResult(input.action, result.data);
+        return { data, content: JSON.stringify(data), ...(eventData ? { eventData } : {}) };
       } catch (error) {
         // The SDK's model error text does not carry generic internal details.
         if (error instanceof AgentError && error.code.startsWith('WHITEBOARD_') && error.details) {
           throw new AgentError(
             error.code,
-            `${error.publicMessage} ${JSON.stringify(error.details)}`,
+            `${error.publicMessage} ${JSON.stringify(modelFields(error.details, ['boardId', 'opIndex', 'boardRevision', 'id', 'revision', 'limit', 'recoveryAgentId', 'ownBoardAgentId', 'followedBoardAgentId']))}`,
             { details: error.details }
           );
         }
         throw error;
       }
     }
+  };
+}
+
+function boardModelResult(action: WhiteboardToolInput['action'], value: Record<string, unknown>) {
+  const board = modelFields(value, ['boardAgentId', 'boardRevision', 'changed']);
+  if (action === 'update')
+    return {
+      ...board,
+      added: modelRows(value.added, (row) => modelFields(row, ['id', 'revision']))
+    };
+  if (action !== 'read') return board;
+  return {
+    ...board,
+    entries: modelRows(value.entries, (row) => modelFields(row, ['id', 'revision', 'content'])),
+    recentChanges: modelRows(value.recentChanges, (change) => ({
+      ...modelFields(change, [
+        'boardRevision',
+        'actorAgentId',
+        'at',
+        'summary',
+        'omittedOperations'
+      ]),
+      operations: modelRows(change.operations, (op) =>
+        modelFields(op, ['op', 'id', 'content', 'contentTruncated'])
+      )
+    }))
   };
 }
