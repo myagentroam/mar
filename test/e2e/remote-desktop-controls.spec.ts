@@ -325,6 +325,7 @@ test('remote keyboard sends complete shortcuts and clears unsent modifiers on co
   const events = () => page.evaluate(() => window.desktopControls.keyEvents);
   await expect(keyboard).toHaveCount(0);
   await page.getByTestId('desktop-control').click();
+  await expect(page.getByTestId('desktop-passthrough')).toHaveCount(0);
   await keyboard.click();
   const ctrl = page.getByRole('button', { name: 'Ctrl', exact: true });
   await expect(ctrl).toHaveCount(0);
@@ -476,4 +477,28 @@ test('custom MACVNC Option sends Mode_switch without Command', async ({ page }) 
       [0, 0xff7e]
     ]);
   await expect(option).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('moving focus off the remote canvas releases modifiers and preserves control', async ({
+  page
+}) => {
+  await page.goto(`${realServer.url}remote-desktop-controls.html?realRfb`);
+  await page.waitForFunction(() => window.desktopControls?.rfbReady);
+  await page.evaluate(() => window.desktopControls.paint());
+  await page.getByTestId('desktop-control').click();
+  const canvas = page.locator('canvas');
+  await canvas.click();
+  await page.keyboard.down('Control');
+  await page.getByTestId('desktop-keyboard').focus();
+  await page.keyboard.up('Control');
+  await canvas.click();
+  await page.keyboard.press('r');
+  await expect
+    .poll(() => page.evaluate(() => window.desktopControls.keyEvents))
+    .toEqual([
+      [1, 0xffe3],
+      [0, 0xffe3],
+      [1, 114],
+      [0, 114]
+    ]);
 });

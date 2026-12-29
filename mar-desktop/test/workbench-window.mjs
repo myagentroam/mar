@@ -106,6 +106,94 @@ test(
       await child.bringToFront();
       await child.locator('textarea').focus();
       await expect.poll(() => readable(child)).toBe(allowed);
+      const remote = query.startsWith('remoteDesktop=');
+      expect(await child.evaluate(() => !!window.marRemoteKeyboard)).toBe(false);
+      const renderControl = () =>
+        child.evaluate(() => {
+          document.body.insertAdjacentHTML(
+            'beforeend',
+            `<main class="remote-desktop-page"><header class="remote-desktop-toolbar"><div class="remote-desktop-input-actions"><button>View</button></div></header><div class="remote-desktop-target"><canvas tabindex="0"></canvas></div></main>`
+          );
+        });
+      const toggle = child.getByTestId('desktop-passthrough');
+      await renderControl();
+      await expect(toggle).toHaveCount(0);
+      await child
+        .locator('.remote-desktop-target')
+        .evaluate((el) => el.classList.add('is-interactive'));
+      await expect(toggle).toHaveCount(remote ? 1 : 0);
+      if (remote) {
+        const denied = async () => {
+          await child.evaluate(() => {
+            const button = document.createElement('button');
+            button.id = 'deny';
+            button.textContent = 'test';
+            button.onclick = async () => {
+              button.textContent = 'requested';
+              try {
+                await document.documentElement.requestFullscreen();
+                button.textContent = 'allowed';
+              } catch {
+                button.textContent = 'denied';
+              }
+            };
+            document.body.append(button);
+          });
+          await child.locator('#deny').click();
+          // Electron may leave the denied request pending. Verify the actual native state.
+          await expect(child.locator('#deny')).toHaveText(/requested|denied/);
+          const native = await app.browserWindow(child);
+          expect(await native.evaluate((win) => win.isFullScreen())).toBe(false);
+          expect(await child.evaluate(() => !!document.fullscreenElement)).toBe(false);
+          await child.locator('#deny').evaluate((button) => button.remove());
+        };
+        await toggle.evaluate((el) => el.click());
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await expect(child.locator('canvas')).toBeFocused();
+        await child.evaluate(() => history.pushState(null, '', '#changed'));
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false', { timeout: 1500 });
+        await child.evaluate(() =>
+          history.replaceState(null, '', location.pathname + location.search)
+        );
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child.keyboard.press('Control+Alt+Shift');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await child.getByTestId('desktop-fullscreen-keys').click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        expect(await child.evaluate(() => !!document.fullscreenElement)).toBe(true);
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await expect.poll(() => child.evaluate(() => !!document.fullscreenElement)).toBe(false);
+        await child.getByTestId('desktop-fullscreen-keys').click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child.evaluate(() => document.exitFullscreen());
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child.locator('textarea').focus();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await child.getByTestId('desktop-fullscreen-keys').click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child.evaluate(() => history.pushState(null, '', '?other=1'));
+        await expect(toggle).toHaveCount(0);
+        await expect.poll(() => child.evaluate(() => !!document.fullscreenElement)).toBe(false);
+        await child.evaluate(() => history.back());
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child.locator('canvas').evaluate((canvas) => canvas.replaceWith(canvas.cloneNode()));
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await child
+          .locator('.remote-desktop-target')
+          .evaluate((el) => el.classList.remove('is-interactive'));
+        await expect(toggle).toHaveCount(0);
+        await denied();
+      }
       if (query === file && name === 'mar-file-preview') {
         await child.evaluate(() => {
           window.addEventListener(

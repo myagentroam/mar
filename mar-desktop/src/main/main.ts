@@ -22,6 +22,7 @@ import { inside, workbench, serverAddress, serverRoot, type Palette } from './po
 import {
   showAfterPaint,
   guardNavigation,
+  remoteKeyboardActive,
   permissions,
   confirm,
   configureTransport
@@ -171,6 +172,10 @@ function start() {
   function bindMenuKey(win: BrowserWindow, source: WebContents, web: WebContents) {
     let alt = false;
     source.on('before-input-event', (event, input) => {
+      if (remoteKeyboardActive(source)) {
+        alt = false;
+        return;
+      }
       if (reloadShortcut(input) && filePage(web)) {
         event.preventDefault();
         if (!input.isAutoRepeat) web.send('desktop:reload');

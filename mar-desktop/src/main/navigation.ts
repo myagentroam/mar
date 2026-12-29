@@ -49,7 +49,13 @@ export function showAfterPaint(win: BrowserWindow, web: WebContents) {
   win.once('show', cleanup);
 }
 type ClipboardRole = NonNullable<ReturnType<typeof clipboardPage>>;
-const clipboardWindows = new WeakMap<WebContents, ClipboardRole>();
+const consoleWindows = new WeakMap<WebContents, ClipboardRole>();
+// Grants are scoped to the remote document, not the persistent server partition.
+const keyboardDocuments = new WeakMap<WebContents, { url: string; fullscreen: boolean }>();
+export function remoteKeyboardActive(web: WebContents) {
+  const grant = keyboardDocuments.get(web);
+  return !!grant && grant.url === web.getURL() && web.isFocused();
+}
 const fileWindow = (name: string) => /^mar-(?:chat-)?file-preview(?:$|:)/.test(name);
 
 /** Cross-site authentication may redirect over HTTPS, but it never receives a native bridge. */
@@ -156,14 +162,44 @@ export function guardNavigation(
     const opener = clipboardPage(address, contents.getURL());
     if (
       opener &&
-      clipboardWindows.get(contents) === opener &&
+      consoleWindows.get(contents) === opener &&
       (opener === 'main' || opener === 'file')
     ) {
       const role = clipboardPage(address, details.url);
-      if (fileWindow(details.frameName)) clipboardWindows.set(win.webContents, 'file');
+      if (fileWindow(details.frameName)) consoleWindows.set(win.webContents, 'file');
       else if (details.frameName.startsWith('mar-html-preview'))
-        clipboardWindows.set(win.webContents, 'html');
-      else if (role && role !== 'main') clipboardWindows.set(win.webContents, role);
+        consoleWindows.set(win.webContents, 'html');
+      else if (role && role !== 'main') consoleWindows.set(win.webContents, role);
+    }
+    const remote = win.webContents;
+    if (consoleWindows.get(remote) === 'remote') {
+      const revoke = () => keyboardDocuments.delete(remote);
+      win.on('blur', revoke);
+      remote.on('did-start-navigation', (event) => {
+        if (event.isMainFrame) revoke();
+      });
+      remote.on('did-navigate-in-page', (_event, _url, mainFrame) => {
+        if (!mainFrame) return;
+        revoke();
+        remote.send('desktop:remote-navigation');
+      });
+      remote.on('render-process-gone', revoke);
+      remote.ipc.handle('desktop:remote-keyboard', (event, active, fullscreen) => {
+        const frame = event.senderFrame;
+        if (!frame || frame !== remote.mainFrame) return false;
+        revoke();
+        if (active === false) return true;
+        if (
+          active !== true ||
+          !win.isFocused() ||
+          !remote.isFocused() ||
+          frame.url !== remote.getURL() ||
+          clipboardPage(address, frame.url) !== 'remote'
+        )
+          return false;
+        keyboardDocuments.set(remote, { url: frame.url, fullscreen: fullscreen === true });
+        return true;
+      });
     }
     child(win, kind);
     // Apply placement and the workbench background first, not the network-bound palette wait.
@@ -193,20 +229,42 @@ export function permissions(
   notifications: { readonly granted: boolean; grant(): void }
 ) {
   const server = serverRoot(address);
-  clipboardWindows.set(owner, 'main');
+  consoleWindows.set(owner, 'main');
   function clipboardAllowed(
     wc: WebContents | null,
     details: { isMainFrame: boolean; requestingUrl?: string }
   ) {
     if (!wc || !details.isMainFrame || !details.requestingUrl || owner.isDestroyed()) return false;
-    const role = clipboardWindows.get(wc);
+    const role = consoleWindows.get(wc);
     return (
       !!role &&
       clipboardPage(address, wc.getURL()) === role &&
       clipboardPage(address, details.requestingUrl) === role
     );
   }
+  function keyboardAllowed(
+    wc: WebContents | null,
+    details: { isMainFrame: boolean; requestingUrl?: string }
+  ) {
+    return (
+      !!wc &&
+      keyboardDocuments.get(wc)?.fullscreen === true &&
+      clipboardAllowed(wc, details) &&
+      details.requestingUrl === wc.getURL() &&
+      remoteKeyboardActive(wc)
+    );
+  }
   session.setPermissionCheckHandler((wc, permission, origin, details) => {
+    if (
+      (permission === 'fullscreen' || permission === 'keyboardLock') &&
+      wc &&
+      consoleWindows.get(wc) === 'remote'
+    )
+      return (
+        URL.canParse(origin) &&
+        new URL(origin).origin === server.origin &&
+        keyboardAllowed(wc, details)
+      );
     if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
       return (
         URL.canParse(origin) &&
@@ -227,6 +285,11 @@ export function permissions(
     return wc === owner && details.isMainFrame;
   });
   session.setPermissionRequestHandler((wc, permission, reply, details) => {
+    if (
+      (permission === 'fullscreen' || permission === 'keyboardLock') &&
+      consoleWindows.get(wc) === 'remote'
+    )
+      return reply(keyboardAllowed(wc, details));
     if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
       return reply(clipboardAllowed(wc, details));
     if (

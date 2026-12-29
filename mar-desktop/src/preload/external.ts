@@ -1,5 +1,6 @@
+import { installRemoteKeyboard } from './remote-keyboard.ts';
 import { ipcRenderer } from 'electron';
-import { browserDocument, inside } from '../main/policy.ts';
+import { browserDocument, clipboardPage, inside } from '../main/policy.ts';
 
 const prefix = '--mar-origin=';
 export const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
@@ -7,6 +8,18 @@ export const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(
 // Native link activation includes Enter, middle click and touch. Do not treat
 // typing or synthetic DOM clicks as permission to launch an external program.
 if (process.isMainFrame) {
+  if (server && clipboardPage(server, location.href) === 'remote') {
+    window.addEventListener(
+      'DOMContentLoaded',
+      () =>
+        installRemoteKeyboard(
+          () => clipboardPage(server, location.href) === 'remote',
+          (active, full) => ipcRenderer.invoke('desktop:remote-keyboard', active, full),
+          (listener) => ipcRenderer.on('desktop:remote-navigation', listener)
+        ),
+      { once: true }
+    );
+  }
   // Give the active Console surface first refusal, including commands from the native menu.
   ipcRenderer.on('desktop:reload', () => {
     if (window.dispatchEvent(new Event('mar-desktop-reload', { cancelable: true })))

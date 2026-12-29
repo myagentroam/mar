@@ -470,3 +470,42 @@ it('closes the current attachment without replaying input after a key-up failure
     view.unmount();
   }
 });
+
+it.each(['canvas blur', 'view only'])(
+  'closes the attachment if releasing input fails on %s',
+  async (cause) => {
+    mocks.select.mockResolvedValue({ channel, path: 'direct', ready() {}, close: mocks.close });
+    const view = renderComponent(RemoteDesktopPage, { nodeId: 'node-a' });
+    try {
+      await flushComponent();
+      const client = mocks.clients[0]!;
+      client.dispatchEvent(new Event('firstframe'));
+      await flushComponent();
+      const control = view
+        .findAll('MarButton')
+        .find((node) => node.props['data-testid'] === 'desktop-control')!;
+      (control.props['onClick'] as () => void)();
+      await flushComponent();
+      Object.defineProperty(client, 'viewOnly', {
+        set() {
+          throw new Error('release failed');
+        }
+      });
+      const blur = view.findAll('div').find((node) => node.props['onFocusout'])!.props[
+        'onFocusout'
+      ] as () => void;
+      if (cause === 'canvas blur') blur();
+      else
+        (
+          view.findAll('MarButton').find((node) => node.props['data-testid'] === 'desktop-view')!
+            .props['onClick'] as () => void
+        )();
+      await flushComponent();
+      expect(mocks.disconnect).toHaveBeenCalledOnce();
+      expect(mocks.close).toHaveBeenCalledOnce();
+      expect(mocks.select).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+    }
+  }
+);

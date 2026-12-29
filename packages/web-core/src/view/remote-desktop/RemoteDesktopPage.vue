@@ -103,7 +103,11 @@ function detachDisplay(): void {
   const previous = rfb;
   rfb = undefined;
   if (previous) {
-    previous.setViewOnly(true);
+    try {
+      previous.setViewOnly(true);
+    } catch {
+      // A closed input channel cannot flush held keys. Disconnect for backend cleanup.
+    }
     previous.disconnect();
   }
 }
@@ -235,7 +239,13 @@ function setInputMode(nextMode: Mode): void {
     return;
   ++inputRevision;
   mode.value = nextMode;
-  rfb.setViewOnly(nextMode === 'VIEW');
+  const client = rfb;
+  try {
+    client.setViewOnly(nextMode === 'VIEW');
+  } catch {
+    failInput(client);
+    return;
+  }
   pasteError.value = false;
   softKeyboardOpen.value = false;
   softText.value = '';
@@ -263,6 +273,17 @@ function stopActivity(): void {
         state.value = 'error';
       }
     });
+}
+function releaseCanvasInput(): void {
+  // Flush keys still held when focus leaves the canvas, without changing control intent.
+  if (!rfb || mode.value !== 'CONTROL' || state.value !== 'ready') return;
+  const client = rfb;
+  try {
+    client.setViewOnly(true);
+    if (rfb === client && mode.value === 'CONTROL') client.setViewOnly(false);
+  } catch {
+    failInput(client);
+  }
 }
 function releaseControl(): void {
   setInputMode('VIEW');
@@ -306,10 +327,15 @@ function sendSoftKeys(keys: readonly VncKey[]): void {
   try {
     client.sendKeys(keys);
   } catch {
-    // If a key-up could not be delivered, close this attachment for backend input cleanup.
-    if (rfb !== client) return;
-    const previous = attachment;
+    failInput(client);
+  }
+}
+function failInput(client: VncClient): void {
+  if (rfb !== client) return;
+  const previous = attachment;
+  try {
     failed('DESKTOP_TRANSPORT_ERROR', generation);
+  } finally {
     void previous?.close();
   }
 }
@@ -477,6 +503,7 @@ onBeforeUnmount(() => {
         <div
           :key="renderKey"
           ref="target"
+          @focusout="releaseCanvasInput"
           class="remote-desktop-target"
           :class="{ 'is-interactive': mode === 'CONTROL' && state === 'ready' }"
           :style="{

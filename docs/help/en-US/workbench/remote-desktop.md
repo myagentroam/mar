@@ -39,6 +39,12 @@ Select **Control desktop**, focus the target window on the remote desktop, then 
 - For other keys, open **Custom shortcut**, select any modifiers and a main key, then check the combination on the send button before selecting it. Sending clears the modifiers; collapsing the section discards the draft. Check the remote window before repeating an action. Windows may ignore **Ctrl+Alt+Delete**.
 - To type text, compose it locally and select **Send text**. Enter and Backspace are separate buttons. These actions do not use the selected modifiers. Unsent text clears when you stop controlling the desktop or hide the page.
 
+## Keyboard passthrough in MAR Desktop
+
+While controlling the desktop, select **Keyboard passthrough** to focus the picture and send Alt to the remote desktop instead of opening the local app menu. If available, **Full-screen passthrough** also requests full screen and keyboard lock. Windows can still handle shortcuts such as **Alt+Tab** and **Win+R** locally. Use **Special keys** for these shortcuts or if passthrough is unavailable.
+
+Select **Stop passthrough** or press **Ctrl+Alt+Shift** to exit. Leaving full screen, moving focus away from the picture, or stopping control also ends passthrough. If you switch windows, select **Control desktop** again before enabling passthrough.
+
 ## Troubleshooting
 
 - **Action unavailable:** Check that the Node is online, your account can use it, and it reports desktop availability. On Linux, check the X11 session and required system libraries. Do not expose a public VNC port to bypass authorization.
