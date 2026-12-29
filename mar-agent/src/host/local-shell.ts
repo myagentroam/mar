@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename, win32 } from 'node:path';
 import type { LocalProcessSpawnRequest } from '../process/contracts.js';
+import { windowsPowerShellArgs } from './windows-powershell.js';
 
 /** Resolve Shell startup in the executor, after its environment policy has been applied. */
 export function prepareLocalShellProcess(
@@ -139,14 +140,19 @@ export function prepareLocalShellProcess(
     script.push(...restoration);
   }
   script.push(request.command);
+  const args = [
+    ...(powershell ? [...(login ? [] : ['-NoProfile']), '-Command'] : [login ? '-lc' : '-c']),
+    script.join('\n'),
+    ...(request.args ?? [])
+  ];
+  const launchArgs =
+    platform === 'win32' && powershell && !request.args?.length
+      ? windowsPowerShellArgs(shell, args, environment, privatePrefix)
+      : args;
   return {
     ...request,
     command: shell,
-    args: [
-      ...(powershell ? [...(login ? [] : ['-NoProfile']), '-Command'] : [login ? '-lc' : '-c']),
-      script.join('\n'),
-      ...(request.args ?? [])
-    ],
+    args: launchArgs,
     shell: false,
     environment,
     ...(request.environmentKeys === undefined

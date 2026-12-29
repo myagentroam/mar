@@ -1,7 +1,9 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LocalAgentHost } from '../../src/host.js';
 import { execToolDefinition, execToolInput } from '../../src/tools/local/exec.js';
@@ -112,6 +114,145 @@ describe('executor Shell command preparation', () => {
       });
     }
   );
+
+  it.each(['pwsh.exe', 'powershell.exe'])(
+    'bounds the fully quoted %s command line without changing script text',
+    (shell) => {
+      const native = {
+        ...request,
+        shell: `C:/Program Files/Shell/${shell}`,
+        shellLogin: false,
+        environmentKeys: []
+      };
+      const command = `#${'x'.repeat(24574)}😀中文\r\n` + 'Write-Output "quoted"\n'.repeat(370);
+      expect(command.length).toBeLessThan(32767);
+      const prepared = prepareLocalShellProcess({ ...native, command }, 'win32');
+      expect(prepared.args?.slice(0, 2)).toEqual(['-NoProfile', '-Command']);
+      expect(prepared.args?.at(-1)?.length).toBeLessThan(2000);
+      expect(prepared.args?.join(' ')).not.toContain('quoted');
+      const pieces = prepared.environmentKeys!.map((k) => prepared.environment[k]!);
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(pieces.every((v) => v.length < 32767 && Buffer.from(v).toString() === v)).toBe(true);
+      expect(pieces.join('') === command).toBe(true);
+      expect(prepared.args?.at(-1)).toContain(
+        createHash('sha256').update(command, 'utf16le').digest('base64')
+      );
+      expect(native.environment).toEqual(request.environment);
+    }
+  );
+
+  it('counts the shell path, flags, terminator and login restoration before launch', () => {
+    const shell = 'pwsh.exe';
+    const make = (n: number) =>
+      prepareLocalShellProcess({ ...request, shell, command: 'x'.repeat(n) }, 'win32');
+    const limit = 32767 - 'pwsh.exe -Command '.length - 1;
+    expect(make(limit).args?.at(-1)?.length).toBe(limit);
+    expect(make(limit + 1).args?.at(-1)?.length).toBeLessThan(2000);
+    const command = 'x'.repeat(25842);
+    const prepared = prepareLocalShellProcess(
+      {
+        ...request,
+        shell,
+        command,
+        environmentOverrides: Object.fromEntries(
+          Array.from({ length: 25 }, (_, i) => ['KEY_' + i, 'protected-value'])
+        )
+      },
+      'win32'
+    );
+    expect(prepared.args?.at(-1)?.length).toBeLessThan(2000);
+    const parts = Object.entries(prepared.environment)
+      .filter(([key]) => key.includes('_SCRIPT_'))
+      .map(([, v]) => v)
+      .join('');
+    expect(parts.endsWith(command)).toBe(true);
+    expect(parts).not.toContain('protected-value');
+    expect(parts).toContain('SetEnvironmentVariable');
+  });
+
+  it('accounts for doubled backslashes before quotes and at the end of a quoted argument', () => {
+    for (const suffix of [' '.concat('\\'.repeat(5000)), '\\'.repeat(5000) + '"']) {
+      const command = '#' + 'x'.repeat(24000) + suffix;
+      const result = prepareLocalShellProcess(
+        { ...request, command, shell: 'powershell.exe' },
+        'win32'
+      );
+      expect(result.args?.at(-1)?.length).toBeLessThan(2000);
+    }
+  });
+
+  it.each([34050, 48635, 100000])(
+    'round-trips %i UTF-16 units without a shared environment or stdin transport',
+    (length) => {
+      const command = 'x'.repeat(length - 10) + '\\"😀中文\r\n'.padEnd(10, ' ');
+      const native = { ...request, command, shell: 'pwsh.exe', environmentKeys: [] };
+      const prepared = prepareLocalShellProcess(native, 'win32');
+      expect(
+        prepared.environmentKeys!.map((key) => prepared.environment[key]).join('') === command
+      ).toBe(true);
+      expect(prepared.environmentKeys).not.toEqual(
+        prepareLocalShellProcess(native, 'win32').environmentKeys
+      );
+      expect(prepareLocalShellProcess(native, 'linux').args).toEqual(['-Command', command]);
+      expect(
+        prepareLocalShellProcess({ ...native, shell: 'cmd.exe' }, 'win32').command === command
+      ).toBe(true);
+      expect(native.environment).toEqual({ HOME: '/home/test', PATH: '/usr/bin:/bin' });
+    }
+  );
+
+  // Run against each available engine. Linux with pwsh can exercise the loader
+  // but only a Windows host exercises CreateProcessW itself.
+  for (const shell of process.platform === 'win32' ? ['powershell.exe', 'pwsh.exe'] : ['pwsh']) {
+    const available = process.env.PATH?.split(delimiter).some(
+      (dir) => dir && existsSync(join(dir, shell))
+    );
+    it.skipIf(!available)(
+      `executes a long script once with ${shell} and cleans transport before user code`,
+      () => {
+        const command = [
+          `# ${'中文😀'.repeat(25000)}`,
+          `if (Get-ChildItem Env:__MAR_SHELL_*_SCRIPT_*) { throw 'transport leak' }`,
+          `if ($env:MAR_CHECK -ne 'check') { throw 'environment not restored' }`,
+          `if ('😀中文'.Length -ne 4) { throw 'script corrupted' }`,
+          `[Console]::WriteLine('once:' + [Console]::ReadLine())`,
+          'exit 37'
+        ].join('\r\n');
+        const prepared = prepareLocalShellProcess(
+          {
+            ...request,
+            shell,
+            command,
+            environment: { ...process.env },
+            environmentOverrides: { MAR_CHECK: 'check' },
+            shellLogin: false
+          },
+          'win32'
+        );
+        const run = () =>
+          spawnSync(prepared.command, prepared.args, {
+            env: prepared.environment,
+            encoding: 'utf8',
+            timeout: 10000,
+            input: 'hello\n'
+          });
+        const result = run();
+        expect(result.status, result.stderr).toBe(37);
+        expect(result.stdout.trim()).toBe('once:hello');
+        const key = Object.keys(prepared.environment).find((k) => k.endsWith('_SCRIPT_1'))!;
+        // Alter one character in the comment; without a content check the script still runs.
+        prepared.environment[key] = prepared.environment[key]!.replace('中文', '文字');
+        const changed = run();
+        expect(changed.status).toBe(1);
+        expect(changed.stdout).not.toContain('once:');
+        delete prepared.environment[key];
+        const missing = run();
+        expect(missing.status).toBe(1);
+        expect(missing.stdout).not.toContain('once:');
+      },
+      35000
+    );
+  }
 
   it('preserves legacy requests, native processes, Cmd and unknown Shells', () => {
     const { shellLogin: _login, ...legacy } = request;
