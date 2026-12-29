@@ -73,7 +73,7 @@ for (const theme of ['light', 'dark']) {
             path: testInfo.outputPath(`state-${scene.id}-${theme}-${width}.png`),
             animations: 'disabled'
           });
-          if (scene.id === 'empty-diff' || scene.id === 'diff-missing') {
+          if (scene.query.startsWith('diff=')) {
             await page.getByRole('button', { name: 'More file actions' }).click();
             await expect(page.getByRole('menuitem', { name: 'Download diff' })).toBeDisabled();
             await page.keyboard.press('Escape');
@@ -90,6 +90,24 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+test('only a non-binary patch enables Diff downloads on desktop and mobile', async ({ page }) => {
+  const fixture = await startCustomThemeFixture();
+  try {
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      for (const state of ['summary', 'binary-with-text', 'blank', 'text']) {
+        await page.goto(`${fixture.url}file-editor-layout.html?diff=HISTORY&diff-state=${state}`);
+        await page.getByRole('button', { name: 'More file actions' }).click();
+        await expect(page.getByRole('menuitem', { name: 'Download diff' })).toBeEnabled({
+          enabled: state === 'text'
+        });
+      }
+    }
+  } finally {
+    await fixture.close();
+  }
+});
 
 test('workspace directory targets offer neither retry nor file actions', async ({ page }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/file-tabs.html');

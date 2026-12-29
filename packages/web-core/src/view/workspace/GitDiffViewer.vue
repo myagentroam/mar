@@ -111,15 +111,15 @@ const value = computed(() =>
       })
     : undefined
 );
-const diffText = computed(() => {
-  const { text, summary } = value.value ?? {};
-  return typeof text === 'string' ? text : typeof summary === 'string' ? summary : '';
+const downloadablePatch = computed(() => {
+  const { binary, text } = value.value ?? {};
+  if (props.loading || props.loadFailed || binary === true || typeof text !== 'string') return '';
+  return /\S/u.test(text) ? text : '';
 });
-const canDownload = computed(() => !props.loading && !props.loadFailed && !!diffText.value);
 const projectedDiff = computed(() => {
-  const { afterText, afterTruncated } = value.value ?? {};
+  const { text, summary, afterText, afterTruncated } = value.value ?? {};
   return projectCodeDiff({
-    text: diffText.value,
+    text: typeof text === 'string' ? text : typeof summary === 'string' ? summary : '',
     ...(typeof afterText === 'string' ? { afterText } : {}),
     afterTruncated: afterTruncated === true
   });
@@ -789,7 +789,11 @@ defineExpose({
       <MarDropdownItem v-if="findAvailable" icon="search" @click="openInternalFind">
         {{ translate('inlineFind.label') }}
       </MarDropdownItem>
-      <MarDropdownItem icon="download" :disabled="!canDownload" @click="emit('download', diffText)">
+      <MarDropdownItem
+        icon="download"
+        :disabled="!downloadablePatch"
+        @click="emit('download', downloadablePatch)"
+      >
         {{ translate('generated.gitDiffViewer.downloadDiff') }}
       </MarDropdownItem>
       <MarDropdownItem icon="refresh" @click="reloadDiff">
@@ -905,8 +909,8 @@ defineExpose({
               <MarDropdownItem
                 divided
                 icon="download"
-                :disabled="!canDownload"
-                @click="emit('download', diffText)"
+                :disabled="!downloadablePatch"
+                @click="emit('download', downloadablePatch)"
                 >{{ translate('generated.gitDiffViewer.downloadDiff') }}</MarDropdownItem
               >
             </MarDropdownMenu>

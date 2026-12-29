@@ -222,6 +222,7 @@ createApp({
       );
     const source = query.get('diff');
     if (source === 'HISTORY' || source === 'TOOL_CHANGE' || source === 'WORKING_TREE') {
+      const diffState = query.get('diff-state');
       const code = query.has('diff-code');
       const patch =
         code && source === 'HISTORY'
@@ -266,7 +267,7 @@ createApp({
           },
           source,
           diff: {
-            binary: query.get('diff-state') === 'binary',
+            binary: diffState === 'binary' || diffState === 'binary-with-text',
             afterTruncated: query.has('diff-truncated'),
             afterText:
               source === 'WORKING_TREE'
@@ -274,8 +275,16 @@ createApp({
                   ? 'const preview = true;\n// unchanged context'
                   : content
                 : undefined,
-            text:
-              query.get('diff-state') === 'empty' ? undefined : patch + (longContent ? content : '')
+            ...(diffState === 'binary' || diffState === 'summary'
+              ? { summary: `binary diff sha256=${'a'.repeat(64)} bytes=123` }
+              : {
+                  text:
+                    diffState === 'empty'
+                      ? undefined
+                      : diffState === 'blank'
+                        ? '   '
+                        : patch + (longContent ? content : '')
+                })
           },
           loading: false,
           loadFailed: query.has('load-failed'),
