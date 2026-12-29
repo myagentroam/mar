@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(async () => true),
   clients: [] as EventTarget[],
   disconnect: vi.fn(),
+  sendKey: vi.fn(),
   paste: vi.fn()
 }));
 const channel = { getStatistics: () => ({ receivedBytes: 0, sentBytes: 0 }) };
@@ -18,6 +19,7 @@ vi.mock('../../src/service/standalone-remote-desktop-service.js', () => ({
 }));
 vi.mock('@novnc/novnc', () => ({
   default: class extends EventTarget {
+    sendKey = mocks.sendKey;
     constructor() {
       super();
       mocks.clients.push(this);
@@ -48,7 +50,7 @@ beforeEach(() => {
     }
   );
   mocks.discover.mockResolvedValue({
-    capability: { supportsControl: true, supportsUnicodePaste: true },
+    capability: { backend: 'ULTRAVNC', supportsControl: true, supportsUnicodePaste: true },
     description: {
       framebuffer: { width: 800, height: 600 },
       displays: [
@@ -434,4 +436,37 @@ describe('Remote Desktop error presentation', () => {
       }
     }
   );
+});
+
+it('closes the current attachment without replaying input after a key-up failure', async () => {
+  mocks.select.mockResolvedValue({ channel, path: 'direct', ready() {}, close: mocks.close });
+  mocks.sendKey
+    .mockImplementationOnce(() => {})
+    .mockImplementationOnce(() => {
+      throw new Error('write failed');
+    });
+  const view = renderComponent(RemoteDesktopPage, { nodeId: 'node-a' });
+  const action = (id: string) =>
+    view.findAll('MarButton').find((node) => node.props['data-testid'] === id)!.props[
+      'onClick'
+    ] as () => void;
+  try {
+    await flushComponent();
+    mocks.clients[0]!.dispatchEvent(new Event('firstframe'));
+    await flushComponent();
+    action('desktop-control')();
+    await flushComponent();
+    action('desktop-keyboard')();
+    await flushComponent();
+    const enter = action('desktop-enter');
+    enter();
+    enter();
+    await flushComponent();
+    expect(mocks.sendKey).toHaveBeenCalledTimes(2);
+    expect(mocks.disconnect).toHaveBeenCalledOnce();
+    expect(mocks.close).toHaveBeenCalledOnce();
+    expect(mocks.select).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+  }
 });

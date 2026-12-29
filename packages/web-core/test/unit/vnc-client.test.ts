@@ -4,10 +4,12 @@ import { createVncClient, type VncClientChannel } from '../../src/service/vnc-cl
 const constructor = vi.hoisted(() =>
   vi.fn<(target: HTMLElement, channel: unknown, options: unknown) => void>()
 );
+const sendKey = vi.fn<(keysym: number, code: string, down: boolean) => void>();
 const backends: Array<EventTarget & { viewOnly: boolean; scaleViewport: boolean }> = [];
 
 vi.mock('@novnc/novnc', () => ({
   default: class extends EventTarget {
+    sendKey = sendKey;
     viewOnly = false;
     scaleViewport = false;
 
@@ -39,6 +41,7 @@ const channel: VncClientChannel = {
 
 beforeEach(() => {
   constructor.mockClear();
+  sendKey.mockReset();
   backends.length = 0;
 });
 
@@ -84,4 +87,25 @@ it('distinguishes update completion, first painted pixels and disconnection', ()
   backend.dispatchEvent(new Event('disconnect'));
   backend.dispatchEvent(new Event('disconnect'));
   expect(onDisconnect).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('still releases modifiers if the main key fails (down=%s)', (down) => {
+  const client = createVncClient(target, channel, { allowedEncodings: [0] });
+  client.setViewOnly(false);
+  const failure = new Error('key write failed');
+  sendKey.mockImplementation((_sym, code, pressed) => {
+    if (code === 'Escape' && pressed === down) throw failure;
+    if (code === 'ShiftLeft' && !pressed) throw new Error('secondary failure');
+  });
+  expect(() =>
+    client.sendKeys([
+      { keysym: 0xffe3, code: 'ControlLeft' },
+      { keysym: 0xffe1, code: 'ShiftLeft' },
+      { keysym: 0xff1b, code: 'Escape' }
+    ])
+  ).toThrow(failure);
+  expect(sendKey.mock.calls.slice(-2)).toEqual([
+    [0xffe1, 'ShiftLeft', false],
+    [0xffe3, 'ControlLeft', false]
+  ]);
 });

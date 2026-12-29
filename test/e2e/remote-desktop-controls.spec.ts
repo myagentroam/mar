@@ -312,3 +312,147 @@ test('real noVNC leaves the local mouse free in VIEW and accepts input only afte
     .poll(() => page.evaluate(() => window.desktopControls.pointerMasks.slice(-2)))
     .toEqual([1, 0]);
 });
+
+test('remote keyboard sends complete shortcuts and clears unsent modifiers on control loss', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  await page.goto(`${realServer.url}remote-desktop-controls.html?realRfb`);
+  await page.waitForFunction(() => window.desktopControls?.rfbReady);
+  await page.evaluate(() => window.desktopControls.paint());
+  const keyboard = page.getByTestId('desktop-keyboard');
+  const events = () => page.evaluate(() => window.desktopControls.keyEvents);
+  await expect(keyboard).toHaveCount(0);
+  await page.getByTestId('desktop-control').click();
+  await keyboard.click();
+  const ctrl = page.getByRole('button', { name: 'Ctrl', exact: true });
+  await expect(ctrl).toHaveCount(0);
+  await page.getByTestId('desktop-custom').click();
+  await ctrl.click();
+  await page.getByRole('button', { name: 'Shift', exact: true }).click();
+  expect(await events()).toEqual([]);
+  await expect(page.getByTestId('desktop-send-key')).toHaveText('Send Ctrl+Shift+Esc');
+  await page.getByTestId('desktop-send-key').press('Enter');
+  const first = [
+    [1, 0xffe3],
+    [1, 0xffe1],
+    [1, 0xff1b],
+    [0, 0xff1b],
+    [0, 0xffe1],
+    [0, 0xffe3]
+  ];
+  await expect.poll(events).toEqual(first);
+  await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
+  await page.getByTestId('desktop-main-key').click();
+  await page.getByRole('option', { name: 'F4', exact: true }).click();
+  await page.getByRole('button', { name: 'Alt', exact: true }).click();
+  await page.getByTestId('desktop-send-key').click();
+  await expect.poll(events).toEqual([...first, [1, 0xffe9], [1, 0xffc1], [0, 0xffc1], [0, 0xffe9]]);
+  await ctrl.click();
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(keyboard).toHaveCount(0);
+  await page.getByTestId('desktop-control').click();
+  await keyboard.click();
+  await page.getByTestId('desktop-custom').click();
+  await expect(ctrl).toHaveAttribute('aria-pressed', 'false');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test('touch keyboard previews Ctrl+Alt+Delete without sending the draft or modifying Enter', async ({
+  browser
+}) => {
+  const page = await browser.newPage({
+    hasTouch: true,
+    viewport: { width: 375, height: 700 },
+    colorScheme: 'dark'
+  });
+  try {
+    await page.addInitScript(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
+    await page.goto(`${realServer.url}remote-desktop-controls.html?realRfb`);
+    await page.waitForFunction(() => window.desktopControls?.rfbReady);
+    await page.evaluate(() => window.desktopControls.paint());
+    await page.getByTestId('desktop-control').tap();
+    await page.getByTestId('desktop-keyboard').tap();
+    await page.getByTestId('desktop-custom').tap();
+    await page.getByRole('button', { name: 'Alt', exact: true }).tap();
+    await page.getByRole('button', { name: 'Ctrl', exact: true }).tap();
+    await page.getByTestId('desktop-main-key').tap();
+    await page.getByRole('option', { name: 'Delete', exact: true }).tap();
+    await page.getByTestId('desktop-enter').tap();
+    const events = () => page.evaluate(() => window.desktopControls.keyEvents);
+    const enter = [
+      [1, 0xff0d],
+      [0, 0xff0d]
+    ];
+    await expect.poll(events).toEqual(enter);
+    await page.getByRole('button', { name: '发送 Ctrl+Alt+Delete', exact: true }).tap();
+    await expect
+      .poll(events)
+      .toEqual([
+        ...enter,
+        [1, 0xffe3],
+        [1, 0xffe9],
+        [1, 0xffff],
+        [0, 0xffff],
+        [0, 0xffe9],
+        [0, 0xffe3]
+      ]);
+  } finally {
+    await page.close();
+  }
+});
+
+for (const [backend, presets] of Object.entries({
+  ULTRAVNC: {
+    'Alt+Tab': [0xffe9, 0xff09],
+    'Ctrl+Shift+Esc': [0xffe3, 0xffe1, 0xff1b],
+    Win: [0xffeb],
+    'Win+R': [0xffeb, 114],
+    'Win+D': [0xffeb, 100]
+  },
+  TIGERVNC_X0: { 'Alt+Tab': [0xffe9, 0xff09], Super: [0xffeb], 'Alt+F2': [0xffe9, 0xffbf] },
+  MACVNC: {
+    '⌘+Tab': [0xffeb, 0xff09],
+    '⌘+Option+Esc': [0xffeb, 0xffe9, 0xff1b],
+    '⌘+Space': [0xffeb, 32]
+  }
+}))
+  test(`special keys match the remote ${backend} desktop`, async ({ page }) => {
+    await page.goto(`${realServer.url}remote-desktop-controls.html?realRfb&backend=${backend}`);
+    await page.waitForFunction(() => window.desktopControls?.rfbReady);
+    await page.evaluate(() => window.desktopControls.paint());
+    await page.getByTestId('desktop-control').click();
+    await page.getByTestId('desktop-keyboard').click();
+    const buttons = page.getByTestId('desktop-preset');
+    await expect(buttons).toHaveText(Object.keys(presets), { timeout: 2500 });
+    const custom = page.getByTestId('desktop-custom');
+    await custom.click();
+    const shift = page.getByRole('button', { name: 'Shift', exact: true });
+    await shift.click();
+    await page.getByTestId('desktop-main-key').click();
+    await page.getByRole('option', { name: 'F5', exact: true }).click();
+    const expected: number[][] = [];
+    for (const [i, keys] of Object.values(presets).entries()) {
+      await buttons.nth(i).click();
+      expected.push(
+        ...keys.map((k) => [1, k]),
+        ...keys
+          .slice()
+          .reverse()
+          .map((k) => [0, k])
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.desktopControls.keyEvents))
+        .toEqual(expected);
+    }
+    await expect(shift).toHaveAttribute('aria-pressed', 'true');
+    await custom.click();
+    await expect(page.getByTestId('desktop-send-key')).toHaveCount(0);
+    await custom.click();
+    await expect(shift).toHaveAttribute('aria-pressed', 'false');
+    await page.getByTestId('desktop-send-key').click();
+    await expect
+      .poll(() => page.evaluate(() => window.desktopControls.keyEvents))
+      .toEqual([...expected, [1, 0xff1b], [0, 0xff1b]]);
+  });

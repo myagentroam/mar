@@ -1,6 +1,6 @@
 ---
 title: View a Node Remote Desktop
-lastUpdated: 2026-12-21
+lastUpdated: 2026-12-29
 ---
 
 # View a Node Remote Desktop
@@ -27,14 +27,17 @@ Choose Low, Medium, or High picture quality; Medium is the default. Quality uses
 2. The native primary display opens in view-only mode. When the Node reports selectable displays, use the display selector to choose a display; the picture is the Node's real desktop. On macOS, switching displays waits for the old attachment to finish cleanup, then connects to the selected display in View mode. Request control again if needed. A new page that connects to the same Node replaces its previous remote desktop connection, including connections from other accounts. The old page shows that it was replaced and does not reconnect automatically.
 3. The desktop starts in view-only mode. Select **Control desktop** to send input, or **View only** to stop input from this tab without interrupting the picture. Local users and other programs on the Node may still control the same desktop.
 4. In control mode, select **Send clipboard text** and grant browser permission when prompted. This explicit action reads local clipboard text and sends it to the remote desktop. Paste it in the remote application. Clipboard contents are never synchronized automatically, and view-only mode cannot send them.
-
-On a mobile device, open **Text keyboard** in control mode, compose text locally, and select **Send text**. Enter and Backspace are also available as buttons. Text is sent as remote keyboard events; the result depends on the remote application and system. Unsent text is cleared when changing mode, hiding the page, or losing control.
-
 5. Losing window focus returns this tab to view-only mode while keeping the picture connected. Hiding the tab ends its active picture in either mode. Reconnect explicitly after returning. Closing or disconnecting this tab cleans up only its own connection; it does not revoke credentials or affect desktop connections to other Nodes or Agent work. Losing Node access ends the affected desktop connections when authorization is rechecked.
 
 The bar below the picture shows the connection path (Direct or Server relay), round-trip latency, frame rate, and receive/send rates. Even with a direct connection, latency measures the heartbeat round trip between your browser and the server, not the time it takes to display a frame. Unmeasured values show “-”; FPS can be 0 on a static desktop.
 
-Browsers may reserve some system shortcuts. If a shortcut cannot reach the page, use the target application's controls instead. Available input methods on mobile also depend on the browser and device.
+## Send shortcuts and text
+
+Select **Control desktop**, focus the target window on the remote desktop, then open **Special keys**. Use this panel if a shortcut affects your own computer instead of the remote one.
+
+- Select a preset to send it immediately. To switch applications, select **Alt+Tab** on Windows or Linux, or **⌘+Tab** on macOS. Presets follow the remote system. The result depends on its keyboard settings.
+- For other keys, open **Custom shortcut**, select any modifiers and a main key, then check the combination on the send button before selecting it. Sending clears the modifiers; collapsing the section discards the draft. Check the remote window before repeating an action. Windows may ignore **Ctrl+Alt+Delete**.
+- To type text, compose it locally and select **Send text**. Enter and Backspace are separate buttons. These actions do not use the selected modifiers. Unsent text clears when you stop controlling the desktop or hide the page.
 
 ## Troubleshooting
 

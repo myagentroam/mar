@@ -34,7 +34,11 @@ export function createStandaloneRemoteDesktopService() {
       displays.push(displayId);
       return {
         nodeName: 'Fixture Node',
-        capability: { supportsControl: !settings.has('viewOnly'), supportsUnicodePaste: true },
+        capability: {
+          backend: settings.get('backend') ?? 'ULTRAVNC',
+          supportsControl: !settings.has('viewOnly'),
+          supportsUnicodePaste: true
+        },
         description: {
           ...(settings.has('displaySelection')
             ? {

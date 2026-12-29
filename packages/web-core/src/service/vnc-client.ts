@@ -13,6 +13,8 @@ export interface VncClientChannel {
   close(): void;
 }
 
+export type VncKey = { readonly keysym: number; readonly code: string };
+
 export type VncClient = ReturnType<typeof createVncClient>;
 
 /** Owns the patched noVNC integration, not attachment, frame credit or input authorization. */
@@ -64,8 +66,27 @@ export function createVncClient(
     sendText(text: string): boolean {
       return rfb.sendText(text);
     },
-    sendKey(keysym: number, code: string): void {
-      rfb.sendKey(keysym, code);
+    sendKeys(keys: readonly VncKey[]): void {
+      // A failed key-up must not skip the remaining releases or mask the first failure.
+      let pressed = 0;
+      const failures: unknown[] = [];
+      try {
+        for (const key of keys) {
+          rfb.sendKey(key.keysym, key.code, true);
+          pressed++;
+        }
+      } catch (error) {
+        failures.push(error);
+      }
+      while (pressed > 0) {
+        const key = keys[--pressed]!;
+        try {
+          rfb.sendKey(key.keysym, key.code, false);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length) throw failures[0];
     },
     disconnect(): void {
       rfb.disconnect();

@@ -12,7 +12,8 @@ import {
 import { remoteDesktopViewport } from '../../service/remote-desktop-viewport.js';
 import { remoteDesktopEncodings } from '../../service/remote-desktop-encodings.js';
 import { createRemoteDesktopStatistics } from '../../service/remote-desktop-statistics.js';
-import { createVncClient, type VncClient } from '../../service/vnc-client.js';
+import RemoteDesktopKeys from './RemoteDesktopKeys.vue';
+import { createVncClient, type VncClient, type VncKey } from '../../service/vnc-client.js';
 import { ApiError } from '../../util/api-error.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -299,9 +300,18 @@ function sendSoftText(): void {
     textFailed.value = false;
   } else textFailed.value = true;
 }
-function sendSoftKey(keysym: number, code: string): void {
-  if (mode.value === 'CONTROL' && state.value === 'ready' && !document.hidden)
-    rfb?.sendKey(keysym, code);
+function sendSoftKeys(keys: readonly VncKey[]): void {
+  const client = rfb;
+  if (!client || mode.value !== 'CONTROL' || state.value !== 'ready' || document.hidden) return;
+  try {
+    client.sendKeys(keys);
+  } catch {
+    // If a key-up could not be delivered, close this attachment for backend input cleanup.
+    if (rfb !== client) return;
+    const previous = attachment;
+    failed('DESKTOP_TRANSPORT_ERROR', generation);
+    void previous?.close();
+  }
 }
 function resizeStage(): void {
   if (!stage.value) return;
@@ -430,6 +440,11 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <div v-if="softKeyboardOpen && mode === 'CONTROL'" class="remote-desktop-keyboard">
+      <RemoteDesktopKeys
+        v-if="discovery"
+        :backend="discovery.capability.backend"
+        @send="sendSoftKeys"
+      />
       <MarInput
         v-model="softText"
         :aria-label="translate('remoteDesktop.keyboardInput')"
@@ -440,12 +455,16 @@ onBeforeUnmount(() => {
       <MarButton data-testid="desktop-send-text" :disabled="!softText" @click="sendSoftText">{{
         translate('remoteDesktop.sendText')
       }}</MarButton>
-      <MarButton data-testid="desktop-enter" @click="sendSoftKey(0xff0d, 'Enter')">{{
-        translate('remoteDesktop.enter')
-      }}</MarButton>
-      <MarButton data-testid="desktop-backspace" @click="sendSoftKey(0xff08, 'Backspace')">{{
-        translate('remoteDesktop.backspace')
-      }}</MarButton>
+      <MarButton
+        data-testid="desktop-enter"
+        @click="sendSoftKeys([{ keysym: 0xff0d, code: 'Enter' }])"
+        >{{ translate('remoteDesktop.enter') }}</MarButton
+      >
+      <MarButton
+        data-testid="desktop-backspace"
+        @click="sendSoftKeys([{ keysym: 0xff08, code: 'Backspace' }])"
+        >{{ translate('remoteDesktop.backspace') }}</MarButton
+      >
       <span v-if="textFailed" role="alert">{{ translate('remoteDesktop.textFailed') }}</span>
     </div>
     <div ref="stage" class="remote-desktop-stage">
@@ -644,6 +663,8 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 .remote-desktop-keyboard {
+  max-height: 40dvh;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -769,6 +790,12 @@ onBeforeUnmount(() => {
   }
 }
 @media (max-width: 767px) {
+  .remote-desktop-keyboard {
+    padding-inline: 0.75rem;
+  }
+  .remote-desktop-keyboard :deep(.mar-ui-input) {
+    flex-basis: 100%;
+  }
   .remote-desktop-toolbar {
     padding: 0.5rem 0.75rem;
   }
