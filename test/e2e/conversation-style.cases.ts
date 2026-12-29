@@ -835,7 +835,11 @@ for (const [action, trigger, target] of [
     const visible = await region.evaluate(
       async (el, { action, trigger }) => {
         const frame = () => new Promise(requestAnimationFrame);
-        await frame();
+        // Trigger and sample in separate callbacks of the same animation frame.
+        // A distant jump commits its tail and scroll offset in distinct microtasks.
+        const triggerFrame = frame();
+        const firstSample = frame();
+        await triggerFrame;
         if (action === 'submit-and-append') {
           document.querySelector<HTMLButtonElement>('[data-testid="append-live"]')!.click();
         }
@@ -843,7 +847,7 @@ for (const [action, trigger, target] of [
         document.querySelector<HTMLButtonElement>(selector)!.click();
         const samples = [];
         for (let i = 0; i < 4; i++) {
-          await new Promise<void>((resolve) => queueMicrotask(resolve));
+          await (i === 0 ? firstSample : frame());
           const bounds = el.getBoundingClientRect();
           samples.push(
             [...el.querySelectorAll('[data-entry-key]')].some((row) => {
@@ -855,7 +859,6 @@ for (const [action, trigger, target] of [
               );
             })
           );
-          await frame();
         }
         return samples;
       },

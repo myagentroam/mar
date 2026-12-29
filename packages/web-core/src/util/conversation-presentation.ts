@@ -686,22 +686,35 @@ export function conversationItemLabel(kind: string, payload?: unknown): string {
       return translate('presentation.imageGeneration');
     if (isSubagentToolCall(value)) return translate('generated.conversationPresentation.subagent');
   }
-  return (
-    {
-      assistant_message: 'Agent',
-      reasoning: translate('generated.conversationPresentation.reasoning'),
-      plan: translate('generated.conversationPresentation.plan'),
-      tool_call: translate('generated.conversationPresentation.tool'),
-      command_execution: translate('generated.conversationPresentation.command'),
-      file_change: translate('generated.conversationPresentation.fileChanges'),
-      approval: translate('generated.conversationPresentation.confirmationRequired'),
-      user_input_request: translate('generated.conversationPresentation.inputRequired'),
-      context_compaction: translate('generated.conversationPresentation.contextCompaction'),
-      unknown: translate('generated.conversationPresentation.agentEvent'),
-      warning: translate('generated.conversationPresentation.notice'),
-      error: translate('generated.conversationPresentation.error')
-    }[kind] ?? ''
-  );
+  // A virtual window renders many labels at once. Resolve only the requested kind.
+  switch (kind) {
+    case 'assistant_message':
+      return 'Agent';
+    case 'reasoning':
+      return translate('generated.conversationPresentation.reasoning');
+    case 'plan':
+      return translate('generated.conversationPresentation.plan');
+    case 'tool_call':
+      return translate('generated.conversationPresentation.tool');
+    case 'command_execution':
+      return translate('generated.conversationPresentation.command');
+    case 'file_change':
+      return translate('generated.conversationPresentation.fileChanges');
+    case 'approval':
+      return translate('generated.conversationPresentation.confirmationRequired');
+    case 'user_input_request':
+      return translate('generated.conversationPresentation.inputRequired');
+    case 'context_compaction':
+      return translate('generated.conversationPresentation.contextCompaction');
+    case 'unknown':
+      return translate('generated.conversationPresentation.agentEvent');
+    case 'warning':
+      return translate('generated.conversationPresentation.notice');
+    case 'error':
+      return translate('generated.conversationPresentation.error');
+    default:
+      return '';
+  }
 }
 
 export function conversationItemCopyText(

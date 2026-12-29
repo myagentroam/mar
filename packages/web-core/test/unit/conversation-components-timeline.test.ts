@@ -1,5 +1,10 @@
 import * as renderWindow from '../../src/service/conversation-render-window-service.js';
 import InteractiveTimeline from '../../src/view/conversation/ConversationTimeline.vue?unit-render';
+// The interactive entry needs the same Markdown stub as the SSR timeline fixture.
+vi.mock(
+  '../../src/view/conversation/AgentMarkdown.vue?unit-render',
+  () => import('../../src/view/conversation/AgentMarkdown.vue')
+);
 // Exercise disclosure without CSS transition scheduling on the in-memory renderer.
 vi.mock('vue', async (original) => {
   const vue = await original<typeof import('vue')>();
@@ -732,6 +737,33 @@ describe.each(['zh-CN', 'en-US'] as const)('public Conversation components (%s)'
       expect(frames.size).toBe(0);
     } finally {
       app.unmount();
+    }
+  });
+  it('updates copy and branch labels on a mounted reply after a locale change', async () => {
+    const reply = conversationItem('reply', 'assistant_message', {
+      text: 'History boundary',
+      rewindAfter: 'after-reply'
+    });
+    const app = mountTimeline({
+      ...timelineProps,
+      rewindEnabled: true,
+      turns: [conversationTurn([reply])]
+    });
+    try {
+      const actions = app
+        .findAll('button')
+        .filter((node) => String(node.props.class).includes('conversation-message-action'));
+      for (const language of [locale, locale === 'en-US' ? 'zh-CN' : 'en-US'] as const) {
+        localePreferenceService().setLocale(language);
+        await nextTick();
+        expect(actions.map((node) => node.props['aria-label'])).toEqual([
+          i18n.global.t('generated.conversationTimeline.copyMessage3', { value0: 'Agent' }),
+          i18n.global.t('generated.conversationTimeline.createSessionBranchAfterMessage')
+        ]);
+      }
+    } finally {
+      app.unmount();
+      localePreferenceService().setLocale(locale);
     }
   });
   it('shows a check only after copying succeeds and resets it after 500ms', async () => {

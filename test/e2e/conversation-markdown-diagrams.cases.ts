@@ -1015,9 +1015,9 @@ for (const theme of ['daylight', 'dark']) {
         path: testInfo.outputPath(`conversation-code-${width}-${theme}.png`)
       });
 
-      // Registered surface tokens and the shared syntax palette remain live CSS consumers.
+      // The workbench resolves the surface alias at :root, before the block inherits it.
       await block.evaluate((element) => {
-        element.style.setProperty('--mar-ui-fill-subtle', 'rgb(30, 40, 50)');
+        document.documentElement.style.setProperty('--mar-ui-fill-subtle', 'rgb(30, 40, 50)');
         element.style.setProperty('--mar-editor-keyword', 'rgb(90, 180, 210)');
       });
       await expect(block).toHaveCSS('background-color', 'rgb(30, 40, 50)');

@@ -263,18 +263,35 @@ for (const width of [1280, 390]) {
     const before = (await anchor.boundingBox())!.y;
     const offsets = await page.getByTestId('finish-older').evaluate(async (button) => {
       const history = document.querySelector('.history')!;
-      const positions: number[] = [];
+      const viewport = history.closest('.conversation-scroll')!;
+      const positions = [];
       (button as HTMLButtonElement).click();
       for (let frame = 0; frame < 12; frame++) {
         await new Promise(requestAnimationFrame);
-        positions.push(history.getBoundingClientRect().y);
+        const height = viewport
+          .querySelector('.conversation-timeline')!
+          .getBoundingClientRect().height;
+        positions.push({ height, top: viewport.scrollTop, y: history.getBoundingClientRect().y });
       }
       return positions;
     });
-    await expect(page.getByText('earlier-1-0-item-0', { exact: true })).toHaveCount(1);
-    for (const offset of offsets) expect(offset).toBeCloseTo(before, 0);
-    await expect.poll(async () => (await anchor.boundingBox())!.y).toBeCloseTo(before, 0);
+    await expect(page.getByText('earlier-1-2-item-23', { exact: true })).toBeAttached();
+    // A fractional page (e.g. 4616.5px) may be rounded to a native pixel
+    // at 1x. Check the compensation and the remaining layout displacement separately.
+    for (const { height, top, y } of offsets) {
+      expect([height, Math.round(height)]).toContain(top);
+      expect(y + top - height).toBeCloseTo(before, 2);
+    }
+    const last = offsets.at(-1)!;
+    await expect
+      .poll(async () => (await anchor.boundingBox())!.y)
+      .toBeCloseTo(before + last.height - last.top, 2);
     await expect(page.getByTestId('older-requests')).toHaveText('1');
+    // The first row of the prepended page is outside the anchored virtual window.
+    await wheelToTop(page);
+    const first = page.getByText('earlier-1-0-item-0', { exact: true });
+    await expect(first).toHaveCount(1);
+    await expect(first).toBeInViewport();
   });
 }
 test('History retry and exhaustion preserve the viewport and keyboard focus', async ({ page }) => {

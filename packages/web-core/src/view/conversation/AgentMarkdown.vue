@@ -14,7 +14,7 @@ import { CONVERSATION_MARKDOWN_CACHE_KEY } from '../../util/conversation-markdow
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
 import { parseSessionReference, type OpenSessionReference } from '../../util/session-reference.js';
 import { openStandaloneFencePreview } from '../../service/standalone-fence-preview.js';
-import { conversationMarkdownLabels } from './conversation-markdown-labels.js';
+import { agentMarkdownLabels } from './conversation-markdown-labels.js';
 
 // Conversation owns HTML cache scope, workspace links and authorized image loading, not Markdown rendering.
 const props = defineProps<{
@@ -63,11 +63,6 @@ function isSessionReferenceFence(language: string, source: string): boolean {
   return language === 'mar-session' && parseSessionReference(source) !== undefined;
 }
 
-const labels = computed(() => ({
-  ...conversationMarkdownLabels(),
-  openFencePreview: translate('generated.conversationTimeline.openFencePreview')
-}));
-
 function resolveFile(target: string) {
   return workspaceFileTarget(
     target,
@@ -113,7 +108,7 @@ function renderCached(render: () => string): string {
     :streaming-fences="streamingFences"
     :dark-diagrams="darkDiagrams"
     :chart-palette-key="chartPaletteKey"
-    :labels="labels"
+    :labels="agentMarkdownLabels"
     :read-only-preview="readOnlyPreview"
     :resolve-file="resolveFile"
     :resolve-link="resolveLink"

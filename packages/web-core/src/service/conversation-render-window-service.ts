@@ -93,7 +93,7 @@ export function createConversationRenderWindow(options: {
   let scale = 1;
   let slots = new Map<string, number>();
   const frontier = new Map<string, number>();
-  let lastRange = '';
+  let lastRange: { first: number; last: number; pins: string } | undefined;
   let renderedTop = 0;
   let renderedBuffer = 0;
   const scrollState = inject(conversationViewportKey, undefined);
@@ -264,7 +264,7 @@ export function createConversationRenderWindow(options: {
       const reserve = CONVERSATION_RENDER_BATCH_ITEMS;
       first = Math.min(first, Math.max(0, last - reserve));
     }
-    const range = JSON.stringify([first, last, keep]);
+    const pinsKey = JSON.stringify(keep);
     // Pins preserve DOM identity, not scroll intent. settlePrefix already
     // excludes isolated rows outside the incoming window.
     const readingUp = compensate && readingUpward(top);
@@ -279,16 +279,36 @@ export function createConversationRenderWindow(options: {
     // Fractional spacer writes accumulate against integer native scroll offsets.
     // Never spend the last pixel of a gesture on a rail adjustment.
     const railAdvance = scale === 1 ? Math.floor(advanced * 0.8) : 0;
-    if (!force && lastRange === range && !railAdvance) {
-      renderedTop = top;
-      return;
+    const changedRange =
+      lastRange?.first !== first || lastRange.last !== last || lastRange.pins !== pinsKey;
+    if (!force && !railAdvance && lastRange?.pins === pinsKey) {
+      if (!changedRange) {
+        renderedTop = top;
+        return;
+      }
+      // Coalesce small movements while both buffers still cover all but the
+      // outer third of a screen. The first stationary frame refills them exactly.
+      if (local && travel && Math.abs(travel) < size / 3) {
+        const margin = renderedBuffer - size / 3;
+        const required = index.around(
+          start,
+          end,
+          margin - visible.above,
+          margin - visible.below,
+          heights
+        );
+        if (lastRange.first <= required.first && lastRange.last >= required.last) {
+          renderedTop = top;
+          schedule();
+          return;
+        }
+      }
     }
     // A taller viewport can mount unseen rows above a stationary reader, even
     // during a live rebuild. Absorb fractional errors before scrollTop rounds them.
-    const changedRange = lastRange !== range;
     const stationary = reading && travel === 0 && changedRange && observed.size > 0;
     const swap = compensate && changedRange && (readingUp || seek) ? options.root.value : undefined;
-    lastRange = range;
+    lastRange = { first, last, pins: pinsKey };
     entering =
       seek && landing !== undefined
         ? { first, end: last + 1, top, travel, landing }
@@ -616,7 +636,7 @@ export function createConversationRenderWindow(options: {
     if (from < index.rows.length) {
       index.layout(heights, blockGap, recordGap, navigationStep, from, slots);
       // Even unchanged endpoints can now require different spacer margins.
-      lastRange = '';
+      lastRange = undefined;
       if (prior) return { top: prior.top + priorOffset, inSpacer: false };
     }
     const mapped = anchor.top + offset;

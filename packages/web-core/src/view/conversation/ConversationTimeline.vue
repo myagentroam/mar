@@ -291,6 +291,12 @@ const processMetadata = computed(
     ).metadataBlocks
 );
 
+const replyCopyTooltip = computed(() => translate('generated.conversationTimeline.copyMessage4'));
+const replyCopyLabel = computed(() =>
+  translate('generated.conversationTimeline.copyMessage3', {
+    value0: conversationItemLabel('assistant_message')
+  })
+);
 const copiedMessage = ref<string>();
 const copyResetTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -589,12 +595,16 @@ function rollbackTarget(turn: ConversationTurn, item: ConversationItem): boolean
     ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'LOST'].includes(turn.status)
   );
 }
+const branchAfterMessage = computed(() =>
+  translate('generated.conversationTimeline.createSessionBranchAfterMessage')
+);
+const branchAfterTurn = computed(() =>
+  translate('generated.conversationTimeline.createSessionBranchAfterTurn')
+);
 function assistantBranchLabel(turn: ConversationTurn, item: ConversationItem) {
-  return translate(
-    conversationRewindTarget(turn, item)?.position === 'afterMessage'
-      ? 'generated.conversationTimeline.createSessionBranchAfterMessage'
-      : 'generated.conversationTimeline.createSessionBranchAfterTurn'
-  );
+  return conversationRewindTarget(turn, item)?.position === 'afterMessage'
+    ? branchAfterMessage.value
+    : branchAfterTurn.value;
 }
 function turnActive(turn: ConversationTurn): boolean {
   const run = props.runs?.find((entry) => entry.id === turn.runId);
@@ -1508,11 +1518,9 @@ function openLinkedFile(
               >
               <button
                 v-tooltip="
-                  translate(
-                    copiedMessage === `${turn.id}:${displayItem.item.id}`
-                      ? 'generated.conversationTimeline.copiedMessage'
-                      : 'generated.conversationTimeline.copyMessage4'
-                  )
+                  copiedMessage === `${turn.id}:${displayItem.item.id}`
+                    ? translate('generated.conversationTimeline.copiedMessage')
+                    : replyCopyTooltip
                 "
                 v-if="conversationItemText(displayItem.item.kind, displayItem.item.payload)"
                 class="conversation-message-action mar-icon-button mar-icon-action"
@@ -1520,9 +1528,7 @@ function openLinkedFile(
                 :aria-label="
                   copiedMessage === `${turn.id}:${displayItem.item.id}`
                     ? translate('generated.conversationTimeline.copiedMessage')
-                    : translate('generated.conversationTimeline.copyMessage3', {
-                        value0: conversationItemLabel(displayItem.item.kind)
-                      })
+                    : replyCopyLabel
                 "
                 @click.stop="copyItem(turn, displayItem.item)"
               >
