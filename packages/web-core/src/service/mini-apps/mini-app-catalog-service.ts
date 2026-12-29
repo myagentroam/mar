@@ -7,7 +7,11 @@ import {
   type LocalRelease
 } from './extension-catalog.js';
 import { localizedMiniApp, miniAppSurface, type MiniAppManifest } from '@myagentroam/protocol';
-import { organizationPath, type OrganizationSummary } from '../organization-label.js';
+import {
+  organizationCascaderOptions,
+  organizationPath,
+  type OrganizationSummary
+} from '../organization-label.js';
 import { currentLocale, translate as t } from '../locale-preference-service.js';
 import type { WorkbenchHttpService } from '../workbench-http-service.js';
 import { miniAppsRoot as root, requestMiniAppPreview } from './mini-app-runtime-client.js';
@@ -40,8 +44,9 @@ export function miniAppUrl(app: MiniAppSummary) {
 export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 'request'>) {
   const directory = shallowRef<OrganizationSummary[]>([]);
   // An empty verified directory permits personal imports; an unknown one does not.
-  const destinations = shallowRef<number[]>();
-  const managed = computed(() => destinations.value ?? []);
+  const destinations = shallowRef<OrganizationSummary[]>();
+  const managed = computed(() => destinations.value?.map(({ id }) => id) ?? []);
+  const managedOptions = computed(() => organizationCascaderOptions(destinations.value ?? []));
   const destinationsReady = computed(() => destinations.value !== undefined);
   const enterprise = computed(
     () => directory.value.length > 0 || records.value.some((a) => a.organizationId !== null)
@@ -166,7 +171,10 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
           if (current !== generation) return;
           needsDirectory = false;
           directory.value = scope.directory;
-          destinations.value = scope.managed;
+          // Scope and directory are read separately. Never default to a missing organization
+          // or offer a label visible only through a grant.
+          const byId = new Map(scope.directory.map((org) => [org.id, org]));
+          destinations.value = scope.managed.flatMap((id) => byId.get(id) ?? []);
         }
         error.value = undefined;
       }
@@ -231,6 +239,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     pins,
     http,
     managed,
+    managedOptions,
     destinationsReady,
     enterprise,
     ownerLabel,

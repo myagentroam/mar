@@ -2,7 +2,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
-import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
+import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   mountMobileDialogReturn,
@@ -37,6 +37,12 @@ const title = computed(() =>
   )
 );
 const owner = ref(props.kind === 'copy' ? props.managed[0] : 0);
+const ownerOptions = computed(() => {
+  const organizations = catalog.managedOptions.value;
+  return props.kind === 'import'
+    ? [{ value: 0, label: t('miniApps.personal') }, ...organizations]
+    : organizations;
+});
 const invalidOwner = computed(() => {
   if (props.kind !== 'import' && props.kind !== 'copy') return false;
   const id = retry.value?.owner ?? owner.value;
@@ -123,19 +129,16 @@ async function submit(asNew = false) {
       <MarFormItem
         v-if="kind === 'copy' || (kind === 'import' && (managed.length || invalidOwner))"
         :label="t('miniApps.importOwner')"
-        ><MarSelect
+      >
+        <MarCascader
           v-model="owner"
+          filterable
+          :options="ownerOptions"
+          :props="{ checkStrictly: true, emitPath: false }"
           :disabled="saving || !!retry"
           :aria-label="t('miniApps.importOwner')"
-          ><MarOption
-            v-if="kind === 'import'"
-            :value="0"
-            :label="t('miniApps.personal')" /><MarOption
-            v-for="id in managed"
-            :key="id"
-            :value="id"
-            :label="catalog.ownerLabel(id)" /></MarSelect
-      ></MarFormItem>
+        />
+      </MarFormItem>
       <template v-if="kind === 'publish' && app">
         <p v-if="app.organizationId">{{ t('miniApps.grantHint') }}</p>
         <p v-if="!app.published">{{ t('miniApps.publishHint') }}</p>

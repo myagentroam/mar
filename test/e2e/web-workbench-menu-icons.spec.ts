@@ -200,6 +200,7 @@ for (const theme of ['dark', 'daylight']) {
 
 // @test-covers packages/web-core/src/view/settings/PersonalModelOrder.vue
 // @test-covers packages/web-core/src/view/mini-apps/MiniAppPersonal.vue
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppOperation.vue
 for (const mobile of [false, true])
   test.describe(() => {
     test.use({ hasTouch: mobile });
@@ -576,8 +577,12 @@ for (const mobile of [false, true])
       await expect(back).toHaveCount(0);
       await page.route('**/api/experimental/apps/organizations', (r) =>
         json(r, {
-          managed: [8],
-          directory: [{ id: 8, name: '研发中心', parentOrganizationId: null }]
+          managed: [7, 8, 9],
+          directory: [
+            { id: 8, name: '研发中心', parentOrganizationId: null },
+            { id: 9, name: '平台组', parentOrganizationId: 8 },
+            { id: 10, name: '外部团队', parentOrganizationId: null }
+          ]
         })
       );
       await page.goto('/console?view=management&management=mini-apps');
@@ -596,6 +601,22 @@ for (const mobile of [false, true])
           .locator('[data-mar-icon="external-link"]')
       ).toBeVisible();
       await capture('manage-apps');
+      await appManager.getByRole('button', { name: 'MAR Theme', exact: true }).click();
+      const details = page.getByRole('dialog', { name: '应用详情', exact: true });
+      await details.getByRole('button', { name: '复制为组织应用' }).click();
+      const copy = page.getByRole('dialog', { name: '复制为组织应用' });
+      const copyTarget = copy.getByRole('combobox', { name: '导入到' });
+      await expect(copyTarget).toHaveValue('研发中心');
+      await copyTarget.click();
+      const picker = page.getByRole('dialog', { name: '导入到', exact: true });
+      await expect(picker.getByRole('button', { name: '平台组' })).toBeVisible();
+      await expect(picker.getByText('个人', { exact: true })).toHaveCount(0);
+      await copyTarget.fill('平台');
+      await copyTarget.press('Enter');
+      await expect(copyTarget).toHaveValue('研发中心 / 平台组');
+      await copy.getByRole('button', { name: '取消' }).click();
+      await expect(copy).toBeHidden();
+      await details.getByText('关闭', { exact: true }).click();
       const destinations = Promise.withResolvers<void>();
       await page.route(
         '**/api/experimental/apps/organizations',
@@ -615,8 +636,16 @@ for (const mobile of [false, true])
         await expect(refreshApps).toBeDisabled();
         await expect(importZip).toBeEnabled();
         await importZip.click();
+        await expect(destination).toHaveValue('个人');
         await destination.click();
-        await page.getByRole('option', { name: '研发中心' }).click();
+        await picker.getByRole('button', { name: '研发中心', expanded: false }).click();
+        await expect(picker.getByText('外部团队')).toHaveCount(0);
+        await expect(picker.getByRole('button', { name: '平台组' })).toBeVisible();
+        await picker.getByText('研发中心', { exact: true }).click();
+        await expect(destination).toHaveValue('研发中心');
+        await destination.fill('平台');
+        await picker.getByRole('button', { name: '研发中心 / 平台组' }).click();
+        await expect(destination).toHaveValue('研发中心 / 平台组');
         await importDialog.locator('input[type=file]').setInputFiles({
           name: 'draft.zip',
           mimeType: 'application/zip',
@@ -631,7 +660,10 @@ for (const mobile of [false, true])
       await expect(importDialog.getByText('draft.zip')).toBeVisible();
       await expect(submitZip).toBeDisabled();
       await destination.click();
-      await page.getByRole('option', { name: '个人', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: '导入到' })
+        .getByRole('button', { name: '个人', exact: true })
+        .click();
       await expect(submitZip).toBeEnabled();
       await importDialog.getByRole('button', { name: '取消' }).click();
       const openMyApps = appManager.getByRole('button', { name: '我的应用', exact: true });

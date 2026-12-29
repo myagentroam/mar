@@ -47,6 +47,27 @@ it('appends after the highest visible position even when earlier pins are hidden
   await togglePin(app);
   expect(preference).toEqual({ pinOrder: 5 });
 });
+it('only offers managed destinations still present in the directory, in management order', async () => {
+  const catalog = createMiniAppCatalogService({
+    request: async <T>(url: string) =>
+      (url.endsWith('/organizations')
+        ? {
+            managed: [7, 9, 8],
+            directory: [
+              { id: 8, name: 'Team', parentOrganizationId: null },
+              { id: 9, name: 'Project', parentOrganizationId: 8 },
+              { id: 10, name: 'Guest', parentOrganizationId: null }
+            ]
+          }
+        : { items: [] }) as T
+  });
+  await catalog.refreshManagement();
+  expect(catalog.managed.value).toEqual([9, 8]);
+  expect(catalog.managedOptions.value).toEqual([
+    { value: 8, label: 'Team', children: [{ value: 9, label: 'Project', children: [] }] }
+  ]);
+  expect(catalog.ownerLabel(10)).toBe('Guest');
+});
 it('drops stale destinations after a directory failure and recovers on the next refresh', async () => {
   let attempt = 0;
   const request = async <T>(url: string) => {
