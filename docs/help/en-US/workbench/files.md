@@ -1,6 +1,6 @@
 ---
 title: Browse, Search, and Manage Files
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 ---
 
 # Browse, Search, and Manage Files
@@ -57,6 +57,8 @@ In a Markdown file tab, select a relative file link to open the file in the Work
 File and Diff read failures show a short reason and **Retry** inside their content area, keeping the file title and close action without a duplicate global error message. Retry reads the same target without adding a file tab. Files and Git list failures likewise stay in their own lists with a retry action. Unsupported or failed previews offer download instead; a binary Diff or a Diff without displayable text can open the file preview when available.
 
 Select **Download** from the file menu or preview. Keep the browser tab or separate window open until the transfer finishes. You can close the in-page preview once the download button becomes available again. Selecting the same file again during transfer does not start another download.
+
+In a separate file window, **Download started** does not mean the file has been saved. Check **Downloads** in your browser or desktop app to confirm.
 
 On desktop or mobile, open **Sessions & notifications → Notifications** to check upload and download progress, cancel a transfer, or retry a failure. The same notification updates as the transfer progresses. File notifications are marked as read and do not increase the unread count. Cancelling removes the notification. Download results remain in this browser for 24 hours unless you delete them. Reloading does not resume downloads. Check your browser’s **Downloads** list before downloading the file again.
 

@@ -3,6 +3,7 @@ import { imagePreviewLabels } from '@myagentroam/file-preview/image-labels';
 
 export const filePreviewEnUS = {
   filePreview: {
+    downloadStarted: 'Download started',
     downloadInProgress: 'This file is already downloading.',
     downloadInterrupted: 'Download interrupted. Try again.',
     loadFailed: 'Unable to load the file'

@@ -138,5 +138,9 @@ async function runDownload(
       reservation.stop();
     }
   }
-  return Promise.race([handoff.promise, run()]);
+  const result = await Promise.race([handoff.promise, run()]);
+  // Standalone windows have no notification center. Handoff does not confirm a disk save.
+  if (!task && !reservation.signal.aborted && (result === 'STARTED' || result === 'COMPLETED'))
+    showMessage(translate('filePreview.downloadStarted'), 'info');
+  return result;
 }

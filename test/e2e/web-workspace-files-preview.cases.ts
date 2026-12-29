@@ -813,6 +813,7 @@ test('Ctrl+Shift+O opens Workspace files from fuzzy results', async ({ page }) =
   const saved = popup.waitForEvent('download');
   await popup.getByRole('button', { name: '下载文件' }).click();
   const download = await saved;
+  await expect(popup.getByText('已发起下载', { exact: true })).toBeVisible();
   expect(download.suggestedFilename()).toBe('my-agent-roam.ts');
   expect(await readFile((await download.path())!, 'utf8')).toBe(previewFileResponse.file.content);
   expect(relay().descriptors.at(-1)).toMatchObject({

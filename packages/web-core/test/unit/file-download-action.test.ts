@@ -50,11 +50,24 @@ describe('Page file downloads', () => {
     expect(showMessage).toHaveBeenCalledWith(translate('filePreview.downloadInProgress'), 'info');
     vi.mocked(downloadWorkspaceFileToBrowser).mock.calls[0]![0].onStarted!();
     await expect(first).resolves.toBe('STARTED');
-    expect(showMessage).toHaveBeenCalledTimes(1);
+    expect(showMessage).toHaveBeenNthCalledWith(
+      2,
+      translate('filePreview.downloadStarted'),
+      'info'
+    );
     await expect(startFileDownload(file, transfer)).resolves.toBe('DUPLICATE');
     expect(transfer).toHaveBeenCalledOnce();
     await expect(startFileDownload(other, async () => 'COMPLETED')).resolves.toBe('COMPLETED');
-    expect(showMessage).toHaveBeenCalledTimes(2);
+    expect(showMessage).toHaveBeenNthCalledWith(
+      3,
+      translate('filePreview.downloadInProgress'),
+      'info'
+    );
+    expect(showMessage).toHaveBeenNthCalledWith(
+      4,
+      translate('filePreview.downloadStarted'),
+      'info'
+    );
     const failure = new Error('stream failed');
     gate.reject(failure);
     await vi.waitFor(() =>
@@ -70,7 +83,16 @@ describe('Page file downloads', () => {
         throw failure;
       })
     ).rejects.toBe(failure);
+    expect(showMessage).toHaveBeenCalledTimes(5);
     await expect(startFileDownload(file, async () => 'COMPLETED')).resolves.toBe('COMPLETED');
+  });
+
+  it('announces a standalone local save once without waiting for a stream', async () => {
+    await downloadResource(['image'], 'image.png', new Blob(['image']));
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+      translate('filePreview.downloadStarted'),
+      'info'
+    );
   });
 
   it('retains an admitted conversation transfer when its preview closes and releases it on cancellation', async () => {
@@ -299,6 +321,18 @@ describe('Page file downloads', () => {
       }
     }
   );
+  it('suppresses queued standalone feedback when the account changes at handoff', async () => {
+    vi.mocked(downloadWorkspaceFileToBrowser).mockImplementationOnce(async (input) => {
+      input.onStarted!();
+      clearTransfers();
+      return 'CANCELLED';
+    });
+    await startFileDownload(['workspace', 'old.pdf'], (deliver) =>
+      deliver({ fileName: 'old.pdf', size: 3, download: vi.fn() })
+    );
+    expect(showMessage).not.toHaveBeenCalled();
+  });
+
   it('releases desktop reservations on account change and ignores errors from the old stream', async () => {
     const old = Promise.withResolvers<'COMPLETED'>(),
       current = Promise.withResolvers<'COMPLETED'>();
@@ -313,6 +347,11 @@ describe('Page file downloads', () => {
       )
     ).resolves.toBe('STARTED');
     const previousSignal = vi.mocked(downloadWorkspaceFileToBrowser).mock.calls[0]![0].signal;
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+      translate('filePreview.downloadStarted'),
+      'info'
+    );
+    vi.mocked(showMessage).mockClear();
     clearTransfers();
     const next = vi.fn(() => current.promise);
     const run = startFileDownload(key, next);
