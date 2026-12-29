@@ -110,6 +110,26 @@ describe('Code Mode heredocs', () => {
     );
   });
 
+  it('passes Python regex escapes through a nested shell heredoc without JavaScript decoding', async () => {
+    const host = await fixture();
+    const ctx = context();
+    const invoke = vi.fn(async () => ({ content: 'ok' }));
+    ctx.codeMode = { tools: [execToolDefinition], invoke };
+    const script = String.raw`python3 - <<'PY'
+import re
+print(re.search(r'\b(\d+)\.\1\b', '42.42'))
+PY
+`;
+    const code = `await tools.run_command({command: <<'SH'
+${script}SH
+});`;
+    await host.executeTool({ name: 'run_code', arguments: code }, ctx);
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'run_command', arguments: { command: script } }),
+      expect.any(AbortSignal)
+    );
+  });
+
   it('runs the patch example from the tool description with literal backticks and interpolation', async () => {
     const host = await fixture();
     const ctx = context();
