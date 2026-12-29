@@ -11,7 +11,10 @@ const props = defineProps<{ backend: 'ULTRAVNC' | 'MACVNC' | 'TIGERVNC_X0' }>();
 const expanded = ref(false);
 const modifiers = computed(() => [
   { code: 'ControlLeft', keysym: 0xffe3, label: 'ctrl' },
-  { code: 'AltLeft', keysym: 0xffe9, label: props.backend === 'MACVNC' ? 'option' : 'alt' },
+  // Bundled macVNC treats XK_Alt_L as Command and XK_Mode_switch as Option.
+  props.backend === 'MACVNC'
+    ? { code: 'AltLeft', keysym: 0xff7e, label: 'option' }
+    : { code: 'AltLeft', keysym: 0xffe9, label: 'alt' },
   { code: 'ShiftLeft', keysym: 0xffe1, label: 'shift' },
   {
     code: 'MetaLeft',

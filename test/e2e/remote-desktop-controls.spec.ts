@@ -414,7 +414,7 @@ for (const [backend, presets] of Object.entries({
   TIGERVNC_X0: { 'Alt+Tab': [0xffe9, 0xff09], Super: [0xffeb], 'Alt+F2': [0xffe9, 0xffbf] },
   MACVNC: {
     '⌘+Tab': [0xffeb, 0xff09],
-    '⌘+Option+Esc': [0xffeb, 0xffe9, 0xff1b],
+    '⌘+Option+Esc': [0xffeb, 0xff7e, 0xff1b],
     '⌘+Space': [0xffeb, 32]
   }
 }))
@@ -456,3 +456,24 @@ for (const [backend, presets] of Object.entries({
       .poll(() => page.evaluate(() => window.desktopControls.keyEvents))
       .toEqual([...expected, [1, 0xff1b], [0, 0xff1b]]);
   });
+
+test('custom MACVNC Option sends Mode_switch without Command', async ({ page }) => {
+  await page.goto(`${realServer.url}remote-desktop-controls.html?realRfb&backend=MACVNC`);
+  await page.waitForFunction(() => window.desktopControls?.rfbReady);
+  await page.evaluate(() => window.desktopControls.paint());
+  await page.getByTestId('desktop-control').click();
+  await page.getByTestId('desktop-keyboard').click();
+  await page.getByTestId('desktop-custom').click();
+  const option = page.getByRole('button', { name: 'Option', exact: true });
+  await option.click();
+  await page.getByTestId('desktop-send-key').click();
+  await expect
+    .poll(() => page.evaluate(() => window.desktopControls.keyEvents))
+    .toEqual([
+      [1, 0xff7e],
+      [1, 0xff1b],
+      [0, 0xff1b],
+      [0, 0xff7e]
+    ]);
+  await expect(option).toHaveAttribute('aria-pressed', 'false');
+});
