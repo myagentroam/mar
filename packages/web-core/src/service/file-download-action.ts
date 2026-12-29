@@ -1,4 +1,5 @@
 import { downloadWorkspaceFileToBrowser } from './workspace-direct-download-stream-service.js';
+import { saveBrowserResource, type BrowserResource } from './browser-resource-download.js';
 import { shareFromPreview } from './preview-file-share.js';
 import type { WorkspaceDownloadSink } from './workspace-download-stream.js';
 import {
@@ -31,14 +32,35 @@ export async function startFileDownload(
   options?: TransferOptions
 ): Promise<'STARTED' | 'DUPLICATE' | 'FAILED' | TransferResult> {
   if (options?.sharePreview) return shareFromPreview(options.sharePreview, options.name, transfer);
+  return runDownload(identity, transfer, options);
+}
+
+export function downloadResource(
+  identity: readonly unknown[],
+  name: string,
+  source: BrowserResource
+) {
+  return runDownload(identity, { name, source }).catch((error: unknown) => {
+    // Standalone pages have no notification owner.
+    showMessage(errorMessage(error, translate('filePreview.downloadInterrupted')), 'error', error);
+    return 'FAILED' as const;
+  });
+}
+
+// Both Node streams and browser resources share one reservation and notification lifetime.
+async function runDownload(
+  identity: readonly unknown[],
+  transfer: Transfer | { name: string; source: BrowserResource },
+  options?: TransferOptions
+): Promise<'STARTED' | 'DUPLICATE' | 'FAILED' | TransferResult> {
   const key = JSON.stringify(identity);
   if (isDownloading(key)) {
     if (!downloads.value.some((task) => task.key === key))
       showMessage(translate('filePreview.downloadInProgress'), 'info');
     return 'DUPLICATE';
   }
-  const task =
-    options && beginTransfer(key, options, () => startFileDownload(identity, transfer, options));
+  const notice = typeof transfer === 'function' ? options : transfer;
+  const task = notice && beginTransfer(key, notice, () => runDownload(identity, transfer, options));
   // Workbench rows outlive preview controls; standalone downloads retain source ownership.
   const owner = task?.controller.signal;
   const reservation = reserveDownload(key, task);
@@ -85,7 +107,12 @@ export async function startFileDownload(
   };
   async function run() {
     try {
-      const result = await transfer(deliver, owner);
+      let result: TransferResult;
+      if (typeof transfer === 'function') result = await transfer(deliver, owner);
+      else {
+        await saveBrowserResource(transfer.source, transfer.name, reservation.signal, task);
+        result = 'COMPLETED';
+      }
       if (!reservation.current()) return 'CANCELLED' as const;
       if (task) {
         if (task.controller.signal.aborted) return 'CANCELLED' as const;

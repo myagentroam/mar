@@ -2,17 +2,27 @@ import { effectScope, ref } from 'vue';
 import {
   mountFileTransfers,
   downloads,
+  dismissTransfer,
   clearTransfers
 } from '../../src/service/mobile-file-transfer.js';
+import { downloadDiffContent } from '../../src/service/diff-download.js';
+import { triggerBrowserFileDownload } from '../../src/service/workspace-direct-object-url-service.js';
 import { workspaceFileReader } from '../../src/service/workspace-direct-file-read-service.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { startFileDownload, type Deliver } from '../../src/service/file-download-action.js';
+import {
+  downloadResource,
+  startFileDownload,
+  type Deliver
+} from '../../src/service/file-download-action.js';
 import { showMessage, showPendingMessage } from '../../src/service/message-feedback-service.js';
 import { translate } from '../../src/service/locale-preference-service.js';
 import { createConversationFileDownloadService } from '../../src/service/conversation-file-download-service.js';
 import { downloadWorkspaceFileToBrowser } from '../../src/service/workspace-direct-download-stream-service.js';
 import { createScopedHttpService } from '../../src/service/scoped-http-service.js';
 
+vi.mock('../../src/service/workspace-direct-object-url-service.js', () => ({
+  triggerBrowserFileDownload: vi.fn()
+}));
 vi.mock('../../src/service/message-feedback-service.js', () => ({
   showMessage: vi.fn(),
   showPendingMessage: vi.fn()
@@ -127,6 +137,106 @@ describe('Page file downloads', () => {
       ).resolves.toBe('DUPLICATE');
     } finally {
       finish.resolve('COMPLETED');
+    }
+  });
+  it.each([
+    ['a login page', 200, 'text/html', '<html>Login</html>'],
+    ['an empty archive', 200, 'application/zip', ''],
+    ['a partial archive', 206, 'application/zip', 'partial']
+  ] as const)('rejects %s before browser delivery', async (_, status, type, body) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, { status, headers: { 'Content-Type': type } }))
+    );
+    vi.mocked(triggerBrowserFileDownload).mockClear();
+    try {
+      await expect(
+        downloadResource(['draft'], 'draft.zip', { url: '/draft', accept: 'application/zip' })
+      ).resolves.toBe('FAILED');
+      expect(triggerBrowserFileDownload).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('tracks HTTP bytes, retries the original snapshot and cancels before browser delivery', async () => {
+    const scope = effectScope();
+    const recordDownload = vi.fn();
+    scope.run(() =>
+      mountFileTransfers(ref('user'), ref(false), { recordDownload, notifications: ref([]) })
+    );
+    const url = '/snapshots/first/source';
+    const start = () =>
+      downloadResource(['mini-app', url], 'mini-app.zip', { url, accept: 'application/zip' });
+    const stream = new TransformStream<Uint8Array, Uint8Array>();
+    const writer = stream.writable.getWriter();
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(stream.readable, {
+          headers: { 'Content-Length': '3', 'Content-Type': 'application/zip' }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response('zip', {
+          headers: {
+            'Content-Type': 'application/zip',
+            'Content-Encoding': 'gzip',
+            'Content-Length': '23'
+          }
+        })
+      )
+      .mockImplementationOnce(
+        (_url, { signal }) =>
+          new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)))
+      );
+    vi.stubGlobal('fetch', request);
+    vi.mocked(triggerBrowserFileDownload).mockClear();
+    try {
+      const running = start();
+      const task = downloads.value[0]!;
+      await expect(start()).resolves.toBe('DUPLICATE');
+      await writer.write(new Uint8Array([1]));
+      expect(task).toMatchObject({ size: 3, receivedBytes: 1 });
+      await writer.close();
+      await expect(running).resolves.toBe('FAILED');
+      expect(triggerBrowserFileDownload).not.toHaveBeenCalled();
+      await expect(task.retry()).resolves.toBe('COMPLETED');
+      expect(request.mock.calls.map(([path]) => path)).toEqual([url, url]);
+      expect(recordDownload).toHaveBeenLastCalledWith({
+        id: task.id,
+        name: 'mini-app.zip',
+        status: 'done'
+      });
+      const cancelled = start();
+      dismissTransfer(downloads.value[0]!);
+      await expect(cancelled).resolves.toBe('CANCELLED');
+      expect(downloads.value).toHaveLength(0);
+      expect(triggerBrowserFileDownload).toHaveBeenCalledOnce();
+      expect(showMessage).not.toHaveBeenCalled();
+    } finally {
+      scope.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+  it('hands off the original local image and diff text without fetching a preview URL', async () => {
+    const scope = effectScope();
+    const recordDownload = vi.fn();
+    scope.run(() =>
+      mountFileTransfers(ref('user'), ref(false), { recordDownload, notifications: ref([]) })
+    );
+    const create = vi.spyOn(URL, 'createObjectURL');
+    const image = new Blob(['image']);
+    try {
+      await downloadResource(['image', 'blob:preview'], 'photo.png', image);
+      expect(create).toHaveBeenCalledWith(image);
+      await downloadDiffContent('一', 'dir/file.ts', 1);
+      expect(await (create.mock.calls.at(-1)![0] as Blob).text()).toBe('一');
+      expect(recordDownload).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: 'file.ts.diff', status: 'done' })
+      );
+    } finally {
+      create.mockRestore();
+      scope.stop();
     }
   });
   it.each(['quick', 'preparing', 'streaming'])(

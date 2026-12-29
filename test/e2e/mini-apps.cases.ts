@@ -506,10 +506,21 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(dialog.locator('input[type=password]')).toHaveValue('');
   await dialog.getByRole('button', { name: '取消' }).click();
   const controls = manager.getByRole('row').filter({ hasText: 'Controls' });
-  const chooser = page.waitForEvent('filechooser');
   const details = page.getByRole('dialog', { name: '应用详情' });
   await controls.getByRole('button', { name: 'Controls', exact: true }).press('Enter');
+  async function exportDraft(surface: typeof details) {
+    const saved = page.waitForEvent('download');
+    await surface.getByRole('button', { name: '下载 ZIP' }).click();
+    const download = await saved;
+    expect(download.suggestedFilename()).toBe('mini-app.zip');
+    expect(await download.failure()).toBeNull();
+    const preview = surface.locator('.activity-preview:visible');
+    await expect(preview).toContainText('传输完成');
+    await expect(preview).toContainText('mini-app.zip');
+  }
+  await exportDraft(details);
   await details.getByRole('button', { name: '更新 ZIP' }).click();
+  const chooser = page.waitForEvent('filechooser');
   await dialog.getByRole('button', { name: '选择 ZIP 文件' }).click();
   await (
     await chooser
@@ -521,7 +532,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
       ['app.json', JSON.stringify({ name: 'Separate draft' })]
     ])
   });
-  await expect(dialog.getByRole('link', { name: '下载 ZIP' })).toBeVisible();
+  await exportDraft(dialog.filter({ hasText: '另存为新应用' }));
   await dialog.getByRole('button', { name: '另存为新应用' }).click();
   await expect(manager.getByRole('row').filter({ hasText: 'Separate draft' })).toBeVisible();
   await expect(controls).toBeVisible();

@@ -9,17 +9,6 @@ const props = defineProps<{
   quoteTarget?: ComposerQuoteTarget | undefined;
 }>();
 const emit = defineEmits<{ openSource: [path: string]; error: [error: unknown] }>();
-
-function download(diff: unknown, path: string): void {
-  const text = (diff as { text?: string } | undefined)?.text;
-  if (typeof text !== 'string') return;
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${path.split('/').at(-1) ?? 'changes'}.diff`;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
 </script>
 
 <template>
@@ -44,7 +33,6 @@ function download(diff: unknown, path: string): void {
         @quoted="requestCloseAll"
         @edit="emit('openSource', tab.path)"
         @load-error="emit('error', $event)"
-        @download="download($event, tab.path)"
       />
     </template>
   </WorkspaceFileTabs>

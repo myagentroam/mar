@@ -384,25 +384,6 @@ function closeWorkspaceFileTabs(ids: readonly number[]): void {
 
 const activateWorkspaceFileTab = fileWorkbench.activateTab;
 
-function downloadDiffContent(diff: unknown, path: string): void {
-  const text =
-    typeof diff === 'object' &&
-    diff !== null &&
-    typeof (diff as { readonly text?: unknown }).text === 'string'
-      ? (diff as { readonly text: string }).text
-      : typeof diff === 'object' &&
-          diff !== null &&
-          typeof (diff as { readonly summary?: unknown }).summary === 'string'
-        ? (diff as { readonly summary: string }).summary
-        : translate('generated.workspaceInspector.gitDiffHasNoDownloadableTextContent');
-  const blobUrl = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
-  const anchor = document.createElement('a');
-  anchor.href = blobUrl;
-  anchor.download = `${path.split('/').at(-1) ?? 'changes'}.diff`;
-  anchor.click();
-  URL.revokeObjectURL(blobUrl);
-}
-
 const openWorktreeDiffText = fileWorkbench.openWorktreeDiffText;
 
 function openDiffEditor(tab: WorkspaceFileTab): void {
@@ -617,7 +598,6 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
         :tab="tab"
         @close="requestClose"
         @quoted="requestCloseAll"
-        @download="downloadDiffContent($event, tab.path)"
         @edit="openDiffEditor(tab)"
         @move-file="moveDiffFile(tab, $event)"
         @preview="previewDiffFile(tab, $event)"

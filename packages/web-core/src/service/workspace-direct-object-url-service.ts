@@ -44,14 +44,28 @@ export function revokeWorkspaceDirectObjectUrl(url: string): void {
   void remove();
 }
 
-export function triggerBrowserFileDownload(url: string, fileName: string): void {
+/** Takes ownership of the download URL, including cancelled and failed handoffs. */
+export function triggerBrowserFileDownload(
+  url: string,
+  fileName: string,
+  signal?: AbortSignal
+): void {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
   anchor.style.display = 'none';
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
+  try {
+    signal?.throwIfAborted();
+    document.body.append(anchor);
+    anchor.click();
+    // The browser can resolve the URL after the click task, even if the preview closes.
+    setTimeout(() => revokeWorkspaceDirectObjectUrl(url), 60_000);
+  } catch (error) {
+    revokeWorkspaceDirectObjectUrl(url);
+    throw error;
+  } finally {
+    anchor.remove();
+  }
 }
 
 /** Owns streamed previews and cross-window locks until URL revocation or page destruction. */

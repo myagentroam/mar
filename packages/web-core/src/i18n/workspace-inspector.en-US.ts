@@ -29,7 +29,6 @@ export const workspaceInspectorEnUS = {
       fileOperation: 'file operation',
       movingFile: 'moving file',
       fileDownload: 'file download',
-      gitDiffHasNoDownloadableTextContent: 'Git Diff has no downloadable text content',
       commitFiles: 'commit files',
       historicalFileDiff: 'historical file Diff',
       fileDiff: 'file Diff',

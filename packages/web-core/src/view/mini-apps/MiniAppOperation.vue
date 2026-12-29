@@ -158,7 +158,9 @@ async function submit(asNew = false) {
         >
         <template v-if="replace && app"
           ><p>{{ t('miniApps.replacePrompt') }}</p>
-          <a :href="catalog.source(app)" download>{{ t('miniApps.export') }}</a></template
+          <MarButton icon="download" @click="catalog.download(app)">{{
+            t('miniApps.export')
+          }}</MarButton></template
         >
       </template>
       <div v-if="failure" role="alert">

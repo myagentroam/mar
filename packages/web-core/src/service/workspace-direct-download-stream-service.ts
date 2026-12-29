@@ -2,7 +2,6 @@ import { createUuid } from '../util/uuid.js';
 import type { WorkspaceDownloadSink } from './workspace-download-stream.js';
 import {
   readWorkspaceFileObjectUrl,
-  revokeWorkspaceDirectObjectUrl,
   triggerBrowserFileDownload
 } from './workspace-direct-object-url-service.js';
 
@@ -39,16 +38,8 @@ export async function downloadWorkspaceFileToBrowser(input: {
   const url = await readWorkspaceFileObjectUrl(input.fileName, input.signal, (sink) =>
     input.download(sink, input.signal)
   );
-  try {
-    input.signal?.throwIfAborted();
-    triggerBrowserFileDownload(url, input.fileName);
-    // The browser may resolve the object URL after the anchor's click task.
-    setTimeout(() => revokeWorkspaceDirectObjectUrl(url), 60_000);
-    return 'COMPLETED';
-  } catch (error) {
-    revokeWorkspaceDirectObjectUrl(url);
-    throw error;
-  }
+  triggerBrowserFileDownload(url, input.fileName, input.signal);
+  return 'COMPLETED';
 }
 
 export interface WorkspaceDirectDownloadStream {

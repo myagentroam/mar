@@ -73,6 +73,11 @@ for (const theme of ['light', 'dark']) {
             path: testInfo.outputPath(`state-${scene.id}-${theme}-${width}.png`),
             animations: 'disabled'
           });
+          if (scene.id === 'empty-diff' || scene.id === 'diff-missing') {
+            await page.getByRole('button', { name: 'More file actions' }).click();
+            await expect(page.getByRole('menuitem', { name: 'Download diff' })).toBeDisabled();
+            await page.keyboard.press('Escape');
+          }
           await action.click();
           if (scene.signal === 'retry')
             await expect(page.locator('html')).toHaveAttribute('data-diff-retries', '1');

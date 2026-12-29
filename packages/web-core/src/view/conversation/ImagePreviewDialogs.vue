@@ -7,7 +7,7 @@ import FilePreviewState from '../workspace/FilePreviewState.vue';
 import { filePreviewErrorSummary } from '../../util/error-presentation.js';
 import FilePreviewSurface from '../workspace/FilePreviewSurface.vue';
 import WorkspaceFormatFilePage from '../workspace/WorkspaceFormatFilePage.vue';
-import { triggerBrowserFileDownload } from '../../service/workspace-direct-object-url-service.js';
+import { downloadResource } from '../../service/file-download-action.js';
 
 const props = defineProps<{
   readonly attachmentOpen: boolean;
@@ -64,7 +64,14 @@ async function download(): Promise<void> {
     } finally {
       downloading.value = false;
     }
-  } else triggerBrowserFileDownload(source.value, title.value);
+  } else {
+    const url = source.value;
+    await downloadResource(
+      ['image', url],
+      title.value,
+      props.conversationOpen ? { url, accept: 'image/*' } : props.attachment!.file
+    );
+  }
 }
 async function close(): Promise<void> {
   if (closing.value) return;

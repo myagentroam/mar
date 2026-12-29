@@ -54,7 +54,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   quoted: [];
-  download: [];
+  download: [text: string];
   moveFile: [direction: -1 | 1];
   preview: [];
   edit: [];
@@ -111,10 +111,15 @@ const value = computed(() =>
       })
     : undefined
 );
+const diffText = computed(() => {
+  const { text, summary } = value.value ?? {};
+  return typeof text === 'string' ? text : typeof summary === 'string' ? summary : '';
+});
+const canDownload = computed(() => !props.loading && !props.loadFailed && !!diffText.value);
 const projectedDiff = computed(() => {
-  const { text, summary, afterText, afterTruncated } = value.value ?? {};
+  const { afterText, afterTruncated } = value.value ?? {};
   return projectCodeDiff({
-    text: typeof text === 'string' ? text : typeof summary === 'string' ? summary : '',
+    text: diffText.value,
     ...(typeof afterText === 'string' ? { afterText } : {}),
     afterTruncated: afterTruncated === true
   });
@@ -784,7 +789,7 @@ defineExpose({
       <MarDropdownItem v-if="findAvailable" icon="search" @click="openInternalFind">
         {{ translate('inlineFind.label') }}
       </MarDropdownItem>
-      <MarDropdownItem icon="download" @click="emit('download')">
+      <MarDropdownItem icon="download" :disabled="!canDownload" @click="emit('download', diffText)">
         {{ translate('generated.gitDiffViewer.downloadDiff') }}
       </MarDropdownItem>
       <MarDropdownItem icon="refresh" @click="reloadDiff">
@@ -897,9 +902,13 @@ defineExpose({
                   >{{ translate('generated.gitDiffViewer.nextChange') }}</MarDropdownItem
                 >
               </template>
-              <MarDropdownItem divided icon="download" @click="emit('download')">{{
-                translate('generated.gitDiffViewer.downloadDiff')
-              }}</MarDropdownItem>
+              <MarDropdownItem
+                divided
+                icon="download"
+                :disabled="!canDownload"
+                @click="emit('download', diffText)"
+                >{{ translate('generated.gitDiffViewer.downloadDiff') }}</MarDropdownItem
+              >
             </MarDropdownMenu>
           </template>
         </MarDropdown>

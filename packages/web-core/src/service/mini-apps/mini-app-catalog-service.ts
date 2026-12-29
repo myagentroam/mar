@@ -1,3 +1,4 @@
+import { downloadResource } from '../file-download-action.js';
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
 import {
@@ -305,7 +306,13 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     async preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
       return requestMiniAppPreview(http, app.appId, app.draftSnapshotId, surface);
     },
-    source,
+    download(app: MiniAppSummary) {
+      const url = source(app);
+      return downloadResource(['mini-app', url], 'mini-app.zip', {
+        url,
+        accept: 'application/zip'
+      });
+    },
     async draftFile(app: MiniAppSummary) {
       const bytes = await http.request<ArrayBuffer>(source(app), { responseType: 'arrayBuffer' });
       return new File([bytes], (app.draft.name ?? app.appId) + '.zip', { type: 'application/zip' });

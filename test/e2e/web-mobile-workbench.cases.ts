@@ -989,7 +989,11 @@ test('Mobile Workbench keeps one conversation surface and opens sessions, files,
   await expect(diffActions.getByRole('button')).toHaveCount(1);
   await diffActions.getByRole('button', { name: '展开文件工具栏' }).click();
   await diffActions.getByRole('button', { name: '更多文件操作' }).click();
-  await expect(diffActions.getByRole('menuitem', { name: '下载 Diff' })).toBeVisible();
+  const savedDiff = page.waitForEvent('download');
+  await diffActions.getByRole('menuitem', { name: '下载 Diff' }).click();
+  expect((await savedDiff).suggestedFilename()).toBe('main.ts.diff');
+  await expect(diff.locator('.activity-preview')).toContainText('传输完成');
+  await diffActions.getByRole('button', { name: '更多文件操作' }).click();
   await diffActions.getByRole('menuitem', { name: '文件内查找' }).click();
   await expect(diff.getByRole('search', { name: '文件内查找' })).toBeVisible();
   await diff.getByRole('button', { name: '关闭查找' }).click();

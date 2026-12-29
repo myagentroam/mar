@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 ---
 
 # MAR Mini Apps
@@ -57,6 +57,8 @@ On upgrade, apps previously published to **Organization members** become availab
 Losing your last access right clears your share links, linked chat, and personal keys. Regain access within 30 days to recover retained data and non-sensitive preferences. You must re-enter keys, link the chat again, and create new links.
 
 Under **Admin → MAR Mini Apps**, click the row or focus the app name and press Enter to open **App details**. On narrow screens, swipe horizontally within the table to see more columns and actions. Managers can preview drafts even before publication or with personal access turned off.
+
+Select **Download ZIP** in the app details or the overwrite prompt to back up the current draft. Open **Sessions & notifications → Notifications** to check progress, cancel, or retry. After the transfer finishes, check the downloads list in your browser or desktop app to make sure `mini-app.zip` was saved before you overwrite the draft.
 
 If you have unpublished changes, download the draft first or choose **Save as new app** to keep it. Before handing off a personal draft, check the code and assets for secrets or other private content.
 

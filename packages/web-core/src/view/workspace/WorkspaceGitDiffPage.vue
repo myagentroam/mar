@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { downloadDiffContent } from '../../service/diff-download.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { filePreviewErrorSummary } from '../../util/error-presentation.js';
@@ -19,7 +20,6 @@ const emit = defineEmits<{
   viewed: [];
   close: [];
   quoted: [];
-  download: [diff: unknown];
   moveFile: [direction: -1 | 1];
   preview: [diff: unknown];
   edit: [];
@@ -124,7 +124,7 @@ defineExpose({
     "
     @close="emit('close')"
     @quoted="emit('quoted')"
-    @download="emit('download', diff)"
+    @download="downloadDiffContent($event, props.tab.path, props.tab.id)"
     @edit="emit('edit')"
     @move-file="emit('moveFile', $event)"
     @navigate-file="emit('navigateFile', $event)"

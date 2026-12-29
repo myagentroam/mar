@@ -46,12 +46,6 @@ function openGrants(app: MiniAppSummary) {
 }
 const catalog = useMiniAppCatalog();
 const navigation = inject(settingsNavigationKey, undefined);
-function download(app: MiniAppSummary) {
-  const link = document.createElement('a');
-  link.href = catalog.source(app);
-  link.download = '';
-  link.click();
-}
 async function preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
   const win = window.open('about:blank', '_blank');
   if (!win) {
@@ -407,7 +401,7 @@ function canPublish(app: MiniAppSummary) {
               @click="settings = { app: detail.app, draft: false, defaults: true }"
               >{{ t('miniApps.defaults') }}</MarButton
             >
-            <MarButton icon="download" @click="download(detail.app)">{{
+            <MarButton icon="download" @click="catalog.download(detail.app)">{{
               t('miniApps.export')
             }}</MarButton>
             <MarButton

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { expect, test, type Locator } from '@playwright/test';
@@ -758,7 +759,8 @@ test('Download uses the original image without switching the preview', async ({ 
   await dialog.getByRole('button', { name: 'Download file' }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('full.png');
-  expect(new URL(saved.url()).searchParams.has('maxWidth')).toBe(false);
+  expect(new URL(requests.at(-1)!, imageOrigin).searchParams.has('maxWidth')).toBe(false);
+  expect(await readFile(await saved.path())).toEqual(full);
   await expect(original).toBeVisible();
   await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 2560);
 });
