@@ -119,7 +119,7 @@ export function preferences() {
       else if (main) place(win.getBounds());
       if (previous?.maximized) {
         if (process.platform === 'win32' && !win.isVisible())
-          restoreMaximized(win, () => screen.getDisplayMatching(win.getBounds()).scaleFactor);
+          restoreMaximized(win, () => screen.getDisplayMatching(win.getBounds()).scaleFactor, main);
         else if (win.isVisible()) win.maximize();
         else win.once('show', () => win.maximize());
       }

@@ -584,8 +584,11 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
         webFrame,
         contextBridge: { exposeInMainWorld() {} },
         ipcRenderer: {
-          send() {},
+          send(channel, ...args) {
+            if (channel === 'desktop:painted') window.painted = args;
+          },
           on(channel, fn) {
+            if (channel === 'desktop:restore') window.restore = (w, h) => fn({}, w, h);
             if (channel === 'desktop:caption')
               window.caption = (height, zoom) => fn({}, height, zoom);
           }
@@ -607,6 +610,23 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
   );
   await page.addStyleTag({ content: styles.replace(/^@import .*;$/gm, '') });
   await page.evaluate(() => document.documentElement.classList.add('console-ui'));
+  await page.setViewportSize({ width: 1458, height: 865 });
+  await page.evaluate(() => window.restore(1920 * devicePixelRatio, 1032 * devicePixelRatio));
+  await page.setViewportSize({ width: 1920, height: 1032 });
+  await expect.poll(() => page.evaluate(() => window.painted)).toEqual([3360, 1806]);
+  // A zoom change can invalidate the first matching viewport before the next paint.
+  const stale = await page.evaluate(async () => {
+    const original = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    window.painted = undefined;
+    window.restore(1920 * devicePixelRatio, 1032 * devicePixelRatio);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1458 });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    Object.defineProperty(window, 'innerWidth', original);
+    window.dispatchEvent(new Event('resize'));
+    return window.painted;
+  });
+  assert.equal(stale, undefined);
+  await expect.poll(() => page.evaluate(() => window.painted)).toEqual([3360, 1806]);
   for (const [width, height] of [
     [1566, 985],
     [1920, 1032],
