@@ -10,23 +10,23 @@ afterEach(cleanupCoreFixtures);
 
 describe('Core structured Prompt composition', () => {
   it.each([
-    ['run', [], '0af0c6082fcf2895f3c922fd4695b94119ad2ff242a1c6868fcb462d0a3d318a'],
+    ['run', [], '0e1ede9644f720e310fd8e4b1be5ccfed84d2795a2ea0b6ca81f82607cca6df8'],
     [
       'run',
       ['read', 'run_command', 'skill'],
-      '15f0afd0bdebfbec92449f6cd519e3ee5d9380791c17e5ad7500a47bba1d5f76'
+      'ae9e50a1be7b72d91e8797b84b5d506381d7e1edc9d212d45626079d8f8c1d0d'
     ],
-    ['plan', [], '5f52540558139fe6b3a240ae3489244827a1a4185cfaff8a9430f92930501dc3'],
+    ['plan', [], 'fd444da003593e6d1a89edecb07e726ffa24b864f3c917d875e8d324b0afa526'],
     [
       'plan',
       ['read', 'run_command', 'skill'],
-      'c77e16d047dfb0557577c197b8170f38e81c0c09f3e60471e98c8d6377c18f2b'
+      'e0ca46743a17d554fe85af04e7972bbe83b73968950bbeaa1a19ce16b33697d6'
     ],
-    ['compact', [], 'c3a75635bfc0e14e10d6fd83a492958cd7e3770812d61c1999962eea99065325'],
+    ['compact', [], '78b22d011856f3cdecacecd1067b38c04e40c8314830a6d5fca6ee5d64899276'],
     [
       'compact',
       ['read', 'run_command', 'skill'],
-      'c3a75635bfc0e14e10d6fd83a492958cd7e3770812d61c1999962eea99065325'
+      '78b22d011856f3cdecacecd1067b38c04e40c8314830a6d5fca6ee5d64899276'
     ]
   ] as const)('preserves the current %s Prompt bytes (%j)', (mode, tools, digest) => {
     const input = {
@@ -160,7 +160,7 @@ describe('Core structured Prompt composition', () => {
       const compactRequest = f.adapter.requests.find((request) => request.toolChoice === 'none');
       expect(compactRequest?.system).toBe(f.adapter.requests[0]!.system);
       expect(compactRequest?.system).toContain(
-        'In user-facing conversations, not during context compaction'
+        '# Progress communication\nKeep the user informed during extended work.'
       );
       expect(compactRequest?.messages.at(-1)).toMatchObject({
         contextKind: 'compact_control',

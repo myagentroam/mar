@@ -735,7 +735,9 @@ describe('Contextual prompt state', () => {
         authority: 'instruction',
         operation: 'replace'
       });
-      expect(interaction?.content).toContain('not during context compaction');
+      expect(interaction?.content).toContain(
+        '# Progress communication\nKeep the user informed during extended work.'
+      );
       for (const request of native) {
         expect(
           request.messages.find((message) => message.contextualBlock?.id === interactionId)

@@ -1,3 +1,4 @@
+import { receivedUserText } from './support/model-context.js';
 import { execFile, spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -1129,7 +1130,12 @@ describe('maragent CLI', () => {
       reasoning: { effort: 'high', summary: 'auto' }
     });
     expect(reasoningRequest?.input).toEqual(
-      expect.arrayContaining([{ role: 'user', content: 'Inspect the current task' }])
+      expect.arrayContaining([
+        {
+          role: 'user',
+          content: expect.stringMatching(receivedUserText('Inspect the current task'))
+        }
+      ])
     );
     expect(JSON.stringify(reasoningRequest?.input)).not.toContain('--reasoning-effort');
     expect(JSON.stringify(reasoningRequest?.input)).not.toContain('--access');

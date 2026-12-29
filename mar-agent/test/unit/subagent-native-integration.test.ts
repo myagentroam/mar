@@ -173,7 +173,7 @@ it('keeps native terminal consumption independent from automatic model collectio
         (message) => message.role === 'user' && message.content === 'model wait'
       );
       return modelWait && !request.messages.some((message) => message.role === 'tool')
-        ? call('agent_wait', { agentId, waitMs: 1 })
+        ? call('agent_wait', { agentIds: [agentId], waitMs: 1 })
         : answer();
     }
   );
@@ -194,8 +194,13 @@ it('keeps native terminal consumption independent from automatic model collectio
   );
   expect(wait).toMatchObject({ type: 'tool.completed' });
   if (wait?.type !== 'tool.completed') throw new Error('Missing model wait result');
-  expect(JSON.parse(wait.summary)).toMatchObject({ agentId, status: 'completed' });
-  expect(JSON.parse(wait.summary)).not.toHaveProperty('summary');
+  const modelResult = JSON.parse(wait.summary);
+  expect(modelResult).toMatchObject({
+    agents: [{ agentId, status: 'SUCCEEDED', waitOutcome: 'completion' }],
+    pendingAgentIds: []
+  });
+  expect(modelResult.agents[0]).not.toHaveProperty('summary');
+  expect(modelResult).not.toHaveProperty('summary');
   expect(await second.wait({ agentId, untilSettled: true })).toMatchObject({
     status: 'completed',
     summary: 'done'

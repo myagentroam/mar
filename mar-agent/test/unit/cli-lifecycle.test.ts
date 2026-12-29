@@ -1,3 +1,4 @@
+import { receivedUserText } from './support/model-context.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type ServerResponse } from 'node:http';
@@ -147,7 +148,9 @@ describe('CLI title control and lifecycle', () => {
     expect(requests).toHaveLength(1);
     expect(JSON.stringify(requests[0])).not.toContain('--no-auto-title');
     expect(requests[0]?.input).toEqual(
-      expect.arrayContaining([{ role: 'user', content: 'Reply OK.' }])
+      expect.arrayContaining([
+        { role: 'user', content: expect.stringMatching(receivedUserText('Reply OK.')) }
+      ])
     );
     const usage = events(result.stdout).filter((event) => event.type === 'model.usage');
     expect(usage).toContainEqual(
