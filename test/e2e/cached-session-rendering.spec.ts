@@ -59,12 +59,13 @@ for (const [width, itemsPerSegment, running] of [
       })
     );
     const checkTabs = width === 1280 && itemsPerSegment === 200;
+    const checkActivity = width === 1280 && running;
     await page.route('**/api/workspaces?nodeId=node-1', (route) =>
       route.fulfill({
         json: {
           workspaces: [
             { id: 'workspace-1', displayName: 'Workspace A', path: '/project', kind: 'DIRECTORY' },
-            ...(checkTabs
+            ...(checkTabs || checkActivity
               ? [
                   {
                     id: 'workspace-2',
@@ -539,10 +540,32 @@ for (const [width, itemsPerSegment, running] of [
       if (width < 768) await openSessionList.click();
       await otherRow.locator('.session-link').click();
       await expect(latest('other', generation)).toBeInViewport();
-      if (cycle === 2) cachedRunFinished = true;
+      if (cycle === 2) {
+        if (checkActivity) {
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+          await page.addStyleTag({
+            content: '.working-leave-active { transition-duration: 4s !important; }'
+          });
+        }
+        cachedRunFinished = true;
+      }
       if (width < 768) await openSessionList.click();
       await cachedRow.locator('.session-link').click();
       await expect(latest('cached', generation)).toBeInViewport();
+    }
+    if (checkActivity) {
+      // Finishing a real run still animates. Switching panes mid-leave must not
+      // let that transition clear the next session's running badge.
+      await expect(activity).toHaveClass(/working-leave-active/);
+      const outgoing = await activity.elementHandle();
+      await otherRow.locator('.session-link').click();
+      await expect(activity.getByRole('status')).toHaveText(knownActivity);
+      await outgoing!.evaluate((element) => {
+        for (const propertyName of ['margin-block-start', 'opacity'])
+          element.dispatchEvent(new TransitionEvent('transitionend', { propertyName }));
+      });
+      await expect(activity.getByRole('status')).toHaveText(knownActivity);
+      await cachedRow.locator('.session-link').click();
     }
     if (running) {
       await expect(activity).toHaveCount(0);
@@ -604,6 +627,62 @@ for (const [width, itemsPerSegment, running] of [
       await editor.press('Control+Enter');
       expect(sends).toHaveLength(4);
     }
+    if (checkActivity || checkTabs) {
+      if (checkActivity) {
+        await otherRow.locator('.session-link').click();
+        await expect(activity).toBeVisible();
+      }
+      await page.route('**/api/workspaces/workspace-2/files?*', (route) =>
+        route.fulfill({ json: { entries: [] } })
+      );
+    }
+    if (checkActivity) {
+      // Record transient DOM states too: a settled screenshot misses a one-frame spinner.
+      const flashes = await page.evaluateHandle(() => {
+        const seen = new Set<string>();
+        const observer = new MutationObserver((records) => {
+          for (const record of records) {
+            for (const node of record.addedNodes) {
+              if (
+                node instanceof Element &&
+                node.matches('.conversation-loading-initial, .conversation-sidebar .watch-status')
+              )
+                seen.add(node.className);
+            }
+            if (
+              record.type === 'attributes' &&
+              record.target instanceof Element &&
+              record.target.matches('.composer-working') &&
+              /working-(enter|leave)/.test(record.oldValue ?? '')
+            )
+              seen.add('activity transition');
+          }
+        });
+        observer.observe(document.body, {
+          subtree: true,
+          childList: true,
+          attributeFilter: ['class'],
+          attributeOldValue: true
+        });
+        return { seen, observer };
+      });
+      await page.getByRole('button', { name: 'Workspace B', exact: true }).click();
+      await expect(activity).toHaveCount(0);
+      await expect(page.locator('.conversation-sidebar .sidebar-empty')).toBeVisible();
+      await flashes.evaluate(({ seen }) => seen.clear());
+      await page.getByRole('tab', { name: /Workspace A/ }).click();
+      await expect(activity).toBeVisible();
+      await expect(otherRow).toBeVisible();
+      await page.getByRole('tab', { name: /Workspace B/ }).click();
+      await expect(activity).toHaveCount(0);
+      await expect(page.locator('.conversation-sidebar .sidebar-empty')).toBeVisible();
+      expect(
+        await flashes.evaluate(({ seen, observer }) => {
+          observer.disconnect();
+          return [...seen];
+        })
+      ).toEqual([]);
+    }
     if (checkTabs) {
       const region = page.locator('.conversation-scroll');
       const measure = () =>
@@ -625,9 +704,6 @@ for (const [width, itemsPerSegment, running] of [
       await expect(latest('cached', generation)).toBeInViewport();
       const before = await measure();
       expect(before.height).toBeGreaterThan(unseen.height);
-      await page.route('**/api/workspaces/workspace-2/files?*', (route) =>
-        route.fulfill({ json: { entries: [] } })
-      );
       holdWatch = true;
       pendingWatch = undefined;
       await page.getByRole('button', { name: 'Workspace B', exact: true }).click();

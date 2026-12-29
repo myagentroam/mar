@@ -14,7 +14,7 @@ export type WindowTimeline = Omit<
 >;
 export type WindowComposer = Omit<
   InstanceType<typeof ConversationComposer>['$props'],
-  'connectionLabel' | 'connectionBusy' | 'nodeOffline'
+  'activityContext' | 'connectionLabel' | 'connectionBusy' | 'nodeOffline'
 >;
 </script>
 <script setup lang="ts">
@@ -69,6 +69,7 @@ defineExpose({ editor });
     v-if="composer"
     ref="editor"
     v-bind="composer"
+    :activity-context="history?.contextKey"
     :class="{ 'conversation-draft-composer': draft }"
     :connection-busy="disconnected"
     :connection-label="

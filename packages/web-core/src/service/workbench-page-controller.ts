@@ -1598,6 +1598,7 @@ export function createWorkbenchPageController<
     visible: visibleWorkspaceSessions,
     canLoadMore: canLoadMoreWorkspaceSessions,
     loadingMore: loadingMoreVisibleWorkspaceSessions,
+    restoringRange,
     loadMoreError: loadMoreWorkspaceSessionsError,
     loadMore: loadMoreVisibleWorkspaceSessions
   } = workspaceSessionDiscovery.createVisibleList({
@@ -2878,6 +2879,7 @@ export function createWorkbenchPageController<
       selectConversation
     }),
     sessionList: proxyRefs({
+      hasSessionPage: workspaceSessionDiscovery.hasSessionPage,
       quickOpenSessionSearchReady: nodeReady,
       mutationLoading: computed(
         () => workbenchEntityActions.loading.value || workspaceTreeLoading.value
@@ -2892,6 +2894,7 @@ export function createWorkbenchPageController<
       loadMoreWorkspaceSessionsError,
       loadMoreWorkspaceSessions: loadMoreVisibleWorkspaceSessions,
       loadingMoreWorkspaceSessions: loadingMoreVisibleWorkspaceSessions,
+      restoringRange,
       refreshWorkspaceSessions,
       refreshingWorkspaceSessions,
       searchingWorkspaceSessions,

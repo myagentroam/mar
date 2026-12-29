@@ -76,6 +76,7 @@ const props = withDefaults(
     secretContext?: string | undefined;
     attachmentTarget?: string | undefined;
     placeholder: string;
+    activityContext?: string | undefined;
     working: boolean;
     workingBusy?: boolean;
     workingLabel: string;
@@ -112,10 +113,11 @@ const status = computed(() => {
   return undefined;
 });
 
-// Retain only the outgoing badge so a new send can reverse the same CSS transition.
+// Only retain an outgoing badge within its own conversation. The keyed transition
+// mounts the next status at its final height without remounting the editor.
 const badge = shallowRef(status.value);
-watch(status, (value) => {
-  if (value) badge.value = value;
+watch([() => props.activityContext, status], ([context, value], [previous]) => {
+  if (value || context !== previous) badge.value = value;
 });
 
 function requestCompletion(
@@ -390,7 +392,12 @@ const emit = defineEmits<{
     @submit.prevent="emit('submit')"
   >
     <div ref="composerElement" class="composer" @focusout="onComposerFocusOut">
-      <Transition name="working" persisted @after-leave="badge = undefined">
+      <Transition
+        :key="activityContext ?? ''"
+        name="working"
+        persisted
+        @after-leave="badge = undefined"
+      >
         <span
           v-if="badge"
           v-show="status"

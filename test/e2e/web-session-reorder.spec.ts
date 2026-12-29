@@ -241,6 +241,7 @@ test('Workspace snapshots and repeated searches keep loaded rows mounted and pre
     });
     await expect.poll(() => rebaseRequested).toBe(true);
     await expect(rows).toHaveCount(45);
+    await expect(list.locator('.mar-list-append-state')).toHaveCount(0);
     expect(await retainedRow!.evaluate((element) => element.isConnected)).toBe(true);
     expect(await list.evaluate((element) => element.scrollTop)).toBe(scrollTop);
     releaseRebase();

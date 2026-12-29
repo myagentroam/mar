@@ -40,6 +40,21 @@ function state(
 }
 
 describe('Web Workspace Session Discovery', () => {
+  it('restores confirmed empty lists but not pending reads or a different group', () => {
+    const { controller, selectedWorkspaceId } = state([], vi.fn(), () => true);
+    const pending = controller.snapshot();
+    controller.applySnapshot('node-1', 'workspace-1', { sessions: [], nextCursor: null });
+    const empty = controller.snapshot();
+    selectedWorkspaceId.value = 'workspace-2';
+    controller.restore(pending);
+    expect(controller.hasSessionPage.value).toBe(false);
+    selectedWorkspaceId.value = 'workspace-1';
+    controller.restore(empty);
+    expect(controller.hasSessionPage.value).toBe(true);
+    controller.selectGroup('CHILD');
+    expect(controller.hasSessionPage.value).toBe(false);
+  });
+
   it.each(['event', 'page', 'watch'] as const)(
     'Keeps the list reference when an equivalent %s update arrives',
     (source) => {
@@ -306,16 +321,27 @@ describe('Web Workspace Session Discovery', () => {
       nextCursor: 'original-cursor'
     });
     await controller.loadMore();
+    const list = controller.createVisibleList({
+      unfiltered: controller.projection.sessions,
+      canLoadMore: ref(true)
+    });
     controller.applySnapshot('node-1', 'workspace-1', {
       sessions: first,
       nextCursor: 'fresh-cursor'
     });
+    expect(paging.loadingMore.value).toBe(true);
+    expect(list.restoringRange.value).toBe(true);
+    expect(paging.nextCursors.value.get('node-1:workspace-1')).toBeNull();
     await vi.waitFor(() =>
       expect(paging.loadMoreErrors.value.get('node-1:workspace-1')).toBe(error)
     );
+    expect(paging.nextCursors.value.get('node-1:workspace-1')).toBe('fresh-cursor');
     expect(controller.listedSessionIds.value.has(tail.id)).toBe(true);
     expect(controller.listedSessionIds.value.size).toBe(11);
-    await controller.loadMore();
+    const retry = list.loadMore();
+    expect(list.loadingMore.value).toBe(true);
+    expect(list.restoringRange.value).toBe(false);
+    await retry;
     expect(controller.listedSessionIds.value.has(tail.id)).toBe(false);
     expect(controller.listedSessionIds.value.size).toBe(10);
     expect(paging.nextCursors.value.get('node-1:workspace-1')).toBeNull();
@@ -362,6 +388,37 @@ describe('Web Workspace Session Discovery', () => {
       expect(paging.nextCursors.value.get(`node-1:${selectedWorkspaceId.value}`)).toBeNull();
     }
   );
+
+  it('keeps a retry available if a failed refresh interrupted a cached range rebuild', async () => {
+    const row = (id: string) => ({ id, workspaceId: 'workspace-1', runner: 'codex' as const });
+    const error = new Error('Refresh failed');
+    let finish!: (page: unknown) => void;
+    const request = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce({ sessions: [row('replacement')], nextCursor: null });
+    const { controller, paging } = state([], request);
+    controller.applySnapshot('node-1', 'workspace-1', {
+      sessions: [row('first'), row('cached')],
+      nextCursor: null
+    });
+    controller.applySnapshot('node-1', 'workspace-1', {
+      sessions: [row('first')],
+      nextCursor: 'fresh'
+    });
+    await controller.refresh();
+    finish({ sessions: [row('stale')], nextCursor: null });
+    await nextTick();
+    const id = 'node-1:workspace-1';
+    expect(paging.nextCursors.value.get(id)).toBe('fresh');
+    expect(paging.loadMoreErrors.value.get(id)).toBe(error);
+    expect([...controller.listedSessionIds.value]).toEqual(['first', 'cached']);
+    await controller.loadMore();
+    expect([...controller.listedSessionIds.value]).toEqual(['first', 'replacement']);
+    expect(paging.loadMoreErrors.value.has(id)).toBe(false);
+    expect(paging.nextCursors.value.get(id)).toBeNull();
+  });
 
   it('Stops snapshot pagination on a non-advancing cursor without dropping loaded rows', async () => {
     const first = Array.from({ length: 10 }, (_, index) => ({

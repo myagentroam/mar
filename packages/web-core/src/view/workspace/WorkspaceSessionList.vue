@@ -51,6 +51,8 @@ const props = defineProps<{
   readonly loadingMore: boolean;
   readonly loadMoreError?: unknown;
   readonly active?: boolean;
+  readonly hasSessionPage?: boolean;
+  readonly restoringRange?: boolean;
   readonly watchStatus: 'idle' | 'loading' | 'ready' | 'failed';
   readonly nodeReady: boolean;
   readonly automationEnabled?: boolean;
@@ -174,6 +176,7 @@ watch(
     props.searching,
     props.refreshing,
     props.loadingMore,
+    props.restoringRange,
     props.loadMoreError,
     props.watchStatus,
     props.nodeReady,
@@ -181,7 +184,8 @@ watch(
   ],
   () => {
     appendObserver?.disconnect();
-    if (!props.loadingMore && props.loadMoreError === undefined) retryingAppend.value = false;
+    if (props.restoringRange || (!props.loadingMore && props.loadMoreError === undefined))
+      retryingAppend.value = false;
     const root = sessionListElement.value;
     const marker = appendMarker.value;
     if (
@@ -248,6 +252,7 @@ const searchActionLabel = computed(() => {
     pendingSearch.value ? 'workspaceSessions.searchAction' : 'workspaceSessions.refreshResults'
   );
 });
+const initialListLoading = computed(() => props.watchStatus === 'loading' && !props.hasSessionPage);
 const searchInitialLoading = computed(() => props.searching && !props.searchReady);
 const searchActionLoading = computed(
   () => !searchInitialLoading.value && (props.refreshing || props.searching)
@@ -519,7 +524,7 @@ function submitSessionSearch(): void {
       @update:model-value="emit('selectGroup', $event)"
     />
     <div
-      v-if="searchInitialLoading || (watchStatus === 'loading' && !searchActionLoading)"
+      v-if="searchInitialLoading || (initialListLoading && !searchActionLoading)"
       class="watch-status"
       :class="{ 'is-centered': !hasListContent }"
       role="status"
@@ -698,7 +703,7 @@ function submitSessionSearch(): void {
         :aria-busy="loadingMore"
       >
         <span
-          v-if="loadingMore && !retryingAppend"
+          v-if="loadingMore && !restoringRange && !retryingAppend"
           role="status"
           :aria-label="translate('generated.workspaceSessionList.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator"
@@ -718,7 +723,7 @@ function submitSessionSearch(): void {
     </ul>
     <p
       v-else-if="
-        watchStatus !== 'loading' &&
+        !initialListLoading &&
         watchStatus !== 'failed' &&
         !searchInitialLoading &&
         (!searchQuery || searchReady)

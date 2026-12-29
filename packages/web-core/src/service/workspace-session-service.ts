@@ -19,6 +19,7 @@ interface SessionPage {
 }
 
 export interface WorkspaceSessionListSnapshot {
+  readonly hasSessionPage: boolean;
   readonly listedSessionIds: readonly string[];
   readonly runningCounts: SessionRunningCounts;
 }
@@ -91,6 +92,8 @@ export function createWorkspaceSessionService(options: {
   const groups = ref(new Map<string, SessionGroup>());
   let groupSelectionRevision = 0;
   const runningCounts = ref<SessionRunningCounts>({ MAIN: 0, CHILD: 0 });
+  // Empty pages are valid snapshots; neither row count nor a live Watch proves a page was read.
+  const hasSessionPage = ref(false);
   const listedSessionIds = ref<ReadonlySet<string>>(new Set());
   const currentGroup = computed<SessionGroup | undefined>(() => {
     const target = options.workspaceTarget.value;
@@ -133,6 +136,7 @@ export function createWorkspaceSessionService(options: {
   let searchContext:
     { workspace: WorkspaceTarget | undefined; group: SessionGroup | undefined } | undefined;
   let loadMoreOperation = 0;
+  const restoringRange = ref(false);
 
   watch(
     [options.workspaceTarget, currentGroup],
@@ -147,6 +151,7 @@ export function createWorkspaceSessionService(options: {
       options.paging.reset(id);
       options.paging.nextCursors.value.set(id, null);
       projection.retainSelectedInWorkspace(target.workspaceId, options.selectedSessionId.value);
+      hasSessionPage.value = false;
       listedSessionIds.value = new Set();
       const query = searchQuery.value;
       clearSearch();
@@ -286,17 +291,18 @@ export function createWorkspaceSessionService(options: {
     const isActive = workspace?.nodeId === nodeId && workspace.workspaceId === workspaceId;
     pendingSnapshot = undefined;
     if (isActive) {
+      hasSessionPage.value = true;
       loadMoreOperation += 1;
       options.paging.loadingMore.value = false;
     }
     options.paging.initialize(id);
-    options.paging.nextCursors.value.set(id, page.nextCursor);
     options.paging.loadMoreErrors.value.delete(id);
     if (isActive && visibleCount > page.sessions.length && page.nextCursor !== null) {
       pendingSnapshot = { id, generation, page, workspace, visibleCount };
       merge(page.sessions, { authoritativeActivity: true });
-      void restoreSnapshot();
+      void restoreSnapshot(true);
     } else {
+      options.paging.nextCursors.value.set(id, page.nextCursor);
       listedSessionIds.value = new Set(page.sessions.map((session) => session.id));
       merge(page.sessions, { authoritativeOrder: true, authoritativeActivity: true });
     }
@@ -305,7 +311,13 @@ export function createWorkspaceSessionService(options: {
     }
   }
 
-  async function restoreSnapshot(): Promise<void> {
+  function exposeRangeRetry(id: string, error: unknown): void {
+    if (pendingSnapshot?.id !== id) return;
+    options.paging.nextCursors.value.set(id, pendingSnapshot.page.nextCursor);
+    options.paging.loadMoreErrors.value.set(id, error);
+  }
+
+  async function restoreSnapshot(background: boolean): Promise<void> {
     const snapshot = pendingSnapshot;
     if (snapshot === undefined) return;
     const operation = ++loadMoreOperation;
@@ -315,6 +327,8 @@ export function createWorkspaceSessionService(options: {
       options.workspaceTarget.value === snapshot.workspace;
     const restoredIds = new Set(snapshot.page.sessions.map((session) => session.id));
     let cursor = snapshot.page.nextCursor;
+    // Keep the existing end marker until the replacement range or a retry is ready.
+    restoringRange.value = background;
     options.paging.loadingMore.value = true;
     options.paging.loadMoreErrors.value.delete(snapshot.id);
     try {
@@ -350,7 +364,7 @@ export function createWorkspaceSessionService(options: {
       options.paging.nextCursors.value.set(snapshot.id, cursor);
       pendingSnapshot = undefined;
     } catch (error) {
-      if (isCurrent()) options.paging.loadMoreErrors.value.set(snapshot.id, error);
+      if (isCurrent()) exposeRangeRetry(snapshot.id, error);
     } finally {
       if (operation === loadMoreOperation) options.paging.loadingMore.value = false;
     }
@@ -368,7 +382,7 @@ export function createWorkspaceSessionService(options: {
     )
       return;
     const id = options.tabId(nodeId, workspaceId);
-    if (pendingSnapshot?.id === id) return restoreSnapshot();
+    if (pendingSnapshot?.id === id) return restoreSnapshot(false);
     const cursor = options.paging.nextCursors.value.get(id);
     if (typeof cursor !== 'string') return;
     const generation = synchronizationGenerations.get(id) ?? 0;
@@ -378,6 +392,7 @@ export function createWorkspaceSessionService(options: {
       options.workspaceTarget.value === workspaceSelection &&
       options.workspaceTarget.value?.nodeId === nodeId &&
       options.workspaceTarget.value?.workspaceId === workspaceId;
+    restoringRange.value = false;
     options.paging.loadingMore.value = true;
     options.paging.loadMoreErrors.value.delete(id);
     try {
@@ -463,6 +478,7 @@ export function createWorkspaceSessionService(options: {
       clearSearch();
       latestSnapshot = undefined;
       pendingSnapshot = undefined;
+      hasSessionPage.value = false;
       listedSessionIds.value = new Set();
       runningCounts.value = { MAIN: 0, CHILD: 0 };
       loadMoreOperation += 1;
@@ -473,12 +489,14 @@ export function createWorkspaceSessionService(options: {
 
   function snapshot(): WorkspaceSessionListSnapshot {
     return {
+      hasSessionPage: hasSessionPage.value,
       listedSessionIds: [...listedSessionIds.value],
       runningCounts: runningCounts.value
     };
   }
 
   function restore(value: WorkspaceSessionListSnapshot | undefined): void {
+    hasSessionPage.value = value?.hasSessionPage ?? false;
     listedSessionIds.value = new Set(value?.listedSessionIds);
     runningCounts.value = value?.runningCounts ?? { MAIN: 0, CHILD: 0 };
   }
@@ -556,6 +574,8 @@ export function createWorkspaceSessionService(options: {
       )
       .catch((error) => {
         if (!isCurrent()) return undefined;
+        // Refresh superseded the range read. Its late result can no longer expose a retry.
+        exposeRangeRetry(id, error);
         if (throwOnError) throw error;
         // A superseded navigation may still refresh the list, but cannot report a failure.
         if (feedback?.reportFailure() === false) return undefined;
@@ -581,6 +601,7 @@ export function createWorkspaceSessionService(options: {
       return;
     }
     if (firstPage !== undefined) {
+      hasSessionPage.value = true;
       pendingSnapshot = undefined;
       options.paging.reset(id);
       listedSessionIds.value = new Set(firstPage.sessions.map((session) => session.id));
@@ -634,6 +655,9 @@ export function createWorkspaceSessionService(options: {
       visible,
       canLoadMore,
       loadingMore,
+      restoringRange: computed(
+        () => !searchQuery.value && loadingMore.value && restoringRange.value
+      ),
       loadMoreError,
       loadMore: () => (searchQuery.value.length > 0 ? loadMoreSearchResults() : loadMore())
     };
@@ -648,6 +672,7 @@ export function createWorkspaceSessionService(options: {
     selectGroup,
     groupSelectionRevision: () => groupSelectionRevision,
     runningCounts,
+    hasSessionPage,
     listedSessionIds,
     refreshing,
     searchQuery,
@@ -672,6 +697,7 @@ export function createWorkspaceSessionService(options: {
 }
 
 export interface WorkbenchSessionListView {
+  readonly hasSessionPage: boolean;
   readonly quickOpenSessionSearchReady: boolean;
   mutationLoading: boolean;
   sessions: Session[];
@@ -682,6 +708,7 @@ export interface WorkbenchSessionListView {
   loadMoreWorkspaceSessionsError: unknown;
   loadMoreWorkspaceSessions: () => Promise<void>;
   loadingMoreWorkspaceSessions: boolean;
+  readonly restoringRange: boolean;
   refreshWorkspaceSessions: () => Promise<void>;
   refreshingWorkspaceSessions: boolean;
   searchingWorkspaceSessions: boolean;

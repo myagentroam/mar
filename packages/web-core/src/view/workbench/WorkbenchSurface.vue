@@ -1022,11 +1022,13 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :mobile-viewport="page.layout.mobileViewport"
             :can-load-more="page.sessionList.canLoadMoreWorkspaceSessions"
             :loading-more="page.sessionList.loadingMoreWorkspaceSessions"
+            :restoring-range="page.sessionList.restoringRange"
             :load-more-error="page.sessionList.loadMoreWorkspaceSessionsError"
             :active="
               (!page.layout.mobileViewport || page.layout.mobileWorkspaceSurface === 'sessions') &&
               !workspacePaused
             "
+            :has-session-page="page.sessionList.hasSessionPage"
             :watch-status="page.application.workspaceWatchTopicStatus.sessions"
             :node-ready="page.resources.nodeReady"
             :loading="page.sessionList.mutationLoading"

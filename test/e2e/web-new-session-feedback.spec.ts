@@ -1,10 +1,12 @@
 import { expect, test, type Page } from '@playwright/test';
 import { fulfillMockSessionWatch, json, mockConsoleApi } from './support/web-console-api.js';
 
-async function openWorkspaceDraft(page: Page) {
+async function openWorkspaceDraft(page: Page, width: number) {
   await page.goto('/console');
   await page.getByRole('button', { name: '进入控制台' }).click();
-  await page.getByRole('button', { name: '工作', exact: true }).click();
+  await page
+    .getByRole('button', { name: width === 390 ? '展开侧栏' : '工作', exact: true })
+    .click();
   const tree = page.locator('.workspace-tree');
   await tree.getByRole('button', { name: /node-1/ }).click();
   await tree.getByRole('button', { name: 'project', exact: true }).click();
@@ -20,7 +22,7 @@ for (const { width, theme, scheme } of [
     await page.setViewportSize({ width, height: 844 });
     await page.addInitScript((value) => localStorage.setItem('mar.theme', value), theme);
     await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
-    await openWorkspaceDraft(page);
+    await openWorkspaceDraft(page, width);
     await expect(page.locator('html')).toHaveCSS('color-scheme', scheme);
     const panel = page.locator('.conversation-panel');
     const header = panel.locator('.conversation-header');
@@ -135,7 +137,7 @@ for (const { width, theme, lateSuccess } of [
         }
       });
     });
-    await openWorkspaceDraft(page);
+    await openWorkspaceDraft(page, width);
     if (theme === 'daylight') await expect(page.locator('html')).not.toHaveClass(/dark/u);
     else await expect(page.locator('html')).toHaveClass(/dark/u);
     const input = page.getByRole('textbox', { name: '输入消息' });
