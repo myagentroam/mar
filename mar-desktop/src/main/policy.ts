@@ -116,6 +116,29 @@ export function isMarCertificate(address: string, url: string) {
   return peer.protocol === 'https:' && peer.origin === new URL(address).origin;
 }
 
+/** Public reference pages need no Console session, unlike shares, apps and editors. */
+export function browserDocument(address: string, input: string) {
+  if (!URL.canParse(input)) return false;
+  const url = new URL(input),
+    root = serverRoot(address);
+  if (url.origin !== root.origin || url.username || url.password) return false;
+  // The mount point itself is a Console alias, even below /docs/.
+  if (url.pathname === root.pathname.slice(0, -1) || url.pathname === root.pathname) return false;
+  const path = url.pathname.startsWith(root.pathname)
+    ? url.pathname.slice(root.pathname.length)
+    : url.pathname.slice(1);
+  if (path === 'docs' || path.startsWith('docs/') || path === 'THIRD_PARTY_NOTICES.txt')
+    return true;
+  // Console links are root-relative. When mounted at /docs/ itself, only
+  // public manual paths should win over the local Console and API routes.
+  return (
+    root.pathname === '/docs/' &&
+    /^(?:en-US\/)?(?:administration|concepts|deployment|getting-started|operations|reference|runners|troubleshooting|workbench)\//.test(
+      path
+    )
+  );
+}
+
 /** Only the two link-bearing preview routes may leave the selected MAR partition. */
 export function browserPreview(address: string, input: string) {
   if (!inside(address, input)) return false;

@@ -47,7 +47,7 @@ test('preview, login and foreign documents cannot own frame appearance', () => {
   assert.deepEqual(palette({ ...safe, url: 'x' }), safe);
   assert.equal(palette({ ...safe, chrome: 'url(x)' }), undefined);
 });
-import { isMarCertificate } from '../src/main/policy.ts';
+import { browserDocument, isMarCertificate } from '../src/main/policy.ts';
 test('HTTP works and trust is limited to the selected TLS host and port', () => {
   assert.equal(serverAddress('http://intranet:3000'), 'http://intranet:3000/');
   const address = 'https://private:444/console';
@@ -181,4 +181,52 @@ test('maximized restoration waits for a matching frame and releases stalled or c
   stalled.paint(3840, 2064);
   assert.deepEqual(closed.calls, [0, 'maximize']);
   assert.deepEqual(stalled.calls, visible.calls);
+});
+
+test('public documents match path boundaries relative to the selected server', () => {
+  // A deployment prefix may itself start with the public docs segment.
+  const mounted = 'https://host/docs/team/console';
+  assert.equal(browserDocument(mounted, 'https://host/docs/team'), false);
+  assert.equal(browserDocument(mounted, mounted + '?standaloneFile=1'), false);
+  assert.ok(browserDocument(mounted, 'https://host/docs/team/docs/en-US/guide'));
+  assert.ok(
+    browserDocument('https://host/docs/console', 'https://host/docs/deployment/node-installation')
+  );
+  const docsMount = 'https://host/docs/console';
+  assert.ok(browserDocument(docsMount, 'https://host/docs/en-US/reference/commands'));
+  for (const internal of [
+    'console?share=123',
+    'api/download',
+    'index.html',
+    'apps/example',
+    'auth/login'
+  ])
+    assert.equal(browserDocument(docsMount, 'https://host/docs/' + internal), false);
+  const server = 'https://host/team/console';
+  assert.ok(browserDocument(server, 'https://host/docs/getting-started/overview'));
+  for (const path of [
+    'docs',
+    'docs/',
+    'docs/en-US/deployment/node-installation?q=a#b',
+    'THIRD_PARTY_NOTICES.txt'
+  ])
+    assert.ok(browserDocument(server, 'https://host/team/' + path));
+  for (const path of [
+    'docs-old',
+    'docs.html',
+    'THIRD_PARTY_NOTICES.txt.bak',
+    'apps/demo',
+    'console?share=docs',
+    'api/files/docs/a',
+    'console?standaloneFile=1',
+    'auth/login'
+  ])
+    assert.equal(browserDocument(server, 'https://host/team/' + path), false);
+  for (const other of [
+    'https://host/another/docs/',
+    'https://user@host/team/docs/',
+    'https://other/team/docs/',
+    'about:blank'
+  ])
+    assert.equal(browserDocument(server, other), false);
 });

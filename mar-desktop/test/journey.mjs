@@ -274,6 +274,53 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
     }
   }
   await checkExternal(page, 'https://example.org/docs?q=desktop#start');
+  async function checkDocumentation(target, path, destination = '_blank') {
+    const sameWindow = destination !== '_blank';
+    const original = target.url();
+    const href = new URL(path, url).href;
+    const count = client.windows().length;
+    await target.evaluate(
+      ({ href, destination }) => {
+        const link = document.createElement('a');
+        link.id = 'documentation';
+        link.href = href;
+        link.textContent = 'Guide';
+        if (destination !== null) link.target = destination;
+        if (destination !== '_blank')
+          link.addEventListener('click', (event) => event.stopPropagation());
+        document.body.prepend(link);
+      },
+      { href, destination }
+    );
+    const link = target.locator('#documentation');
+    if (sameWindow) {
+      await link.evaluate((el) =>
+        el.addEventListener('click', (event) => event.preventDefault(), { once: true })
+      );
+      await link.click({ timeout: 2500 });
+      await expect.poll(() => link.getAttribute('target')).toBe(destination);
+      assert.notEqual(await client.evaluate(() => globalThis.previewOpened), href);
+      await link.press('Enter', { timeout: 2500 });
+    } else await link.click({ timeout: 2500 });
+    await expect
+      .poll(() => client.evaluate(() => globalThis.previewOpened), { timeout: 2000 })
+      .toBe(href);
+    if (sameWindow) await expect.poll(() => link.getAttribute('target')).toBe(destination);
+    assert.equal(target.url(), original);
+    assert.equal(client.windows().length, count);
+    await target.locator('#documentation').evaluate((link) => link.remove());
+  }
+  await checkDocumentation(page, '/docs/deployment/node-installation');
+  await checkDocumentation(page, '/docs/en-US/getting-started/overview?lang=en#start', null);
+  await checkDocumentation(page, '/docs/reference/commands', '_top');
+  await checkDocumentation(page, '/THIRD_PARTY_NOTICES.txt');
+  await page
+    .evaluate(() => window.open('/docs/automatic') === null)
+    .then((blocked) => assert.equal(blocked, true));
+  assert.equal(
+    await client.evaluate(() => globalThis.previewOpened),
+    new URL('/THIRD_PARTY_NOTICES.txt', url).href
+  );
   await checkPreviewHandoff(client, page);
   const opened = client.context().waitForEvent('page', { timeout: 5000 });
   await page.evaluate(() => {
@@ -289,6 +336,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await reveal(child, true);
   await checkPreviewCleanup(client, child);
   await checkExternal(child, 'http://example.org/guide');
+  await checkDocumentation(child, '/docs/runners/mar-agent#custom-connector-development');
+  await checkDocumentation(child, '/docs/', null);
+  await checkDocumentation(child, '/docs/getting-started/overview', '_parent');
   await child.evaluate(() =>
     window.addEventListener('mar-open-standalone-file', (event) => event.preventDefault())
   );

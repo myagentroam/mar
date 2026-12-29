@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-29
 ---
 
 # What Is MyAgentRoam?
@@ -43,7 +43,7 @@ Connect only to a server you fully trust. Desktop opens the workbench directly f
 
 After signing in, look below the product name on the left of the top toolbar for the Desktop and Server versions. Select **Quick Open** in the center to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
 
-When you click an external link that opens in a new window from the workbench or a separate file window, Desktop opens it in your default browser without asking for confirmation. If it fails, check your system’s default browser setting and try again.
+When you select a help link, third-party notices, or an external link that opens in a new window, Desktop opens it in your default browser. The workbench or separate file window stays open. If the link does not open, check your default browser settings and try again.
 
 The upper-right corner of the main window keeps **Downloads** and **More** (···) available while connecting, before sign-in, and in narrow windows. If the server is not responding, choose **More → Change server** without waiting for a timeout. If the connection times out, check the address and network, then select **Retry**. You can also press `Alt` to open the menu. The menu also lets you manage local nodes, zoom the workbench, or quit Desktop. In a file tab, **More → Reload**, `Ctrl+R`, and `F5` refresh only the active file without switching between editing and read-only mode. Save your edits first or cancel when prompted. Elsewhere, save before reloading the whole page. Right-click an image, link, or text field for copy or editing options.
 

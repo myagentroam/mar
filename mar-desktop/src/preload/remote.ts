@@ -1,11 +1,10 @@
-import './external.ts';
+import { server as desktopServer } from './external.ts';
 import './first-paint.ts';
 import { installNodeAction } from './node-action.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 import { workbench } from '../main/policy.ts';
-const prefix = '--mar-origin=';
-const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
+const server = desktopServer;
 // The remote page reserves space only. Both actions live in a trusted sibling view.
 if (process.isMainFrame) {
   let sheet: string | undefined;

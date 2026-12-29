@@ -1,4 +1,8 @@
 import { ipcRenderer } from 'electron';
+import { browserDocument, inside } from '../main/policy.ts';
+
+const prefix = '--mar-origin=';
+export const server = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
 
 // Native link activation includes Enter, middle click and touch. Do not treat
 // typing or synthetic DOM clicks as permission to launch an external program.
@@ -47,6 +51,24 @@ if (process.isMainFrame) {
     if ((event.type === 'mouseup') !== (terminal && event.detail > 0)) return;
     const link = path.find((node) => node instanceof HTMLAnchorElement);
     grant(link instanceof HTMLAnchorElement ? link.href : true);
+    // Let Chromium perform the default action after page handlers, even when a
+    // component stops bubbling. A cancelled click must not open the browser.
+    if (
+      event.type !== 'click' ||
+      !server ||
+      !(link instanceof HTMLAnchorElement) ||
+      link.hasAttribute('download')
+    )
+      return;
+    const target = link.getAttribute('target');
+    if (target?.toLowerCase() === '_blank') return;
+    if (!inside(server, location.href) || !browserDocument(server, link.href)) return;
+    link.target = '_blank';
+    setTimeout(() => {
+      if (link.target !== '_blank') return;
+      if (target === null) link.removeAttribute('target');
+      else link.target = target;
+    }, 0);
   }
   window.addEventListener('mouseup', activate, true);
   window.addEventListener('click', activate, true);

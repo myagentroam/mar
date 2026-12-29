@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { dialog, shell, type Session, type BrowserWindow, type WebContents } from 'electron';
 import {
   clipboardPage,
+  browserDocument,
   browserPreview,
   inside,
   workbench,
@@ -94,7 +95,10 @@ export function guardNavigation(
     const previewAllowed = !postBody && (activated || activation === 'preview');
     activation = false;
     const blank = url === 'about:blank' || url === '';
-    if (!inside(address, contents.getURL()) || (!blank && !inside(address, url))) {
+    if (
+      !inside(address, contents.getURL()) ||
+      (!blank && (!inside(address, url) || browserDocument(address, url)))
+    ) {
       if (activated && !postBody && URL.canParse(url)) {
         const link = new URL(url);
         if (['https:', 'http:'].includes(link.protocol) && !link.username && !link.password)
@@ -114,6 +118,7 @@ export function guardNavigation(
       webPreferences: {
         ...isolated,
         session: contents.session,
+        additionalArguments: ['--mar-origin=' + address],
         preload: join(__dirname, fileWindow(frameName) ? 'file.cjs' : 'external.cjs')
       }
     };
