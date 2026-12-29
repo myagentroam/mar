@@ -160,6 +160,54 @@ test('Widget LRU preserves three documents and evicts only the least recently us
     await expect(body).toHaveText('Weather draft');
   });
 });
+test('Desktop widget controls stay below the draggable title bar', async ({ page, owner }) => {
+  await page.setViewportSize({ width: 1920, height: 1032 });
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      marDesktop: { version: 1, platform: 'win32', overlay() {}, appearance() {} }
+    });
+  });
+  const names = ['Calendar', 'Weather', 'Tasks', 'Reading', 'Music'];
+  await withPinnedWidgets(page, owner, names, async () => {
+    const rail = page.locator('.activity-rail');
+    const pin = rail.locator('.mini-app-pin').first();
+    const widget = page.locator('.mini-app-widget');
+    const bar = page.locator('.desktop-titlebar');
+    await expect(bar).toBeVisible();
+    const bottom = await bar.evaluate((el) => el.getBoundingClientRect().bottom);
+    await pin.click();
+    await expect(widget).toBeVisible();
+    expect((await widget.boundingBox())!.y).toBeGreaterThanOrEqual(bottom);
+    const corner = widget.locator('.resize-top');
+    await corner.hover();
+    const before = (await widget.boundingBox())!;
+    const handle = (await corner.boundingBox())!;
+    await page.mouse.move(handle.x + 5, handle.y + 5);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + 25, 1);
+    await page.mouse.up();
+    await expect(widget).toHaveCSS('width', `${before.width + 20}px`);
+    const after = (await widget.boundingBox())!;
+    expect(after.y).toBeGreaterThanOrEqual(bottom);
+    expect(after.y + after.height).toBeCloseTo(before.y + before.height);
+    const opened = page.waitForEvent('popup');
+    await widget.getByRole('link').click();
+    await (await opened).close();
+    await widget.getByRole('button', { name: '关闭' }).click();
+    await expect(widget).toHaveCount(0);
+    await rail.getByRole('button', { name: 'MAR 应用', exact: true }).click();
+    const launcher = page.locator('.mini-app-launcher');
+    const tile = launcher.getByRole('link', { name: 'Calendar' });
+    await tile.hover();
+    expect((await launcher.locator('.launcher-sections').boundingBox())!.y).toBeGreaterThanOrEqual(
+      bottom
+    );
+    await tile.click();
+    await expect(widget).toHaveCSS('width', `${after.width}px`);
+    expect((await widget.boundingBox())!.y).toBeGreaterThanOrEqual(bottom);
+    await widget.getByRole('button', { name: '关闭' }).click();
+  });
+});
 test('Switching pinned widgets preserves the exiting size and mounts a fresh document', async ({
   page,
   owner

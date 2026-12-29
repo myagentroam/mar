@@ -599,13 +599,14 @@ function closeStandaloneFileWindow(): void {
 }
 /* Reserve one row on the existing theme canvas. The native caption buttons own the right edge. */
 :global(body:has(.desktop-frame > .desktop-titlebar)) {
-  /* Body also owns dialogs teleported outside the workbench. */
-  --mar-ui-dialog-inset-top: 40px;
+  /* Teleported dialogs and widgets must clear the native drag region too. */
+  --mar-workbench-inset-top: 40px;
+  --mar-ui-dialog-inset-top: var(--mar-workbench-inset-top);
 }
 .desktop-frame {
   /* The toolbar occupies the existing top gutter, not an extra row above it. */
   --desktop-gutter: 8px;
-  --mar-titlebar-height: calc(var(--mar-ui-dialog-inset-top, 40px) - var(--desktop-gutter));
+  --mar-titlebar-height: calc(var(--mar-workbench-inset-top) - var(--desktop-gutter));
 }
 .desktop-frame :deep(.workbench-header) {
   background: transparent;

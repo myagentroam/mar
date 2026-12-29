@@ -488,6 +488,9 @@ onBeforeUnmount(() => {
     :placement="props.mobile ? 'bottom-end' : 'right-end'"
     width="max-content"
     :popper-style="{
+      top: props.mobile
+        ? undefined
+        : 'max(var(--mar-ui-popup-top), calc(var(--mar-workbench-inset-top, 0px) + 8px))',
       ...(displayed && !props.mobile ? position : {}),
       '--mar-ui-popup-padding': '0',
       visibility: deferred ? 'hidden' : undefined,

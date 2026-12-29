@@ -21,7 +21,16 @@ export function useMiniAppWidgetSize() {
         }
   );
   let drag:
-    { id: number; x: number; y: number; base: Size; upper: boolean; bounds: DOMRect } | undefined;
+    | {
+        id: number;
+        x: number;
+        y: number;
+        base: Size;
+        upper: boolean;
+        bounds: DOMRect;
+        minTop: number;
+      }
+    | undefined;
   function reset(widget: MiniAppManifest['widget'], userId?: string, appId?: string) {
     drag = undefined;
     top.value = undefined;
@@ -53,20 +62,30 @@ export function useMiniAppWidgetSize() {
     handle.setPointerCapture(e.pointerId);
     const bounds = popup.getBoundingClientRect();
     const { width, height } = frame.getBoundingClientRect();
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, base: { width, height }, upper, bounds };
+    const inset = getComputedStyle(popup).getPropertyValue('--mar-workbench-inset-top');
+    const minTop = 8 + Number.parseFloat(inset || '0');
+    drag = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      base: { width, height },
+      upper,
+      bounds,
+      minTop
+    };
   }
   function move(e: PointerEvent) {
     if (drag?.id !== e.pointerId) return;
-    const { base, upper, bounds, x, y } = drag;
-    const room = upper ? bounds.top : window.innerHeight - bounds.bottom;
+    const { base, upper, bounds, minTop, x, y } = drag;
+    const room = upper ? bounds.top - minTop : window.innerHeight - bounds.bottom - 8;
     const dy = Math.min(
       (e.clientY - y) * (upper ? -1 : 1),
-      room - 8,
+      room,
       window.innerHeight - 120 - base.height
     );
     const dx = Math.min(e.clientX - x, window.innerWidth - bounds.right - 8);
     size.value = clamp(base.width + dx, base.height + dy);
-    top.value = Math.max(8, bounds.top + (upper ? base.height - size.value.height : 0));
+    top.value = Math.max(minTop, bounds.top + (upper ? base.height - size.value.height : 0));
   }
   function finish(e: PointerEvent) {
     if (drag?.id === e.pointerId) {
