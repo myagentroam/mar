@@ -54,13 +54,6 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
         cwd: process.env.SystemRoot,
         env: {
           SystemRoot: process.env.SystemRoot,
-          SystemDrive: process.env.SystemDrive,
-          USERPROFILE: process.env.USERPROFILE,
-          LOCALAPPDATA: process.env.LOCALAPPDATA,
-          APPDATA: process.env.APPDATA,
-          ProgramData: process.env.ProgramData,
-          ProgramFiles: process.env.ProgramFiles,
-          ComSpec: process.env.ComSpec,
           TEMP: process.env.TEMP,
           TMP: process.env.TMP,
           PATH: process.env.PATH,

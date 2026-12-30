@@ -2,6 +2,9 @@
 # on one native message thread, until the Desktop input pipe closes.
 $ErrorActionPreference = 'Stop'
 [Console]::WriteLine('compiling')
+# Run the compiler in a nested pipeline with no input. The outer PowerShell host
+# otherwise feeds redirected stdin to Add-Type and waits for EOF before returning.
+$compile = {
 Add-Type -TypeDefinition @'
 using System;
 using System.Threading;
@@ -53,5 +56,7 @@ public static class AppKeys {
     }
 }
 '@
+}
+$compile.Invoke()
 [Console]::WriteLine('initializing')
 [AppKeys]::Run([uint32]$env:MAR_DESKTOP_PID)
