@@ -218,7 +218,7 @@ describe('Web Workspace tabs', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('prepends new tabs and preserves display order when reactivating an existing tab', () => {
+  it('prepends new and reactivated tabs through the same workspace entry', () => {
     const tabs = createWorkspaceTabService({
       maxTabs: 3,
       tabId: (nodeId, workspaceId) => `${nodeId}:${workspaceId}`,
@@ -232,8 +232,8 @@ describe('Web Workspace tabs', () => {
     tabs.remember(node.id, node, workspace('b'));
     tabs.remember(node.id, node, workspace('a'));
 
-    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['b', 'a']);
-    expect(tabs.tabs.value[1]?.lastActiveAt).toBeGreaterThan(tabs.tabs.value[0]?.lastActiveAt ?? 0);
+    expect(tabs.tabs.value.map((tab) => tab.workspaceId)).toEqual(['a', 'b']);
+    expect(tabs.tabs.value[0]?.lastActiveAt).toBeGreaterThan(tabs.tabs.value[1]?.lastActiveAt ?? 0);
   });
 
   it('uses the greatest restored activity time as the subsequent LRU baseline', () => {

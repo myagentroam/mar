@@ -4,6 +4,7 @@ import type { WorkbenchView } from '../util/workbench-route.js';
 import {
   chatTab,
   draftTab,
+  type TabPlacement,
   type ConversationTab,
   type WorkbenchTab,
   type createWorkbenchTabCollection
@@ -22,12 +23,12 @@ export function createWorkbenchTabs(input: {
   collection: ReturnType<typeof createWorkbenchTabCollection>;
   workspaceId: Readonly<Ref<string | undefined>>;
   chats: ReturnType<typeof createConversationWorkspaceService>;
-  openWorkspace: (tab: WorkspaceTab) => Promise<void>;
+  openWorkspace: (tab: WorkspaceTab, placement: TabPlacement) => Promise<void>;
   closeWorkspace: (tab: WorkspaceTab) => void;
   closeWorkspaces: (keepId: string | undefined) => void;
   activateMostRecentTab: () => Promise<void>;
   chatRevision: () => number;
-  selectChat: (nodeId: string, id: string) => Promise<void>;
+  selectChat: (nodeId: string, id: string, placement: TabPlacement) => Promise<void>;
   clearChat: () => void;
   show: (view: 'conversations' | 'nodes') => void;
 }) {
@@ -71,14 +72,14 @@ export function createWorkbenchTabs(input: {
     });
   });
   // The draft owns no Conversation identity until its first send is acknowledged.
-  function startDraft() {
+  function startDraft(placement: TabPlacement = 'preserve') {
     draft.value = true;
-    collection.open(draftTab);
+    collection.open(draftTab, placement);
   }
-  function newChat() {
+  function newChat(placement: TabPlacement = 'front') {
     // Reopening a draft must not detach the Watch already bound for its first upload.
     if (!draft.value) input.clearChat();
-    startDraft();
+    startDraft(placement);
     input.show('conversations');
   }
   function conversationTab(nodeId: string, id: string) {
@@ -87,9 +88,9 @@ export function createWorkbenchTabs(input: {
     const existing = collection.all.value.find((t) => t.id === target.id);
     return { ...target, label: item ? conversationTitle(item) : (existing?.label ?? '') };
   }
-  function rememberChat(nodeId: string, id: string) {
+  function rememberChat(nodeId: string, id: string, placement?: TabPlacement) {
     draft.value = false;
-    collection.open(conversationTab(nodeId, id));
+    collection.open(conversationTab(nodeId, id), placement);
   }
   // A send can finish after navigation. Only closing the originating tab revokes promotion.
   let draftGeneration = 0;
@@ -100,27 +101,28 @@ export function createWorkbenchTabs(input: {
       const tab = collection.promoteDraft(conversationTab(nodeId, id));
       if (!tab || !draft.value) return;
       draft.value = false;
-      if (selected.value?.id !== tab.id && view.value === 'conversations') void activate(tab);
+      if (selected.value?.id !== tab.id && view.value === 'conversations')
+        void activate(tab, 'preserve');
     };
   }
-  async function activate(tab: WorkspaceTab | ChatTarget) {
+  async function activate(tab: WorkspaceTab | ChatTarget, placement: TabPlacement = 'front') {
     if ('workspaceId' in tab) {
-      const opening = input.openWorkspace(tab);
+      const opening = input.openWorkspace(tab, placement);
       if (view.value === 'conversations') input.show('nodes');
       await opening;
       return;
     }
     if (!tab.conversationId) {
-      newChat();
+      newChat(placement);
       return;
     }
     if (!draft.value && selected.value?.id === tab.id) {
-      collection.touch(tab.id);
+      collection.touch(tab.id, placement);
       input.show('conversations');
       return;
     }
     input.show('conversations');
-    const opening = input.selectChat(tab.nodeId, tab.conversationId);
+    const opening = input.selectChat(tab.nodeId, tab.conversationId, placement);
     const revision = input.chatRevision();
     try {
       await opening;

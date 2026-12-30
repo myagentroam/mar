@@ -1,5 +1,6 @@
 import {
   createWorkbenchTabCollection,
+  type TabPlacement,
   type WorkbenchTab,
   type ConversationTab
 } from './workbench-tab-collection.js';
@@ -35,18 +36,30 @@ export function createWorkspaceTabService(options: WorkspaceTabControllerOptions
     pendingRestores.clear();
     for (const tab of tabs.value) pendingRestores.add(tab.id);
   }
-  function remember(nodeId: string, node: NodeSummary | undefined, workspace: Workspace) {
-    collection.open({
-      id: options.tabId(nodeId, workspace.id),
-      nodeId,
-      workspaceId: workspace.id,
-      label: options.workspaceLabel(workspace),
-      ...(node ? { nodeLabel: options.nodeLabel(node) } : {})
-    });
+  function remember(
+    nodeId: string,
+    node: NodeSummary | undefined,
+    workspace: Workspace,
+    placement?: TabPlacement
+  ) {
+    collection.open(
+      {
+        id: options.tabId(nodeId, workspace.id),
+        nodeId,
+        workspaceId: workspace.id,
+        label: options.workspaceLabel(workspace),
+        ...(node ? { nodeLabel: options.nodeLabel(node) } : {})
+      },
+      placement
+    );
   }
-  function rememberTarget(target: WorkspaceTarget, node: NodeSummary | undefined) {
+  function rememberTarget(
+    target: WorkspaceTarget,
+    node: NodeSummary | undefined,
+    placement?: TabPlacement
+  ) {
     const id = options.tabId(target.nodeId, target.workspaceId);
-    if (tabs.value.some((t) => t.id === id)) return collection.touch(id);
+    if (tabs.value.some((t) => t.id === id)) return collection.touch(id, placement);
     collection.open({
       id,
       nodeId: target.nodeId,

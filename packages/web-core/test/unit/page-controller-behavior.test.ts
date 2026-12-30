@@ -130,6 +130,18 @@ describe('Workbench controller composition behavior', () => {
     expect(strip.activeId).toBe(chat.id);
     expect(strip.directory).toBe('nodes');
   });
+  it('preserves tab order on chat recovery and promotes the same chat on explicit selection', async () => {
+    const { page } = controller(undefined, 'conversations');
+    const strip = page.selection.strip;
+    const target = { nodeId: 'host-node', id: 'first' };
+    strip.rememberChat(target.nodeId, target.id);
+    strip.rememberChat(target.nodeId, 'second');
+    const before = strip.tabs.map((tab) => tab.id);
+    await page.conversation.selectConversation(target);
+    expect(strip.tabs.map((tab) => tab.id)).toEqual(before);
+    await page.conversation.selectConversation(target, undefined, 'front');
+    expect(strip.tabs.map((tab) => tab.id)).toEqual([...before].reverse());
+  });
   it('recovers the node directory in Chat without restoring the cached Workspace', async () => {
     const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
     vi.spyOn(localStorage, 'getItem').mockImplementation((key) =>

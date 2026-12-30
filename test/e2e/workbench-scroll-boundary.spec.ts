@@ -383,8 +383,10 @@ test('Mobile mixed tabs keep their height when switching to a tall conversation'
   await workspace.click();
   await expect(workspace).toHaveAttribute('aria-selected', 'true');
   const baseline = await geometry();
+  await expect(strip.locator('.workspace-tab').first()).toHaveAttribute('data-type', 'workspace');
   await chat.click();
   await expect(chat).toHaveAttribute('aria-selected', 'true');
+  await expect(strip.locator('.workspace-tab').first()).toHaveAttribute('data-type', 'chat');
   expect(await geometry()).toEqual(baseline);
   const brand = page.getByTestId('workbench-brand').getByRole('button');
   await brand.click();

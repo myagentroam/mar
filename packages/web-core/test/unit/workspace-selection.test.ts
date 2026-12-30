@@ -315,7 +315,7 @@ describe('Workspace-only foreground selection', () => {
     await f.service.select(target('node-3', 'uncached'));
     expect(f.workspaceTarget.value).toEqual(target('node-3', 'uncached'));
     expect(f.workspaces.value).toEqual([]);
-    expect(f.rememberTarget).toHaveBeenCalledWith(target('node-3', 'uncached'));
+    expect(f.rememberTarget).toHaveBeenCalledWith(target('node-3', 'uncached'), 'preserve');
     expect(f.startWatch).not.toHaveBeenCalled();
     pending.resolve({ workspaces: [workspace('uncached')] });
     await vi.waitFor(() => expect(f.startWatch).toHaveBeenCalledWith('uncached'));

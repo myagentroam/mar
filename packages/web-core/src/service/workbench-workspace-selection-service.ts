@@ -1,3 +1,4 @@
+import type { TabPlacement } from './workbench-tab-collection.js';
 /**
  * Owns Workspace target identity and its selection revision before application ports connect.
  * Connected selection coordinates cache/profile/catalog restoration and ignores stale async work.
@@ -49,7 +50,7 @@ interface WorkbenchWorkspaceSelectionOptions {
   readonly isNetworkUnavailable: () => boolean;
   readonly cachedWorkspaces: (nodeId: string) => readonly Workspace[];
   readonly cacheWorkspaces: (nodeId: string, values: readonly Workspace[]) => void;
-  readonly rememberTarget: (target: WorkspaceTarget) => void;
+  readonly rememberTarget: (target: WorkspaceTarget, placement: TabPlacement) => void;
   readonly invalidateWorkspace: (target: WorkspaceTarget) => void;
   readonly deactivateCache: () => void;
   readonly clearContent: () => void;
@@ -73,7 +74,11 @@ interface WorkbenchWorkspaceSelectionOptions {
   readonly initializePaging: (tabId: string) => void;
   readonly tabId: (nodeId: string, workspaceId: string) => string;
   readonly refreshTabLabel: (nodeId: string, workspace: Workspace) => void;
-  readonly rememberWorkspace: (nodeId: string, workspace: Workspace) => void;
+  readonly rememberWorkspace: (
+    nodeId: string,
+    workspace: Workspace,
+    placement: TabPlacement
+  ) => void;
   readonly viewCache: (nodeId: string, workspaceId: string) => WorkspaceCacheView;
   readonly resetQueue: () => void;
   readonly openSession: (sessionId: string, options?: WorkspacePaneOpenOptions) => Promise<void>;
@@ -116,7 +121,8 @@ export function createWorkbenchWorkspaceSelectionService(
 
   async function select(
     target: WorkspaceTarget,
-    restoreSession: WorkspaceSessionRestoration = true
+    restoreSession: WorkspaceSessionRestoration = true,
+    placement: TabPlacement = 'preserve'
   ): Promise<boolean> {
     const host = options.host(target.nodeId);
     if (host === undefined) {
@@ -149,8 +155,8 @@ export function createWorkbenchWorkspaceSelectionService(
     const workspace = options.workspaces.value.find(
       (candidate) => candidate.id === target.workspaceId
     );
-    if (workspace === undefined) options.rememberTarget(target);
-    else options.rememberWorkspace(target.nodeId, workspace);
+    if (workspace === undefined) options.rememberTarget(target, placement);
+    else options.rememberWorkspace(target.nodeId, workspace, placement);
 
     // Catalog metadata alone is not a loaded view. Leave cold targets pending for reconnect
     // instead of creating an empty cache and consuming their persisted session selection.

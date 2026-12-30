@@ -25,7 +25,7 @@ import {
   createMiniAppCatalogService
 } from './mini-apps/mini-app-catalog-service.js';
 import type { QuickOpenCandidate } from './quick-open-service.js';
-import { chatTab } from './workbench-tab-collection.js';
+import { chatTab, type TabPlacement } from './workbench-tab-collection.js';
 import { dismissMarDialogs, getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { createWorkbenchWatchRecovery } from './workbench-watch-coordinator.js';
 import {
@@ -1442,8 +1442,8 @@ export function createWorkbenchPageController<
   });
 
   const conversationSelection = createConversationSelectionService({
-    onSelect: (node, id, snapshot) => {
-      if (!snapshot || !strip.draft.value) strip.rememberChat(node, id);
+    onSelect: (node, id, snapshot, placement) => {
+      if (!snapshot || !strip.draft.value) strip.rememberChat(node, id, placement);
     },
     onUnavailable: (node, id) => strip.forget(node, id),
     workspace: conversationWorkspace,
@@ -1458,12 +1458,12 @@ export function createWorkbenchPageController<
     },
     coordinator: () => watchCoordinator.current
   });
-  const selectConversation: typeof conversationSelection.select = (target, snapshot) => {
+  const selectConversation: typeof conversationSelection.select = (target, snapshot, placement) => {
     navigationService.selectView('conversations', 'preserve-layout');
     closeMobileSidebar();
     closeMobileWorkspaceSurface();
     closeConversationMobileFiles();
-    return conversationSelection.select(target, snapshot);
+    return conversationSelection.select(target, snapshot, placement);
   };
   const openConversationTarget = conversationSelection.openTarget;
   const clearConversation = conversationSelection.clear;
@@ -1803,7 +1803,7 @@ export function createWorkbenchPageController<
     selectedSessionId,
     activeTabId: activeWorkspaceTabId,
     allowTabFallback: () => view.value === 'nodes',
-    activateChat: (tab) => void strip.activate(tab),
+    activateChat: (tab) => void strip.activate(tab, 'preserve'),
     showWorkbench: () => {
       navigationService.selectView('nodes', 'preserve-layout');
     },
@@ -1824,7 +1824,7 @@ export function createWorkbenchPageController<
     releaseRemovedWorkspaceDrafts: (nodeId, workspaceId) => {
       drafts.releaseWorkspace(nodeId, workspaceId, { invalidateSubmissions: true });
     },
-    activateWorkspace: (target, restoreSession) => selectWorkspace(target, restoreSession),
+    activateWorkspace: selectWorkspace,
     workspaceTabSession: workbenchNotificationService.workspaceTabSession,
     hasAsideSession: (target, sessionId) =>
       workbenchSessionSelectionService.hasAsideSession(target, sessionId),
@@ -1865,7 +1865,8 @@ export function createWorkbenchPageController<
     view,
     collection: workspaceTabService.collection,
     chatRevision: conversationSelection.revision,
-    selectChat: conversationSelection.openTarget,
+    selectChat: (nodeId, id, placement) =>
+      conversationSelection.openTarget(nodeId, id, undefined, placement),
     workspaceId: activeWorkspaceTabId,
     chats: conversationWorkspace,
     openWorkspace: openWorkspaceTab,
@@ -1899,7 +1900,7 @@ export function createWorkbenchPageController<
     nodes,
     workspaceTabs: strip.tabs,
     activeWorkspaceTabId: strip.activeId,
-    activateWorkspaceTab: strip.activate,
+    activateWorkspaceTab: (tab) => strip.activate(tab, 'preserve'),
     closeWorkspaceTab: strip.close,
     closeUnpinnedWorkspaceTabs: strip.closeAll,
     workspaceTarget,
@@ -1950,7 +1951,7 @@ export function createWorkbenchPageController<
   ): Promise<boolean | void> {
     if (entry.kind === 'CONVERSATION') {
       strip.directory.value = 'conversations';
-      await strip.activate(chatTab(entry.nodeId, entry.id));
+      await strip.activate(chatTab(entry.nodeId, entry.id), 'preserve');
       return;
     }
     if (entry.kind === 'FILE' && external) {
@@ -2062,9 +2063,10 @@ export function createWorkbenchPageController<
 
   function selectWorkspace(
     target: WorkspaceTarget,
-    restoreSession?: WorkspaceSessionRestoration
+    restoreSession?: WorkspaceSessionRestoration,
+    placement?: TabPlacement
   ): Promise<boolean> {
-    return workbenchWorkspaceSelectionService.select(target, restoreSession);
+    return workbenchWorkspaceSelectionService.select(target, restoreSession, placement);
   }
 
   const workbenchWorkspaceSelectionService = workspaceSelection.connect({
@@ -2083,10 +2085,11 @@ export function createWorkbenchPageController<
     isNetworkUnavailable: () => workbenchHttpService.networkUnavailable.value,
     cachedWorkspaces: workspaceTreeService.workspacesForNode,
     cacheWorkspaces: workspaceTreeService.cacheWorkspaces,
-    rememberTarget: (target) =>
+    rememberTarget: (target, placement) =>
       workspaceTabService.rememberTarget(
         target,
-        nodes.value.find((node) => node.id === target.nodeId)
+        nodes.value.find((node) => node.id === target.nodeId),
+        placement
       ),
     invalidateWorkspace: (target) => {
       const tab = workspaceTabs.value.find(

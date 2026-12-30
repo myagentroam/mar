@@ -135,7 +135,8 @@ const props = defineProps<{
   readonly asideWidth: import('../../service/workbench-aside-service.js').WorkbenchAsideView['asideWidth'];
   readonly selectConversation: (
     conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
-    initialSnapshot?: ConversationSnapshot
+    initialSnapshot?: ConversationSnapshot,
+    placement?: import('../../service/workbench-tab-collection.js').TabPlacement
   ) => Promise<void>;
   readonly restoringRoute: boolean;
 
@@ -1008,7 +1009,7 @@ async function selectLatestIfNeeded(): Promise<void> {
     return;
   }
   if (sequence !== directorySequence || !canSelect()) return;
-  if (initial) await openConversation(initial, false);
+  if (initial) await openConversation(initial, 'resume');
   else {
     entry.resume();
     entry.setProjectTarget(null);
@@ -1022,7 +1023,7 @@ function scheduleVisibleDirectoryRefresh(): void {
 
 async function openConversation(
   conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
-  closePanels = true
+  source: 'directory' | 'resume'
 ): Promise<void> {
   const key = conversationKey(conversation);
   if (openingConversationKey.value === key) return;
@@ -1031,9 +1032,13 @@ async function openConversation(
   // Keep the inline error mounted during an explicit retry, even with a cached timeline.
   if (openingFailure.value?.key !== key) openingFailure.value = undefined;
   entry.suspend();
-  if (closePanels) closeMobilePanels();
+  if (source === 'directory') closeMobilePanels();
   try {
-    await props.selectConversation(conversation);
+    await props.selectConversation(
+      conversation,
+      undefined,
+      source === 'directory' ? 'front' : 'preserve'
+    );
     if (sequence === openingConversationSequence) openingFailure.value = undefined;
   } catch (error) {
     if (sequence === openingConversationSequence) openingFailure.value = { key, error };
@@ -1046,7 +1051,7 @@ function retryConversation(): void {
   const nodeId = props.workspace.selectedNodeId.value;
   const id = props.workspace.selectedConversationId.value;
   if (!nodeId || !id || waitingForSnapshot.value || props.connected === false) return;
-  void openConversation({ nodeId, id }, false);
+  void openConversation({ nodeId, id }, 'resume');
 }
 
 function beginNewConversation(projectId: string | null = null): void {
@@ -1335,7 +1340,7 @@ async function clearConversationFocus(event: FocusEvent): Promise<void> {
 function openConversationFromList(conversation: Conversation): void {
   // Search can expose the current chat even when its normal branch is collapsed.
   if (!isAssistant(conversation)) expandHistoryBranch(conversation.projectId);
-  void openConversation(conversation);
+  void openConversation(conversation, 'directory');
 }
 
 function setConversationActionMenuVisible(visible: boolean, key: string): void {

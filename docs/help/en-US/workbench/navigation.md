@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -41,7 +41,7 @@ On desktop, drag the divider at the right edge of the left sidebar to resize it.
 
 **Closing a Workspace tab, even automatically, ends that tab's terminals.** Pin the Workspaces you need to keep open. Workspaces, chats, and the **New chat** tab share a limit of eight unpinned tabs. Opening another closes the least recently used unpinned tab. If unpinning would exceed the limit, the newly unpinned tab stays open and another unpinned tab may close.
 
-New tabs appear first among unpinned tabs, just after any pinned tabs. Opening or switching tabs preserves the order you set for existing tabs.
+When you open or click an unpinned tab, it moves to the first spot after any pinned tabs. The same applies when you select it from the directory or tab list. Other tabs keep their relative order. Switching with keyboard shortcuts leaves tabs in place.
 
 Use the tab menu for a Workspace or an existing chat to pin, unpin, move, or close it. Right-click a tab on desktop or use **More** at the end of the mobile tab strip. Pin state and order survive refresh. Pinned tabs do not count toward the limit.
 

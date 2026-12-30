@@ -112,11 +112,9 @@ function fixture() {
     workspaceTabSession,
     hasAsideSession,
     openWorkspaceTabSession,
-    activateWorkspace: (target, restoreSession) => {
+    activateWorkspace: (...args) => {
       selectionRevision += 1;
-      return restoreSession !== undefined
-        ? activateWorkspace(target, restoreSession)
-        : activateWorkspace(target);
+      return activateWorkspace(...args);
     },
     clearWorkspace,
     currentSelectionRevision: () => selectionRevision,
@@ -298,12 +296,12 @@ describe('Public Workspace tree controller', () => {
     };
     f.workspaceTabSession.mockReturnValue('unloaded');
     await f.controller.openWorkspaceTab(tab);
-    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, false);
+    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, false, 'front');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledWith('unloaded');
     f.selectedWorkspaceId.value = 'workspace-1';
     f.workspaceTabSession.mockReturnValue(undefined);
     await f.controller.openWorkspaceTab(tab);
-    expect(f.activateWorkspace).toHaveBeenLastCalledWith(tab);
+    expect(f.activateWorkspace).toHaveBeenLastCalledWith(tab, true, 'front');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledTimes(1);
     await f.controller.activateWorkspaceTab(tab);
     expect(f.workspaceTabSession).toHaveBeenCalledTimes(2);
@@ -341,7 +339,7 @@ describe('Public Workspace tree controller', () => {
     f.hasAsideSession.mockReturnValue(true);
     await f.controller.openWorkspaceTab(tab);
     expect(f.hasAsideSession).toHaveBeenCalledWith(tab, 'unread');
-    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, 'behind-aside');
+    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, 'behind-aside', 'front');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledWith('unread');
   });
 
@@ -352,10 +350,11 @@ describe('Public Workspace tree controller', () => {
     f.activeTabId.value = tab.id;
     const touch = vi.spyOn(f.tabs.collection, 'touch');
     await expect(f.controller.activateWorkspaceTab(tab)).resolves.toBe(true);
-    expect(touch).toHaveBeenCalledWith(tab.id);
+    expect(touch).toHaveBeenCalledWith(tab.id, 'preserve');
     expect(f.closeMobileSidebar).toHaveBeenCalledOnce();
     expect(f.tree.revealTarget.value).toEqual({ nodeId: tab.nodeId, workspaceId: tab.workspaceId });
     await f.controller.openWorkspaceFromTree(tab.nodeId, tab.workspaceId);
+    expect(touch).toHaveBeenLastCalledWith(tab.id, 'front');
 
     expect(f.activateWorkspace).not.toHaveBeenCalled();
     expect(f.request).not.toHaveBeenCalled();
@@ -386,7 +385,7 @@ describe('Public Workspace tree controller', () => {
     await f.controller.activateWorkspaceTab(tab);
     await f.controller.openWorkspaceFromTree(tab.nodeId, tab.workspaceId);
     expect(f.activateWorkspace).toHaveBeenCalledOnce();
-    expect(f.activateWorkspace).toHaveBeenCalledWith(tab);
+    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, true, 'preserve');
     finish(true);
     await pending;
   });
@@ -440,7 +439,9 @@ describe('Public Workspace tree controller', () => {
     expect(f.saveCurrent).toHaveBeenCalledOnce();
     expect(f.activateWorkspace).toHaveBeenCalledOnce();
     expect(f.activateWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: 'workspace-1' })
+      expect.objectContaining({ workspaceId: 'workspace-1' }),
+      true,
+      'preserve'
     );
     expect(f.tabs.tabs.value[0]?.pinned).toBe(true);
   });
@@ -461,7 +462,9 @@ describe('Public Workspace tree controller', () => {
     f.activeTabId.value = 'node-1:workspace-3';
     f.controller.closeWorkspaceTab(f.tabs.tabs.value[2]!);
     expect(f.activateWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: 'workspace-2' })
+      expect.objectContaining({ workspaceId: 'workspace-2' }),
+      true,
+      'preserve'
     );
     expect(f.releaseTerminalDock).toHaveBeenCalledWith('node-1:workspace-3');
     expect(f.saveCurrent).toHaveBeenCalledOnce();
@@ -502,7 +505,7 @@ describe('Public Workspace tree controller', () => {
     const recent = f.tabs.tabs.value[1]!;
     f.activeTabId.value = 'node-1:current';
     f.controller.closeWorkspaceTab(f.tabs.tabs.value[2]!);
-    expect(f.activateWorkspace).toHaveBeenCalledExactlyOnceWith(recent);
+    expect(f.activateWorkspace).toHaveBeenCalledExactlyOnceWith(recent, true, 'preserve');
   });
 
   it('falls back once to the MRU surviving pin on bulk close', () => {
@@ -543,7 +546,7 @@ describe('Public Workspace tree controller', () => {
     f.activeTabId.value = 'node-1:current';
     f.controller.closeUnpinnedWorkspaceTabs();
     expect(f.tabs.tabs.value.map((tab) => tab.label)).toEqual(['first', 'recent']);
-    expect(f.activateWorkspace).toHaveBeenCalledExactlyOnceWith(recent);
+    expect(f.activateWorkspace).toHaveBeenCalledExactlyOnceWith(recent, true, 'preserve');
     expect(f.saveCurrent).toHaveBeenCalledOnce();
     expect(f.releaseTerminalDock).toHaveBeenCalledTimes(2);
   });
@@ -578,7 +581,9 @@ describe('Public Workspace tree controller', () => {
     f.controller.closeWorkspaceTab(f.tabs.tabs.value[2]!);
     await vi.waitFor(() =>
       expect(f.activateWorkspace).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace-1' })
+        expect.objectContaining({ workspaceId: 'workspace-1' }),
+        true,
+        'preserve'
       )
     );
     expect(f.tabs.tabs.value.map((tab) => tab.label)).toEqual(['valid']);
@@ -618,7 +623,9 @@ describe('Public Workspace tree controller', () => {
     expect(f.selectedRunId.value).toBeUndefined();
     await vi.waitFor(() =>
       expect(f.activateWorkspace).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace-1' })
+        expect.objectContaining({ workspaceId: 'workspace-1' }),
+        true,
+        'preserve'
       )
     );
     expect(f.tabs.tabs.value.some((tab) => tab.label === 'failed' && tab.pinned)).toBe(true);
@@ -730,7 +737,9 @@ describe('Public Workspace tree controller', () => {
     f.controller.closeWorkspaceTab(f.tabs.tabs.value[1]!);
     await vi.waitFor(() =>
       expect(f.activateWorkspace).toHaveBeenCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace-1' })
+        expect.objectContaining({ workspaceId: 'workspace-1' }),
+        true,
+        'preserve'
       )
     );
     expect(f.clearWorkspace).toHaveBeenCalled();
@@ -786,7 +795,9 @@ describe('Public Workspace tree controller', () => {
     f.controller.closeUnpinnedWorkspaceTabs();
     expect(f.tabs.tabs.value.map((tab) => tab.label)).toEqual(['pin']);
     expect(f.activateWorkspace).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workspaceId: 'workspace-1' })
+      expect.objectContaining({ workspaceId: 'workspace-1' }),
+      true,
+      'preserve'
     );
     finish(false);
     await Promise.resolve();
@@ -824,7 +835,9 @@ describe('Public Workspace tree controller', () => {
     f.controller.closeWorkspaceTab(f.tabs.tabs.value[2]!);
     await vi.waitFor(() =>
       expect(f.activateWorkspace).toHaveBeenLastCalledWith(
-        expect.objectContaining({ workspaceId: 'workspace-1' })
+        expect.objectContaining({ workspaceId: 'workspace-1' }),
+        true,
+        'preserve'
       )
     );
     expect(f.activateWorkspace).toHaveBeenCalledTimes(2);
@@ -951,7 +964,9 @@ describe('Public Workspace tree controller', () => {
     await expect(f.controller.activateWorkspaceTab(tab)).resolves.toBe(true);
 
     expect(f.activateWorkspace).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: 'workspace-1' })
+      expect.objectContaining({ workspaceId: 'workspace-1' }),
+      true,
+      'preserve'
     );
     expect(f.showWorkbench).toHaveBeenCalledOnce();
   });
@@ -980,7 +995,7 @@ describe('Public Workspace tree controller', () => {
     f.activeTabId.value = 'node-1:workspace-1';
     f.nodes.value = [node('node-1'), node('node-2')];
     await expect(f.controller.activateWorkspaceTab(crossNodeTab)).resolves.toBe(true);
-    expect(f.activateWorkspace).toHaveBeenCalledWith(crossNodeTab);
+    expect(f.activateWorkspace).toHaveBeenCalledWith(crossNodeTab, true, 'preserve');
 
     f.nodes.value = [node('node-1', { connected: false })];
     await expect(
@@ -991,11 +1006,15 @@ describe('Public Workspace tree controller', () => {
       })
     ).resolves.toBe(true);
 
-    expect(f.activateWorkspace).toHaveBeenLastCalledWith({
-      ...crossNodeTab,
-      nodeId: 'node-1',
-      workspaceId: 'workspace-1'
-    });
+    expect(f.activateWorkspace).toHaveBeenLastCalledWith(
+      {
+        ...crossNodeTab,
+        nodeId: 'node-1',
+        workspaceId: 'workspace-1'
+      },
+      true,
+      'preserve'
+    );
     f.nodes.value = [node('node-1')];
     await expect(
       f.controller.activateWorkspaceTab({
@@ -1005,7 +1024,9 @@ describe('Public Workspace tree controller', () => {
       })
     ).resolves.toBe(true);
     expect(f.activateWorkspace).toHaveBeenLastCalledWith(
-      expect.objectContaining({ workspaceId: 'missing-workspace' })
+      expect.objectContaining({ workspaceId: 'missing-workspace' }),
+      true,
+      'preserve'
     );
   });
 

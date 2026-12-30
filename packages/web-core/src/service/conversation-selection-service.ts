@@ -1,3 +1,4 @@
+import type { TabPlacement } from './workbench-tab-collection.js';
 import { errorCode } from '../util/api-error.js';
 import type { ConversationSnapshot, ConversationSummary } from '@myagentroam/protocol';
 
@@ -26,7 +27,12 @@ export function createConversationSelectionService(options: {
     locateConversation(nodeId: string, conversationId: string): Promise<unknown>;
     clearSelectedConversation(): void;
   };
-  readonly onSelect?: (nodeId: string, id: string, snapshot?: ConversationSnapshot) => void;
+  readonly onSelect?: (
+    nodeId: string,
+    id: string,
+    snapshot: ConversationSnapshot | undefined,
+    placement: TabPlacement
+  ) => void;
   readonly onUnavailable?: (nodeId: string, id: string) => void;
   readonly markRead: (nodeId: string, conversationId: string) => void;
   readonly coordinator: () =>
@@ -41,20 +47,22 @@ export function createConversationSelectionService(options: {
   async function openTarget(
     nodeId: string,
     conversationId: string,
-    snapshot?: ConversationSnapshot
+    snapshot?: ConversationSnapshot,
+    placement: TabPlacement = 'preserve'
   ): Promise<void> {
     const generation = ++selectionGeneration;
     options.workspace.selectConversation(nodeId, conversationId, snapshot);
-    options.onSelect?.(nodeId, conversationId, snapshot);
+    options.onSelect?.(nodeId, conversationId, snapshot, placement);
     await options.coordinator()?.beginConversation();
     if (generation === selectionGeneration) options.markRead(nodeId, conversationId);
   }
 
   function select(
     conversation: Pick<ConversationSummary, 'nodeId' | 'id'>,
-    snapshot?: ConversationSnapshot
+    snapshot?: ConversationSnapshot,
+    placement?: TabPlacement
   ): Promise<void> {
-    return openTarget(conversation.nodeId, conversation.id, snapshot);
+    return openTarget(conversation.nodeId, conversation.id, snapshot, placement);
   }
 
   function clear(): void {

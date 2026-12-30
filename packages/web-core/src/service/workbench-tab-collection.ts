@@ -9,6 +9,7 @@ export interface ConversationTab {
   readonly lastActiveAt: number;
   readonly pinned?: boolean;
 }
+export type TabPlacement = 'front' | 'preserve';
 export type WorkbenchTab = WorkspaceTab | ConversationTab;
 export const draftTab = { id: 'chat', nodeId: '', conversationId: '', label: '' } as const;
 export function chatTab(nodeId: string, conversationId: string, label = '') {
@@ -46,15 +47,18 @@ export function createWorkbenchTabCollection(options: {
     if (victim) options.onEvict(victim);
     options.onChange();
   }
-  function open(item: Omit<WorkspaceTab, 'lastActiveAt'> | Omit<ConversationTab, 'lastActiveAt'>) {
-    const next = [...all.value];
-    const existing = next.find((t) => t.id === item.id);
+  function open(
+    item: Omit<WorkspaceTab, 'lastActiveAt'> | Omit<ConversationTab, 'lastActiveAt'>,
+    placement: TabPlacement = 'front'
+  ) {
+    const existing = all.value.find((t) => t.id === item.id);
     clock = Math.max(Date.now(), clock + 1);
     const tab = { ...existing, ...item, lastActiveAt: clock };
-    // Insert only new tabs after the pins. Reactivation preserves the user's manual order.
-    if (existing) next[next.indexOf(existing)] = tab;
-    else next.splice(next.filter((t) => t.pinned).length, 0, tab);
-    publish(next, item.id);
+    const index =
+      existing && (existing.pinned || placement === 'preserve')
+        ? all.value.indexOf(existing)
+        : all.value.filter((t) => t.pinned).length;
+    place(tab, index, !!tab.pinned);
   }
   // An acknowledgement changes identity, not recency or the user's selection.
   function promoteDraft(item: Omit<ConversationTab, 'lastActiveAt'>) {
@@ -68,9 +72,9 @@ export function createWorkbenchTabCollection(options: {
     publish(next);
     return promoted;
   }
-  function touch(id: string) {
+  function touch(id: string, placement?: TabPlacement) {
     const tab = all.value.find((t) => t.id === id);
-    if (tab) open(tab);
+    if (tab) open(tab, placement);
   }
   function update(tab: WorkbenchTab) {
     const i = all.value.findIndex((t) => t.id === tab.id);

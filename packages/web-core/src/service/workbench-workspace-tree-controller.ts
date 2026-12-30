@@ -1,3 +1,4 @@
+import type { TabPlacement } from './workbench-tab-collection.js';
 import { useMessageBoxSignal } from './message-box-lifetime.js';
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type {
@@ -41,7 +42,8 @@ export interface WorkbenchWorkspaceTreeControllerOptions {
   readonly releaseRemovedWorkspaceDrafts: (nodeId: string, workspaceId: string) => void;
   readonly activateWorkspace: (
     target: WorkspaceTarget,
-    restoreSession?: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration
+    restoreSession?: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration,
+    placement?: TabPlacement
   ) => Promise<boolean>;
   readonly workspaceTabSession: (nodeId: string, workspaceId: string) => string | undefined;
   readonly hasAsideSession: (workspace: WorkspaceTarget, sessionId: string) => boolean;
@@ -99,9 +101,9 @@ export function createWorkbenchWorkspaceTreeController(
     cacheNodeWorkspaces(nodeId, updated);
   }
 
-  function rememberWorkspace(nodeId: string, workspace: Workspace): void {
+  function rememberWorkspace(nodeId: string, workspace: Workspace, placement: TabPlacement): void {
     const node = options.nodes.value.find((candidate) => candidate.id === nodeId);
-    options.tabs.remember(nodeId, node, workspace);
+    options.tabs.remember(nodeId, node, workspace, placement);
   }
 
   function closeWorkspaceTab(tab: WorkspaceTab, force = false): void {
@@ -187,13 +189,17 @@ export function createWorkbenchWorkspaceTreeController(
     return activateWorkspaceTarget(tab);
   }
 
-  async function openWorkspaceTab(tab: WorkspaceTab): Promise<void> {
+  async function openWorkspaceTab(
+    tab: WorkspaceTab,
+    placement: TabPlacement = 'front'
+  ): Promise<void> {
     const node = resolveTabNode(tab);
     if (node === undefined) return;
     const sessionId = options.workspaceTabSession(tab.nodeId, tab.workspaceId);
     const activation = activateWorkspaceTarget(
       tab,
-      sessionId === undefined ? true : options.hasAsideSession(tab, sessionId) && 'behind-aside'
+      sessionId === undefined ? true : options.hasAsideSession(tab, sessionId) && 'behind-aside',
+      placement
     );
     const revision = options.currentSelectionRevision();
     if (!(await activation) || revision !== options.currentSelectionRevision()) return;
@@ -210,16 +216,16 @@ export function createWorkbenchWorkspaceTreeController(
 
   function activateWorkspaceTarget(
     target: WorkspaceTarget,
-    restoreSession: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration = true
+    restoreSession: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration = true,
+    placement: TabPlacement = 'preserve'
   ): Promise<boolean> {
     const current = options.workspaceTarget.value;
     const same = current?.nodeId === target.nodeId && current.workspaceId === target.workspaceId;
-    if (same && options.activeTabId.value) options.tabs.collection.touch(options.activeTabId.value);
+    if (same && options.activeTabId.value)
+      options.tabs.collection.touch(options.activeTabId.value, placement);
     const activation = same
       ? Promise.resolve(true)
-      : restoreSession === true
-        ? options.activateWorkspace(target)
-        : options.activateWorkspace(target, restoreSession);
+      : options.activateWorkspace(target, restoreSession, placement);
 
     options.tree.revealWorkspace(target);
     options.closeMobileSidebar();
@@ -290,7 +296,7 @@ export function createWorkbenchWorkspaceTreeController(
 
   async function openWorkspaceFromTree(nodeId: string, workspaceId: string): Promise<void> {
     options.closeMobileWorkspaceSurface();
-    await activateWorkspaceTarget({ nodeId, workspaceId });
+    await activateWorkspaceTarget({ nodeId, workspaceId }, true, 'front');
   }
 
   const startWorkspaceDrag = (event: DragEvent, nodeId: string, workspaceId: string) =>

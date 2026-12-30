@@ -908,6 +908,10 @@ for (const mobile of [false, true])
     await expect(browserTab).toHaveCount(0);
     if (mobile) await aside.locator('.workbench-aside-back').click();
     if (!mobile) {
+      // The restored history position can leave the latest reply outside the virtual window.
+      await timeline.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
       await timeline.getByText('Report', { exact: true }).click();
       await expect(aside.getByRole('tab', { name: /Ready: two.htm/ })).toBeVisible();
       const toolbar = aside.locator('.html-browser header');

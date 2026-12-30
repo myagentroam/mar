@@ -68,7 +68,7 @@ it('evicts across domains at eight without releasing a pin or promoted draft', (
   expect(tabs.all.value[0]?.pinned).toBe(true);
 });
 
-it('inserts after pins without disturbing a manual order or promoting reactivated tabs', () => {
+it('resumes an existing tab without disturbing manual order during keyboard navigation', () => {
   const tabs = createWorkbenchTabCollection({ maxTabs: 3, onEvict: vi.fn(), onChange: vi.fn() });
   const a = chatTab('n', 'a');
   const b = chatTab('n', 'b');
@@ -79,6 +79,31 @@ it('inserts after pins without disturbing a manual order or promoting reactivate
   tabs.move(a.id, 1);
   expect(tabs.all.value.map((tab) => tab.id)).toEqual([work.id, a.id, b.id]);
   tabs.open(draftTab);
-  tabs.open(b);
+  tabs.open(b, 'preserve');
   expect(tabs.all.value.map((tab) => tab.id)).toEqual([work.id, draftTab.id, a.id, b.id]);
+});
+
+it('brings only the chosen ordinary tab to the front after all pins', () => {
+  const onChange = vi.fn();
+  const tabs = createWorkbenchTabCollection({ maxTabs: 3, onEvict: vi.fn(), onChange });
+  const a = chatTab('n', 'a');
+  const b = chatTab('n', 'b');
+  const ids = () => tabs.all.value.map((tab) => tab.id);
+  for (const tab of [work, a]) {
+    tabs.open(tab);
+    tabs.setPinned(tab.id, true);
+  }
+  tabs.open(b);
+  tabs.open(draftTab);
+  onChange.mockClear();
+  const previous = tabs.mostRecent()!.lastActiveAt;
+  tabs.open(b);
+  expect(tabs.mostRecent()!.lastActiveAt).toBeGreaterThan(previous);
+  expect(ids()).toEqual([work.id, a.id, b.id, draftTab.id]);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  tabs.open(a);
+  expect(ids()).toEqual([work.id, a.id, b.id, draftTab.id]);
+  expect(tabs.mostRecent()?.id).toBe(a.id);
+  tabs.touch(draftTab.id);
+  expect(ids()).toEqual([work.id, a.id, draftTab.id, b.id]);
 });
