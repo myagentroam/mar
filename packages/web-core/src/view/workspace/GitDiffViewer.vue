@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { hitsQuoteRange } from '../../util/quote-location.js';
 import { useScrollPosition } from './FileReadingScope.js';
 // Owns Diff-body selection and preview commands; CodeDiffView owns rendered rows.
 // WorkspacePreviewContextMenu renders commands; Composer retains draft ownership.
@@ -367,15 +368,34 @@ function selectionPointerDown(event: PointerEvent): void {
   )
     return;
   selectionIntentVersion++;
+  // Autofocus leaves only a highlight. Restore the native selection for the existing menu.
+  const range = noteRange.value;
+  if (
+    event.button === 2 &&
+    noting.value &&
+    range &&
+    diffTextPane()?.contains(event.target) &&
+    hitsQuoteRange(range, event)
+  ) {
+    restoreDiffMenuSelection(
+      { epoch: interactionEpoch, intentVersion: selectionIntentVersion, range },
+      false
+    );
+  }
   if (event.button !== 0) return;
   hideQuoteBubble(true);
   selectionPointer = diffRoot.value?.root?.contains(event.target) ? event.pointerId : undefined;
 }
 
+const quoteButton = ref<InstanceType<typeof WorkspacePreviewQuoteButton>>();
 function finishSelectionPointer(event: PointerEvent): void {
   if (event.pointerId !== selectionPointer) return;
   selectionPointer = undefined;
   refreshQuoteBubble();
+  if (event.type === 'pointerup' && event.pointerType === 'mouse' && quoteBubbleVisible.value) {
+    const text = window.getSelection()?.toString();
+    void nextTick(() => quoteButton.value?.focus(text));
+  }
 }
 
 function selectionChanged(): void {
@@ -535,8 +555,8 @@ function focus(): void {
 }
 
 function focusPreviewContent(): void {
-  // A click from the opening gesture must not steal focus from the menu.
-  if (!contextMenuOpen.value) focus();
+  // A drag can dispatch a click after focus has moved to the note or context menu.
+  if (!noting.value && !contextMenuOpen.value) focus();
 }
 
 function selectAll(fromMenu = false): boolean {
@@ -1056,6 +1076,7 @@ function resolveDiff(quote: SourceQuote) {
       :resolve="resolveDiff"
     />
     <WorkspacePreviewQuoteButton
+      ref="quoteButton"
       :visible="quoteBubbleVisible"
       :anchor="quoteBubbleAnchor"
       @focus="noting = true"

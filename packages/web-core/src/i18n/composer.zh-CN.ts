@@ -143,7 +143,7 @@ export const composerZhCN = {
     collapseQuote: '收起引用',
     selectAll: '全选',
     removeQuote: '移除引用 {name}',
-    quoteNote: '添加备注（可选）…',
+    quoteNote: '添加可选备注...',
     saveQuoteNote: '保存',
     quoteNumber: '引用 {number}',
     removeAnnotation: '移除',

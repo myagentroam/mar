@@ -12,7 +12,6 @@ import { MarIcon } from '@myagentroam/mar-ui/icons';
 
 const props = defineProps<{
   readonly reference: Extract<ComposerReference, { type: 'quote' }>;
-  readonly hideNote?: boolean;
   readonly collapsible?: boolean;
 }>();
 const expanded = ref(false);
@@ -37,7 +36,7 @@ const long = computed(() => preview.value.length > 400 || preview.value.split('\
     >
       {{ translate(expanded ? 'composer.collapseQuote' : 'composer.expandQuote') }}
     </MarButton>
-    <div v-if="!hideNote && 'note' in reference && reference.note" class="quote-excerpt-note">
+    <div v-if="'note' in reference && reference.note" class="quote-excerpt-note">
       <strong>{{ translate('composer.quoteNoteLabel') }}</strong> {{ reference.note }}
     </div>
   </blockquote>

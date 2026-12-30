@@ -1343,9 +1343,22 @@ test.describe('touch quote actions', () => {
     await expect.poll(copied).toBe('co');
     await expect(copy).toHaveCount(0);
 
-    // Closing the bubble only dismisses this selection, not the same text selected later.
+    // Observe the collapse before reselecting the same offsets. Otherwise the browser
+    // can coalesce both changes into one selectionchange with no visible transition.
+    const collapse = await page.evaluateHandle(() => ({
+      delivered: new Promise<void>((resolve) => {
+        function onChange() {
+          if (!window.getSelection()?.isCollapsed) return;
+          document.removeEventListener('selectionchange', onChange);
+          resolve();
+        }
+        document.addEventListener('selectionchange', onChange);
+      })
+    }));
     await body.press('Control+Home');
-    await expect.poll(() => page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
+    await collapse.evaluate(({ delivered }) => delivered);
+    await collapse.dispose();
+    expect(await page.evaluate(() => window.getSelection()?.isCollapsed)).toBe(true);
     await body.evaluate((element) => {
       const text = document
         .createTreeWalker(element.querySelector('.cm-line')!, NodeFilter.SHOW_TEXT)

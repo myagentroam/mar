@@ -442,10 +442,21 @@ function selectionPointerDown(event: PointerEvent): void {
   if (previewRoot.value?.root?.contains(event.target)) selectionPointer = event.pointerId;
 }
 
+const quoteButton = ref<InstanceType<typeof WorkspacePreviewQuoteButton>>();
 function finishSelectionPointer(event: PointerEvent): void {
   if (event.pointerId !== selectionPointer) return;
   selectionPointer = undefined;
   refreshQuoteBubble();
+  // In edit mode, typing must still replace the selected source text.
+  if (
+    !editing.value &&
+    event.type === 'pointerup' &&
+    event.pointerType === 'mouse' &&
+    quoteBubbleVisible.value
+  ) {
+    const text = window.getSelection()?.toString();
+    void nextTick(() => quoteButton.value?.focus(text));
+  }
 }
 
 function selectionChanged(): void {
@@ -843,8 +854,8 @@ function focus(): void {
 }
 
 function focusPreviewContent(event: MouseEvent): void {
-  // The gesture that opens the menu can also dispatch a click on the preview.
-  if (contextMenuOpen.value) return;
+  // A drag can dispatch a click after focus has moved to the note or context menu.
+  if (noting.value || contextMenuOpen.value) return;
   if (
     !editing.value &&
     event.currentTarget instanceof HTMLElement &&
@@ -1921,6 +1932,7 @@ const resolveFile = computed(() => {
       :resolve="resolveFile"
     />
     <WorkspacePreviewQuoteButton
+      ref="quoteButton"
       :visible="quoteBubbleVisible"
       :anchor="quoteBubbleAnchor"
       :copy-enabled="bubbleCopyEnabled"

@@ -214,11 +214,23 @@ test('selection resumes after a consumed pointer release', async ({ page }) => {
   await page.mouse.move(point.right, point.y, { steps: 4 });
   const bubble = page.getByRole('group', { name: 'Quote', exact: true });
   await expect(bubble).toHaveCount(0);
-  await page.mouse.up();
   const selectedText = await page.evaluate(() => window.getSelection()!.toString());
   expect(selectedText).toContain('reply excerpt');
+  await page.mouse.up();
+  await expect(bubble.getByRole('textbox')).toBeFocused();
+  const copy = () =>
+    bubble.getByRole('textbox').evaluate((el) => {
+      const clipboardData = new DataTransfer();
+      el.dispatchEvent(
+        new ClipboardEvent('copy', { clipboardData, cancelable: true, bubbles: true })
+      );
+      return clipboardData.getData('text/plain');
+    });
+  expect(await copy()).toBe(selectedText);
+  await page.keyboard.type('Review');
+  expect(await copy()).toBe('');
   await bubble.getByRole('button').click();
-  expect(await result(page, 'references')).toMatchObject([{ text: selectedText }]);
+  expect(await result(page, 'references')).toMatchObject([{ text: selectedText, note: 'Review' }]);
 });
 test('a new primary pointer recovers when a previous release never reached the document', async ({
   page
@@ -466,10 +478,12 @@ test.describe('Chat context menu ownership', () => {
   test('offers Quote for a native whole-reply selection', async ({ page }) => {
     const reply = page.locator('[data-quote-message-id] p');
     await reply.click({ clickCount: 3, position: { x: 20, y: 8 } });
+    await expect(
+      page.getByRole('group', { name: 'Quote', exact: true }).getByRole('textbox')
+    ).toBeFocused();
+    await reply.click({ button: 'right', position: { x: 20, y: 8 } });
     const text = await page.evaluate(() => window.getSelection()!.toString());
     expect(text.trim()).toBe(await reply.textContent());
-    await expect(page.getByRole('group', { name: 'Quote', exact: true })).toBeVisible();
-    await rightClickSelection(page);
     await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
     expect(await chatValue(page, 'quotes')).toMatchObject([{ source: 'assistant', text }]);
     expect(await page.evaluate(() => window.getSelection()!.toString())).toBe(text);
@@ -1307,8 +1321,16 @@ test('reply notes survive editing and follow the snapshot into history', async (
   await page.locator('.quote-tag-preview').click();
   await page.getByRole('button', { name: 'Locate source' }).click();
   await expect(field).toHaveValue('Check the conclusion.\nA');
+  await expect(field).toBeFocused();
+  await expect(page.locator('.quote-detail .quote-excerpt')).toHaveCount(0);
+  await field.fill('Discard this');
+  await page.locator('.quote-detail').getByRole('button', { name: 'Cancel' }).click();
+  await expect(field).toHaveCount(0);
+  await pin.click();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Check the conclusion.\nA');
   await field.fill('Keep this statement.');
-  await field.press('Enter');
+  await page.locator('.quote-detail').getByRole('button', { name: 'Save', exact: true }).click();
   await expect
     .poll(() => result(page, 'references'))
     .toMatchObject([{ note: 'Keep this statement.', text: 'Select this reply excerpt.' }]);
@@ -1466,8 +1488,10 @@ test('a locked draft no longer offers edits on an open marker', async ({ page })
   await field.fill('Cannot save');
   await action(page, 'lock');
   await expect(field).toHaveCount(0);
-  await expect(page.locator('.quote-detail').getByText('Remove')).toHaveCount(0);
-  await expect(page.locator('.quote-detail .quote-excerpt-note')).toContainText('Original');
+  await expect(page.locator('.quote-detail').getByRole('button', { name: 'Remove' })).toHaveCount(
+    0
+  );
+  await expect(page.locator('.quote-detail .readonly-note')).toContainText('Original');
   expect(await result(page, 'references')).toMatchObject([{ note: 'Original' }]);
 });
 
@@ -1555,3 +1579,74 @@ for (const target of ['across cells', 'across rows', 'literal code tab', 'matchi
     await expect(pin).toHaveCount(0);
   });
 }
+
+async function dragQuoteSource(page: Page, surface: 'File' | 'Diff' | 'Editor') {
+  await page
+    .getByRole('button', { name: surface === 'Editor' ? 'File' : surface, exact: true })
+    .click();
+  if (surface === 'Editor')
+    await page.getByRole('button', { name: 'Edit file', exact: true }).click();
+  const line =
+    surface !== 'Diff'
+      ? page.locator('.cm-line').first()
+      : page.locator('.unified-history-diff code > span').filter({ hasText: '+new value' });
+  await expect(line).toBeVisible();
+  const point = await line.evaluate((el) => {
+    const r = new Range();
+    r.selectNodeContents(el);
+    const rect = r.getBoundingClientRect();
+    return { x: rect.left + 1, y: rect.top + rect.height / 2, end: rect.right - 1 };
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.end, point.y, { steps: 6 });
+  await page.mouse.up();
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  return { field, point };
+}
+for (const surface of ['File', 'Diff', 'Editor'] as const)
+  test(`${surface} mouse selection respects note and editing focus after release`, async ({
+    page
+  }) => {
+    const { field } = await dragQuoteSource(page, surface);
+    if (surface === 'Editor') {
+      await expect(field).toBeVisible();
+      await expect(page.locator('.cm-content')).toBeFocused();
+      await field.click();
+    }
+    await expect(field).toBeFocused();
+    await page.keyboard.type('Review');
+    await page.keyboard.press('Enter');
+    await expect
+      .poll(() => result(page, 'references'))
+      .toMatchObject([
+        { note: 'Review', text: surface !== 'Diff' ? 'const first = 1;' : '+new value' }
+      ]);
+  });
+
+for (const surface of ['File', 'Diff'] as const)
+  test(`${surface} right click on the highlighted excerpt keeps Copy and Quote after note autofocus`, async ({
+    page
+  }) => {
+    const { field, point } = await dragQuoteSource(page, surface);
+    await expect(field).toBeFocused();
+    await page.mouse.click((point.x + point.end) / 2, point.y, { button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeEnabled();
+    await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+    await expect
+      .poll(() => result(page, 'references'))
+      .toMatchObject([{ text: surface === 'File' ? 'const first = 1;' : '+new value' }]);
+  });
+
+test('Diff right click outside the highlight does not reuse the note selection', async ({
+  page
+}) => {
+  const { field } = await dragQuoteSource(page, 'Diff');
+  await expect(field).toBeFocused();
+  await page
+    .locator('.unified-history-diff code > span')
+    .filter({ hasText: '-old value' })
+    .click({ button: 'right', position: { x: 4, y: 6 } });
+  await expect(page.getByRole('menuitem', { name: 'Copy', exact: true })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: 'Quote', exact: true })).toBeDisabled();
+});

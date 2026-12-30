@@ -2,7 +2,7 @@
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
 import QuoteNoteInput from '../composer/QuoteNoteInput.vue';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 
 const props = withDefaults(
@@ -16,6 +16,8 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ quote: [note: string]; copy: []; focus: []; cancel: [] }>();
 
+const noteInput = ref<InstanceType<typeof QuoteNoteInput>>();
+defineExpose({ focus: (text: string | undefined) => noteInput.value?.focus(text) });
 const virtualReference = computed(() => ({
   getBoundingClientRect: () => props.anchor ?? new DOMRect()
 }));
@@ -51,6 +53,7 @@ const virtualReference = computed(() => ({
         {{ translate('filePreviewContext.copy') }}
       </MarButton>
       <QuoteNoteInput
+        ref="noteInput"
         v-if="props.visible && props.quoteEnabled"
         @focus="emit('focus')"
         @cancel="emit('cancel')"

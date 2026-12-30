@@ -8,7 +8,7 @@ import type { ComposerQuoteTarget, SourceQuote, QuoteAnchor } from '../../model/
 import { translate } from '../../service/locale-preference-service.js';
 import QuoteNoteInput from './QuoteNoteInput.vue';
 import { numberedQuotes } from '../../util/composer-quote.js';
-import QuoteExcerpt from './QuoteExcerpt.vue';
+
 const props = defineProps<{
   target: ComposerQuoteTarget | undefined;
   source: SourceQuote['source'];
@@ -139,8 +139,9 @@ watch(
       v-for="group in groups"
       :key="group.pins[0]!.quote.id"
       :visible="group.pins.some((p) => p.quote === active?.quote)"
-      placement="bottom-end"
-      popper-class="mar-content-popover"
+      :placement="group.top < 120 ? 'bottom-end' : 'top-end'"
+      popper-class="mar-compact-popover"
+      :popper-style="{ padding: '0', minWidth: 'unset' }"
       width="auto"
       :show-arrow="false"
       @update:visible="!$event && close()"
@@ -176,28 +177,28 @@ watch(
         data-file-escape-owner
         @keydown.esc.stop="close"
       >
-        <div class="quote-heading">
+        <div v-if="group.pins.length > 1" class="quote-heading">
           <MarButton
             v-for="p in group.pins"
             :key="p.quote.id"
             text
             :aria-pressed="p.quote === active.quote"
-            @click="show(p)"
-            >{{ translate('composer.quoteNumber', { number: p.number }) }}</MarButton
+            :aria-label="translate('composer.quoteNumber', { number: p.number })"
+            @click="p.quote !== active.quote && show(p)"
+            >{{ p.number }}</MarButton
           >
-          <MarButton v-if="receive" text @click="save('', true)">{{
-            translate('composer.removeAnnotation')
-          }}</MarButton>
         </div>
-        <QuoteExcerpt :reference="active.quote" :hide-note="!!receive" collapsible />
+
         <QuoteNoteInput
           v-if="receive"
           :key="active.quote.id"
           :initial="active.quote.note"
           editing
+          @remove="save('', true)"
           @confirm="save"
           @cancel="close"
         />
+        <div v-else class="readonly-note">{{ active.quote.note || active.quote.text }}</div>
       </div>
     </MarPopover>
   </div>
@@ -235,19 +236,21 @@ watch(
 }
 .quote-detail {
   pointer-events: auto;
-  width: min(21rem, calc(100vw - 5rem));
+  width: min(19rem, calc(100vw - 2rem));
   max-height: 60dvh;
   overflow: auto;
-  display: grid;
-  gap: 0.5rem;
+}
+.readonly-note {
+  padding: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 .quote-heading {
+  padding: 0.4rem 0.5rem 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-}
-.quote-heading :last-child {
-  margin-inline-start: auto;
 }
 .quote-heading [aria-pressed='true'] {
   background: var(--mar-fill-selection);

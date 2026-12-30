@@ -2,6 +2,17 @@ import type { WorkspaceTarget } from '../model/workbench.js';
 import type { WorkspaceFileOpenIntent } from './workspace-file-tab.js';
 import type { ComposerQuote } from '@myagentroam/protocol';
 
+/** Hit-test individual lines, not the empty space inside a multiline bounding box. */
+export function hitsQuoteRange(range: Range, event: MouseEvent): boolean {
+  return Array.from(range.getClientRects()).some(
+    (rect) =>
+      event.clientX >= rect.left &&
+      event.clientX <= rect.right &&
+      event.clientY >= rect.top &&
+      event.clientY <= rect.bottom
+  );
+}
+
 /** Reopen only reconstructible Git sources. A tool change needs the original authorized change entry. */
 export function gitQuoteIntent(
   target: WorkspaceTarget,

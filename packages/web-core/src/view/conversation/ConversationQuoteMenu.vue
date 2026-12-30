@@ -20,7 +20,7 @@ import {
   watchEffect
 } from 'vue';
 import type { ComposerQuoteDraft } from '@myagentroam/protocol';
-import { replyQuoteRange } from '../../util/quote-location.js';
+import { hitsQuoteRange, replyQuoteRange } from '../../util/quote-location.js';
 import QuoteAnnotations from '../composer/QuoteAnnotations.vue';
 import type { SourceQuote } from '../../model/composer-quote.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
@@ -36,6 +36,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ copy: [text: string] }>();
 const mode = ref<'bubble' | 'menu'>();
+const noteInput = ref<InstanceType<typeof QuoteNoteInput>>();
 const bubbleActions = ref<HTMLElement>();
 const menuActions = ref<HTMLElement>();
 const activeActions = computed(() =>
@@ -360,6 +361,19 @@ function contextMenu(event: MouseEvent): void {
   });
 }
 function pointerDown(event: PointerEvent): void {
+  // Restoring a native range while the textarea is active redirects typing away from it.
+  // Restore only when the user returns to the highlighted source for its context menu.
+  if (
+    event.button === 2 &&
+    noting.value &&
+    selected.value &&
+    event.target instanceof Node &&
+    selected.value.body?.contains(event.target) &&
+    hitsQuoteRange(selected.value.range, event)
+  ) {
+    restoreSelection(selected.value);
+    return;
+  }
   if (event.button !== 0 || !(event.target instanceof Node)) return;
   // A new primary gesture can recover from a release outside the document, even with a new ID.
   if (selectionPointer !== undefined && selectionPointer !== event.pointerId && !event.isPrimary)
@@ -373,6 +387,8 @@ function finishSelection(event: PointerEvent): void {
   if (event.pointerId === selectionPointer) {
     selectionPointer = undefined;
     inspectSelection();
+    if (event.type === 'pointerup' && event.pointerType === 'mouse' && mode.value === 'bubble')
+      void nextTick(() => noteInput.value?.focus(selected.value?.text));
   }
 }
 function onScroll(event: Event) {
@@ -468,6 +484,7 @@ function resolveReply(quote: SourceQuote) {
       @pointerdown.prevent
     >
       <QuoteNoteInput
+        ref="noteInput"
         v-if="mode === 'bubble'"
         @focus="noting = true"
         @cancel="dismiss"
