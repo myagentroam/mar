@@ -49,6 +49,22 @@ const TEXT_EXTENSIONS = new Set([
   'txt'
 ]);
 
+/** Strip only the actual workspace prefix. Raw change paths are not Markdown URLs. */
+export function workspacePathWithinRoot(
+  normalized: string,
+  workspaceRoot: string | undefined
+): string {
+  const normalizedRoot = workspaceRoot?.replaceAll('\\', '/');
+  const root = normalizedRoot === '/' ? '/' : normalizedRoot?.replace(/\/+$/u, '');
+  if (root !== undefined && root.length > 0 && root !== '/') {
+    const windowsPath = /^[a-z]:\//iu.test(root);
+    const comparablePath = windowsPath ? normalized.toLocaleLowerCase() : normalized;
+    const comparableRoot = windowsPath ? root.toLocaleLowerCase() : root;
+    if (comparablePath.startsWith(`${comparableRoot}/`)) return normalized.slice(root.length + 1);
+  }
+  return normalized;
+}
+
 export function workspaceFileTarget(
   value: string,
   workspaceRoot: string | undefined,
@@ -102,18 +118,11 @@ export function workspaceFileTarget(
   const normalized = (location ? decoded.slice(0, -location[0].length) : decoded)
     .replaceAll('\\', '/')
     .replace(/^\/([a-z]:\/)/iu, '$1');
-  const normalizedRoot = workspaceRoot?.replaceAll('\\', '/');
-  const root = normalizedRoot === '/' ? '/' : normalizedRoot?.replace(/\/+$/u, '');
   const isAbsolute = normalized.startsWith('/') || /^[a-z]:\//iu.test(normalized);
   if (sandboxReference && !isAbsolute) return undefined;
   let path = normalized;
   if (isAbsolute) {
-    if (root !== undefined && root.length > 0 && root !== '/') {
-      const windowsPath = /^[a-z]:\//iu.test(root);
-      const comparablePath = windowsPath ? normalized.toLocaleLowerCase() : normalized;
-      const comparableRoot = windowsPath ? root.toLocaleLowerCase() : root;
-      if (comparablePath.startsWith(`${comparableRoot}/`)) path = normalized.slice(root.length + 1);
-    }
+    path = workspacePathWithinRoot(normalized, workspaceRoot);
   } else {
     if (decoded.includes('\\')) return undefined;
     path = path.replace(/^(\.\/)+/u, '');

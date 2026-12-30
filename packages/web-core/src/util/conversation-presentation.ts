@@ -44,6 +44,7 @@ export type ConversationDisplayItem =
       readonly id: string;
       readonly item: ConversationItem;
       readonly files?: readonly FileDelivery[];
+      readonly deliveryRevision?: (path: string) => string | undefined;
       readonly miniApp?: MiniAppArtifactReference;
       readonly notification?: ReturnType<typeof notificationInputSchema.parse>;
     }

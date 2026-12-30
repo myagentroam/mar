@@ -318,6 +318,7 @@ function copyItem(turn: ConversationTurn, item: ConversationItem): void {
 
 // Run status and duration changes invalidate prepared blocks even for the same window.
 const projectionInput = computed(() => ({
+  workspaceRoot: props.workspaceRoot,
   turns: props.turns,
   runs: props.runs?.map(({ id, status }) => ({ id, status })),
   footers: new Set(runDurations.value.keys())
@@ -367,7 +368,8 @@ function scheduleProgressiveRender(switching = false): void {
           input.turns,
           input.runs,
           input.footers,
-          controller.signal
+          controller.signal,
+          input.workspaceRoot
         );
         if (generation !== renderGeneration) return;
         // Fall through to the current live snapshot rather than retrying behind a stream.
@@ -708,12 +710,18 @@ const processBlocks = computed(() => {
     renderedItemCount.value >= conversationItemCount(props.turns)
       ? prepared?.input === input
         ? prepared.blocks
-        : conversationWorkProcessBlocks(renderedTurns.value, input.runs, footers)
+        : conversationWorkProcessBlocks(
+            renderedTurns.value,
+            input.runs,
+            footers,
+            input.workspaceRoot
+          )
       : conversationWorkProcessVisibleBlocks(
           renderedTurns.value,
           () => processMetadata.value,
           footers,
-          input.runs
+          input.runs,
+          input.workspaceRoot
         );
   return conversationFileChangeResultBlocks(props.turns, blocks, props.runs);
 });
@@ -1364,6 +1372,7 @@ function openLinkedFile(
           <FileDelivery
             v-else-if="displayItem.type === 'item' && displayItem.files"
             :files="displayItem.files"
+            :revision="displayItem.deliveryRevision"
             :image-resource-url="imageResourceUrl"
             @open="(path, external) => openLinkedFile(path, undefined, undefined, external)"
           />

@@ -957,6 +957,61 @@ for (const width of [1280, 390]) {
     });
   }
 }
+test('File deliveries recover a missing thumbnail only when that file changes', async ({
+  page
+}) => {
+  let reads = 0;
+  await page.route('**/api/delivery/todolist.png*', (route) =>
+    ++reads === 1
+      ? route.fulfill({ status: 404 })
+      : route.fulfill({
+          contentType: 'image/svg+xml',
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"/>'
+        })
+  );
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&delivery-scene=redelivery`
+  );
+  const fallback = page.locator('.file-delivery .file-type-icon');
+  await expect(fallback).toBeVisible();
+  await page.getByTestId('other-change').click();
+  await expect(page.locator('.file-change-group').first()).toBeVisible();
+  await expect(fallback).toBeVisible();
+  expect(reads).toBe(1);
+  await page.getByTestId('modify').click();
+  await expect(page.locator('.file-delivery img')).toHaveJSProperty('naturalWidth', 90);
+  expect(reads).toBe(2);
+  await page.getByTestId('modify-absolute').click();
+  await expect.poll(() => reads).toBe(3);
+  await expect(page.locator('.file-delivery img')).toHaveJSProperty('naturalWidth', 90);
+});
+test('File deliveries reload a changed image at the same path on a later turn', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const requests: string[] = [];
+  await page.route('**/api/delivery/todolist.png*', (route) => {
+    requests.push(route.request().url());
+    return route.fulfill({
+      headers: { 'cache-control': 'private, no-store' },
+      contentType: 'image/svg+xml',
+      body: `<svg xmlns="http://www.w3.org/2000/svg" width="${requests.length === 1 ? 100 : 200}" height="100"/>`
+    });
+  });
+  await page.goto(
+    `${fixture.url}conversation-tool-detail.html?timeline&file-delivery&delivery-scene=redelivery`
+  );
+  const images = page.locator('.file-delivery img');
+  await expect(images.first()).toHaveJSProperty('naturalWidth', 100);
+  await page.getByTestId('redeliver').click();
+  await expect(images).toHaveCount(2);
+  await expect(images.last()).toHaveJSProperty('naturalWidth', 200);
+  await expect(images.first()).toHaveJSProperty('naturalWidth', 200);
+  expect(requests).toHaveLength(2);
+  expect(new Set(requests).size).toBe(2);
+  await images.last().click();
+  await expect(page.getByTestId('opened-file')).toHaveText(JSON.stringify(['todolist.png', false]));
+});
 test('File deliveries preserve animated GIFs with the bounded thumbnail loader', async ({
   page
 }) => {
@@ -973,7 +1028,7 @@ test('File deliveries preserve animated GIFs with the bounded thumbnail loader',
   );
   const image = page.locator('.file-delivery img');
   await expect(image).toHaveJSProperty('naturalWidth', 1);
-  expect(requests).toEqual(['?originalGif=1']);
+  expect(requests).toEqual([expect.stringMatching(/^\?revision=\d+-\d+&originalGif=1$/u)]);
   await image.click();
   await expect(page.getByTestId('opened-file')).toHaveText(JSON.stringify(['demo.GIF', false]));
 });
@@ -1102,7 +1157,7 @@ test('File deliveries stay separate from the app and keep the latest eligible re
   await expect(chart).toBeVisible();
   await expect(chart).toHaveAttribute(
     'src',
-    '/api/delivery/charts/one.png?maxWidth=320&maxHeight=240'
+    /^\/api\/delivery\/charts\/one\.png\?revision=\d+-\d+&maxWidth=320&maxHeight=240$/u
   );
   await expect(files.nth(2).locator('.file-type-icon')).toBeVisible();
   await expect(files.locator('strong')).toHaveText([

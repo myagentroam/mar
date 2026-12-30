@@ -1,3 +1,4 @@
+import { workspacePathWithinRoot } from './file-preview.js';
 import { sliced } from '../../../../shared/run-sliced.js';
 import type { FileDelivery } from '@myagentroam/protocol';
 import type { AgentRun, ConversationItem, ConversationTurn } from '../model/workbench.js';
@@ -56,9 +57,10 @@ export function visibleProcessPreview(block: ConversationProcessBlock, synchroni
 export function conversationWorkProcessBlocks(
   turns: readonly ConversationTurn[],
   runs: readonly Pick<AgentRun, 'id' | 'status'>[] = [],
-  footerTurnIds: ReadonlySet<string> = new Set()
+  footerTurnIds: ReadonlySet<string> = new Set(),
+  workspaceRoot?: string
 ): ConversationProcessBlock[] {
-  return conversationWorkProcessProjection(turns, turns, runs, footerTurnIds).blocks;
+  return conversationWorkProcessProjection(turns, turns, runs, footerTurnIds, workspaceRoot).blocks;
 }
 
 /** Materialize the mounted window while retaining facts from the received history. */
@@ -66,9 +68,10 @@ export function conversationWorkProcessVisibleBlocks(
   renderedTurns: readonly ConversationTurn[],
   readMetadata: () => readonly ConversationProcessBlock[],
   footerTurnIds: ReadonlySet<string> = new Set(),
-  runs: readonly Pick<AgentRun, 'id' | 'status'>[] = []
+  runs: readonly Pick<AgentRun, 'id' | 'status'>[] = [],
+  workspaceRoot?: string
 ): ConversationProcessBlock[] {
-  const blocks = conversationWorkProcessBlocks(renderedTurns, runs, footerTurnIds);
+  const blocks = conversationWorkProcessBlocks(renderedTurns, runs, footerTurnIds, workspaceRoot);
   // The mounted suffix contains every later boundary. Only a missing group start
   // can put its activity, preview or duration outside this suffix.
   if (!blocks.some((block) => block.partial)) return blocks;
@@ -133,9 +136,10 @@ export function conversationWorkProcessProjection(
   turns: readonly ConversationTurn[],
   renderedTurns: readonly ConversationTurn[],
   runs: readonly Pick<AgentRun, 'id' | 'status'>[] = [],
-  footerTurnIds: ReadonlySet<string> = new Set()
+  footerTurnIds: ReadonlySet<string> = new Set(),
+  workspaceRoot?: string
 ): { blocks: ConversationProcessBlock[]; metadataBlocks: ConversationProcessBlock[] } {
-  const steps = projectHistory(turns, renderedTurns, runs, footerTurnIds);
+  const steps = projectHistory(turns, renderedTurns, runs, footerTurnIds, workspaceRoot);
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
@@ -146,11 +150,12 @@ export function prepareConversationBlocks(
   turns: readonly ConversationTurn[],
   runs: readonly Pick<AgentRun, 'id' | 'status'>[] | undefined,
   footers: ReadonlySet<string>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  workspaceRoot?: string
 ) {
   return sliced(
     async (ctx) => {
-      const steps = projectHistory(turns, turns, runs ?? [], footers);
+      const steps = projectHistory(turns, turns, runs ?? [], footers, workspaceRoot);
       let step = steps.next();
       while (!step.done) {
         if (ctx.shouldYield()) await ctx.yield();
@@ -161,11 +166,20 @@ export function prepareConversationBlocks(
     { signal }
   );
 }
+// The file relay accepts a numeric revision pair. Distinguish events sharing a
+// timestamp (or missing one) without sending raw conversation IDs in resource URLs.
+function deliveryRevision(turn: ConversationTurn, item: ConversationItem): string {
+  const id = JSON.stringify([turn.sessionId, turn.id, item.id]);
+  let token = 0;
+  for (let i = 0; i < id.length; i++) token = (Math.imul(token, 31) + id.charCodeAt(i)) >>> 0;
+  return `${item.completedAt ?? item.startedAt ?? turn.completedAt ?? turn.startedAt ?? 0}-${token}`;
+}
 function* projectHistory(
   turns: readonly ConversationTurn[],
   renderedTurns: readonly ConversationTurn[],
   runs: readonly Pick<AgentRun, 'id' | 'status'>[],
-  footerTurnIds: ReadonlySet<string>
+  footerTurnIds: ReadonlySet<string>,
+  workspaceRoot?: string
 ) {
   let work = 0;
   const blocks: ConversationProcessBlock[] = [];
@@ -190,6 +204,17 @@ function* projectHistory(
   >();
   // Segments share a delivery area. Keep only the latest reference for each app or file in the view.
   const files = new Map<string, FileDelivery>();
+  // Delivery cards reference live paths. Share the final revision across cards in this
+  // projection, before grouping or synthetic change summaries can reorder file events.
+  const revisionsBySession = new Map<string, Map<string, string>>();
+  const windowsRoot = workspaceRoot && /^[a-z]:[\\/]/iu.test(workspaceRoot);
+  const pathKey = (path: string) => {
+    if (!workspaceRoot) return path;
+    const normalized = (windowsRoot ? path.replaceAll('\\', '/') : path).replace(/^(\.\/)+/u, '');
+    if (workspaceRoot === '/') return normalized.replace(/^\//u, '');
+    const relative = workspacePathWithinRoot(normalized, workspaceRoot);
+    return windowsRoot ? relative.toLowerCase() : relative;
+  };
   let lastFile:
     | { turn: ConversationTurn; displayItem: Extract<ConversationDisplayItem, { type: 'item' }> }
     | undefined;
@@ -225,6 +250,16 @@ function* projectHistory(
         }
         lastFile = { turn, displayItem };
         continue;
+      }
+      if (item.kind === 'file_change' && item.status === 'COMPLETED') {
+        const revisions = revisionsBySession.get(turn.sessionId);
+        if (revisions) {
+          const revision = deliveryRevision(turn, item);
+          for (const change of conversationFileChangeEntries([item])) {
+            const key = pathKey(change.path);
+            if (revisions.has(key)) revisions.set(key, revision);
+          }
+        }
       }
       if (!compaction && item.processGroup !== undefined) {
         const key = `${turn.sessionId}:${item.processGroup.id}`;
@@ -327,11 +362,21 @@ function* projectHistory(
       const status = turn.ownerTurnStatus ?? turn.status;
       if (isTerminalRunStatus(status)) {
         const entries = [...deliveries.values()];
-        if (status === 'SUCCEEDED' && lastFile)
+        if (status === 'SUCCEEDED' && lastFile) {
+          const deliveryRevisions =
+            revisionsBySession.get(turn.sessionId) ?? new Map<string, string>();
+          revisionsBySession.set(turn.sessionId, deliveryRevisions);
+          const revision = deliveryRevision(lastFile.turn, lastFile.displayItem.item);
+          for (const path of files.keys()) deliveryRevisions.set(pathKey(path), revision);
           entries.push({
             turn: lastFile.turn,
-            displayItem: { ...lastFile.displayItem, files: [...files.values()] }
+            displayItem: {
+              ...lastFile.displayItem,
+              files: [...files.values()],
+              deliveryRevision: (path: string) => deliveryRevisions.get(pathKey(path))
+            }
           });
+        }
         for (const entry of entries) {
           blocks.push({
             id: `${turn.sessionId}:${entry.displayItem.id}`,
