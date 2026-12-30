@@ -94,7 +94,9 @@ test('Leaving account settings ignores a late OAuth read failure', async ({ page
     );
   });
   await page.route('**/api/quick-prompts', (route) => json(route, { prompts: [] }));
+  const firstRead = page.waitForRequest('**/api/oauth-bindings');
   await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await firstRead;
   await expect(page.locator('.oauth-bindings').getByRole('progressbar')).toBeVisible();
   await page.getByRole('button', { name: 'Quick Prompts', exact: true }).click();
   await expect(page.locator('.quick-prompts')).toBeVisible();
@@ -150,14 +152,18 @@ for (const width of [1280, 390]) {
     await expect(area.getByText('No active sign-in sessions.')).toHaveCount(0);
     await capture(page, info, 'account-loading');
     held.resolve();
-    await expect(area.getByText('No data', { exact: true })).toBeVisible();
-    await expect(page.locator('.mar-message--error')).toHaveCount(1);
+    const retry = area.getByRole('button', { name: 'Retry', exact: true });
+    await expect(retry).toBeVisible();
+    await expect(page.locator('.mar-message--error')).toHaveCount(0);
     await capture(page, info, 'account-failed');
-    await page.locator('.mar-message--error .mar-message-close').click();
     failed = false;
     held = Promise.withResolvers<void>();
-    await refresh.click();
-    await expect(refresh).toHaveAttribute('aria-busy', 'true');
+    await retry.click();
+    await expect(area.locator('.management-read-failure button')).toHaveAttribute(
+      'aria-busy',
+      'true'
+    );
+    await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
     await expect(area.getByRole('progressbar')).toHaveCount(0);
     await capture(page, info, 'account-refreshing');
     held.resolve();
@@ -169,9 +175,8 @@ for (const width of [1280, 390]) {
     await expect(page.locator('.account-actions button[aria-busy="true"]')).toHaveCount(0);
     await capture(page, info, 'account-signing-out');
     removal.resolve();
-    await expect(area.getByRole('progressbar')).toBeVisible();
-    await expect(signOut).not.toHaveAttribute('aria-busy', 'true');
-    await expect(signOut).toBeDisabled();
+    await expect(signOut).toHaveCount(0);
+    await expect(page.locator('.mar-message--success')).toHaveText(['Session signed out']);
     await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
     await capture(page, info, 'account-rereading');
     afterRemoval.resolve();
@@ -330,13 +335,12 @@ for (const width of [1280, 390]) {
     await capture(page, info, 'oauth-loading');
     first.resolve();
     const notice = page.locator('.mar-message--error');
-    await expect(notice).toHaveCount(1);
-    await expect(noData).toBeVisible();
-    await expect(table.getByRole('button', { name: 'Retry' })).toHaveCount(0);
-    await capture(page, info, 'oauth-failed');
-    await notice.locator('.mar-message-close').click();
     await expect(notice).toHaveCount(0);
-    await button.click();
+    await expect(noData).toHaveCount(0);
+    const retry = table.getByRole('button', { name: 'Retry' });
+    await expect(retry).toBeVisible();
+    await capture(page, info, 'oauth-failed');
+    await retry.click();
     await expect(button).toBeDisabled();
     await expect(button.locator('[data-mar-icon="refresh"]')).toBeVisible();
     await expect(table.locator('.mar-ui-table').getByRole('progressbar')).toBeVisible();
@@ -361,7 +365,7 @@ for (const width of [1280, 390]) {
     await expect(table.getByRole('progressbar')).toHaveCount(0);
   });
 
-  test(`Usage opens with a page mask and retries on the refresh button at ${width}px`, async ({
+  test(`Usage opens with page progress and retries on the refresh button at ${width}px`, async ({
     page
   }, info) => {
     await setup(page, width);
@@ -411,15 +415,14 @@ for (const width of [1280, 390]) {
     const button = panel.getByRole('button', { name: 'Refresh', exact: true });
     const records = panel.locator('.records');
     const loading = records.getByRole('progressbar');
-    await expect(panel.locator('.mar-ui-loading[data-variant=page]')).toBeVisible();
+    await expect(panel.locator('.mar-page-loading-state')).toBeVisible();
     await expect(loading).toHaveCount(0);
     await capture(page, info, 'usage-loading');
     first.resolve();
-    await expect(page.locator('.mar-message--error')).toHaveCount(1);
-    await expect(records.getByText('No data', { exact: true })).toBeVisible();
-    await expect(panel.getByText(/Select Refresh to try again/)).toHaveCount(0);
+    await expect(page.locator('.mar-message--error')).toHaveCount(0);
+    await expect(records.getByText('No data', { exact: true })).not.toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Retry' })).toBeVisible();
     await capture(page, info, 'usage-failed');
-    await page.locator('.mar-message--error .mar-message-close').click();
     await button.click();
     await expect(button).toBeDisabled();
     await expect(button.locator('[data-mar-icon="loading-action"]')).toBeVisible();
@@ -653,16 +656,20 @@ test.describe('Mobile usage', () => {
     await selectMobileMode(page, '设置');
     await page.getByRole('button', { name: '用量统计', exact: true }).click();
     const panel = page.getByTestId('usage-statistics');
-    const mask = panel.locator('.mar-ui-loading');
-    await expect(mask).toHaveAttribute('data-variant', 'page');
+    const mask = panel.locator('.mar-page-loading-state, .usage-wait[role=progressbar]');
+    await expect(panel.locator('.mar-page-loading-state')).toBeVisible();
     await capture(page, info, 'overview-first');
-    await page.setViewportSize({ width: 390, height: 320 });
-    const scrollArea = panel.locator('.page-loading-content');
-    await scrollArea.evaluate((node) => {
-      node.scrollTop = node.scrollHeight;
-    });
-    expect(await scrollArea.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
-    await expect(mask.locator('.mar-ui-loading__indicator')).toBeInViewport();
+    await page.setViewportSize({ width: 390, height: 211 });
+    const scrollArea = panel;
+    await expect
+      .poll(() =>
+        scrollArea.evaluate((node) => {
+          node.scrollTop = node.scrollHeight;
+          return node.scrollTop;
+        })
+      )
+      .toBeGreaterThan(0);
+    await expect(mask.locator('.mar-busy-indicator')).toBeInViewport();
     // End the short-viewport scroll check before measuring the refresh layout.
     await scrollArea.evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
     await expect.poll(() => scrollArea.evaluate((node) => node.scrollTop)).toBe(0);
@@ -689,7 +696,7 @@ test.describe('Mobile usage', () => {
     await expect(button).toBeEnabled();
     await panel.getByRole('combobox', { name: '时间范围', exact: true }).click();
     await page.getByRole('option', { name: '最近 7 天', exact: true }).click();
-    await expect(mask).toHaveAttribute('data-variant', 'region');
+    await expect(panel.locator('.usage-wait[role=progressbar]')).toBeVisible();
     await expect(windows.first()).toBeVisible();
     await expect.poll(positions).toEqual(initial);
     await expect(panel.locator('.trend')).toHaveCount(0);
@@ -706,4 +713,96 @@ test.describe('Mobile usage', () => {
       .toBe(true);
     expect(await scrollArea.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
+});
+
+test('Git closes a credential opened during a denied refresh', async ({ page }) => {
+  await setup(page, 1280);
+  const credential = {
+    id: 'fixture-git',
+    name: 'Example Git',
+    protocol: 'SSH',
+    host: 'git.example.test',
+    port: 22,
+    pathPrefix: '',
+    username: 'git',
+    commitName: 'Example Author',
+    commitEmail: 'author@example.test',
+    hasSecret: true,
+    hasPassphrase: false
+  };
+  await page.route('**/api/personal-git', (route) =>
+    json(route, { configuration: { credentials: [credential] } })
+  );
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: 'Git configuration', exact: true }).click();
+  const panel = page.locator('.personal-git-settings');
+  const name = panel.getByRole('button', { name: 'Example Git' });
+  await expect(name).toBeVisible();
+  const pending = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/personal-git',
+    async (route) => {
+      await pending.promise;
+      await json(route, { error: { message: 'Denied' } }, 403);
+    },
+    { times: 1 }
+  );
+  const started = page.waitForRequest('**/api/personal-git');
+  await panel.getByRole('button', { name: 'Refresh' }).click();
+  await started;
+  const dialog = page.getByRole('dialog');
+  try {
+    await name.click();
+    await expect(dialog).toContainText('git.example.test');
+  } finally {
+    pending.resolve();
+  }
+  await expect(name).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(name).toBeVisible();
+});
+
+test('Quick Prompts distinguishes denied access from an empty snapshot during refresh', async ({
+  page
+}) => {
+  await setup(page, 1280);
+  await page.route('**/api/quick-prompts', (route) => json(route, { prompts: [] }));
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: 'Quick Prompts', exact: true }).click();
+  const panel = page.locator('.quick-prompts');
+  const empty = panel.getByText('No quick prompts yet.');
+  await expect(empty).toBeVisible();
+  const refresh = panel.getByRole('button', { name: 'Refresh' });
+  await page.route(
+    '**/api/quick-prompts',
+    (route) => json(route, { error: { message: 'Offline' } }, 503),
+    { times: 1 }
+  );
+  await refresh.click();
+  await expect(page.locator('.mar-message--error')).toHaveText(['Refresh failed']);
+  await expect(empty).toBeVisible();
+  const pending = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/quick-prompts',
+    async (route) => {
+      await pending.promise;
+      return json(route, { error: { message: 'Denied' } }, 403);
+    },
+    { times: 1 }
+  );
+  const started = page.waitForRequest('**/api/quick-prompts');
+  await refresh.click();
+  await started;
+  const dialog = page.getByRole('dialog');
+  try {
+    await panel.getByRole('button', { name: 'Add prompt' }).click();
+    await expect(dialog).toBeVisible();
+  } finally {
+    pending.resolve();
+  }
+  await expect(dialog).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Retry' }).click();
+  await expect(empty).toBeVisible();
 });

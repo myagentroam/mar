@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
@@ -46,15 +48,14 @@ async function cancel(event?: MouseEvent) {
   }
 }
 const status = ref('');
-const error = ref('');
+
 let disposed = false;
 async function refresh() {
-  error.value = '';
   status.value = '';
   try {
     await collection.load();
   } catch (e) {
-    error.value = errorMessage(e);
+    if (ready.value) showMessage(t('common.refreshFailed'), 'error', e);
   }
 }
 watch(
@@ -69,15 +70,10 @@ watch(
 async function save() {
   if (!props.writable || !sorting.value || savingOrder.value) return;
   try {
-    const result = await collection.saveOrder();
-    if (!result) return;
+    if (!(await collection.saveOrder())) return;
     order.finishSorting();
     status.value = '';
     showMessage(t('marAgentModels.personalOrderSaved'), 'success');
-    if (result.refreshError) {
-      ready.value = false;
-      error.value = errorMessage(result.refreshError) + ' ' + t('navigation.order.verify');
-    }
   } catch (e) {
     if (disposed) return;
     showMessage(submissionError(e, errorMessage), 'error');
@@ -142,8 +138,19 @@ onBeforeUnmount(() => {
       >
     </div>
     <div role="status" class="announcement">{{ status }}</div>
-    <p role="alert" v-if="error">{{ error }}</p>
-    <p v-else-if="loading && !ready">{{ t('common.loading') }}</p>
+    <ManagementReadFailure
+      v-if="collection.failed.value && !ready"
+      :retrying="loading"
+      @retry="refresh"
+    />
+    <div
+      v-else-if="loading && !ready"
+      class="mar-page-loading-state"
+      role="progressbar"
+      :aria-label="t('common.loading')"
+    >
+      <MarBusyIndicator />
+    </div>
     <p v-else-if="ready && !models.length">{{ t('navigation.order.empty') }}</p>
     <ol ref="list" v-else :aria-busy="savingOrder">
       <li

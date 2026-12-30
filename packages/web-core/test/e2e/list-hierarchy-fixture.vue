@@ -166,12 +166,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       v-if="view === 'sources'"
       :request="request"
       :writable="controlledReads"
+      :organization-scope="scopeColumns"
       v-bind="scopeColumns ? { scopeLabel } : {}"
     />
     <McpSourceManagementPage
       v-if="view === 'mcp-sources'"
       :request="request"
       :writable="controlledReads"
+      :organization-scope="scopeColumns"
       :scope-label="scopeLabel"
     />
     <McpCenterPanel v-if="view === 'mcp'" :request="request" :nodes="targetNodes" />

@@ -193,7 +193,7 @@ describe('Quick prompt editor save ownership', () => {
       await old.saving;
       expectSecond(view, false);
       expect(feedback.success).toHaveBeenCalledOnce();
-      expect(feedback.error).toHaveBeenCalledTimes(outcome === 'failure' ? 1 : 0);
+      expect(feedback.error).not.toHaveBeenCalled();
       await view.save();
       expect(view.request).toHaveBeenLastCalledWith('/api/quick-prompts/second', expect.anything());
     }

@@ -610,6 +610,7 @@ describe('Model management component behavior', () => {
           button(view, action === 'remove' ? messages.remove : messages.save),
           'onClick'
         );
+        await saving;
         await flushComponent();
         expect(reads).toBe(1);
         const adjust = () => button(view, messages.adjustOrder);
@@ -619,13 +620,13 @@ describe('Model management component behavior', () => {
         expect(button(view, messages.saveOrder)).toBeUndefined();
         if (action === 'duplicate') {
           pending.reject(new Error('Directory unavailable'));
-          await saving;
+          await flushComponent();
           expect(adjust().props.disabled).toBe(true);
           expect(button(view, messages.refresh).props.disabled).toBe(false);
           await trigger(button(view, messages.refresh), 'onClick');
         } else {
           pending.resolve({ models: after });
-          await saving;
+          await flushComponent();
         }
         expect(adjust().props.disabled).toBe(false);
         await trigger(adjust(), 'onClick');

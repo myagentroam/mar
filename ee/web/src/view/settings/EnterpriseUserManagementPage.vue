@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -227,10 +228,10 @@ function openUserDetail(user: EnterpriseUser): void {
   userDetail.value = user;
 }
 const organizationOptions = computed(() => organizationCascaderOptions(organizations.value));
-async function load(): Promise<void> {
+async function load(afterWrite = false): Promise<void> {
   if (disposed) return;
   const current = ++loadSequence;
-  organizationsLoading.value = true;
+  organizationsLoading.value = !afterWrite;
   let organizationFailure: { error: unknown } | undefined;
   try {
     const organizationResult = await props.request<{
@@ -243,6 +244,7 @@ async function load(): Promise<void> {
     if (current === loadSequence) organizationsLoading.value = false;
   }
   if (current !== loadSequence) return;
+  if (afterWrite) return usersPage.reloadAfterWrite();
   await usersPage.load(true);
   if (current === loadSequence && organizationFailure && !usersPage.failure.value) {
     const { error } = organizationFailure;
@@ -282,7 +284,7 @@ async function createUser(draft: typeof userForm.value): Promise<void> {
       password: result.temporaryPassword
     });
     if (isCurrentUserDialog()) userOpen.value = false;
-    await load();
+    void load(true);
   } catch (error) {
     if (!isCurrentUserDialog()) return;
     showMessage(
@@ -349,7 +351,7 @@ async function saveUser(): Promise<void> {
   } finally {
     savingUser.value = false;
   }
-  if (!disposed) await load();
+  if (!disposed) void load(true);
 }
 async function resetPassword(user: EnterpriseUser): Promise<void> {
   let password = '';
@@ -432,11 +434,12 @@ async function changeStatus(user: EnterpriseUser) {
       method: 'PATCH',
       body: JSON.stringify({ enabled })
     });
+    if (!disposed) showMessage(translate('common.saved'), 'success');
   } catch (error) {
     if (error === 'cancel' || error === 'close' || disposed) return;
     showMessage(errorMessage(error), 'error', error);
   }
-  if (!disposed) await load();
+  if (!disposed) void load(true);
 }
 async function removeUser(user: EnterpriseUser): Promise<void> {
   try {
@@ -480,7 +483,9 @@ async function removeUser(user: EnterpriseUser): Promise<void> {
         cancelButtonText: translate('generated.organizationUserManagementPage.cancel2')
       }
     );
-    await load();
+    if (disposed) return;
+    showMessage(translate('common.deleted'), 'success');
+    void load(true);
   } catch (error) {
     if (error !== 'cancel') showMessage(errorMessage(error), 'error', error);
   }
@@ -550,7 +555,7 @@ onUnmounted(() => {
       ></label>
     </div>
     <div class="mar-table-actions">
-      <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load">{{
+      <MarButton :icon="marIcon('refresh')" :disabled="tableLoading" @click="load()">{{
         translate('generated.organizationUserManagementPage.refresh')
       }}</MarButton>
       <MarButton
@@ -562,6 +567,9 @@ onUnmounted(() => {
         >{{ translate('generated.organizationUserManagementPage.createUser') }}</MarButton
       >
     </div>
+    <p v-if="usersPage.failure.value?.background" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :aria-busy="tableLoading"
       class="clickable-rows"
@@ -570,6 +578,9 @@ onUnmounted(() => {
       @row-click="openUserDetail"
       @sort-change="changeSort"
     >
+      <template v-if="usersPage.initialFailure.value" #empty
+        ><ManagementReadFailure @retry="usersPage.retry"
+      /></template>
       <template v-if="tableLoading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

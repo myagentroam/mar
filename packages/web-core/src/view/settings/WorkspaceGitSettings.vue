@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import '../../styles/region-retry-action.css';
+import ManagementReadFailure from './ManagementReadFailure.vue';
+
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { showMessage } from '../../service/message-feedback-service.js';
@@ -114,20 +115,13 @@ async function save(): Promise<void> {
           >{{ t('personalGit.save') }}</MarButton
         >
       </div>
-      <MarRegionStatus v-if="!loaded">
-        <MarButton
-          class="mar-region-retry-action"
-          v-if="retrying || !loading"
-          link
-          :aria-disabled="retrying || undefined"
-          :aria-busy="retrying || undefined"
-          :aria-label="retrying ? t('common.loading') : undefined"
-          @click="retry"
-        >
-          <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-          <template v-else>{{ t('common.loadFailedRetry') }}</template>
-        </MarButton>
-        <span v-else role="progressbar" :aria-label="t('common.loading')">
+      <ManagementReadFailure
+        v-if="!loaded && (retrying || !loading)"
+        :retrying="retrying"
+        @retry="retry"
+      />
+      <MarRegionStatus v-else-if="!loaded">
+        <span role="progressbar" :aria-label="t('common.loading')">
           <MarBusyIndicator class="mar-read-loading-indicator" />
         </span>
       </MarRegionStatus>

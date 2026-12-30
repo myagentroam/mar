@@ -1,3 +1,4 @@
+import { isAccessDenied } from '../util/api-error.js';
 import { computed, reactive, ref, type InjectionKey } from 'vue';
 import type { QuickPrompt } from '../model/workbench.js';
 
@@ -15,15 +16,17 @@ export function createQuickPromptWrites(
 ) {
   const pending = reactive(new Set<string>());
   let active = true;
+  const accessVersion = ref(0);
   async function write(id: string | undefined, init: RequestInit) {
     if (!active) return;
+    const version = accessVersion.value;
     if (id !== undefined) pending.add(id);
     try {
       const result = await request<{ prompt: QuickPrompt }>(
         id === undefined ? '/api/quick-prompts' : `/api/quick-prompts/${encodeURIComponent(id)}`,
         init
       );
-      if (!active) return;
+      if (!active || version !== accessVersion.value) return;
       if (init.method === 'DELETE' && id !== undefined) publish(id);
       else publish(result.prompt.id, result.prompt);
     } finally {
@@ -32,6 +35,10 @@ export function createQuickPromptWrites(
   }
   return {
     pending,
+    accessVersion: computed(() => accessVersion.value),
+    invalidateAccess() {
+      accessVersion.value++;
+    },
     save(
       id: string | undefined,
       draft: Pick<QuickPrompt, 'phrase' | 'prompt'>,
@@ -83,8 +90,12 @@ export function createQuickPromptService(options: { readonly request: Request })
         // Copy before sorting without requiring toSorted on the Web build's browser baseline.
         prompts.value = Array.isArray(result.prompts) ? sorted(result.prompts) : [];
       })
-      .catch(() => {
+      .catch((error) => {
         if (inflight !== operation) return;
+        if (isAccessDenied(error)) {
+          prompts.value = [];
+          writes.invalidateAccess();
+        }
         failed.value = true;
       })
       .finally(() => {

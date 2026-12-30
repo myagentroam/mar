@@ -21,7 +21,7 @@ export function createUserApiKeyService(
           method: 'POST',
           body: JSON.stringify(userApiKeyCreateSchema.parse(input))
         })
-      ).secret;
+      );
     },
     async rotate(id: string) {
       return issuedUserApiKeySchema

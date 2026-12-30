@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import { computed, ref, watch } from 'vue';
 import { miniAppSurface } from '@myagentroam/protocol';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -103,7 +104,7 @@ watch(detail, (row) => {
         t('miniApps.refresh')
       }}</MarButton>
     </div>
-    <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }}</MarRegionStatus>
+    <ManagementReadFailure v-if="error && !selectedId" :retrying="loading" @retry="refresh" />
     <MarRegionStatus v-else-if="!rows.length" role="status">{{
       t(loading ? 'miniApps.loading' : query.trim() ? 'miniApps.noResults' : 'miniApps.noAvailable')
     }}</MarRegionStatus>
@@ -180,10 +181,12 @@ watch(detail, (row) => {
       @vue:mounted="mountMobileDialogReturn"
       @vue:before-unmount="unmountMobileDialogReturn"
     >
-      <MarRegionStatus v-if="error" role="alert"
-        >{{ errorMessage(error) }}
-        <MarButton link @click="refresh">{{ t('miniApps.refresh') }}</MarButton></MarRegionStatus
-      >
+      <ManagementReadFailure
+        v-if="error"
+        :message="errorMessage(error)"
+        :retrying="loading"
+        @retry="refresh"
+      />
       <div class="choice">
         <div class="identity">
           <MiniAppIcon class="app-icon" :app="detail.app" />

@@ -160,7 +160,7 @@ describe('model management collection', () => {
     );
     collection.models.value = [{ id: 'model-2' }, { id: 'model-1' }] as ManagedModelSummary[];
     const first = collection.saveOrder();
-    await expect(collection.saveOrder()).resolves.toBeUndefined();
+    await expect(collection.saveOrder()).resolves.toBe(false);
     gate.resolve();
     await expect(first).rejects.toThrow('order failed');
     expect(request).toHaveBeenCalledOnce();
@@ -172,7 +172,7 @@ describe('model management collection', () => {
     expect(collection.savingOrder.value).toBe(false);
   });
 
-  it('keeps the last list on a failed background read but clears it on a failed visible refresh', async () => {
+  it('keeps the last list through failed background and visible refreshes', async () => {
     const request = vi
       .fn()
       .mockResolvedValueOnce({
@@ -188,7 +188,7 @@ describe('model management collection', () => {
     await expect(collection.load(false)).rejects.toThrow('request failed');
     expect(collection.models.value.map((model) => model.id)).toEqual(['model-1']);
     await expect(collection.load()).rejects.toThrow('request failed');
-    expect(collection.models.value).toEqual([]);
+    expect(collection.models.value.map((model) => model.id)).toEqual(['model-1']);
     expect(collection.loading.value).toBe(false);
   });
 
@@ -221,7 +221,7 @@ describe('model management collection', () => {
     expect(collection.loading.value).toBe(false);
   });
 
-  it('keeps the order submission busy until refresh completes and reports refresh failure separately', async () => {
+  it('finishes the order write before readback and does not let it replace a newer draft', async () => {
     const refresh = deferred<unknown>();
     const request = vi.fn().mockResolvedValueOnce({}).mockReturnValueOnce(refresh.promise);
     const collection = createModelManagementCollectionService(
@@ -229,16 +229,18 @@ describe('model management collection', () => {
       '/api/mar-agent/models',
       () => true
     );
-    const save = collection.saveOrder();
-    await Promise.resolve();
-    expect(collection.savingOrder.value).toBe(true);
-    await expect(collection.saveOrder()).resolves.toBeUndefined();
-    refresh.resolve({ models: [] });
-    await expect(save).resolves.toEqual({});
+    await expect(collection.saveOrder()).resolves.toBe(true);
     expect(collection.savingOrder.value).toBe(false);
-
-    const failure = new Error('refresh failed');
-    request.mockResolvedValueOnce({}).mockRejectedValueOnce(failure);
-    await expect(collection.saveOrder()).resolves.toEqual({ refreshError: failure });
+    expect(request).toHaveBeenCalledTimes(2);
+    collection.invalidateRead();
+    collection.models.value = [{ id: 'draft' }] as ManagedModelSummary[];
+    refresh.resolve({ models: [] });
+    await refresh.promise;
+    expect(collection.models.value.map((model) => model.id)).toEqual(['draft']);
+    request.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('refresh failed'));
+    await expect(collection.saveOrder()).resolves.toBe(true);
+    expect(collection.savingOrder.value).toBe(false);
+    expect(collection.models.value.map((model) => model.id)).toEqual(['draft']);
+    expect(request).toHaveBeenCalledTimes(4);
   });
 });

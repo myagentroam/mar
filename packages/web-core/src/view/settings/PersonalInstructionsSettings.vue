@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import './settings-layout.css';
 import '../session/runner-brand-icon.css';
-import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarCheckTag } from '@myagentroam/mar-ui/check-tag';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
@@ -291,17 +291,11 @@ async function clear(): Promise<void> {
       :aria-labelledby="`instruction-scope-${activeScope}`"
       class="instruction-state"
     >
-      <span v-if="!retrying" role="status">{{ translate('personalInstructions.loadFailed') }}</span>
-      <MarButton
-        link
-        :aria-disabled="retrying || undefined"
-        :aria-busy="retrying || undefined"
-        :aria-label="retrying ? translate('common.loading') : undefined"
-        @click="load(true)"
-      >
-        <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-        <template v-else>{{ translate('common.retry') }}</template>
-      </MarButton>
+      <ManagementReadFailure
+        :message="translate('personalInstructions.loadFailed')"
+        :retrying="retrying"
+        @retry="load(true)"
+      />
     </div>
     <MarForm
       v-else
@@ -389,9 +383,6 @@ async function clear(): Promise<void> {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-body);
 }
 .instruction-actions {
   justify-content: flex-end;

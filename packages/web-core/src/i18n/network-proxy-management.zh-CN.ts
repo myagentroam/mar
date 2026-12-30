@@ -1,4 +1,8 @@
 export const networkProxyManagementZhCN = {
+  saveFailed: '保存代理失败：{reason}',
+  rowTestResult: '「{name}」：{result}',
+  testFailed: '代理测试失败：{reason}',
+  partial: '列表不完整，请刷新查看全部代理。',
   details: '网络代理详情',
   objectId: '对象 ID',
   createdAt: '创建时间',
@@ -45,7 +49,7 @@ export const networkProxyManagementZhCN = {
   status: '状态',
   test: '测试',
   testSucceeded: '服务器连接成功，耗时 {durationMs} 毫秒。',
-  updated: '已更新代理',
+  updated: '已保存代理',
   updatedAt: '更新时间',
   urlHint: '地址保存后不再显示。服务器测试通过不代表执行节点也能连接。',
   urlPlaceholder: 'socks5://主机:端口',

@@ -13,6 +13,27 @@ const candidate = {
 };
 
 describe('public Skill catalog client', () => {
+  it('keeps a newer source read and does not block actions behind a silent reconciliation', async () => {
+    let resolve!: (result: unknown) => void;
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(
+        new Promise((done) => {
+          resolve = done;
+        })
+      )
+      .mockResolvedValueOnce({ sources: [{ id: 'new', enabled: true }] });
+    const service = createSkillCenterService(request);
+    const previous = service.loadSources(true);
+    const blocked = service.loading.value;
+    await service.loadSources(true);
+    resolve({ sources: [{ id: 'old', enabled: true }] });
+    await previous;
+    expect(service.sources.value.map((row) => row.id)).toEqual(['new']);
+    expect(blocked).toBe(false);
+    expect(service.loading.value).toBe(false);
+    service.catalogPage.dispose();
+  });
   it('creates personal catalog entries and refreshes without querying organizations', async () => {
     const request = vi.fn(async (path: string) => {
       if (path === '/api/skill-sources') return { sources: [] };

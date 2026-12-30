@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '@myagentroam/web-core/management-page';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -60,6 +62,7 @@ interface OAuthBinding {
 }
 const oauthBindings = ref<readonly OAuthBinding[]>([]);
 const oauthLoading = ref(false);
+const bindingFeedback = createListReadFeedback();
 let oauthLoadSequence = 0;
 let oauthActive = false;
 watch(
@@ -71,6 +74,7 @@ watch(
       oauthLoadSequence++;
       oauthLoading.value = false;
       oauthBindings.value = [];
+      bindingFeedback.reset();
     }
   },
   { immediate: true }
@@ -79,23 +83,23 @@ onBeforeUnmount(() => {
   oauthActive = false;
   oauthLoadSequence++;
 });
-async function loadOAuthBindings(): Promise<void> {
+async function loadOAuthBindings(afterWrite = false): Promise<void> {
   if (!oauthActive) return;
   const sequence = ++oauthLoadSequence;
-  oauthLoading.value = true;
+  oauthLoading.value = !afterWrite;
   try {
     const bindings = (
       await props.request<{ bindings: readonly OAuthBinding[] }>('/api/oauth-bindings')
     ).bindings;
-    if (sequence === oauthLoadSequence) oauthBindings.value = bindings;
+    if (sequence !== oauthLoadSequence) return;
+    oauthBindings.value = bindings;
+    bindingFeedback.succeeded();
   } catch (error) {
     if (sequence === oauthLoadSequence) {
-      oauthBindings.value = [];
-      showMessage(
-        oauthErrorMessage(error, translate('generated.settingsContent.unableToLoadOAuthBindings')),
-        'error',
-        error
-      );
+      bindingFeedback.rejected(error, afterWrite);
+      if (bindingFeedback.failed.value) {
+        oauthBindings.value = [];
+      }
     }
   } finally {
     if (sequence === oauthLoadSequence) oauthLoading.value = false;
@@ -137,9 +141,13 @@ async function unbindOAuth(provider: OAuthBinding): Promise<void> {
       method: 'DELETE'
     });
     if (signal.aborted) return;
-    await loadOAuthBindings();
-    if (!signal.aborted)
-      showMessage(translate('generated.settingsContent.oAuthBindingRemoved'), 'success');
+    showMessage(translate('generated.settingsContent.oAuthBindingRemoved'), 'success');
+    oauthBindings.value = oauthBindings.value.map((row) =>
+      row.providerKey === provider.providerKey
+        ? { ...row, bound: false, externalUserId: null }
+        : row
+    );
+    void loadOAuthBindings(true);
   } catch (error) {
     if (!signal.aborted && error !== 'cancel')
       showMessage(
@@ -171,6 +179,9 @@ async function unbindOAuth(provider: OAuthBinding): Promise<void> {
           />
         </div>
         <MarTable :aria-busy="oauthLoading" :data="oauthBindings" row-key="providerKey">
+          <template v-if="bindingFeedback.failed.value" #empty
+            ><ManagementReadFailure @retry="refreshOAuthBindings()"
+          /></template>
           <template v-if="oauthLoading" #loading>
             <span role="progressbar" :aria-label="translate('common.loading')">
               <MarBusyIndicator class="mar-read-loading-indicator" />

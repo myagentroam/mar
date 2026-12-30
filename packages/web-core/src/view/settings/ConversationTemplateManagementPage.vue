@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { DEFAULT_CONVERSATION_MEMORY_BYTES } from '@myagentroam/protocol';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -78,7 +79,6 @@ const developmentGuidePath = computed(() =>
 const sortBy = ref<string>();
 const sortOrder = ref<string>();
 const pagination = createManagementPageService<AdminConversationTemplateSummary>({
-  clearOnLoadFailure: true,
   read: (page) => service.listAdminPage(page, sortBy.value, sortOrder.value),
   key: (template) => template.id,
   context: () => JSON.stringify([sortBy.value, sortOrder.value])
@@ -236,7 +236,7 @@ async function saveOrder() {
     sortBy.value = undefined;
     sortOrder.value = undefined;
     showMessage(translate('conversationTemplates.orderSaved'), 'success');
-    await load();
+    await pagination.reloadAfterWrite();
   } catch (error) {
     if (!signal.aborted)
       showMessage(templateError(error, 'conversationTemplates.orderFailed'), 'error', error);
@@ -569,7 +569,7 @@ async function submitDraft(action: 'save' | 'test'): Promise<void> {
     if (disposed || !sameConversationTemplateRequestContext(editRequestContext, context)) return;
     editDialogOpen.value = false;
     showMessage(translate('conversationTemplates.saved'), 'success');
-    await load();
+    void pagination.reloadAfterWrite();
   } catch (error) {
     if (!current()) return;
     const fallback =
@@ -632,7 +632,7 @@ async function publish(row: AdminConversationTemplateSummary): Promise<void> {
         'error'
       );
     else showMessage(translate('conversationTemplates.publishStillRunning'), 'info');
-    await load();
+    await pagination.reloadAfterWrite();
     await refreshPublishedDetail(row.id);
   } catch (error) {
     if (!disposed && error !== 'cancel' && error !== 'close')
@@ -760,7 +760,7 @@ async function confirmedMutation(
   }
   showMessage(translate(successKey), 'success');
   try {
-    await load();
+    await pagination.reloadAfterWrite();
   } finally {
     mutations.delete(row.id);
   }
@@ -934,6 +934,9 @@ onMounted(() => {
       :title="translate('conversationTemplates.noEligibleNode')"
       ><template #icon><MarIcon name="warning" /></template
     ></MarAlert>
+    <p v-if="pagination.failure.value?.background" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       v-if="!sorting"
       :aria-busy="tableLoading"
@@ -943,6 +946,9 @@ onMounted(() => {
       @row-click="openDetail"
       @sort-change="sortTemplates"
     >
+      <template v-if="pagination.initialFailure.value" #empty
+        ><ManagementReadFailure @retry="pagination.retry"
+      /></template>
       <template v-if="tableLoading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

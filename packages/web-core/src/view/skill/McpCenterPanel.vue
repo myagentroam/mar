@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import './skill-management-filters.css';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
@@ -430,6 +431,9 @@ function mcpErrorMessage(error: unknown): string {
         @row-click="showDetails"
         @sort-change="pagination.sort"
       >
+        <template v-if="activeConfigTab === 'available' && pagination.initialFailure.value" #empty
+          ><ManagementReadFailure @retry="pagination.retry"
+        /></template>
         <template v-if="tableLoading" #loading>
           <span role="progressbar" :aria-label="translate('common.loading')">
             <MarBusyIndicator class="mar-read-loading-indicator" />

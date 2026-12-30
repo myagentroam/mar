@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import '../../styles/region-retry-action.css';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import SettingsList from './SettingsList.vue';
 import SettingsListItem from './SettingsListItem.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -19,13 +19,11 @@ import {
   QUICK_PROMPT_WRITES,
   createQuickPromptWrites
 } from '../../service/quick-prompt-service.js';
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, watch, inject, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { QuickPrompt } from '../../model/workbench.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
-import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 
 const props = defineProps<{
   readonly prompts: readonly QuickPrompt[];
@@ -39,12 +37,13 @@ const writes =
 const form = ref<FormInstance>();
 const editing = ref<QuickPrompt>();
 const dialogOpen = ref(false);
-const owner = new AbortController();
+let owner = new AbortController();
 const { doing: saving, run } = useDialogSubmission();
 const removingId = ref<string>();
 const busy = computed(() => saving.value || removingId.value !== undefined);
 const ready = ref(false);
 const retrying = ref(false);
+const manualRefresh = ref(false);
 const draft = ref({ phrase: '', prompt: '' });
 const isNew = computed(() => editing.value === undefined);
 const rules: FormRules = {
@@ -63,13 +62,36 @@ const rules: FormRules = {
   ]
 };
 
+// An empty snapshot is valid. Only the account owner can invalidate access.
+watch(writes.accessVersion, () => {
+  owner.abort();
+  owner = new AbortController();
+  ready.value = false;
+  dialogOpen.value = false;
+  editing.value = undefined;
+  draft.value = { phrase: '', prompt: '' };
+});
 onMounted(() => void loadInitial());
 onBeforeUnmount(() => owner.abort());
 
 async function loadInitial(): Promise<void> {
-  await props.refresh();
-  await nextTick();
-  if (!props.failed) ready.value = true;
+  manualRefresh.value = ready.value;
+  try {
+    await props.refresh();
+    await nextTick();
+    if (!props.failed) ready.value = true;
+    else if (ready.value && manualRefresh.value && !owner.signal.aborted)
+      showMessage(translate('common.refreshFailed'), 'error');
+  } finally {
+    manualRefresh.value = false;
+  }
+}
+
+// The shared write owner has already applied the committed prompt. A read is not a second save.
+function syncAfterWrite() {
+  void props.refresh().catch(() => {
+    // The server returned the final prompt; do not report a second outcome for this write.
+  });
 }
 
 async function retry(): Promise<void> {
@@ -100,24 +122,18 @@ function close(): void {
   dialogOpen.value = false;
   editing.value = undefined;
 }
-async function refreshAfterWrite() {
-  try {
-    await loadInitial();
-  } catch (error) {
-    if (!owner.signal.aborted) showMessage(translate('quickPrompts.readFailed'), 'error', error);
-  }
-}
 async function save(): Promise<void> {
-  if (!dialogOpen.value || busy.value || owner.signal.aborted) return;
+  const { signal } = owner;
+  if (!dialogOpen.value || busy.value || signal.aborted) return;
   let valid = false;
   try {
     await run(async (deadline) => {
       valid = (await form.value?.validate().catch(() => false)) ?? false;
-      if (!valid || owner.signal.aborted || deadline.aborted) return;
+      if (!valid || signal.aborted || deadline.aborted) return;
       await writes.save(editing.value?.id, draft.value, deadline);
     });
   } catch (error) {
-    if (!owner.signal.aborted)
+    if (!signal.aborted)
       showMessage(
         submissionError(error, (cause) =>
           translate('quickPrompts.saveFailed', { value0: errorMessage(cause) })
@@ -127,12 +143,13 @@ async function save(): Promise<void> {
       );
     return;
   }
-  if (!valid || owner.signal.aborted) return;
+  if (!valid || signal.aborted) return;
   close();
   showMessage(translate('quickPrompts.saved'), 'success');
-  await refreshAfterWrite();
+  syncAfterWrite();
 }
 async function remove(prompt: QuickPrompt): Promise<void> {
+  const { signal } = owner;
   if (busy.value || writes.pending.has(prompt.id)) return;
   try {
     await MarMessageBox.confirm(
@@ -141,7 +158,7 @@ async function remove(prompt: QuickPrompt): Promise<void> {
       {
         type: 'danger',
         confirmButtonText: translate('quickPrompts.remove'),
-        signal: owner.signal,
+        signal,
         submit: async (deadline) => {
           removingId.value = prompt.id;
           try {
@@ -157,9 +174,9 @@ async function remove(prompt: QuickPrompt): Promise<void> {
   } catch {
     return;
   }
-  if (owner.signal.aborted) return;
+  if (signal.aborted) return;
   showMessage(translate('quickPrompts.removed'), 'success');
-  await refreshAfterWrite();
+  syncAfterWrite();
 }
 </script>
 
@@ -175,28 +192,20 @@ async function remove(prompt: QuickPrompt): Promise<void> {
       :summary="translate('quickPrompts.summary')"
       :create-label="translate('quickPrompts.add')"
       :disabled="busy || (loading && (!ready || retrying))"
-      :refreshing="loading && ready && !retrying && !busy"
+      :refreshing="manualRefresh && loading"
       :count="prompts.length"
-      :empty-text="ready && !failed && !loading ? translate('quickPrompts.empty') : ''"
+      :empty-text="ready ? translate('quickPrompts.empty') : ''"
       @refresh="loadInitial"
       @create="openCreate"
     >
       <template #status>
-        <MarRegionStatus v-if="retrying || (!loading && failed)" class="prompt-status">
-          <span v-if="!retrying" role="status">{{ translate('quickPrompts.readFailed') }}</span>
-          <MarButton
-            class="mar-region-retry-action"
-            link
-            :disabled="busy"
-            :aria-disabled="retrying || undefined"
-            :aria-busy="retrying || undefined"
-            :aria-label="retrying ? translate('common.loading') : undefined"
-            @click="retry"
-          >
-            <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-            <template v-else>{{ translate('common.retry') }}</template>
-          </MarButton>
-        </MarRegionStatus>
+        <ManagementReadFailure
+          v-if="retrying || (!ready && !loading && failed)"
+          class="prompt-status"
+          :message="translate('quickPrompts.readFailed')"
+          :retrying="retrying"
+          @retry="retry"
+        />
       </template>
       <SettingsListItem v-for="prompt in prompts" :key="prompt.id" class="prompt-item">
         <template #heading

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isAccessDenied } from '../../util/api-error.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import '../../styles/management-detail.css';
@@ -215,6 +217,7 @@ const { models, loading, savingOrder } = managedModels;
 const credentials = ref<readonly CodexCredentialSummary[]>([]);
 const credentialLoading = ref(false);
 const credentialsLoaded = ref(false);
+const credentialFailed = ref(false);
 let credentialLoadSequence = 0;
 const saving = ref(false);
 const canAdjustOrder = computed(
@@ -625,11 +628,8 @@ async function load(showLoading = true) {
   try {
     await managedModels.load(showLoading);
   } catch (error) {
-    showMessage(
-      error instanceof Error ? errorMessage(error) : translate('marAgentModels.loadFailed'),
-      'error',
-      error
-    );
+    if (showLoading && managedModels.ready.value)
+      showMessage(translate('common.refreshFailed'), 'error', error);
   }
 }
 
@@ -655,7 +655,7 @@ async function cleanupOrphans() {
 }
 async function loadCredentials(showLoading = true): Promise<void> {
   const current = ++credentialLoadSequence;
-  if (showLoading) credentialLoading.value = true;
+  credentialLoading.value = showLoading;
   try {
     const next = await credentialService.listCredentials((ids) => {
       if (current === credentialLoadSequence) orphanIds.value = ids;
@@ -663,13 +663,16 @@ async function loadCredentials(showLoading = true): Promise<void> {
     if (current !== credentialLoadSequence) return;
     credentials.value = next;
     credentialsLoaded.value = true;
+    credentialFailed.value = false;
   } catch (error) {
     if (current !== credentialLoadSequence) return;
-    if (showLoading) {
+    if (isAccessDenied(error)) {
       credentials.value = [];
       credentialsLoaded.value = false;
     }
-    showCodexRequestError(error, 'marAgentModels.codexLoadFailed');
+    if (showLoading && credentialsLoaded.value)
+      showMessage(translate('common.refreshFailed'), 'error', error);
+    else credentialFailed.value = true;
   } finally {
     if (current === credentialLoadSequence) credentialLoading.value = false;
   }
@@ -754,18 +757,9 @@ function startSorting() {
 
 async function saveOrder() {
   try {
-    const result = await managedModels.saveOrder();
-    if (result === undefined) return;
+    if (!(await managedModels.saveOrder())) return;
     finishSorting();
     showMessage(translate('marAgentModels.orderSaved'), 'success');
-    if (result.refreshError !== undefined)
-      showMessage(
-        result.refreshError instanceof Error
-          ? errorMessage(result.refreshError)
-          : translate('marAgentModels.loadFailed'),
-        'error',
-        result.refreshError
-      );
   } catch (error) {
     if (!props.writable) void load();
     showMessage(
@@ -862,7 +856,7 @@ async function save() {
       dialog.value = false;
       showMessage(translate(message), 'success');
     }
-    await finishModelMutationRefresh(result.refresh);
+    if (!result.refresh) void load(false);
   } catch (error) {
     if (sequence === modelDialogSequence)
       showMessage(
@@ -873,17 +867,6 @@ async function save() {
   } finally {
     if (sequence === modelDialogSequence) saving.value = false;
   }
-}
-
-async function finishModelMutationRefresh(refresh: Promise<unknown | undefined> | undefined) {
-  if (refresh === undefined) return load(false);
-  const error = await refresh;
-  if (error !== undefined)
-    showMessage(
-      error instanceof Error ? errorMessage(error) : translate('marAgentModels.loadFailed'),
-      'error',
-      error
-    );
 }
 
 const effectiveProtocol = computed(() =>
@@ -969,7 +952,7 @@ async function remove(model: ModelSummary) {
 
     if (result === undefined) return;
     showMessage(translate('marAgentModels.removed'), 'success');
-    await finishModelMutationRefresh(result.refresh);
+    if (!result.refresh) void load(false);
   } catch (error) {
     if (error !== 'cancel')
       showMessage(
@@ -1613,12 +1596,18 @@ onBeforeUnmount(() => {
             translate('marAgentModels.personalOrderTab')
           }}</MarButton>
         </div>
+        <p v-if="managedModels.failed.value && models.length" class="mar-list-stale" role="status">
+          {{ translate('common.listStale') }}
+        </p>
         <MarTable
           :class="{ 'clickable-rows': !sorting }"
           :data="sorting ? models : models.filter(matches)"
           :aria-busy="loading"
           @row-click="openModelDetails"
         >
+          <template v-if="managedModels.failed.value && !models.length" #empty
+            ><ManagementReadFailure @retry="load()"
+          /></template>
           <template v-if="loading" #loading
             ><span role="progressbar" :aria-label="translate('common.loading')"
               ><MarBusyIndicator class="mar-read-loading-indicator" /></span
@@ -1758,12 +1747,18 @@ onBeforeUnmount(() => {
             >{{ translate('marAgentModels.codexAddCredential') }}</MarButton
           >
         </div>
+        <p v-if="credentialFailed && credentials.length" class="mar-list-stale" role="status">
+          {{ translate('common.listStale') }}
+        </p>
         <MarTable
           class="clickable-rows"
           :data="credentials.filter(matches)"
           :aria-busy="credentialLoading"
           @row-click="openCredentialDetails"
         >
+          <template v-if="credentialFailed && !credentials.length" #empty
+            ><ManagementReadFailure @retry="loadCredentials()"
+          /></template>
           <template v-if="credentialLoading" #loading
             ><span role="progressbar" :aria-label="translate('common.loading')"
               ><MarBusyIndicator class="mar-read-loading-indicator" /></span

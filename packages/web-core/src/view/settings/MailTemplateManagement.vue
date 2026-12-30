@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
@@ -60,9 +61,10 @@ function failure(error: unknown): string {
     : translate('generated.systemConfigurationPage.mailOperationFailed');
 }
 // Each opening and selection owns its read, including errors and loading feedback.
+const readAttempt = ref(0);
 watch(
-  viewerOpen,
-  async (open, _, onCleanup) => {
+  [viewerOpen, readAttempt],
+  async ([open], _, onCleanup) => {
     templates.value = undefined;
     selected.value = undefined;
     if (!open) return;
@@ -74,8 +76,8 @@ watch(
       if (controller.signal.aborted) return;
       templates.value = result;
       selected.value = result[0];
-    } catch (error) {
-      if (!controller.signal.aborted) showMessage(failure(error), 'error', error);
+    } catch {
+      // Undefined after this read is the inline retry state; an empty array is a valid result.
     } finally {
       if (!controller.signal.aborted) loading.value = false;
     }
@@ -146,7 +148,8 @@ async function sendTest(): Promise<void> {
       <p class="template-description">
         {{ translate('generated.systemConfigurationPage.mailTemplateBuiltIn') }}
       </p>
-      <div v-if="templates?.length" class="template-layout">
+      <ManagementReadFailure v-if="!loading && templates === undefined" @retry="readAttempt++" />
+      <div v-else-if="templates?.length" class="template-layout">
         <div
           class="template-choices"
           role="group"

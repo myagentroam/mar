@@ -1,3 +1,4 @@
+import { isAccessDenied } from '../util/api-error.js';
 import { ref } from 'vue';
 import {
   resolveMarAgentDefaultReasoningEffort,
@@ -22,6 +23,7 @@ export function createModelManagementCollectionService(
   const models = ref<ManagedModelSummary[]>([]);
   const loading = ref(false);
   const ready = ref(false);
+  const failed = ref(false);
   const savingOrder = ref(false);
   let sequence = 0;
   let disposed = false;
@@ -29,7 +31,7 @@ export function createModelManagementCollectionService(
   async function load(showLoading = true): Promise<void> {
     if (disposed) return;
     const current = ++sequence;
-    if (showLoading) loading.value = true;
+    loading.value = showLoading;
     try {
       const response = await request<{ models: ManagedModelSummary[] }>(path, {
         cache: 'no-store'
@@ -43,36 +45,34 @@ export function createModelManagementCollectionService(
         )
       }));
       ready.value = true;
+      failed.value = false;
     } catch (error) {
-      if (!disposed && current === sequence) {
-        if (showLoading) {
-          models.value = [];
-          ready.value = false;
-        }
-        throw error;
+      if (disposed || current !== sequence) return;
+      if (isAccessDenied(error)) {
+        models.value = [];
+        ready.value = false;
       }
+      failed.value = !ready.value || !showLoading;
+      throw error;
     } finally {
       if (current === sequence) loading.value = false;
     }
   }
 
-  async function saveOrder(): Promise<{ refreshError?: unknown } | undefined> {
-    if (disposed || savingOrder.value) return undefined;
+  async function saveOrder(): Promise<boolean> {
+    if (disposed || savingOrder.value) return false;
     savingOrder.value = true;
     try {
       await request(`${path}/order`, {
         method: 'PUT',
         body: JSON.stringify({ modelIds: models.value.map((model) => model.id) })
       });
-      if (disposed) return undefined;
-      try {
-        await load(false);
-        return disposed ? undefined : {};
-      } catch (refreshError) {
-        return disposed ? undefined : { refreshError };
-      }
+      if (disposed) return false;
+      // The submitted order is already displayed. A reconciliation cannot turn the PUT into a failure.
+      void load(false).catch(() => {});
+      return true;
     } catch (error) {
-      if (disposed) return undefined;
+      if (disposed) return false;
       throw error;
     } finally {
       savingOrder.value = false;
@@ -157,6 +157,7 @@ export function createModelManagementCollectionService(
     models,
     loading,
     ready,
+    failed,
     savingOrder,
     load,
     saveOrder,

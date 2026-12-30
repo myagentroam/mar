@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarAlert } from '@myagentroam/mar-ui/alert';
@@ -148,7 +150,8 @@ async function saveSearch(config: string) {
   }
   await persist('searxng');
 }
-const initialized = ref(false);
+
+const listFeedback = createListReadFeedback();
 const originModel = computed(() => ({ origin: drafts.value.htmlPreviewOrigin }));
 const rows = computed(() =>
   service.settings.map((setting) => ({
@@ -197,17 +200,10 @@ function openSmtpDialog(): void {
 async function load(): Promise<void> {
   try {
     await service.load();
-    if (isActive()) initialized.value = true;
+    if (isActive()) listFeedback.succeeded();
   } catch (error) {
     if (!isActive()) return;
-    initialized.value = false;
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.systemConfigurationPage.unableToLoadSystemConfiguration'),
-      'error',
-      error
-    );
+    listFeedback.rejected(error);
   }
 }
 
@@ -298,7 +294,10 @@ onMounted(() => {
         translate('generated.systemConfigurationPage.refresh')
       }}</MarButton>
     </div>
-    <MarTable :data="initialized ? rows : []" row-key="key" :aria-busy="loading">
+    <MarTable :data="listFeedback.ready.value ? rows : []" row-key="key" :aria-busy="loading">
+      <template v-if="listFeedback.failed.value" #empty
+        ><ManagementReadFailure @retry="load()"
+      /></template>
       <template v-if="loading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

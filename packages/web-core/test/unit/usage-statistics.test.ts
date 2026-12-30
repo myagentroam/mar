@@ -999,7 +999,9 @@ describe('usage statistics settings contract', () => {
       failedFilter.reject(new Error('Usage unavailable'));
       await flushComponent();
       const retry = () =>
-        view.findAll('MarButton').find((node) => node.props.class === 'usage-retry');
+        view
+          .findAll('MarButton')
+          .find((node) => textContent(node).trim() === i18n.global.t('common.retry'));
       expect(retry()).toBeDefined();
       expect(table().props.data).toEqual([]);
       expect(service.state.total).toBe('0');

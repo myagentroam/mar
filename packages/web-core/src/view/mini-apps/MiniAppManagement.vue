@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { type Component, computed, onMounted, ref, shallowRef, watch } from 'vue';
@@ -139,6 +140,7 @@ async function change(app: MiniAppSummary, action: 'delete' | 'discard' | 'unpub
     if (action === 'delete') await catalog.remove(app);
     else if (action === 'unpublish') await catalog.release(app, 'unpublish');
     else await catalog.release(app, 'discard-draft');
+    showMessage(t(action === 'delete' ? 'common.deleted' : 'common.saved'), 'success');
   } catch (e) {
     showMessage(errorMessage(e), 'error', e);
   } finally {
@@ -196,7 +198,12 @@ function canPublish(app: MiniAppSummary) {
           t('miniApps.mine')
         }}</MarButton>
       </div>
-      <MarRegionStatus v-if="error" role="alert">{{ errorMessage(error) }} </MarRegionStatus>
+      <ManagementReadFailure
+        v-if="error && list.length"
+        :message="errorMessage(error)"
+        :retrying="loading"
+        @retry="refresh"
+      />
       <MarTable
         class="clickable-rows"
         @row-click="selectedId = $event.appId"
@@ -210,9 +217,12 @@ function canPublish(app: MiniAppSummary) {
             ><MarBusyIndicator class="mar-read-loading-indicator" /></span
         ></template>
         <template #empty
-          ><MarRegionStatus v-if="!error" role="status" class="mar-region-status--list">{{
-            t(term || status ? 'miniApps.noResults' : 'miniApps.empty')
-          }}</MarRegionStatus></template
+          ><ManagementReadFailure v-if="error" @retry="refresh" /><MarRegionStatus
+            v-else
+            role="status"
+            class="mar-region-status--list"
+            >{{ t(term || status ? 'miniApps.noResults' : 'miniApps.empty') }}</MarRegionStatus
+          ></template
         >
         <MarTableColumn prop="name" sortable min-width="190" :label="t('miniApps.appEntry')"
           ><template #default="{ row }">

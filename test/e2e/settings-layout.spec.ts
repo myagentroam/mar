@@ -129,9 +129,8 @@ test('Browser cache interval saves beside the input and reports results in Feedb
   const settings = page.getByRole('region', { name: '浏览器设置' });
   await expect(settings.getByRole('heading', { name: '浏览器设置', level: 1 })).toBeVisible();
   const errors = page.locator('.mar-message--error');
-  await expect(errors).toHaveText(/无法加载账号的浏览器设置/);
-  await expect(settings.getByText(/无法加载账号的浏览器设置/)).toHaveCount(0);
-  await errors.getByRole('button', { name: '关闭' }).click();
+  await expect(settings.getByText(/无法加载账号的浏览器设置/)).toBeVisible();
+  await expect(errors).toHaveCount(0);
   const retry = settings.getByRole('button', { name: '重试', exact: true });
   await retry.click();
 

@@ -29,7 +29,6 @@ export function createUserManagementService<T extends { readonly id: number }>(i
       );
     },
     key: (user) => user.id,
-    context,
-    clearOnLoadFailure: true
+    context
   });
 }

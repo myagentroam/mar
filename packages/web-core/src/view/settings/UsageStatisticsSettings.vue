@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import './settings-layout.css';
 import { MarDatePicker } from '@myagentroam/mar-ui/date-picker';
 import { MarRadioButton, MarRadioGroup } from '@myagentroam/mar-ui/radio';
@@ -27,7 +28,6 @@ import {
   type UsageTotals
 } from '@myagentroam/protocol';
 import { UsageStatisticsService } from '../../service/usage-statistics-service.js';
-import { errorMessage } from '../../util/error-presentation.js';
 import { absoluteMessageTime } from '../../util/time-presentation.js';
 import { cacheHitRate } from '../../util/usage-statistics-presentation.js';
 import ManagementPagination from './ManagementPagination.vue';
@@ -41,7 +41,9 @@ const { t, locale } = useI18n();
 const trendId = useId();
 const service = new UsageStatisticsService(
   props.request,
-  (error) => showMessage(errorMessage(error), 'error', error),
+  (error) => {
+    if (state.overview) showMessage(t('common.refreshFailed'), 'error', error);
+  },
   props.deployment ? 'admin' : 'me'
 );
 const state = service.state;
@@ -627,9 +629,7 @@ onUnmounted(() => {
           <MarBusyIndicator class="mar-page-loading-indicator" />
         </div>
         <div v-if="queryFailed" class="usage-wait">
-          <MarButton class="usage-retry" link @click="refresh('scope')">{{
-            t('common.loadFailedRetry')
-          }}</MarButton>
+          <ManagementReadFailure @retry="refresh('scope')" />
         </div>
         <template v-if="state.overview">
           <p class="metadata">

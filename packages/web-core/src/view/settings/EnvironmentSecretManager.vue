@@ -3,6 +3,12 @@
   lang="ts"
   generic="Secret extends EnvironmentSecretSummary<string> = EnvironmentSecretSummary<string>"
 >
+import { isAccessDenied } from '../../util/api-error.js';
+import {
+  createListReadFeedback,
+  watchManagementPageFailure
+} from '../../service/management-page-feedback.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -14,7 +20,6 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { MarIcon, marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
@@ -63,6 +68,7 @@ const operationLoading = ref(false);
 let writeContext = new AbortController();
 let confirmingDelete = false;
 const targetLoading = ref(false);
+const targetFeedback = createListReadFeedback();
 let targetLoadSequence = 0;
 const saving = ref(false);
 const dialogOpen = ref(false);
@@ -125,7 +131,6 @@ const columnSortable = computed(() => (targetScoped.value ? false : 'custom'));
 const sortBy = ref<string>();
 const sortOrder = ref<string>();
 const pagination = createManagementPageService<Secret>({
-  clearOnLoadFailure: true,
   read: (page) =>
     service.listPage(page, {
       keyword: keyword.value,
@@ -145,6 +150,29 @@ const pagination = createManagementPageService<Secret>({
     ])
 });
 watchManagementPageFailure(pagination);
+const listUnavailable = computed(() =>
+  targetScoped.value ? targetFeedback.failed.value : pagination.initialFailure.value
+);
+function resetWriteContext() {
+  writeContext.abort();
+  writeContext = new AbortController();
+}
+// The detail and editor own snapshots outside the list, including in-flight reveals.
+function retireSecretAccess() {
+  resetWriteContext();
+  secretDetailsOpen.value = false;
+  if (dialogOpen.value) {
+    dialogOpen.value = false;
+    clearForm();
+  }
+}
+watch(
+  pagination.failure,
+  (failure) => {
+    if (isAccessDenied(failure?.error)) retireSecretAccess();
+  },
+  { flush: 'sync' }
+);
 const writing = computed(() => saving.value || operationLoading.value);
 const loading = computed(
   () => writing.value || (targetScoped.value ? targetLoading.value : pagination.loading.value)
@@ -166,21 +194,27 @@ function sortSecrets(input: { prop?: string; order?: string | null }): void {
   sortOrder.value = input.order === 'descending' ? 'desc' : input.order ? 'asc' : undefined;
 }
 
-async function load(): Promise<void> {
+async function load(afterWrite = false): Promise<void> {
   const current = ++targetLoadSequence;
   if (!targetScoped.value) {
     targetLoading.value = false;
-    await pagination.load(true);
+    if (afterWrite) await pagination.reloadAfterWrite();
+    else await pagination.load(true);
     return;
   }
-  targetLoading.value = true;
+  targetLoading.value = !afterWrite;
   try {
     const result = await service.list(props.nodeId, props.workspaceId);
-    if (current === targetLoadSequence) secrets.value = result.secrets;
+    if (current !== targetLoadSequence) return;
+    secrets.value = result.secrets;
+    targetFeedback.succeeded();
   } catch (caught) {
     if (current === targetLoadSequence) {
-      secrets.value = [];
-      showMessage(message(caught), 'error', caught);
+      if (isAccessDenied(caught)) retireSecretAccess();
+      targetFeedback.rejected(caught, afterWrite);
+      if (targetFeedback.failed.value) {
+        secrets.value = [];
+      }
     }
   } finally {
     if (current === targetLoadSequence) targetLoading.value = false;
@@ -300,6 +334,10 @@ async function save(): Promise<void> {
       });
     else await service.replace(editing.value.id, value.value);
     if (formRef.value !== form) return;
+    showMessage(
+      translate(editing.value === undefined ? 'common.created' : 'common.saved'),
+      'success'
+    );
     dialogOpen.value = false;
     clearForm();
   } catch (caught) {
@@ -308,7 +346,7 @@ async function save(): Promise<void> {
   } finally {
     saving.value = false;
   }
-  await load();
+  void load(true);
 }
 
 async function remove(secret: Secret): Promise<void> {
@@ -345,7 +383,10 @@ async function remove(secret: Secret): Promise<void> {
   } finally {
     confirmingDelete = false;
   }
-  if (!signal.aborted) await load();
+  if (!signal.aborted) {
+    showMessage(translate('common.deleted'), 'success');
+    void load(true);
+  }
 }
 
 function clearForm(): void {
@@ -364,10 +405,7 @@ watch(
     () => props.writable,
     () => props.scopes.join(',')
   ],
-  () => {
-    writeContext.abort();
-    writeContext = new AbortController();
-  },
+  resetWriteContext,
   { flush: 'sync' }
 );
 watch(
@@ -384,6 +422,7 @@ watch(
   () => [props.nodeId, props.workspaceId] as const,
   () => {
     secrets.value = [];
+    targetFeedback.reset();
     dialogOpen.value = false;
     secretDetailsOpen.value = false;
     clearForm();
@@ -444,7 +483,7 @@ function message(error: unknown): string {
         /></label>
       </div>
       <div class="mar-table-actions">
-        <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
+        <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load()">{{
           translate('generated.environmentSecretManager.refresh')
         }}</MarButton>
         <MarButton
@@ -457,6 +496,13 @@ function message(error: unknown): string {
         >
       </div>
     </div>
+    <p
+      v-if="targetScoped ? targetFeedback.stale.value : pagination.failure.value?.background"
+      class="mar-list-stale"
+      role="status"
+    >
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :data="displayedSecrets"
       :aria-busy="tableLoading"
@@ -466,6 +512,7 @@ function message(error: unknown): string {
       @row-click="openSecretDetails"
       @sort-change="sortSecrets"
     >
+      <template v-if="listUnavailable" #empty><ManagementReadFailure @retry="load()" /></template>
       <template v-if="tableLoading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

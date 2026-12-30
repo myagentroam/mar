@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, defineComponent, h, reactive, ref } from 'vue';
@@ -230,6 +231,82 @@ describe('Public environment secret management', () => {
     }
   );
 
+  it.each([
+    { scope: 'PERSONAL', nodeId: undefined, workspaceId: undefined },
+    { scope: 'NODE', nodeId: 'node', workspaceId: undefined },
+    { scope: 'WORKSPACE', nodeId: 'node', workspaceId: 'workspace' }
+  ])(
+    'retires visible and pending secret reads when the $scope list loses access',
+    async ({ scope, nodeId, workspaceId }) => {
+      vi.stubGlobal('window', {
+        location: { search: '', href: 'http://fixture/console' },
+        history: { replaceState: vi.fn() },
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+      });
+      const row = { id: 'secret-1', name: 'DEMO_KEY', scope, nodeId, workspaceId };
+      const data = { secrets: [row], page: 1, pageSize: 20, total: 1, hasMore: false };
+      const pending = Promise.withResolvers<{ value: string }>();
+      const denial = apiErrorFromResponse({}, 403);
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(data)
+        .mockResolvedValueOnce({ value: 'shown-fixture' })
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockRejectedValueOnce(denial)
+        .mockResolvedValueOnce(data)
+        .mockReturnValueOnce(pending.promise)
+        .mockRejectedValueOnce(denial);
+      const view = renderComponent(SecretManager, {
+        request,
+        scopes: [scope],
+        nodeId,
+        workspaceId
+      });
+      const open = () => trigger(view.findAll('MarTable')[0]!, 'onRowClick', row);
+      const reveal = () =>
+        trigger(
+          view.findAll('button').find((n) => 'aria-pressed' in n.props)!,
+          'onClick'
+        );
+      const refresh = () =>
+        trigger(
+          view
+            .findAll('MarButton')
+            .find(
+              (n) =>
+                textContent(n).trim() ===
+                i18n.global.t('generated.environmentSecretManager.refresh')
+            )!,
+          'onClick'
+        );
+      try {
+        await flushComponent();
+        await open();
+        await reveal();
+        await refresh();
+        expect(textContent(view.root)).toContain('shown-fixture');
+        await refresh();
+        await flushComponent();
+        expect(textContent(view.root)).not.toContain('shown-fixture');
+        expect(view.findAll('MarTable')[0]!.props.data).toEqual([]);
+        await refresh();
+        await open();
+        const showing = reveal();
+        await flushComponent();
+        const signal = request.mock.calls.at(-1)![1].signal as AbortSignal;
+        await refresh();
+        await flushComponent();
+        expect(signal.aborted).toBe(true);
+        pending.resolve({ value: 'late-fixture' });
+        await showing;
+        expect(textContent(view.root)).not.toContain('late-fixture');
+      } finally {
+        pending.resolve({ value: 'late-fixture' });
+        view.unmount();
+      }
+    }
+  );
+
   it('reads a secret only on reveal and discards a response from a closed detail', async () => {
     vi.stubGlobal('window', {
       location: { search: '', href: 'http://fixture/console' },
@@ -298,7 +375,11 @@ describe('Public environment secret management', () => {
       try {
         await flushComponent();
         expect(request).toHaveBeenCalledOnce();
-        expect(error).toHaveBeenCalledTimes(expectedFailures);
+        expect(error).not.toHaveBeenCalled();
+        expect(view.findAll('MarTable')[0]!.props['aria-busy']).toBe(false);
+        expect(textContent(view.root).includes(i18n.global.t('common.listLoadFailed'))).toBe(
+          expectedFailures === 1
+        );
         expect(textContent(view.root)).not.toContain(i18n.global.t('common.loadFailedRetry'));
       } finally {
         view.unmount();

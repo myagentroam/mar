@@ -14,6 +14,30 @@ const app = {
   enabled: true,
   pinOrder: null
 } as MiniAppSummary;
+it('settles a confirmed management write without waiting for a silent directory read', async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [app] })
+    .mockResolvedValueOnce({})
+    .mockReturnValueOnce(pending);
+  const catalog = createMiniAppCatalogService({ request });
+  await catalog.refresh();
+  const operation = catalog.remove(app);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(catalog.busy.value).toBe(false);
+    expect(catalog.loading.value).toBe(false);
+    expect(catalog.apps.value).toHaveLength(0);
+  } finally {
+    finish({ items: [] });
+    await operation;
+  }
+});
 it('does not acknowledge a concurrent publish without sending it and keeps busy until the last write settles', async () => {
   let finish!: () => void;
   const pending = new Promise<void>((resolve) => {

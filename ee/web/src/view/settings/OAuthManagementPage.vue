@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '@myagentroam/web-core/management-page';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -40,6 +42,7 @@ const props = defineProps<{
 }>();
 const providers = ref<readonly OAuthProvider[]>([]);
 const loading = ref(false);
+const listFeedback = createListReadFeedback();
 let loadSequence = 0;
 const lifetime = new AbortController();
 const saving = ref(false);
@@ -204,26 +207,23 @@ const filteredProviders = computed(() => {
       );
 });
 // OAuth providers are a complete configuration snapshot; local search never slices the collection.
-async function load(): Promise<void> {
+async function load(afterWrite = false): Promise<void> {
   if (lifetime.signal.aborted) return;
   const current = ++loadSequence;
-  loading.value = true;
+  loading.value = !afterWrite;
   try {
     const result = await props.request<{ providers: readonly OAuthProvider[] }>(
       '/api/oauth-providers'
     );
-    if (current === loadSequence) providers.value = result.providers;
+    if (current !== loadSequence) return;
+    providers.value = result.providers;
+    listFeedback.succeeded();
   } catch (error) {
     if (current !== loadSequence) return;
-    providers.value = [];
-    showMessage(
-      oauthErrorMessage(
-        error,
-        translate('generated.oAuthManagementPage.unableToLoadOAuthProviders')
-      ),
-      'error',
-      error
-    );
+    listFeedback.rejected(error, afterWrite);
+    if (listFeedback.failed.value) {
+      providers.value = [];
+    }
   } finally {
     if (current === loadSequence) loading.value = false;
   }
@@ -300,9 +300,12 @@ async function save(): Promise<void> {
     translate('generated.oAuthManagementPage.oAuthProviderSavedTestItBeforeEnabling'),
     'success'
   );
-  await load();
+  void load(true);
 }
+const testing = ref(new Set<string>());
 async function test(provider: OAuthProvider): Promise<void> {
+  if (!props.writable || testing.value.has(provider.providerKey)) return;
+  testing.value.add(provider.providerKey);
   try {
     await props.request(`/api/oauth-providers/${encodeURIComponent(provider.providerKey)}/test`, {
       method: 'POST'
@@ -317,9 +320,12 @@ async function test(provider: OAuthProvider): Promise<void> {
       error
     );
     return;
+  } finally {
+    testing.value.delete(provider.providerKey);
   }
+  if (lifetime.signal.aborted) return;
   showMessage(translate('generated.oAuthManagementPage.configurationTestPassed'), 'success');
-  await load();
+  void load(true);
 }
 async function confirmProviderStatusChange(provider: OAuthProvider): Promise<void> {
   try {
@@ -355,7 +361,10 @@ async function confirmProviderStatusChange(provider: OAuthProvider): Promise<voi
   } catch {
     return;
   }
-  if (!lifetime.signal.aborted) await load();
+  if (!lifetime.signal.aborted) {
+    showMessage(translate('common.saved'), 'success');
+    void load(true);
+  }
 }
 async function remove(provider: OAuthProvider): Promise<void> {
   try {
@@ -394,7 +403,11 @@ async function remove(provider: OAuthProvider): Promise<void> {
       );
     return;
   }
-  if (!lifetime.signal.aborted) await load();
+  if (!lifetime.signal.aborted) {
+    providers.value = providers.value.filter((row) => row.providerKey !== provider.providerKey);
+    showMessage(translate('common.deleted'), 'success');
+    void load(true);
+  }
 }
 function removalError(provider: OAuthProvider, error: unknown) {
   return translate('oauthRemoval.failed', {
@@ -426,13 +439,16 @@ onBeforeUnmount(() => {
       /></label>
     </div>
     <div class="mar-table-actions">
-      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
+      <MarButton :icon="marIcon('refresh')" :disabled="loading" @click="load()">{{
         translate('generated.oAuthManagementPage.refresh')
       }}</MarButton>
       <MarButton type="primary" :icon="marIcon('plus')" :disabled="!writable" @click="create">{{
         translate('generated.oAuthManagementPage.addProvider')
       }}</MarButton>
     </div>
+    <p v-if="listFeedback.stale.value" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :aria-busy="loading"
       :data="filteredProviders"
@@ -440,6 +456,9 @@ onBeforeUnmount(() => {
       row-key="providerKey"
       @row-click="openProviderDetails"
     >
+      <template v-if="listFeedback.failed.value" #empty
+        ><ManagementReadFailure @retry="load()"
+      /></template>
       <template v-if="loading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span
@@ -480,19 +499,25 @@ onBeforeUnmount(() => {
       ><MarTableColumn :label="translate('generated.oAuthManagementPage.actions')" min-width="288"
         ><template #default="{ row }"
           ><div class="mar-row-actions" @click.stop>
-            <MarButton link :icon="marIcon('edit')" :disabled="!writable" @click="edit(row)">{{
-              translate('generated.oAuthManagementPage.edit')
-            }}</MarButton
+            <MarButton
+              link
+              :icon="marIcon('edit')"
+              :disabled="!writable || testing.has(row.providerKey)"
+              @click="edit(row)"
+              >{{ translate('generated.oAuthManagementPage.edit') }}</MarButton
             ><MarButton
               link
               :icon="marIcon('connection')"
-              :disabled="!writable"
+              :disabled="!writable || testing.has(row.providerKey)"
+              :loading="testing.has(row.providerKey)"
               @click="test(row)"
               >{{ translate('generated.oAuthManagementPage.test') }}</MarButton
             ><MarButton
               link
               :icon="marIcon('power')"
-              :disabled="!writable || (!row.enabled && row.testedAt === null)"
+              :disabled="
+                !writable || testing.has(row.providerKey) || (!row.enabled && row.testedAt === null)
+              "
               @click="confirmProviderStatusChange(row)"
               >{{
                 row.enabled
@@ -503,7 +528,7 @@ onBeforeUnmount(() => {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="!writable"
+              :disabled="!writable || testing.has(row.providerKey)"
               @click="remove(row)"
               >{{ translate('generated.oAuthManagementPage.delete2') }}</MarButton
             >

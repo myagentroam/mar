@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import { authFixture } from './support/auth-fixture.js';
@@ -143,10 +144,26 @@ describe('authentication generation boundaries', () => {
       response.resolve();
       await pending;
       expect(f.service.view.adminSessionsRefreshing).toBe(false);
-      expect(f.notice).toHaveBeenCalledTimes(result === 'failure' ? 1 : 0);
+      expect(f.service.view.adminSessionsReadState).toBe(result === 'failure' ? 'failed' : 'ready');
+      expect(f.notice).not.toHaveBeenCalled();
     }
   );
 
+  it('retains a session after temporary errors but not after explicit access denial', async () => {
+    const f = authFixture();
+    f.state.admin.value = { authenticated: true, userId: 101, mustChangePassword: false };
+    f.request
+      .mockResolvedValueOnce({ sessions: [{ id: 'prior' }] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(apiErrorFromResponse({ error: 'FORBIDDEN' }, 403));
+    await f.service.refreshSessions();
+    await f.service.refreshSessions(true);
+    expect(f.state.sessions.value).toHaveLength(1);
+    await f.service.refreshSessions(true);
+    expect(f.state.sessions.value).toHaveLength(0);
+    expect(f.service.view.adminSessionsReadState).toBe('failed');
+    expect(f.notice).toHaveBeenCalledTimes(1);
+  });
   it('keeps the latest sign-in session refresh loading when an older request finishes', async () => {
     const f = authFixture();
     const first = deferred<unknown>();

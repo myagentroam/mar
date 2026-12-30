@@ -26,16 +26,16 @@ export function createCatalogPageService<T extends { readonly id: string }>(
       return parseManagementPage<T>(await request<unknown>(`${path}?${query}`), field);
     },
     key: (item) => item.id,
-    context,
-    clearOnLoadFailure: true
+    context
   });
   const error = computed(() => paging.failure.value?.error);
   const tags = computed(() => paging.result.value?.facets?.tags ?? []);
   const stop = watch(context, () => {
     void paging.load(true);
   });
-  async function refresh(): Promise<void> {
-    await paging.load(true);
+  async function refresh(afterWrite = false): Promise<void> {
+    if (afterWrite) await paging.reloadAfterWrite();
+    else await paging.load(true);
     if (error.value !== undefined) throw error.value;
   }
   function sort(input: { prop?: string; order?: string | null }): void {

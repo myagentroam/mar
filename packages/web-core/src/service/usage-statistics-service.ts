@@ -4,7 +4,7 @@ import type {
   AdminUsageQuery,
   PersonalUsageRecords
 } from '@myagentroam/protocol';
-import { ApiError } from '../util/api-error.js';
+import { isAccessDenied } from '../util/api-error.js';
 import { AuthenticationContextChangedError } from './workbench-http-service.js';
 import { createManagementPageService } from './management-page-service.js';
 
@@ -220,17 +220,7 @@ export class UsageStatisticsService {
   private clearDeniedAccess(error: unknown): boolean {
     if (
       this.scope !== 'admin' ||
-      !(
-        error instanceof AuthenticationContextChangedError ||
-        (error instanceof ApiError &&
-          [
-            'ADMIN_REQUIRED',
-            'UNAUTHENTICATED',
-            'PASSWORD_CHANGE_REQUIRED',
-            'REQUEST_FAILED_401',
-            'REQUEST_FAILED_403'
-          ].includes(error.code))
-      )
+      !(error instanceof AuthenticationContextChangedError || isAccessDenied(error))
     )
       return false;
     this.pagination.invalidate(true);

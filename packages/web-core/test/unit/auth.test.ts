@@ -213,13 +213,8 @@ describe('shared browser authentication lifecycle', () => {
       'error',
       recoveryError
     );
-    expect(f.notice).toHaveBeenCalledWith(
-      f.i18n.global.t('generated.adminAuthService.unableToLoadSignInSessions', {
-        value0: 'SESSIONS_UNAVAILABLE'
-      }),
-      'error',
-      sessionsError
-    );
+    expect(f.service.view.adminSessionsReadState).toBe('failed');
+    expect(f.notice.mock.calls.some((call) => call.includes(sessionsError))).toBe(false);
   });
 
   it.each(['workbench recovery', 'session refresh'] as const)(

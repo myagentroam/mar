@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { desktopVersionLabel, desktopHost } from '../../service/desktop-host.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -7,7 +8,6 @@ import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { useMarUiLocale } from '@myagentroam/mar-ui/locale';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import {
@@ -75,7 +75,6 @@ import './settings-layout.css';
 const documentationAvailable = useDocumentationAvailability();
 const PersonalModelOrder = defineAsyncComponent(() => import('./PersonalModelOrder.vue'));
 const PersonalApps = defineAsyncComponent(() => import('../mini-apps/PersonalApps.vue'));
-const uiLocale = useMarUiLocale();
 
 const notificationTitleId = useId();
 const props = defineProps<{
@@ -299,7 +298,7 @@ async function confirmLogout(): Promise<void> {
             v-tooltip="translate('generated.settingsContent.refreshSignInSessions')"
             class="mar-icon-action"
             :icon="marIcon('refresh')"
-            :loading="sessionsManualRefresh"
+            :loading="sessionsManualRefresh && sessionsReadState !== 'failed'"
             :disabled="sessionsRefreshing || sessionRevoking !== undefined"
             :aria-label="translate('generated.settingsContent.refreshSignInSessions')"
             text
@@ -309,20 +308,21 @@ async function confirmLogout(): Promise<void> {
         <MarRegionStatus
           v-if="
             !sessionsManualRefresh &&
-            (sessionsRefreshing || sessionsReadState === 'idle' || sessionsReadState === 'loading')
+            (sessionsReadState === 'idle' || sessionsReadState === 'loading')
           "
         >
           <span role="progressbar" :aria-label="translate('common.loading')">
             <MarBusyIndicator class="mar-read-loading-indicator" />
           </span>
         </MarRegionStatus>
-        <MarRegionStatus v-else-if="sessions.length === 0">
-          {{
-            sessionsReadState === 'failed'
-              ? uiLocale.noData
-              : translate('generated.settingsContent.noActiveSignInSessions')
-          }}
-        </MarRegionStatus>
+        <ManagementReadFailure
+          v-else-if="sessionsReadState === 'failed'"
+          :retrying="sessionsManualRefresh"
+          @retry="emit('refreshSessions')"
+        />
+        <MarRegionStatus v-else-if="sessions.length === 0">{{
+          translate('generated.settingsContent.noActiveSignInSessions')
+        }}</MarRegionStatus>
         <ul v-if="sessions.length > 0">
           <li v-for="session in sessions" :key="session.id">
             <strong>{{

@@ -142,6 +142,12 @@ pre {
   word-break: break-word;
 }
 
+.mar-list-stale {
+  margin: 0;
+  font-size: var(--mar-font-size-meta);
+  color: var(--mar-text-secondary);
+  line-height: 1.5;
+}
 .mar-management-page {
   --management-page-gap: 12px;
   display: flex;

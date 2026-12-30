@@ -10,6 +10,7 @@ let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 test.beforeAll(async () => {
   fixture = await startCustomThemeFixture([
     'test/e2e/support/visual-alignment.html',
+    'test/e2e/support/settings-layout.html',
     'test/e2e/support/workbench-mobile-drawer.html'
   ]);
 });
@@ -81,6 +82,30 @@ for (const [view, sourcePath, catalogPath] of [
     updatedAt: 1
   };
 
+  test(`${view} retries discovery in its own table without a duplicate notification`, async ({
+    page
+  }) => {
+    let reads = 0;
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === sourcePath) return route.fulfill({ json: { sources: [source] } });
+      if (path.startsWith(sourcePath + '/'))
+        return ++reads === 1
+          ? route.fulfill({ status: 503 })
+          : route.fulfill({ json: { skills: [entry], servers: [entry] } });
+      return route.fulfill({
+        json: { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false }
+      });
+    });
+    await page.goto(url());
+    if (!skill) await page.getByRole('button', { name: 'Search', exact: true }).click();
+    const table = page.locator(skill ? '.source-skill-table' : '.source-mcp-table');
+    await table.getByRole('button', { name: 'Retry', exact: true }).click({ timeout: 5000 });
+    await expect(table.getByText('Sample', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('.mar-message--error')).toHaveCount(0);
+    expect(reads).toBe(2);
+  });
+
   test(`${view} keeps the empty source hint compact and unboxed`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 680 });
     await page.goto(`${fixture.url}visual-alignment.html?list-hierarchy=${view}&locale=en-US`);
@@ -137,7 +162,9 @@ for (const [view, sourcePath, catalogPath] of [
       await page.keyboard.press('Escape');
       await expect(dialog).toBeVisible();
       retry.resolve();
-      await expect(page.locator('.mar-message--error')).toBeVisible();
+      await expect(page.locator('.mar-message--success')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+      await expect(page.locator('.mar-message--error')).toHaveCount(0);
       await expect(dialog).toHaveCount(0);
       await page
         .getByRole('button', { name: skill ? 'Add Skill Source' : 'Add MCP Source' })
@@ -649,7 +676,8 @@ test('Workspace Git retries in the same status slot without a mask', async ({ pa
       `${fixture.url}visual-alignment.html?list-hierarchy=workspace-git&controlled-reads&locale=en-US`
     );
     const panel = page.locator('.workspace-git-settings');
-    const retry = panel.getByRole('button', { name: 'Failed to load. Retry' });
+    const retry = panel.getByRole('button', { name: 'Retry', exact: true });
+    await expect(panel.getByText('Failed to load', { exact: true })).toBeVisible();
     const status = panel.locator('.mar-region-status');
     await expect(retry).toBeVisible();
     const previous = await status.boundingBox();
@@ -715,11 +743,11 @@ for (const [view, field, selector, searchPlaceholder] of [
       await expect(page.locator('.mar-ui-loading')).toHaveCount(0);
       await snapshot('loading');
       first.resolve();
-      await expect(empty).toBeVisible();
-      await expect(message).toHaveCount(1);
+      await expect(table.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+      await expect(empty).toHaveCount(0);
+      await expect(message).toHaveCount(0);
       await expect(ring).toHaveCount(0);
       await snapshot('failed');
-      await message.locator('.mar-message-close').click();
       await page.getByPlaceholder(searchPlaceholder).fill('no match');
       await expect(ring).toBeVisible();
       await expect(empty).toHaveCount(0);
@@ -1026,7 +1054,10 @@ for (const theme of ['daylight', 'dark']) {
         await page.goto(
           `${fixture.url}visual-alignment.html?list-hierarchy=${view}&scope-columns&theme=${theme}`
         );
-        for (const catalog of [false, true]) {
+        for (const scope of ['Personal', 'Organization', 'Catalog']) {
+          const catalog = scope === 'Catalog';
+          if (scope === 'Organization')
+            await page.getByRole('radio', { name: /Organization/ }).check();
           if (catalog) await page.getByRole('tab').last().click();
           const table = catalog
             ? '.catalog-skill-table, .catalog-mcp-table'
@@ -1035,7 +1066,9 @@ for (const theme of ['daylight', 'dark']) {
             .locator(table)
             .locator('.mar-ui-table__value')
             .filter({ hasText: /^(Enterprise|Organization|Personal)$/u });
-          await expect(labels).toHaveCount(3);
+          await expect(labels).toHaveText(
+            catalog ? ['Enterprise', 'Organization', 'Personal'] : ['Enterprise', scope]
+          );
           for (const label of await labels.all()) {
             await label.scrollIntoViewIfNeeded();
             await expect(label).toBeInViewport();
@@ -1065,7 +1098,7 @@ for (const theme of ['daylight', 'dark']) {
             expect(metrics.right).toBeLessThanOrEqual(metrics.viewportWidth);
           }
           await page.screenshot({
-            path: testInfo.outputPath(`${view}-${catalog ? 'catalog' : 'sources'}-${width}.png`)
+            path: testInfo.outputPath(`${view}-${scope}-${width}.png`)
           });
         }
       }
@@ -1104,32 +1137,33 @@ for (const theme of ['daylight', 'dark']) {
     }
   });
 
-  test(`Theme apply uses an ordinary link while Active stays green in ${theme}`, async ({
-    page
-  }) => {
+  test(`Appearance selects exactly one theme using the keyboard in ${theme}`, async ({ page }) => {
     for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: 844 });
-      await page.goto(`${fixture.url}visual-alignment.html?menus&theme=${theme}`);
-      await page.mouse.move(0, 0);
-      const palette = await colors(page);
-      const active = page.getByRole('button', { name: 'Active', exact: true });
-      await expect(active).toBeDisabled();
-      await expect(active).toHaveCSS('color', palette.success);
-      const target = page.locator('.theme-option').nth(theme === 'daylight' ? 0 : 1);
-      const apply = target.getByRole('button', { name: 'Apply theme', exact: true });
-      await expect(apply).toHaveClass(/mar-ui-button--inline/);
-      await expect(apply).not.toHaveClass(/mar-ui-button--primary/);
-      await expect(apply).toHaveCSS('color', palette.secondary);
-      await expect(apply.locator('.mar-ui-button__icon')).toHaveCSS('color', palette.secondary);
-      await apply.focus();
-      await page.keyboard.press('Enter');
-      await expect(target).toHaveClass(/active/);
-      await expect(target.getByRole('button', { name: 'Active', exact: true })).toBeDisabled();
-      await expect(target.getByRole('button', { name: 'Active', exact: true })).toHaveCSS(
-        'color',
-        (await colors(page)).success
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(
+        `${fixture.url}settings-layout.html?section=appearance&locale=en-US&theme=${theme}`
       );
-      await expect(page.locator('.theme-option.active')).toHaveCount(1);
+      const selector = page.locator('.appearance-options').getByRole('combobox').first();
+      const active = page.getByRole('option', { selected: true });
+      const next = theme === 'dark' ? 'daylight' : 'dark';
+      await selector.focus();
+      await selector.press('Enter');
+      await expect(active).toHaveCount(1);
+      await expect(selector).toHaveText(await active.innerText());
+      const other = page.getByRole('option', { selected: false });
+      await expect(other).toHaveCount(1);
+      const label = await other.innerText();
+      await page.keyboard.press(theme === 'dark' ? 'ArrowUp' : 'ArrowDown');
+      await page.keyboard.press('Enter');
+      await expect(selector).toHaveText(label);
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.dataset.theme ?? 'daylight'))
+        .toBe(next);
+      await selector.press('Enter');
+      await expect(active).toHaveText([label]);
+      await expect(active).toBeInViewport();
+      await page.keyboard.press('Escape');
+      await expect(selector).toBeFocused();
     }
   });
 

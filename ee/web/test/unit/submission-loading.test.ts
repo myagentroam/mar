@@ -146,7 +146,8 @@ describe('submission and authoritative reread loading', () => {
         await flushComponent();
         expect(view.findAll('MarForm')).toHaveLength(0);
         expect(request).toHaveBeenCalledTimes(3);
-        expect(table().props['aria-busy']).toBe(true);
+        expect(table().props['aria-busy']).toBe(false);
+        expect(showMessage).toHaveBeenCalledWith(translate('common.created'), 'success');
         const add = button(view, translate('generated.environmentSecretManager.addSecret'));
         expect(add.props.disabled).toBe(false);
         await trigger(add, 'onClick');
@@ -162,7 +163,7 @@ describe('submission and authoritative reread loading', () => {
         ).toBe(false);
       }
       expect(vi.mocked(showMessage).mock.calls.filter(([, type]) => type === 'error')).toHaveLength(
-        outcome === 'success' ? 0 : 1
+        outcome === 'failure' ? 1 : 0
       );
       if (scope === 'PERSONAL' && outcome === 'read-failure') {
         expect(
@@ -294,14 +295,14 @@ describe('submission and authoritative reread loading', () => {
         write.resolve({});
         await flushComponent();
         expect(request).toHaveBeenNthCalledWith(5, '/api/organizations');
-        expect(table().props['aria-busy']).toBe(true);
-        expect(button(view, removeLabel).props.loading).not.toBe(true);
-        expect(button(view, removeLabel).props.disabled).toBe(true);
-        await clickPending(view, removeLabel);
+        expect(table().props['aria-busy']).toBe(false);
+        expect(table().props.data).toEqual([]);
+        expect(
+          view.findAll('MarButton').some((node) => textContent(node).trim() === removeLabel)
+        ).toBe(false);
         expect(request).toHaveBeenCalledTimes(5);
         expect(MarMessageBox.confirm).toHaveBeenCalledOnce();
-        expect(textContent(table())).toContain('Team');
-
+        expect(showMessage).toHaveBeenCalledExactlyOnceWith(translate('common.deleted'), 'success');
         if (outcome === 'success') {
           freshRead.resolve({ organizations: [] });
           await deletion;
@@ -312,24 +313,30 @@ describe('submission and authoritative reread loading', () => {
           await refresh;
           await flushComponent();
           expect(table().props.data).toEqual([]);
-          expect(showMessage).not.toHaveBeenCalled();
+          expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+            translate('common.deleted'),
+            'success'
+          );
         } else {
           oldRead.reject(new Error('Stale organization refresh failed'));
           await refresh;
           await flushComponent();
-          expect(showMessage).not.toHaveBeenCalled();
-          expect(table().props['aria-busy']).toBe(true);
-          expect(textContent(table())).toContain('Team');
+          expect(showMessage).toHaveBeenCalledExactlyOnceWith(
+            translate('common.deleted'),
+            'success'
+          );
+          expect(table().props['aria-busy']).toBe(false);
+          expect(textContent(table())).not.toContain('Team');
 
           freshRead.reject(readError);
           await deletion;
           await flushComponent();
-          expect(textContent(table())).toContain('Team');
+          expect(textContent(table())).not.toContain('Team');
           expect(showMessage).toHaveBeenCalledExactlyOnceWith(
-            readError.message,
-            'error',
-            readError
+            translate('common.deleted'),
+            'success'
           );
+          expect(textContent(view.root)).toContain(translate('common.listStale'));
         }
         expect(table().props['aria-busy']).toBe(false);
         expect(button(view, refreshLabel).props.loading).not.toBe(true);
@@ -547,10 +554,9 @@ describe('submission and authoritative reread loading', () => {
         const bind = view
           .findAll('MarButton')
           .find((node) => textContent(node).trim() === translate('generated.settingsContent.bind'));
-        if (success) expect(bind?.props.disabled).toBe(false);
-        else expect(bind).toBeUndefined();
+        expect(bind?.props.disabled).toBe(false);
         expect(table().props['aria-busy']).toBe(false);
-        expect(table().props.data).toEqual(success ? result.bindings : []);
+        expect(table().props.data).toEqual(result.bindings);
         expect(
           vi.mocked(showMessage).mock.calls.filter(([, type]) => type === 'error')
         ).toHaveLength(success ? 0 : 1);
@@ -605,7 +611,11 @@ describe('submission and authoritative reread loading', () => {
         expect(button(view, refreshLabel).props.loading).not.toBe(true);
         const table = () =>
           view.findAll('MarTable').find((node) => node.props['row-key'] === 'providerKey')!;
-        expect(table().props['aria-busy']).toBe(true);
+        expect(table().props['aria-busy']).toBe(false);
+        expect(showMessage).toHaveBeenCalledWith(
+          translate('generated.settingsContent.oAuthBindingRemoved'),
+          'success'
+        );
         freshRead.resolve(updated);
         await unbind;
         await flushComponent();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
@@ -74,7 +75,7 @@ const sourceDialog = ref(false);
 const catalogDialog = ref(false);
 const editDialog = ref(false);
 const detailsOpen = ref(false);
-const sourceSkillsState = ref<'idle' | 'loading' | 'settled'>('idle');
+const sourceSkillsState = ref<'idle' | 'loading' | 'settled' | 'failed'>('idle');
 let sourceReadRevision = 0;
 const catalogLoading = computed(() => pagination.loading.value && !pagination.loadingMore.value);
 const upgradingSkillId = ref<string>();
@@ -188,10 +189,7 @@ watch(
 
 async function loadPage(): Promise<void> {
   await Promise.all([
-    run(async () => {
-      await service.loadSources();
-      await loadSourceSkills();
-    }),
+    readSources(),
     run(service.loadCatalog),
     run(async () => props.loadExtension?.())
   ]);
@@ -226,19 +224,18 @@ function openSourceDialog(): void {
 async function addSource(): Promise<void> {
   await submit(sourceForm, sourceDialog, async (close) => {
     await run(async () => {
-      await mutateSource(() =>
-        service.addSource(
-          {
-            name: sourceDraft.name.trim(),
-            locator: sourceDraft.locator.trim()
-          },
-          undefined,
-          () => {
-            managementScope.value =
-              props.sourceContext?.['scope'] === 'ORGANIZATION' ? 'ORGANIZATION' : 'PERSONAL';
-            close();
-          }
-        )
+      await service.addSource(
+        {
+          name: sourceDraft.name.trim(),
+          locator: sourceDraft.locator.trim()
+        },
+        undefined,
+        () => {
+          managementScope.value =
+            props.sourceContext?.['scope'] === 'ORGANIZATION' ? 'ORGANIZATION' : 'PERSONAL';
+          close();
+          void readSources(true);
+        }
       );
     }, translate('generated.skillSourceManagementPage.skillSourceAdded'));
   });
@@ -312,7 +309,10 @@ async function savePresentation(): Promise<void> {
           featured: editDraft.featured,
           tags: editDraft.tags.map((tag) => tag.trim())
         },
-        close
+        () => {
+          close();
+          syncCatalog();
+        }
       );
     }, translate('generated.skillSourceManagementPage.skillInformationUpdated'));
   });
@@ -341,18 +341,30 @@ async function readSourceSkills(read: () => Promise<void>, shouldRead: boolean):
   service.candidates.value = [];
   try {
     await read();
-  } catch (error) {
-    if (revision === sourceReadRevision) throw error;
-  } finally {
     if (shouldRead && revision === sourceReadRevision) sourceSkillsState.value = 'settled';
+  } catch {
+    if (shouldRead && revision === sourceReadRevision) sourceSkillsState.value = 'failed';
   }
 }
 
-async function mutateSource(operation: () => Promise<void>): Promise<void> {
-  const previousSourceId = service.selectedSourceId.value;
-  await operation();
-  if (service.selectedSourceId.value !== previousSourceId) await loadSourceSkills();
+async function readSources(afterWrite = false): Promise<void> {
+  const previous = service.selectedSourceId.value;
+  try {
+    if (!(await service.loadSources(afterWrite))) return;
+  } catch {
+    // The source table owns its read failure; discovery has a separate lifecycle.
+    return;
+  }
+  if (!afterWrite || service.selectedSourceId.value !== previous) await run(loadSourceSkills);
 }
+function syncCatalog() {
+  catalogReferencesFailed.value = false;
+  void service.loadCatalog(true).catch(() => {
+    // The page service exposes a failed list read; any separate reference failure needs a local retry.
+    catalogReferencesFailed.value = !pagination.failure.value;
+  });
+}
+const catalogReferencesFailed = ref(false);
 
 async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void> {
   try {
@@ -388,10 +400,8 @@ async function confirmSourceStatusChange(source: SkillSourceCard): Promise<void>
     );
     return;
   }
-  await run(
-    () => mutateSource(service.loadSources),
-    translate('generated.skillSourceManagementPage.skillSourceStatusUpdated')
-  );
+  showMessage(translate('generated.skillSourceManagementPage.skillSourceStatusUpdated'), 'success');
+  void readSources(true);
 }
 
 async function addToCatalog(): Promise<void> {
@@ -406,7 +416,11 @@ async function addToCatalog(): Promise<void> {
         candidate,
         { featured: catalogDraft.featured, tags },
         undefined,
-        close
+        () => {
+          close();
+          syncCatalog();
+          void readSources(true);
+        }
       );
     }, translate('generated.skillSourceManagementPage.skillAddedToTheCatalog'));
   });
@@ -429,7 +443,8 @@ async function upgradeSkill(skill: (typeof service.favorites.value)[number]): Pr
   upgradingSkillId.value = skill.id;
   try {
     await run(async () => {
-      await service.upgrade(skill.id);
+      await service.upgrade(skill.id, false);
+      syncCatalog();
       updates.clear(skill.id);
     }, translate('generated.skillSourceManagementPage.catalogSkillUpdated'));
   } finally {
@@ -468,10 +483,8 @@ async function removeSource(source: SkillSourceCard): Promise<void> {
     );
     return;
   }
-  await run(
-    () => mutateSource(service.loadSources),
-    translate('generated.skillSourceManagementPage.skillSourceDeleted')
-  );
+  showMessage(translate('generated.skillSourceManagementPage.skillSourceDeleted'), 'success');
+  void readSources(true);
 }
 
 async function removeSkill(id: string, name: string): Promise<void> {
@@ -503,7 +516,8 @@ async function removeSkill(id: string, name: string): Promise<void> {
     );
     return;
   }
-  await run(service.loadCatalog, translate('generated.skillSourceManagementPage.skillRemoved'));
+  showMessage(translate('generated.skillSourceManagementPage.skillRemoved'), 'success');
+  syncCatalog();
 }
 
 function isDialogCancellation(error: unknown): boolean {
@@ -527,6 +541,11 @@ function scopeLabel(scope: string): string {
         >{{ translate('generated.skillSourceManagementPage.addSkillSource') }}</MarButton
       >
     </div>
+    <ManagementReadFailure
+      v-if="service.sourceReadFailed.value && displayedSources.length"
+      :message="translate('common.listStale')"
+      @retry="readSources()"
+    />
     <MarTable
       class="clickable-rows skill-source-table"
       :data="displayedSources"
@@ -534,6 +553,9 @@ function scopeLabel(scope: string): string {
       row-key="id"
       @row-click="showSourceDetails"
     >
+      <template v-if="service.sourceReadFailed.value" #empty
+        ><ManagementReadFailure @retry="readSources()"
+      /></template>
       <template v-if="service.sourcesLoading.value" #loading>
         <span role="progressbar" :aria-label="translate('common.loading')">
           <MarBusyIndicator class="mar-read-loading-indicator" />
@@ -647,6 +669,9 @@ function scopeLabel(scope: string): string {
             row-key="id"
             @row-click="showCandidateDetails"
           >
+            <template v-if="sourceSkillsState === 'failed'" #empty
+              ><ManagementReadFailure @retry="searchSourceSkills"
+            /></template>
             <template v-if="sourceSkillsState === 'loading'" #loading>
               <span role="progressbar" :aria-label="translate('common.loading')">
                 <MarBusyIndicator class="mar-read-loading-indicator" />
@@ -741,6 +766,11 @@ function scopeLabel(scope: string): string {
           </div>
         </div>
         <div class="skill-table-section">
+          <ManagementReadFailure
+            v-if="pagination.failure.value?.background || catalogReferencesFailed"
+            :message="translate('common.listStale')"
+            @retry="syncCatalog"
+          />
           <MarTable
             class="clickable-rows catalog-skill-table"
             @sort-change="pagination.sort"
@@ -749,6 +779,9 @@ function scopeLabel(scope: string): string {
             row-key="id"
             @row-click="showFavoriteDetails"
           >
+            <template v-if="pagination.initialFailure.value" #empty
+              ><ManagementReadFailure @retry="pagination.retry"
+            /></template>
             <template v-if="catalogLoading" #loading>
               <span role="progressbar" :aria-label="translate('common.loading')">
                 <MarBusyIndicator class="mar-read-loading-indicator" />

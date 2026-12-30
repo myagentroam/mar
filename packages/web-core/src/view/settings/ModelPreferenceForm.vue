@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
 import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
@@ -21,7 +22,7 @@ import { createMarAgentCompactService } from '../../service/mar-agent-compact-se
 import { translate } from '../../service/locale-preference-service';
 import { orderMarAgentReasoningEfforts } from '../../util/mar-agent-reasoning-effort.js';
 import { errorMessage } from '../../util/workbench-presentation';
-import type { ApiError } from '../../util/api-error.js';
+import { isAccessDenied, type ApiError } from '../../util/api-error.js';
 
 // Each preference owns its own draft and lifecycle; the model and reasoning controls share one layout.
 const props = defineProps<{
@@ -132,7 +133,13 @@ async function load() {
     form.value?.clearValidate();
     ready.value = true;
   } catch (error) {
-    if (!lifetime.signal.aborted) showMessage(errorMessage(error), 'error', error);
+    if (lifetime.signal.aborted) return;
+    if (isAccessDenied(error)) {
+      ready.value = false;
+      models.value = [];
+      invalidConfiguration.value = undefined;
+      Object.assign(draft, emptyDraft);
+    } else if (ready.value) showMessage(translate('common.refreshFailed'), 'error', error);
   } finally {
     loading.value = false;
   }
@@ -184,7 +191,9 @@ onBeforeUnmount(() => lifetime.abort());
             )
       }}
     </p>
+    <ManagementReadFailure v-if="!ready && !loading" @retry="load" />
     <MarForm
+      v-else
       ref="form"
       @submit.prevent="save"
       scroll-to-error

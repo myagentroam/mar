@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isAccessDenied } from '../../util/api-error.js';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
@@ -201,6 +203,7 @@ onMounted(() => {
 });
 onUnmounted(() => {
   discoveryRevision++;
+  sourceRead++;
   pagination.dispose();
 });
 watch(
@@ -221,8 +224,15 @@ async function initialize(): Promise<void> {
   await run(loadCatalog);
   await run(async () => props.loadExtension?.());
 }
-async function loadCatalog(): Promise<void> {
-  await pagination.refresh();
+const catalogReferencesFailed = ref(false);
+function syncCatalog() {
+  catalogReferencesFailed.value = false;
+  void loadCatalog(true).catch(() => {
+    catalogReferencesFailed.value = !pagination.failure.value;
+  });
+}
+async function loadCatalog(afterWrite = false): Promise<void> {
+  await pagination.refresh(afterWrite);
   const currentCandidates = candidates.value;
   if (currentCandidates.length) {
     const references = await readCatalogReferences<CatalogEntry>(
@@ -235,14 +245,27 @@ async function loadCatalog(): Promise<void> {
     if (currentCandidates === candidates.value) candidateCatalog.value = references;
   }
 }
-async function loadSources(): Promise<void> {
-  sourcesLoading.value = true;
+const sourceReadFailed = ref(false);
+let sourceRead = 0;
+async function loadSources(afterWrite = false): Promise<void> {
+  const current = ++sourceRead;
+  sourcesLoading.value = !afterWrite;
   try {
-    sources.value = (await props.request<{ sources: Source[] }>('/api/mcp-sources')).sources;
+    const response = await props.request<{ sources: Source[] }>('/api/mcp-sources');
+    if (current !== sourceRead) return;
+    sources.value = response.sources;
     if (!sources.value.some((source) => source.id === sourceId.value && source.enabled))
       sourceId.value = sources.value.find((source) => source.enabled)?.id ?? '';
+    sourceReadFailed.value = false;
+  } catch (error) {
+    if (current !== sourceRead) return;
+    if (isAccessDenied(error)) {
+      sources.value = [];
+      sourceId.value = '';
+    }
+    sourceReadFailed.value = true;
   } finally {
-    sourcesLoading.value = false;
+    if (current === sourceRead) sourcesLoading.value = false;
   }
 }
 async function discover(): Promise<void> {
@@ -270,10 +293,9 @@ async function discover(): Promise<void> {
     candidates.value = rows;
     candidateCatalog.value = references;
     discoveryState.value = 'ready';
-  } catch (error) {
+  } catch {
     if (revision !== discoveryRevision) return;
     discoveryState.value = 'failed';
-    showOperationError(error);
   }
 }
 function openSourceDialog(): void {
@@ -298,7 +320,7 @@ async function createSource(): Promise<void> {
       managementScope.value =
         props.sourceContext?.['scope'] === 'ORGANIZATION' ? 'ORGANIZATION' : 'PERSONAL';
       close();
-      await loadSources();
+      void loadSources(true);
     }, translate('generated.mcpSourceManagementPage.mCPSourceAdded'));
   });
 }
@@ -333,7 +355,8 @@ async function confirmSourceStatusChange(source: Source): Promise<void> {
   } catch {
     return;
   }
-  await run(loadSources);
+  showMessage(translate('common.saved'), 'success');
+  void loadSources(true);
 }
 async function removeSource(source: Source): Promise<void> {
   try {
@@ -357,7 +380,8 @@ async function removeSource(source: Source): Promise<void> {
   } catch {
     return;
   }
-  await run(loadSources, translate('generated.mcpSourceManagementPage.mCPSourceDeleted'));
+  showMessage(translate('generated.mcpSourceManagementPage.mCPSourceDeleted'), 'success');
+  void loadSources(true);
 }
 function openCatalog(item: Candidate): void {
   if (!candidates.value.includes(item)) return;
@@ -386,7 +410,7 @@ async function addCatalog(): Promise<void> {
           body: JSON.stringify({ ...input, scope: 'PERSONAL' })
         });
       close();
-      await loadCatalog();
+      syncCatalog();
     }, translate('generated.mcpSourceManagementPage.addedToMCPCenter'));
   });
 }
@@ -446,7 +470,7 @@ async function savePresentation(): Promise<void> {
         })
       });
       close();
-      await loadCatalog();
+      syncCatalog();
     }, translate('generated.mcpSourceManagementPage.mCPInformationUpdated'));
   });
 }
@@ -472,7 +496,7 @@ async function upgrade(entry: CatalogEntry): Promise<void> {
         method: 'POST'
       });
       updates.clear(entry.id);
-      await loadCatalog();
+      syncCatalog();
     }, translate('generated.mcpSourceManagementPage.mCPCatalogVersionUpdated'));
   } finally {
     upgradingEntryId.value = undefined;
@@ -502,7 +526,8 @@ async function removeCatalog(entry: CatalogEntry): Promise<void> {
   } catch {
     return;
   }
-  await run(loadCatalog, translate('generated.mcpSourceManagementPage.removedFromMCPCenter'));
+  showMessage(translate('generated.mcpSourceManagementPage.removedFromMCPCenter'), 'success');
+  syncCatalog();
 }
 async function run(operation: () => Promise<void>, success?: string): Promise<void> {
   loading.value = true;
@@ -543,6 +568,11 @@ function scopeLabel(scope: string): string {
         >{{ translate('generated.mcpSourceManagementPage.addMCPSource') }}</MarButton
       >
     </div>
+    <ManagementReadFailure
+      v-if="sourceReadFailed && displayedSources.length"
+      :message="translate('common.listStale')"
+      @retry="loadSources()"
+    />
     <MarTable
       class="clickable-rows mcp-source-table"
       :data="displayedSources"
@@ -550,6 +580,9 @@ function scopeLabel(scope: string): string {
       row-key="id"
       @row-click="showSourceDetails"
     >
+      <template v-if="sourceReadFailed" #empty
+        ><ManagementReadFailure @retry="loadSources()"
+      /></template>
       <template v-if="sourcesLoading" #loading>
         <span role="progressbar" :aria-label="translate('common.loading')">
           <MarBusyIndicator class="mar-read-loading-indicator" />
@@ -656,6 +689,9 @@ function scopeLabel(scope: string): string {
             row-key="id"
             @row-click="showDetails"
           >
+            <template v-if="discoveryState === 'failed'" #empty
+              ><ManagementReadFailure @retry="discover"
+            /></template>
             <template v-if="discoveryState === 'loading'" #loading>
               <span role="progressbar" :aria-label="translate('common.loading')">
                 <MarBusyIndicator class="mar-read-loading-indicator" />
@@ -748,6 +784,11 @@ function scopeLabel(scope: string): string {
           </MarSelect>
         </div>
         <div class="mcp-table-section">
+          <ManagementReadFailure
+            v-if="pagination.failure.value?.background || catalogReferencesFailed"
+            :message="translate('common.listStale')"
+            @retry="syncCatalog"
+          />
           <MarTable
             class="clickable-rows catalog-mcp-table"
             @sort-change="pagination.sort"
@@ -756,6 +797,9 @@ function scopeLabel(scope: string): string {
             row-key="id"
             @row-click="showDetails"
           >
+            <template v-if="pagination.initialFailure.value" #empty
+              ><ManagementReadFailure @retry="pagination.retry"
+            /></template>
             <template v-if="catalogLoading" #loading>
               <span role="progressbar" :aria-label="translate('common.loading')">
                 <MarBusyIndicator class="mar-read-loading-indicator" />

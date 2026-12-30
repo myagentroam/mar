@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { MarAlert } from '@myagentroam/mar-ui/alert';
+import { isAccessDenied } from '../../util/api-error.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import type { OrganizationCascaderOption } from '../../service/organization-label.js';
@@ -16,7 +19,6 @@ import {
   managementPageItems
 } from '../../service/management-pagination-service.js';
 import { socks5InputProps } from '../../util/socks5-input.js';
-import { MarAlert } from '@myagentroam/mar-ui/alert';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDescriptions, MarDescriptionsItem } from '@myagentroam/mar-ui/descriptions';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -44,6 +46,8 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
+import { submissionUnknown } from '../../service/dialog-submission.js';
+import { errorSummary } from '../../util/error-presentation.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { translate } from '../../service/locale-preference-service.js';
 import {
@@ -113,10 +117,12 @@ function closeDetails() {
 }
 
 const loading = ref(false);
-const loadError = ref<unknown>();
+const listState = ref<'initial' | 'ready' | 'failed'>('initial');
+let readSequence = 0;
 
 const saving = ref(false);
-const testingId = ref<string>();
+const testingIds = reactive(new Set<string>());
+const checkingImpactId = ref<string>();
 const testingDraft = ref(false);
 const dialogOpen = ref(false);
 const editing = ref<NetworkProxySummary>();
@@ -169,17 +175,40 @@ const rules = computed<FormRules>(() => ({
   ]
 }));
 
-async function load(): Promise<void> {
-  loading.value = true;
-  loadError.value = undefined;
+// Only the latest read can replace the list or end a foreground wait.
+async function load(background = false): Promise<void> {
+  const sequence = ++readSequence;
+  loading.value = !background;
   try {
-    proxies.value = await listNetworkProxies(props.request);
+    const rows = await listNetworkProxies(props.request);
+    if (sequence !== readSequence || lifetime.signal.aborted) return;
+    proxies.value = rows;
+    listState.value = 'ready';
     pagination.reconcile(filtered.value.length);
   } catch (error) {
-    loadError.value = error;
+    if (sequence !== readSequence || lifetime.signal.aborted) return;
+    if (isAccessDenied(error)) {
+      proxies.value = [];
+      closeDetails();
+      closeDialog();
+      listState.value = 'failed';
+    } else if (listState.value !== 'ready') listState.value = 'failed';
+    else if (!background) showMessage(translate('common.refreshFailed'), 'error', error);
   } finally {
-    loading.value = false;
+    if (sequence === readSequence) loading.value = false;
   }
+}
+
+function applyWrite(id: string, result: string, updated?: NetworkProxySummary) {
+  const rows = [...proxies.value];
+  const index = rows.findIndex((row) => row.id === id);
+  if (updated && index < 0) rows.unshift(updated);
+  else if (updated) rows[index] = updated;
+  else if (index >= 0) rows.splice(index, 1);
+  proxies.value = rows;
+  pagination.reconcile(filtered.value.length);
+  showMessage(result, 'success');
+  void load(true);
 }
 
 function clearDraft(): void {
@@ -232,14 +261,16 @@ async function save(): Promise<void> {
   if (!props.writable || busy.value) return;
   const current = editing.value;
   const valid = await formRef.value?.validate().catch(() => false);
-  if (!valid || !props.writable || dialogOpen.value === false) return;
+  if (!valid || !props.writable || !dialogOpen.value || busy.value || lifetime.signal.aborted)
+    return;
   const name = form.name.trim();
   saving.value = true;
+  let updated: NetworkProxySummary;
   try {
     if (current === undefined) {
       const selectedOwnership = ownership();
       if (selectedOwnership === undefined) return;
-      await createNetworkProxy(props.request, {
+      updated = await createNetworkProxy(props.request, {
         name,
         ownership: selectedOwnership,
         socks5Url: form.socks5Url.trim(),
@@ -248,33 +279,39 @@ async function save(): Promise<void> {
       managementScope.value = selectedOwnership.ownerType;
     } else {
       const socks5Url = form.socks5Url.trim();
-      await updateNetworkProxy(props.request, current.id, {
+      updated = await updateNetworkProxy(props.request, current.id, {
         revision: current.revision,
         name,
         enabled: form.enabled,
         ...(socks5Url.length === 0 ? {} : { socks5Url })
       });
     }
-    dialogOpen.value = false;
-    clearDraft();
-    showMessage(
-      translate(
-        current === undefined ? 'networkProxyManagement.created' : 'networkProxyManagement.updated'
-      ),
-      'success'
-    );
-    await load();
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    if (submissionUnknown(error))
+      showMessage(translate('common.submissionUnknown'), 'warning', error);
+    else
+      showMessage(
+        translate('networkProxyManagement.saveFailed', { reason: errorSummary(error) }),
+        'error',
+        error
+      );
+    return;
   } finally {
     saving.value = false;
   }
+  const result = translate(
+    current === undefined ? 'networkProxyManagement.created' : 'networkProxyManagement.updated'
+  );
+  if (lifetime.signal.aborted) return showMessage(result, 'success');
+  closeDialog();
+  applyWrite(updated.id, result, updated);
 }
 
 async function testDraft(): Promise<void> {
   if (busy.value) return;
   const valid = await formRef.value?.validate().catch(() => false);
-  if (!valid) return;
+  if (!valid || busy.value || !props.writable || !dialogOpen.value || lifetime.signal.aborted)
+    return;
   testingDraft.value = true;
   try {
     const url = form.socks5Url.trim();
@@ -290,34 +327,50 @@ async function testDraft(): Promise<void> {
         'success'
       );
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    showMessage(
+      translate('networkProxyManagement.testFailed', { reason: errorSummary(error) }),
+      'error',
+      error
+    );
   } finally {
     testingDraft.value = false;
   }
 }
 
 async function testExisting(proxy: NetworkProxySummary): Promise<void> {
-  if (testingId.value !== undefined) return;
-  testingId.value = proxy.id;
+  if (testingIds.has(proxy.id) || busy.value) return;
+  testingIds.add(proxy.id);
   try {
     const result = await testNetworkProxy(props.request, { id: proxy.id });
     showMessage(
-      translate('networkProxyManagement.testSucceeded', { durationMs: result.durationMs }),
+      translate('networkProxyManagement.rowTestResult', {
+        name: proxy.name,
+        result: translate('networkProxyManagement.testSucceeded', { durationMs: result.durationMs })
+      }),
       'success'
     );
   } catch (error) {
-    showMessage(errorMessage(error), 'error', error);
+    showMessage(
+      translate('networkProxyManagement.rowTestResult', {
+        name: proxy.name,
+        result: translate('networkProxyManagement.testFailed', { reason: errorSummary(error) })
+      }),
+      'error',
+      error
+    );
   } finally {
-    testingId.value = undefined;
+    testingIds.delete(proxy.id);
   }
 }
 
 async function remove(proxy: NetworkProxySummary): Promise<void> {
-  if (!props.writable || testingId.value !== undefined || busy.value) return;
+  if (!props.writable || testingIds.has(proxy.id) || busy.value) return;
   removing.value = true;
+  checkingImpactId.value = proxy.id;
   try {
     const impact = await getNetworkProxyImpact(props.request, proxy.id);
     if (lifetime.signal.aborted || !props.writable) return;
+    checkingImpactId.value = undefined;
     const message = impact.referenceCount
       ? h(NetworkProxyDeleteImpact, { name: proxy.name, impact })
       : translate('networkProxyManagement.removeEmpty', { name: proxy.name });
@@ -332,12 +385,12 @@ async function remove(proxy: NetworkProxySummary): Promise<void> {
       }
     });
     if (lifetime.signal.aborted) return;
-    showMessage(translate('networkProxyManagement.removed'), 'success');
-    await load();
+    applyWrite(proxy.id, translate('networkProxyManagement.removed'));
   } catch (error) {
     if (lifetime.signal.aborted || error === 'cancel' || error === 'close') return;
     showMessage(errorMessage(error), 'error', error);
   } finally {
+    checkingImpactId.value = undefined;
     removing.value = false;
   }
 }
@@ -405,7 +458,7 @@ onBeforeUnmount(() => {
       </label>
     </div>
     <div class="mar-table-actions">
-      <MarButton :icon="marIcon('refresh')" :disabled="loading || removing" @click="load">{{
+      <MarButton :icon="marIcon('refresh')" :disabled="loading || removing" @click="load()">{{
         translate('networkProxyManagement.refresh')
       }}</MarButton>
       <MarButton
@@ -417,16 +470,14 @@ onBeforeUnmount(() => {
       >
     </div>
 
-    <MarAlert v-if="loadError" type="error" :closable="false">
-      <div class="network-proxy-management__failure">
-        <span>{{ errorMessage(loadError) }}</span>
-        <MarButton link :disabled="loading" :loading="loading" @click="load">
-          {{ translate('networkProxyManagement.retry') }}
-        </MarButton>
-      </div>
-    </MarAlert>
+    <p
+      v-if="listState === 'failed' && visible.length"
+      class="network-proxy-management__empty"
+      role="status"
+    >
+      {{ translate('networkProxyManagement.partial') }}
+    </p>
     <MarTable
-      v-else
       class="clickable-rows"
       @row-click="inspect"
       :data="visible"
@@ -438,7 +489,10 @@ onBeforeUnmount(() => {
           <MarBusyIndicator class="mar-read-loading-indicator" />
         </span>
       </template>
-      <template #empty>
+      <template v-if="listState === 'failed'" #empty>
+        <ManagementReadFailure @retry="load()" />
+      </template>
+      <template v-else-if="proxies.length && (search.trim() || status)" #empty>
         <p class="network-proxy-management__empty">
           {{ translate('networkProxyManagement.empty') }}
         </p>
@@ -471,15 +525,15 @@ onBeforeUnmount(() => {
             <MarButton
               link
               :icon="marIcon('edit')"
-              :disabled="!writable || testingId !== undefined || busy"
+              :disabled="!writable || testingIds.has(row.id) || busy"
               @click="openEdit(row)"
               >{{ translate('networkProxyManagement.edit') }}</MarButton
             >
             <slot name="resource-actions" :proxy="row" />
             <MarButton
               link
-              :loading="testingId === row.id"
-              :disabled="testingId !== undefined || busy"
+              :loading="testingIds.has(row.id)"
+              :disabled="testingIds.has(row.id) || busy"
               @click="testExisting(row)"
               >{{ translate('networkProxyManagement.test') }}</MarButton
             >
@@ -487,7 +541,8 @@ onBeforeUnmount(() => {
               link
               type="danger"
               :icon="marIcon('delete')"
-              :disabled="!writable || testingId !== undefined || busy"
+              :loading="checkingImpactId === row.id"
+              :disabled="!writable || testingIds.has(row.id) || busy"
               @click="remove(row)"
               >{{ translate('networkProxyManagement.remove') }}</MarButton
             >
@@ -496,7 +551,7 @@ onBeforeUnmount(() => {
       </MarTableColumn>
     </MarTable>
     <ManagementPagination
-      v-if="!loadError && filtered.length > MANAGEMENT_PAGE_SIZE"
+      v-if="filtered.length > MANAGEMENT_PAGE_SIZE"
       :total="filtered.length"
       :mobile="pagination.mobileViewport.value"
       :mobile-visible-count="pagination.mobileVisibleCount.value"

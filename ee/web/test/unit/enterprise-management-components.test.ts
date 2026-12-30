@@ -1240,7 +1240,7 @@ describe('Enterprise management components', () => {
     }
   });
 
-  it('acknowledges an OAuth save before its separate table read and reports a read failure once', async () => {
+  it('acknowledges an OAuth save before its separate table read and marks only the stale list after a failed background read', async () => {
     let rejectRead!: (error: Error) => void;
     const pendingRead = new Promise<never>((_, reject) => {
       rejectRead = reject;
@@ -1271,12 +1271,14 @@ describe('Enterprise management components', () => {
       await saving;
 
       expect(request).toHaveBeenCalledTimes(3);
-      expect(tableBusy).toBe(true);
+      expect(tableBusy).toBe(false);
       expect(successBeforeReadSettled).toEqual([
         [translate('generated.oAuthManagementPage.oAuthProviderSavedTestItBeforeEnabling')]
       ]);
       expect(feedback.success).toHaveBeenCalledOnce();
-      expect(feedback.error).toHaveBeenCalledOnce();
+      await flushComponent();
+      expect(feedback.error).not.toHaveBeenCalled();
+      expect(textContent(view.root)).toContain(translate('common.listStale'));
       const table = view.findAll('MarTable')[0]!;
       expect(table.props['aria-busy']).toBe(false);
       expect(table.props.data).toEqual([]);

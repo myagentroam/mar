@@ -9,7 +9,7 @@ import { computed, proxyRefs, ref, type Ref } from 'vue';
 import type { AppLocale } from '../i18n/locale-config.js';
 import { cacheCsrfToken, clearCsrfToken, readCsrfToken } from './csrf-token-storage.js';
 import { desktopHost } from './desktop-host.js';
-import { ApiError } from '../util/api-error.js';
+import { ApiError, isAccessDenied } from '../util/api-error.js';
 
 export interface LoginCredentials {
   readonly username: string;
@@ -248,15 +248,11 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
       }
     } catch (error) {
       if (!isCurrent()) return;
-      options.sessions.value = [];
-      sessionsReadState.value = 'failed';
-      options.notice(
-        translate('generated.adminAuthService.unableToLoadSignInSessions', {
-          value0: options.errorMessage(error)
-        }),
-        'error',
-        error
-      );
+      if (isAccessDenied(error)) {
+        options.sessions.value = [];
+        sessionsReadState.value = 'failed';
+      } else if (sessionsReadState.value !== 'ready') sessionsReadState.value = 'failed';
+      else if (manual) options.notice(translate('common.refreshFailed'), 'error', error);
     } finally {
       if (isCurrent()) {
         sessionsRefreshing.value = false;
@@ -289,7 +285,11 @@ export function createAdminAuthService(options: AdminAuthStateOptions) {
     } finally {
       if (generation === identityGeneration) sessionRevoking.value = undefined;
     }
-    if (generation === identityGeneration) await refreshSessions();
+    if (generation === identityGeneration) {
+      options.sessions.value = options.sessions.value.filter((row) => row.id !== session.id);
+      options.notice(translate('common.sessionRevoked'), 'success');
+      await refreshSessions();
+    }
   }
 
   async function login(credentials: LoginCredentials): Promise<void> {

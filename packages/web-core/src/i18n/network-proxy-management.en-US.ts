@@ -1,4 +1,8 @@
 export const networkProxyManagementEnUS = {
+  saveFailed: 'Could not save proxy: {reason}',
+  rowTestResult: '{name}: {result}',
+  testFailed: 'Proxy test failed: {reason}',
+  partial: 'The list is incomplete. Refresh to see all proxies.',
   details: 'Network proxy details',
   objectId: 'Object ID',
   createdAt: 'Created',
@@ -46,7 +50,7 @@ export const networkProxyManagementEnUS = {
   status: 'Status',
   test: 'Test',
   testSucceeded: 'Server connected in {durationMs} ms.',
-  updated: 'Proxy updated',
+  updated: 'Proxy saved',
   updatedAt: 'Updated',
   urlHint:
     'The saved URL is never shown again. A successful server test does not guarantee access from the execution node.',

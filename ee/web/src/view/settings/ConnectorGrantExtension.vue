@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isAccessDenied } from '@myagentroam/web-core/api-error';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 import type { FormInstance, FormRules } from '@myagentroam/mar-ui/form';
@@ -39,6 +41,7 @@ type User = import('@/service/resource-ownership-service').ResourceOwnerUser;
 type SharedResource = ConnectorInstance | NetworkProxySummary | { miniAppId: string; name: string };
 interface Opening {
   refreshSequence: number;
+  stale?: boolean;
   revokingGrantIds: Set<string>;
   instance: SharedResource;
   scriptCapability: boolean;
@@ -147,9 +150,13 @@ async function refresh(state: Opening): Promise<void> {
     const result = await props.request<{ grants: readonly Grant[] }>(
       `/api/resource-grants?${query(state.instance)}`
     );
-    if (opening.value === state && state.refreshSequence === sequence) state.grants = result.grants;
+    if (opening.value !== state || state.refreshSequence !== sequence) return;
+    state.grants = result.grants;
+    state.stale = false;
   } catch (error) {
-    if (state.refreshSequence === sequence) throw error;
+    if (opening.value !== state || state.refreshSequence !== sequence) return;
+    if (isAccessDenied(error)) state.close();
+    else state.stale = true;
   }
 }
 async function create(): Promise<void> {
@@ -174,16 +181,13 @@ async function create(): Promise<void> {
       })
     });
     if (opening.value !== state) return;
-    await refresh(state);
-    if (opening.value === state)
-      showMessage(
-        translate(
-          'miniAppId' in state.instance
-            ? 'miniApps.granted'
-            : 'marAgentModels.connectorGrantCreated'
-        ),
-        'success'
-      );
+    void refresh(state);
+    showMessage(
+      translate(
+        'miniAppId' in state.instance ? 'miniApps.granted' : 'marAgentModels.connectorGrantCreated'
+      ),
+      'success'
+    );
   } catch (error) {
     if (opening.value === state) showMessage(errorMessage(error), 'error', error);
   } finally {
@@ -226,7 +230,11 @@ async function revoke(grant: Grant): Promise<void> {
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    if (opening.value === state) await refresh(state);
+    if (opening.value === state) {
+      state.grants = state.grants.filter((row) => row.id !== grant.id);
+      showMessage(translate('common.revoked'), 'success');
+      void refresh(state);
+    }
   } catch (error) {
     if (opening.value === state && error !== 'cancel' && error !== 'close')
       showMessage(errorMessage(error), 'error', error);
@@ -279,10 +287,11 @@ defineExpose({ open });
     <p v-if="opening.scriptCapability" class="mar-form-hint">
       {{ translate('marAgentModels.connectorScriptCredentialRisk') }}
     </p>
-    <p v-if="opening.userLoadFailed" role="alert">
-      {{ translate('marAgentModels.userDirectoryFailed') }}
-      <MarButton @click="retryUsers(opening)">{{ translate('marAgentModels.refresh') }}</MarButton>
-    </p>
+    <ManagementReadFailure
+      v-if="opening.userLoadFailed"
+      :message="translate('marAgentModels.userDirectoryFailed')"
+      @retry="retryUsers(opening)"
+    />
     <div v-mar-loading:region="opening.loading">
       <MarForm
         ref="form"
@@ -328,6 +337,11 @@ defineExpose({ open });
           </MarSelect>
         </MarFormItem>
       </MarForm>
+      <ManagementReadFailure
+        v-if="opening.stale"
+        :message="translate('common.listStale')"
+        @retry="refresh(opening)"
+      />
       <MarTable :data="opening.grants" row-key="id">
         <MarTableColumn width="140" :label="translate('marAgentModels.targetType')">
           <template #default="{ row }">{{

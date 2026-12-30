@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
 import { conversationMarkdownLabels } from '../conversation/conversation-markdown-labels.js';
 import { MarSwitch } from '@myagentroam/mar-ui/switch';
 import { computed, onMounted, onBeforeUnmount, ref, useId } from 'vue';
 import ComposerSendButton from '../composer/ComposerSendButton.vue';
 import '../composer/composer-toolbar.css';
-import { MarButton } from '@myagentroam/mar-ui/button';
+import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { ApiError } from '../../util/api-error.js';
@@ -192,15 +193,22 @@ async function send() {
         </div>
       </form>
     </div>
+    <ManagementReadFailure
+      v-else-if="!data && message"
+      :message="message"
+      :retrying="busy"
+      @retry="load"
+    />
+    <div
+      v-else-if="!data && busy"
+      class="mar-page-loading-state"
+      role="progressbar"
+      :aria-label="t('common.loading')"
+    >
+      <MarBusyIndicator />
+    </div>
     <div v-else-if="message" class="memory-feedback">
       <span role="status" :class="{ failed }">{{ message }}</span>
-      <MarButton
-        v-if="!data && !busy"
-        circle
-        icon="refresh"
-        :aria-label="t('memory.retry')"
-        @click="load"
-      />
     </div>
   </section>
 </template>

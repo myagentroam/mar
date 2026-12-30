@@ -373,15 +373,16 @@ describe('Registered enterprise users edit lifecycle', () => {
 
   it('reports only the list failure when both user and organization reads fail', async () => {
     const fixture = await mount(undefined, undefined, async () => {});
+    const retained = fixture.view.findAll('MarTable')[0]?.props.data;
     const organizationError = new Error('Organization read failed');
     const userError = new Error('User read failed');
     fixture.request.mockRejectedValueOnce(organizationError).mockRejectedValueOnce(userError);
 
     await trigger(fixture.action('Refresh'), 'onClick');
 
-    expect(fixture.view.findAll('MarTable')[0]?.props.data).toEqual([]);
+    expect(fixture.view.findAll('MarTable')[0]?.props.data).toEqual(retained);
     expect(fixture.action('Refresh').props.disabled).toBe(false);
-    expect(showMessage).toHaveBeenCalledExactlyOnceWith(userError.message, 'error', userError);
+    expect(showMessage).toHaveBeenCalledExactlyOnceWith('Refresh failed', 'error', userError);
   });
 
   it('does not send a PATCH after validation finishes in a different edit opening', async () => {

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isAccessDenied } from '@myagentroam/web-core/api-error';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import OrganizationPicker from '@myagentroam/web-core/OrganizationPicker.vue';
@@ -107,11 +109,13 @@ async function openShare(row: EnterpriseResourceRow): Promise<void> {
   directory.value = null;
   await Promise.all([refreshGrants(row, opening.signal), loadUsers(opening.signal)]);
 }
-async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
+const grantsStale = ref(false);
+async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal, afterWrite = false) {
   // A completed write can supersede the initial read of a reopened dialog.
   const sequence = ++readSequence;
   const current = () => !signal.aborted && sequence === readSequence;
-  loading.value = true;
+  loading.value = !afterWrite;
+  grantsStale.value = false;
   const query = new URLSearchParams({ resourceType: row.resourceType, nodeId: row.nodeId });
   if (row.workspaceId) query.set('workspaceId', row.workspaceId);
   try {
@@ -122,6 +126,11 @@ async function refreshGrants(row: EnterpriseResourceRow, signal: AbortSignal) {
     if (current()) grants.value = result.grants;
   } catch (error) {
     if (!current()) return;
+    if (afterWrite) {
+      if (isAccessDenied(error)) closeShare();
+      else grantsStale.value = true;
+      return;
+    }
     closeShare();
     showMessage(
       error instanceof Error
@@ -200,8 +209,10 @@ async function writeGrant(row: EnterpriseResourceRow, target: Omit<Grant, 'id'>,
     current.resourceType === row.resourceType &&
     current.nodeId === row.nodeId &&
     current.workspaceId === row.workspaceId
-  )
-    await refreshGrants(current, opening.signal);
+  ) {
+    if (grantId !== undefined) grants.value = grants.value.filter((row) => row.id !== grantId);
+    void refreshGrants(current, opening.signal, true);
+  }
 }
 async function createGrant(): Promise<void> {
   const row = selected.value;
@@ -253,12 +264,16 @@ defineExpose({ open: openShare });
         >{{ selected.nodeId }}{{ selected.workspaceId ? ` / ${selected.workspaceId}` : '' }}</code
       >
     </div>
-    <p v-if="!loading && directory === null" role="alert">
-      {{ translate('marAgentModels.userDirectoryFailed') }}
-      <MarButton @click="opening && loadUsers(opening.signal)">{{
-        translate('marAgentModels.refresh')
-      }}</MarButton>
-    </p>
+    <ManagementReadFailure
+      v-if="!loading && directory === null"
+      :message="translate('marAgentModels.userDirectoryFailed')"
+      @retry="opening && loadUsers(opening.signal)"
+    />
+    <ManagementReadFailure
+      v-if="grantsStale && selected"
+      :message="translate('common.listStale')"
+      @retry="opening && refreshGrants(selected, opening.signal)"
+    />
     <MarForm
       ref="grantFormRef"
       :disabled="busy || !writable"

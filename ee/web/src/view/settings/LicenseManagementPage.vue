@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -74,14 +75,8 @@ async function load(): Promise<void> {
         );
       }
     }
-  } catch (error) {
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.licenseManagementPage.unableToLoadLicense'),
-      'error',
-      error
-    );
+  } catch {
+    ready.value = false;
   } finally {
     requestCodeLoading.value = false;
     loading.value = false;
@@ -99,7 +94,7 @@ async function copyRequestCode(): Promise<void> {
   }
 }
 async function importLicense(): Promise<void> {
-  if (document.value.trim().length === 0) return;
+  if (loading.value || document.value.trim().length === 0) return;
   loading.value = true;
   try {
     status.value = await props.request<LicenseStatus>('/api/license/import', {
@@ -126,6 +121,7 @@ void load();
 
 <template>
   <section class="mar-management-page license-management" v-mar-loading:page="loading && !ready">
+    <ManagementReadFailure v-if="!loading && !ready" @retry="load" />
     <h3 v-if="embedded">{{ translate('generated.licenseManagementPage.license') }}</h3>
     <div
       v-if="status"
@@ -204,9 +200,13 @@ void load();
         autocomplete="off"
         :placeholder="translate('generated.licenseManagementPage.pasteTheCompleteLicenseDocument')"
       />
-      <MarButton type="primary" :disabled="document.trim().length === 0" @click="importLicense">{{
-        translate('generated.licenseManagementPage.importLicense')
-      }}</MarButton>
+      <MarButton
+        type="primary"
+        :loading="loading && ready && !requestCodeLoading"
+        :disabled="loading || document.trim().length === 0"
+        @click="importLicense"
+        >{{ translate('generated.licenseManagementPage.importLicense') }}</MarButton
+      >
     </div>
   </section>
 </template>

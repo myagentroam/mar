@@ -552,19 +552,24 @@ test('An email catalog failure is not an empty catalog and reopening retries the
   const { smtp } = await openMailSettings(page);
   let reads = 0;
   await page.route('**/api/mail/templates', (route) =>
-    ++reads === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: [] })
+    ++reads <= 2 ? route.fulfill({ status: 503 }) : route.fulfill({ json: [] })
   );
   const open = smtp.getByRole('button', { name: 'View email templates' });
   const viewer = page.getByRole('dialog', { name: 'Email templates', exact: true });
   await open.click();
-  await expect(page.locator('.mar-message--error')).toBeVisible();
+  const retry = viewer.getByRole('button', { name: 'Retry' });
+  await expect(retry).toBeVisible();
+  await expect(page.locator('.mar-message--error')).toHaveCount(0);
+  await retry.click();
+  await expect.poll(() => reads).toBe(2);
+  await expect(retry).toBeVisible();
   await expect(viewer.getByText(/Check the Server database migration/)).toHaveCount(0);
   await expect(viewer.getByRole('button', { name: 'Send test email' })).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(viewer).toHaveCount(0);
   await open.click();
   await expect(viewer.getByText(/Check the Server database migration/)).toBeVisible();
-  expect(reads).toBe(2);
+  expect(reads).toBe(3);
 });
 
 test('Forced colors mark only the chosen email template after focus leaves', async ({ page }) => {
@@ -683,7 +688,7 @@ for (const [area, section, endpoint] of [
   });
 }
 
-test('Audit initial failure reports an error and recovers through refresh on mobile', async ({
+test('Audit initial failure retries inline without duplicate feedback on mobile', async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -699,12 +704,24 @@ test('Audit initial failure reports an error and recovers through refresh on mob
   await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
   await page.evaluate(() => window.managementPageFixture.settle(0, false));
   const errors = page.locator('.mar-message--error');
-  await expect(errors).toHaveCount(1);
-  await expect(errors).toContainText('List request failed');
-  await expect(table.getByText('No data', { exact: true })).toBeVisible();
+  await expect(errors).toHaveCount(0);
+  const retry = table.getByRole('button', { name: 'Retry', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(table.getByText('No data', { exact: true })).toHaveCount(0);
+  const offset = await retry.evaluate((button) => {
+    const textBox = (element: Element) => {
+      const r = document.createRange();
+      r.selectNodeContents(element);
+      return r.getBoundingClientRect();
+    };
+    const label = textBox(button.querySelector('.mar-ui-button__label')!);
+    const reason = textBox(button.previousElementSibling!);
+    return Math.abs(label.bottom - reason.bottom);
+  });
+  expect(offset).toBeLessThan(1);
   await expect(indicator).toHaveCount(0);
   await expect(section.locator('.management-mobile-status button')).toHaveCount(0);
-  await refresh.click();
+  await retry.click();
   await expect.poll(() => page.evaluate(() => window.managementPageFixture.calls().length)).toBe(2);
   await expect(indicator).toBeVisible();
   await expect(table.getByText('No data', { exact: true })).toHaveCount(0);
@@ -790,9 +807,7 @@ test('Audit desktop page changes show one table loading indicator', async ({ pag
   await expect(section.locator('[aria-current="page"]')).toHaveText('1');
 });
 
-test('Audit retains rows during a full refresh but clears them after a failed read', async ({
-  page
-}) => {
+test('Audit retains rows during and after a failed refresh', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`${fixture.url}management-page.html?area=audit&pages=1`);
   const section = page.locator('.audit-management');
@@ -820,9 +835,10 @@ test('Audit retains rows during a full refresh but clears them after a failed re
   expect(await section.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect.poll(centerOffset).toBeLessThan(1);
   await page.evaluate(() => window.managementPageFixture.settle(1, false));
-  await expect(rows).toHaveCount(0);
-  await expect(table.getByText('No data', { exact: true })).toBeVisible();
-  await expect(page.locator('.mar-message--error')).toHaveCount(1);
+  await expect(page.locator('.mar-message--error')).toHaveText(['Refresh failed']);
+  await expect(rows).toHaveCount(20);
+  await expect(table.getByText('No data', { exact: true })).toHaveCount(0);
+  expect(await section.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await expect(indicator).toHaveCount(0);
   await expect(refresh).toBeEnabled();
 });

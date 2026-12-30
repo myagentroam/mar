@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="Ownership = unknown">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import ManagementDetailButton from './ManagementDetailButton.vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -226,7 +227,6 @@ const registrationRules = computed<FormRules>(() => ({
 const sortBy = ref<string>();
 const sortOrder = ref<string>();
 const pagination = createManagementPageService<Row>({
-  clearOnLoadFailure: true,
   read: readResources,
   key: (row) => row.key,
   context: () =>
@@ -575,7 +575,7 @@ async function pushAllUpgrades(): Promise<void> {
     }
     if (identity?.aborted) return;
     if (!lifetime.signal.aborted) {
-      await load();
+      await pagination.reloadAfterWrite();
       if (identity?.aborted) return;
       if (!lifetime.signal.aborted && details.value?.resourceType === 'NODE')
         details.value = resources.value.find((item) => item.key === details.value?.key);
@@ -663,7 +663,7 @@ async function pushUpgrade(row: Row, source: 'list' | 'details'): Promise<void> 
           : translate('generated.resourceSharingPage.upgradeRequestedTheNodeWillUpgradeWhen'),
         result?.status === 'PENDING_CONFIRMATION' ? 'warning' : 'success'
       );
-      await load(false);
+      await pagination.reloadAfterWrite(false);
       // Details may have opened during the POST. Supersede any pre-push snapshot.
       if (details.value?.key === row.key && !identity?.aborted && !lifetime.signal.aborted) {
         detailsRefreshRequest++;
@@ -689,7 +689,7 @@ async function cancelUpgrade(row: Row): Promise<void> {
       method: 'POST'
     });
     showMessage(translate('generated.resourceSharingPage.pendingUpgradeCanceled'), 'success');
-    await load();
+    await pagination.reloadAfterWrite();
     if (details.value?.nodeId === row.nodeId)
       details.value = resources.value.find((item) => item.key === row.key);
   } catch (error) {
@@ -798,10 +798,9 @@ async function saveEdit(): Promise<void> {
     await props.request(endpoint, { method: 'PATCH', body: JSON.stringify(resourceBody) });
     if (lifetime.signal.aborted) return;
     if (current()) editing.value = undefined;
-    await load();
-    if (lifetime.signal.aborted) return;
-    emit('changed');
     showMessage(translate('generated.resourceSharingPage.resourceUpdated'), 'success');
+    emit('changed');
+    void pagination.reloadAfterWrite();
   } catch (error) {
     if (lifetime.signal.aborted) return;
     showMessage(
@@ -909,8 +908,9 @@ async function removeResource(row: Row): Promise<void> {
   }
   if (lifetime.signal.aborted) return;
   if (details.value?.key === row.key) closeDetails();
-  await load();
-  if (!lifetime.signal.aborted) emit('changed');
+  showMessage(translate('common.deleted'), 'success');
+  emit('changed');
+  void pagination.reloadAfterWrite();
 }
 async function showUsage(runner: RunnerUsageName): Promise<void> {
   const row = details.value;
@@ -996,6 +996,9 @@ onBeforeUnmount(() => {
         >{{ translate('generated.resourceSharingPage.pushAllUpgrades') }}</MarButton
       >
     </div>
+    <p v-if="pagination.failure.value?.background" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :aria-busy="tableLoading"
       class="clickable-rows"
@@ -1004,6 +1007,9 @@ onBeforeUnmount(() => {
       @row-click="openDetails"
       @sort-change="sortResources"
     >
+      <template v-if="pagination.initialFailure.value" #empty
+        ><ManagementReadFailure @retry="pagination.retry"
+      /></template>
       <template v-if="tableLoading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

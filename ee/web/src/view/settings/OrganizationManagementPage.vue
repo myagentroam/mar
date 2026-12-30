@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '@myagentroam/web-core/management-page';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -42,6 +44,7 @@ const props = defineProps<{
 const messageSignal = useMessageBoxSignal(() => props.writable);
 const organizations = ref<readonly Organization[]>([]);
 const loading = ref(false);
+const listFeedback = createListReadFeedback();
 const removing = ref<number>();
 const rereading = ref(false);
 const { saving, submit, confirm, isActive } = createManagementFormService(
@@ -132,7 +135,7 @@ function editOrganization(organization: Organization): void {
 }
 async function load(preserveOnFailure = false): Promise<void> {
   const sequence = ++organizationLoadSequence;
-  loading.value = true;
+  loading.value = !preserveOnFailure;
   rereading.value = preserveOnFailure;
   try {
     const result = await props.request<{ organizations: readonly Organization[] }>(
@@ -140,16 +143,13 @@ async function load(preserveOnFailure = false): Promise<void> {
     );
     if (sequence !== organizationLoadSequence) return;
     organizations.value = result.organizations;
+    listFeedback.succeeded();
   } catch (error) {
     if (sequence !== organizationLoadSequence) return;
-    if (!preserveOnFailure) organizations.value = [];
-    showMessage(
-      error instanceof Error
-        ? errorMessage(error)
-        : translate('generated.organizationUserManagementPage.unableToLoadOrganizationsAndUsers'),
-      'error',
-      error
-    );
+    listFeedback.rejected(error, preserveOnFailure);
+    if (listFeedback.failed.value) {
+      organizations.value = [];
+    }
   } finally {
     if (sequence === organizationLoadSequence) {
       loading.value = false;
@@ -170,6 +170,10 @@ async function saveOrganization(): Promise<void> {
           method: 'PATCH',
           body: JSON.stringify({ name: organizationForm.value.name })
         });
+      showMessage(
+        translate(editingOrganizationId.value === undefined ? 'common.created' : 'common.saved'),
+        'success'
+      );
       if (!close()) return;
       editingOrganizationId.value = undefined;
       organizationForm.value.name = '';
@@ -184,7 +188,7 @@ async function saveOrganization(): Promise<void> {
       );
       return;
     }
-    await load(true);
+    void load(true);
   });
 }
 async function removeOrganization(organization: Organization): Promise<void> {
@@ -280,7 +284,11 @@ async function removeOrganization(organization: Organization): Promise<void> {
       ))
     )
       return;
-    if (isActive()) await load(true);
+    if (isActive()) {
+      organizations.value = organizations.value.filter((item) => item.id !== organization.id);
+      showMessage(translate('common.deleted'), 'success');
+      void load(true);
+    }
   } catch (error) {
     if (isActive() && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
   }
@@ -317,6 +325,9 @@ onUnmounted(() => {
         >{{ translate('generated.organizationUserManagementPage.refresh') }}</MarButton
       >
     </div>
+    <p v-if="listFeedback.stale.value" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :aria-busy="loading"
       class="organization-tree-table clickable-rows"
@@ -326,6 +337,9 @@ onUnmounted(() => {
       :tree-props="{ children: 'children' }"
       @row-click="openOrganizationDetail"
     >
+      <template v-if="listFeedback.failed.value" #empty
+        ><ManagementReadFailure @retry="load()"
+      /></template>
       <template v-if="loading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

@@ -206,7 +206,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await page.keyboard.press('Escape');
     const instanceRow = page.locator('.mar-ui-table__row').filter({ hasText: labels.name });
     await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
-    await expect(page.getByText('Proxy access denied', { exact: true }).first()).toBeVisible();
+    await expect(page.locator('.mar-message--error')).toHaveText([
+      /^Proxy access denied\s+.*REQUEST_FAILED_403$/u
+    ]);
     await expect(dialog).toHaveCount(0);
     await instanceRow.getByRole('button', { name: labels.edit, exact: true }).click();
     await expect(
@@ -338,7 +340,7 @@ test('key issuance survives Escape and failed refresh does not leave stale key a
   let issued = false;
   await page.route('**/api/user-api-keys', async (route) => {
     if (route.request().method() === 'GET')
-      return route.fulfill({ json: { keys: issued ? [key] : [] } });
+      return issued ? route.fulfill({ status: 503 }) : route.fulfill({ json: { keys: [] } });
     await wait;
     issued = true;
     return route.fulfill({ json: { key, secret: 'fixture-once' } });
@@ -363,12 +365,51 @@ test('key issuance survives Escape and failed refresh does not leave stale key a
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Rotate' })).toBeVisible();
+  await expect(page.locator('.mar-message--error')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.locator('.mar-message--error')).toHaveText(['Refresh failed']);
+  await expect(page.getByRole('button', { name: 'Rotate' })).toBeVisible();
   await page.route('**/api/user-api-keys', (route) =>
-    route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
+    route.fulfill({ status: 403, json: { error: 'RESOURCE_ACCESS_DENIED' } })
   );
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.getByText('Unable to load API keys', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Rotate' })).toHaveCount(0);
+});
+
+test('a denied readback retires an open one-time API key', async ({ page }) => {
+  const key = {
+    id: '4b6e29c8-4000-45c4-aef2-6a87aa000000',
+    createdAt: Date.now(),
+    name: 'Worker',
+    expiresAt: null,
+    revokedAt: null,
+    metadata: {}
+  };
+  let issued = false;
+  const denied = Promise.withResolvers<void>();
+  await page.route('**/api/user-api-keys', async (route) => {
+    if (route.request().method() === 'POST') {
+      issued = true;
+      return route.fulfill({ json: { key, secret: 'fixture-once' } });
+    }
+    if (!issued) return route.fulfill({ json: { keys: [] } });
+    await denied.promise;
+    return route.fulfill({ status: 403, json: { error: { message: 'Denied' } } });
+  });
+  await page.goto(fixture.url + 'connector-management.html?locale=en-US&keys');
+  await page.getByRole('button', { name: 'Create key' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Key name' }).fill(key.name);
+  await dialog.getByRole('button', { name: 'Create key' }).click();
+  try {
+    await expect(dialog.getByRole('textbox', { name: 'API key' })).toHaveValue('fixture-once');
+  } finally {
+    denied.resolve();
+  }
+  await expect(page.locator('.user-api-keys')).toContainText('Unable to load API keys');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.user-api-keys .mar-settings-credential-meta')).toHaveCount(0);
 });
 
 test('installation never opens a replacement version for credential entry', async ({ page }) => {
@@ -475,7 +516,7 @@ test('saving prevents dismissal and the next masked editor loads independently',
     }
     return route.abort();
   });
-  await page.goto(`${fixture.url}connector-management.html?locale=en-US`);
+  await page.goto(`${fixture.url}connector-management.html?locale=en-US&organization`);
   const personal = page.getByRole('row').filter({ hasText: 'Personal' });
   const dialog = page.getByRole('dialog');
   await personal.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -488,6 +529,8 @@ test('saving prevents dismissal and the next masked editor loads independently',
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   saved.resolve();
   await expect(dialog).toHaveCount(0);
+  await expect(personal.getByRole('cell').nth(-2)).toHaveText('Enabled');
+  await page.getByRole('radio', { name: 'Organization connectors' }).check();
   const opening = page.waitForRequest('**/second/connection');
   await page
     .getByRole('row')
@@ -495,7 +538,6 @@ test('saving prevents dismissal and the next masked editor loads independently',
     .getByRole('button', { name: 'Edit', exact: true })
     .click();
   await opening;
-  await expect(personal.getByRole('cell').nth(-2)).toHaveText('Enabled');
   read.resolve();
   const input = dialog.getByLabel('SOCKS5 proxy', { exact: true }).and(page.locator('input'));
   await expect(input).toHaveAttribute('type', 'password');
@@ -571,6 +613,31 @@ test('custom proxy choices stay masked and late reads cannot replace connector d
     dialog.getByLabel('Outbound proxy', { exact: true }).and(page.locator('input'))
   ).toHaveValue(proxy);
   await expect(dialog).not.toContainText(proxy);
+  await page.keyboard.press('Escape');
+  const denied = Promise.withResolvers<void>();
+  await page.route(
+    '**/api/connectors/instances',
+    async (route) => {
+      await denied.promise;
+      await route.fulfill({ status: 403, json: { error: { message: 'Denied' } } });
+    },
+    { times: 1 }
+  );
+  const started = page.waitForRequest('**/api/connectors/instances');
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await started;
+  try {
+    await edit.click();
+    await expect(
+      dialog.getByLabel('Outbound proxy', { exact: true }).and(page.locator('input'))
+    ).toHaveValue(proxy);
+  } finally {
+    denied.resolve();
+  }
+  await expect(edit).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(edit).toBeVisible();
 });
 
 test('ZIP upload refreshes the list; updates immediately retain the configuration and pin subsequent edits to the new version', async ({
@@ -790,7 +857,7 @@ test('ZIP upload refreshes the list; updates immediately retain the configuratio
     route.fulfill({ status: 403, json: { error: { message: 'Forbidden' } } })
   );
   await button('Refresh').click();
-  await expect(page.getByRole('table').getByText('No data')).toBeVisible();
+  await expect(page.getByRole('table').getByRole('button', { name: 'Retry' })).toBeVisible();
   await expect(button('Add connector')).toBeDisabled();
   await expect(button('Edit')).toHaveCount(0);
   await page.unroute('**/api/connectors/instances');

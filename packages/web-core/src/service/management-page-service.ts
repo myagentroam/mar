@@ -1,9 +1,10 @@
+import { isAccessDenied } from '../util/api-error.js';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { managementPageMetadataSchema, type ManagementPage } from '@myagentroam/protocol';
 import { createManagementPaginationService } from './management-pagination-service.js';
 import { AuthenticationContextChangedError } from './workbench-http-service.js';
 
-export { watchManagementPageFailure } from './management-page-feedback.js';
+export { watchManagementPageFailure, createListReadFeedback } from './management-page-feedback.js';
 
 export function parseManagementPage<T>(
   raw: unknown,
@@ -42,8 +43,6 @@ export function createManagementPageService<T>(input: {
   readonly key: (item: T) => string | number;
   readonly context: () => string;
   readonly reloadOnViewportChange?: boolean;
-  /** Reset stale rows after a failed full read, without affecting pagination failures. */
-  readonly clearOnLoadFailure?: boolean;
 }) {
   const viewport = createManagementPaginationService();
   const items = shallowRef<readonly T[]>([]);
@@ -56,9 +55,11 @@ export function createManagementPageService<T>(input: {
     readonly page: number;
     readonly append: boolean;
     readonly incremental: boolean;
+    readonly background?: boolean;
   }>();
   const page = ref(1);
   let generation = 0;
+  let reconciling = false;
   let context = input.context();
   let disposed = false;
   const total = computed(() => result.value?.total ?? 0);
@@ -73,6 +74,7 @@ export function createManagementPageService<T>(input: {
 
   function invalidate(clearData = false): void {
     generation++;
+    reconciling = false;
     loading.value = false;
     loadingMore.value = false;
     // Cancelling a retry keeps the failed page attached to the current rows.
@@ -101,8 +103,8 @@ export function createManagementPageService<T>(input: {
     {
       retrying = false,
       incremental = append,
-      clearOnFailure = false
-    }: { retrying?: boolean; incremental?: boolean; clearOnFailure?: boolean } = {}
+      background = false
+    }: { retrying?: boolean; incremental?: boolean; background?: boolean } = {}
   ): Promise<void> {
     if (disposed) return;
     const key = input.context();
@@ -113,7 +115,8 @@ export function createManagementPageService<T>(input: {
     }
     const current = ++generation;
     if (!retrying) failure.value = undefined;
-    loading.value = true;
+    reconciling = background;
+    loading.value = !background;
     loadingMore.value = incremental;
     let requestPage = nextPage;
     let requestAppend = append;
@@ -140,14 +143,24 @@ export function createManagementPageService<T>(input: {
       failure.value = undefined;
     } catch (error) {
       if (current === generation && key === input.context() && !disposed) {
-        if (clearOnFailure && !(error instanceof AuthenticationContextChangedError)) clear();
-        failure.value =
-          error instanceof AuthenticationContextChangedError
-            ? undefined
-            : { error, page: requestPage, append: requestAppend, incremental };
+        // A denial invalidates the entire window, including the incremental retry cursor.
+        if (error instanceof AuthenticationContextChangedError || isAccessDenied(error)) {
+          clear();
+          if (!(error instanceof AuthenticationContextChangedError))
+            failure.value = { error, page: 1, append: false, incremental: false };
+        } else {
+          failure.value = {
+            error,
+            page: requestPage,
+            append: requestAppend,
+            incremental,
+            ...(background ? { background: true } : {})
+          };
+        }
       }
     } finally {
       if (current === generation && key === input.context() && !disposed) {
+        reconciling = false;
         loading.value = false;
         loadingMore.value = false;
       }
@@ -155,8 +168,11 @@ export function createManagementPageService<T>(input: {
   }
 
   function load(reset = false): Promise<void> {
+    return request(reset || viewport.mobileViewport.value ? 1 : page.value, false);
+  }
+  function reloadAfterWrite(reset = true): Promise<void> {
     return request(reset || viewport.mobileViewport.value ? 1 : page.value, false, {
-      clearOnFailure: input.clearOnLoadFailure === true
+      background: result.value !== undefined
     });
   }
   function setPage(nextPage: number): Promise<void> {
@@ -165,7 +181,12 @@ export function createManagementPageService<T>(input: {
     return request(nextPage, false);
   }
   function loadMore(automatic = false): Promise<void> {
-    if (loading.value || !hasMore.value || (automatic && failure.value !== undefined))
+    if (
+      loading.value ||
+      reconciling ||
+      !hasMore.value ||
+      (automatic && failure.value !== undefined)
+    )
       return Promise.resolve();
     return request(page.value + 1, true);
   }
@@ -195,6 +216,8 @@ export function createManagementPageService<T>(input: {
     loading,
     loadingMore,
     failure,
+    initialFailure: computed(() => result.value === undefined && failure.value !== undefined),
+    reloadAfterWrite,
     contextKey,
     mobileViewport: viewport.mobileViewport,
     mobileVisibleCount: computed(() => items.value.length),

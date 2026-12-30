@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarTable, MarTableColumn } from '@myagentroam/mar-ui/table';
@@ -22,31 +24,36 @@ const service = createConnectorManagementService(props.request);
 const titleId = useId();
 const rows = ref<readonly ConnectorOverride[]>([]);
 const loading = ref(false);
+const listFeedback = createListReadFeedback();
 const saving = ref<ReadonlySet<string>>(new Set());
 const targetKey = computed(() => `${props.target.nodeId}/${props.target.workspaceId ?? ''}`);
 let generation = 0;
 let disposed = false;
 let controller: AbortController | undefined;
 
-async function load(): Promise<void> {
+async function load(afterWrite = false): Promise<void> {
   if (!props.active || disposed) return;
   controller?.abort();
   const requestController = new AbortController();
   controller = requestController;
   const current = ++generation;
   const requestedTarget = targetKey.value;
-  loading.value = true;
+  loading.value = !afterWrite;
   try {
     const result = await service.overrides(props.target, requestController.signal);
-    if (current === generation && requestedTarget === targetKey.value) rows.value = result;
+    if (current !== generation || requestedTarget !== targetKey.value) return;
+    rows.value = result;
+    listFeedback.succeeded();
   } catch (error) {
     if (
       current === generation &&
       requestedTarget === targetKey.value &&
       !requestController.signal.aborted
     ) {
-      rows.value = [];
-      showMessage(errorMessage(error), 'error', error);
+      listFeedback.rejected(error, afterWrite);
+      if (listFeedback.failed.value) {
+        rows.value = [];
+      }
     }
   } finally {
     if (current === generation) loading.value = false;
@@ -63,11 +70,11 @@ async function setMode(row: ConnectorOverride, mode: ConnectorOverride['mode']):
       ...(row.custom ? { expectedVersion: row.targetVersion } : {}),
       expectedRevision: row.revision
     });
-    if (requestedTarget === targetKey.value && props.active) await load();
+    if (requestedTarget === targetKey.value && props.active) await load(true);
   } catch (error) {
     if (!disposed && requestedTarget === targetKey.value && props.active) {
       showMessage(errorMessage(error), 'error', error);
-      await load();
+      await load(true);
     }
   } finally {
     const next = new Set(saving.value);
@@ -82,6 +89,7 @@ watch(
     controller?.abort();
     generation++;
     rows.value = [];
+    listFeedback.reset();
     if (active) void load();
   },
   { immediate: true }
@@ -125,11 +133,17 @@ const displayRows = computed(() =>
   <section v-if="active" class="connector-overrides" :aria-labelledby="titleId">
     <header>
       <h3 :id="titleId">{{ translate('marAgentModels.connectorOverrides') }}</h3>
-      <MarButton link :icon="marIcon('refresh')" :disabled="loading" @click="load">{{
+      <MarButton link :icon="marIcon('refresh')" :disabled="loading" @click="load()">{{
         translate('marAgentModels.refresh')
       }}</MarButton>
     </header>
+    <p v-if="listFeedback.stale.value" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable :data="displayRows" row-key="instanceId" :aria-busy="loading">
+      <template v-if="listFeedback.failed.value" #empty
+        ><ManagementReadFailure @retry="load()"
+      /></template>
       <template v-if="loading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

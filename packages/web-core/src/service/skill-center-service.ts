@@ -1,3 +1,4 @@
+import { isAccessDenied } from '../util/api-error.js';
 import { createCatalogPageService, readCatalogReferences } from './catalog-page-service.js';
 import { computed, ref, watch, type Ref } from 'vue';
 
@@ -162,9 +163,9 @@ export function createSkillCenterService<Scope extends string = string, Context 
   async function load(): Promise<void> {
     await Promise.all([loadSources(), loadCatalog()]);
   }
-  async function loadCatalog(): Promise<void> {
-    await withLoading(async () => {
-      await catalogPage.refresh();
+  async function loadCatalog(afterWrite = false): Promise<void> {
+    async function read() {
+      await catalogPage.refresh(afterWrite);
       const currentCandidates = candidates.value;
       if (currentCandidates.length) {
         const references = await readCatalogReferences<SkillFavoriteCard<Scope>>(
@@ -176,20 +177,37 @@ export function createSkillCenterService<Scope extends string = string, Context 
         );
         if (currentCandidates === candidates.value) candidateFavorites.value = references;
       }
-    });
+    }
+    if (afterWrite) await read();
+    else await withLoading(read);
   }
-  async function loadSources(): Promise<void> {
-    beginLoading();
-    sourcesLoading.value = true;
+  const sourceReadFailed = ref(false);
+  let sourceRead = 0;
+  async function loadSources(afterWrite = false): Promise<boolean> {
+    const current = ++sourceRead;
+    if (!afterWrite) beginLoading();
+    sourcesLoading.value = !afterWrite;
     try {
-      sources.value = (
-        await request<{ sources: readonly SkillSourceCard<Scope>[] }>('/api/skill-sources')
-      ).sources;
+      const response = await request<{ sources: readonly SkillSourceCard<Scope>[] }>(
+        '/api/skill-sources'
+      );
+      if (current !== sourceRead) return false;
+      sources.value = response.sources;
       if (!sources.value.some((source) => source.id === selectedSourceId.value && source.enabled))
         selectedSourceId.value = defaultSourceId(sources.value);
+      sourceReadFailed.value = false;
+      return true;
+    } catch (error) {
+      if (current !== sourceRead) return false;
+      if (isAccessDenied(error)) {
+        sources.value = [];
+        selectedSourceId.value = '';
+      }
+      sourceReadFailed.value = true;
+      throw error;
     } finally {
-      sourcesLoading.value = false;
-      endLoading();
+      if (current === sourceRead) sourcesLoading.value = false;
+      if (!afterWrite) endLoading();
     }
   }
 
@@ -270,17 +288,17 @@ export function createSkillCenterService<Scope extends string = string, Context 
           method: 'POST',
           body: JSON.stringify({ ...input, scope: 'PERSONAL' })
         });
-      onWritten?.();
-      await Promise.all([loadCatalog(), loadSources()]);
+      if (onWritten) onWritten();
+      else await Promise.all([loadCatalog(), loadSources()]);
     });
   }
 
-  async function upgrade(favoriteId: string): Promise<void> {
+  async function upgrade(favoriteId: string, refresh = true): Promise<void> {
     await withLoading(async () => {
       await request(`/api/skill-favorites/${encodeURIComponent(favoriteId)}/upgrade`, {
         method: 'POST'
       });
-      await loadCatalog();
+      if (refresh) await loadCatalog();
     });
   }
 
@@ -302,8 +320,8 @@ export function createSkillCenterService<Scope extends string = string, Context 
         method: 'PATCH',
         body: JSON.stringify(presentation)
       });
-      onWritten?.();
-      await loadCatalog();
+      if (onWritten) onWritten();
+      else await loadCatalog();
     });
   }
 
@@ -328,8 +346,8 @@ export function createSkillCenterService<Scope extends string = string, Context 
           method: 'POST',
           body: JSON.stringify({ kind: 'REPOSITORY', enabled: true, ...input, scope: 'PERSONAL' })
         });
-      onWritten?.();
-      await loadSources();
+      if (onWritten) onWritten();
+      else await loadSources();
     });
   }
 
@@ -451,6 +469,7 @@ export function createSkillCenterService<Scope extends string = string, Context 
 
   return {
     sources,
+    sourceReadFailed,
     sourcesLoading,
     candidates,
     favorites,

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import ManagementScope from '../settings/ManagementScope.vue';
 import { createOwnershipFilter } from '../settings/ownership-filter.js';
 import '../../styles/management-detail.css';
@@ -65,7 +67,8 @@ const catalog = ref<readonly ConnectorTemplate[]>([]);
 const instances = ref<readonly ConnectorInstance[]>([]);
 const credentials = ref<readonly CodexCredentialSummary[]>([]);
 const loading = ref(false);
-const ready = ref(false);
+const listFeedback = createListReadFeedback();
+const ready = listFeedback.ready;
 const saving = ref(false);
 const dialog = ref(false);
 const builtIns = computed(() => catalog.value.filter((item) => !item.custom));
@@ -73,7 +76,7 @@ const selectedTemplate = ref<ConnectorTemplate>();
 const customChoice = ':custom';
 const installing = computed(() => draft.kind === customChoice);
 // A ZIP request publishes immediately; dismissal cannot undo a submitted upload.
-const lifetime = new AbortController();
+let lifetime = new AbortController();
 const duplicate = computed(
   () =>
     !editing.value &&
@@ -271,21 +274,28 @@ function refresh() {
   return load();
 }
 
-async function load(): Promise<void> {
+async function load(afterWrite = false): Promise<void> {
   const requestId = ++listSequence;
-  loading.value = true;
+  loading.value = !afterWrite;
   try {
     const [templates, configured] = await Promise.all([service.catalog(), service.instances()]);
     if (requestId !== listSequence) return;
     catalog.value = templates;
     instances.value = configured;
-    ready.value = true;
+    listFeedback.succeeded();
   } catch (error) {
     if (requestId === listSequence) {
-      instances.value = [];
-      catalog.value = [];
-      ready.value = false;
-      showMessage(errorMessage(error), 'error', error);
+      listFeedback.rejected(error, afterWrite);
+      if (listFeedback.failed.value) {
+        lifetime.abort();
+        lifetime = new AbortController();
+        sequence++;
+        openingId.value = undefined;
+        dialog.value = false;
+        closeDetails();
+        catalog.value = [];
+        instances.value = [];
+      }
     }
   } finally {
     if (requestId === listSequence) loading.value = false;
@@ -443,7 +453,7 @@ async function save(): Promise<void> {
         dialog.value = false;
         showMessage(translate('marAgentModels.connectorUpdated'), 'success');
       }
-      if (!disposed) await load();
+      if (!disposed) void load(true);
       return;
     }
     const ownership = instance === undefined ? props.ownership?.() : undefined;
@@ -460,7 +470,7 @@ async function save(): Promise<void> {
       if (continueEditing) dialog.value = false;
       const next = sequence;
       showMessage(translate('marAgentModels.connectorUploaded'), 'success');
-      await load();
+      await load(true);
       if (!continueEditing || next !== sequence || !props.writable || details.value) return;
       const created = instances.value.find((item) => item.id === upload.instanceId);
       const installed = created && templateFor(created);
@@ -519,7 +529,7 @@ async function save(): Promise<void> {
       dialog.value = false;
       showMessage(translate('marAgentModels.connectorSaved'), 'success');
     }
-    if (!disposed) await load();
+    if (!disposed) void load(true);
   } catch (error) {
     if (active()) showMessage(errorMessage(error), 'error', error);
   } finally {
@@ -543,7 +553,11 @@ async function remove(instance: ConnectorInstance): Promise<void> {
         }
       }
     );
-    if (!disposed) await load();
+    if (!disposed) {
+      instances.value = instances.value.filter((row) => row.id !== instance.id);
+      showMessage(translate('common.deleted'), 'success');
+      void load(true);
+    }
   } catch (error) {
     if (!disposed && error !== 'cancel' && error !== 'close')
       showMessage(errorMessage(error), 'error', error);
@@ -668,6 +682,9 @@ onBeforeUnmount(() => {
         >{{ translate('marAgentModels.connectorNew') }}</MarButton
       >
     </div>
+    <p v-if="listFeedback.stale.value" class="mar-list-stale" role="status">
+      {{ translate('common.listStale') }}
+    </p>
     <MarTable
       :data="rows"
       row-key="id"
@@ -679,7 +696,10 @@ onBeforeUnmount(() => {
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span
       ></template>
-      <template v-if="ready && writable" #empty>{{
+      <template v-if="listFeedback.failed.value" #empty
+        ><ManagementReadFailure @retry="refresh()"
+      /></template>
+      <template v-else-if="ready && writable" #empty>{{
         translate('marAgentModels.connectorEmpty')
       }}</template>
       <MarTableColumn

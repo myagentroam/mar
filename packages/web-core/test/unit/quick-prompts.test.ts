@@ -1,7 +1,42 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createQuickPromptService } from '../../src/service/quick-prompt-service.js';
 
 describe('Public Account Quick Tip Read', () => {
+  it('keeps the confirmed prompts only while access is still valid', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ prompts: [{ id: 'x', phrase: 'one', prompt: 'original' }] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(apiErrorFromResponse({}, 403));
+    const service = createQuickPromptService({ request });
+    await service.refresh();
+    await service.refresh();
+    expect(service.prompts.value).toHaveLength(1);
+    await service.refresh();
+    expect(service.prompts.value).toHaveLength(0);
+    expect(service.failed.value).toBe(true);
+  });
+  it('does not republish a pre-denial write after access returns', async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const prompt = { id: 'one', phrase: 'review', prompt: 'current', updatedAt: 2 };
+    const request = vi
+      .fn()
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(apiErrorFromResponse({}, 403))
+      .mockResolvedValueOnce({ prompts: [] })
+      .mockResolvedValueOnce({ prompt });
+    const service = createQuickPromptService({ request });
+    const old = service.writes.save(prompt.id, { phrase: 'review', prompt: 'old' });
+    await service.refresh();
+    await service.refresh();
+    pending.resolve({ prompt: { ...prompt, prompt: 'old' } });
+    await old;
+    expect(service.prompts.value).toEqual([]);
+    expect(service.writes.pending.size).toBe(0);
+    await service.writes.save(prompt.id, prompt);
+    expect(service.prompts.value).toEqual([prompt]);
+  });
   it.each(['success', 'failure'] as const)(
     'discards old-account %s without settling a new-account refresh',
     async (outcome) => {

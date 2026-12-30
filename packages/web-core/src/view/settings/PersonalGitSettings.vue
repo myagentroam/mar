@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import '../../styles/region-retry-action.css';
+import { isAccessDenied } from '../../util/api-error.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import SettingsList from './SettingsList.vue';
 import SettingsListItem from './SettingsListItem.vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -30,8 +31,6 @@ import { PersonalGitService } from '../../service/personal-git-service.js';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
-import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 
 const props = defineProps<{
   readonly request: <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -61,7 +60,7 @@ const emptyDraft = () => ({
   clearPassphrase: false
 });
 const draft = ref(emptyDraft());
-const lifetime = new AbortController();
+let lifetime = new AbortController();
 let alive = true;
 const draftProtocol = computed(() => remoteTarget()?.protocol ?? draft.value.protocol);
 const credentialRules = computed<FormRules>(() =>
@@ -106,9 +105,18 @@ async function load(retry = false): Promise<void> {
   try {
     const result = await service.read();
     if (summary.value === previous) apply(result);
-  } catch {
+  } catch (error) {
     if (alive && summary.value === previous) {
-      failed.value = true;
+      if (isAccessDenied(error)) {
+        lifetime.abort();
+        lifetime = new AbortController();
+        closeCredentialDetail();
+        closeCredential();
+        ready.value = false;
+        summary.value = { credentials: [] };
+      }
+      if (ready.value) showMessage(t('common.refreshFailed'), 'error', error);
+      else failed.value = true;
       loading.value = false;
       retrying.value = false;
     }
@@ -222,9 +230,15 @@ function credentialFieldError(field: string): Error | undefined {
 }
 async function saveCredential(): Promise<void> {
   if (saving.value || removingId.value !== undefined) return;
+  const { signal } = lifetime;
   saving.value = true;
   try {
-    if (!(await credentialForm.value?.validate().catch(() => false)) || !alive) return;
+    if (
+      !(await credentialForm.value?.validate().catch(() => false)) ||
+      signal.aborted ||
+      !dialogOpen.value
+    )
+      return;
     const parsed = (
       editing.value === undefined ? gitCredentialInputSchema : gitCredentialUpdateSchema
     ).safeParse(credentialInput());
@@ -233,12 +247,12 @@ async function saveCredential(): Promise<void> {
       editing.value === undefined
         ? await service.createCredential(parsed.data)
         : await service.updateCredential(editing.value.id, parsed.data);
-    if (!alive) return;
+    if (signal.aborted) return;
     apply(result);
     closeCredential();
     showMessage(t('personalGit.saved'), 'success');
   } catch (error) {
-    if (alive) showMessage(errorMessage(error), 'error', error);
+    if (!signal.aborted) showMessage(errorMessage(error), 'error', error);
   } finally {
     if (alive) saving.value = false;
   }
@@ -264,6 +278,7 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
         }
       }
     );
+    if (alive) showMessage(t('common.deleted'), 'success');
     if (alive && detail.value?.id === value.id) closeCredentialDetail();
   } catch (error) {
     if (alive && error !== 'cancel') showMessage(errorMessage(error), 'error', error);
@@ -289,21 +304,13 @@ async function removeCredential(value: GitCredentialSummary): Promise<void> {
       @create="openCredential()"
     >
       <template #status>
-        <MarRegionStatus v-if="failed || retrying" class="git-read-status">
-          <span v-if="!retrying" role="status">{{ t('personalGit.loadFailed') }}</span>
-          <MarButton
-            class="mar-region-retry-action"
-            link
-            :disabled="saving || removingId !== undefined"
-            :aria-disabled="retrying || undefined"
-            :aria-busy="retrying || undefined"
-            :aria-label="retrying ? t('common.loading') : undefined"
-            @click="load(true)"
-          >
-            <MarBusyIndicator v-if="retrying" class="mar-read-loading-indicator" />
-            <template v-else>{{ t('common.retry') }}</template>
-          </MarButton>
-        </MarRegionStatus>
+        <ManagementReadFailure
+          v-if="failed || retrying"
+          class="git-read-status"
+          :message="t('personalGit.loadFailed')"
+          :retrying="retrying"
+          @retry="load(true)"
+        />
       </template>
       <SettingsListItem
         v-for="row in summary.credentials"

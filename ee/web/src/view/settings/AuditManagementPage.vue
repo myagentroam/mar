@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import ManagementDetailButton from '@myagentroam/web-core/ManagementDetailButton.vue';
 import '@myagentroam/web-core/management-detail.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -183,7 +184,6 @@ const query = computed(() => {
   return value;
 });
 const pagination = createManagementPageService<AuditEvent>({
-  clearOnLoadFailure: true,
   context: () => query.value.toString(),
   key: (event) => event.id,
   read: async (page) => {
@@ -410,6 +410,9 @@ onBeforeUnmount(closeDetail);
       row-key="id"
       @row-click="openDetail"
     >
+      <template v-if="pagination.initialFailure.value" #empty
+        ><ManagementReadFailure @retry="pagination.retry"
+      /></template>
       <template v-if="tableLoading" #loading
         ><span role="progressbar" :aria-label="translate('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator" /></span

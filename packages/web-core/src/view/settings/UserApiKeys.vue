@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { isAccessDenied } from '../../util/api-error.js';
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import SettingsList from './SettingsList.vue';
 import SettingsListItem from './SettingsListItem.vue';
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { MarLoadingPanel } from '@myagentroam/mar-ui/loading-panel';
-import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -56,18 +57,28 @@ const rules: FormRules = {
     }
   ]
 };
-const lifetime = new AbortController();
+let lifetime = new AbortController();
 let listSequence = 0;
-let disposed = false;
-async function load() {
+async function load(afterWrite = false) {
+  const refreshing = !initial.value && !failed.value;
   const current = ++listSequence;
-  loading.value = true;
-  failed.value = false;
+  loading.value = !afterWrite;
   try {
     const items = await service.list();
-    if (current === listSequence) keys.value = items.filter((key) => key.revokedAt === null);
-  } catch {
-    if (current === listSequence) {
+    if (current !== listSequence) return;
+    failed.value = false;
+    keys.value = items.filter((key) => key.revokedAt === null);
+  } catch (error) {
+    if (current !== listSequence) return;
+    const denied = isAccessDenied(error);
+    if (denied) {
+      lifetime.abort();
+      lifetime = new AbortController();
+      reset();
+    }
+    if (refreshing && !denied) {
+      if (!afterWrite) showMessage(t('common.refreshFailed'), 'error', error);
+    } else {
       keys.value = [];
       failed.value = true;
     }
@@ -81,7 +92,7 @@ async function load() {
 async function copySecret() {
   try {
     await navigator.clipboard.writeText(secret.value);
-    showMessage(t('marAgentModels.keyCopied'), 'success');
+    showMessage(t('marAgentModels.keyCopied'), 'info');
   } catch {
     showMessage(t('marAgentModels.keyCopyFailed'), 'error');
   }
@@ -97,16 +108,20 @@ function expired(key: UserApiKey) {
 }
 async function act(action: 'create' | 'rotate' | 'revoke', key?: UserApiKey) {
   if (busy.value) return;
+  const { signal } = lifetime;
   busy.value = true;
   try {
     let value = '';
     if (action === 'create') {
-      if (!(await form.value?.validate().catch(() => false)) || disposed) return;
-      value = await service.create({
+      if (!(await form.value?.validate().catch(() => false)) || signal.aborted) return;
+      const issued = await service.create({
         name: draft.name,
         expiresAt: draft.days ? Date.now() + draft.days * 86400000 : null,
         metadata: { connectors: draft.manage ? ['manage'] : [] }
       });
+      if (signal.aborted) return;
+      keys.value = [issued.key, ...keys.value.filter((row) => row.id !== issued.key.id)];
+      value = issued.secret;
     } else if (key) {
       const { id, name } = key;
       await MarMessageBox.confirm(
@@ -122,7 +137,7 @@ async function act(action: 'create' | 'rotate' | 'revoke', key?: UserApiKey) {
           confirmButtonText: t(
             action === 'rotate' ? 'marAgentModels.keyRotate' : 'marAgentModels.keyRevoke'
           ),
-          signal: lifetime.signal,
+          signal,
           submit: async () => {
             if (action === 'rotate') value = await service.rotate(id);
             else await service.revoke(id);
@@ -130,21 +145,24 @@ async function act(action: 'create' | 'rotate' | 'revoke', key?: UserApiKey) {
         }
       );
     }
-    if (disposed) return;
+    if (signal.aborted) return;
+    if (key && action === 'revoke') keys.value = keys.value.filter((row) => row.id !== key.id);
     reset();
     secret.value = value;
   } catch (error) {
-    if (!disposed && error !== 'cancel' && error !== 'close')
+    if (!signal.aborted && error !== 'cancel' && error !== 'close')
       showMessage(errorMessage(error), 'error', error);
     return;
   } finally {
-    if (!disposed) busy.value = false;
+    if (!signal.aborted) busy.value = false;
   }
-  if (!disposed) await load();
+  if (!signal.aborted) {
+    if (action === 'revoke') showMessage(t('common.keyRevoked'), 'success');
+    void load(true);
+  }
 }
 onMounted(() => void load());
 onBeforeUnmount(() => {
-  disposed = true;
   lifetime.abort();
   listSequence++;
   reset();
@@ -157,11 +175,11 @@ onBeforeUnmount(() => {
       :summary="t('marAgentModels.keySummary')"
       :create-label="t('marAgentModels.keyCreate')"
       :disabled="busy || initial"
-      :refreshing="!initial && loading"
+      :refreshing="!initial && !failed && loading"
       :count="keys.length"
       :empty-text="!loading && !failed ? t('settings.keysEmpty') : ''"
       @create="creating = true"
-      @refresh="load"
+      @refresh="load()"
     >
       <template #tools>
         <MarButton
@@ -191,9 +209,12 @@ onBeforeUnmount(() => {
         >
       </template>
       <template #status>
-        <MarRegionStatus v-if="failed"
-          ><span role="status">{{ t('settings.keysLoadFailed') }}</span></MarRegionStatus
-        >
+        <ManagementReadFailure
+          v-if="failed"
+          :retrying="loading"
+          :message="t('settings.keysLoadFailed')"
+          @retry="load()"
+        />
       </template>
       <SettingsListItem v-for="row in sortedKeys" :key="row.id">
         <template #heading>

@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../../../packages/web-core/src/util/api-error.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, ref } from 'vue';
 import ModelGrantExtension from '../../src/view/settings/ModelGrantExtension.vue?unit-render';
@@ -137,6 +138,17 @@ describe('Model grant dialog', () => {
     expect(view.findAll('MarButton').map(textContent)).not.toContain('Revoke');
   });
 
+  it('closes a no-longer-authorized dialog after a confirmed revoke without a second notification', async () => {
+    await exposed.value!.open(modelA);
+    await flushComponent();
+    readGrants.mockRejectedValueOnce(apiErrorFromResponse({}, 403));
+    await trigger(button('Revoke'), 'onClick');
+    await flushComponent();
+    expect(writeGrant).toHaveBeenCalledTimes(1);
+    expect(view.findAll('MarDialog')).toHaveLength(0);
+    expect(showMessage).toHaveBeenCalledTimes(1);
+    expect(showMessage).toHaveBeenCalledWith(expect.any(String), 'success');
+  });
   it('ignores a closed A read failure without changing B loading or reporting a stale error', async () => {
     const readA = Promise.withResolvers<{ grants: (typeof grantA)[] }>();
     const readB = Promise.withResolvers<{ grants: (typeof grantB)[] }>();

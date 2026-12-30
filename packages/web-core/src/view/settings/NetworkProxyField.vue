@@ -1,6 +1,6 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { computed, ref, watch } from 'vue';
-import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarOption, MarSelect } from '@myagentroam/mar-ui/select';
 import type { NetworkProxyOption, ResourceOwnership } from '@myagentroam/protocol';
@@ -131,10 +131,11 @@ function optionLabel(item: NetworkProxyOption) {
       <p v-if="ownership === null" class="mar-form-hint">
         {{ translate('marAgentModels.networkProxyOwnerRequired') }}
       </p>
-      <p v-else-if="failed" class="mar-form-hint" role="alert">
-        {{ translate('marAgentModels.networkProxyOptionsLoadFailed') }}
-        <MarButton link @click="retry++">{{ translate('networkProxyManagement.retry') }}</MarButton>
-      </p>
+      <ManagementReadFailure
+        v-else-if="failed"
+        :message="translate('marAgentModels.networkProxyOptionsLoadFailed')"
+        @retry="retry++"
+      />
       <p v-if="warning" class="proxy-warning" role="alert">{{ warning }}</p>
     </template>
   </div>

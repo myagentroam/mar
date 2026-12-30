@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showMessage } from '../../service/message-feedback-service.js';
 import { computed, ref, shallowRef } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
@@ -75,6 +76,14 @@ async function submit(asNew = false) {
       const record = retry.value;
       await catalog.importZip(record.file, undefined, record.owner, record.id);
     }
+    showMessage(
+      t(
+        props.kind === 'copy' || props.kind === 'import' || asNew
+          ? 'common.created'
+          : 'common.saved'
+      ),
+      'success'
+    );
     emit('close');
   } catch (e) {
     const code = e instanceof ApiError ? e.code : '';

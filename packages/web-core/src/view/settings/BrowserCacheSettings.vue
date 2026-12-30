@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ManagementReadFailure from './ManagementReadFailure.vue';
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
@@ -49,10 +50,9 @@ async function load(): Promise<void> {
       draft.cacheCleanupDays = saved.value = value.cacheCleanupDays;
       loadFailed.value = false;
     }
-  } catch (error) {
+  } catch {
     if (!signal.aborted) {
       loadFailed.value = true;
-      showMessage(errorMessage(error, t('browser.cacheCycleLoadFailed')), 'error', error);
     }
   } finally {
     if (!signal.aborted) pending.value = undefined;
@@ -134,9 +134,12 @@ onBeforeUnmount(() => lifetime.abort());
       </div>
     </MarFormItem>
   </MarForm>
-  <MarButton v-else-if="loadFailed" link :loading="pending === 'load'" icon="retry" @click="load">
-    {{ t('browser.useRetry') }}
-  </MarButton>
+  <ManagementReadFailure
+    v-else-if="loadFailed"
+    :message="t('browser.cacheCycleLoadFailed')"
+    :retrying="pending === 'load'"
+    @retry="load"
+  />
 </template>
 
 <style scoped>

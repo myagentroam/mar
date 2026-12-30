@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { isAccessDenied } from '@myagentroam/web-core/api-error';
+import ManagementReadFailure from '@myagentroam/web-core/ManagementReadFailure.vue';
 import { grantUserOptions, readGrantUsers } from '@/service/resource-ownership-service';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
@@ -58,6 +60,7 @@ interface GrantOpening {
   saving: boolean;
   revokingGrantIds: Set<string>;
   refreshSequence: number;
+  stale?: boolean;
   close: () => void;
 }
 
@@ -143,7 +146,7 @@ async function openGrants(row: ModelSummary): Promise<void> {
   }
 }
 
-async function refreshGrantState(dialog: GrantOpening): Promise<boolean> {
+async function refreshGrantState(dialog: GrantOpening): Promise<void> {
   const modelId = dialog.model.id;
   const sequence = ++dialog.refreshSequence;
   const isCurrent = () => opening.value === dialog && dialog.refreshSequence === sequence;
@@ -152,25 +155,20 @@ async function refreshGrantState(dialog: GrantOpening): Promise<boolean> {
       props.refresh(),
       isCurrent() ? readGrants(modelId) : undefined
     ]);
-    if (!isCurrent() || result === undefined) return true;
+    if (!isCurrent() || result === undefined) return;
     const model = models.find((candidate) => candidate.id === modelId);
     if (model === undefined) {
       dialog.close();
-      return true;
+      return;
     }
     dialog.model = model;
     dialog.grants = result.grants;
+    dialog.stale = false;
   } catch (error) {
-    if (isCurrent()) {
-      showMessage(
-        error instanceof Error ? errorMessage(error) : translate('marAgentModels.grantsLoadFailed'),
-        'error',
-        error
-      );
-      return false;
-    }
+    if (!isCurrent()) return;
+    if (isAccessDenied(error)) dialog.close();
+    else dialog.stale = true;
   }
-  return true;
 }
 
 function canWrite(dialog: GrantOpening): boolean {
@@ -200,8 +198,8 @@ async function createGrant(dialog: GrantOpening): Promise<void> {
         targetOrganizationId: targetType === 'ORGANIZATION' ? targetOrganizationId : undefined
       })
     });
-    if (await refreshGrantState(dialog))
-      showMessage(writeResultMessage(dialog, translate('marAgentModels.grantCreated')), 'success');
+    showMessage(writeResultMessage(dialog, translate('marAgentModels.grantCreated')), 'success');
+    void refreshGrantState(dialog);
   } catch (error) {
     showMessage(
       writeResultMessage(
@@ -241,8 +239,9 @@ async function removeGrant(dialog: GrantOpening, grant: Grant): Promise<void> {
         cancelButtonText: translate('marAgentModels.cancel')
       }
     );
-    if (await refreshGrantState(dialog))
-      showMessage(writeResultMessage(dialog, translate('marAgentModels.grantRemoved')), 'success');
+    showMessage(writeResultMessage(dialog, translate('marAgentModels.grantRemoved')), 'success');
+    dialog.grants = dialog.grants.filter((row) => row.id !== grantId);
+    void refreshGrantState(dialog);
   } catch (error) {
     if (error !== 'cancel' && error !== 'close')
       showMessage(
@@ -306,10 +305,11 @@ defineExpose({ open: openGrants });
       show-icon
       ><template #icon><MarIcon name="info" /></template
     ></MarAlert>
-    <p v-if="opening.userLoadFailed" role="alert">
-      {{ translate('marAgentModels.userDirectoryFailed') }}
-      <MarButton @click="retryUsers(opening)">{{ translate('marAgentModels.refresh') }}</MarButton>
-    </p>
+    <ManagementReadFailure
+      v-if="opening.userLoadFailed"
+      :message="translate('marAgentModels.userDirectoryFailed')"
+      @retry="retryUsers(opening)"
+    />
     <div v-mar-loading:region="opening.loading">
       <MarForm
         ref="grantFormRef"
@@ -364,6 +364,11 @@ defineExpose({ open: openGrants });
           </MarSelect>
         </MarFormItem>
       </MarForm>
+      <ManagementReadFailure
+        v-if="opening.stale"
+        :message="translate('common.listStale')"
+        @retry="refreshGrantState(opening)"
+      />
       <MarTable
         :data="opening.grants"
         row-key="id"

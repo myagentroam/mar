@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Route } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
@@ -359,6 +359,113 @@ test('proxy transport tests require a compatible Node and use standard Select st
   await expect(node).toHaveCSS('outline-style', 'none');
 });
 
+test('network proxy management separates validation, rejected writes, and failed readback', async ({
+  page
+}) => {
+  const row = {
+    id: 'proxy-1',
+    name: 'East',
+    revision: 1,
+    enabled: true,
+    ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    createdAt: 1797768800000,
+    updatedAt: 1797768800000
+  };
+  let reads = 0;
+  let writes = 0;
+  let readback: Route | undefined;
+  await page.route('**/api/network-proxies**', async (route) => {
+    if (route.request().method() === 'PATCH') {
+      if (++writes === 1) return route.fulfill({ status: 409 });
+      row.name = route.request().postDataJSON().name;
+      row.revision++;
+      return route.fulfill({ json: row });
+    }
+    if (++reads === 2) {
+      readback = route;
+      return;
+    }
+    return route.fulfill({
+      json: { items: [{ ...row, name: reads > 2 ? 'Verified' : row.name }] }
+    });
+  });
+  await page.goto(`${fixture.url}model-proxy.html?locale=zh-CN&proxies`);
+  await page.getByRole('button', { name: '编辑' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = dialog.getByLabel('名称', { exact: true });
+  const save = dialog.getByRole('button', { name: '保存' });
+  await name.fill('');
+  await save.click();
+  await expect(dialog.getByText(/请输入代理名称/)).toBeVisible();
+  expect(writes).toBe(0);
+  await name.fill('West');
+  await save.click();
+  await expect(page.getByText(/保存代理失败/)).toBeVisible();
+  await expect(name).toHaveValue('West');
+  await page.locator('.mar-message-close').click();
+  await save.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(() => Boolean(readback)).toBe(true);
+  const messages = page.locator('.mar-message-text');
+  await expect(messages).toHaveText(['已保存代理']);
+  await expect(page.getByRole('button', { name: 'West' })).toBeVisible();
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  const finished = page.waitForEvent(
+    'requestfinished',
+    (request) => request === readback?.request()
+  );
+  await readback!.fulfill({ status: 503 });
+  await finished;
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await expect(messages).toHaveText(['已保存代理']);
+  await expect(page.getByRole('button', { name: 'West' })).toBeVisible();
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('button', { name: 'Verified' })).toBeVisible();
+  expect(writes).toBe(2);
+});
+
+test('network proxy management retries initial failure inline and keeps rows after refresh failure', async ({
+  page
+}) => {
+  let reads = 0;
+  await page.route('**/api/network-proxies', (route) => {
+    if (++reads === 1 || reads === 3) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'p1',
+            name: reads === 2 ? 'East' : 'East 2',
+            revision: 1,
+            enabled: true,
+            ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+            createdAt: 1797768800000,
+            updatedAt: 1797768800000
+          }
+        ]
+      }
+    });
+  });
+  await page.goto(`${fixture.url}model-proxy.html?locale=zh-CN&proxies`);
+  const messages = page.locator('.mar-message-text');
+  await expect(page.getByText('加载失败', { exact: true })).toBeVisible();
+  await expect(messages).toHaveCount(0);
+  await page.getByRole('button', { name: '重试' }).click();
+  const row = page.getByRole('button', { name: 'East', exact: true });
+  await expect(row).toBeVisible();
+  const search = page.getByRole('textbox', { name: '搜索代理名称' });
+  await search.fill('Ea');
+  const refresh = page.getByRole('button', { name: '刷新' });
+  await refresh.click();
+  await expect(messages).toHaveText(['刷新失败']);
+  await expect(row).toBeVisible();
+  await expect(search).toHaveValue('Ea');
+  await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0);
+  await refresh.click();
+  await expect(page.getByRole('button', { name: 'East 2' })).toBeVisible();
+  expect(reads).toBe(4);
+});
+
 test('network proxy management previews impact and requires confirmation', async ({
   page
 }, testInfo) => {
@@ -426,7 +533,9 @@ test('network proxy management previews impact and requires confirmation', async
   await expect(tests.locator('svg')).toHaveCount(0);
   await shot('list');
   await tests.first().click();
-  await expect(page.getByText('服务器连接成功，耗时 42 毫秒。', { exact: true })).toBeVisible();
+  await expect(
+    page.getByText('「研发出口 · 东京」：服务器连接成功，耗时 42 毫秒。', { exact: true })
+  ).toBeVisible();
   expect(testInputs).toEqual([{ id: rows[0]!.id }]);
   await keyword.fill('法兰克福');
   await status.click();

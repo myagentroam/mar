@@ -1,3 +1,4 @@
+import { isAccessDenied } from '../../util/api-error.js';
 import { downloadResource } from '../file-download-action.js';
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
 import { computed, ref, shallowRef, inject, type InjectionKey } from 'vue';
@@ -110,11 +111,15 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       needsDirectory = true;
     await refresh();
   }
-  async function refresh() {
+  function refresh() {
+    return readDirectory(false);
+  }
+  async function readDirectory(background: boolean) {
     clearTimeout(retry);
     const start = extensions.baseline();
     const current = ++generation;
-    loading.value = true;
+    loading.value = !background;
+    let listReceived = false;
     try {
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
       if (current !== generation) return;
@@ -137,6 +142,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
         destinations.value = undefined;
         needsDirectory = true;
       }
+      listReceived = true;
       records.value = response.items;
       synced.value = true;
       extensions.restrict(visible);
@@ -180,6 +186,13 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       }
     } catch (e) {
       if (current !== generation) return;
+      if (isAccessDenied(e) && !listReceived) {
+        records.value = [];
+        synced.value = false;
+        extensions.restrict(new Map());
+        destinations.value = undefined;
+        directory.value = [];
+      }
       // A failed scope refresh cannot authorize a destination from an older response.
       if (needsDirectory) {
         destinations.value = undefined;
@@ -194,7 +207,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       if (current === generation) loading.value = false;
     }
   }
-  async function change(path: string, init: RequestInit) {
+  async function change(path: string, init: RequestInit, removedId?: string) {
     // Busy is a UI projection, not a successful response. Each submitted
     // operation must observe its own server result, including conflicts.
     // A refresh changes generation, but only rebinding invalidates the account lifetime.
@@ -202,9 +215,17 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     pendingWrites.value++;
     try {
       await http.request(root + path, init);
+      if (removedId && !signal.aborted) {
+        records.value = records.value.filter((app) => app.appId !== removedId);
+        extensions.restrict(new Map(records.value.map((app) => [app.appId, app])));
+      }
     } finally {
-      if (!signal.aborted) await refresh();
-      if (!signal.aborted) pendingWrites.value--;
+      if (!signal.aborted) {
+        // Preference switches need the confirmed projection; explicit writes report their own result.
+        if (init.method === 'PATCH') await refresh();
+        else void readDirectory(true);
+        if (!signal.aborted) pendingWrites.value--;
+      }
     }
   }
   function prefer(
@@ -310,7 +331,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       return true;
     },
     remove(app: MiniAppSummary) {
-      return change('/' + app.appId, { method: 'DELETE' });
+      return change('/' + app.appId, { method: 'DELETE' }, app.appId);
     },
     async preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
       return requestMiniAppPreview(http, app.appId, app.draftSnapshotId, surface);

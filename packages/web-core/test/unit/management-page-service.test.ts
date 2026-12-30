@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ManagementPage } from '@myagentroam/protocol';
 import {
@@ -119,7 +120,49 @@ describe('management page response parser', () => {
 });
 
 describe('management page service lifecycle', () => {
-  it('keeps rows during a refresh and clears them only after a failed full read', async () => {
+  it('does not let automatic pagination supersede a pending reconciliation', async () => {
+    const pending = deferred<ManagementPage<Item>>();
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(page([{ id: 'old' }], 1, 40, true))
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(page([{ id: 'wrong' }], 2));
+    const service = createManagementPageService<Item>({
+      read,
+      key: (item) => item.id,
+      context: () => 'page'
+    });
+    await service.load();
+    const sync = service.reloadAfterWrite();
+    expect(service.loading.value).toBe(false);
+    await service.loadMore(true);
+    pending.resolve(page([{ id: 'committed' }]));
+    await sync;
+    expect(service.items.value).toEqual([{ id: 'committed' }]);
+    expect(read).toHaveBeenCalledTimes(2);
+    service.dispose();
+  });
+  it('drops denied rows and moves an append failure to the initial retry boundary', async () => {
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(page([{ id: 'restricted' }], 1, 21, true))
+      .mockRejectedValueOnce(apiErrorFromResponse({ error: 'RESOURCE_ACCESS_DENIED' }, 403))
+      .mockResolvedValueOnce(page([]));
+    const service = createManagementPageService<Item>({
+      read,
+      key: (item) => item.id,
+      context: () => 'page'
+    });
+    await service.load();
+    await service.loadMore(true);
+    expect(service.items.value).toEqual([]);
+    expect(service.initialFailure.value).toBe(true);
+    expect(service.failure.value?.incremental).toBe(false);
+    await service.retry();
+    expect(read).toHaveBeenLastCalledWith(1);
+    service.dispose();
+  });
+  it('keeps rows and paging metadata through a failed same-context refresh', async () => {
     const pending = deferred<ManagementPage<Item>>();
     const failure = new Error('list unavailable');
     const read = vi
@@ -130,8 +173,7 @@ describe('management page service lifecycle', () => {
     const service = createManagementPageService<Item>({
       read,
       key: (item) => item.id,
-      context: () => 'fixture',
-      clearOnLoadFailure: true
+      context: () => 'fixture'
     });
     await service.load();
     await service.loadMore();
@@ -143,8 +185,8 @@ describe('management page service lifecycle', () => {
     expect(service.failure.value).toBeUndefined();
     pending.reject(failure);
     await refresh;
-    expect(service.items.value).toEqual([]);
-    expect(service.hasMore.value).toBe(false);
+    expect(service.items.value).toEqual([{ id: 'loaded' }]);
+    expect(service.hasMore.value).toBe(true);
     expect(service.failure.value).toMatchObject({ error: failure, incremental: false });
     service.dispose();
   });
@@ -186,9 +228,9 @@ describe('management page service lifecycle', () => {
     await service.retry();
     expect(service.error.value).toBeUndefined();
     await expect(service.refresh()).rejects.toBe(refreshError);
-    expect(service.items.value).toEqual([]);
+    expect(service.items.value).toEqual([{ id: 'first' }]);
     expect(service.failure.value).toMatchObject({ page: 1, append: false });
-    await service.loadMore();
+    await service.loadMore(true);
     expect(request).toHaveBeenCalledTimes(3);
     await service.load();
     expect(service.items.value).toEqual([{ id: 'first' }]);
