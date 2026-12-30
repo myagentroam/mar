@@ -11,7 +11,13 @@ interface MiniAppFrameOptions {
   dismiss?: (() => void) | undefined;
   feedback?: (kind: string, value: unknown, signal: AbortSignal) => Promise<unknown>;
   open?: (value: unknown) => { status: string };
-  context?: { surface: string; mode: string; apiRevision: number };
+  context?: {
+    surface: string;
+    mode: string;
+    apiRevision: number;
+    storeRevision?: number;
+    canDefineCollections?: boolean;
+  };
   entry: string;
   bridgeId: string;
   title: string;

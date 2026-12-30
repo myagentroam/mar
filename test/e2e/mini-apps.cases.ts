@@ -1119,6 +1119,22 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await capture.goto(new URL(`/apps/${appId}/`, owner.origin).href);
     const f = capture.frameLocator('iframe');
     await expect(f.locator('article').first()).toBeVisible();
+    // Legacy single-key writers in separate live frames cannot overwrite a new record.
+    for (const frame of [notebookFrame, f]) {
+      expect(
+        await frame.locator('main').evaluate(async () => {
+          const store = (window as MiniAppFrame).mar.app.store;
+          const key = 'notes/scratchpad';
+          const seen = await store.get(key);
+          try {
+            await store.set(key, { body: 'legacy overwrite' }, { ifRevision: seen.revision });
+            return 'accepted';
+          } catch (error) {
+            return (error as { code: string }).code;
+          }
+        })
+      ).toBe('APP_FORMAT_REQUIRED');
+    }
     await f.locator('main').evaluate(async () => {
       const store = (window as MiniAppFrame).mar.app.store;
       const iso = (n: number) => {
@@ -1179,9 +1195,10 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
           done: i === 8 ? Date.now() : 0
         }
       }));
+      const { encodeNote } = await import('./notebook-index.js' as string);
       await store.batch([
         { op: 'set', key: 'lists', value: lists, ifRevision: (await store.get('lists')).revision },
-        ...ops
+        ...ops.map(encodeNote)
       ]);
     });
     await expect(f.locator('nav')).toContainText('产品设计');
@@ -1256,8 +1273,14 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await expect(f.locator('output')).toHaveText('已同步');
     await created.locator('.box').click();
     await expect(created).toHaveCount(0);
-    await f.getByText('已完成', { exact: false }).first().click();
+    await f.locator('.subhead button').filter({ hasText: '已完成' }).first().click();
     await expect(created).toHaveClass(/done/);
+    await f.getByRole('button', { name: '导出已完成记录' }).click();
+    await f.getByRole('button', { name: '生成 JSON' }).click();
+    await expect(f.locator('.history textarea')).toHaveValue(/快速添加/);
+    if (process.env['MAR_NOTES_SHOTS'])
+      await capture.screenshot({ path: process.env['MAR_NOTES_SHOTS'] + '/history.png' });
+    await f.locator('.history').getByTitle('关闭').click();
     await created.locator('.box').click();
     await expect(created).not.toHaveClass(/done/);
     await created.click({ button: 'right' });
@@ -1298,10 +1321,14 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     const repeating = f.locator('article').filter({ hasText: '每周产品例会' });
     await repeating.locator('.box').click();
     await expect(repeating).toHaveCount(0);
-    await f.getByText('已完成', { exact: false }).first().click();
+    await f.locator('.subhead button').filter({ hasText: '已完成' }).first().click();
     await expect(repeating).toHaveClass(/done/);
+    await repeating.locator('.summary').click();
+    await f.locator('.title').fill('每周产品例会 · 已核对');
+    await expect(f.locator('output')).toHaveText('已同步');
     await repeating.locator('.box').click();
     await expect(repeating).not.toHaveClass(/done/);
+    await expect(repeating).toContainText('已核对');
     await repeating.click({ button: 'right' });
     await f.locator('.popup').getByText('跳过本次').click();
     await expect(repeating).toHaveCount(0);
@@ -1325,7 +1352,8 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
         ifRevision: 0,
         fields: ['title']
       }));
-      await store.batch(ops);
+      const { encodeNote } = await import('./notebook-index.js' as string);
+      await store.batch(ops.map(encodeNote));
     });
     await expect(f.locator('.summary').filter({ hasText: 'Batch ' })).toHaveCount(30);
     await capture.reload();
@@ -1444,7 +1472,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     const immediate = f.locator('article').filter({ hasText: '立即完成' });
     await immediate.locator('.box').click();
     await expect(immediate).toHaveCount(0);
-    await f.getByText('已完成', { exact: false }).first().click();
+    await f.locator('.subhead button').filter({ hasText: '已完成' }).first().click();
     await expect(immediate).toHaveClass(/done/);
     await immediate.locator('.box').click();
     await expect(immediate).not.toHaveClass(/done/);

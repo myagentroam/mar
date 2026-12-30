@@ -55,9 +55,37 @@ Continue with `cursor: page.nextCursor` and the same options until the cursor is
 
 For large lists, pass `fields: ['title']` on a `set` operation in `store.batch` and request `store.list('reports/', { projection: true })`. Each summary is limited to 2 KiB. Writing without `fields` clears it. Read missing summaries or full records with `store.getMany(keys)` (up to 100 keys). If `remaining` is positive, request the unreturned tail of the array.
 
-`store.batch` accepts up to 50 distinct keys. Each operation needs `op` (`check`, `set`, or `delete`), `key`, and `ifRevision`. A `set` also needs `value`. If any revision conflicts, nothing is written. Reread before retrying. Only set `ttlSeconds` for disposable data: the value becomes unavailable at expiry. Omitting it on a later write removes the deadline.
+`store.batch` accepts up to 50 distinct keys per request (1 MiB total). Each operation needs `op` (`check`, `set`, `delete`, or `expire` as described below), `key`, and `ifRevision`. A `set` also needs `value`. If any revision conflicts, nothing is written. Reread before retrying. Only set `ttlSeconds` for disposable data: the value becomes unavailable at expiry. Omitting it on a later write removes the deadline.
 
 Use `store.usage()` for quotas and the current revision. To catch up from a saved revision, call `store.changes({ since })`. Pass the returned `revision` as `since` and keep `until` fixed until the two match. Pass `projection: true` for summaries. Reread changed keys if the summary is missing or you need the full value. If `reset` is true, reload the list instead.
+
+### Query sorted records {#collections}
+
+For HTML entries, check that `mar.app.context.get()` resolves to `apiRevision: 1` and `storeRevision >= 2`. If unavailable, upgrade the workbench and server before writing a new format. Only the current published entry or extension can define indexes. Previews and shared pages can query ready indexes, not change them. Use the extension's injected `store` in place of `mar.app.store`.
+
+```js
+const reports = mar.app.store.collection('reports');
+const spec = {
+  prefix: 'reports/',
+  version: 1,
+  fields: { team: 'string', rank: 'integer' },
+  summary: ['title'],
+  indexes: { byRank: ['team', 'rank'] }
+};
+const result = await reports.define(spec);
+if (result.ready) {
+  const page = await reports.query({
+    index: 'byRank',
+    equals: ['A'],
+    range: { gte: 0, lt: 10 },
+    limit: 50
+  });
+}
+```
+
+If `ready` is false, repeat the same definition to continue. Prefixes must not overlap. Increase `version` for changes. Each record must be an object. Index top-level strings, booleans or safe integers. Missing fields sort before null, then values; strings use UTF-8 byte order. Use up to eight indexes of four fields each. Keep the summary under 2 KiB. Supply equality values in index order, then an optional range on the next field. Pass `nextCursor` as `cursor` without changing the query. Restart on `APP_CURSOR_INVALID`. Read the full value with `get`.
+
+Before enabling `protectedWrites: true`, back up your data and update all writers. Each mutation under the prefix must use `batch` with `collectionVersion` matching the definition. Older pages and single-key commands will receive `APP_FORMAT_REQUIRED`. If a collection declares `retentionSeconds`, an `expire` operation with matching `ttlSeconds` starts retention without changing the JSON. It becomes unreadable at expiry. Check `expiresAt` in milliseconds before restoring with a conditional `set` without a TTL.
 
 ## Settings and Agent requests {#chat}
 

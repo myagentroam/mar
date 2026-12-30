@@ -11,7 +11,9 @@ export function createMiniAppMembership(
 ) {
   async function finish(db: PoolConnection, user: number, id: string, expired: boolean) {
     if (expired) {
-      await db.execute('DELETE FROM mini_app_data WHERE user_id=? AND app_id=?', [user, id]);
+      await db.execute('DELETE FROM mini_app_indexes WHERE user_id=? AND app_id=?', [user, id]);
+      await db.execute('DELETE FROM mini_app_collections WHERE user_id=? AND app_id=?', [user, id]);
+      await db.execute('DELETE FROM mini_app_records WHERE user_id=? AND app_id=?', [user, id]);
       await db.execute('DELETE FROM mini_app_users WHERE user_id=? AND app_id=?', [user, id]);
     }
     await db.execute('DELETE FROM mini_app_retention WHERE user_id=? AND app_id=?', [user, id]);
@@ -87,7 +89,7 @@ export function createMiniAppAccessChanges(
         `SELECT user_id FROM mini_app_users WHERE app_id IN (?)
          UNION SELECT user_id FROM mini_app_shares WHERE app_id IN (?)
          UNION SELECT user_id FROM mini_app_bindings WHERE app_id IN (?)
-         UNION SELECT user_id FROM mini_app_data WHERE app_id IN (?)
+         UNION SELECT user_id FROM mini_app_records WHERE app_id IN (?)
          UNION SELECT user_id FROM mini_app_retention WHERE app_id IN (?)`,
         Array(5).fill(apps.map((a) => a.id))
       );

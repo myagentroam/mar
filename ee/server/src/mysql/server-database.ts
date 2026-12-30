@@ -485,7 +485,9 @@ export class MysqlServerDatabase {
       await connection.execute('DELETE FROM mini_app_shares WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mini_app_bindings WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mini_app_deliveries WHERE user_id=?', [userId]);
-      await connection.execute('DELETE FROM mini_app_data WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_indexes WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_collections WHERE user_id=?', [userId]);
+      await connection.execute('DELETE FROM mini_app_records WHERE user_id=?', [userId]);
       await connection.execute('DELETE FROM mini_app_users WHERE user_id=?', [userId]);
       await connection.execute(
         'DELETE f FROM mini_app_files f JOIN mini_app_snapshots s ON f.snapshot_id=s.id JOIN mini_apps a ON a.id=s.app_id WHERE a.owner_user_id=?',

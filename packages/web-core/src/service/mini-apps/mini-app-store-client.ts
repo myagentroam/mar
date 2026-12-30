@@ -15,6 +15,10 @@ export function createStoreClient(
     return request('', { method: 'POST', body: JSON.stringify({ action, input }) });
   }
   return {
+    collection: (name: string) => ({
+      define: (spec: Options) => post('define', { ...spec, name }),
+      query: (query: Options) => post('query', { ...query, name })
+    }),
     usage: () => post('usage'),
     changes: (query: unknown) => post('changes', query),
     getMany: (keys: unknown) => post('getMany', keys),

@@ -39,4 +39,15 @@ it('extension batch and projections use the same scoped request endpoint', async
   await store.batch(input);
   expect(request.mock.calls[1]?.[0]).toBe('/data');
   expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({ action: 'batch', input });
+  const docs = store.collection('docs');
+  await docs.query({ index: 'title' });
+  expect(JSON.parse(request.mock.calls[2]?.[1].body)).toEqual({
+    action: 'query',
+    input: { name: 'docs', index: 'title' }
+  });
+  await docs.define({ version: 1 });
+  expect(JSON.parse(request.mock.calls[3]?.[1].body)).toEqual({
+    action: 'define',
+    input: { name: 'docs', version: 1 }
+  });
 });

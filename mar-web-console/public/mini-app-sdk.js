@@ -190,6 +190,10 @@
           return () => watchers.delete(sub);
         },
         usage: (input) => call('store.usage', '', { input }),
+        collection: (name) => ({
+          define: (input) => call('store.define', name, { input }),
+          query: (input) => call('store.query', name, { input })
+        }),
         batch: (input) => call('store.batch', '', { input }),
         changes: (input) => call('store.changes', '', { input }),
         getMany: (input) => call('store.getMany', '', { input }),

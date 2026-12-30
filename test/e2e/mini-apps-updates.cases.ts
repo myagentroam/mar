@@ -314,16 +314,16 @@ test('Official extensions load together in the workbench and are skipped on safe
     await page.getByRole('button', { name: '启用扩展', exact: true }).click();
     await expect(toggle).toBeChecked();
   }
-  await expect(
-    manager
-      .getByRole('listitem')
-      .filter({ hasText: 'MAR Theme' })
-      .locator('[data-mar-icon="mini-apps"]')
-  ).toBeVisible();
-  const customIcon = manager.getByRole('listitem').filter({ hasText: 'MAR Bot' });
-  await expect(customIcon.locator('img')).toBeVisible();
-  await customIcon.locator('img').dispatchEvent('error');
-  await expect(customIcon.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
+  for (const name of ['MAR Theme', 'MAR Bot']) {
+    const row = manager.getByRole('listitem').filter({ hasText: name });
+    const image = row.locator('img');
+    await expect(image).toBeVisible();
+    await expect
+      .poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+    await image.dispatchEvent('error');
+    await expect(row.locator('[data-mar-icon="mini-apps"]')).toBeVisible();
+  }
   await expect(manager.getByRole('button', { name: '启用应用' })).toHaveCount(0);
   await expect(other.locator('[data-mar-bot]')).toHaveCount(1);
   const mobile = await browser.newContext({
@@ -371,9 +371,9 @@ test('Official extensions load together in the workbench and are skipped on safe
     await expect(bot.locator('button#pet')).toHaveCount(1);
     await bot.locator('button#pet').click();
     expect((await response).status()).toBe(200);
-    await expect(bot.locator('#inbox .stats')).toContainText('24');
+    await expect(bot.locator('#inbox .stats span').first()).toHaveText('今天');
     await expect(bot.locator('#inbox .stats span')).toHaveCount(6);
-    await expect(bot.locator('#inbox .stats span').nth(3)).toContainText('7');
+    await expect(bot.locator('#inbox .stats span').nth(3)).toHaveText('七天');
     await page.screenshot({
       path: join(directory!, image + '-bubble.png'),
       animations: 'disabled'

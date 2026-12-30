@@ -11,6 +11,7 @@ import { createMiniAppLocalStorage } from './mini-app-local-storage.js';
 import { mountMiniAppFrame } from './mini-app-frame-host.js';
 
 interface MiniAppAdmission {
+  storeRevision?: number;
   icon?: string;
   surface: 'standalone' | 'widget';
   runtimeId: string;
@@ -105,6 +106,10 @@ export async function openMiniAppRuntime(
         case 'config.get':
           return (await request<{ value: unknown }>('/config?key=' + encodeURIComponent(key)))
             .value;
+        case 'store.define':
+          return await store.collection(key).define(args.input as Record<string, unknown>);
+        case 'store.query':
+          return await store.collection(key).query(args.input as Record<string, unknown>);
         case 'store.usage':
           return await store.usage();
         case 'store.batch':
@@ -204,7 +209,9 @@ export async function openMiniAppRuntime(
     context: {
       surface: run.surface,
       mode: run.mode === 'preview' ? 'preview' : 'published',
-      apiRevision: run.manifest.apiRevision
+      apiRevision: run.manifest.apiRevision,
+      storeRevision: run.storeRevision ?? 1,
+      canDefineCollections: run.mode === 'published'
     },
     local,
     onFailure: options.onFailure,

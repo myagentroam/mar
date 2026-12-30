@@ -156,7 +156,7 @@ export class MiniAppSnapshotRepository {
     if (id && !rows.length) throw Error('APP_NOT_FOUND');
     if (!rows.length) return [];
     const [indicators] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT app_id,value_json FROM mini_app_data WHERE user_id=? AND data_key=? AND value_json IS NOT NULL AND (expires_at IS NULL OR expires_at>?) AND app_id IN (${rows.map(() => '?').join(',')})`,
+      `SELECT app_id,value_json FROM mini_app_records WHERE user_id=? AND data_key=? AND value_json IS NOT NULL AND (expires_at IS NULL OR expires_at>?) AND app_id IN (${rows.map(() => '?').join(',')})`,
       [user, Buffer.from('$indicator'), this.now(), ...rows.map((row) => row.id)]
     );
     const [shares] = await this.pool.execute<RowDataPacket[]>(
@@ -349,7 +349,9 @@ export class MiniAppSnapshotRepository {
       await db.execute('DELETE FROM mini_app_shares WHERE app_id=?', [id]);
       await db.execute('DELETE FROM mini_app_bindings WHERE app_id=?', [id]);
       await db.execute('DELETE FROM mini_app_users WHERE app_id=?', [id]);
-      await db.execute('DELETE FROM mini_app_data WHERE app_id=?', [id]);
+      await db.execute('DELETE FROM mini_app_indexes WHERE app_id=?', [id]);
+      await db.execute('DELETE FROM mini_app_collections WHERE app_id=?', [id]);
+      await db.execute('DELETE FROM mini_app_records WHERE app_id=?', [id]);
       await db.execute(
         'DELETE f FROM mini_app_files f JOIN mini_app_snapshots s ON s.id=f.snapshot_id WHERE s.app_id=?',
         [id]

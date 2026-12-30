@@ -1,3 +1,4 @@
+import { collectionSchema } from './mini-apps/mini-app-collection-schema.js';
 import { createHash } from 'node:crypto';
 import { miniAppPolicySchema } from './mini-apps/mini-app-organization-policy.js';
 import { miniAppShareSchema } from './mini-apps/mini-app-shares.js';
@@ -24,8 +25,12 @@ const coreReferences = [
   ['mini_app_files', 'snapshot_id', 'mini_app_snapshots', 'id'],
   ['mini_app_users', 'user_id', 'users', 'id'],
   ['mini_app_users', 'app_id', 'mini_apps', 'id'],
-  ['mini_app_data', 'user_id', 'users', 'id'],
-  ['mini_app_data', 'app_id', 'mini_apps', 'id'],
+  ['mini_app_records', 'user_id', 'users', 'id'],
+  ['mini_app_records', 'app_id', 'mini_apps', 'id'],
+  ['mini_app_indexes', 'user_id', 'users', 'id'],
+  ['mini_app_indexes', 'app_id', 'mini_apps', 'id'],
+  ['mini_app_collections', 'user_id', 'users', 'id'],
+  ['mini_app_collections', 'app_id', 'mini_apps', 'id'],
   ['temporary_secrets', 'user_id', 'users', 'id'],
   ['mar_agent_models', 'owner_user_id', 'users', 'id'],
   ['mar_agent_models', 'created_by', 'users', 'id'],
@@ -207,8 +212,9 @@ const templatesWithoutNameIndex = baseline.conversation_templates.replace(
 // A released ledger prefix can coexist with completed migrations after the baseline.
 // Validate the schema at that exact version before replacing the prefix.
 function coreSchemaAt(version: number): MysqlSchema {
-  return {
+  const schema: MysqlSchema = {
     ...CORE_MYSQL_SCHEMA_V64,
+    ...(version >= 82 && collectionSchema),
     ...(version >= 65 && temporarySchema),
     ...(version >= 66 && miniAppMysqlSchema),
     ...(version >= 67 && miniAppDeliverySchema),
@@ -252,8 +258,24 @@ function coreSchemaAt(version: number): MysqlSchema {
       )
     })
   };
+  if (version < 81) return schema;
+  const { mini_app_data, ...rest } = schema;
+  return {
+    ...rest,
+    mini_app_records: mini_app_data!
+      .replace('mini_app_data', 'mini_app_records')
+      .replace(
+        '  PRIMARY KEY',
+        version >= 83
+          ? '  `created_revision` bigint unsigned DEFAULT NULL,\n  PRIMARY KEY'
+          : '  PRIMARY KEY'
+      )
+  };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(80);
+const addCreation =
+  'ALTER TABLE mini_app_records ADD COLUMN `created_revision` bigint unsigned DEFAULT NULL';
+const fenceStore = 'RENAME TABLE mini_app_data TO mini_app_records';
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(83);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -538,6 +560,46 @@ export const CORE_MYSQL_MIGRATIONS = [
         await connection.query(addExpiry);
       }
       await validateMysqlSchema(connection, { mini_app_data: appDataSchema(80) });
+    }
+  },
+  // A pre-counter process must fail at the storage boundary, not merely at startup.
+  {
+    version: 81,
+    name: 'core_mini_app_writer_fence',
+    checksum: createHash('sha256').update(fenceStore).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_data'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (rows.length) {
+        await validateMysqlSchema(connection, { mini_app_data: appDataSchema(80) });
+        await connection.query(fenceStore);
+      }
+      await validateMysqlSchema(connection, {
+        mini_app_records: coreSchemaAt(81).mini_app_records!
+      });
+    }
+  },
+  createMysqlBaselineMigration('core_mini_app_collections', collectionSchema, undefined, 82),
+  {
+    version: 83,
+    name: 'core_mini_app_creation_revision',
+    checksum: createHash('sha256').update(addCreation).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_records' AND COLUMN_NAME='created_revision'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!rows.length) {
+        await validateMysqlSchema(connection, {
+          mini_app_records: coreSchemaAt(82).mini_app_records!
+        });
+        await connection.query(addCreation);
+      }
+      await validateMysqlSchema(connection, {
+        mini_app_records: coreSchemaAt(83).mini_app_records!
+      });
     }
   }
 ] as const;

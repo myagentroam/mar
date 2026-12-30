@@ -104,6 +104,14 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       const expiry = CORE_MYSQL_MIGRATIONS.find((m) => Number(m.version) === 80)!;
       await expiry.up(connection);
       await expiry.up(connection);
+      for (const version of [81, 82, 83]) {
+        const step = CORE_MYSQL_MIGRATIONS.find((m) => Number(m.version) === version)!;
+        await step.up(connection);
+        await step.up(connection);
+      }
+      await expect(
+        connection.query('DELETE FROM mini_app_data WHERE user_id=1')
+      ).rejects.toMatchObject({ code: 'ER_NO_SUCH_TABLE' });
     } finally {
       connection.release();
     }
@@ -209,7 +217,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     const old = await store.get(scope, 'remove');
     // Seed a consistent near-threshold state without 2,046 network round trips.
     await pool.query(
-      'INSERT INTO mini_app_data(user_id,app_id,data_key,value_json,revision,updated_at) VALUES ?',
+      'INSERT INTO mini_app_records(user_id,app_id,data_key,value_json,revision,updated_at) VALUES ?',
       [Array.from({ length: 1023 }, (_, n) => [1, appId, 'dead/' + n, null, n + 3, 0])]
     );
     await pool.execute('UPDATE mini_app_users SET revision=1025,dead_keys=1023 WHERE app_id=?', [
@@ -360,7 +368,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     ]);
     // Compare accounting to the authoritative rows after compaction, expiry and concurrent pages.
     const [totals] = await pool.execute(
-      'SELECT COUNT(value_json) AS active_keys,SUM(OCTET_LENGTH(value_json)) AS active_bytes,COUNT(*)-COUNT(value_json) AS dead_keys FROM mini_app_data WHERE user_id=? AND app_id=?',
+      'SELECT COUNT(value_json) AS active_keys,SUM(OCTET_LENGTH(value_json)) AS active_bytes,COUNT(*)-COUNT(value_json) AS dead_keys FROM mini_app_records WHERE user_id=? AND app_id=?',
       [scope.userId, appId]
     );
     const [usageRows] = await pool.execute(
@@ -370,6 +378,142 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     const numeric = (values: unknown) =>
       Object.values((values as Record<string, unknown>[])[0]!).map(Number);
     expect(numeric(usageRows)).toEqual(numeric(totals));
+    {
+      const inventory = {
+        name: 'inventory',
+        prefix: 'stock/',
+        version: 1,
+        fields: { aisle: 'string', price: 'integer' },
+        summary: ['price'],
+        indexes: { cost: ['aisle', 'price'] }
+      };
+      const published = { ...scope, source: 'published', snapshotId: edited.snapshotId };
+      await expect(store.define(scope, inventory)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+      await pool.execute('UPDATE mini_apps SET published_id=? WHERE id=?', [
+        edited.snapshotId,
+        appId
+      ]);
+      const stock = Array.from({ length: 41 }, (_, i) => ({
+        op: 'set',
+        key: 'stock/' + String(i).padStart(2, '0'),
+        value: { aisle: 'A', price: (i % 2) - 1 }
+      }));
+      const base = (await store.get(scope, 'stock/00')).revision;
+      await store.batch(
+        scope,
+        stock.map((o) => ({ ...o, ifRevision: base }))
+      );
+      expect(await store.define(published, inventory)).toMatchObject({ ready: false });
+      const query = {
+        name: 'inventory',
+        index: 'cost',
+        equals: ['A'],
+        range: { gte: -1, lt: 0 },
+        limit: 2
+      };
+      await expect(store.query(scope, query)).rejects.toThrow('APP_INDEX_PENDING');
+      await store.write(scope, 'stock/00', (await store.get(scope, 'stock/00')).revision, null);
+      expect(await store.define(published, inventory)).toMatchObject({ ready: true });
+      const first = await store.query(scope, query);
+      expect(first.items.map((r) => r.key)).toEqual(['stock/02', 'stock/04']);
+      const continuation = { ...query, cursor: first.nextCursor };
+      expect((await store.query(scope, continuation)).items[0]).toMatchObject({
+        key: 'stock/06',
+        projection: { price: -1 }
+      });
+      await expect(store.query(scope, { ...continuation, order: 'desc' })).rejects.toThrow(
+        'APP_CURSOR_INVALID'
+      );
+      await expect(
+        store.write(scope, 'stock/02', (await store.get(scope, 'stock/02')).revision, {
+          value: { price: false }
+        })
+      ).rejects.toThrow('APP_COLLECTION_INVALID');
+      const upgrade = { ...inventory, version: 2 };
+      const builder = new MiniAppDataStore(
+        pool,
+        () => Date.now() + 2000,
+        () => {}
+      );
+      await builder.define(published, upgrade);
+      expect((await store.query(scope, query)).items).toEqual(first.items);
+      // Lose one staged row and race a write to the already-built portion.
+      await pool.execute(
+        "DELETE FROM mini_app_indexes WHERE user_id=1 AND app_id=? AND generation=2 AND data_key='stock/02'",
+        [appId]
+      );
+      const target = 'stock/04';
+      await store.write(scope, target, (await store.get(scope, target)).revision, {
+        value: { aisle: 'B', price: 0 }
+      });
+      expect(await builder.define(published, upgrade)).toEqual({ ready: false });
+      expect(await builder.define(published, upgrade)).toEqual({ ready: false });
+      expect(await builder.define(published, upgrade)).toEqual({ ready: true });
+      expect((await store.query(scope, query)).items.map((r) => r.key)).toEqual([
+        'stock/02',
+        'stock/06'
+      ]);
+      await expect(store.query(scope, continuation)).rejects.toThrow('APP_CURSOR_INVALID');
+      await expect(store.define(published, inventory)).rejects.toThrow('APP_COLLECTION_INVALID');
+      const guard = {
+        ...inventory,
+        prefix: 'guard/',
+        name: 'guard',
+        protectedWrites: true,
+        retentionSeconds: 60
+      };
+      for (const source of ['preview', 'share'])
+        await expect(store.define({ ...published, source }, guard)).rejects.toThrow(
+          'RESOURCE_ACCESS_DENIED'
+        );
+      await expect(store.define({ ...published, snapshotId }, guard)).rejects.toThrow(
+        'APP_NOT_PUBLISHED'
+      );
+      await store.define(published, guard);
+      const key = 'guard/old';
+      const original = {
+        op: 'set',
+        key,
+        ifRevision: base,
+        value: { price: 1 },
+        collectionVersion: 1
+      };
+      const [created] = await store.batch(scope, [original]);
+      await expect(store.write(scope, key, created!.revision, { value: null })).rejects.toThrow(
+        'APP_FORMAT_REQUIRED'
+      );
+      await expect(
+        store.batch(scope, [{ op: 'delete', key, ifRevision: created!.revision }])
+      ).rejects.toThrow('APP_FORMAT_REQUIRED');
+      await expect(
+        call({ action: 'data.delete', appId, key, ifRevision: created!.revision })
+      ).rejects.toThrow('APP_FORMAT_REQUIRED');
+      await store.batch(scope, [
+        { ...original, ifRevision: created!.revision, value: { price: 2 } }
+      ]);
+      expect(await store.get(scope, key)).toMatchObject({
+        createdRevision: created!.revision,
+        value: { price: 2 }
+      });
+      const usageBefore = await store.usage(scope);
+      const [kept] = await store.batch(scope, [
+        {
+          op: 'expire',
+          ttlSeconds: 60,
+          key,
+          ifRevision: (await store.get(scope, key)).revision,
+          collectionVersion: 1
+        }
+      ]);
+      expect((await store.usage(scope)).bytes).toBe(usageBefore.bytes);
+      expect(await store.get(scope, key)).toMatchObject({
+        value: { price: 2 },
+        expiresAt: kept!.updatedAt! + 60000
+      });
+      await store.batch(scope, [{ ...original, ifRevision: kept!.revision }]);
+      expect(await store.get(scope, key)).not.toHaveProperty('expiresAt');
+      await pool.execute('UPDATE mini_apps SET published_id=NULL WHERE id=?', [appId]);
+    }
     const isolated = { userId: 2, appId };
     await pool.execute(
       'INSERT INTO mini_app_users(user_id,app_id,active_keys,active_bytes,revision) VALUES(?,?,10000,40000,10000)',
@@ -377,7 +521,7 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
     );
     for (let i = 0; i < 10000; i += 1000) {
       await pool.query(
-        'INSERT INTO mini_app_data(user_id,app_id,data_key,value_json,revision,updated_at) VALUES ?',
+        'INSERT INTO mini_app_records(user_id,app_id,data_key,value_json,revision,updated_at) VALUES ?',
         [
           Array.from({ length: 1000 }, (_, n) => [
             2,
@@ -399,8 +543,61 @@ test('Chat commands share reviewed snapshots and fenced data across conversation
       revision: 10002
     });
     expect((await store.get(scope, 'extra')).exists).toBe(false);
-    await pool.execute('DELETE FROM mini_app_data WHERE user_id=2 AND app_id=?', [appId]);
-    await pool.execute('DELETE FROM mini_app_users WHERE user_id=2 AND app_id=?', [appId]);
+    await pool.execute('UPDATE mini_apps SET published_id=? WHERE id=?', [
+      edited.snapshotId,
+      appId
+    ]);
+    {
+      const fullOwner = { ...isolated, snapshotId: edited.snapshotId, source: 'published' };
+      await store.write(isolated, 'extra', (await store.get(isolated, 'extra')).revision, {
+        value: { rank: 0 }
+      });
+      await store.define(fullOwner, {
+        name: 'full',
+        prefix: 'extra',
+        version: 1,
+        fields: { rank: 'integer' },
+        indexes: { order: ['rank'] },
+        summary: ['rank'],
+        retentionSeconds: 2592000
+      });
+      const record = {
+        op: 'set',
+        key: 'extra',
+        value: { rank: 1 },
+        ifRevision: (await store.get(isolated, 'extra')).revision
+      };
+      const [saved] = await store.batch(isolated, [record]);
+      const available = 32 * 1024 * 1024 - (await store.usage(isolated)).bytes;
+      const fill = Array.from({ length: 65 }, (_, i) => ({
+        op: 'set',
+        key: 'full/' + (i + 1),
+        ifRevision: i + 2,
+        value: 'a'.repeat(Math.floor(available / 65) + (i < available % 65 ? 1 : 0) + 2)
+      }));
+      for (let i = 0; i < fill.length; i += 2) await store.batch(isolated, fill.slice(i, i + 2));
+      expect(await store.usage(isolated)).toMatchObject({ keys: 10000, bytes: 32 * 1024 * 1024 });
+      const [receipt] = await store.batch(isolated, [
+        { op: 'expire', key: 'extra', ifRevision: saved!.revision, ttlSeconds: 2592000 }
+      ]);
+      const edge = receipt!.updatedAt! + 2592000000;
+      const clock = new MiniAppDataStore(
+        pool,
+        () => edge,
+        () => {}
+      );
+      expect((await clock.get(isolated, 'extra')).exists).toBe(false);
+      await expect(
+        clock.batch(isolated, [{ ...record, ifRevision: receipt!.revision }])
+      ).rejects.toThrow();
+      await clock.sweep();
+      expect((await clock.usage(isolated)).keys).toBe(9999);
+      await pool.execute('UPDATE mini_apps SET published_id=NULL WHERE id=?', [appId]);
+      await pool.execute('DELETE FROM mini_app_indexes WHERE user_id=2 AND app_id=?', [appId]);
+      await pool.execute('DELETE FROM mini_app_collections WHERE user_id=2 AND app_id=?', [appId]);
+      await pool.execute('DELETE FROM mini_app_records WHERE user_id=2 AND app_id=?', [appId]);
+      await pool.execute('DELETE FROM mini_app_users WHERE user_id=2 AND app_id=?', [appId]);
+    }
     const chat = { nodeId: 'node', conversationId: 'chat' };
     await settings.settings(1, appId, true, {
       revision: 1,

@@ -86,6 +86,11 @@ const errors: Record<string, number> = {
   CONFIG_INCOMPATIBLE: 409,
   APP_REQUEST_INVALID: 400,
   APP_DATA_LIMIT: 413,
+  RESOURCE_ACCESS_DENIED: 403,
+  APP_COLLECTION_INVALID: 400,
+  APP_INDEX_PENDING: 409,
+  APP_CURSOR_INVALID: 400,
+  APP_FORMAT_REQUIRED: 409,
   APP_NOT_FOUND: 404,
   APP_SNAPSHOT_NOT_FOUND: 404,
   APP_PACKAGE_INVALID: 400,
@@ -267,6 +272,8 @@ export function registerMiniAppRoutes(
       reply.header('cache-control', 'no-store');
     });
     app.setErrorHandler((error, request, reply) => {
+      if (error instanceof Error && 'code' in error && error.code === 'FST_ERR_CTP_BODY_TOO_LARGE')
+        return sendError(reply, 413, 'APP_PAYLOAD_LIMIT');
       if (error instanceof z.ZodError) return sendError(reply, 400, 'APP_REQUEST_INVALID');
       const conflict = miniAppConflict(error);
       if (conflict)
@@ -654,6 +661,7 @@ export function registerMiniAppRoutes(
             manifest: m,
             snapshotId: snapshot,
             surface: mode,
+            storeRevision: 2,
             mode: source.source
           };
         })

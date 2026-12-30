@@ -55,9 +55,37 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 
 列表较大时，在 `store.batch` 的 `set` 操作里加上 `fields: ['title']`，再用 `store.list('reports/', { projection: true })` 读取摘要。每条摘要最多 2 KiB，写入时省略 `fields` 会清除摘要。缺少摘要或需要正文时，用 `store.getMany(keys)` 按顺序读取最多 100 个键。若 `remaining` 大于零，继续请求数组末尾尚未返回的键。
 
-`store.batch` 每次最多处理 50 个不同键。每项提供 `op`（`check`、`set` 或 `delete`）、`key` 和 `ifRevision`，写入还需 `value`。任一修订冲突则整批不写，先重读再重试。只有允许过期的数据才设置 `ttlSeconds`，到期后无法读取。下次写入省略该字段会取消期限。
+`store.batch` 每次最多处理 50 个不同键，整个请求不超过 1 MiB。每项提供 `op`（`check`、`set`、`delete` 或下文的 `expire`）、`key` 和 `ifRevision`，写入还需 `value`。任一修订冲突则整批不写，先重读再重试。只有允许过期的数据才设置 `ttlSeconds`，到期后无法读取。下次写入省略该字段会取消期限。
 
 用 `store.usage()` 查看配额和当前修订。从已保存的修订补读时调用 `store.changes({ since })`，用返回的 `revision` 作为下一页的 `since`，保持 `until` 不变，直至两者相等。只需摘要时传入 `projection: true`，缺少摘要或需要完整内容时重新读取发生变化的键；若返回 `reset: true`，重新加载列表。
+
+### 按顺序查询记录 {#collections}
+
+HTML 页面先检查 `await mar.app.context.get()` 返回的 `apiRevision: 1` 和 `storeRevision >= 2`。不支持时先升级工作台和服务端，不写新格式。只有当前正式页面、小窗或正式扩展可声明索引；预览和分享只可查询已就绪的索引。扩展使用注入的 `store` 替代 `mar.app.store`。
+
+```js
+const reports = mar.app.store.collection('reports');
+const spec = {
+  prefix: 'reports/',
+  version: 1,
+  fields: { team: 'string', rank: 'integer' },
+  summary: ['title'],
+  indexes: { byRank: ['team', 'rank'] }
+};
+const result = await reports.define(spec);
+if (result.ready) {
+  const page = await reports.query({
+    index: 'byRank',
+    equals: ['A'],
+    range: { gte: 0, lt: 10 },
+    limit: 50
+  });
+}
+```
+
+`ready` 为 false 时重复相同声明继续构建。前缀不能重叠，变更定义要提高 `version`。每条记录须为对象。索引支持顶层字符串、布尔值和安全整数，升序依次为缺失、null、实际值，字符串按 UTF-8 字节排序。每个集合最多 8 个索引，每个最多 4 个字段，摘要不超过 2 KiB。等值条件按索引顺序提供，下一字段可指定左闭右开范围。保持查询条件不变，将 `nextCursor` 作为 `cursor` 续查；遇到 `APP_CURSOR_INVALID` 从头查询。用 `get` 读取正文。
+
+启用 `protectedWrites: true` 前先备份并更新所有写入端。该前缀下的变更要使用 `batch`，每项携带与声明一致的 `collectionVersion`；旧页面或单键命令会收到 `APP_FORMAT_REQUIRED`。声明 `retentionSeconds` 后，可用 `expire` 操作并传入相同的 `ttlSeconds`，不改变 JSON 即开始计时。到期后不可读取。恢复前检查毫秒时间戳 `expiresAt`，按原修订执行不带期限的 `set`。
 
 ## 配置与调用 Agent {#chat}
 

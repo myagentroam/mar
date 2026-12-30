@@ -143,7 +143,12 @@ export function registerExtensionRoutes(
       if (!actor) return;
       const target = identity.parse(req.params);
       if (!(await authorize(actor, target))) throw Error('APP_PREVIEW_INVALID');
-      return { userId: actor.userId, appId: target.appId };
+      return {
+        userId: actor.userId,
+        appId: target.appId,
+        source: target.instance === 'published' ? 'published' : 'preview',
+        snapshotId: target.snapshot
+      };
     }
   );
   // Relative imports, fonts and images resolve inside one immutable snapshot directory.

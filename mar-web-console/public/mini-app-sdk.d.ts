@@ -7,6 +7,8 @@ declare namespace MarMiniApp {
     locale: string;
     theme: 'light' | 'dark';
     apiRevision: 1;
+    storeRevision?: number;
+    canDefineCollections?: boolean;
   }
   interface Change {
     type: 'change';
@@ -29,8 +31,9 @@ declare namespace MarMiniApp {
     bytes: number;
     limits: { keys: number; bytes: number };
   }
-  type StoreMutation = WriteOptions & { key: string } & (
+  type StoreMutation = WriteOptions & { key: string; collectionVersion?: number } & (
       | { op: 'check' | 'delete' }
+      | { op: 'expire'; ttlSeconds: number }
       | { op: 'set'; value: Json; fields?: string[]; ttlSeconds?: number }
     );
   interface StoreSummary {
@@ -78,6 +81,29 @@ declare namespace MarMiniApp {
       delete(key: string): Promise<void>;
     };
     store: {
+      collection(name: string): {
+        define(spec: {
+          version: number;
+          prefix: string;
+          fields: Record<string, 'integer' | 'boolean' | 'string'>;
+          indexes: Record<string, string[]>;
+          summary: string[];
+          retentionSeconds?: number;
+          protectedWrites?: boolean;
+        }): Promise<{ ready: boolean }>;
+        query(input: {
+          index: string;
+          equals?: (string | number | boolean | null)[];
+          range?: { gte?: string | number | boolean | null; lt?: string | number | boolean | null };
+          limit?: number;
+          cursor?: string;
+          order?: 'asc' | 'desc';
+        }): Promise<{
+          version: number;
+          items: (StoreSummary & { expiresAt: number | null })[];
+          nextCursor: string | null;
+        }>;
+      };
       usage(): Promise<StoreUsage & { revision: number }>;
       batch(input: StoreMutation[]): Promise<Version[]>;
       changes(input: {
@@ -86,10 +112,14 @@ declare namespace MarMiniApp {
         projection?: boolean;
       }): Promise<StoreChanges>;
       getMany(keys: string[]): Promise<{
-        items: (Version & { key: string; exists: boolean; value: Json })[];
+        items: (Version & { key: string; exists: boolean; value: Json; expiresAt?: number })[];
         remaining: number;
       }>;
-      get(key: string): Promise<Version & { exists: boolean; value: Json }>;
+      get(
+        key: string
+      ): Promise<
+        Version & { exists: boolean; value: Json; createdRevision?: number; expiresAt?: number }
+      >;
       list(
         prefix?: string,
         options?: {
@@ -141,4 +171,7 @@ declare namespace MarMiniApp {
     };
   }
 }
-declare var mar: { readonly app: MarMiniApp.SDK };
+declare const mar: { readonly app: MarMiniApp.SDK };
+interface Window {
+  readonly mar: typeof mar;
+}
