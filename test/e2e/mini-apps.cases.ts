@@ -1,3 +1,4 @@
+import { checkWidgetFeedback } from './support/mini-app-feedback.js';
 import { test } from './support/mini-apps-fixture.js';
 import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { randomUUID } from 'node:crypto';
@@ -784,33 +785,7 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   expect(
     await widget.evaluate(async () => (window as MiniAppFrame).mar.app.store.get('visitor/write'))
   ).toMatchObject({ exists: true, value: { shared: true } });
-  await widget.evaluate(() => {
-    const ui = (window as MiniAppFrame).mar.app.ui;
-    void (async () => {
-      const action = await ui.actionSheet({
-        title: 'Choose',
-        actions: [{ id: 'edit', label: 'Rename' }]
-      });
-      const text = await ui.prompt({
-        title: 'New title',
-        value: 'old',
-        confirmText: 'Save name'
-      });
-      const ok = await ui.confirm({
-        title: 'Continue',
-        message: 'Do you agree?',
-        cancelText: 'Decline'
-      });
-      document.body.dataset.feedback = JSON.stringify([action, text, ok]);
-    })().catch((error) => {
-      document.body.dataset.feedback = error.code;
-    });
-  });
-  await dialog.getByRole('button', { name: 'Rename' }).click({ timeout: 5000 });
-  await dialog.getByRole('textbox').fill('');
-  await dialog.getByRole('button', { name: 'Save name' }).click();
-  await dialog.getByRole('button', { name: 'Decline' }).click();
-  await expect(widget).toHaveAttribute('data-feedback', '["edit","",false]');
+  await checkWidgetFeedback(widget, dialog, 'Example');
   await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await launcher.click();
@@ -1197,6 +1172,10 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       ];
       const body =
         '## 体验目标\n\n把记录想法和安排任务放在同一个工作面。临时记下的内容，之后也可以转换成任务。\n\n## 交互检查\n\n- **快速记录**：输入标题，按 Enter 连续添加\n- **调整计划**：右键修改日期和优先级\n- **跨端编辑**：手机上接着写，返回后保留列表位置\n\n> 先记录，再整理。尽量让每一步都能撤销。';
+      const linkedBody =
+        '## 1\\.。 \\.plan/my_file.md\n\n**核对** [更新内容](https://example.com/' +
+        'a'.repeat(100) +
+        ') 和 `步骤`';
       const ops = seed.map(([title, list, n, priority, time], i) => ({
         op: 'set',
         key: 'notes/sample' + i,
@@ -1217,8 +1196,9 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
                   '回顾进展，确认下周安排',
                   '第三章 · 头脑中的知识与外界知识',
                   '',
-                  '核对更新内容和升级步骤'
+                  linkedBody
                 ][i] || '',
+          ...(i === 5 ? { excerpt: linkedBody.slice(0, 90) } : {}),
           markdown: true,
           task: ![4, 7].includes(i),
           repeat: i === 2 ? 'weekly' : '',
@@ -1266,6 +1246,9 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
         )
     ).toBeGreaterThanOrEqual(4);
     const target = f.locator('article').filter({ hasText: '梳理便签交互细节' });
+    await expect(
+      f.locator('article').filter({ hasText: '检查发布说明' }).locator('.summary small')
+    ).toHaveText('1.。 .plan/my_file.md 核对 更新内容 和 步骤');
     const preview = target.locator('.summary small');
     await expect(preview).toContainText('体验目标');
     expect((await preview.innerText()).length).toBeLessThanOrEqual(90);
@@ -1362,6 +1345,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await f.locator('section.detail .back').click();
     await expect(f.locator('section.detail')).toHaveAttribute('data-moved', 'yes');
     await expect(f.locator('section.detail')).toBeHidden();
+    await expect(f.locator('.middle')).toHaveCSS('width', '390px');
     await trigger.click();
     await expect(f.locator('nav .back')).toBeVisible();
     await f.locator('nav .back').click();
@@ -1369,6 +1353,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await expect(trigger).toBeFocused();
     for (const width of [320, 430, 768]) {
       await capture.setViewportSize({ width, height: 640 });
+      if (width < 650) await expect(f.locator('.middle')).toHaveCSS('width', width + 'px');
       await trigger.click();
       await f.locator('nav .back').press('Escape');
       await expect(trigger).toBeFocused();
@@ -1620,7 +1605,12 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       .first();
     await expect(completedToggle.locator('small')).toHaveText('2');
     const toggleBounds = await completedToggle.boundingBox();
-    await completedToggle.hover();
+    const rightEdge = await completedToggle.evaluate((button) => {
+      const row = button.parentElement!.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return { x: row.right - rect.left - 8, y: rect.height / 2 };
+    });
+    await completedToggle.hover({ position: rightEdge });
     await expect(completedToggle).not.toHaveCSS('background-color', transparent);
     await expect(completedToggle).toHaveCSS('padding-left', '8px');
     await expect(completedToggle).toHaveCSS('padding-right', '8px');
@@ -1629,7 +1619,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       await completedToggle.screenshot({
         path: process.env['MAR_NOTES_SHOTS'] + '/completed-hover.png'
       });
-    await completedToggle.click();
+    await completedToggle.click({ position: rightEdge });
     await expect(created).toHaveClass(/done/);
     await expect(completedToggle.locator('small')).toHaveText('2');
     await f.getByRole('button', { name: '导出已完成记录' }).click();
@@ -1766,8 +1756,16 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await entries.evaluate((el) => (el.scrollTop = 120));
     const beforeSearch = await entries.evaluate((el) => el.scrollTop);
     expect(beforeSearch).toBeGreaterThan(0);
+    const linkedRow = f.locator('.summary').filter({ hasText: '检查发布说明' });
+    await query.fill('核对 更新内容');
+    await expect(linkedRow).toBeVisible();
+    await linkedRow.click();
+    await expect(f.locator('.title')).toHaveValue('检查发布说明');
+    await expect(linkedRow.locator('small')).toHaveText(
+      '1.。 .plan/my_file.md 核对 更新内容 和 步骤'
+    );
     await query.fill('检查发布说明');
-    await f.locator('.summary').filter({ hasText: '检查发布说明' }).click();
+    await expect(linkedRow).toBeVisible();
     await query.fill('');
     await expect(f.locator('.title')).toHaveValue('Batch 29');
     await expect.poll(() => entries.evaluate((el) => el.scrollTop)).toBe(beforeSearch);
@@ -1926,6 +1924,9 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await f.locator('.ProseMirror').fill('刚刚输入的正文');
     await detailsMore.click();
     await f.locator('.popup').getByText('删除', { exact: true }).click();
+    await expect(f.getByRole('dialog').locator('.mar-ui-dialog__body')).toHaveText(
+      '移入回收站，30 天内可以恢复。'
+    );
     await f.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click();
     await expect(immediate).toHaveCount(0);
     await f.locator('.trash').click();

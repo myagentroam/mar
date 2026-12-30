@@ -36,11 +36,10 @@ function choose(value: unknown) {
     @vue:before-unmount="unmountMobileDialogReturn"
     v-else
     v-model="visible"
-    :title="options.title || source || locale.messageBox.confirm"
+    :title="options.title || locale.messageBox.confirm"
     :width="420"
     @closed="emit('finish', result)"
   >
-    <div v-if="source">{{ source }}</div>
     <p v-if="options.message">{{ options.message }}</p>
     <MarInput
       v-if="kind === 'prompt'"
