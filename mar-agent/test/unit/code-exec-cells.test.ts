@@ -635,6 +635,28 @@ describe('Code Mode retained cells', () => {
     expect(mode.state.at(-1)?.key).toBe('extra');
   });
 
+  it('releases the session even when a thrown diagnostic cannot be read', async () => {
+    const cells = new CodeCells();
+    const ctx = context();
+    const release = vi.fn(async () => {});
+    ctx.codeMode!.retainSession = async () => release;
+    try {
+      await expect(
+        cells.start('1', ctx, async () => {
+          throw Object.defineProperty(new Error(), 'message', {
+            get() {
+              throw new Error('unreadable');
+            }
+          });
+        })
+      ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(cells.snapshot(ctx.sessionId)).toMatchObject([{ status: 'failed' }]);
+    } finally {
+      await cells.dispose();
+    }
+  });
+
   it('does not report the key capacity success warning while settlement is pending or fails', async () => {
     const host = await fixture();
     const ctx = context();

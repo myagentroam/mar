@@ -209,7 +209,7 @@ export async function runSupervisor(
     }
     if (code !== UPGRADE_EXIT_CODE && childResult.handoff === undefined) {
       if (code === 0) return;
-      nodeLog('node.supervisor.child-exited', { code });
+      nodeLog('node.supervisor.child-exited', { code, diagnostic: childResult.diagnostic });
       await delay(1_000);
       continue;
     }

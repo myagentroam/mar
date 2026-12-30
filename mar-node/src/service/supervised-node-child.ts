@@ -9,6 +9,7 @@ export interface SupervisorHandoff {
 
 export interface SupervisedChildResult {
   readonly code: number | null;
+  readonly diagnostic?: 'V8_HEAP_OOM' | 'RUNTIME_FATAL';
   readonly signalled: boolean;
   readonly handoff?: SupervisorHandoff;
   readonly forced?: boolean;
@@ -29,7 +30,7 @@ export function runSupervisedNodeChild(
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [entrypoint, 'run', '--config', configPath], {
       windowsHide: true,
-      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      stdio: ['inherit', 'inherit', process.stderr.isTTY ? 'inherit' : 'pipe', 'ipc'],
       env: {
         ...process.env,
         MAR_NODE_SUPERVISOR_VERSION: supervisorVersion,
@@ -38,6 +39,21 @@ export function runSupervisedNodeChild(
       },
       detached: process.platform !== 'win32'
     });
+    // Hidden launchers can discard native fatal output. Only classify observed markers;
+    // exit 134 alone is ambiguous. Never put stderr in the persisted Node log.
+    let diagnostic: SupervisedChildResult['diagnostic'];
+    let overlap = '';
+    const inspect = (chunk: Buffer): void => {
+      const text = overlap + chunk.toString('latin1');
+      if (/^FATAL ERROR: [^\r\n]{0,512}JavaScript heap out of memory/m.test(text))
+        diagnostic = 'V8_HEAP_OOM';
+      else if (/^FATAL ERROR: /m.test(text)) diagnostic ??= 'RUNTIME_FATAL';
+      overlap = text.slice(-600);
+    };
+    child.stderr
+      ?.on('error', () => {})
+      .on('data', inspect)
+      .pipe(process.stderr, { end: false });
     if (
       process.env['MAR_QUICK_START_OWNER'] === '1' &&
       child.pid !== undefined &&
@@ -65,13 +81,26 @@ export function runSupervisedNodeChild(
       stopSignal?.removeEventListener('abort', onQuickStop);
       if (child.connected) child.disconnect();
       if (reclaimFailed) child.unref();
-      resolve({
-        code,
-        signalled,
-        ...(handoff === undefined ? {} : { handoff }),
-        ...(forced ? { forced: true } : {}),
-        ...(reclaimFailed ? { reclaimFailed: true } : {})
-      });
+      const stderr = child.stderr;
+      let drainDeadline: NodeJS.Timeout | undefined;
+      const complete = () => {
+        if (drainDeadline) clearTimeout(drainDeadline);
+        stderr?.off('end', complete).off('close', complete).off('data', inspect);
+        stderr?.destroy();
+        resolve({
+          code,
+          ...(code !== 0 && diagnostic !== undefined ? { diagnostic } : {}),
+          signalled,
+          ...(handoff === undefined ? {} : { handoff }),
+          ...(forced ? { forced: true } : {}),
+          ...(reclaimFailed ? { reclaimFailed: true } : {})
+        });
+      };
+      // Exit can precede the last stderr chunk. Never let inherited pipes block a restart.
+      if (stderr && !stderr.readableEnded && !stderr.destroyed && !reclaimFailed) {
+        stderr.once('end', complete).once('close', complete);
+        drainDeadline = setTimeout(complete, 250);
+      } else complete();
     };
     const forward = (signal: NodeJS.Signals): void => {
       if (signalled) return;

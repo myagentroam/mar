@@ -92,6 +92,25 @@ async function fixture(maxProcesses = 2) {
 }
 
 describe('uncollected exec terminal results', () => {
+  it('preserves replay when a process closes during an attached input write', async () => {
+    const { tool, owner, start } = await fixture();
+    const {
+      state,
+      close,
+      result: { processId }
+    } = await start();
+    state.stdin.cork();
+    const write = tool.execute({ action: 'write', processId, data: 'input' }, undefined, owner);
+    state.stdout.write('last output');
+    close();
+    state.stdin.uncork();
+    expect(await write).toMatchObject({ status: 'completed', stdout: 'last output' });
+    expect(await tool.execute({ action: 'poll', processId }, undefined, owner)).toMatchObject({
+      cached: true,
+      stdout: 'last output'
+    });
+  });
+
   it('streams decoded exec chunks independently of progress and retained output limits', async () => {
     const { tool, owner, onNextSpawn } = await fixture();
     const chunks: unknown[] = [];

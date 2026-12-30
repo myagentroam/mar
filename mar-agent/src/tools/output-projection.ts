@@ -206,6 +206,13 @@ export function publicToolEventInput(
 // Keep the cell's opt-in across wait/reprojection, never infer it from result JSON.
 const successReceipt = Symbol('successReceipt');
 
+// V8 slices can pin the full source for the lifetime of a cached receipt. Copy only
+// clipped windows, preserving the exact UTF-16 code units at the display boundary.
+export function codePreviewSlice(text: string, start: number, end = text.length): string {
+  if (start === 0 && end >= text.length) return text;
+  return Buffer.from(text.slice(start, end), 'utf16le').toString('utf16le');
+}
+
 /** Explicit observations are public, but their event projection must remain bounded. */
 export function publicCodeObservations(
   values: unknown,
@@ -223,7 +230,7 @@ export function publicCodeObservations(
   const clip = (text: string) => {
     let start = Math.max(0, text.length - remaining);
     if (start > 0 && /[\uDC00-\uDFFF]/u.test(text[start]!)) start++;
-    const result = text.slice(start);
+    const result = codePreviewSlice(text, start);
     remaining -= result.length;
     truncated ||= start > 0;
     headTruncated ||= start > 0;
@@ -415,7 +422,7 @@ export function structuredToolEventData(
             executionSource: {
               kind: 'CODE' as const,
               ...(activity ? { activity } : {}),
-              text: value.executionSource.text.slice(0, 10_000),
+              text: codePreviewSlice(value.executionSource.text, 0, 10_000),
               ...publicInputPresentation(value.executionSource.inputPresentation),
               truncated:
                 value.executionSource.truncated === true ||

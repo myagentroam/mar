@@ -16,6 +16,28 @@ import {
 import type { NodeAgentSession } from '../../src/session/contracts.js';
 
 describe('MAR Agent live tool output projection', () => {
+  it.each(['run_code', 'run_command'])(
+    'drops previous %s input when replay starts at a receipt',
+    (toolName) => {
+      const normalizer = new MarAgentConversationNormalizer();
+      const call = { toolName, callId: 'reused' };
+      const input = toolName === 'run_code' ? { code: 'old-source' } : { command: 'old-source' };
+      normalizer.normalize(toolEvent({ ...call, type: 'tool.started', input }));
+      const receipt = {
+        ...call,
+        type: 'tool.completed',
+        summary: 'done',
+        data: { stdout: 'done', exitCode: 0 }
+      };
+      expect(JSON.stringify(normalizer.normalize(toolEvent(receipt)))).toContain('old-source');
+      normalizer.normalize(toolEvent({ type: 'execution.started', executionId: 'next' }));
+      const replay = toolEvent({ ...receipt, executionId: 'next', turnId: 'next-turn' });
+      expect(normalizer.normalize(replay)).toEqual(
+        new MarAgentConversationNormalizer().normalize(replay)
+      );
+    }
+  );
+
   it('keeps execution metadata outside the public output budget', () => {
     const normalizer = new MarAgentConversationNormalizer();
     const stdout = '\u0001'.repeat(10_000);

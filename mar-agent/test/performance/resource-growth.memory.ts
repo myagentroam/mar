@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AsyncQueue } from '../../src/runtime/async-queue.js';
+import { CodeCells } from '../../src/tools/code-mode/cells.js';
+import { publicCodeObservations } from '../../src/tools/output-projection.js';
 import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { LocalWorkspaceTools } from '../support/local-workspace-tools.js';
 import { TOOL_EXECUTION_LIMITS } from '../../src/tools/execution-limits.js';
@@ -17,6 +19,41 @@ function collectHeap() {
 }
 
 describe('resource growth guardrails', () => {
+  it('keeps clipped cell previews without pinning the full source or observation', async () => {
+    const cells = new CodeCells();
+    const previews = [];
+    const run = async (index: number) => {
+      const source = `//${index}${'x'.repeat(900_000)}end`;
+      const result = await cells.start(
+        source,
+        {
+          sessionId: 's',
+          executionId: `e${index}`,
+          mode: 'run',
+          signal: new AbortController().signal
+        },
+        async () => ({ content: '' })
+      );
+      expect(result.eventData?.executionSource?.text).toBe(source.slice(0, 10_000));
+      return publicCodeObservations([{ type: 'value', id: 'v', format: 'text', value: source }], {
+        cellId: 'c',
+        status: 'completed'
+      });
+    };
+    try {
+      await run(0);
+      const baseline = collectHeap();
+      for (let i = 1; i <= 16; i++) previews.push(await run(i));
+      expect(collectHeap() - baseline).toBeLessThan(5 * 1024 * 1024);
+      expect(cells.snapshot('s')).toHaveLength(17);
+      expect(previews.at(-1)?.observations).toMatchObject([
+        { value: 'x'.repeat(9997) + 'end', truncated: true }
+      ]);
+    } finally {
+      await cells.dispose();
+    }
+  });
+
   it('releases confirmed durable native observation bodies across repeated child executions', async () => {
     const sample = async (bytes: number) => {
       const observations = new SessionObservations(true, {
@@ -198,7 +235,7 @@ describe('resource growth guardrails', () => {
     const tools = new LocalWorkspaceTools(workspace);
     try {
       for (let warmup = 0; warmup < 3; warmup++)
-        await tools.run_command({
+        await tools.exec({
           action: 'start',
           command: `${process.execPath} -e "process.stdout.write('x'.repeat(500000))"`,
           yieldMs: 5_000
@@ -206,7 +243,7 @@ describe('resource growth guardrails', () => {
       const baseline = collectHeap();
       const samples: number[] = [];
       for (let round = 0; round < 15; round++) {
-        const result = await tools.run_command({
+        const result = await tools.exec({
           action: 'start',
           command: `${process.execPath} -e "process.stdout.write('x'.repeat(500000))"`,
           yieldMs: 5_000

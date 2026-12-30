@@ -8,6 +8,7 @@ import { getNodeHealth } from './health.js';
 import { browserCachePath, removeServiceDefinition, writeServiceDefinition } from './service.js';
 import { superviseNode } from './supervisor.js';
 import { SupervisorUpgradeHandoff } from './service/supervisor-upgrade-handoff.js';
+import { startNodeMemoryMonitor } from './service/node-memory-monitor.js';
 import { configureNodeLog } from './rotating-log.js';
 import { nodeLog } from './operational.js';
 import {
@@ -55,11 +56,13 @@ if (command === 'run') {
   }
   const { NodeConnector } = await import('./connector.js');
   configureNodeLog(nodeDataDirectory(nodeConfig, config));
+  const stopMemoryMonitor = startNodeMemoryMonitor();
   let connector: InstanceType<typeof NodeConnector>;
   let shuttingDown = false;
   const shutdown = (handoff = true, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopMemoryMonitor();
     const deadline = setTimeout(() => {
       nodeLog('node.restart.diagnostic', { code: 'RESTART_HANDOFF_SHUTDOWN_TIMEOUT' });
       process.exit(1);

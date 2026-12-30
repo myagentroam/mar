@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { retainedMedia } from './attachments.js';
 import type { ModelMedia } from '../../model/media.js';
 import { THOUGHT_TOOL_NAME } from '../../runtime/context/thought-contract.js';
@@ -17,7 +18,7 @@ import { TOOL_EXECUTION_LIMITS as limits } from '../execution-limits.js';
 import { waitForToolCondition, waitMetadata, type ToolWaitInterrupt } from '../wait.js';
 import { BoundedTextOutput, renderCapturedText } from './text-output.js';
 import { boundObservations, newObservationId } from './observations.js';
-import { publicCodeObservations } from '../output-projection.js';
+import { codePreviewSlice, publicCodeObservations } from '../output-projection.js';
 import {
   selectObservationImages,
   visibleObservation
@@ -57,7 +58,7 @@ interface Cell {
   cellId: string;
   sessionId: string;
   executionId: string;
-  controller: AbortController;
+  controller?: AbortController;
   status: Status;
   text: BoundedTextOutput;
   media: ModelMedia[];
@@ -71,9 +72,10 @@ interface Cell {
   observationsOmitted?: boolean;
   listeners: Set<() => void>;
   outputListeners: Set<(output: ExecOutputSnapshot) => void>;
-  done: Promise<void>;
+  done?: Promise<void>;
   result?: ToolExecutionResult;
-  error?: unknown;
+  error?: ReturnType<typeof describeAgentError>;
+  permissionStop?: ReturnType<typeof permissionStopFromError>;
   terminal?: ToolExecutionResult;
   retention?: ReturnType<typeof setTimeout>;
 }
@@ -216,6 +218,8 @@ function options(value: unknown, wait: boolean) {
 
 /** Session-owned execution, separate from the cancellable model-tool wait. */
 export class CodeCells {
+  // Expiry timers must not inherit the launching tool frame or permission scope.
+  readonly #inHostScope = AsyncLocalStorage.snapshot();
   readonly #cells = new Map<string, Cell>();
   readonly #handles = new RuntimeResourceHandles('cell', (id) => this.#cells.has(id));
   #closed = false;
@@ -255,7 +259,7 @@ export class CodeCells {
       source: {
         kind: 'CODE',
         ...(activity ? { activity } : {}),
-        text: source.slice(0, 10_000),
+        text: codePreviewSlice(source, 0, 10_000),
         truncated: source.length > 10_000,
         inputPresentation: { language: 'javascript', ...(heredocRanges ? { heredocRanges } : {}) }
       },
@@ -273,8 +277,7 @@ export class CodeCells {
       yielded: false,
       truncated: false,
       listeners: new Set(),
-      outputListeners: new Set(),
-      done: Promise.resolve()
+      outputListeners: new Set()
     };
     this.#cells.set(cell.cellId, cell);
     const unsubscribeOutput = context.codeMode?.subscribeToolOutput?.((output) => {
@@ -285,6 +288,21 @@ export class CodeCells {
     };
     let releaseSession: (() => Promise<void>) | undefined;
     let outcome: Status = 'running';
+    // Only the initial waiter needs the original cause. A background failure may never
+    // be collected, so keep the replayable facts rather than its stack and object graph.
+    const initial: { cause?: unknown } = {};
+    const fail = (error: unknown) => {
+      try {
+        initial.cause = error;
+        cell.permissionStop = permissionStopFromError(error);
+        cell.error = describeAgentError(error, 'MAR_AGENT_CODE_FAILED');
+      } catch {
+        // A throwing diagnostic getter must not bypass settlement or lease release.
+        const fallback = { code: 'MAR_AGENT_CODE_FAILED', message: 'Code execution failed.' };
+        cell.error = fallback;
+        initial.cause = new AgentError(fallback.code, fallback.message);
+      }
+    };
     cell.done = Promise.resolve()
       .then(async () => {
         releaseSession = await context.codeMode?.retainSession?.();
@@ -336,7 +354,7 @@ export class CodeCells {
           outcome = 'completed';
         },
         (error: unknown) => {
-          cell.error = error;
+          fail(error);
           outcome = controller.signal.aborted ? 'cancelled' : 'failed';
         }
       )
@@ -346,29 +364,26 @@ export class CodeCells {
           await context.codeMode?.onSettled?.({
             cellId: cell.cellId,
             status: outcome,
-            ...(permissionStopFromError(cell.error)
-              ? { permissionStop: permissionStopFromError(cell.error)! }
-              : {})
+            ...(cell.permissionStop ? { permissionStop: cell.permissionStop } : {})
           });
         } catch (error) {
-          cell.error = error;
+          fail(error);
           outcome = 'failed';
         }
         try {
           await releaseSession?.();
         } catch (error) {
-          cell.error = error;
+          fail(error);
           outcome = 'failed';
         }
+        // Settled promises can retain the execution through async tracing hooks.
+        delete cell.done;
+        delete cell.controller;
         cell.status = outcome;
         // Terminal capacity follows completion order, not the original start order.
         this.#cells.delete(cell.cellId);
         this.#cells.set(cell.cellId, cell);
-        cell.retention = setTimeout(
-          () => this.#cells.delete(cell.cellId),
-          limits.codeCompletedRetentionMs
-        );
-        cell.retention.unref();
+        cell.retention = this.#inHostScope(() => this.#expireAfterRetention(cell.cellId));
         const completed = [...this.#cells.values()].filter(
           (entry) => entry.sessionId === cell.sessionId && entry.status !== 'running'
         );
@@ -385,10 +400,15 @@ export class CodeCells {
       cell,
       settings,
       context.signal,
-      true,
+      initial,
       context.codeMode?.supportsImages === true,
       context.waitInterrupt
     );
+  }
+
+  // Keep the timer outside start's closure: cached results must not pin the launching Execution.
+  #expireAfterRetention(cellId: string) {
+    return setTimeout(() => this.#cells.delete(cellId), limits.codeCompletedRetentionMs).unref();
   }
 
   async wait(value: unknown, context: ToolExecutionContext) {
@@ -403,14 +423,15 @@ export class CodeCells {
       );
     await context.onExecutionSource?.({ ...cell.source });
     context.signal.throwIfAborted();
-    if (input.action === 'cancel' && cell.status === 'running') {
-      cell.controller.abort(
+    if (input.action === 'cancel' && cell.status === 'running' && cell.done) {
+      const done = cell.done;
+      cell.controller?.abort(
         new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode cell was terminated.')
       );
       await new Promise<void>((resolve, reject) => {
         const abort = () => reject(context.signal.reason);
         context.signal.addEventListener('abort', abort, { once: true });
-        void cell.done.then(() => {
+        void done.then(() => {
           context.signal.removeEventListener('abort', abort);
           resolve();
         });
@@ -430,7 +451,7 @@ export class CodeCells {
         cell,
         input,
         context.signal,
-        false,
+        undefined,
         context.codeMode?.supportsImages === true,
         input.action === 'poll' ? context.waitInterrupt : undefined
       );
@@ -446,7 +467,7 @@ export class CodeCells {
     cell: Cell,
     input: { yieldMs: number },
     signal: AbortSignal,
-    initial: boolean,
+    initial: { cause?: unknown } | undefined,
     supportsImages: boolean,
     interrupt?: ToolWaitInterrupt
   ): Promise<ToolExecutionResult> {
@@ -559,17 +580,11 @@ export class CodeCells {
     const visibleImages = visible.images;
     cell.imageOffset += images.length;
     cell.truncated ||= captured.droppedBytes > 0 || bounded.truncated || structured.truncated;
-    const error =
-      cell.error === undefined
-        ? undefined
-        : describeAgentError(cell.error, 'MAR_AGENT_CODE_FAILED');
     const data = {
       cellId: cell.cellId,
       status: cell.status,
       ...wait,
-      ...(permissionStopFromError(cell.error)
-        ? { permissionStop: permissionStopFromError(cell.error)! }
-        : {}),
+      ...(cell.permissionStop ? { permissionStop: cell.permissionStop } : {}),
       output: bounded.content,
       observations: remapped,
       calls: [...cell.calls.values()],
@@ -579,7 +594,7 @@ export class CodeCells {
       outputBytes: captured.originalBytes,
       outputDroppedBytes: captured.droppedBytes,
       truncated: cell.truncated,
-      ...(error ? { error: { code: error.code, message: error.message } } : {}),
+      ...(cell.error ? { error: { ...cell.error } } : {}),
       cached: false
     };
     cell.observationsOmitted = pending.length > remapped.length;
@@ -618,7 +633,7 @@ export class CodeCells {
       };
     // Keep synchronous completion compatible; retained waits always include explicit lifecycle metadata.
     if (initial && cell.status !== 'running') {
-      if (cell.error !== undefined) throw new CodeCellExecutionError(cell.error, result);
+      if (initial.cause !== undefined) throw new CodeCellExecutionError(initial.cause, result);
       return result;
     }
     return result;
@@ -637,7 +652,7 @@ export class CodeCells {
       (cell) => sessionId === undefined || cell.sessionId === sessionId
     );
     for (const cell of cells)
-      cell.controller.abort(
+      cell.controller?.abort(
         new AgentError('MAR_AGENT_CODE_CANCELLED', 'Code Mode resources were released.')
       );
     await Promise.all(cells.map((cell) => cell.done));

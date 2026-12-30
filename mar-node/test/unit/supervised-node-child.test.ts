@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), terminate: vi.fn() }));
@@ -36,6 +37,54 @@ function fixture() {
 }
 
 describe('Supervisor child exit deadline', () => {
+  it('drains the final fatal marker even when exit precedes stderr EOF', async () => {
+    const child = fixture();
+    const stderr = new PassThrough();
+    Object.assign(child, { stderr });
+    vi.spyOn(stderr, 'pipe').mockImplementation((destination) => destination);
+    const finished = runSupervisedNodeChild('/main.js', '/config', async () => false, vi.fn());
+    stderr.write('FATAL ERROR: Allocation failed - JavaScript ');
+    child.emit('exit', 134);
+    stderr.end('heap out of memory\n');
+    expect(await finished).toEqual({ code: 134, signalled: false, diagnostic: 'V8_HEAP_OOM' });
+  });
+
+  it('bounds stderr draining if a descendant holds the pipe open', async () => {
+    vi.useFakeTimers();
+    const child = fixture();
+    const stderr = new PassThrough();
+    Object.assign(child, { stderr });
+    vi.spyOn(stderr, 'pipe').mockImplementation((destination) => destination);
+    const finished = runSupervisedNodeChild('/main.js', '/config', async () => false, vi.fn());
+    child.emit('exit', 134);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await finished).toEqual({ code: 134, signalled: false });
+    expect(stderr.destroyed).toBe(true);
+  });
+
+  it.each([
+    [
+      'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
+      'V8_HEAP_OOM'
+    ],
+    ['FATAL ERROR: native failure', 'RUNTIME_FATAL'],
+    ['ordinary stderr', undefined]
+  ])('reports only fixed diagnostics for exit 134 with %s', async (line, diagnostic) => {
+    const child = fixture();
+    const stderr = new PassThrough();
+    Object.assign(child, { stderr });
+    vi.spyOn(stderr, 'pipe').mockImplementation((destination) => destination);
+    const finished = runSupervisedNodeChild('/main.js', '/config', async () => false, vi.fn());
+    stderr.write('private text\r\n' + line.slice(0, 4));
+    stderr.end(line.slice(4) + '\r\nprivate details');
+    child.emit('exit', 134);
+    expect(await finished).toEqual({
+      code: 134,
+      signalled: false,
+      ...(diagnostic ? { diagnostic } : {})
+    });
+  });
+
   it('accepts an online signal only from the negotiated channel of the running child', async () => {
     const child = fixture();
     const online = vi.fn();

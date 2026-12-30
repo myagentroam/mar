@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { addAbortListener } from 'node:events';
 import { RuntimeResourceHandles } from '../tools/runtime-resource-handles.js';
@@ -32,11 +33,8 @@ interface OutputBuffer {
   windowOffset: number;
   decoder: StringDecoder;
 }
-interface ManagedProcess {
-  child: ChildProcessWithoutNullStreams;
+interface ProcessReceipt {
   native: boolean;
-  failure?: unknown;
-  exitSignal?: string | null;
   ownerSessionId?: string;
   command: string;
   cwd: string;
@@ -48,17 +46,22 @@ interface ManagedProcess {
   stderrDisplay: TailBuffer;
   status: ExecResult['status'];
   exitCode?: number | null;
+  finalized: boolean;
+  resultWaiters: number;
+  terminalResultReturned: boolean;
+  discardReplay: boolean;
+}
+interface ManagedProcess extends ProcessReceipt {
+  child: ChildProcessWithoutNullStreams;
+  failure?: unknown;
+  exitSignal?: string | null;
   timer?: NodeJS.Timeout;
   exited: Promise<void>;
   settled: Promise<void>;
   resolveExited: () => void;
   resolveSettled: () => void;
   exitObserved: boolean;
-  finalized: boolean;
   cancellationRequested: boolean;
-  resultWaiters: number;
-  terminalResultReturned: boolean;
-  discardReplay: boolean;
   terminate?: Promise<void>;
   waiters: Set<() => void>;
   supersedePoll?: () => void;
@@ -69,6 +72,8 @@ interface ManagedProcess {
     stop: () => void;
   };
 }
+
+type PendingProcess = ManagedProcess | (ProcessReceipt & { child?: never });
 
 interface StartingProcess {
   ownerSessionId?: string;
@@ -98,8 +103,10 @@ function processSource(process: Pick<ManagedProcess, 'command' | 'cwd'>): Execut
 export class ExecTool {
   readonly #processes = new Map<string, ManagedProcess>();
   // Finished shell processes no longer hold live slots, even before the first terminal read.
-  readonly #uncollected = new Map<string, ManagedProcess>();
+  readonly #uncollected = new Map<string, PendingProcess>();
   readonly #completed = new Map<string, CompletedProcess>();
+  // Cache expiry belongs to the host, not the execution that collected the command.
+  readonly #inHostScope = AsyncLocalStorage.snapshot();
   readonly #handles = new RuntimeResourceHandles(
     'process',
     (id) => this.#processes.has(id) || this.#uncollected.has(id) || this.#completed.has(id)
@@ -142,6 +149,17 @@ export class ExecTool {
         process = this.#findProcess(input.processId);
         completed = this.#completed.get(input.processId);
       }
+      if (process && process.child === undefined) {
+        if (input.action === 'write')
+          throw new AgentError(
+            'MAR_AGENT_TOOL_INPUT_INVALID',
+            'Completed process cannot accept input.'
+          );
+        process.discardReplay = input.action === 'cancel';
+        const result = this.#result(input.processId, process);
+        this.#settleShellProcess(input.processId, process);
+        return input.action === 'poll' ? { ...result, ...waitMetadata('completion') } : result;
+      }
       if (process && input.action === 'poll')
         return this.#waitForResult(
           'poll',
@@ -173,7 +191,14 @@ export class ExecTool {
             'MAR_AGENT_TOOL_INPUT_INVALID',
             'Completed process cannot accept input.'
           );
-        await writeProcessInput(process.child.stdin, input.data, signal);
+        process.resultWaiters++;
+        try {
+          await writeProcessInput(process.child.stdin, input.data, signal);
+          return this.#result(input.processId, process);
+        } finally {
+          process.resultWaiters--;
+          this.#settleShellProcess(input.processId, process);
+        }
       }
       if (input.action === 'cancel') {
         // Mark before awaiting termination so concurrent collection cannot evict another replay.
@@ -599,7 +624,7 @@ export class ExecTool {
     clearTimeout(completed.timer);
     this.#completed.delete(id);
   }
-  #settleShellProcess(id: string, process: ManagedProcess) {
+  #settleShellProcess(id: string, process: PendingProcess) {
     if (process.native || !process.finalized) return;
     const wasLive = this.#processes.get(id) === process;
     // Close, output grace and result delivery may converge; never revive an evicted handle.
@@ -610,17 +635,39 @@ export class ExecTool {
         this.#uncollected.delete(id);
         return;
       }
-      if (wasLive) this.#uncollected.set(id, process);
-      if (process.resultWaiters === 0) this.#trimUncollected();
+      // Preserve identity for attached polls and writes. Once detached, never cache a child,
+      // timer or settlement promise: each can keep the launching execution alive.
+      if (process.resultWaiters > 0) {
+        if (wasLive) this.#uncollected.set(id, process);
+        return;
+      }
+      this.#uncollected.set(id, {
+        native: false,
+        finalized: true,
+        resultWaiters: 0,
+        terminalResultReturned: false,
+        discardReplay: false,
+        ...(process.ownerSessionId === undefined ? {} : { ownerSessionId: process.ownerSessionId }),
+        command: process.command,
+        cwd: process.cwd,
+        status: process.status,
+        ...(process.exitCode === undefined ? {} : { exitCode: process.exitCode }),
+        stdout: process.stdout,
+        stderr: process.stderr,
+        stdoutHistory: process.stdoutHistory,
+        stderrHistory: process.stderrHistory,
+        stdoutDisplay: process.stdoutDisplay,
+        stderrDisplay: process.stderrDisplay
+      });
+      this.#trimUncollected();
       return;
     }
     this.#uncollected.delete(id);
     if (process.discardReplay) return;
     const stdout = consumeOutput(process.stdoutHistory);
     const stderr = consumeOutput(process.stderrHistory);
-    const timer = setTimeout(
-      () => this.#removeCompleted(id),
-      TOOL_EXECUTION_LIMITS.execCompletedRetentionMs
+    const timer = this.#inHostScope(() =>
+      setTimeout(() => this.#removeCompleted(id), TOOL_EXECUTION_LIMITS.execCompletedRetentionMs)
     );
     timer.unref();
     this.#completed.set(id, {
@@ -703,7 +750,7 @@ export class ExecTool {
     })();
     return managed.terminate;
   }
-  #result(id: string, process: ManagedProcess, consumeIncrement = true): ExecResult {
+  #result(id: string, process: ProcessReceipt, consumeIncrement = true): ExecResult {
     // The first terminal read consumes pending output and enables replay.
     if (consumeIncrement && process.finalized) process.terminalResultReturned = true;
     const empty = { value: '', droppedBytes: 0 };
@@ -762,7 +809,7 @@ function appendDisplay(target: TailBuffer, chunk: Buffer): void {
   target.value = Buffer.from(combined.subarray(start));
 }
 
-function displayOutput(process: ManagedProcess) {
+function displayOutput(process: ProcessReceipt) {
   return {
     stdout: process.stdoutDisplay.value.toString('utf8'),
     stderr: process.stderrDisplay.value.toString('utf8'),

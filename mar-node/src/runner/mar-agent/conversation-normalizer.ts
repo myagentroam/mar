@@ -1188,17 +1188,25 @@ export class MarAgentConversationNormalizer {
   }
 
   #startExecution(executionId: string): void {
-    for (const state of this.#tools.values())
-      if (state.executionId !== executionId) {
-        state.active = false;
-      }
+    // A warm Session reuses this normalizer. A later cell ledger can still settle an
+    // outstanding patch on its original Turn, but never needs its source or preview.
+    for (const [callId, state] of this.#tools) {
+      if (state.executionId === executionId) continue;
+      if (state.commandOrigin !== undefined) this.#commands.delete(state.commandOrigin);
+      if (state.toolName === 'apply_patch' && state.active) {
+        this.#tools.set(callId, { ...state, input: undefined, presentationData: undefined });
+      } else this.#tools.delete(callId);
+    }
     for (const [callId, state] of this.#codeModeOutputCalls)
       if (state.executionId !== executionId) this.#codeModeOutputCalls.delete(callId);
     for (const [sourceCallId, cell] of this.#runningCodeModeCells)
       if (cell.executionId !== executionId) this.#clearRunningCodeModeCell(sourceCallId);
     for (const parentCallId of this.#codeModeOutputSnapshots.keys())
       if (this.#tools.get(parentCallId)?.executionId !== executionId)
-        this.#codeModeOutputSnapshots.delete(parentCallId);
+        this.#clearCodeModeOutputSnapshots(parentCallId);
+    for (const parentCallId of this.#codeModeOutputArchive.keys())
+      if (this.#tools.get(parentCallId)?.executionId !== executionId)
+        this.#codeModeOutputArchive.delete(parentCallId);
   }
 
   #clearRetainedCodeModeCellsForOtherExecutions(executionId: string): void {
