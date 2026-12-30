@@ -37,8 +37,7 @@ export function installAppShortcuts(
   account: Readonly<Ref<string>>,
   storage: Readonly<Ref<AccountStorage>>,
   connected: () => string | undefined,
-  suspended: () => boolean,
-  navigate: (proceed: () => void) => void
+  suspended: () => boolean
 ) {
   const capability = desktopHost()?.appShortcuts;
   const host = capability?.version === 1 ? capability : undefined;
@@ -46,8 +45,15 @@ export function installAppShortcuts(
   const local = shallowRef<Record<string, AppBinding>>({});
   const bindings = computed(() => native.value?.bindings ?? local.value);
   const editing = ref('');
-  const target = ref('');
+  const bindFailed = ref(false);
   const failure = ref('');
+  // Only the latest action in the current dialog can report an operation error.
+  let actionId = 0;
+  function beginAction() {
+    failure.value = '';
+    return ++actionId;
+  }
+  watch(editing, beginAction, { flush: 'sync' });
   const syncFailed = ref(false);
   const recording = shallowRef<(key: string) => void>();
   const widget = shallowRef<(app: MiniAppSummary) => void>();
@@ -63,8 +69,15 @@ export function installAppShortcuts(
       : []
   );
   function read() {
+    let raw: string | null;
     try {
-      const data = JSON.parse(storage.value.getItem(storageKey) ?? '{}');
+      raw = storage.value.getItem(storageKey);
+    } catch {
+      // A transient read failure must not turn the next save into a full reset.
+      return undefined;
+    }
+    try {
+      const data = JSON.parse(raw ?? '{}');
       return Object.fromEntries(
         Object.entries(data).filter(([, v]) => {
           const b = v as AppBinding;
@@ -74,11 +87,15 @@ export function installAppShortcuts(
         })
       ) as Record<string, AppBinding>;
     } catch {
+      // Unparseable preferences can still be replaced by a new user binding.
       return {};
     }
   }
   function load() {
-    local.value = read();
+    const next = read();
+    if (!next) return false;
+    local.value = next;
+    return true;
   }
   function storageChanged(e: StorageEvent) {
     if (!e.key || e.key === storage.value.physicalKey(storageKey)) load();
@@ -155,12 +172,16 @@ export function installAppShortcuts(
   let session = 0;
   function record(fn?: (key: string) => void) {
     recording.value = fn;
-    if (host && native.value)
-      void host
-        .send({ action: 'record', owner: native.value.owner, session: fn ? ++session : 0 })
-        .catch(() => {
+    const request = beginAction();
+    const owner = native.value?.owner;
+    if (!host || !owner) return;
+    void host
+      .send({ action: 'record', owner, session: fn ? ++session : 0 })
+      .catch(() => null)
+      .then((result) => {
+        if (request === actionId && native.value?.owner === owner && result !== 'ok')
           failure.value = t('keyboardShortcuts.failed');
-        });
+      });
   }
   if (host) {
     const stop = host.watch((state) => {
@@ -184,12 +205,12 @@ export function installAppShortcuts(
       // Only the response to this bind establishes ownership; pushed snapshots cannot replace it.
       if (result && typeof result === 'object') {
         native.value = result;
-        failure.value = '';
+        bindFailed.value = false;
         if (recording.value) record(recording.value);
         delay = 1000;
         return;
       }
-      failure.value = t('keyboardShortcuts.failed');
+      bindFailed.value = true;
       if (connected()) {
         retry = setTimeout(bind, delay);
         delay = Math.min(delay * 2, 60000);
@@ -200,15 +221,14 @@ export function installAppShortcuts(
       () => {
         native.value = undefined;
         recording.value = undefined;
-        target.value = '';
         editing.value = '';
-        failure.value = '';
+        bindFailed.value = false;
         void bind();
       },
       { immediate: true }
     );
     watch(connected, (connection) => {
-      if (connection && account.value && !native.value && failure.value) void bind();
+      if (connection && account.value && !native.value && bindFailed.value) void bind();
     });
     // Observe only effective intent, not registration receipts, to avoid a feedback loop.
     const projection = computed(() => {
@@ -273,9 +293,8 @@ export function installAppShortcuts(
       () => {
         recording.value = undefined;
         editing.value = '';
-        target.value = '';
         failure.value = '';
-        load();
+        local.value = read() ?? {};
       },
       { immediate: true, flush: 'sync' }
     );
@@ -315,13 +334,17 @@ export function installAppShortcuts(
     });
     cleanup(() => remove.forEach((fn) => fn()));
   });
-  // Only the latest settings action owns the shared error message.
-  let actionId = 0;
   async function save(app: MiniAppSummary, binding: AppBinding | null) {
-    actionId++;
+    beginAction();
     const id = app.appId;
-    failure.value = '';
-    if (!host) load();
+    if (!host) {
+      // A storage event may still be queued when the user clicks Save.
+      const before = local.value[id];
+      if (!load()) return t('keyboardShortcuts.failed');
+      const latest = local.value[id];
+      if (before?.key !== latest?.key || before?.separate !== latest?.separate)
+        return t('keyboardShortcuts.updated');
+    }
     if (binding) {
       const error = problem(app, binding);
       if (error) return error;
@@ -358,8 +381,7 @@ export function installAppShortcuts(
   async function invoke(action: 'show' | 'retry', id: string) {
     const owner = native.value?.owner;
     if (!host || !owner) return;
-    failure.value = '';
-    const request = ++actionId;
+    const request = beginAction();
     const result = await host.send({ action, owner, id }).catch(() => null);
     if (request !== actionId || native.value?.owner !== owner || result === 'ok') return;
     // Registration status belongs to the row. A second, sticky error would outlive recovery.
@@ -368,20 +390,17 @@ export function installAppShortcuts(
   }
   const model = {
     rows,
-    target,
     editing,
     widget,
     save,
     record,
     show: (id: string) => invoke('show', id),
     retry: (id: string) => invoke('retry', id),
-    failure: computed(() => (syncFailed.value ? t('keyboardShortcuts.failed') : failure.value)),
-    global: !!host,
-    open(id: string) {
-      navigate(() => {
-        target.value = id;
-      });
-    }
+    failure: computed(() =>
+      bindFailed.value || syncFailed.value ? t('keyboardShortcuts.failed') : failure.value
+    ),
+    ready: computed(() => !host || !!native.value),
+    global: !!host
   };
   provide(injection, model);
   return model;

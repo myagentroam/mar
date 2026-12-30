@@ -4,7 +4,12 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appKeyStore, appKeys } from '../src/main/app-keys.ts';
+import { appKeyStore, appKeys, validBinding } from '../src/main/app-keys.ts';
+test('accepts browser combinations and number keys without admitting malformed chords', () => {
+  for (const key of ['Ctrl+Shift+T', 'Ctrl+Shift+5'])
+    assert.ok(validBinding({ key, separate: true }));
+  assert.ok(!validBinding({ key: 'Ctrl+Shift+55', separate: true }));
+});
 test('a staged key cannot run and failed persistence keeps the previous registration', async () => {
   const keys = new Map(),
     calls = [];

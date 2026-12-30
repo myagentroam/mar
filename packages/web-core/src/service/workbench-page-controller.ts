@@ -2746,12 +2746,7 @@ export function createWorkbenchPageController<
         !adminLoaded.value ||
         adminAuthService.view.authenticationUnknown ||
         adminAuthService.view.locked ||
-        (adminAuthService.view.signingOut && admin.value.authenticated),
-      (proceed) =>
-        sections.request(() => {
-          contextNavigation.openSettings('shortcuts');
-          proceed();
-        })
+        (adminAuthService.view.signingOut && admin.value.authenticated)
     );
   const extensions = installExtensions(
     miniApps,

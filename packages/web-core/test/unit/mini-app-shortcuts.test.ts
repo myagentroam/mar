@@ -18,7 +18,11 @@ it('uses a reversible chord and refuses repeats, composition and ambiguous keys'
     expect(chord({ ...e, ...extra } as KeyboardEvent)).toBeUndefined();
   expect(parseChord('Ctrl+Ctrl+A')).toBeUndefined();
   expect(conflict('Ctrl+Shift+F')).toBeTruthy();
-  expect(conflict('Ctrl+Shift+T')).toBeTruthy();
+  expect(conflict('Ctrl+Shift+T')).toBe('');
+  expect(
+    chord({ ...e, altKey: false, shiftKey: true, key: '%', code: 'Digit5' } as KeyboardEvent)
+  ).toBe('Ctrl+Shift+5');
+  expect(parseChord('Ctrl+Shift+5')).toMatchObject({ key: '5', code: 'Digit5' });
   expect(conflict('Ctrl+Alt+V')).toBeTruthy();
 });
 import { createMiniAppCatalogService } from '../../src/service/mini-apps/mini-app-catalog-service.js';
@@ -50,6 +54,65 @@ import { unboundAccountStorage } from '../../src/service/account-storage-service
 import { installAppShortcuts } from '../../src/service/mini-apps/app-shortcuts.js';
 import type { AppShortcutSnapshot, AppShortcutRequest } from '../../src/service/desktop-host.js';
 
+it('rejects a stale clear even before the storage event arrives', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  const catalog = createMiniAppCatalogService({ request: async <T>() => ({ items: [] }) as T });
+  let key = 'Ctrl+Shift+T';
+  const setItem = vi.fn();
+  const storage = shallowRef({
+    ...unboundAccountStorage,
+    getItem: () => JSON.stringify({ sample: { key, separate: false } }),
+    setItem
+  });
+  let model!: ReturnType<typeof installAppShortcuts>;
+  const ui = renderComponent(
+    defineComponent({
+      setup() {
+        model = installAppShortcuts(
+          catalog,
+          ref('7'),
+          storage,
+          () => 'ready',
+          () => false
+        );
+        return () => null;
+      }
+    })
+  );
+  try {
+    const app = { appId: 'sample' } as Parameters<typeof model.save>[0];
+    const failRead = vi.spyOn(storage.value, 'getItem').mockImplementationOnce(() => {
+      throw new Error('Storage unavailable');
+    });
+    expect(await model.save(app, null)).toBeTruthy();
+    expect(setItem).not.toHaveBeenCalled();
+    failRead.mockRestore();
+    key = 'Ctrl+Shift+5';
+    expect(await model.save(app, null)).toBeTruthy();
+    expect(setItem).not.toHaveBeenCalled();
+    expect(await model.save(app, null)).toBe('');
+    expect(setItem).toHaveBeenCalledExactlyOnceWith('mini-app.shortcuts.v1', '{}');
+    storage.value.getItem = () => '{';
+    const replacement = { key: 'Ctrl+Alt+N', separate: false };
+    expect(
+      await model.save(
+        {
+          ...app,
+          enabled: true,
+          published: { apiRevision: 1, name: 'Sample', widget: { entry: 'index.html' } }
+        },
+        replacement
+      )
+    ).toBe('');
+    expect(setItem).toHaveBeenLastCalledWith(
+      'mini-app.shortcuts.v1',
+      JSON.stringify({ sample: replacement })
+    );
+  } finally {
+    ui.unmount();
+    vi.unstubAllGlobals();
+  }
+});
 it('suspends unresolved identity and ignores a previous session of the same account', async () => {
   const account = ref(''),
     suspended = ref(true),
@@ -61,6 +124,8 @@ it('suspends unresolved identity and ignores a previous session of the same acco
     paused: false,
     bindings: {}
   });
+  let rejectRecord!: () => void;
+  let failRecord = false;
   let resolveRetry!: (result: string) => void;
   let push!: (value: unknown) => void,
     generation = 0,
@@ -78,6 +143,13 @@ it('suspends unresolved identity and ignores a previous session of the same acco
       },
       async send(r: AppShortcutRequest) {
         requests.push(r);
+        if (r.action === 'record' && r.session && failRecord) {
+          failRecord = false;
+          return new Promise<string>((_, reject) => {
+            rejectRecord = () => reject(new Error('late'));
+          });
+        }
+        if (r.action === 'show' && r.id === 'missing') return 'failed';
         if (r.action === 'retry')
           return new Promise<string>((resolve) => {
             resolveRetry = resolve;
@@ -95,8 +167,7 @@ it('suspends unresolved identity and ignores a previous session of the same acco
           account,
           shallowRef(unboundAccountStorage),
           () => 'ready',
-          () => suspended.value,
-          () => {}
+          () => suspended.value
         );
         return () => null;
       }
@@ -133,15 +204,26 @@ it('suspends unresolved identity and ignores a previous session of the same acco
       active: ['sample']
     });
     expect(model.failure.value).toBe('');
+    model.editing.value = 'sample';
+    failRecord = true;
     const receive = vi.fn();
     model.record(receive);
     const prior = requests.at(-1);
     model.record();
     model.record(receive);
+    rejectRecord();
+    await flushComponent();
+    expect(model.failure.value).toBe('');
     push({ ...prior, key: 'Ctrl+Alt+Q' });
     expect(receive).not.toHaveBeenCalled();
     push({ ...requests.at(-1), key: 'Ctrl+Alt+N' });
     expect(receive).toHaveBeenCalledWith('Ctrl+Alt+N');
+    model.record();
+    model.editing.value = 'missing';
+    const lateShow = model.show('missing');
+    model.editing.value = 'other';
+    await lateShow;
+    expect(model.failure.value).toBe('');
   } finally {
     ui.unmount();
     vi.unstubAllGlobals();
@@ -194,8 +276,7 @@ it('recovers a lost desktop projection without replaying stale availability or u
           account,
           shallowRef(unboundAccountStorage),
           () => connected.value,
-          () => false,
-          () => {}
+          () => false
         );
         return () => null;
       }

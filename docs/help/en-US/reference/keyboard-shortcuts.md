@@ -80,7 +80,9 @@ When Prompt Tab is enabled in Work mode, press `Tab Tab` in the foreground Compo
 
 ## MAR apps
 
-Go to **Settings → Keyboard Shortcuts → MAR apps**, or right-click an app in the launcher and choose **Set shortcut**. Press two or three of Ctrl, Alt, and Shift with a letter, such as `Ctrl+Alt+N`, then select **Save**. Press Esc to cancel recording. If the shortcut conflicts with another command, choose a different combination. Shortcuts are saved on this device for your account. Select **Clear** to remove a binding.
+Right-click an app in the launcher and choose **Set shortcut**. In the dialog, click **Set shortcut** or the current combination. Press two or three of Ctrl, Alt and Shift with a letter or number, then select **Save**. Press Esc to cancel recording. To remove a shortcut, click × next to it and select **Save**.
+
+Shortcuts are saved on this device for your account. **Settings → Keyboard Shortcuts → MAR apps** lists only apps with a shortcut. Your browser may intercept combinations such as `Ctrl+Shift+T` before they reach the workbench. If nothing appears when recording or you see a conflict, try another combination.
 
 - Apps with a widget open in the workbench by default. Press the combination again while the workbench has focus to hide the widget. If focus is inside the app, use the widget’s close button.
 - With **Open separately**, a browser opens a standalone page only when the workbench receives the shortcut. Apps with only a standalone page always use this option. Extension-only apps cannot have shortcuts.

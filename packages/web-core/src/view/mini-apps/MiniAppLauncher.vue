@@ -26,6 +26,7 @@ import {
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
 import MiniAppSettings from './MiniAppSettings.vue';
+import AppShortcutDialog from './AppShortcutDialog.vue';
 import MiniAppIcon from './MiniAppIcon.vue';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
@@ -218,7 +219,7 @@ const settings = shallowRef<MiniAppSummary>();
 function menu(app: MiniAppSummary, action: unknown) {
   if (action === 'shortcut') {
     open.value = false;
-    shortcuts?.open(app.appId);
+    if (shortcuts) shortcuts.editing.value = app.appId;
   } else if (action === 'settings') {
     open.value = false;
     settings.value = app;
@@ -843,6 +844,11 @@ onBeforeUnmount(() => {
   >
     <MarIcon name="more" aria-hidden="true" />
   </button>
+  <AppShortcutDialog
+    v-if="shortcuts?.editing.value"
+    :key="shortcuts.editing.value"
+    :model="shortcuts"
+  />
   <MiniAppSettings v-if="settings" :app="settings" :draft="false" @close="settings = undefined" />
 </template>
 <style scoped>

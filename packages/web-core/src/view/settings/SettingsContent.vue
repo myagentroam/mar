@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import AppShortcutSettings from '../mini-apps/AppShortcutSettings.vue';
+import { useAppShortcuts } from '../../service/mini-apps/app-shortcuts.js';
 import ManagementReadFailure from './ManagementReadFailure.vue';
 import { desktopVersionLabel, desktopHost } from '../../service/desktop-host.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
@@ -246,6 +246,8 @@ async function confirmLogout(): Promise<void> {
   }
   emit('logout');
 }
+const appShortcuts = useAppShortcuts();
+const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.binding) ?? []);
 </script>
 
 <template>
@@ -541,7 +543,17 @@ async function confirmLogout(): Promise<void> {
         {{ translate('generated.settingsContent.theFollowingShortcutsAreAvailableInThe') }}
       </p>
       <p class="account-summary">{{ translate('keyboardShortcuts.platformHint') }}</p>
-      <AppShortcutSettings />
+      <section v-if="assigned.length" class="shortcut-group" aria-labelledby="shortcut-apps">
+        <h3 id="shortcut-apps">{{ translate('keyboardShortcuts.apps') }}</h3>
+        <dl class="shortcut-list">
+          <div v-for="row in assigned" :key="row.id">
+            <dt>
+              <kbd>{{ row.binding?.key }}</kbd>
+            </dt>
+            <dd>{{ row.name }} · {{ row.status }}</dd>
+          </div>
+        </dl>
+      </section>
       <section class="shortcut-group" aria-labelledby="shortcut-workspace">
         <h3 id="shortcut-workspace">{{ translate('shortcutGroups.workspace') }}</h3>
         <dl class="shortcut-list">

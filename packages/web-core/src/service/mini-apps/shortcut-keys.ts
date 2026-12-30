@@ -9,9 +9,10 @@ import { translate as t } from '../locale-preference-service.js';
 
 // A deliberately small common alphabet avoids layout-dependent punctuation and bare typing.
 export function parseChord(value: string): ConsoleShortcutKey | undefined {
-  if (!/^(Ctrl\+Alt\+(Shift\+)?|Ctrl\+Shift\+|Alt\+Shift\+)[A-Z]$/.test(value)) return;
+  if (!/^(Ctrl\+Alt\+(Shift\+)?|Ctrl\+Shift\+|Alt\+Shift\+)[A-Z0-9]$/.test(value)) return;
   return {
     key: value.slice(-1).toLowerCase(),
+    ...(/[0-9]$/.test(value) ? { code: 'Digit' + value.slice(-1) } : {}),
     ctrl: value.includes('Ctrl+'),
     alt: value.includes('Alt+'),
     shift: value.includes('Shift+')
@@ -24,7 +25,8 @@ export function chord(e: KeyboardEvent) {
     (e.ctrlKey ? 'Ctrl+' : '') +
     (e.altKey ? 'Alt+' : '') +
     (e.shiftKey ? 'Shift+' : '') +
-    e.key.toUpperCase();
+    // Shift changes the printed symbol but not the number-row virtual key.
+    (/^Digit[0-9]$/.test(e.code) ? e.code.slice(-1) : e.key.toUpperCase());
   return parseChord(value) ? value : undefined;
 }
 export function conflict(value: string) {
@@ -50,7 +52,5 @@ export function conflict(value: string) {
   if (matches(workspaceKeys.close)) return t('keyboardShortcuts.closeAllWorkspaceTabs');
   if ([...Object.values(workspaceKeys), ...Object.values(fileKeys)].some(matches))
     return t('shortcutGroups.workspace');
-  if (/^Ctrl\+Shift\+[ABCDIJLMNPRSTUW]$/.test(value) || value === 'Ctrl+Alt+Shift+W')
-    return t('keyboardShortcuts.reserved');
   return '';
 }

@@ -8,8 +8,7 @@ export function validBinding(b: Binding) {
     !!b &&
     typeof b.separate === 'boolean' &&
     typeof b.key === 'string' &&
-    /^(Ctrl\+Alt\+(Shift\+)?|Ctrl\+Shift\+|Alt\+Shift\+)[A-Z]$/.test(b.key) &&
-    !/^Ctrl\+Shift\+[ABCDIJLMNPRSTUW]$/.test(b.key)
+    /^(Ctrl\+Alt\+(Shift\+)?|Ctrl\+Shift\+|Alt\+Shift\+)[A-Z0-9]$/.test(b.key)
   );
 }
 // Separate bindings are written only after a native grant. Never deserialize registration state.

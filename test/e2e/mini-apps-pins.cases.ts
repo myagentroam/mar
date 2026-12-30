@@ -15,11 +15,11 @@ async function withPinnedWidgets(
   page: import('@playwright/test').Page,
   owner: { origin: string; headers: () => Promise<Record<string, string>> },
   names: string[],
-  run: () => Promise<void>
+  run: (published: { appId: string; draftSnapshotId: string }[]) => Promise<void>
 ) {
   const api = '/api/experimental/apps';
   const headers = await owner.headers();
-  const ids: string[] = [];
+  const published: { appId: string; draftSnapshotId: string }[] = [];
   try {
     for (const [pinOrder, name] of names.entries()) {
       const saved = await page.request.post(api + '?creationId=' + randomUUID(), {
@@ -34,7 +34,7 @@ async function withPinnedWidgets(
       });
       expect(saved.ok()).toBe(true);
       const { appId, draftSnapshotId } = await saved.json();
-      ids.push(appId);
+      published.push({ appId, draftSnapshotId });
       expect(
         (
           await page.request.post(api + '/' + appId + '/publish', {
@@ -53,73 +53,142 @@ async function withPinnedWidgets(
       ).toBe(true);
     }
     await page.goto(owner.origin + '/console');
-    await run();
+    await run(published);
   } finally {
     // Loading the console refreshes the session's CSRF token.
     const cleanupHeaders = await owner.headers();
-    for (const id of ids) {
-      const response = await page.request.delete(api + '/' + id, { headers: cleanupHeaders });
+    for (const { appId } of published) {
+      const response = await page.request.delete(api + '/' + appId, { headers: cleanupHeaders });
       expect(response.status()).toBe(204);
     }
   }
+}
+async function shortcutDialog(
+  page: import('@playwright/test').Page,
+  name: string,
+  current?: string
+) {
+  await page
+    .locator('.activity-rail')
+    .getByRole('button', { name: 'MAR 应用', exact: true })
+    .click();
+  await page
+    .locator('.mini-app-launcher .mini-app-tile')
+    .filter({ hasText: name })
+    .first()
+    .click({ button: 'right' });
+  const menu = page.getByRole('menuitem', { name: '设置快捷键' });
+  await expect(menu).toHaveText('设置快捷键');
+  await menu.click();
+  const dialog = page.getByRole('dialog', { name: '设置快捷键' });
+  await expect(dialog).toContainText(name);
+  if (current) await expect(dialog.getByRole('button', { name: current })).toBeVisible();
+  return dialog;
+}
+async function shortcutList(page: import('@playwright/test').Page) {
+  await page.locator('.activity-rail').getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
+  return page.locator('section[aria-labelledby="shortcut-apps"]');
 }
 test('MAR application shortcut follows the selected entry and survives a reload', async ({
   page,
   owner
 }) => {
   await withPinnedWidgets(page, owner, ['Keyboard sample', 'Another sample'], async () => {
-    await page
-      .locator('.activity-rail')
-      .getByRole('button', { name: 'MAR 应用', exact: true })
-      .click();
-    await page
-      .locator('.mini-app-launcher .mini-app-tile')
-      .filter({ hasText: 'Keyboard sample' })
-      .first()
-      .click({ button: 'right' });
-    await page.getByRole('menuitem', { name: '设置快捷键' }).click();
-    const row = page.getByRole('group', { name: 'Keyboard sample' });
+    const row = await shortcutDialog(page, 'Keyboard sample');
     await row.getByRole('button', { name: '设置快捷键' }).click();
     await page.keyboard.press('Control+Shift+F');
     await expect(row.getByRole('alert')).toBeVisible();
-    await page.keyboard.press('Control+Alt+N');
+    await page.keyboard.press('Control+Shift+5');
+    await expect(row.getByRole('button', { name: 'Ctrl+Shift+5' })).toBeVisible();
     await row.getByRole('button', { name: '保存' }).click();
-    await expect(row.getByRole('status')).toContainText('Ctrl+Alt+N');
-    const second = page.getByRole('group', { name: 'Another sample' });
+    await expect(row).toBeHidden();
+    const second = await shortcutDialog(page, 'Another sample');
     await second.getByRole('button', { name: '设置快捷键' }).click();
     await page.keyboard.press('Escape');
-    await expect(second.getByRole('button', { name: '保存' })).toHaveCount(0);
+    await expect(second.getByRole('button', { name: '保存' })).toBeDisabled();
     await second.getByRole('button', { name: '设置快捷键' }).click();
-    await page.keyboard.press('Control+Alt+N');
+    await page.keyboard.press('Control+Shift+5');
     await second.getByRole('button', { name: '保存' }).click();
     await expect(second.getByRole('alert')).toContainText('Keyboard sample');
     await second.getByRole('button', { name: '取消' }).click();
     await page.reload();
-    await page.getByRole('button', { name: '快捷键', exact: true }).click();
-    await expect(row.getByRole('status')).toContainText('Ctrl+Alt+N');
-    await page.keyboard.press('Control+Alt+N');
+    const list = await shortcutList(page);
+    await expect(list).toContainText('Ctrl+Shift+5');
+    await expect(list).not.toContainText('Another sample');
+    await expect(list.getByRole('button')).toHaveCount(0);
+    await page.keyboard.press('Control+Shift+5');
     await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
       'Keyboard sample'
     );
     await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
+    await shortcutDialog(page, 'Keyboard sample', 'Ctrl+Shift+5');
+    await row.getByRole('button', { name: 'Ctrl+Shift+5' }).click();
+    await page.keyboard.press('Control+Shift+T');
     await row.getByText('独立打开').click();
     await row.getByRole('button', { name: '保存' }).click();
+    await expect(row).toBeHidden();
     const opened = page.context().waitForEvent('page');
-    await page.keyboard.press('Control+Alt+N');
+    await page.keyboard.press('Control+Shift+T');
     const child = await opened;
     await expect(child).toHaveURL(/\/apps\/[^/]+\/$/);
     expect(await child.evaluate(() => window.opener === null)).toBe(true);
     await child.close();
     const peer = await page.context().newPage();
     await peer.goto(owner.origin + '/console');
-    await peer.locator('.activity-rail').getByRole('button', { name: '设置', exact: true }).click();
-    await peer.getByRole('button', { name: '快捷键', exact: true }).click();
-    const mirrored = peer.getByRole('group', { name: 'Keyboard sample' }).getByRole('status');
-    await expect(mirrored).toContainText('Ctrl+Alt+N');
-    await row.getByRole('button', { name: '清除' }).click();
-    await expect(mirrored).toContainText('未设置');
+    const mirrored = await shortcutList(peer);
+    await expect(mirrored).toContainText('Ctrl+Shift+T');
+    await shortcutDialog(page, 'Keyboard sample', 'Ctrl+Shift+T');
+    await row.getByRole('button', { name: '清除快捷键' }).click();
+    // A pending clear must not remove a replacement committed in another tab.
+    const peerDialog = await shortcutDialog(peer, 'Keyboard sample', 'Ctrl+Shift+T');
+    await peerDialog.getByRole('button', { name: 'Ctrl+Shift+T' }).click();
+    await peer.keyboard.press('Control+Alt+N');
+    await peerDialog.getByRole('button', { name: '保存' }).click();
+    await expect(row.getByRole('alert')).toContainText('快捷键已更新');
+    await expect(row.getByRole('button', { name: 'Ctrl+Alt+N' })).toBeVisible();
+    await expect(row.getByRole('button', { name: '保存' })).toBeDisabled();
+    await row.getByRole('button', { name: '清除快捷键' }).click();
+    await row.getByRole('button', { name: '保存' }).click();
+    await expect(mirrored).toHaveCount(0);
     await peer.close();
-    await expect(row.getByRole('status')).toContainText('未设置');
+    await expect(list).toHaveCount(0);
+  });
+});
+test('MAR application shortcut follows a single remaining surface during editing', async ({
+  page,
+  owner
+}) => {
+  await withPinnedWidgets(page, owner, ['Surface sample'], async (published) => {
+    const { appId, draftSnapshotId } = published[0]!;
+    const row = await shortcutDialog(page, 'Surface sample');
+    await row.getByRole('button', { name: '设置快捷键' }).click();
+    await page.keyboard.press('Control+Alt+N');
+    await expect(row.getByText('独立打开')).toBeVisible();
+    const app = '/api/experimental/apps/' + appId;
+    const next = await page.request.post(
+      app + '/snapshots?expectedDraftSnapshotId=' + draftSnapshotId,
+      {
+        headers: { ...(await owner.headers()), 'content-type': 'application/zip' },
+        data: zip([
+          ['index.html', 'Surface sample'],
+          ['app.json', JSON.stringify({ name: 'Surface sample', app: { entry: 'index.html' } })]
+        ])
+      }
+    );
+    expect(next.ok()).toBe(true);
+    const release = await page.request.post(app + '/publish', {
+      headers: await owner.headers(),
+      data: {
+        snapshotId: (await next.json()).draftSnapshotId,
+        expectedPublishedSnapshotId: draftSnapshotId
+      }
+    });
+    expect(release.ok()).toBe(true);
+    await expect(row.getByText('独立打开')).toHaveCount(0);
+    await row.getByRole('button', { name: '保存' }).click();
+    await expect(row).toBeHidden();
+    await expect(await shortcutList(page)).toContainText('仅工作台内打开独立页');
   });
 });
 test('MAR application shortcut bootstrap suspends the desktop until identity is known', async ({
@@ -185,13 +254,12 @@ test('MAR application shortcut bootstrap suspends the desktop until identity is 
     await page.reload();
     await expect.poll(events).toContain('ready');
     expect(await events()).not.toContain('logout');
-    await page.locator('.activity-rail').getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByRole('button', { name: '快捷键', exact: true }).click();
-    const row = page.getByRole('group', { name: 'Identity sample' });
+    const row = await shortcutDialog(page, 'Identity sample');
     await row.getByRole('button', { name: '设置快捷键' }).click();
     await page.keyboard.press('Control+Alt+N');
     await row.getByText('独立打开').click();
     await row.getByRole('button', { name: '保存' }).click();
+    await shortcutDialog(page, 'Identity sample', 'Ctrl+Alt+N');
     await expect(row.getByRole('status')).toContainText('将自动重试');
     await row.getByRole('button', { name: '重试' }).click();
     await expect(row.getByRole('status')).toContainText('全局已生效');
