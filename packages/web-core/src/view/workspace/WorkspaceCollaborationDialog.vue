@@ -351,7 +351,9 @@ function time(at: number) {
               <h3 v-if="messageSession" ref="messageHeading" class="message-title" tabindex="-1">
                 {{ messageSession.title }}
               </h3>
-              <small v-if="messageModel" class="message-model">{{ messageModel }}</small>
+              <MarTag v-if="messageModel" class="message-model" type="info" effect="plain">{{
+                messageModel
+              }}</MarTag>
               <small v-if="message?.kind === 'message' && message.at !== undefined">
                 {{ time(message.at) }}
               </small>
@@ -547,8 +549,9 @@ function time(at: number) {
   margin-block-end: 0.75rem;
 }
 .message-model {
-  display: block;
-  margin-block-start: 0.25rem;
+  display: flex;
+  inline-size: fit-content;
+  margin-block: 0.25rem;
 }
 .message-heading:empty {
   display: none;

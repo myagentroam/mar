@@ -250,7 +250,11 @@ const Fixture = defineComponent({
                 {
                   runner: 'mar-agent',
                   models: [
-                    { id: 'model-astra', label: 'GPT-6.3-Astra', supportedEfforts: ['medium'] }
+                    {
+                      id: 'model-astra',
+                      label: query.get('modelLabel') ?? 'GPT-6.3-Astra',
+                      supportedEfforts: ['medium']
+                    }
                   ]
                 }
               ],

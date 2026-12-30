@@ -224,7 +224,11 @@ test('opens on the entry reply, switches to a dashed edge board, and returns to 
   await expect(messages.getByText('关键用例全部通过', { exact: true })).toBeVisible();
   await expect(messages.getByText(/旧回复|不应显示的工具结果/)).toHaveCount(0);
   expect(reads).toEqual(['release-current']);
-  await expect(messages.getByText('GPT-6.3-Astra Medium', { exact: true })).toBeVisible();
+  const model = messages.locator('.message-model');
+  await expect(model).toBeVisible();
+  await expect(model).toHaveText('GPT-6.3-Astra Medium');
+  await expect(model).toHaveAttribute('data-type', 'info');
+  await expect(model).toHaveAttribute('data-effect', 'plain');
   const fitted = await scale.innerText();
   expect(Number.parseInt(fitted)).toBeLessThanOrEqual(100);
   const panel = dialog.locator('.mar-ui-dialog');
@@ -279,6 +283,33 @@ test('opens on the entry reply, switches to a dashed edge board, and returns to 
   await entry.click();
   await expect(messageMode).toBeChecked();
   await expect(messages.getByText('关键用例全部通过', { exact: true })).toBeVisible();
+});
+
+test('wraps the model tag at 320px and clears it for a session without a model', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  const name = 'LongModelName'.repeat(6);
+  await page.goto(
+    `${fixture.url}collaboration-network.html?theme=daylight&compact&modelLabel=${name}`
+  );
+  await page.getByRole('button', { name: '查看协作网络' }).click();
+  const messages = page.getByRole('region', { name: '最近消息' });
+  const model = messages.locator('.message-model');
+  await expect(model).toHaveText(`${name} Medium`);
+  await expect(model).toBeVisible();
+  expect(
+    await model.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth &&
+        el.scrollHeight <= el.clientHeight &&
+        el.clientHeight > parseFloat(getComputedStyle(el).lineHeight) * 2
+    )
+  ).toBe(true);
+  expect(await messages.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: '发布计划', exact: true }).press('Enter');
+  await expect(messages.getByRole('heading', { name: '发布计划' })).toBeVisible();
+  await expect(model).toHaveCount(0);
 });
 
 test('renders the latest reply without workspace file or image actions the inspector cannot perform', async ({
