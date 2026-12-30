@@ -13,7 +13,6 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     { key: string; fire: () => void; done?: (ok: boolean) => void }
   >();
   // Keep writes ordered until the adapter owns stdin and its message queue exists.
-  let stage = 'launch';
   let pending: string[] | undefined;
   function send(worker: ChildProcessWithoutNullStreams, line: string) {
     if (pending) pending.push(line);
@@ -28,7 +27,7 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     return setTimeout(() => {
       if (worker === child) {
         dispose();
-        lost(pending ? 'startup timeout: ' + stage : 'response timeout');
+        lost(pending ? 'startup timeout' : 'response timeout');
       }
     }, 10000);
   }
@@ -40,7 +39,9 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
       'v1.0',
       'powershell.exe'
     );
-    const script = readFileSync(join(resources, 'app-keys.ps1'), 'utf8');
+    const assembly = readFileSync(join(resources, 'app-keys.dll')).toString('base64');
+    const script =
+      "$ErrorActionPreference='Stop';[void][Reflection.Assembly]::Load([Convert]::FromBase64String($env:MAR_DESKTOP_KEYS));[AppKeys]::Run([uint32]$env:MAR_DESKTOP_PID)";
     const worker = spawn(
       exe,
       [
@@ -57,11 +58,11 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
           TEMP: process.env.TEMP,
           TMP: process.env.TMP,
           PATH: process.env.PATH,
+          MAR_DESKTOP_KEYS: assembly,
           MAR_DESKTOP_PID: String(process.pid)
         }
       }
     );
-    stage = 'launch';
     pending = [];
     function failed() {
       if (child !== worker) return;
@@ -78,10 +79,6 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     worker.stderr.resume();
     createInterface({ input: worker.stdout }).on('line', (line) => {
       if (worker !== child) return;
-      if (line === 'compiling' || line === 'initializing') {
-        stage = line;
-        return;
-      }
       if (line === 'ready' && pending) {
         const queued = pending;
         pending = undefined;

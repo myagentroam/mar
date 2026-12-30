@@ -1,3 +1,4 @@
+import { buildKeys } from './build-keys.mjs';
 import { iconShapes } from '@myagentroam/mar-ui/icon-shapes';
 import { build } from 'esbuild';
 import { build as buildLocalPage } from 'vite';
@@ -5,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 await mkdir('dist', { recursive: true });
-await copyFile('src/main/app-keys.ps1', 'dist/app-keys.ps1');
+if (process.platform === 'win32') buildKeys('dist');
 await rm('dist/first-paint.cjs', { force: true });
 for (const ext of ['html', 'css']) await rm('dist/frame.' + ext, { force: true });
 await build({

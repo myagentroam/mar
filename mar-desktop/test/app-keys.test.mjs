@@ -1,3 +1,4 @@
+import { buildKeys } from '../scripts/build-keys.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -127,11 +128,11 @@ test(
   { skip: process.platform !== 'win32' },
   async (t) => {
     const { windowsKeys } = await import('../src/main/windows-keys.ts');
+    const directory = mkdtempSync(join(tmpdir(), 'mar-keys-'));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    buildKeys(directory);
     const create = () =>
-      windowsKeys(
-        (reason) => assert.fail('adapter exited unexpectedly: ' + reason),
-        join(import.meta.dirname, '../src/main')
-      );
+      windowsKeys((reason) => assert.fail('adapter exited unexpectedly: ' + reason), directory);
     const first = create(),
       second = create();
     t.after(() => {
