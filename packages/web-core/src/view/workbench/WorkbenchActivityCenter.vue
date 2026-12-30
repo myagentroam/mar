@@ -2,9 +2,11 @@
 import '../session/session-markers.css';
 import { getMarDialogLayer } from '@myagentroam/mar-ui/dialog';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { activeUpload, downloads } from '../../service/mobile-file-transfer.js';
+import NotificationPreviewStack from './NotificationPreviewStack.vue';
+import { notificationUnreadKind } from '../../util/notification-unread.js';
 import WorkbenchActivityPanel from './WorkbenchActivityPanel.vue';
 import WorkbenchNotificationList from './WorkbenchNotificationList.vue';
 import type {
@@ -46,9 +48,9 @@ const transferCount = computed(
 const trigger = ref<HTMLElement>();
 const desktopOpen = ref(false);
 const page = ref<'recent-sessions' | 'notifications'>('recent-sessions');
-const previewId = ref<string>();
-const previewVisible = ref(false);
-let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+// Keep only delivery order and deadlines here. The service owns content and read state.
+const previewIds = ref<string[]>([]);
+const deadlines = new Map<string, ReturnType<typeof setTimeout>>();
 const open = computed({
   get: () => (props.mobileMode ? props.mobileOpen === true : desktopOpen.value),
   set: (value: boolean) => {
@@ -56,21 +58,13 @@ const open = computed({
     else desktopOpen.value = value;
   }
 });
+const previewVisible = computed(
+  () => !open.value && !props.previewSuppressed && previewIds.value.length > 0
+);
 // Recreate the native popover on owner changes: moving an open popover hides it.
 const previewLayer = computed(() =>
-  previewId.value !== undefined && typeof document !== 'undefined'
-    ? getMarDialogLayer(document)
-    : undefined
+  previewVisible.value && typeof document !== 'undefined' ? getMarDialogLayer(document) : undefined
 );
-const popoverOpen = computed({
-  get: () => previewVisible.value || (!props.mobileMode && open.value),
-  set: (value: boolean) => {
-    if (!value) {
-      dismissPreview();
-      if (!props.mobileMode) open.value = false;
-    }
-  }
-});
 const activeRuns = computed(() =>
   props.service.recentRuns.value.filter(
     (run) => run.sessionGroup !== 'CHILD' && activeRecentRunStatus(run.status)
@@ -85,24 +79,46 @@ const entryDescription = computed(() =>
     translate('activityCenter.unreadCount', { count: props.service.unreadCount.value })
   ].join(', ')
 );
-function dismissPreview(): void {
-  if (dismissTimer !== undefined) clearTimeout(dismissTimer);
-  dismissTimer = undefined;
-  // Retain the preview identity while the popover finishes its leave transition.
-  previewVisible.value = false;
+function dismissPreview(id: string): void {
+  clearTimeout(deadlines.get(id));
+  deadlines.delete(id);
+  previewIds.value = previewIds.value.filter((entry) => entry !== id);
+}
+async function closePreview(id: string, focused?: Element): Promise<void> {
+  const stack = focused?.closest('.activity-preview');
+  const selector = '.preview-row:not([inert])';
+  const row = focused?.closest(selector);
+  // An older preview can refill the top slot, so the old index is not a stable focus target.
+  const before = stack ? Array.from(stack.querySelectorAll(selector)) : [];
+  const index = row ? before.indexOf(row) : -1;
+  dismissPreview(id);
+  if (!stack || index < 0) return;
+  await nextTick();
+  const rows = stack.isConnected ? Array.from(stack.querySelectorAll(selector)) : [];
+  const adjacent = [before[index + 1], before[index - 1]].find(
+    (candidate) => candidate && rows.includes(candidate)
+  );
+  const next = (adjacent ?? rows.at(-1))?.querySelector<HTMLButtonElement>(
+    '.notification-preview-close'
+  );
+  (next ?? trigger.value?.querySelector('button'))?.focus({ preventScroll: true });
 }
 function showPreview(id: string): void {
-  dismissPreview();
-  previewId.value = id;
-  dismissTimer = setTimeout(dismissPreview, 8_000);
-  previewVisible.value = true;
+  const item = props.service.notifications.value.find((entry) => entry.id === id);
+  if (!item || deadlines.has(id)) return;
+  const lifetime = notificationUnreadKind(item) === 'unread' ? 8000 : Infinity;
+  const delay = Math.min(lifetime, item.expiresAt - Date.now());
+  if (delay <= 0) return;
+  deadlines.set(
+    id,
+    setTimeout(() => dismissPreview(id), delay)
+  );
+  previewIds.value.push(id);
 }
 watch(
   open,
   (visible) => {
-    dismissPreview();
     if (!visible) return;
-    previewId.value = undefined;
     page.value =
       props.service.unreadCount.value > 0 || transferCount.value > 0
         ? 'notifications'
@@ -117,7 +133,9 @@ watch(
     if (open.value || props.previewSuppressed) return;
     const id = props.service.previewNotificationId.value;
     if (id !== undefined) showPreview(id);
-  }
+  },
+  // A single snapshot may confirm several creations before the next render.
+  { flush: 'sync' }
 );
 watch(
   [() => props.service.webUpdatePreviewId.value, open, page, () => props.previewSuppressed],
@@ -128,31 +146,28 @@ watch(
   { immediate: true, flush: 'post' }
 );
 watch(
-  () => props.previewSuppressed,
-  (suppressed) => {
-    if (suppressed) dismissPreview();
-  }
-);
-watch(
   () => props.service.notifications.value,
   (notifications) => {
-    if (previewId.value !== undefined && !notifications.some((item) => item.id === previewId.value))
-      dismissPreview();
+    if (!previewIds.value.length) return;
+    const current = new Map(notifications.map((item) => [item.id, item]));
+    for (const id of previewIds.value) {
+      const item = current.get(id);
+      if (!item || (item.source === 'server' && item.read) || item.expiresAt <= Date.now())
+        dismissPreview(id);
+    }
   }
 );
 watch(
   () => props.mobileMode,
   () => {
     desktopOpen.value = false;
-    dismissPreview();
   }
 );
 function toggle(): void {
-  dismissPreview();
   open.value = !open.value;
 }
 function selectNotification(notification: WorkbenchNotification): void {
-  dismissPreview();
+  dismissPreview(notification.id);
   open.value = false;
   emit('openNotification', notification);
 }
@@ -179,15 +194,19 @@ onMounted(() => {
     priority: 110,
     scope: 'overlay',
     keys: [{ key: 'Escape' }],
-    when: () => popoverOpen.value,
-    execute: () => {
-      popoverOpen.value = false;
+    when: () => previewVisible.value || (!props.mobileMode && open.value),
+    execute: (event) => {
+      if (previewVisible.value) {
+        const focused = event.target instanceof Element ? event.target : undefined;
+        const id = focused?.closest<HTMLElement>('.preview-row')?.dataset.previewId;
+        void closePreview(id ?? previewIds.value.at(-1)!, focused);
+      } else open.value = false;
       return 'HANDLED';
     }
   });
 });
 onBeforeUnmount(() => {
-  dismissPreview();
+  for (const timer of deadlines.values()) clearTimeout(timer);
   unregisterShortcut?.();
   unregisterEscape?.();
 });
@@ -226,43 +245,79 @@ onBeforeUnmount(() => {
       :disabled="!previewLayer"
     >
       <MarPopover
-        v-if="trigger"
-        v-model:visible="popoverOpen"
+        v-if="trigger && previewVisible"
+        :visible="true"
+        :outside-dismiss="false"
+        @update:visible="!$event && dismissPreview(previewIds.at(-1)!)"
         :virtual-ref="trigger"
         trigger="click"
         :hide-after="0"
         :placement="mobileMode ? 'bottom-start' : 'right-start'"
         width="min(390px, calc(100vw - 16px))"
-        :show-arrow="!mobileMode && previewId !== undefined"
-        popper-class="workbench-activity-popover mar-content-popover"
+        :show-arrow="!mobileMode && previewIds.length === 1"
+        :popper-class="
+          !mobileMode && previewIds.length > 1
+            ? 'workbench-activity-popover workbench-preview-cards'
+            : 'workbench-activity-popover mar-content-popover'
+        "
       >
-        <WorkbenchNotificationList
-          v-if="previewId !== undefined"
-          class="activity-preview"
-          :service="service"
-          :uploads="uploads"
-          :status-label="statusLabel"
-          :preview-id="previewId"
-          @open-notification="selectNotification"
-          @retry-upload="emit('retryUpload', $event)"
-          @cancel-upload="emit('cancelUpload', $event)"
-          @remove-upload="emit('removeUpload', $event)"
-        />
-        <WorkbenchActivityPanel
-          v-else-if="!mobileMode"
-          v-model:page="page"
-          :service="service"
-          :uploads="uploads"
-          :status-label="statusLabel"
-          :mobile-mode="false"
-          @open-recent-run="selectRun"
-          @open-notification="selectNotification"
-          @retry-upload="emit('retryUpload', $event)"
-          @cancel-upload="emit('cancelUpload', $event)"
-          @remove-upload="emit('removeUpload', $event)"
-        />
+        <NotificationPreviewStack
+          :ids="previewIds"
+          :mobile="mobileMode"
+          @dismiss="dismissPreview"
+          v-slot="{ id }"
+        >
+          <WorkbenchNotificationList
+            :service="service"
+            :uploads="uploads"
+            :status-label="statusLabel"
+            :preview-id="id"
+            @open-notification="selectNotification"
+            @retry-upload="emit('retryUpload', $event)"
+            @cancel-upload="emit('cancelUpload', $event)"
+          >
+            <template #previewClose>
+              <button
+                class="mar-icon-button mar-icon-action mar-icon-action--inline notification-preview-close"
+                type="button"
+                v-tooltip="translate('activityCenter.closePreview')"
+                :aria-label="translate('activityCenter.closePreview')"
+                @click="
+                  closePreview(
+                    id,
+                    $event.detail === 0 ? ($event.currentTarget as Element) : undefined
+                  )
+                "
+              >
+                <MarIcon name="close" /></button
+            ></template>
+          </WorkbenchNotificationList>
+        </NotificationPreviewStack>
       </MarPopover>
     </Teleport>
+    <MarPopover
+      v-if="trigger && !mobileMode"
+      v-model:visible="desktopOpen"
+      :virtual-ref="trigger"
+      trigger="click"
+      :hide-after="0"
+      placement="right-start"
+      width="min(390px, calc(100vw - 16px))"
+      popper-class="workbench-activity-popover mar-content-popover"
+    >
+      <WorkbenchActivityPanel
+        v-model:page="page"
+        :service="service"
+        :uploads="uploads"
+        :status-label="statusLabel"
+        :mobile-mode="false"
+        @open-recent-run="selectRun"
+        @open-notification="selectNotification"
+        @retry-upload="emit('retryUpload', $event)"
+        @cancel-upload="emit('cancelUpload', $event)"
+        @remove-upload="emit('removeUpload', $event)"
+      />
+    </MarPopover>
     <Teleport
       v-if="mobileMode && (mobilePresented ?? open) && mobilePanelTarget"
       :to="mobilePanelTarget"
@@ -358,15 +413,22 @@ onBeforeUnmount(() => {
 .mobile-mode .activity-center-trigger .mar-icon {
   font-size: 22px;
 }
-.activity-preview {
-  max-height: min(24rem, calc(100dvh - var(--mar-sidebar-header-height) - 1rem));
-  border-radius: inherit;
-  overflow: hidden;
-}
 :global(.workbench-activity-popover.mar-ui-popover) {
   --mar-ui-popup-padding: 0;
 }
 :global(.workbench-activity-popover > .mar-ui-popup__content) {
   overflow: visible;
+}
+.notification-preview-close {
+  align-self: start;
+  min-width: 28px;
+  min-height: 28px;
+  margin-block-start: -4px;
+}
+@media (pointer: coarse) {
+  .notification-preview-close {
+    min-width: 36px;
+    min-height: 36px;
+  }
 }
 </style>

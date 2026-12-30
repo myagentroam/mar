@@ -1,5 +1,6 @@
 export const notificationsEnUS = {
   activityCenter: {
+    closePreview: 'Close notification preview',
     downloading: 'Downloading',
     sent: 'Transfer complete',
     share: 'Share',

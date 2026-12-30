@@ -1,5 +1,6 @@
 export const notificationsZhCN = {
   activityCenter: {
+    closePreview: '关闭通知预览',
     downloading: '正在下载',
     sent: '传输完成',
     share: '分享',

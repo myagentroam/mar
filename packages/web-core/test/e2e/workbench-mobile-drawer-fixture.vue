@@ -108,6 +108,21 @@ const mixedRuns = [
 });
 let notificationsRead = params.has('read');
 let priorityNotificationRead = false;
+const previews: (typeof notification & { label?: string })[] = [];
+function addPreview(kind: string, title: string, message: string, label?: string) {
+  const id = 'preview-' + previews.length;
+  const item = {
+    ...notification,
+    id,
+    kind,
+    title,
+    message,
+    label,
+    target: { ...notification.target, sessionId: id }
+  };
+  previews.unshift(item);
+  service.projectServerMessage({ type: 'notification.created', notification: item });
+}
 let runPreview: typeof notification | undefined;
 const longNotification = params.has('long-notification');
 const priorityNotification =
@@ -147,6 +162,7 @@ const service = createWorkbenchNotificationService(ref('fixture-user'), {
     if (path === '/api/notifications/read-all' && init?.method === 'POST') notificationsRead = true;
     return {
       notifications: [
+        ...previews.map((item) => ({ ...item, read: notificationsRead })),
         ...(runPreview ? [{ ...runPreview, read: notificationsRead }] : []),
         ...(priorityNotification
           ? [{ ...priorityNotification, read: notificationsRead || priorityNotificationRead }]
@@ -529,6 +545,27 @@ onBeforeUnmount(() => {
           "
         >
           Load remote resources
+        </button>
+      </template>
+      <template v-if="params.has('stack')">
+        <button
+          @click="addPreview('agent', '发布检查', '发现两项阻塞问题，请查看检查结果。', 'urgent')"
+        >
+          Urgent preview
+        </button>
+        <button @click="addPreview('approval', '工作台：更新依赖', '需要审批，点击打开会话。')">
+          Approval preview
+        </button>
+        <button @click="addPreview('run', '工作台：导出报告', '任务已完成，点击查看报告。')">
+          Ordinary preview
+        </button>
+        <button
+          @click="
+            addPreview('agent', '设计评审', '新版首页已准备好，请查看。', 'review_requested');
+            addPreview('user-input', '工作台：整理文档', '需要你选择文档的输出格式。');
+          "
+        >
+          Batch previews
         </button>
       </template>
       <input aria-label="Background input" />

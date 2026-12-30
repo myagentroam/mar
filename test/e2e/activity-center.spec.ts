@@ -6,6 +6,7 @@ import { startCustomThemeFixture } from './support/custom-theme-vite.js';
 // @test-covers packages/mar-ui/components/tabs/MarTabsHeader.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchActivityCenter.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchNotificationList.vue
+// @test-covers packages/web-core/src/view/workbench/NotificationPreviewStack.vue
 // @test-covers packages/web-core/src/view/workbench/WorkbenchRecentSessionList.vue
 // @test-covers packages/web-core/src/view/workbench/activity-list.css
 // @test-covers packages/web-core/src/view/session/session-markers.css
@@ -529,13 +530,14 @@ test.describe('Activity list feedback with a mouse', () => {
       const deleteLabel = `Delete notification ${title}`;
       const previewRow = page.locator('.activity-preview:visible li').filter({ hasText: title });
       const previewRemove = previewRow.getByRole('button', {
-        name: deleteLabel,
+        name: 'Close notification preview',
         exact: true
       });
       const defaultBackground = 'rgba(0, 0, 0, 0)';
       await expect(previewRow).toHaveCSS('background-color', defaultBackground);
       await expect(previewRow).toHaveCSS('border-inline-start-width', '0px');
       await expect(previewRow.locator('.notification-unread-label')).toBeVisible();
+      await expect(previewRow.getByRole('button', { name: deleteLabel })).toHaveCount(0);
       await expect(previewRemove).toBeVisible();
       await previewRemove.hover();
       await expect(previewRow).not.toHaveCSS('background-color', defaultBackground);
@@ -1763,4 +1765,153 @@ test('Official Bot releases preview actions on unload without disabling the nati
   });
   await native.click();
   await expect(page.locator('output[aria-label="Opened target"]')).toHaveText('run-preview');
+});
+
+for (const width of [1100, 390]) {
+  test(`Preview stack keeps unread items after dismissal at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&empty-activity&stack`);
+    const send = async (name: string) =>
+      page
+        .getByRole('button', { name, exact: true })
+        .evaluate((button: HTMLButtonElement) => button.click());
+    const rows = page.locator('.activity-preview .preview-row:not([inert]) li:visible');
+    const count = page.locator('.activity-entry-count');
+    await send('Batch previews');
+    await expect(count).toHaveText('2');
+    await expect(rows).toHaveCount(width === 390 ? 1 : 2);
+    await expect(rows.last()).toHaveAttribute('data-notification-id', 'preview-1');
+    await send('Ordinary preview');
+    await expect(rows.last()).toHaveAttribute('data-notification-id', 'preview-2');
+    await expect(rows.last()).toHaveAttribute('data-notification-id', 'preview-1', {
+      timeout: 10000
+    });
+    if (width === 390) {
+      const box = (await page.locator('.activity-preview').boundingBox())!;
+      if (page.context().browser()?.browserType().name() === 'chromium') {
+        const touch = await page.context().newCDPSession(page);
+        for (const [type, x] of [
+          ['touchStart', 240],
+          ['touchMove', 185],
+          ['touchMove', 50],
+          ['touchEnd', 0]
+        ] as const) {
+          await touch.send('Input.dispatchTouchEvent', {
+            type,
+            touchPoints: x ? [{ x, y: box.y + 27 }] : []
+          });
+        }
+      } else {
+        await page.mouse.move(240, box.y + 27);
+        await page.mouse.down();
+        await page.mouse.move(50, box.y + 27, { steps: 5 });
+        await page.mouse.up();
+      }
+      await expect(page.locator('output[aria-label="Opened target"]')).toBeEmpty();
+    } else {
+      await page.setViewportSize({ width, height: 140 });
+      await expect(rows).toHaveCount(1);
+      await page.mouse.click(990, 100);
+      await expect(rows.first()).toHaveAttribute('data-notification-id', 'preview-1');
+      await rows.first().getByRole('button', { name: 'Close notification preview' }).click();
+    }
+    await expect(rows.first()).toHaveAttribute('data-notification-id', 'preview-0');
+    await rows.first().getByRole('button', { name: 'Close notification preview' }).press('Enter');
+    await expect(rows).toHaveCount(0);
+    await expect(page.locator('.activity-center-trigger')).toBeFocused();
+    await expect(count).toHaveText('3');
+    await page.setViewportSize({ width, height: 700 });
+    await page.locator('.activity-center-trigger').click();
+    await expect(page.locator('.workbench-activity-panel li.unread')).toHaveCount(3);
+  });
+}
+
+test('Preview stack resumes after the panel closes and clears on confirmed read', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&empty-activity&stack`);
+  const trigger = page.locator('.activity-center-trigger');
+  const rows = page.locator('.activity-preview li:visible');
+  for (const name of ['Urgent preview', 'Batch previews', 'Approval preview']) {
+    await page
+      .getByRole('button', { name, exact: true })
+      .evaluate((button: HTMLButtonElement) => button.click());
+  }
+  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveText([/发布检查/, /设计评审/, /整理文档/, /更新依赖/]);
+  const cards = page.locator('.activity-preview .preview-row:not([inert])');
+  await expect(cards.first()).toHaveCSS('border-radius', '12px');
+  await expect
+    .poll(() =>
+      cards.evaluateAll(
+        (nodes) => nodes[1]!.getBoundingClientRect().top - nodes[0]!.getBoundingClientRect().bottom
+      )
+    )
+    .toBeGreaterThanOrEqual(8);
+  await page.setViewportSize({ width: 1100, height: 265 });
+  await expect(rows).toHaveText([/设计评审/, /整理文档/, /更新依赖/]);
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await expect(rows).toHaveCount(4);
+  await trigger.click();
+  await expect(rows).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveCount(4);
+  const close = rows.nth(1).getByRole('button', { name: 'Close notification preview' });
+  await close.press('Escape');
+  await expect(rows).toHaveText([/发布检查/, /整理文档/, /更新依赖/]);
+  await expect(rows).toHaveCount(3);
+  await expect(close).toBeFocused();
+  await page.setViewportSize({ width: 1100, height: 210 });
+  await expect(rows).toHaveText([/整理文档/, /更新依赖/]);
+  await rows.last().getByRole('button', { name: 'Close notification preview' }).click();
+  await expect(rows).toHaveText([/发布检查/, /整理文档/]);
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await trigger.click();
+  await page.locator('.workbench-notification-mark-all').click();
+  await expect(page.locator('.activity-entry-count')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.workbench-activity-panel:visible')).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
+});
+
+test('Appending a preview only shifts existing cards when space runs out', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(`${fixture.url}workbench-mobile-drawer.html?locale=en-US&empty-activity&stack`);
+  const send = async (name: string) =>
+    page
+      .getByRole('button', { name, exact: true })
+      .evaluate((button: HTMLButtonElement) => button.click());
+  const cards = page.locator('.activity-preview .preview-row:not([inert])');
+  await send('Urgent preview');
+  await expect(cards).toHaveCount(1);
+  await send('Approval preview');
+  await expect(cards).toHaveCount(2);
+  expect(await cards.first().evaluate((row) => row.getAnimations().length)).toBe(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await send('Batch previews');
+  await expect(cards).toHaveCount(4);
+  expect(await cards.last().evaluate((row) => row.getAnimations().length)).toBe(0);
+});
+
+test('Keyboard dismissal keeps the next visible preview focused when older cards return', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1100, height: 210 });
+  await page.goto(fixture.url + 'workbench-mobile-drawer.html?locale=en-US&empty-activity&stack');
+  for (const name of ['Urgent preview', 'Batch previews']) {
+    await page
+      .getByRole('button', { name, exact: true })
+      .evaluate((button: HTMLButtonElement) => button.click());
+  }
+  const rows = page.locator('.activity-preview .preview-row:not([inert]) li');
+  await expect(rows).toHaveText([/设计评审/, /整理文档/]);
+  const close = { name: 'Close notification preview' };
+  await rows.first().getByRole('button', close).press('Enter');
+  await expect(rows).toHaveText([/发布检查/, /整理文档/]);
+  await expect(rows.last().getByRole('button', close)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(rows).toHaveText([/发布检查/]);
+  await expect(rows.first().getByRole('button', close)).toBeFocused();
 });

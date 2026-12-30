@@ -294,6 +294,7 @@ async function retrySnapshot(): Promise<void> {
                   translate('generated.workbenchNotificationCenter.retry')
                 }}</MarButton>
                 <MarButton
+                  v-if="previewId === undefined"
                   link
                   icon="close"
                   :aria-label="
@@ -302,6 +303,7 @@ async function retrySnapshot(): Promise<void> {
                   @click="dismissTransfer(task)"
                 />
               </template>
+              <slot v-if="previewId !== undefined" name="previewClose" />
             </div>
           </div>
           <div v-for="task in transferTasks" :key="task.id" class="workbench-notification-upload">
@@ -340,7 +342,10 @@ async function retrySnapshot(): Promise<void> {
                 }}
               </MarButton>
               <button
-                v-if="task.status === 'FAILED' || task.status === 'INTERRUPTED'"
+                v-if="
+                  previewId === undefined &&
+                  (task.status === 'FAILED' || task.status === 'INTERRUPTED')
+                "
                 type="button"
                 class="mar-icon-button mar-icon-action workbench-notification-delete"
                 v-tooltip="
@@ -357,9 +362,15 @@ async function retrySnapshot(): Promise<void> {
               >
                 <MarIcon name="delete" />
               </button>
-              <MarButton v-else class="mar-text-action" link @click="emit('cancelUpload', task)">
+              <MarButton
+                v-if="task.status !== 'FAILED' && task.status !== 'INTERRUPTED'"
+                class="mar-text-action"
+                link
+                @click="emit('cancelUpload', task)"
+              >
                 {{ translate('generated.workbenchNotificationCenter.cancel') }}
               </MarButton>
+              <slot v-if="previewId !== undefined" name="previewClose" />
             </div>
           </div>
         </section>
@@ -406,8 +417,9 @@ async function retrySnapshot(): Promise<void> {
                 notificationTime(notification.updatedAt)
               }}</time>
             </component>
+            <slot v-if="previewId !== undefined" name="previewClose" />
             <button
-              v-if="notification.kind !== 'web-update'"
+              v-else-if="notification.kind !== 'web-update'"
               class="mar-icon-button mar-icon-action mar-icon-action--inline workbench-notification-delete"
               v-tooltip="
                 translate('generated.workbenchNotificationCenter.deleteNotification', {
@@ -468,6 +480,11 @@ async function retrySnapshot(): Promise<void> {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.workbench-notification-content:not(.workbench-notification-content--panel)
+  .workbench-notification-section {
+  overflow: clip;
+  touch-action: inherit;
 }
 .workbench-notification-mark-all {
   flex: none;
@@ -582,16 +599,16 @@ async function retrySnapshot(): Promise<void> {
   min-width: 0;
   color: inherit;
 }
-.workbench-notification-content--panel li:not(.expanded) .workbench-notification-title > strong,
-.workbench-notification-content--panel li:not(.expanded) .workbench-notification-message {
+.workbench-notification-content li:not(.expanded) .workbench-notification-title > strong,
+.workbench-notification-content li:not(.expanded) .workbench-notification-message {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.workbench-notification-content--panel li:not(.expanded) .workbench-notification-title > strong {
+.workbench-notification-content li:not(.expanded) .workbench-notification-title > strong {
   -webkit-line-clamp: 2;
 }
-.workbench-notification-content--panel li:not(.expanded) .workbench-notification-message {
+.workbench-notification-content li:not(.expanded) .workbench-notification-message {
   -webkit-line-clamp: 3;
 }
 .workbench-notification-expand {
