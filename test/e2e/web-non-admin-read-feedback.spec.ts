@@ -954,52 +954,98 @@ test('App settings lock field and override actions until a failed save can be re
 });
 
 // @test-covers packages/web-core/src/view/mini-apps/MiniAppShares.vue
-test('A denied revocation closes both layers and refreshes sharing access once', async ({
-  page
-}) => {
-  await setup(page, 1280);
-  const manifest = { name: 'Weekly report', app: { entry: 'index.html' } };
-  const app = {
-    appId: crypto.randomUUID(),
-    draft: manifest,
-    published: manifest,
-    enabled: true,
-    organizationId: null,
-    canShare: true,
-    canManage: false,
-    draftSnapshotId: 'version',
-    publishedSnapshotId: 'version',
-    activeShares: 1,
-    releaseGeneration: 1
-  };
-  await page.route('**/api/experimental/apps', (r) => json(r, { items: [app] }));
-  await page.route('**/api/experimental/apps/*/shares', (r) =>
-    json(r, {
-      items: [
-        { id: 'sample', password: '482931', expiresAt: Date.now() + 86400000, publicAccess: false }
-      ]
-    })
-  );
-  await page.route('**/api/experimental/apps/*/shares/sample', (r) => {
-    app.canShare = false;
-    return json(r, { error: { message: 'Denied' } }, 403);
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppSettings.vue
+for (const [action, status] of [
+  ['Revoke', 403],
+  ['Revoke', 404],
+  ['Create link', 404],
+  ['Save', 404]
+] as const)
+  test(`Denied app ${action} closes affected dialogs and refreshes access once (HTTP ${status})`, async ({
+    page
+  }) => {
+    await setup(page, 1280);
+    const manifest = { name: 'Weekly report', app: { entry: 'index.html' } };
+    const version = crypto.randomUUID();
+    const app = {
+      appId: crypto.randomUUID(),
+      draft: manifest,
+      published: manifest,
+      enabled: true,
+      organizationId: null,
+      canShare: true,
+      canManage: false,
+      draftSnapshotId: version,
+      publishedSnapshotId: version,
+      activeShares: 1,
+      releaseGeneration: 1
+    };
+    const settings = action === 'Save';
+    let denied = false,
+      readsAfterDenial = 0;
+    await page.route('**/api/experimental/apps', (r) => {
+      if (denied) readsAfterDenial++;
+      return json(r, { items: denied && settings ? [] : [{ ...app, canShare: !denied }] });
+    });
+    const grant = {
+      id: crypto.randomUUID(),
+      password: '482931',
+      expiresAt: Date.now() + 86400000,
+      publicAccess: false
+    };
+    const root = `**/api/experimental/apps/${app.appId}`;
+    await page.route(`${root}/shares`, (r) => json(r, { items: [grant] }));
+    await page.route(`${root}/settings`, (r) =>
+      json(r, {
+        revision: 1,
+        snapshotId: version,
+        items: [
+          {
+            key: 'title',
+            field: { type: 'string', label: 'Title' },
+            value: 'Before',
+            configured: true,
+            overridden: true
+          }
+        ],
+        retained: []
+      })
+    );
+    await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+    await page.getByRole('button', { name: 'My apps', exact: true }).click();
+    const panel = page.getByTestId('personal-apps');
+    const label = settings ? 'Settings' : 'Share';
+    const entry = panel.getByRole('button', { name: label, exact: true });
+    await entry.click();
+    const dialog = page.getByRole('dialog', { name: label, exact: true });
+    if (settings) await dialog.getByRole('textbox').fill('Edited');
+    else await expect(dialog).toContainText(grant.password);
+    const path = settings ? 'settings' : action === 'Revoke' ? `shares/${grant.id}` : 'shares';
+    await page.route(`${root}/${path}`, (r) => {
+      denied = true;
+      return json(
+        r,
+        {
+          error:
+            status === 404
+              ? { code: 'APP_NOT_FOUND', message: 'App not found.' }
+              : { message: 'Denied' }
+        },
+        status
+      );
+    });
+    await dialog.getByRole('button', { name: action, exact: true }).click();
+    if (action === 'Revoke')
+      await page
+        .getByRole('dialog', { name: 'Revoke', exact: true })
+        .getByRole('button', { name: 'Revoke', exact: true })
+        .click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/482931/)).toHaveCount(0);
+    await expect(entry).toHaveCount(0);
+    if (settings) await expect(panel).not.toContainText('Weekly report');
+    else await expect(panel).toContainText('Weekly report');
+    expect(readsAfterDenial).toBe(1);
+    await expect(page.locator('.mar-message--error')).toHaveCount(1);
+    await expect(page.locator('.mar-message--success')).toHaveCount(0);
   });
-  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
-  await page.getByRole('button', { name: 'My apps', exact: true }).click();
-  const panel = page.getByTestId('personal-apps');
-  const share = panel.getByRole('button', { name: 'Share', exact: true });
-  await share.click();
-  const dialog = page.getByRole('dialog', { name: 'Share', exact: true });
-  await expect(dialog).toContainText('482931');
-  await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
-  await page
-    .getByRole('dialog', { name: 'Revoke', exact: true })
-    .getByRole('button', { name: 'Revoke', exact: true })
-    .click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByText(/482931/)).toHaveCount(0);
-  await expect(share).toHaveCount(0);
-  await expect(panel).toContainText('Weekly report');
-  await expect(page.locator('.mar-message--error')).toHaveCount(1);
-  await expect(page.locator('.mar-message--success')).toHaveCount(0);
-});

@@ -5,7 +5,7 @@ import {
 } from '../../service/mobile-dialog-return-service.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
-import { isAccessDenied } from '../../util/api-error.js';
+import { isMiniAppUnavailable } from '../../service/mini-apps/mini-app-access.js';
 import { submissionError } from '../../service/dialog-submission.js';
 import { computed, watch, onBeforeUnmount, onMounted, ref, shallowRef, reactive } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -170,7 +170,7 @@ async function load() {
     }
   } catch (error) {
     if (lifetime.signal.aborted) return;
-    if (isAccessDenied(error)) retire(error);
+    if (isMiniAppUnavailable(error)) retire(error);
     else failure.value = error;
   } finally {
     loading.value = false;
@@ -211,7 +211,7 @@ async function save() {
     if (props.defaults) void reconcile();
   } catch (e) {
     if (lifetime.signal.aborted) return;
-    if (isAccessDenied(e)) return retire(e);
+    if (isMiniAppUnavailable(e)) return retire(e);
     showMessage(submissionError(e, errorMessage), 'error', e);
   } finally {
     loading.value = false;

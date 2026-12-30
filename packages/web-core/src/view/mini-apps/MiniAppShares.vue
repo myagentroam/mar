@@ -4,7 +4,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
-import { isAccessDenied } from '../../util/api-error.js';
+import { isMiniAppUnavailable } from '../../service/mini-apps/mini-app-access.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { submissionUnknown, submissionError } from '../../service/dialog-submission.js';
 import { computed, watch, ref, onBeforeUnmount, onMounted } from 'vue';
@@ -85,7 +85,7 @@ async function load() {
     readFailed.value = false;
   } catch (error) {
     if (lifetime.signal.aborted) return;
-    if (isAccessDenied(error)) return retire(error);
+    if (isMiniAppUnavailable(error)) return retire(error);
     readFailed.value = true;
   } finally {
     reading.value = false;
@@ -110,7 +110,7 @@ async function create() {
     void catalog.reconcile();
   } catch (error) {
     if (lifetime.signal.aborted) return;
-    if (isAccessDenied(error)) return retire(error);
+    if (isMiniAppUnavailable(error)) return retire(error);
     if (submissionUnknown(error)) readFailed.value = true;
     showMessage(submissionError(error, errorMessage), 'error', error);
   } finally {
@@ -128,7 +128,7 @@ async function revoke(item: Grant) {
         try {
           await catalog.http.request(root + '/' + item.id, { method: 'DELETE', signal });
         } catch (error) {
-          if (isAccessDenied(error)) retire(error);
+          if (isMiniAppUnavailable(error)) retire(error);
           else if (submissionUnknown(error)) {
             // Never offer a passcode whose revocation may have succeeded.
             items.value = items.value.filter((grant) => grant.id !== item.id);
