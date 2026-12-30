@@ -375,7 +375,7 @@ test('Image generation uses dedicated cards while ordinary image tools retain th
     )
   );
   await page.route(
-    /\/api\/agent-runs\/[^/?]+\/images\/0\?nodeId=node-1&maxWidth=(?:320&maxHeight=240|2560&maxHeight=2560)$/,
+    /\/api\/agent-runs\/[^/?]+\/images\/0\?nodeId=node-1&maxWidth=(?:320&maxHeight=240|2560&maxHeight=2560)&ts=\d+$/,
     (route) =>
       route.fulfill({
         contentType: 'image/png',

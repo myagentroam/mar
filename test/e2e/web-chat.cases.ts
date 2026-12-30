@@ -90,8 +90,8 @@ async function checkHostedReplyImages(page: Page, paged: boolean) {
     ['Private chart', '/tmp/private.svg']
   ] as const) {
     const img = markdown.locator(`img[alt="${alt}"]`);
-    await expect(img).toHaveAttribute(
-      'src',
+    await expect(img).toHaveAttribute('src', /&ts=\d+$/u);
+    expect((await img.getAttribute('src'))?.split('&ts=')[0]).toBe(
       `${contentPath}?path=${encodeURIComponent(path)}&maxWidth=320&maxHeight=240`
     );
     await expect(img).toHaveAttribute('data-image-state', 'ready');

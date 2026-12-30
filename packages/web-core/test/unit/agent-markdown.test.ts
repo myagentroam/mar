@@ -378,11 +378,11 @@ describe('AgentMarkdown workspace images', () => {
       '/home/runner/.mar/agent/sessions/session-id/generated_images/image.png',
       'C:/Users/runner/AppData/Local/Temp/capture.png'
     ]);
-    expect(html).toContain(
-      'src="/api/workspace-image?path=output%2Fchart.png&amp;maxWidth=320&amp;maxHeight=240"'
+    expect(html).toMatch(
+      /src="\/api\/workspace-image\?path=output%2Fchart\.png&amp;maxWidth=320&amp;maxHeight=240&amp;ts=\d+"/u
     );
-    expect(html).toContain(
-      'src="/api/workspace-image?path=%2Ftmp%2Fcapture.png&amp;maxWidth=320&amp;maxHeight=240"'
+    expect(html).toMatch(
+      /src="\/api\/workspace-image\?path=%2Ftmp%2Fcapture\.png&amp;maxWidth=320&amp;maxHeight=240&amp;ts=\d+"/u
     );
     expect(html).toContain('data-image-source="/api/workspace-image?path=output%2Fchart.png"');
     expect(html).toContain('src="/api/workspace-image?path=C%3A%2FUsers%2Frunner');
@@ -428,8 +428,8 @@ describe('AgentMarkdown workspace images', () => {
     expect(html).toContain('data-image-source="/api/files/anim-id/content?revision=1"');
     expect(html).not.toContain(' src="/api/files/anim-id/content');
     expect(html).toContain('data-image-source="/api/files/anim-id/content?revision=1"');
-    expect(html).toContain(
-      'src="/api/files/still-id/content?revision=1&amp;maxWidth=320&amp;maxHeight=240"'
+    expect(html).toMatch(
+      /src="\/api\/files\/still-id\/content\?revision=1&amp;maxWidth=320&amp;maxHeight=240&amp;ts=\d+"/u
     );
   });
 

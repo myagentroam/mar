@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { conversationPreviewUrl } from '../../util/conversation-image-url.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { currentLocale, translate } from '../../service/locale-preference-service.js';
@@ -54,7 +55,7 @@ async function request(full: boolean): Promise<void> {
   try {
     const image =
       props.mode === 'native' || (props.mode === 'file' && full)
-        ? { url: props.source, resized: false, release: () => {} }
+        ? { url: conversationPreviewUrl(props.source), resized: false, release: () => {} }
         : await loadConversationImagePreview(props.source, full, signal, props.mode === 'gif');
     if (signal.aborted) image.release();
     else pending.value = image;

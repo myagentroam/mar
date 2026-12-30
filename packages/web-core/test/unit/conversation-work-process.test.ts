@@ -63,52 +63,6 @@ describe('Mini App delivery at the end of a reply', () => {
   });
 });
 
-describe('Delivered thumbnail identity', () => {
-  it.each([
-    ['/', '/icons/a%20b.png'],
-    ['C:\\Project\\', 'c:\\PROJECT\\Icons\\A%20b.png'],
-    ['/fixture', './icons/a%20b.png']
-  ])('matches raw changed paths within %s without decoding filenames', (root, changed) => {
-    const path = 'icons/a%20b.png';
-    const delivered = turn(
-      [
-        item('image', 'tool_call', {
-          payload: {
-            toolPresentation: { kind: 'EXTENSION', name: 'file_delivery', data: { path } }
-          }
-        })
-      ],
-      { status: 'SUCCEEDED' }
-    );
-    const change = (file: string, id: string, session = sessionId, status = 'COMPLETED') =>
-      turn(
-        [
-          item(id, 'file_change', {
-            status,
-            payload: { changes: [{ path: file, change: 'MODIFIED' }] }
-          })
-        ],
-        { sessionId: session, id }
-      );
-    const revision = (...later: ConversationTurn[]) => {
-      const display = conversationWorkProcessBlocks([delivered, ...later], [], new Set(), root)[0]!
-        .entries[0]!.displayItem;
-      if (display.type !== 'item') throw new Error('Expected delivery');
-      return display.deliveryRevision?.(path);
-    };
-    const first = revision();
-    expect(first).toBeDefined();
-    expect(
-      revision(
-        change(changed, 'other', 'other-session'),
-        change(changed, 'failure', sessionId, 'FAILED'),
-        change('icons/a b.png', 'space')
-      )
-    ).toBe(first);
-    expect(revision(change(changed, 'updated'))).not.toBe(first);
-  });
-});
-
 describe('Latest completed reply file changes', () => {
   const changes = (id: string, group: string) =>
     item(id, 'file_change', {

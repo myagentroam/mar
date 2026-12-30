@@ -16,9 +16,10 @@ export async function loadConversationImagePreview(
 ): Promise<LoadedImagePreview> {
   if (!source.startsWith('/api/')) return { url: source, resized: false, release: () => {} };
   if (direct) return loadGifPreview(source, signal);
-  const url = original
-    ? source
-    : conversationPreviewUrl(source, { maxWidth: 2560, maxHeight: 2560 });
+  const url = conversationPreviewUrl(
+    source,
+    original ? undefined : { maxWidth: 2560, maxHeight: 2560 }
+  );
   const response = await fetch(url, { credentials: 'same-origin', signal });
   if (!response.ok) throw new Error('IMAGE_PREVIEW_FAILED');
   const resized = response.headers.get('x-mar-image-resized');
@@ -40,7 +41,7 @@ function objectPreview(blob: Blob, resized: boolean): LoadedImagePreview {
 async function loadGifPreview(source: string, signal: AbortSignal): Promise<LoadedImagePreview> {
   const url = new URL(source, 'http://localhost');
   url.searchParams.set('originalGif', '1');
-  const response = await fetch(`${url.pathname}${url.search}`, {
+  const response = await fetch(conversationPreviewUrl(`${url.pathname}${url.search}`), {
     credentials: 'same-origin',
     mode: 'same-origin',
     signal

@@ -30,11 +30,14 @@ describe('Conversation preview resource lifecycle', () => {
       const revoke = vi.spyOn(URL, 'revokeObjectURL');
       const signal = new AbortController().signal;
       const preview = await loadConversationImagePreview(source, false, signal, true);
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(`${source}?originalGif=1`, {
-        credentials: 'same-origin',
-        mode: 'same-origin',
-        signal
-      });
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        expect.stringMatching(/^\/api\/files\/opaque-id\/content\?originalGif=1&ts=\d+$/u),
+        {
+          credentials: 'same-origin',
+          mode: 'same-origin',
+          signal
+        }
+      );
       const blob = create.mock.calls[0]![0];
       if (!(blob instanceof Blob)) throw new Error('Expected a GIF Blob');
       expect(blob.type).toBe('image/gif');
@@ -137,10 +140,15 @@ describe('Conversation preview resource lifecycle', () => {
       const signal = new AbortController().signal;
       const source = '/api/workspaces/workspace/files/content?nodeId=node&path=long.png';
       const image = await loadConversationImagePreview(source, false, signal);
-      expect(fetch).toHaveBeenCalledWith(`${source}&maxWidth=2560&maxHeight=2560`, {
-        credentials: 'same-origin',
-        signal
-      });
+      expect(fetch).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^\/api\/workspaces\/workspace\/files\/content\?nodeId=node&path=long\.png&maxWidth=2560&maxHeight=2560&ts=\d+$/u
+        ),
+        {
+          credentials: 'same-origin',
+          signal
+        }
+      );
       expect(image.resized).toBe(resized === '1');
       expect(image.url).toBe('blob:preview');
       expect(create).toHaveBeenCalledOnce();
@@ -157,7 +165,10 @@ describe('Conversation preview resource lifecycle', () => {
     const source = '/api/agent-runs/run/images/0?nodeId=node';
     const signal = new AbortController().signal;
     const image = await loadConversationImagePreview(source, true, signal);
-    expect(fetch).toHaveBeenCalledWith(source, { credentials: 'same-origin', signal });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringMatching(/^\/api\/agent-runs\/run\/images\/0\?nodeId=node&ts=\d+$/u),
+      { credentials: 'same-origin', signal }
+    );
     expect(image.resized).toBe(false);
     image.release();
   });

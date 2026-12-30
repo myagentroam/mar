@@ -19,7 +19,6 @@ import {
 import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
 const scene = new URL(location.href).searchParams.get('delivery-scene');
 const redelivery = ref(false);
-const changedPath = ref('');
 const single = scene === 'single' || scene === 'redelivery';
 const mixed = scene === 'mixed';
 const running = scene === 'running';
@@ -1176,19 +1175,6 @@ const turns = computed(() => {
       completedAt: 1700000000000 + version,
       items: first.items.map((item) => ({ ...item, id: item.id + '-' + version }))
     }));
-    if (changedPath.value)
-      history.push({
-        ...first,
-        id: 'change',
-        items: [
-          {
-            id: 'edit-' + changedPath.value,
-            kind: 'file_change',
-            status: 'COMPLETED',
-            payload: { changes: [{ path: changedPath.value, change: 'MODIFIED' }] }
-          }
-        ]
-      });
     return history;
   }
   if (!deliveryProbe || scene) return regularTurns.value;
@@ -1346,15 +1332,6 @@ function finish() {
     <button v-if="detailLayout" data-testid="load-skills" @click="moreSkills = true">
       Load skills
     </button>
-    <template v-if="scene === 'redelivery'">
-      <button data-testid="other-change" @click="changedPath = '/fixture-other/todolist.png'">
-        Change another image
-      </button>
-      <button data-testid="modify-absolute" @click="changedPath = '/fixture/todolist.png'">
-        Change by absolute path
-      </button>
-      <button data-testid="modify" @click="changedPath = 'todolist.png'">Change image</button>
-    </template>
     <button v-if="scene === 'redelivery'" data-testid="redeliver" @click="redelivery = true">
       Deliver again
     </button>
@@ -1409,7 +1386,7 @@ function finish() {
             ? [{ id: 'compact-work-run', status: compactInstalled ? 'SUCCEEDED' : 'RUNNING' }]
             : []
       "
-      :workspace-root="scene === 'redelivery' ? '/fixture' : undefined"
+      :workspace-root="undefined"
       :image-resource-url="deliveryProbe ? (path) => '/api/delivery/' + path : undefined"
       :loading="false"
       :initializing="false"

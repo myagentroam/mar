@@ -235,6 +235,8 @@ downloadTest(
       const query = new URL(route.request().url()).searchParams;
       expect(query.get('path')).toBe(path);
       query.delete('path');
+      expect(query.get('ts')).toMatch(/^\d+$/u);
+      query.delete('ts');
       requests.push(query.toString());
       return route.fulfill({
         contentType: 'image/svg+xml',
@@ -248,7 +250,21 @@ downloadTest(
     let descriptions = 0;
     await page.route(root + '/metadata?*', (route) => {
       descriptions++;
-      return route.abort();
+      expect([...new URL(route.request().url()).searchParams]).toEqual([['path', path]]);
+      return route.fulfill({
+        json: {
+          id: 'chart',
+          conversationId: 'conversation-1',
+          category: 'FILE',
+          logicalPath: path,
+          relativePath: name,
+          displayName: name,
+          mimeType: 'image/svg+xml',
+          size: bytes.length,
+          createdAt: 1,
+          updatedAt: 2
+        }
+      });
     });
     await page.route(root + '/stream-ticket', (route) => {
       expect(route.request().postDataJSON()).toEqual({ path });
@@ -269,13 +285,14 @@ downloadTest(
     await expect(dialog.locator('img')).toHaveJSProperty('naturalWidth', 20);
     const action = dialog.getByRole('button', { name: 'Download file' });
     await expect(action).toBeEnabled();
+    expect(descriptions).toBe(0);
     const event = page.waitForEvent('download');
     await action.click();
     const result = await event;
     // The native save dialog may sanitize '?' even though the Relay path is exact.
     expect(result.suggestedFilename()).toMatch(/^chart #a[?_]b\+ 1\.svg$/u);
     expect(await readFile(await result.path())).toEqual(bytes);
-    expect(descriptions).toBe(0);
+    expect(descriptions).toBe(1);
     expect(requests).toEqual(['maxWidth=320&maxHeight=240', 'maxWidth=2560&maxHeight=2560']);
     const original = dialog.getByRole('button', { name: 'View original' });
     await original.click();
@@ -795,6 +812,8 @@ test('Hosted image links request bounded previews and expose only resized origin
     const query = new URL(route.request().url()).searchParams;
     const path = query.get('path')!;
     query.delete('path');
+    expect(query.get('ts')).toMatch(/^\d+$/u);
+    query.delete('ts');
     requests.push(path + '?' + query.toString());
     const resized = path.endsWith('big.png') && query.has('maxWidth');
     const width = resized ? 24 : 48;

@@ -724,7 +724,7 @@ test('A failed original keeps the validated attachment preview and retries only 
   await page.route('**/preview-fixture-check', (route) =>
     route.fulfill({ status: ++checks === 1 ? 200 : 404 })
   );
-  await page.route('**/images/fast?nodeId=node', (route) =>
+  await page.route(/\/images\/fast\?nodeId=node&ts=\d+$/u, (route) =>
     ++attempts === 1 ? route.fulfill({ status: 503 }) : route.continue()
   );
   await page.goto(

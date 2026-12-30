@@ -144,7 +144,10 @@ test('Assistant Markdown images use compact thumbnails and the conversation imag
             const previewUrl = new URL(source, page.url());
             previewUrl.searchParams.set('maxWidth', '2560');
             previewUrl.searchParams.set('maxHeight', '2560');
-            return response.url() === previewUrl.href && response.ok();
+            const actual = new URL(response.url());
+            if (!/^\d+$/u.test(actual.searchParams.get('ts') ?? '')) return false;
+            actual.searchParams.delete('ts');
+            return actual.href === previewUrl.href && response.ok();
           })
         : undefined;
       if (index === 1) {

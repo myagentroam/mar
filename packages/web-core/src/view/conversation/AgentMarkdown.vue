@@ -8,7 +8,10 @@ import { showMessage } from '../../service/message-feedback-service.js';
 import { themePreferenceService } from '../../service/theme-preference-service.js';
 import { TOOLTIP_SERVICE_KEY } from '../../service/tooltip-service.js';
 import { workspaceFileTarget, workspaceMarkdownLinkTarget } from '../../util/file-preview.js';
-import { conversationThumbnailUrl } from '../../util/conversation-image-url.js';
+import {
+  conversationThumbnailUrl,
+  nextPreviewTimestamp
+} from '../../util/conversation-image-url.js';
 import { observeGifThumbnail } from '../../service/conversation-image-preview-loader.js';
 import { CONVERSATION_MARKDOWN_CACHE_KEY } from '../../util/conversation-markdown-cache.js';
 import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
@@ -80,6 +83,11 @@ function resolveLink(target: string) {
   );
 }
 
+// Streaming text can render the same Markdown image repeatedly within a reply.
+let previewTimestamp: number | undefined;
+function thumbnailUrl(source: string, direct: boolean) {
+  return conversationThumbnailUrl(source, direct, (previewTimestamp ??= nextPreviewTimestamp()));
+}
 function deferImage(source: string): boolean {
   return source.startsWith('/api/');
 }
@@ -113,7 +121,7 @@ function renderCached(render: () => string): string {
     :resolve-file="resolveFile"
     :resolve-link="resolveLink"
     :image-resource-url="imageResourceUrl"
-    :thumbnail-url="conversationThumbnailUrl"
+    :thumbnail-url="thumbnailUrl"
     :defer-image="deferImage"
     :observe-image="observeGifThumbnail"
     :open-url="openUrl"

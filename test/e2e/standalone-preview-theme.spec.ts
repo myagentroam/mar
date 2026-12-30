@@ -197,7 +197,13 @@ downloadTest(
       )
     ).toBe('image/png');
     expect(previews.map((params) => Object.fromEntries(params))).toEqual([
-      { nodeId: 'node', path: 'picture.png', maxWidth: '2560', maxHeight: '2560' }
+      {
+        nodeId: 'node',
+        path: 'picture.png',
+        maxWidth: '2560',
+        maxHeight: '2560',
+        ts: expect.stringMatching(/^\d+$/u)
+      }
     ]);
     expect(snapshot()).toMatchObject({ carriers: 0, descriptors: [] });
     expect(workbenchSockets).toBe(0);
@@ -316,6 +322,8 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
     const query = new URL(route.request().url()).searchParams;
     expect(query.get('path')).toBe(path);
     query.delete('path');
+    expect(query.get('ts')).toMatch(/^\d+$/u);
+    query.delete('ts');
     requests.push(query.toString());
     const preview = query.has('maxWidth');
     return route.fulfill({

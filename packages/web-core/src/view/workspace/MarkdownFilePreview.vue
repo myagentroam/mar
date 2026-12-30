@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { conversationPreviewUrl, nextPreviewTimestamp } from '../../util/conversation-image-url.js';
 import { FilePreviewView } from '@myagentroam/file-preview';
 import { computed } from 'vue';
 import { currentLocale } from '../../service/locale-preference-service.js';
@@ -13,6 +14,7 @@ const props = defineProps<{
   readonly standardStyle?: boolean;
 }>();
 const emit = defineEmits<{ ready: []; 'open-file': [path: string, external: boolean] }>();
+let previewTimestamp: number | undefined;
 const source = computed(() => {
   const { path, content, resourceUrl, standardStyle } = props;
   const resolveLink = (target: string) =>
@@ -23,7 +25,13 @@ const source = computed(() => {
     resolveLink,
     resolveResource(target: string) {
       const resolved = resolveLink(target);
-      return resolved === undefined ? undefined : resourceUrl(resolved);
+      return resolved === undefined
+        ? undefined
+        : conversationPreviewUrl(
+            resourceUrl(resolved),
+            undefined,
+            (previewTimestamp ??= nextPreviewTimestamp())
+          );
     },
     standardStyle: standardStyle === true
   };

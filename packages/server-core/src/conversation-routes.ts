@@ -131,6 +131,10 @@ const FILE_CONTENT_QUERY_SCHEMA = z
     maxWidth: z.string().optional(),
     maxHeight: z.string().optional(),
     originalGif: z.literal('1').optional(),
+    ts: z
+      .string()
+      .regex(/^\d{1,16}$/u)
+      .optional(),
     revision: z
       .string()
       .regex(/^\d{1,16}-\d{1,16}$/u)

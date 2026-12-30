@@ -45,6 +45,17 @@ describe('Conversation image loading', () => {
     }
   });
 
+  it('distinguishes new loads of the same path even within one clock tick', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      const source = '/api/files/chart/content';
+      const first = conversationThumbnailUrl(source);
+      expect(conversationThumbnailUrl(source)).not.toBe(first);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('leaves local and external sources unchanged and never falls back to the full image', async () => {
     expect(conversationThumbnailUrl('blob:local-image')).toBe('blob:local-image');
     expect(conversationThumbnailUrl('https://external.test/image.png')).toBe(
@@ -96,8 +107,12 @@ describe('Conversation image loading', () => {
       const image = dialog.findAll('img')[0]!;
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-        '/api/agent-runs/run/images/0?nodeId=node&originalGif=1',
-        '/api/agent-runs/run/images/0?nodeId=node&originalGif=1'
+        expect.stringMatching(
+          /^\/api\/agent-runs\/run\/images\/0\?nodeId=node&originalGif=1&ts=\d+$/u
+        ),
+        expect.stringMatching(
+          /^\/api\/agent-runs\/run\/images\/0\?nodeId=node&originalGif=1&ts=\d+$/u
+        )
       ]);
       Object.assign(image, { decode: async () => {}, naturalWidth: 32, naturalHeight: 32 });
       await trigger(image, 'onLoad', { currentTarget: image });
@@ -198,7 +213,13 @@ describe('Conversation image loading', () => {
       expect(state.findAll('img')).toHaveLength(0);
       props.source = '/api/agent-runs/run/images/1?nodeId=node&revision=new%2F1';
       await flushComponent();
-      expect(state.findAll('img')[0]!.props.src).toBe(conversationThumbnailUrl(props.source));
+      const replacement = state.findAll('img')[0]!.props.src;
+      expect(replacement).toMatch(
+        /^\/api\/agent-runs\/run\/images\/1\?nodeId=node&revision=new%2F1&maxWidth=320&maxHeight=240&ts=\d+$/u
+      );
+      props.name = 'Renamed';
+      await flushComponent();
+      expect(state.findAll('img')[0]!.props.src).toBe(replacement);
       const event = { ctrlKey: true };
       await trigger(state.findAll('button')[0]!, 'onClick', event);
       expect(onClick).toHaveBeenCalledExactlyOnceWith(event);
@@ -247,7 +268,9 @@ describe('Conversation image loading', () => {
       props.mode = 'native';
       await flushComponent();
       expect(fetch).not.toHaveBeenCalled();
-      expect(state.findAll('img')[0]!.props.src).toBe(props.source);
+      expect(state.findAll('img')[0]!.props.src).toMatch(
+        /^\/api\/workspaces\/ws\/files\/content\?path=vector\.svg&ts=\d+$/u
+      );
     } finally {
       state.unmount();
     }
