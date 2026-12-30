@@ -247,8 +247,13 @@ function menu(app: MiniAppSummary, action: unknown) {
   } else if (action === 'update') {
     open.value = false;
     void toggleExtension(app, true, true);
-  } else if (action === 'open') window.open(miniAppUrl(app), '_blank', 'noopener,noreferrer');
-  else if (action === 'pin')
+  } else if (action === 'open') {
+    if (shortcuts?.rows.value.some((row) => row.id === app.appId && row.existing)) {
+      void shortcuts.show(app.appId).then((shown) => {
+        if (shown === false) showMessage(t('keyboardShortcuts.unavailable'), 'error');
+      });
+    } else window.open(miniAppUrl(app), '_blank', 'noopener,noreferrer');
+  } else if (action === 'pin')
     void catalog.togglePin(app).catch((e) => showMessage(errorMessage(e), 'error', e));
 }
 function adjacent(app: MiniAppSummary, step: number) {

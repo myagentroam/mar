@@ -856,6 +856,17 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await client.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
+  // A local permission page can fail before its renderer has a chance to dismiss it.
+  await client.evaluate(({ app }) => {
+    app.once('web-contents-created', (_, web) => {
+      const load = web.loadFile.bind(web);
+      web.loadFile = (file, options) =>
+        options?.hash === 'permission'
+          ? Promise.reject(new Error('Permission load failed'))
+          : load(file, options);
+    });
+  });
+  assert.notEqual(await page.evaluate(() => Notification.requestPermission()), 'granted');
   const openingPermission = client.waitForEvent('window', { timeout: 4000 });
   const pendingPermission = page.evaluate(() => Notification.requestPermission());
   const permissionPanel = await openingPermission;

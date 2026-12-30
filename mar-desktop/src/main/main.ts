@@ -99,7 +99,9 @@ function start() {
   function showDownloads(anchor?: Anchor) {
     local('downloads', anchor);
   }
-  const shortcuts = appShortcuts(t, (win, placement) => registerChild(win, placement, placement));
+  const shortcuts = appShortcuts(pages.confirmKey, (win, placement) =>
+    registerChild(win, placement, placement)
+  );
   const restore = () => pages.focus(pages.setup ?? main?.win);
   const tray = workbenchTray(t, restore, () => stop(() => app.quit()));
   if (process.platform === 'win32' && prefs.closeToTray && !tray.enable())

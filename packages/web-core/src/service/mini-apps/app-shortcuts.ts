@@ -383,10 +383,11 @@ export function installAppShortcuts(
     if (!host || !owner) return;
     const request = beginAction();
     const result = await host.send({ action, owner, id }).catch(() => null);
-    if (request !== actionId || native.value?.owner !== owner || result === 'ok') return;
+    if (request !== actionId || native.value?.owner !== owner) return;
+    if (result === 'ok') return true;
     // Registration status belongs to the row. A second, sticky error would outlive recovery.
-    if (action === 'show') failure.value = t('keyboardShortcuts.unavailable');
-    else if (!result) failure.value = t('keyboardShortcuts.failed');
+    if (action === 'retry' && !result) failure.value = t('keyboardShortcuts.failed');
+    return false;
   }
   const model = {
     rows,

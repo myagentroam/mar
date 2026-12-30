@@ -147,7 +147,6 @@ export const personalSettingsEnUS = {
     denied: 'Global shortcut not approved',
     recovering: 'Not registered. Will retry automatically.',
     busy: 'Global registration failed. Change the shortcut or retry.',
-    showWindow: 'Show existing window',
     clearKey: 'Clear shortcut',
     applyKey: 'Save',
     retryKey: 'Retry',

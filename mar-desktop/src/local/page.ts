@@ -1,3 +1,4 @@
+import type { ShortcutApproval } from '../main/app-shortcuts.ts';
 import { renderHostActions } from './host-actions.ts';
 import { tooltips } from './tooltips.ts';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
@@ -27,6 +28,7 @@ export interface LocalState {
   recent?: string[];
   useDownloadsFolder?: boolean;
   entries: Entry[];
+  keyDetails?: ShortcutApproval;
 }
 const host = (
   window as Window & {
@@ -38,7 +40,7 @@ const host = (
       forget(value: string): Promise<string[]>;
       init(): Promise<LocalState>;
       connect(value: string): Promise<keyof Messages | undefined>;
-      allowNotifications(): void;
+      allowPermission(): void;
       dismiss(): void;
       useDownloadsFolder(value: boolean): void;
       hideDownloads(): void;
@@ -138,16 +140,32 @@ async function start() {
     main.querySelector('footer')!.remove();
     main.querySelector('h1')!.remove();
     if (location.hash === '#permission') {
-      title.value = t.notify;
-      main.textContent = address;
+      title.value = state.keyDetails ? t.confirmKey : t.notify;
+      if (state.keyDetails) {
+        main.className = 'shortcut-approval';
+        main.replaceChildren();
+        for (const [field, caption] of [
+          ['server', t.server],
+          ['account', t.keyAccount],
+          ['name', t.keyApp],
+          ['id', t.keyAppId],
+          ['key', t.keyLabel]
+        ] as const) {
+          const label = document.createElement('span');
+          label.textContent = caption;
+          const value = document.createElement('bdi');
+          value.textContent = state.keyDetails[field];
+          main.append(label, value);
+        }
+      } else main.textContent = address;
       footer.value = () => [
-        h(MarButton, { onClick: cancel }, () => t.deny),
+        h(MarButton, { autofocus: !!state.keyDetails, onClick: cancel }, () => t.deny),
         h(
           MarButton,
           {
             type: 'primary',
             onClick: () => {
-              host.allowNotifications();
+              host.allowPermission();
               cancel();
             }
           },
@@ -453,4 +471,5 @@ async function start() {
   };
 }
 if (location.hash === '#actions') renderHostActions(applyTheme);
+else if (location.hash === '#permission') void start().catch(() => host.dismiss());
 else void start();

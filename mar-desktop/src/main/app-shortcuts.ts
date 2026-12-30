@@ -1,5 +1,5 @@
 import { windowsKeys } from './windows-keys.ts';
-import { app, dialog, type BrowserWindow, type WebContents } from 'electron';
+import { app, type BrowserWindow, type WebContents } from 'electron';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { serverRoot } from './policy.ts';
@@ -12,7 +12,14 @@ import {
   type Binding
 } from './app-keys.ts';
 import { appWindows } from './app-windows.ts';
-import type { Messages } from '../messages.ts';
+
+export interface ShortcutApproval {
+  server: string;
+  account: string;
+  name: string;
+  id: string;
+  key: string;
+}
 
 type Entry = { id: string; enabled: boolean; available: boolean; standalone: boolean };
 type Request =
@@ -26,7 +33,10 @@ type Request =
 
 /** One active main document. A session lookup establishes the local account namespace;
  * subsequent catalog changes are projections, never permission to create native grants. */
-export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement: string) => void) {
+export function appShortcuts(
+  confirmKey: (details: ShortcutApproval, signal: AbortSignal) => Promise<boolean>,
+  attach: (win: BrowserWindow, placement: string) => void
+) {
   const store = appKeyStore(join(app.getPath('userData'), 'app-shortcuts.json'));
   let current:
     | {
@@ -44,7 +54,7 @@ export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement
   let epoch = 0,
     recording = 0,
     ready = false,
-    confirming: string | undefined;
+    confirming: { id: string; controller: AbortController } | undefined;
   let staging: string | undefined;
   let recovery: ReturnType<typeof setTimeout> | undefined;
   let retryDelay = 1000;
@@ -111,6 +121,7 @@ export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement
     if (pauses.has(reason) === value) return;
     if (value) {
       ++epoch;
+      confirming?.controller.abort();
       pauses.add(reason);
       windows?.pause(reason === 'lock');
     } else pauses.delete(reason);
@@ -118,6 +129,7 @@ export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement
   }
   function reset(dispose: boolean) {
     epoch++;
+    confirming?.controller.abort();
     stopRecovery();
     current = undefined;
     recording = 0;
@@ -193,7 +205,10 @@ export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement
           return 'failed';
         apps = new Map(r.apps.map((a) => [a.id, a]));
         ready = r.ready === true;
-        if (!ready || (confirming && !canRegister(confirming))) epoch++;
+        if (!ready || (confirming && !canRegister(confirming.id))) {
+          epoch++;
+          confirming?.controller.abort();
+        }
         if (!ready) {
           windows?.pause(false);
         } else {
@@ -243,29 +258,26 @@ export function appShortcuts(t: Messages, attach: (win: BrowserWindow, placement
         if (b?.separate) {
           if (!canRegister(id)) return 'failed';
           if (!old?.separate || old.key !== b.key) {
-            const generation = epoch;
-            confirming = id;
+            const controller = new AbortController();
+            confirming = { id, controller };
             try {
-              const result = await dialog.showMessageBox(win, {
-                message: t.confirmKey,
-                detail: [
-                  c.server,
-                  c.username,
-                  String(r.name)
+              const allowed = await confirmKey(
+                {
+                  server: c.server,
+                  account: c.username,
+                  name: String(r.name)
                     .replace(/[\p{Cc}\p{Cf}]/gu, '')
                     .slice(0, 100),
                   id,
-                  b.key
-                ].join('\n'),
-                buttons: [t.deny, t.allow],
-                defaultId: 0,
-                cancelId: 0
-              });
-              if (result.response !== 1) return 'denied';
+                  key: b.key
+                },
+                controller.signal
+              );
+              if (controller.signal.aborted || current !== c || !canRegister(id)) return 'failed';
+              if (!allowed) return 'denied';
             } finally {
               confirming = undefined;
             }
-            if (generation !== epoch || current !== c || !canRegister(id)) return 'failed';
           }
         }
         const next = { ...c.bindings };

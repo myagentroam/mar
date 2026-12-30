@@ -174,13 +174,10 @@ onBeforeUnmount(close);
       <div v-if="separate && model.global && key" class="hint">
         {{ t('keyboardShortcuts.warning') }}
       </div>
-      <div v-if="(row.binding && !changed) || row.existing" class="line">
-        <span v-if="row.binding && !changed" role="status" class="hint">{{ row.status }}</span>
-        <MarButton v-if="row.retry && !changed" :disabled="saving" @click="model.retry(id)">{{
+      <div v-if="row.binding && !changed" class="line">
+        <span role="status" class="hint">{{ row.status }}</span>
+        <MarButton v-if="row.retry" :disabled="saving" @click="model.retry(id)">{{
           t('keyboardShortcuts.retryKey')
-        }}</MarButton>
-        <MarButton v-if="row.existing" :disabled="saving" @click="model.show(id)">{{
-          t('keyboardShortcuts.showWindow')
         }}</MarButton>
       </div>
     </div>

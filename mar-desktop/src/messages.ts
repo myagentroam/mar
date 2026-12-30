@@ -1,5 +1,9 @@
 export const messages = {
   'en-US': {
+    keyAccount: 'Account',
+    keyApp: 'App',
+    keyAppId: 'App ID',
+    keyLabel: 'Shortcut',
     confirmKey: 'Allow this app to use a Windows global shortcut?',
     trayOn: 'Close to tray: On',
     trayOff: 'Close to tray: Off',
@@ -58,6 +62,10 @@ export const messages = {
     error: 'Could not complete the operation.'
   },
   'zh-CN': {
+    keyAccount: '账号',
+    keyApp: '应用',
+    keyAppId: '应用 ID',
+    keyLabel: '快捷键',
     confirmKey: '允许此应用使用 Windows 全局快捷键？',
     trayOn: '关闭到托盘：开',
     trayOff: '关闭到托盘：关',

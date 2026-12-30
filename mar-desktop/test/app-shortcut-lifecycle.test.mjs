@@ -65,7 +65,6 @@ test('shortcut grants cannot cross revocation, document replacement or a confirm
     name === 'electron'
       ? {
           app: { getPath: () => dir },
-          dialog: { showMessageBox: () => confirm() },
           BrowserWindow: Child
         }
       : name === './windows-keys.ts'
@@ -93,7 +92,19 @@ test('shortcut grants cannot cross revocation, document replacement or a confirm
           }
         : nativeRequire(name);
   new Function('require', 'module', '__dirname', result.outputFiles[0].text)(load, module, dir);
-  const host = module.exports.appShortcuts({}, () => {});
+  const host = module.exports.appShortcuts(
+    async (details, signal) => {
+      assert.deepEqual(details, {
+        server: 'https://example.test/',
+        account: 'sample',
+        name: 'Notes',
+        id,
+        key
+      });
+      return confirm(signal);
+    },
+    () => {}
+  );
   t.after(() => host.reset(true));
   const win = {
     isFocused: () => true,
@@ -120,20 +131,45 @@ test('shortcut grants cannot cross revocation, document replacement or a confirm
   const save = () =>
     send({ action: 'save', owner, id, binding: { key, separate: true }, name: 'Notes' });
   await sync(true);
-  let resolve;
-  confirm = () => new Promise((done) => (resolve = done));
+  confirm = () => false;
+  assert.equal(await save(), 'denied');
+  assert.equal(hotkeys.size, 0);
+  let resolve, pendingSignal;
+  confirm = (signal) =>
+    new Promise((done) => {
+      pendingSignal = signal;
+      resolve = done;
+    });
   const pending = save();
-  await sync(false);
   await sync(true);
-  resolve({ response: 1 });
+  assert.equal(pendingSignal?.aborted, false);
+  await sync(false);
+  assert.equal(pendingSignal.aborted, true);
+  await sync(true);
+  resolve(true);
   assert.equal(await pending, 'failed');
   assert.equal(hotkeys.size, 0);
   const changed = save();
   await sync(true, false);
+  assert.equal(pendingSignal.aborted, true);
   await sync(true, true);
-  resolve({ response: 1 });
+  resolve(true);
   assert.equal(await changed, 'failed');
-  confirm = () => ({ response: 1 });
+  confirm = (signal) => new Promise((done) => signal.addEventListener('abort', () => done(false)));
+  const locked = save();
+  host.pause('lock', true);
+  host.pause('lock', false);
+  assert.equal(await locked, 'failed');
+  const disconnected = save();
+  await send({ action: 'sync', ready: false, owner, apps: [] });
+  assert.equal(await disconnected, 'failed');
+  await sync(true);
+  const replaced = save();
+  host.reset(false);
+  assert.equal(await replaced, 'failed');
+  owner = (await bind()).owner;
+  await sync(true);
+  confirm = () => true;
   assert.equal(await save(), 'ok');
 
   const blocked = join(dir, 'app-shortcuts.json.tmp');

@@ -589,6 +589,16 @@ body:has(main[hidden]) {
 .mar-ui-dialog * {
   box-sizing: border-box;
 }
+.mar-ui-dialog main.shortcut-approval {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px 16px;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.shortcut-approval span {
+  color: var(--mar-ui-text-secondary);
+}
 .mar-ui-dialog main.nodes,
 .mar-ui-dialog main:has(> #setup:not([hidden])) {
   padding: 0;

@@ -22,7 +22,7 @@ if (process.isMainFrame && location.protocol === 'file:' && location.hash === '#
       ipcRenderer.on('local:palette', (_, colors) => render(colors));
     },
     ...(location.hash === '#permission'
-      ? { allowNotifications: () => ipcRenderer.send('local:allow-notifications') }
+      ? { allowPermission: () => ipcRenderer.send('local:allow-permission') }
       : {}),
     ...(location.hash === '#nodes'
       ? {

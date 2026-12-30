@@ -237,12 +237,13 @@ test('MAR application shortcut bootstrap suspends the desktop until identity is 
                   paused: true
                 };
             } else if (request.action === 'sync' && request.ready) events.push('ready');
+            if (request.action === 'show') events.push('show');
             if (request.action === 'save' || request.action === 'retry') {
               events.push(request.action);
               notify({
                 owner: request.owner,
                 bindings: { [request.id!]: { key: 'Ctrl+Alt+N', separate: true } },
-                windows: [],
+                windows: [request.id],
                 active: request.action === 'retry' ? [request.id] : [],
                 paused: false
               });
@@ -270,6 +271,19 @@ test('MAR application shortcut bootstrap suspends the desktop until identity is 
     await expect(row.getByRole('status')).toContainText('将自动重试');
     await row.getByRole('button', { name: '重试' }).click();
     await expect(row.getByRole('status')).toContainText('全局已生效');
+    await expect(row.getByRole('button', { name: '显示已有窗口' })).toHaveCount(0);
+    await row.getByRole('button', { name: '取消' }).click();
+    await page
+      .locator('.activity-rail')
+      .getByRole('button', { name: 'MAR 应用', exact: true })
+      .click();
+    await page
+      .locator('.mini-app-launcher .mini-app-tile')
+      .filter({ hasText: 'Identity sample' })
+      .first()
+      .click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '独立打开' }).click();
+    await expect.poll(events).toContain('show');
     expect((await events()).filter((x) => x === 'save' || x === 'retry')).toEqual([
       'save',
       'retry'

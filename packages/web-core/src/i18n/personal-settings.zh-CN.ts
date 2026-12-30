@@ -146,7 +146,6 @@ export const personalSettingsZhCN = {
     denied: '未授权此全局快捷键',
     recovering: '尚未注册，将自动重试',
     busy: '全局注册失败，请换键或重试',
-    showWindow: '显示已有窗口',
     clearKey: '清除快捷键',
     applyKey: '保存',
     retryKey: '重试',

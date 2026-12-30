@@ -1,3 +1,4 @@
+import type { ShortcutApproval } from './app-shortcuts.ts';
 import { surface, anchored, windowBackground, type Anchor } from './surface.ts';
 import type { NodeConfirmation } from '../local-node.ts';
 import { localNodes } from './local-node/controller.ts';
@@ -75,36 +76,46 @@ export function localPages(
     if (current.isLoadingMainFrame()) current.close();
     else current.send('local:hide');
   }
-  function askNotifications(): Promise<boolean> {
+  // Only this local document may approve the exact request owned by the main process.
+  let keyDetails: ShortcutApproval | undefined;
+  function askPermission(details?: ShortcutApproval, signal?: AbortSignal): Promise<boolean> {
     const { owner, address, failed } = current();
-    if (permission || setup || nodes || !owner || failed) return Promise.resolve(false);
+    if (signal?.aborted || permission || setup || nodes || !owner || failed)
+      return Promise.resolve(false);
+    keyDetails = details;
     local('permission');
     const web = permission as Electron.WebContents | undefined;
     if (!web) return Promise.resolve(false);
     return new Promise((resolve) => {
       let allowed = false;
-      web.ipc.once('local:allow-notifications', (event) => {
+      web.ipc.once('local:allow-permission', (event) => {
         if (localSender(event, permission)) allowed = true;
       });
       // A History API transition leaves the same main frame alive. Do not carry a
       // pending permission decision through a share page and back to the Console.
       const source = owner.webContents;
       const invalidate = () => {
+        if (permission === web) {
+          permission = undefined;
+          keyDetails = undefined;
+        }
         resolve(false);
         if (!web.isDestroyed()) web.close();
       };
       const onRoute = (_event: Electron.Event, url: string, main: boolean) => {
         if (main && !workbench(address, url)) invalidate();
       };
+      signal?.addEventListener('abort', invalidate, { once: true });
       source.on('did-navigate-in-page', onRoute);
       source.once('render-process-gone', invalidate);
       web.once('destroyed', () => {
+        signal?.removeEventListener('abort', invalidate);
         source.off('did-navigate-in-page', onRoute);
         source.off('render-process-gone', invalidate);
         resolve(allowed);
       });
-      web.once('render-process-gone', () => web.close());
-      web.once('did-fail-load', () => web.close());
+      web.once('render-process-gone', invalidate);
+      web.once('did-fail-load', invalidate);
     });
   }
   function local(kind: 'setup' | 'downloads' | 'nodes' | 'permission', anchor?: Anchor) {
@@ -178,7 +189,7 @@ export function localPages(
       const attach = () => {
         if (!loaded || !measured || attached || parent.isDestroyed()) return;
         // A toggle or modal can retire the view while its initial measurement is in flight.
-        if (downloads && list !== web) return;
+        if ((downloads && list !== web) || (kind === 'permission' && permission !== web)) return;
         attached = true;
         layout();
         parent.contentView.addChildView(view);
@@ -228,6 +239,7 @@ export function localPages(
         }
         if (
           parent.isFocused() &&
+          (kind !== 'permission' || !permission || permission === web) &&
           (!downloads ||
             !parent.contentView.children.some(
               (child) =>
@@ -243,17 +255,23 @@ export function localPages(
     else list = web;
     contextMenu(web, t, () => current().colors);
     web.once('destroyed', () => {
-      if (permission === web) permission = undefined;
-      else if (kind === 'setup') setup = undefined;
+      if (permission === web) {
+        permission = undefined;
+        keyDetails = undefined;
+      } else if (kind === 'setup') setup = undefined;
       else if (kind === 'nodes' && nodes === web) {
         manager.resetOwners();
         nodes = undefined;
       } else if (list === web) list = undefined;
     });
-    void web.loadFile(localPath, {
+    const loading = web.loadFile(localPath, {
       hash: kind,
       search: web === startup?.webContents ? '' : 'embedded'
     });
+    if (kind === 'permission')
+      void loading.catch(() => {
+        if (!web.isDestroyed() && permission === web) web.close();
+      });
   }
   function state() {
     const { address, failed, colors, files } = current();
@@ -342,7 +360,7 @@ export function localPages(
   });
   ipcMain.handle('local:init', (e) => {
     if (localSender(e, permission))
-      return { ...state(), entries: [], address: serverRoot(current().address).href };
+      return { ...state(), entries: [], address: serverRoot(current().address).href, keyDetails };
     if (localSender(e, nodes))
       return {
         locale,
@@ -382,7 +400,8 @@ export function localPages(
     return undefined;
   });
   return {
-    askNotifications,
+    askNotifications: () => askPermission(),
+    confirmKey: askPermission,
     dismissDownloads,
     get setup() {
       return startup;
