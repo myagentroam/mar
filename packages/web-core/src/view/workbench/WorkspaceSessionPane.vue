@@ -390,8 +390,6 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
         </template>
         <template #queue>
           <ComposerQueue
-            :image-resource-url="controller.imageResourceUrl.value"
-            :open-attachment="(file) => openFile(file.path, undefined, undefined, false, file)"
             :items="queueView.items"
             :paused="queueView.paused"
             :loading="paused || controller.loading.value || submitting"

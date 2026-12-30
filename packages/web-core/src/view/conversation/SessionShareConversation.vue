@@ -299,8 +299,6 @@ onBeforeUnmount(() => {
       >
         <template #queue
           ><ComposerQueue
-            :image-resource-url="imageResourceUrl"
-            :open-attachment="(file) => emit('openFile', file.path, undefined, undefined, false)"
             :items="queue.items"
             :paused="queue.paused"
             :loading="!ready || submission.pending.value"

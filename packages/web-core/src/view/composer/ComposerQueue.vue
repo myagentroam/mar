@@ -13,7 +13,7 @@
 >
 // Presents queued work and owns local drag and menu feedback; parents handle queue mutations.
 import QueueResources from './QueueResources.vue';
-import type { ComposerAttachmentFile, ConversationQueueSource } from '@myagentroam/protocol';
+import type { ConversationQueueSource } from '@myagentroam/protocol';
 import { formatDateTime } from '../../util/time-presentation.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -82,8 +82,6 @@ const rows = computed(() =>
 );
 
 const props = defineProps<{
-  readonly imageResourceUrl?: ((path: string) => string) | undefined;
-  readonly openAttachment?: ((file: ComposerAttachmentFile) => void) | undefined;
   readonly items: readonly T[];
   readonly paused: boolean;
   readonly loading: boolean;
@@ -576,9 +574,6 @@ onMounted(() => {
               :message="message"
               :open="previewId === item.queueItemId"
               @update:open="setPreview(item.queueItemId, $event)"
-              :compact="!!text && editingQueueItemId !== item.queueItemId"
-              :image-resource-url="imageResourceUrl"
-              :open-attachment="openAttachment"
             />
             <MarInput
               :placeholder="resources ? translate('composer.queueSupplement') : undefined"
@@ -977,6 +972,10 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 0.45rem;
+}
+/* Status and source labels share the line with the message body. */
+.queue-item:not(.editing) .has-resources:has(> small) {
+  container-name: queue-content queue-labeled;
 }
 .queue-item:not(.editing) .has-resources > small {
   overflow: hidden;

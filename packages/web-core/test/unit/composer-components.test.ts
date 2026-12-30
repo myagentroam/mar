@@ -366,7 +366,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     expect(html).toContain('Queued message');
     expect(html).toContain('queued-files');
     expect(html).not.toContain('conversation-file-attachment');
-    expect(html).toContain('screenshot.jpg');
+    expect(html).not.toContain('screenshot.jpg');
+    expect(html.match(/class="queue-count"/g)).toHaveLength(2);
     expect(html).not.toContain('.mar/temp-files/');
     expect(html).not.toContain('mar_attachments');
     const actionLabel = locale === 'zh-CN' ? '执行' : 'Steer';
@@ -412,6 +413,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       else expect(html).toContain('Queued request');
       expect(html).toContain('data-queue-item-id="references-only"');
       expect(html.match(/class="queue-summary"/g)).toHaveLength(2);
+      expect(html.match(/class="queue-count"/g)).toHaveLength(6);
       for (const hidden of [
         'message-reference-tag',
         locale === 'zh-CN' ? '回复片段' : 'Reply excerpt',
