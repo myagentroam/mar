@@ -1,4 +1,5 @@
 import type { SessionModelRequest as ModelRequest } from '../session/model-request.js';
+import { trackModelAttempt } from '../model/attempt-diagnostics.js';
 import { AgentError } from '../error.js';
 import {
   normalizeRuntimeModelConfiguration,
@@ -68,10 +69,12 @@ export function createModelTurnSession(
   return {
     async *start(request, signal) {
       const before = request.retryState?.attempts;
+      let finishTimeout: ReturnType<typeof trackModelAttempt> | undefined;
       try {
         yield* observeModelProgress(
           (requestSignal, activity) => {
             const projected = projectModelRequest(request);
+            finishTimeout = trackModelAttempt(projected);
             if (activity) projected.onStreamActivity = activity;
             return turn.start(projected, requestSignal);
           },
@@ -79,6 +82,12 @@ export function createModelTurnSession(
           request.retryState,
           reportProgress
         );
+      } catch (error) {
+        if (finishTimeout && !signal.aborted) {
+          await finishTimeout(error);
+          signal.throwIfAborted();
+        }
+        throw error;
       } finally {
         // Custom adapters may not participate in the shared attempt accounting.
         if (request.retryState && request.retryState.attempts === before)

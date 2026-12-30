@@ -111,6 +111,7 @@ export async function* observeModelProgress(
         : `Model request produced no visible progress for ${MODEL_VISIBLE_PROGRESS_TIMEOUT_MS / 60_000} minutes.`,
       {
         details: {
+          modelAttempts: currentAttempt(),
           reason: blankInput ? 'MODEL_TOOL_INPUT_STALL' : 'MODEL_VISIBLE_PROGRESS_TIMEOUT'
         }
       }
@@ -121,7 +122,10 @@ export async function* observeModelProgress(
     new AgentError(
       'MAR_AGENT_MODEL_TIMEOUT',
       'Model request produced no generation progress for 180 seconds.',
-      { details: { reason: 'MODEL_PROGRESS_TIMEOUT' }, retryable: true }
+      {
+        details: { reason: 'MODEL_PROGRESS_TIMEOUT', modelAttempts: currentAttempt() },
+        retryable: true
+      }
     );
   if (visible.remainingMs === 0) throw visibleTimeout();
   const controller = new AbortController();

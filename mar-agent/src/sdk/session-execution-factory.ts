@@ -108,10 +108,6 @@ import type { ExecutionMode, RunInput } from './types.js';
 import type { AgentSessionComposition, SessionServices } from './session-composition.js';
 
 type ModelAttemptPurpose = 'EXECUTION' | 'COMPACTION' | 'TITLE' | 'SUBAGENT';
-interface ExhaustedModelAttemptSummary {
-  readonly attempts: number;
-  readonly retries: number;
-}
 
 /** Composes the execution-owned workflow from Session capabilities. */
 export function createSessionExecutionFactory(ports: {
@@ -302,7 +298,7 @@ export function createSessionExecutionFactory(ports: {
     const manualCompactionId = mode === 'compact' ? randomUUID() : undefined;
     sessionRuntime.registerExecution(executionOwner);
     const inputs = sessionInputs();
-    let exhaustedModelAttempt: ExhaustedModelAttemptSummary | undefined;
+    let exhaustedModelAttempt: number | undefined;
     // Compact-only diagnostics must not advance the writer boundary between GC planning
     // and commit. Leave ordinary input appends and Host publication outside the lane.
     const appendCompactDiagnostic = (record: Parameters<typeof store.append>[1]) =>
@@ -365,10 +361,7 @@ export function createSessionExecutionFactory(ports: {
             diagnostic.willRetry === false &&
             diagnostic.attempt > 1
           )
-            exhaustedModelAttempt = {
-              attempts: diagnostic.attempt,
-              retries: diagnostic.attempt - 1
-            };
+            exhaustedModelAttempt = diagnostic.attempt;
         }
         return recordModelDiagnostic('model.attempt', purpose, diagnostic);
       };
@@ -1520,11 +1513,7 @@ export function createSessionExecutionFactory(ports: {
           new AgentError('MAR_AGENT_CANCELLED', 'Execution ended.')
         );
       },
-      diagnostic: (error) =>
-        modelAttemptFailureDiagnostic(
-          describeAgentError(error, 'MAR_AGENT_EXECUTION_FAILED'),
-          exhaustedModelAttempt
-        ),
+      diagnostic: (error) => modelAttemptFailureDiagnostic(error, exhaustedModelAttempt),
       emit,
       endParent: () => {},
       finalize: (failed) =>
@@ -1559,11 +1548,19 @@ export function createSessionExecutionFactory(ports: {
 }
 
 function modelAttemptFailureDiagnostic(
-  diagnostic: { code: string; message: string },
-  summary: ExhaustedModelAttemptSummary | undefined
+  error: unknown,
+  exhaustedAttempts: number | undefined
 ): { code: string; message: string } {
-  if (summary === undefined) return diagnostic;
-  const prefix = `Model request failed after ${summary.attempts} attempts (${summary.retries} retries). `;
+  const diagnostic = describeAgentError(error, 'MAR_AGENT_EXECUTION_FAILED');
+  // Watchdog failures carry their own request snapshot, independent of diagnostic
+  // delivery and any concurrent background compaction.
+  const observed =
+    error instanceof AgentError && error.code === 'MAR_AGENT_MODEL_TIMEOUT'
+      ? error.details?.modelAttempts
+      : undefined;
+  const attempts = typeof observed === 'number' ? observed : exhaustedAttempts;
+  if (attempts === undefined || attempts <= 1) return diagnostic;
+  const prefix = `Model request failed after ${attempts} attempts (${attempts - 1} ${attempts === 2 ? 'retry' : 'retries'}). `;
   const availableCharacters = Math.max(0, 1_000 - [...prefix].length);
   return {
     code: diagnostic.code,

@@ -15,6 +15,9 @@ import {
   SecretValue,
   type AgentModelConfiguration
 } from '../../src/index.js';
+import { reportModelAttempt } from '../../src/model/attempt-diagnostics.js';
+import { createAgentWithAdapter } from '../../src/sdk/agent.js';
+import { JsonlSessionStore } from '../../src/session/store/index.js';
 import { LocalAgentHost } from '../../src/host.js';
 import { AnthropicMessagesAdapter } from '../../src/model/anthropic-messages.js';
 import { OpenAiResponsesAdapter } from '../../src/model/openai-responses.js';
@@ -216,6 +219,127 @@ describe.each(['OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
         ? new OpenAiResponsesAdapter(configuration)
         : new AnthropicMessagesAdapter(configuration);
     }
+
+    it.each(['open', 'closed', 'silent', 'write-failed', 'start-failed', 'late'] as const)(
+      'settles a second watchdog timeout at a yielded delta (%s adapter)',
+      async (kind) => {
+        const home = await mkdtemp(join(tmpdir(), 'mar-watchdog-'));
+        const store = await JsonlSessionStore.open(home);
+        let now = 0;
+        vi.spyOn(performance, 'now').mockImplementation(() => now);
+        const started: number[] = [];
+        let late: (() => Promise<void> | void) | undefined;
+        const append = store.append.bind(store);
+        let rejected = 0;
+        if (kind === 'write-failed' || kind === 'start-failed')
+          vi.spyOn(store, 'append').mockImplementation(async (id, record, ...rest) => {
+            const event = record.payload as ModelAttemptDiagnostic;
+            if (
+              record.type === 'model.attempt' &&
+              event.attempt === 2 &&
+              event.state === (kind === 'start-failed' ? 'STARTED' : 'FAILED')
+            ) {
+              rejected++;
+              throw new Error('diagnostic unavailable');
+            }
+            return append(id, record, ...rest);
+          });
+        const agent = await createAgentWithAdapter(
+          {
+            mode: 'normal',
+            sessionStore: store,
+            host: new LocalAgentHost({ homeDirectory: home, workspace: home }),
+            models: [adapter().configuration]
+          },
+          (configuration) => ({
+            configuration,
+            async *start(request, signal) {
+              const attempt = ++request.retryState!.attempts;
+              started.push(attempt);
+              const base = {
+                protocol,
+                transport: 'HTTP',
+                attempt,
+                maxAttempts: 5,
+                continuation: false,
+                credentialReason: 'REQUEST'
+              } as const;
+              if (kind !== 'silent')
+                await reportModelAttempt(request, { ...base, state: 'STARTED' });
+              try {
+                if (attempt === 1) {
+                  const call = { toolName: 'run_code' };
+                  for (let i = 0; i < 1023; i++)
+                    request.onStreamActivity?.({ kind: 'toolInput', call, blank: true });
+                  now += 60000;
+                  request.onStreamActivity?.({ kind: 'toolInput', call, blank: true });
+                }
+                for (let i = 0; i < 5; i++) {
+                  now += 60000;
+                  yield { type: 'output.delta' };
+                }
+              } finally {
+                if (kind === 'late' && attempt === 2)
+                  late = () =>
+                    request.onAttemptDiagnostic?.({ ...base, state: 'FAILED', willRetry: false });
+                if (kind === 'closed' && signal.aborted)
+                  await request.onAttemptDiagnostic?.({
+                    ...base,
+                    state: 'FAILED',
+                    reason: signal.reason.details.reason,
+                    willRetry: signal.reason.retryable,
+                    errorCode: signal.reason.code
+                  });
+              }
+            }
+          })
+        );
+        try {
+          const session = await agent.createSession({ workspace: home, title: 'Watchdog' });
+          const result = await session.run({ prompt: 'Continue' }).result();
+          expect(started).toEqual([1, 2]);
+          await late?.();
+          const records = await store.read(session.id);
+          const attempts = records.filter((r) => r.type === 'model.attempt');
+          if (kind === 'start-failed') {
+            expect(rejected).toBe(1);
+            expect(attempts.map((r) => r.payload)).toMatchObject([
+              { state: 'STARTED', attempt: 1 },
+              { state: 'FAILED', attempt: 1 }
+            ]);
+          } else if (kind === 'write-failed') {
+            expect(rejected).toBe(1);
+            expect(attempts).toHaveLength(3);
+          } else if (kind === 'silent') expect(attempts).toHaveLength(0);
+          else {
+            expect(attempts.map((r) => r.payload)).toMatchObject([
+              { state: 'STARTED', attempt: 1 },
+              { state: 'FAILED', attempt: 1, reason: 'MODEL_TOOL_INPUT_STALL', willRetry: true },
+              { state: 'STARTED', attempt: 2 },
+              {
+                state: 'FAILED',
+                attempt: 2,
+                reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT',
+                willRetry: false,
+                errorCode: 'MAR_AGENT_MODEL_TIMEOUT'
+              }
+            ]);
+            expect(attempts[3]!.sequence).toBeLessThan(
+              records.find((r) => r.type === 'execution.failed')!.sequence
+            );
+          }
+          expect(result).toMatchObject({
+            status: 'failed',
+            errorCode: 'MAR_AGENT_MODEL_TIMEOUT',
+            errorMessage: expect.stringMatching(/2 attempts \(1 retry\).*no visible progress/)
+          });
+        } finally {
+          await agent.dispose();
+          await store.close();
+          await rm(home, { recursive: true, force: true });
+        }
+      }
+    );
 
     async function run(
       signal = new AbortController().signal,
