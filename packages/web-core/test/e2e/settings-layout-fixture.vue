@@ -236,7 +236,6 @@ onBeforeUnmount(() => {
       <SettingsContent
         v-else
         :section="settingsSection"
-        server-version="v0.20.11"
         web-version="0.13.20"
         :sessions="[
           {

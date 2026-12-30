@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { desktopHost } from '../../service/desktop-host.js';
+import { desktopVersionLabel, desktopHost } from '../../service/desktop-host.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarLink } from '@myagentroam/mar-ui/link';
@@ -83,7 +83,6 @@ const props = defineProps<{
   readonly managementWritable?: boolean | undefined;
   readonly username?: string | undefined;
   readonly webVersion: string;
-  readonly serverVersion?: string | undefined;
   readonly pwaState?: PwaApplicationState;
   readonly checkingForUpdates?: boolean;
   readonly sessions: readonly UserSessionSummary[];
@@ -154,16 +153,7 @@ function setIconTheme(value: IconThemeId): void {
   }
 }
 const webVersion = props.webVersion;
-const desktopVersions = computed(() =>
-  [
-    host?.desktopVersion && t('navigation.desktopVersion', { version: host.desktopVersion }),
-    t('webUpdate.webVersion', { version: webVersion.replace(/^v/i, '') }),
-    props.serverVersion &&
-      t('navigation.serverVersion', { version: props.serverVersion.replace(/^v/i, '') })
-  ]
-    .filter(Boolean)
-    .join(' · ')
-);
+const desktopVersions = computed(() => desktopVersionLabel(host, webVersion, t));
 const thirdPartyGroups = ['web', 'server', 'execution', 'tools', 'icons', 'computerUse'] as const;
 const currentPassword = ref('');
 const password = ref('');

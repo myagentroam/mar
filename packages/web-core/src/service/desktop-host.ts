@@ -34,6 +34,20 @@ export function desktopHost(): Host | undefined {
   )
     return value;
 }
+// Web and Server ship together. A live capability response can precede the window reload.
+export function desktopVersionLabel(
+  host: Host | undefined,
+  webVersion: string,
+  t: (key: string, values: { version: string }) => string
+): string {
+  return [
+    host?.desktopVersion && t('navigation.desktopVersion', { version: host.desktopVersion }),
+    webVersion && t('navigation.serverVersion', { version: webVersion.replace(/^v/i, '') })
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export type ShortcutDelta =
   { mode: 'disable' } | { mode: 'append' | 'replace'; keys: readonly Key[] };
 export function applyShortcutDelta(base: readonly Key[], delta?: ShortcutDelta): readonly Key[] {

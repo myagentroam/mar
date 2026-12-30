@@ -1563,7 +1563,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
           :management-writable="page.identity.admin.managementWritable === true"
           :username="page.identity.admin.username"
           :web-version="page.application.webVersion"
-          :server-version="page.resources.serverVersion"
           :pwa-state="page.application.pwaState"
           :checking-for-updates="page.application.checkingForUpdates"
           v-model:new-password="page.identity.newPassword"

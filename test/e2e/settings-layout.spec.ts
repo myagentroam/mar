@@ -9,7 +9,9 @@ test.afterAll(async () => {
   await fixture?.close();
 });
 
-test('Desktop About separates the three versions and installer updates', async ({ page }, info) => {
+test('Desktop About shows the loaded Server release and separate installer updates', async ({
+  page
+}, info) => {
   await page.addInitScript(() =>
     Object.assign(window, {
       marDesktop: {
@@ -24,9 +26,7 @@ test('Desktop About separates the three versions and installer updates', async (
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.goto(fixture.url + 'settings-layout.html?section=about&theme=daylight&locale=zh-CN');
   const panel = page.locator('.about-settings');
-  await expect(panel.locator('.system-brand code')).toHaveText(
-    'Desktop 0.20.0 · Web 0.13.20 · Server 0.20.11'
-  );
+  await expect(panel.locator('.system-brand code')).toHaveText('Desktop 0.20.0 · Server 0.13.20');
   await expect(panel.getByText('MAR Desktop', { exact: true })).toBeVisible();
   await expect(panel).toContainText('安装包');
   await page.screenshot({ path: info.outputPath('desktop-about.png') });

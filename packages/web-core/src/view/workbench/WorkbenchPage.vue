@@ -5,7 +5,7 @@ import {
   shortcutKeysLabel,
   shortcutTooltip
 } from '../../service/console-shortcut-keys.js';
-import { desktopHost, publishAppearance } from '../../service/desktop-host.js';
+import { desktopVersionLabel, desktopHost, publishAppearance } from '../../service/desktop-host.js';
 import { paletteRevision } from '../../service/theme-preference-service.js';
 import { settingsNavigationKey } from '../../service/settings-navigation.js';
 import DesktopDownloads from './DesktopDownloads.vue';
@@ -66,17 +66,9 @@ const integrated = computed(
     !props.page.layout.mobileViewport &&
     !props.page.files.standaloneFileMode
 );
-const frameVersions = computed(() => {
-  const desktop = host?.desktopVersion;
-  // The server can upgrade before this window loads the new Web build.
-  const web = props.page.application.webVersion;
-  return [
-    desktop && t('navigation.desktopVersion', { version: desktop }),
-    web && t('webUpdate.webVersion', { version: web.replace(/^v/i, '') })
-  ]
-    .filter(Boolean)
-    .join(' · ');
-});
+const frameVersions = computed(() =>
+  desktopVersionLabel(host, props.page.application.webVersion, t)
+);
 if (host) {
   const stopResults = host.watchNodeResult?.((success) => {
     if (!gated.value)

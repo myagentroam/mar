@@ -61,7 +61,6 @@ export const workbenchPageEnUS = {
     message: 'Version v{value0} is available. Click to update and reload all application windows.',
     unavailable: 'The update is not ready to apply. Check for updates and try again.',
     displayModeLabel: 'Display mode',
-    webVersion: 'Web {version}',
     desktopUpdates: 'Updates',
     desktopUpdateHint:
       'Workbench updates only change the Web interface. To update MAR Desktop, download and run the new installer separately.',
