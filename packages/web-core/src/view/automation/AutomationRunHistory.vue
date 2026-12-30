@@ -18,7 +18,12 @@ import {
   type AutomationKey,
   type AutomationWorkspaceOption
 } from '../../service/automation-client.js';
-import { watchManagementPageFailure } from '../../service/management-page-feedback.js';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
+import { isAccessDenied } from '../../util/api-error.js';
+import {
+  createListReadFeedback,
+  watchManagementPageFailure
+} from '../../service/management-page-feedback.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 import ManagementPagination from '../settings/ManagementPagination.vue';
 import AutomationWorkspaceFilter from './AutomationWorkspaceFilter.vue';
@@ -30,7 +35,7 @@ const props = defineProps<{
   task?: AutomationKey;
   invalidation?: AutomationInvalidation | undefined;
 }>();
-const emit = defineEmits<{ open: [record: AutomationRun] }>();
+const emit = defineEmits<{ open: [record: AutomationRun]; accessLost: [] }>();
 const msg = (key: string, args?: Record<string, number>) =>
   translate(`generated.automation.${key}`, args);
 const source = ref<AutomationSource>('all');
@@ -44,12 +49,16 @@ const hasMore = ref(false);
 const unavailable = ref<string[]>([]);
 const failure = shallowRef<{ error: unknown; retryPage: number; incremental: boolean }>();
 watchManagementPageFailure({ failure, mobileViewport: toRef(props, 'mobile') });
+const feedback = createListReadFeedback();
 const loading = ref(false);
+const background = ref(false);
 const appending = ref(false);
 let request: AbortController | undefined;
 let refresh: ReturnType<typeof setTimeout> | undefined;
 
 function clearRows() {
+  failure.value = undefined;
+  feedback.reset();
   rows.value = [];
   page.value = 1;
   total.value = 0;
@@ -57,16 +66,19 @@ function clearRows() {
   unavailable.value = [];
 }
 
-async function load(target: number, mode: 'reset' | 'refresh' | 'page' | 'append' = 'page') {
-  if (mode !== 'reset' && loading.value) return;
+async function load(
+  target: number,
+  mode: 'reset' | 'background' | 'refresh' | 'page' | 'append' = 'page'
+) {
+  if (mode !== 'reset' && mode !== 'background' && loading.value) return;
   const incremental = mode === 'append';
   if (mode === 'reset' || mode === 'refresh') clearTimeout(refresh);
   request?.abort();
   const read = new AbortController();
   request = read;
   loading.value = true;
+  background.value = mode === 'background' && feedback.ready.value;
   appending.value = incremental;
-  if (!incremental) failure.value = undefined;
   if (mode === 'reset') clearRows();
   let requestPage = target;
   let appendPage = incremental && target > 1;
@@ -98,18 +110,24 @@ async function load(target: number, mode: 'reset' | 'refresh' | 'page' | 'append
     total.value = result.total;
     hasMore.value = result.hasMore;
     failure.value = undefined;
+    feedback.succeeded();
   } catch (error) {
     if (!read.signal.aborted) {
-      // Refresh can show old rows while pending, but only a failed page change keeps them.
-      if (mode === 'refresh') clearRows();
-      failure.value = { error, retryPage: requestPage, incremental };
+      if (isAccessDenied(error)) {
+        clearRows();
+        emit('accessLost');
+        workspaces.value = [];
+      }
+      if (!feedback.ready.value || mode === 'refresh') feedback.rejected(error);
+      else if (mode !== 'background')
+        failure.value = { error, retryPage: requestPage, incremental };
     }
   } finally {
     if (!read.signal.aborted) loading.value = false;
   }
 }
 
-const reload = () => load(1, 'reset');
+const reload = () => load(1, 'background');
 const loadMore = () => {
   if (hasMore.value && !failure.value) void load(page.value + 1, 'append');
 };
@@ -127,7 +145,7 @@ function openRow(record: AutomationRun, _column: unknown, event: MouseEvent) {
   }
   openRecord(record);
 }
-watch([source, workspace, () => props.mobile], reload, { immediate: true });
+watch([source, workspace, () => props.mobile], () => load(1, 'reset'), { immediate: true });
 watch(
   () => props.invalidation,
   (change) => {
@@ -207,12 +225,19 @@ defineExpose({ reload });
           ><MarTag>{{ msg(`state.${row.state}`) }}</MarTag></template
         >
       </MarTableColumn>
-      <template v-if="loading && !appending" #loading>
+      <template v-if="loading && !appending && !background && !feedback.failed.value" #loading>
         <span role="progressbar" :aria-label="$t('common.loading')"
           ><MarBusyIndicator class="mar-read-loading-indicator"
         /></span>
       </template>
-      <template v-if="!failure" #empty>{{ msg('emptyHistory') }}</template>
+      <template #empty>
+        <ManagementReadFailure
+          v-if="feedback.failed.value"
+          :retrying="loading"
+          @retry="load(1, 'refresh')"
+        />
+        <template v-else-if="!failure">{{ msg('emptyHistory') }}</template>
+      </template>
     </MarTable>
     <ManagementPagination
       surface="user"

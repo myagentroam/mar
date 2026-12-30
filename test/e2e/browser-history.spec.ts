@@ -128,3 +128,18 @@ test('Browser history reconciles an unknown deletion without offering a duplicat
     await fixture.close();
   }
 });
+for (const action of ['describe', 'history'])
+  test(`Retry browser ${action} without changing the query`, async ({ page }) => {
+    const fixture = await startCustomThemeFixture('test/e2e/support/browser-history.html');
+    try {
+      await page.goto(`${fixture.url}browser-history.html?fail=${action}`);
+      const dialog = page.getByRole('dialog');
+      const retry = dialog.getByRole('button', { name: 'Retry' });
+      await expect(retry).toBeVisible();
+      await retry.click();
+      await expect(dialog.getByRole('checkbox')).toHaveCount(30);
+      await expect(retry).toHaveCount(0);
+    } finally {
+      await fixture.close();
+    }
+  });

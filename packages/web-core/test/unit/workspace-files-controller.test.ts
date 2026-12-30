@@ -217,18 +217,9 @@ it.each([
       queue: vi.fn(),
       onFailure: vi.fn()
     });
-    controller.tree.applyRootPage({
-      entries: [
-        {
-          path: selectedPath,
-          name: selectedPath.split('/').at(-1)!,
-          kind: 'FILE',
-          size: 1
-        }
-      ],
-      nextCursor: null
-    });
+    await controller.tree.reveal(selectedPath);
     controller.tree.selectPath(selectedPath);
+    expect(controller.tree.selectedPath.value).toBe(selectedPath);
 
     await controller.mutate(controller.captureTarget()!, 'DELETE', deletedPath);
 
@@ -253,11 +244,9 @@ it('ignores a failed or stale deletion response for the selected file', async ()
     onFailure: vi.fn()
   });
 
-  controller.tree.applyRootPage({
-    entries: [{ path: 'src/file.ts', name: 'file.ts', kind: 'FILE', size: 1 }],
-    nextCursor: null
-  });
+  await controller.tree.reveal('src/file.ts');
   controller.tree.selectPath('src/file.ts');
+  expect(controller.tree.selectedPath.value).toBe('src/file.ts');
   mutate.mockRejectedValueOnce(new Error('delete failed'));
   await controller.mutate(controller.captureTarget()!, 'DELETE', 'src/file.ts');
   expect(onDeletedSelection).not.toHaveBeenCalled();
@@ -284,11 +273,9 @@ it('does not start a captured deletion after its file-tree operation is cancelle
     queue: vi.fn(),
     onFailure: vi.fn()
   });
-  controller.tree.applyRootPage({
-    entries: [{ path: 'src/file.ts', name: 'file.ts', kind: 'FILE', size: 1 }],
-    nextCursor: null
-  });
+  await controller.tree.reveal('src/file.ts');
   controller.tree.selectPath('src/file.ts');
+  expect(controller.tree.selectedPath.value).toBe('src/file.ts');
   const scope = controller.captureTarget()!;
   controller.invalidateTree();
 

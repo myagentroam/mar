@@ -1830,7 +1830,8 @@ export function createWorkbenchPageController<
     clearWorkspace: () => workbenchWorkspaceSelectionService.clear(),
     currentSelectionRevision: () => workbenchWorkspaceSelectionService.currentSelectionRevision(),
     cleanupSessionsEnabled: () => cleanupSessionsEnabled,
-    refreshWorkspaceSessions: syncWorkspaceSessions,
+    // Cleanup has its own receipt; a later read must not report the write as failed.
+    refreshWorkspaceSessions: (id) => syncWorkspaceSessions(id, { reportFailure: () => false }),
     refreshNodes,
     closeMobileSidebar,
     closeMobileWorkspaceSurface,

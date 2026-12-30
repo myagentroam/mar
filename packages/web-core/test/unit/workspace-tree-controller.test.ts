@@ -1090,6 +1090,24 @@ describe('Public Workspace tree controller', () => {
     expect(f.notice).not.toHaveBeenCalled();
   });
 
+  it('returns the cleanup receipt before session reconciliation settles', async () => {
+    const f = fixture();
+    const pending = Promise.withResolvers<undefined>();
+    f.refreshWorkspaceSessions.mockReturnValueOnce(pending.promise);
+    const receipt = { deleted: 2, skipped: 0, failed: 0, deletedByRunner: { codex: 2 } };
+    f.request.mockResolvedValueOnce(receipt);
+    const cleanup = f.controller.cleanupWorkspaceSessions('node-1', workspace('workspace-1'), 30);
+    await Promise.resolve();
+    await Promise.resolve();
+    try {
+      expect(f.refreshWorkspaceSessions).toHaveBeenCalledWith('workspace-1');
+      expect(f.loading.value).toBe(false);
+    } finally {
+      pending.resolve(undefined);
+    }
+    expect(await cleanup).toEqual(receipt);
+  });
+
   it('preserves selection, releases loading, and skips list refresh when session cleanup fails', async () => {
     const f = fixture();
     f.request.mockRejectedValue(new Error('cleanup unavailable'));

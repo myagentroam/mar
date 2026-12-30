@@ -124,7 +124,6 @@ interface ModelDraft {
   responsesNativeVideo: boolean;
   responsesPreviousResponseId: boolean;
   enabled: boolean;
-  sortOrder: number;
 }
 
 interface CredentialLoginDraft {
@@ -610,8 +609,7 @@ function emptyDraft(): ModelDraft {
     responsesTransport: undefined,
     responsesNativeVideo: false,
     responsesPreviousResponseId: false,
-    enabled: true,
-    sortOrder: 0
+    enabled: true
   };
 }
 
@@ -693,7 +691,6 @@ async function openCreate() {
   await ensureCredentials();
   if (sequence !== modelDialogSequence) return;
   Object.assign(draft, emptyDraft());
-  draft.sortOrder = Math.max(-1, ...models.value.map((model) => model.sortOrder)) + 1;
   editingId.value = undefined;
   duplicatingId.value = undefined;
   savedCredentialProtocol.value = undefined;
@@ -822,8 +819,7 @@ async function openEdit(model: ModelSummary, duplicate = false) {
       model.responsesNativeVideo ??
       (model.protocol === 'OPENAI_RESPONSES' && model.inputCapabilities.includes('VIDEO')),
     responsesPreviousResponseId: model.responsesPreviousResponseId ?? false,
-    enabled: model.enabled,
-    sortOrder: model.sortOrder
+    enabled: model.enabled
   });
   editingId.value = duplicate ? undefined : model.id;
   duplicatingId.value = duplicate ? model.id : undefined;
@@ -832,7 +828,6 @@ async function openEdit(model: ModelSummary, duplicate = false) {
   if (duplicate) {
     draft.id = '';
     draft.name = translate('marAgentModels.copyName', { name: model.name });
-    draft.sortOrder = Math.max(-1, ...models.value.map((value) => value.sortOrder)) + 1;
   }
   dialog.value = true;
 }
@@ -917,12 +912,13 @@ function modelSaveBody(): Record<string, unknown> {
     responsesPreviousResponseId:
       draft.protocol === 'ANTHROPIC_MESSAGES' ? false : draft.responsesPreviousResponseId,
     enabled: draft.enabled,
-    sortOrder: draft.sortOrder,
     ...(draft.protocol !== 'ANTHROPIC_MESSAGES' && draft.responsesTransport !== undefined
       ? { responsesTransport: draft.responsesTransport }
       : {})
   };
   if (editingId.value === undefined) {
+    // Existing models are reordered only through the order endpoint, never from a row snapshot.
+    body.sortOrder = Math.max(-1, ...models.value.map((model) => model.sortOrder)) + 1;
     const ownership = props.modelOwnership?.();
     if (ownership !== undefined) body.ownership = ownership;
   }

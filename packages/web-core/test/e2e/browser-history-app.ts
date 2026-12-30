@@ -20,6 +20,10 @@ let items = Array.from({ length: 32 }, (_, i) => ({
   visitedAt: Date.UTC(2026, 0, 15, 12) - i * 60_000
 }));
 browser.profile = async (_, request) => {
+  if (options.get('fail') === request.action) {
+    options.delete('fail');
+    throw new Error('BROWSER_FAILED');
+  }
   if (request.action === 'describe') return { profile };
   if (request.action === 'clear') throw new Error('BROWSER_PROFILE_CHANGED');
   if (request.action === 'history') {

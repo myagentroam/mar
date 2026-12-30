@@ -1,3 +1,4 @@
+import { showMessage } from '../message-feedback-service.js';
 import { isAccessDenied } from '../../util/api-error.js';
 import { downloadResource } from '../file-download-action.js';
 import { createMiniAppLiveClient } from './mini-app-live-client.js';
@@ -75,7 +76,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   // Account preferences can outlive the settings pane that submitted them.
   const pendingPreferences = ref(new Set<string>());
   let generation = 0;
-  const extensions = createExtensionCatalog(refresh);
+  const extensions = createExtensionCatalog(reconcile);
   const synced = ref(false);
   let account = '';
   let consent = new AbortController();
@@ -101,24 +102,27 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   }
   // Import destinations are also needed when management opens with an empty catalog.
   let needsDirectory = false;
-  async function refreshManagement() {
+  async function refreshManagement(manual = false) {
     needsDirectory = true;
-    await refresh();
+    await readDirectory(manual ? 'manual' : 'initial');
   }
   async function refreshPersonal() {
     // Refresh visible organization names, never fetch import destinations for a personal-only list.
     if (records.value.some((app) => app.published && app.organizationId != null))
       needsDirectory = true;
-    await refresh();
+    await readDirectory('manual');
+  }
+  function reconcile() {
+    return readDirectory('background');
   }
   function refresh() {
-    return readDirectory(false);
+    return readDirectory('initial');
   }
-  async function readDirectory(background: boolean) {
+  async function readDirectory(mode: 'initial' | 'manual' | 'background') {
     clearTimeout(retry);
     const start = extensions.baseline();
     const current = ++generation;
-    loading.value = !background;
+    loading.value = mode !== 'background';
     let listReceived = false;
     try {
       const response = await http.request<{ items: MiniAppSummary[] }>(root);
@@ -190,17 +194,20 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
         records.value = [];
         synced.value = false;
         extensions.restrict(new Map());
-        destinations.value = undefined;
-        directory.value = [];
+        // Recovery must revalidate previously loaded destinations even for an empty app list.
+        if (destinations.value !== undefined) needsDirectory = true;
       }
       // A failed scope refresh cannot authorize a destination from an older response.
       if (needsDirectory) {
         destinations.value = undefined;
         directory.value = [];
       }
-      error.value = e;
+      // A dependency failure still needs local recovery, even when the app list is valid.
+      if (!synced.value || listReceived) error.value = e;
+      else if (mode === 'manual' && !error.value)
+        showMessage(t('common.refreshFailed'), 'error', e);
       if (account && !(e instanceof Error && e.name === 'AbortError')) {
-        retry = setTimeout(refresh, delay);
+        retry = setTimeout(reconcile, delay);
         delay = Math.min(delay * 2, 60000);
       }
     } finally {
@@ -223,7 +230,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       if (!signal.aborted) {
         // Preference switches need the confirmed projection; explicit writes report their own result.
         if (init.method === 'PATCH') await refresh();
-        else void readDirectory(true);
+        else void reconcile();
         if (!signal.aborted) pendingWrites.value--;
       }
     }
@@ -249,13 +256,14 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     bind,
     extensions,
     synced,
-    live: createMiniAppLiveClient(refresh),
+    live: createMiniAppLiveClient(reconcile),
     previewGeneration,
     apps,
     loading,
     error,
     busy,
     refresh,
+    reconcile,
     launchable,
     pins,
     http,
@@ -264,7 +272,8 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     destinationsReady,
     enterprise,
     ownerLabel,
-    refreshManagement,
+    refreshManagement: () => refreshManagement(),
+    reloadManagement: () => refreshManagement(true),
     refreshPersonal,
     pendingPreferences,
     importZip(

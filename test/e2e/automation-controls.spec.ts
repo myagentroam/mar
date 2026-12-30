@@ -352,3 +352,57 @@ test('hosted automations keep the conversation fixed while configuring Webhook w
       }
     });
 });
+
+// @test-covers packages/web-core/src/view/automation/AutomationsPanel.vue
+for (const width of [1024, 390])
+  test(`automation feedback retains cards at ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: width === 390 ? 710 : 490 });
+    let fail = true;
+    await page.route('**/api/automations?*', (route) =>
+      route.fulfill({ status: fail ? 503 : 200, json: {} })
+    );
+    await page.goto(
+      `${fixture.url}automation-controls.html?feedback&theme=${width === 390 ? 'dark' : 'daylight'}`
+    );
+    await expect(page.locator('.schedule-panel')).toContainText('加载失败');
+    await page.evaluate(() => document.fonts.ready);
+    await page.screenshot({ path: info.outputPath('first.png') });
+    fail = false;
+    await page.getByRole('button', { name: '重试' }).click();
+    await expect(page.locator('.cards')).toContainText('每日检查');
+    fail = true;
+    await page.getByRole('button', { name: '刷新' }).click();
+    await expect(page.locator('.mar-message--error')).toHaveText(['刷新失败']);
+    await expect(page.locator('.cards')).toContainText('每日检查');
+    await expect(page.getByRole('button', { name: '重试' })).toHaveCount(0);
+    await expect(page.locator('.mar-message--error')).toHaveCSS('opacity', '1');
+    await page.screenshot({ path: info.outputPath('refresh.png') });
+  });
+test('automation feedback confirms save before reconciliation', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 490 });
+  const pending = Promise.withResolvers<void>();
+  let reads = 0;
+  await page.route('**/api/automations?*', async (route) => {
+    if (++reads === 1) return route.fulfill({ json: {} });
+    await pending.promise;
+    await route.fulfill({ status: 503, json: {} });
+  });
+  await page.goto(`${fixture.url}automation-controls.html?feedback&chat&theme=daylight`);
+  await page.getByRole('button', { name: '每日检查', exact: true }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  try {
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.locator('.mar-message--success')).toHaveText(['已保存自动化任务']);
+    await expect(page.locator('.cards')).toBeVisible();
+    await expect(page.locator('.mar-message--success')).toHaveCSS('opacity', '1');
+    await page.screenshot({ path: info.outputPath('saved.png') });
+  } finally {
+    pending.resolve();
+  }
+  await expect(page.locator('.cards')).toHaveAttribute('aria-busy', 'false');
+  await expect(
+    page.locator('.mar-message--error,.mar-message--warning,.management-read-failure')
+  ).toHaveCount(0);
+});

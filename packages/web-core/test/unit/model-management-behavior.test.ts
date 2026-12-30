@@ -573,11 +573,79 @@ describe('Model management component behavior', () => {
     }
   });
 
+  it.each(['success', 'failure'])(
+    'keeps edits independent of order after readback %s',
+    async (outcome) => {
+      const path = '/api/admin/mar-agent/models';
+      const models = ['a', 'b', 'c'].map((id, sortOrder) => ({
+        ...model,
+        id,
+        name: id,
+        sortOrder
+      }));
+      const base = requestFixture(models);
+      const readback = Promise.withResolvers<unknown>();
+      let ordered = false;
+      const request = vi.fn(async (url: string, init?: RequestInit) => {
+        if (url === path + '/order') {
+          ordered = true;
+          return {};
+        }
+        if (url === path && ordered) return readback.promise;
+        if (url === path + '/c' && init?.method === 'PUT') return {};
+        return base(url, init);
+      });
+      const view = renderComponent(
+        Page,
+        { request, canManageModels: true, writable: true, nodes: [] },
+        {},
+        { validate: async () => true }
+      );
+      try {
+        await flushComponent();
+        await trigger(button(view, messages.adjustOrder), 'onClick');
+        const handles = view.findAll('div').filter((node) => node.props.draggable === true);
+        await trigger(handles[2]!, 'onDragstart', { dataTransfer: {} });
+        await trigger(handles[0]!, 'onDragenter', { preventDefault() {} });
+        await trigger(button(view, messages.saveOrder), 'onClick');
+        const ids = ['c', 'a', 'b'];
+        expect(request).toHaveBeenCalledWith(path + '/order', {
+          method: 'PUT',
+          body: JSON.stringify({ modelIds: ids })
+        });
+        await trigger(button(view, messages.edit), 'onClick');
+        await flushComponent();
+        expect(control(view, messages.name, 'MarInput').props.modelValue).toBe('c');
+        if (outcome === 'success')
+          readback.resolve({
+            models: ids.map((id, sortOrder) => ({ ...model, id, name: id, sortOrder }))
+          });
+        else readback.reject(new Error('Offline'));
+        await flushComponent();
+        await trigger(control(view, messages.name, 'MarInput'), 'onUpdate:modelValue', 'Renamed');
+        await trigger(button(view, messages.save), 'onClick');
+        const edit = request.mock.calls.find(
+          ([url, init]) => url === path + '/c' && init?.method === 'PUT'
+        );
+        const body = JSON.parse(String(edit?.[1]?.body));
+        expect(body.name).toBe('Renamed');
+        expect(body).not.toHaveProperty('sortOrder');
+      } finally {
+        readback.resolve({ models });
+        view.unmount();
+      }
+    }
+  );
+
   it.each(['add', 'duplicate', 'remove'] as const)(
     'requires a complete model list after %s before accepting an order',
     async (action) => {
       const path = '/api/admin/mar-agent/models';
-      const before = [model, { ...model, id: 'model-2' }, { ...model, id: 'model-3' }];
+      const before = [
+        model,
+        { ...model, id: 'model-2', sortOrder: 1 },
+        { ...model, id: 'model-3', sortOrder: 2 }
+      ];
       const after =
         action === 'remove' ? before.slice(1) : [...before, { ...model, id: 'model-4' }];
       const base = requestFixture(before);
@@ -612,6 +680,10 @@ describe('Model management component behavior', () => {
         );
         await saving;
         await flushComponent();
+        if (action !== 'remove') {
+          const create = request.mock.calls.find(([, init]) => init?.method === 'POST');
+          expect(JSON.parse(String(create?.[1]?.body))).toHaveProperty('sortOrder', 3);
+        }
         expect(reads).toBe(1);
         const adjust = () => button(view, messages.adjustOrder);
         expect(adjust().props.disabled).toBe(true);

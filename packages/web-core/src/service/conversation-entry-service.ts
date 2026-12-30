@@ -18,7 +18,7 @@ import {
 } from '@myagentroam/protocol';
 import { computed, ref, shallowRef, type Ref } from 'vue';
 import { listAvailableConversationTemplates } from './conversation-template-client.js';
-import { errorCode } from '../util/api-error.js';
+import { errorCode, isAccessDenied } from '../util/api-error.js';
 import {
   applyConvertedImage,
   isBmpAttachment,
@@ -353,7 +353,9 @@ export function createConversationEntryService(
       if (sequence !== templateLoadSequence) return;
       setTemplates(nextTemplates);
     } catch (error) {
-      if (sequence === templateLoadSequence) throw error;
+      if (sequence !== templateLoadSequence) return;
+      if (isAccessDenied(error)) setTemplates([]);
+      throw error;
     }
   }
 
@@ -407,9 +409,10 @@ export function createConversationEntryService(
       selectedModelId.value = nextModelId;
       modelOptionsLoaded.value = true;
       modelOptionsReadState.value = 'idle';
-    } catch {
-      if (sequence === modelLoadSequence && selectedTemplateId.value === templateId)
-        modelOptionsReadState.value = 'failed';
+    } catch (error) {
+      if (sequence !== modelLoadSequence || selectedTemplateId.value !== templateId) return;
+      if (isAccessDenied(error)) resetModelOptions();
+      modelOptionsReadState.value = 'failed';
     }
   }
 

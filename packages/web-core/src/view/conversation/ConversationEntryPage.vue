@@ -1,11 +1,9 @@
 <script setup lang="ts">
-import { showMessage } from '../../service/message-feedback-service.js';
-
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ConversationEntryService } from '../../service/conversation-entry-service.js';
 import type { createConversationWorkspaceService } from '../../service/conversation-workspace-service.js';
 import { translate } from '../../service/locale-preference-service.js';
-import { errorMessage } from '../../util/error-presentation.js';
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
 import ConversationMessageComposer from './ConversationMessageComposer.vue';
 
 const props = defineProps<{
@@ -22,7 +20,9 @@ const emit = defineEmits<{
 
 const service = props.entry;
 const templatesLoading = ref(false);
-const templateReadFailed = ref(false);
+const feedback = createListReadFeedback();
+const templateReadFailed = feedback.failed;
+if (service.templates.value.length) feedback.succeeded();
 let loadSequence = 0;
 
 async function load(): Promise<void> {
@@ -30,13 +30,13 @@ async function load(): Promise<void> {
   const sequence = ++loadSequence;
   const templateId = service.selectedTemplateId.value;
   templatesLoading.value = true;
-  templateReadFailed.value = false;
+
   try {
     await service.loadTemplates();
+    if (sequence === loadSequence) feedback.succeeded();
   } catch (error) {
     if (sequence !== loadSequence) return;
-    if (service.templates.value.length > 0) showMessage(errorMessage(error), 'error', error);
-    else templateReadFailed.value = true;
+    feedback.rejected(error);
     return;
   } finally {
     if (sequence === loadSequence) templatesLoading.value = false;

@@ -611,9 +611,7 @@ test('A failed menu catalog refresh preserves the model and unknown create ident
   await refreshCatalog(page, f);
   expect(f.modelReads()).toBe(1);
   await expect(f.modelControl).toHaveText('Model Two High');
-  await expect(page.locator('.mar-message--error').last()).toContainText(
-    'Hosted entry fixture request failed'
-  );
+  await expect(page.locator('.mar-message--error').last()).toHaveText('Refresh failed');
   await sendDraft(page, f);
   expect(f.creations[1]).toEqual(f.creations[0]);
 });

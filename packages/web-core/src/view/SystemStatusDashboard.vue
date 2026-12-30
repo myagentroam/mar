@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { isAccessDenied } from '../util/api-error.js';
+import ManagementReadFailure from './settings/ManagementReadFailure.vue';
+import { showMessage } from '../service/message-feedback-service.js';
+import { translate } from '../service/locale-preference-service.js';
 import '@myagentroam/mar-ui/disclosure.css';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
@@ -283,10 +287,13 @@ async function loadSummary(refresh = false): Promise<void> {
       displayedDays = days.value;
       summary.value = result;
     }
-  } catch {
+  } catch (error) {
     if (generation === summaryGeneration && !summaryAbort.signal.aborted) {
-      if (summary.value) days.value = displayedDays;
-      summaryError.value = true;
+      if (isAccessDenied(error)) summary.value = undefined;
+      if (summary.value) {
+        days.value = displayedDays;
+        showMessage(translate('common.refreshFailed'), 'error', error);
+      } else summaryError.value = true;
     }
   } finally {
     if (generation === summaryGeneration) {
@@ -325,8 +332,11 @@ async function loadNodePage(page = 1): Promise<void> {
   try {
     const result = await props.service.nodes(page, days.value, nodeAbort.signal);
     if (generation === nodeGeneration && expandedKey.value === 'nodes') nodePage.value = result;
-  } catch {
-    if (generation === nodeGeneration && !nodeAbort.signal.aborted) nodeError.value = true;
+  } catch (error) {
+    if (generation === nodeGeneration && !nodeAbort.signal.aborted) {
+      if (isAccessDenied(error)) nodePage.value = undefined;
+      nodeError.value = true;
+    }
   } finally {
     if (generation === nodeGeneration) nodeLoading.value = false;
   }
@@ -408,10 +418,11 @@ onBeforeUnmount(() => {
         >{{ msg('refresh') }}</MarButton
       >
     </header>
-    <div v-if="summaryError" class="system-status__feedback" role="alert">
-      {{ msg('loadFailed') }}
-      <MarButton v-if="!summary" link @click="loadSummary(true)">{{ msg('retry') }}</MarButton>
-    </div>
+    <ManagementReadFailure
+      v-if="summaryError"
+      :message="msg('loadFailed')"
+      @retry="loadSummary(true)"
+    />
     <div v-if="summary">
       <p v-if="!summary.enabled" class="system-status__feedback">{{ msg('collectionDisabled') }}</p>
       <p v-else-if="!summary.historyAvailable" class="system-status__feedback">

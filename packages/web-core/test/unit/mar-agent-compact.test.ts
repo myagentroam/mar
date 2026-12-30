@@ -131,6 +131,7 @@ describe('MAR Agent compact settings form', () => {
       expect(html).toContain(commonMessages[locale].marAgentModels.compactHint);
       expect(html).toContain(commonMessages[locale].marAgentModels.compactSave);
       expect(html).toContain('mar-ui-form');
+      expect(html).not.toContain('management-read-failure');
     }
   });
 
@@ -374,10 +375,14 @@ it.each(['compact', 'prompt'] as const)(
     const view = renderComponent(UnitPreferenceForm, props);
     try {
       await flushComponent();
+      expect(view.findAll('MarForm')).toHaveLength(0);
+      expect(view.findAll('MarButton').some((node) => node.props.type === 'primary')).toBe(false);
+      const retry = view
+        .findAll('MarButton')
+        .find((node) => textContent(node).trim() === i18n.global.t('common.retry'))!;
+      expect(retry.props.disabled).not.toBe(true);
+      await trigger(retry, 'onClick', {});
       const [save, refresh] = view.findAll('button').slice(-2);
-      expect(save?.props.disabled).toBe(true);
-      expect(refresh?.props.disabled).toBeUndefined();
-      await trigger(refresh!, 'onClick', {});
       expect(reads).toBe(2);
       expect(view.findAll('MarForm')[0]!.props.disabled).toBe(false);
       props.writable = false;

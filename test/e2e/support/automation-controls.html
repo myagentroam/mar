@@ -36,6 +36,10 @@
           }
         : undefined;
       const request = async (path, init) => {
+        if (params.has('feedback') && path.startsWith('/api/automations?')) {
+          const response = await fetch(path, init);
+          if (!response.ok) throw new Error('List unavailable');
+        }
         if (mixed) {
           if (path.startsWith('/api/agent-sessions/')) {
             const response = await fetch(path, init);

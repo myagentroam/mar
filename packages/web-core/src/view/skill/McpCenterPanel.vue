@@ -330,7 +330,7 @@ function mcpErrorMessage(error: unknown): string {
 <template>
   <section class="mcp-panel">
     <section
-      class="mcp-target-panel"
+      class="mcp-target-panel mar-management-tools"
       :aria-label="translate('generated.mcpCenterPanel.mCPConfigurationTarget')"
     >
       <div>

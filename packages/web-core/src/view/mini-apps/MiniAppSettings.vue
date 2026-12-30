@@ -4,7 +4,10 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { computed, onMounted, ref, shallowRef, reactive } from 'vue';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
+import { isAccessDenied } from '../../util/api-error.js';
+import { submissionError } from '../../service/dialog-submission.js';
+import { computed, watch, onBeforeUnmount, onMounted, ref, shallowRef, reactive } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { MarInputNumber } from '@myagentroam/mar-ui/input-number';
@@ -116,7 +119,26 @@ interface Form {
 }
 const defaultEnabled = ref(true),
   externalSharing = ref(false);
-const { http, refresh, ownerLabel } = useMiniAppCatalog();
+const { http, reconcile, apps, ownerLabel } = useMiniAppCatalog();
+const lifetime = new AbortController();
+onBeforeUnmount(() => lifetime.abort());
+function retire(denial?: unknown) {
+  lifetime.abort();
+  emit('close');
+  if (denial) {
+    showMessage(errorMessage(denial), 'error', denial);
+    void reconcile();
+  }
+}
+watch(apps, (list) => {
+  const app = list.find((item) => item.appId === props.app.appId);
+  if (
+    !app ||
+    ((props.defaults || props.draft) && !app.canManage) ||
+    (!props.draft && !props.defaults && !app.published)
+  )
+    retire();
+});
 const path = props.defaults
   ? `${miniAppsRoot}/${props.app.appId}/defaults`
   : `${miniAppsRoot}/${props.app.appId}/settings${props.draft ? '?draft=true' : ''}`;
@@ -135,7 +157,9 @@ const empty = computed(
 async function load() {
   loading.value = true;
   try {
-    data.value = await http.request<Form>(path);
+    const result = await http.request<Form>(path, { signal: lifetime.signal });
+    if (lifetime.signal.aborted) return;
+    data.value = result;
     failure.value = undefined;
     if (props.defaults) {
       defaultEnabled.value = data.value.defaultEnabled;
@@ -145,7 +169,9 @@ async function load() {
       if (data.value.chat) void restoreTitle(data.value.chat);
     }
   } catch (error) {
-    failure.value = error;
+    if (lifetime.signal.aborted) return;
+    if (isAccessDenied(error)) retire(error);
+    else failure.value = error;
   } finally {
     loading.value = false;
   }
@@ -159,12 +185,14 @@ async function save() {
       try {
         await MarMessageBox.confirm(t('miniApps.externalRisk'), t('miniApps.stopSharing'), {
           type: 'danger',
+          signal: lifetime.signal,
           confirmButtonText: t('miniApps.stopSharing')
         });
       } catch {
         return;
       }
     }
+    if (lifetime.signal.aborted) return;
     const { revision, snapshotId } = data.value;
     await http.request(path, {
       method: 'PATCH',
@@ -177,10 +205,14 @@ async function save() {
           : { chat: binding.value })
       })
     });
-    if (props.defaults) await refresh();
+    if (lifetime.signal.aborted) return;
     emit('close');
+    showMessage(t('miniApps.settingsSaved'), 'success');
+    if (props.defaults) void reconcile();
   } catch (e) {
-    showMessage(errorMessage(e), 'error', e);
+    if (lifetime.signal.aborted) return;
+    if (isAccessDenied(e)) return retire(e);
+    showMessage(submissionError(e, errorMessage), 'error', e);
   } finally {
     loading.value = false;
   }
@@ -203,17 +235,14 @@ async function save() {
       {{ (draft ? app.draft : (app.published ?? app.draft)).name || app.appId
       }}<template v-if="app.organizationId"> · {{ ownerLabel(app.organizationId) }}</template>
     </div>
-    <MarRegionStatus v-if="loading && !data" role="status">{{
+    <ManagementReadFailure v-if="failure" :retrying="loading" @retry="load" />
+    <MarRegionStatus v-else-if="loading && !data" role="status">{{
       t('miniApps.loading')
     }}</MarRegionStatus>
-    <p v-else-if="failure" role="alert">
-      {{ errorMessage(failure) }}
-      <MarButton text @click="load">{{ t('miniApps.refresh') }}</MarButton>
-    </p>
     <MarRegionStatus v-if="empty" role="status" class="mar-region-status--list">{{
       t('miniApps.noSettings')
     }}</MarRegionStatus>
-    <MarForm v-else-if="data" label-position="top" @submit.prevent="save">
+    <MarForm v-else-if="data" :disabled="loading" label-position="top" @submit.prevent="save">
       <template v-if="defaults">
         <MarFormItem :label="t('miniApps.defaultEnabled')"
           ><MarSwitch v-model="defaultEnabled"
@@ -293,7 +322,7 @@ async function save() {
         <MarButton
           v-if="overridden"
           text
-          :disabled="changes[key] === null"
+          :disabled="loading || changes[key] === null"
           @click="changes[key] = null"
           >{{ t(changes[key] === null ? 'miniApps.cleared' : 'miniApps.reset') }}</MarButton
         >
@@ -302,7 +331,7 @@ async function save() {
         {{ entry.key }} · {{ entry.type }}
         <MarButton
           text
-          :disabled="changes[entry.key] === null"
+          :disabled="loading || changes[entry.key] === null"
           @click="changes[entry.key] = null"
           >{{ t('miniApps.reset') }}</MarButton
         >
@@ -315,7 +344,7 @@ async function save() {
       ><MarButton
         v-if="!empty"
         type="primary"
-        :loading="loading"
+        :loading="loading && !!data"
         :disabled="!data || (!defaults && !Object.keys(changes).length && binding === undefined)"
         @click="save"
         >{{ t('miniApps.save') }}</MarButton

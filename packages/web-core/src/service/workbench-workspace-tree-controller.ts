@@ -507,7 +507,7 @@ export function createWorkbenchWorkspaceTreeController(
         options.workspaceTarget.value?.nodeId === nodeId &&
         options.workspaceTarget.value?.workspaceId === workspace.id
       )
-        await options.refreshWorkspaceSessions(workspace.id);
+        void options.refreshWorkspaceSessions(workspace.id);
       return result;
     } catch (error) {
       throw new Error(options.errorMessage(error));

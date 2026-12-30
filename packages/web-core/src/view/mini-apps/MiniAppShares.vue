@@ -3,7 +3,11 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
-import { ref, onMounted } from 'vue';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
+import { isAccessDenied } from '../../util/api-error.js';
+import { showMessage } from '../../service/message-feedback-service.js';
+import { submissionUnknown, submissionError } from '../../service/dialog-submission.js';
+import { computed, watch, ref, onBeforeUnmount, onMounted } from 'vue';
 import { MarRadioGroup, MarRadio } from '@myagentroam/mar-ui/radio';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
@@ -32,12 +36,28 @@ const mode = ref('password');
 const items = ref<Grant[]>([]),
   days = ref(7),
   open = ref(true),
-  busy = ref(false),
+  reading = ref(false),
   writing = ref(false),
   readFailed = ref(false),
-  error = ref(''),
   feedback = ref('');
+const busy = computed(() => reading.value || writing.value);
+const lifetime = new AbortController();
+const current = computed(() => catalog.apps.value.find((item) => item.appId === props.app.appId));
 const published = props.app.publishedSnapshotId;
+function retire(denial?: unknown) {
+  if (lifetime.signal.aborted) return;
+  lifetime.abort();
+  items.value = [];
+  emit('close');
+  if (denial) {
+    showMessage(errorMessage(denial), 'error', denial);
+    void catalog.reconcile();
+  }
+}
+onBeforeUnmount(() => lifetime.abort());
+watch(current, (app) => {
+  if (!app?.canShare || app.publishedSnapshotId !== published) retire();
+});
 const link = ({ id, publicAccess }: Grant) =>
   location.origin +
   '/apps/' +
@@ -53,54 +73,81 @@ async function copy(item: Grant) {
     feedback.value = t('miniApps.manualCopy');
   }
 }
-async function update(action?: 'create' | 'revoke', id?: string) {
+async function load() {
   if (busy.value) return;
-  busy.value = true;
-  writing.value = !!action;
-  error.value = '';
-  feedback.value = '';
+  reading.value = true;
   try {
-    if (action === 'create') {
-      await catalog.http.request(root, {
-        method: 'POST',
-        body: JSON.stringify({
-          snapshotId: published,
-          days: days.value,
-          publicAccess: mode.value === 'public'
-        })
-      });
-    } else if (action === 'revoke')
-      await catalog.http.request(root + '/' + id, { method: 'DELETE' });
-  } catch (e) {
-    error.value = errorMessage(e);
+    const result = await catalog.http.request<{ items: Grant[] }>(root, {
+      signal: lifetime.signal
+    });
+    if (lifetime.signal.aborted) return;
+    items.value = result.items;
+    readFailed.value = false;
+  } catch (error) {
+    if (lifetime.signal.aborted) return;
+    if (isAccessDenied(error)) return retire(error);
+    readFailed.value = true;
+  } finally {
+    reading.value = false;
+  }
+}
+async function create() {
+  if (busy.value || readFailed.value) return;
+  feedback.value = '';
+  writing.value = true;
+  try {
+    const grant = await catalog.http.request<Grant>(root, {
+      method: 'POST',
+      body: JSON.stringify({
+        snapshotId: published,
+        days: days.value,
+        publicAccess: mode.value === 'public'
+      })
+    });
+    if (lifetime.signal.aborted) return;
+    items.value = [grant, ...items.value].sort((a, b) => b.expiresAt - a.expiresAt);
+    showMessage(t('miniApps.linkCreated'), 'success');
+    void catalog.reconcile();
+  } catch (error) {
+    if (lifetime.signal.aborted) return;
+    if (isAccessDenied(error)) return retire(error);
+    if (submissionUnknown(error)) readFailed.value = true;
+    showMessage(submissionError(error, errorMessage), 'error', error);
   } finally {
     writing.value = false;
-    if (action === 'revoke') items.value = items.value.filter((item) => item.id !== id);
-    try {
-      items.value = (await catalog.http.request<{ items: typeof items.value }>(root)).items;
-      readFailed.value = false;
-    } catch (e) {
-      // A stale grant may already be revoked. Never offer its URL or passcode.
-      items.value = [];
-      readFailed.value = true;
-      error.value = errorMessage(e);
-    }
-    if (action) void catalog.refresh();
-    busy.value = false;
   }
 }
 async function revoke(item: Grant) {
+  if (busy.value) return;
   try {
     await MarMessageBox.confirm(t('miniApps.revokePrompt'), t('miniApps.revoke'), {
       type: 'danger',
-      confirmButtonText: t('miniApps.revoke')
+      signal: lifetime.signal,
+      confirmButtonText: t('miniApps.revoke'),
+      submit: async (signal) => {
+        try {
+          await catalog.http.request(root + '/' + item.id, { method: 'DELETE', signal });
+        } catch (error) {
+          if (isAccessDenied(error)) retire(error);
+          else if (submissionUnknown(error)) {
+            // Never offer a passcode whose revocation may have succeeded.
+            items.value = items.value.filter((grant) => grant.id !== item.id);
+            readFailed.value = true;
+          }
+          throw error;
+        }
+      }
     });
   } catch {
     return;
   }
-  await update('revoke', item.id);
+  if (lifetime.signal.aborted) return;
+  feedback.value = '';
+  items.value = items.value.filter((grant) => grant.id !== item.id);
+  showMessage(t('miniApps.linkRevoked'), 'success');
+  void catalog.reconcile();
 }
-onMounted(() => update());
+onMounted(load);
 </script>
 <template>
   <MarDialog
@@ -127,24 +174,23 @@ onMounted(() => update());
           <MarInputNumber v-model="days" :min="1" :max="30" :disabled="busy" /></label
         ><MarButton
           type="primary"
-          :disabled="busy || readFailed || !app.enabled"
-          @click="update('create')"
+          :loading="writing"
+          :disabled="busy || readFailed || !current?.enabled"
+          @click="create"
           >{{ t('miniApps.newLink') }}</MarButton
         >
       </div>
     </template>
-    <p v-if="!app.enabled">{{ t('miniApps.shareDisabled') }}</p>
+    <p v-if="!current?.enabled">{{ t('miniApps.shareDisabled') }}</p>
     <section>
       <div class="object">{{ t('miniApps.shareList') }}</div>
-      <p v-if="error" role="alert">
-        {{ error }} <MarButton link @click="update()">{{ t('miniApps.refresh') }}</MarButton>
-      </p>
+      <ManagementReadFailure v-if="readFailed" :retrying="reading" @retry="load" />
       <p v-if="feedback" role="status">{{ feedback }}</p>
       <MarRegionStatus
-        v-if="!items.length && !error"
+        v-if="!items.length && !readFailed"
         class="mar-region-status--list"
         role="status"
-        >{{ t(busy ? 'miniApps.loading' : 'miniApps.noShares') }}</MarRegionStatus
+        >{{ t(reading ? 'miniApps.loading' : 'miniApps.noShares') }}</MarRegionStatus
       >
       <div v-for="item in items" :key="item.id" class="grant">
         <div class="line">

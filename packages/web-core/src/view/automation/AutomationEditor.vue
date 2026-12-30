@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { showMessage } from '../../service/message-feedback-service.js';
 import { isConversationAutomationScope } from '@myagentroam/protocol';
 import { computed, h, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
@@ -521,9 +522,9 @@ async function submit(createDraft = false) {
       notifyOnTerminal: form.notifyOnTerminal,
       graceMinutes: form.graceMinutes
     };
-    if (taskKey.value && saved.value)
+    if (taskKey.value && saved.value) {
       await props.client.update(taskKey.value, saved.value.revision, draft);
-    else {
+    } else {
       const scope = lockedScope ?? selection.value;
       const { task } = await props.client.create(scope, draft);
       if (createDraft && alive.value) {
@@ -533,10 +534,14 @@ async function submit(createDraft = false) {
         initialDraft = serializeDraft();
         createdInsideEditor = true;
         tab.value = 'webhook';
+        showMessage(msg('taskCreated'), 'success');
         return;
       }
     }
-    if (alive.value) emit('changed');
+    if (alive.value) {
+      emit('changed');
+      showMessage(msg(taskKey.value ? 'taskSaved' : 'taskCreated'), 'success');
+    }
   } catch (failure) {
     if (alive.value) error.value = failure;
   } finally {
@@ -577,7 +582,10 @@ async function remove() {
         }
       }
     });
-    if (alive.value) emit('changed');
+    if (alive.value) {
+      emit('changed');
+      showMessage(msg('taskDeleted'), 'success');
+    }
   } catch (failure) {
     if (failure !== 'cancel' && alive.value) error.value = failure;
   }

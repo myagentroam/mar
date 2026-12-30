@@ -101,6 +101,7 @@ describe('Public source discovery and catalog management', () => {
       i18n.global.locale.value = 'en-US';
       feedback.error.mockClear();
       const loadExtension = vi.fn(async () => {});
+      let offline = true;
       const request = vi.fn(async (path: string) => {
         if (path === sourcePath)
           return {
@@ -117,7 +118,10 @@ describe('Public source discovery and catalog management', () => {
             ]
           };
         if (path === `${sourcePath}/source/skills`) return { skills: [] };
-        if (path.startsWith(`${catalogPath}?`)) throw new Error('Catalog unavailable');
+        if (path.startsWith(`${catalogPath}?`)) {
+          if (offline) throw new Error('Catalog unavailable');
+          return { entries: [], favorites: [], page: 1, pageSize: 20, total: 0, hasMore: false };
+        }
         throw new Error(`Unexpected GET ${path}`);
       });
       const view = renderComponent(component, { request, writable: true, loadExtension });
@@ -135,7 +139,21 @@ describe('Public source discovery and catalog management', () => {
           .findAll('MarButton')
           .find((node) => textContent(node).trim() === 'Search');
         expect(search?.props.disabled).toBe(false);
-        expect(feedback.error).toHaveBeenCalledExactlyOnceWith('Catalog unavailable');
+        expect(feedback.error).not.toHaveBeenCalled();
+        await trigger(view.findAll('MarTabs')[0]!, 'onUpdate:modelValue', 'catalog');
+        expect(textContent(view.root)).toContain('Failed to load');
+        const retry = view
+          .findAll('MarButton')
+          .find((node) => textContent(node).trim() === 'Retry')!;
+        offline = false;
+        await trigger(retry, 'onClick');
+        const queries = request.mock.calls
+          .map(([url]) => url)
+          .filter((url) => url.startsWith(`${catalogPath}?`));
+        expect(queries).toHaveLength(2);
+        expect(queries[1]).toBe(queries[0]);
+        expect(textContent(view.root)).not.toContain('Failed to load');
+        expect(feedback.error).not.toHaveBeenCalled();
       } finally {
         view.unmount();
       }

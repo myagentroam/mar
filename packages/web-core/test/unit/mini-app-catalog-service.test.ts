@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { createExtensionCatalog } from '../../src/service/mini-apps/extension-catalog.js';
 import { vi } from 'vitest';
 import { expect, it } from 'vitest';
@@ -349,5 +350,37 @@ it('updates import destinations when a manager retains a grant through demotion'
   expect(catalog.managed.value).toEqual([]);
   canManage = true;
   await catalog.refresh();
+  expect(catalog.managed.value).toEqual([7]);
+});
+it('keeps a verified empty snapshot silent during background reconciliation', async () => {
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [] })
+    .mockRejectedValueOnce(new Error('offline'));
+  const catalog = createMiniAppCatalogService({ request });
+  await catalog.refresh();
+  await catalog.reconcile();
+  expect(catalog.synced.value).toBe(true);
+  expect(catalog.error.value).toBeUndefined();
+});
+it('restores import destinations after background denial even with no visible apps', async () => {
+  const scope = { managed: [7], directory: [{ id: 7, name: 'Team', parentOrganizationId: null }] };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce(scope)
+    .mockRejectedValueOnce(apiErrorFromResponse({}, 403))
+    .mockResolvedValueOnce({ items: [] })
+    .mockResolvedValueOnce(scope);
+  const catalog = createMiniAppCatalogService({ request });
+  await catalog.refreshManagement();
+  expect(catalog.managed.value).toEqual([7]);
+  await catalog.reconcile();
+  expect(catalog.destinationsReady.value).toBe(false);
+  expect(catalog.synced.value).toBe(false);
+  await catalog.reconcile();
+  expect(catalog.synced.value).toBe(true);
+  expect(catalog.error.value).toBeUndefined();
+  expect(catalog.destinationsReady.value).toBe(true);
   expect(catalog.managed.value).toEqual([7]);
 });

@@ -20,6 +20,7 @@ import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import MiniAppOperation from './MiniAppOperation.vue';
 import { MarInput } from '@myagentroam/mar-ui/input';
+import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
 import { MarMessageBox } from '../../service/message-box-service.js';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -64,13 +65,13 @@ async function preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
 const { apps, error, loading } = catalog;
 const query = ref(''),
   status = ref('');
-const { managed, destinationsReady, enterprise, refreshManagement: refresh } = catalog;
+const { managed, destinationsReady, enterprise, reloadManagement: refresh } = catalog;
 const operation = shallowRef<{
   kind: 'import' | 'update' | 'publish' | 'copy';
   app?: MiniAppSummary;
 }>();
 onMounted(() => {
-  void refresh();
+  void catalog.refreshManagement();
 });
 const { scopes: managementScopes, scope: managementScope } = createOwnershipFilter(
   () => managed.value.length > 0
@@ -108,10 +109,32 @@ const detail = computed(() => list.value.find((row) => row.appId === selectedId.
 watch(detail, (row) => {
   if (!row) selectedId.value = undefined;
 });
+// A use grant may keep an app visible after its management rights are revoked.
+watch([apps, () => props.writable], ([available, writable]) => {
+  const manageable = (id: string) => available.some((app) => app.appId === id && app.canManage);
+  if (sharing.value && (!writable || !manageable(sharing.value.appId))) sharing.value = undefined;
+  if (settings.value && (!writable || !manageable(settings.value.app.appId)))
+    settings.value = undefined;
+  if (
+    operation.value &&
+    (!writable || (operation.value.app && !manageable(operation.value.app.appId)))
+  )
+    operation.value = undefined;
+});
+const confirming = ref<string>();
+const confirmationSignal = useMessageBoxSignal(
+  () => props.writable,
+  () => {
+    const id = confirming.value;
+    return id !== undefined && apps.value.some((app) => app.appId === id && app.canManage);
+  }
+);
 const pending = ref(new Set<string>());
 
 async function change(app: MiniAppSummary, action: 'delete' | 'discard' | 'unpublish') {
-  if (pending.value.has(app.appId)) return;
+  if (!props.writable || confirming.value || pending.value.has(app.appId)) return;
+  confirming.value = app.appId;
+  const signal = confirmationSignal();
   const key =
     action === 'unpublish'
       ? 'unpublishPrompt'
@@ -130,10 +153,13 @@ async function change(app: MiniAppSummary, action: 'delete' | 'discard' | 'unpub
           app.appId
       }),
       t('miniApps.' + action),
-      { type: 'danger', confirmButtonText: t('miniApps.' + action) }
+      { signal, type: 'danger', confirmButtonText: t('miniApps.' + action) }
     );
+    if (signal.aborted) return;
   } catch {
     return;
+  } finally {
+    confirming.value = undefined;
   }
   pending.value.add(app.appId);
   try {
@@ -402,12 +428,14 @@ function canPublish(app: MiniAppSummary) {
             <MarButton
               v-if="detail.app.published && canPublish(detail.app)"
               icon="settings"
+              :disabled="!writable"
               @click="settings = { app: detail.app, draft: true }"
               >{{ t('miniApps.draftSettings') }}</MarButton
             >
             <MarButton
               v-if="detail.app.organizationId"
               icon="settings"
+              :disabled="!writable"
               @click="settings = { app: detail.app, draft: false, defaults: true }"
               >{{ t('miniApps.defaults') }}</MarButton
             >

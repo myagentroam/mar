@@ -52,6 +52,7 @@ async function publish() {
   if (!catalog || !app) return;
   try {
     await catalog.release(app, 'publish');
+    showMessage(t('miniApps.publishSuccess'), 'success');
   } catch (e) {
     showMessage(errorMessage(e), 'error', e);
   }

@@ -806,3 +806,200 @@ test('Quick Prompts distinguishes denied access from an empty snapshot during re
   await panel.getByRole('button', { name: 'Retry' }).click();
   await expect(empty).toBeVisible();
 });
+
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppShares.vue
+test('Personal app sharing keeps confirmed results through directory failures', async ({
+  page
+}, info) => {
+  await setup(page, 1280);
+  const manifest = { name: 'Weekly report', app: { entry: 'index.html' } };
+  const app = {
+    appId: crypto.randomUUID(),
+    draft: manifest,
+    published: manifest,
+    enabled: true,
+    organizationId: null,
+    canShare: true,
+    canManage: true,
+    draftSnapshotId: 'version',
+    publishedSnapshotId: 'version',
+    activeShares: 0,
+    releaseGeneration: 1
+  };
+  let offline = false,
+    reads = 0;
+  await page.route('**/api/experimental/apps', (r) =>
+    offline ? json(r, { error: 'OFFLINE' }, 503) : json(r, { items: [app] })
+  );
+  await page.route('**/api/experimental/apps/*/shares', (route) => {
+    if (route.request().method() === 'POST') {
+      offline = true;
+      return json(route, {
+        id: 'fixture-link',
+        password: '482931',
+        expiresAt: Date.now() + 86400000,
+        publicAccess: false
+      });
+    }
+    return ++reads === 1 ? json(route, { error: 'OFFLINE' }, 503) : json(route, { items: [] });
+  });
+  await page.route('**/api/experimental/apps/*/shares/fixture-link', (route) =>
+    route.fulfill({ status: 204 })
+  );
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: 'My apps', exact: true }).click({ timeout: 6000 });
+  const panel = page.getByTestId('personal-apps');
+  await panel.getByRole('button', { name: 'Share', exact: true }).click({ timeout: 6000 });
+  const dialog = page.getByRole('dialog', { name: 'Share', exact: true });
+  await dialog.getByRole('button', { name: 'Retry' }).click();
+  await dialog.getByRole('button', { name: 'Create link' }).click();
+  await expect(dialog).toContainText('482931');
+  await expect(dialog.locator('.mar-message--success')).toHaveText(['Link created']);
+  await expect(dialog.locator('.mar-message--success')).toHaveCSS('opacity', '1');
+  await capture(page, info, 'link-created');
+  await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Revoke', exact: true })
+    .getByRole('button', { name: 'Revoke', exact: true })
+    .click({ timeout: 4000 });
+  await expect(dialog).not.toContainText('482931');
+  await expect(
+    dialog.locator('.mar-message--success').filter({ hasText: 'Link revoked' })
+  ).toBeVisible();
+  expect(reads).toBe(2);
+  await expect(panel.locator('.management-read-failure')).toHaveCount(0);
+  await dialog
+    .locator('.mar-ui-dialog__footer')
+    .getByRole('button', { name: 'Close', exact: true })
+    .click({ timeout: 3500 });
+  await expect(dialog).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(page.locator('.mar-message--error')).toHaveText(['Refresh failed']);
+  await expect(panel).toContainText('Weekly report');
+  await expect(panel.locator('.management-read-failure')).toHaveCount(0);
+});
+
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppSettings.vue
+test('App settings lock field and override actions until a failed save can be retried', async ({
+  page
+}) => {
+  await setup(page, 1280);
+  const manifest = { name: 'Weekly report', app: { entry: 'index.html' } };
+  const app = {
+    appId: crypto.randomUUID(),
+    draft: manifest,
+    published: manifest,
+    enabled: true,
+    organizationId: null,
+    canShare: true,
+    canManage: true,
+    draftSnapshotId: 'version',
+    publishedSnapshotId: 'version',
+    activeShares: 0,
+    releaseGeneration: 1
+  };
+  await page.route('**/api/experimental/apps', (r) => json(r, { items: [app] }));
+  const gate = Promise.withResolvers<void>();
+  const writes: unknown[] = [];
+  await page.route('**/api/experimental/apps/*/settings', async (r) => {
+    if (r.request().method() === 'GET')
+      return json(r, {
+        revision: 1,
+        snapshotId: 'version',
+        items: [
+          {
+            key: 'title',
+            field: { type: 'string', label: 'Title' },
+            value: 'Before',
+            configured: true,
+            overridden: true
+          }
+        ],
+        retained: []
+      });
+    writes.push(r.request().postDataJSON().changes);
+    if (writes.length === 1) {
+      await gate.promise;
+      return json(r, { error: { message: 'Rejected' } }, 400);
+    }
+    return json(r, {});
+  });
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: 'My apps', exact: true }).click();
+  await page
+    .getByTestId('personal-apps')
+    .getByRole('button', { name: 'Settings', exact: true })
+    .click();
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true });
+  const title = dialog.getByRole('textbox');
+  const clear = dialog.getByRole('button', { name: 'Clear override' });
+  const save = dialog.getByRole('button', { name: 'Save', exact: true });
+  await title.fill('Edited');
+  await save.click();
+  try {
+    await expect.poll(() => writes.length).toBe(1);
+    await expect(title).toBeDisabled();
+    await expect(clear).toBeDisabled();
+  } finally {
+    gate.resolve();
+  }
+  await expect(title).toBeEnabled();
+  await expect(clear).toBeEnabled();
+  await expect(title).toHaveValue('Edited');
+  await expect(dialog.locator('.mar-message--error')).toHaveCount(1);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.mar-message--success')).toHaveText(['App settings saved']);
+  expect(writes).toEqual([{ title: 'Edited' }, { title: 'Edited' }]);
+});
+
+// @test-covers packages/web-core/src/view/mini-apps/MiniAppShares.vue
+test('A denied revocation closes both layers and refreshes sharing access once', async ({
+  page
+}) => {
+  await setup(page, 1280);
+  const manifest = { name: 'Weekly report', app: { entry: 'index.html' } };
+  const app = {
+    appId: crypto.randomUUID(),
+    draft: manifest,
+    published: manifest,
+    enabled: true,
+    organizationId: null,
+    canShare: true,
+    canManage: false,
+    draftSnapshotId: 'version',
+    publishedSnapshotId: 'version',
+    activeShares: 1,
+    releaseGeneration: 1
+  };
+  await page.route('**/api/experimental/apps', (r) => json(r, { items: [app] }));
+  await page.route('**/api/experimental/apps/*/shares', (r) =>
+    json(r, {
+      items: [
+        { id: 'sample', password: '482931', expiresAt: Date.now() + 86400000, publicAccess: false }
+      ]
+    })
+  );
+  await page.route('**/api/experimental/apps/*/shares/sample', (r) => {
+    app.canShare = false;
+    return json(r, { error: { message: 'Denied' } }, 403);
+  });
+  await page.goto(`${consoleUrl}console?view=settings&settings=account`);
+  await page.getByRole('button', { name: 'My apps', exact: true }).click();
+  const panel = page.getByTestId('personal-apps');
+  const share = panel.getByRole('button', { name: 'Share', exact: true });
+  await share.click();
+  const dialog = page.getByRole('dialog', { name: 'Share', exact: true });
+  await expect(dialog).toContainText('482931');
+  await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await page
+    .getByRole('dialog', { name: 'Revoke', exact: true })
+    .getByRole('button', { name: 'Revoke', exact: true })
+    .click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(/482931/)).toHaveCount(0);
+  await expect(share).toHaveCount(0);
+  await expect(panel).toContainText('Weekly report');
+  await expect(page.locator('.mar-message--error')).toHaveCount(1);
+  await expect(page.locator('.mar-message--success')).toHaveCount(0);
+});

@@ -19,7 +19,9 @@ import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MANAGEMENT_DEFAULT_LIMIT } from '@myagentroam/protocol';
-import { errorCode } from '../../util/api-error.js';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
+import { errorCode, isAccessDenied } from '../../util/api-error.js';
 import { errorSummary } from '../../util/error-presentation.js';
 import { managementDateTime } from '../../util/time-presentation.js';
 import { runStatusLabel } from '../../util/session-presentation.js';
@@ -136,7 +138,8 @@ const hasMore = ref(false);
 const failure = shallowRef<{ error: unknown; page: number; incremental: boolean }>();
 const loading = ref(false);
 const manualRefresh = ref(false);
-const listComplete = computed(() => !loading.value && !failure.value);
+const loadingMore = ref(false);
+const feedback = createListReadFeedback();
 const selectedTask = shallowRef<AutomationKey>();
 const historyView = useTemplateRef('historyView');
 type OccurrenceKey = Pick<AutomationRun, 'nodeId' | 'workspaceId' | 'taskId' | 'occurrenceId'>;
@@ -174,23 +177,27 @@ const date = (time: number | null) =>
 
 const titles = createAutomationSessionTitles(client);
 
-async function load(next: number, reset = false, incremental = props.mobile === true && next > 1) {
+function clearList() {
+  titles.reset();
+  tasks.value = [];
+  page.value = 1;
+  total.value = 0;
+  hasMore.value = false;
+  failure.value = undefined;
+  feedback.reset();
+}
+async function load(next: number, mode: 'reset' | 'background' | 'manual' | 'page' = 'page') {
   if (props.section === 'history') return;
-  if (!reset && loading.value) return;
-  if (reset) cancelRefresh();
-  if (reset) manualRefresh.value = false;
+  if ((mode === 'page' || mode === 'manual') && loading.value) return;
+  cancelRefresh();
   listRead?.abort();
   const read = new AbortController();
   listRead = read;
+  if (mode === 'reset') clearList();
+  const incremental = props.mobile === true && next > 1;
+  loadingMore.value = incremental;
+  manualRefresh.value = mode === 'manual' && feedback.ready.value;
   loading.value = true;
-  if (!incremental) failure.value = undefined;
-  if (reset) {
-    titles.reset();
-    tasks.value = [];
-    page.value = 1;
-    total.value = 0;
-    hasMore.value = false;
-  }
   const fixedSession = sessionScope.value;
   const target = fixedSession ?? workspace.value;
   const filters = {
@@ -217,7 +224,7 @@ async function load(next: number, reset = false, incremental = props.mobile === 
       const seen = new Set(tasks.value.map(identity));
       tasks.value = [...tasks.value, ...result.items.filter((task) => !seen.has(identity(task)))];
     } else {
-      if (!reset) titles.reset();
+      if (mode !== 'reset') titles.reset();
       tasks.value = result.items;
     }
     titles.load(tasks.value.slice(start), sessionContext.value);
@@ -230,27 +237,33 @@ async function load(next: number, reset = false, incremental = props.mobile === 
     total.value = result.total;
     hasMore.value = result.hasMore;
     failure.value = undefined;
+    feedback.succeeded();
   } catch (error) {
-    if (current()) failure.value = { error, page: requestPage, incremental };
+    if (!current()) return;
+    if (isAccessDenied(error)) {
+      clearList();
+      closeDetail();
+      canCreateChat.value = false;
+      if (fixedSession) sessionNodes.value = undefined;
+      else globalNodes.value = undefined;
+      workspaces.value = [];
+    }
+    if (!feedback.ready.value || mode === 'manual') feedback.rejected(error);
+    else if (mode === 'page') failure.value = { error, page: requestPage, incremental };
   } finally {
-    if (current()) loading.value = false;
+    if (current()) {
+      loading.value = false;
+      manualRefresh.value = false;
+    }
   }
 }
-const reload = () => load(1, true);
-async function refreshTasks() {
-  cancelRefresh();
-  manualRefresh.value = true;
-  try {
-    await load(1);
-  } finally {
-    manualRefresh.value = false;
-  }
-}
+const reload = () => load(1, 'background');
+const refreshTasks = () => load(1, 'manual');
 const loadMore = () => {
   if (hasMore.value && !failure.value) void load(page.value + 1);
 };
 const retry = () => {
-  if (failure.value) void load(failure.value.page, false, failure.value.incremental);
+  if (failure.value) void load(failure.value.page);
 };
 function resetRecord() {
   detailRead?.abort();
@@ -282,7 +295,7 @@ watch(
     if (props.section === 'history') {
       titles.reset();
       loading.value = false;
-    } else void reload();
+    } else void load(1, 'reset');
   },
   { immediate: true }
 );
@@ -465,6 +478,7 @@ watch(
       :mobile="mobile === true"
       :invalidation="invalidation"
       @open="openOccurrence"
+      @access-lost="resetRecord"
     />
     <template v-else>
       <div
@@ -531,11 +545,13 @@ watch(
           >{{ msg('create') }}</MarButton
         >
       </div>
-      <p v-if="failure && !failure.incremental" role="alert" class="notice">
-        {{ errorSummary(failure.error, msg('loadFailed')) }}
-      </p>
+      <ManagementReadFailure
+        v-if="feedback.failed.value"
+        :retrying="loading"
+        @retry="refreshTasks"
+      />
       <div
-        v-if="loading && !manualRefresh && !tasks.length"
+        v-else-if="loading && !feedback.ready.value"
         class="mar-page-loading-state"
         role="progressbar"
         :aria-label="$t('common.loading')"
@@ -543,7 +559,12 @@ watch(
         <MarBusyIndicator />
       </div>
       <template v-else>
-        <p v-if="!tasks.length && listComplete" class="panel-empty">
+        <ManagementReadFailure
+          v-if="failure && !failure.incremental"
+          :retrying="loading"
+          @retry="retry"
+        />
+        <p v-if="!tasks.length && !failure" class="panel-empty">
           {{
             msg(
               taskName
@@ -576,7 +597,7 @@ watch(
         :mobile="mobile === true"
         :mobile-visible-count="tasks.length"
         :loading="loading"
-        :loading-more="mobile === true && !manualRefresh"
+        :loading-more="loadingMore"
         :failed="failure !== undefined"
         :incremental-failed="failure?.incremental === true"
         :error="failure?.error"
@@ -604,6 +625,7 @@ watch(
           :task="task"
           :invalidation="invalidation"
           @open="openOccurrence"
+          @access-lost="resetRecord"
         />
       </template>
     </AutomationEditor>

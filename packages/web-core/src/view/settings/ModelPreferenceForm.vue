@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createListReadFeedback } from '../../service/management-page-feedback.js';
 import ManagementReadFailure from './ManagementReadFailure.vue';
 import { vMarLoading } from '@myagentroam/mar-ui/loading';
 import { MarForm, MarFormItem, type FormInstance, type FormRules } from '@myagentroam/mar-ui/form';
@@ -40,7 +41,8 @@ const service =
 const lifetime = new AbortController();
 const form = ref<FormInstance>();
 const loading = ref(false);
-const ready = ref(false);
+const feedback = createListReadFeedback();
+const { ready, failed } = feedback;
 const invalidConfiguration = shallowRef<ApiError>();
 const { saving, submit } = createManagementFormService(
   () => props.writable,
@@ -131,15 +133,15 @@ async function load() {
       'invalidConfiguration' in result ? result.invalidConfiguration : undefined;
     Object.assign(draft, result.configuration ?? emptyDraft);
     form.value?.clearValidate();
-    ready.value = true;
+    feedback.succeeded();
   } catch (error) {
     if (lifetime.signal.aborted) return;
     if (isAccessDenied(error)) {
-      ready.value = false;
       models.value = [];
       invalidConfiguration.value = undefined;
       Object.assign(draft, emptyDraft);
-    } else if (ready.value) showMessage(translate('common.refreshFailed'), 'error', error);
+    }
+    feedback.rejected(error);
   } finally {
     loading.value = false;
   }
@@ -174,7 +176,7 @@ onBeforeUnmount(() => lifetime.abort());
 
 <template>
   <section
-    v-mar-loading:page="busy && !ready"
+    v-mar-loading:page="busy && !ready && !failed"
     class="compact-settings"
     :class="{ 'memory-model': memory }"
   >
@@ -191,7 +193,7 @@ onBeforeUnmount(() => lifetime.abort());
             )
       }}
     </p>
-    <ManagementReadFailure v-if="!ready && !loading" @retry="load" />
+    <ManagementReadFailure v-if="failed" :retrying="loading" @retry="load" />
     <MarForm
       v-else
       ref="form"

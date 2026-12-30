@@ -1,5 +1,5 @@
 import { createConversationDraftService } from '../../src/service/conversation-draft-service.js';
-import { ApiError } from '../../src/util/api-error.js';
+import { ApiError, apiErrorFromResponse } from '../../src/util/api-error.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ref } from 'vue';
 import {
@@ -681,6 +681,40 @@ describe('Web Hosted Conversation Portal', () => {
     await expect(service.create()).rejects.toThrow('Failed to fetch');
     expect(clientRequestIds).toEqual([clientRequestIds[0], clientRequestIds[0]]);
   });
+
+  it.each(['catalog', 'models'])(
+    'retires revoked %s without restoring an older selection',
+    async (target) => {
+      let denied = false;
+      const service = createConversationEntryService(async (path) => {
+        if (denied) throw apiErrorFromResponse({}, 403);
+        if (path === '/api/conversation-templates') return { templates: [template] } as never;
+        return {
+          models: [modelSummary('model-1', 'Model One')],
+          defaultModelId: 'model-1'
+        } as never;
+      });
+      await service.loadTemplates();
+      await service.loadModelOptions();
+      expect(service.selectedModelId.value).toBe('model-1');
+      denied = true;
+      if (target === 'catalog') {
+        await expect(service.loadTemplates()).rejects.toThrow();
+        expect(service.templates.value).toEqual([]);
+        expect(service.selectedTemplateId.value).toBeUndefined();
+      } else {
+        await service.loadModelOptions();
+        expect(service.selectedTemplateId.value).toBe(template.id);
+        expect(service.modelOptionsReadState.value).toBe('failed');
+      }
+      expect(service.selectedModelId.value).toBeUndefined();
+      expect(service.models.value).toEqual([]);
+      denied = false;
+      await service.loadTemplates();
+      await service.loadModelOptions();
+      expect(service.selectedModelId.value).toBe('model-1');
+    }
+  );
 
   it('preserves an unknown creation identity when refreshing the catalog fails', async () => {
     const clientRequestIds: string[] = [];

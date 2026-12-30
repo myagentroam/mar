@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { showMessage } from '../../service/message-feedback-service.js';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, onBeforeUnmount } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import OrganizationPicker from '../common/OrganizationPicker.vue';
@@ -24,6 +24,10 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: [] }>();
 const catalog = useMiniAppCatalog();
+let active = true;
+onBeforeUnmount(() => {
+  active = false;
+});
 const app = props.app;
 const name = app?.draft.name || app?.draft.shortName || app?.appId || '';
 const replace = props.kind === 'update' && app && app.publishedSnapshotId !== app.draftSnapshotId;
@@ -69,6 +73,8 @@ async function submit(asNew = false) {
     else {
       if (!retry.value) {
         const data = props.kind === 'copy' && app ? await catalog.draftFile(app) : file.value;
+        // Copy downloads the source before issuing a separate write to the destination.
+        if (!active || !props.writable || invalidOwner.value) return;
         const target = asNew ? (app?.organizationId ?? 0) : owner.value;
         if (!data || target === undefined) return;
         retry.value = { file: data, owner: target, id: crypto.randomUUID() };
@@ -76,6 +82,8 @@ async function submit(asNew = false) {
       const record = retry.value;
       await catalog.importZip(record.file, undefined, record.owner, record.id);
     }
+    if (!active) return;
+    emit('close');
     showMessage(
       t(
         props.kind === 'copy' || props.kind === 'import' || asNew
@@ -84,7 +92,6 @@ async function submit(asNew = false) {
       ),
       'success'
     );
-    emit('close');
   } catch (e) {
     const code = e instanceof ApiError ? e.code : '';
     if (props.kind === 'publish' && code === 'APP_CONFLICT') {

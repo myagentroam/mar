@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
+import ManagementReadFailure from '../settings/ManagementReadFailure.vue';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
@@ -29,6 +30,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ open: [url: string]; close: [] }>();
 const profile = ref<BrowserProfileTarget>();
+const profileRetry = ref(0);
 const loading = ref(false);
 const failure = ref<string>();
 const search = ref('');
@@ -77,8 +79,8 @@ const groups = computed(() => {
 });
 
 watch(
-  () => props.connected,
-  (connected, _, onCleanup) => {
+  [() => props.connected, profileRetry],
+  ([connected], _, onCleanup) => {
     if (!connected || profile.value) return;
     let active = true;
     onCleanup(() => {
@@ -108,6 +110,10 @@ watch(
   { immediate: true }
 );
 
+function retryRead() {
+  if (profile.value) refresh();
+  else profileRetry.value++;
+}
 function refresh(): void {
   query.value = { ...query.value };
 }
@@ -274,7 +280,14 @@ async function confirmRemoval(urls: string[]): Promise<void> {
         <MarBusyIndicator class="mar-read-loading-indicator" />
       </div>
       <p v-else-if="!connected" role="status">{{ t('browser.disconnected') }}</p>
-      <p v-else-if="failure" role="alert">{{ browserError(failure) }}</p>
+      <p v-else-if="failure === 'BROWSER_PROFILE_CHANGED'" role="alert">
+        {{ browserError(failure) }}
+      </p>
+      <ManagementReadFailure
+        v-else-if="failure"
+        :message="browserError(failure)"
+        @retry="retryRead"
+      />
       <p v-else-if="!profile">{{ t('browser.noProfile') }}</p>
       <p v-else-if="history && !page.length">{{ t('browser.noHistory') }}</p>
       <p v-if="history?.capped">{{ t('browser.capped') }}</p>

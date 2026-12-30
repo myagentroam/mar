@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 import { createAutomationSessionTitles } from '../../src/service/automation-session-titles.js';
@@ -546,23 +547,28 @@ describe('Automations workbench', () => {
     });
   });
 
-  it('clears stale records and pagination on failed refresh but keeps the table ready to retry', async () => {
+  it('retains history on transient failure and retires it only on access loss', async () => {
     const error = new Error('History unavailable');
     const request = vi
       .fn()
       .mockResolvedValueOnce(historyPage([history], 1, 2, 1))
       .mockRejectedValueOnce(error)
+      .mockRejectedValueOnce(apiErrorFromResponse({}, 403))
       .mockResolvedValueOnce(historyPage([history]));
     const view = renderComponent(AutomationsPanel, { request, section: 'history' });
     try {
       await flushComponent();
       expect(view.findAll('MarPagination')).toHaveLength(1);
       await trigger(button(view, 'Refresh'), 'onClick');
+      expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
+      expect(view.findAll('MarPagination')).toHaveLength(1);
+      expect(showMessage).toHaveBeenCalledExactlyOnceWith('Refresh failed', 'error', error);
+      await trigger(button(view, 'Refresh'), 'onClick');
       expect(view.findAll('MarTable')[0]?.props.data).toEqual([]);
       expect(view.findAll('MarPagination')).toHaveLength(0);
-      expect(showMessage).toHaveBeenCalledExactlyOnceWith(error.message, 'error', error);
+      expect(showMessage).toHaveBeenCalledTimes(1);
       expect(textContent(view.root)).not.toContain(error.message);
-      await trigger(button(view, 'Refresh'), 'onClick');
+      await trigger(button(view, 'Retry'), 'onClick');
       expect(view.findAll('MarTable')[0]?.props.data).toMatchObject([history]);
     } finally {
       view.unmount();
@@ -664,6 +670,28 @@ describe('Automations workbench', () => {
     }
   });
 
+  it('retires cards and creation access on denial and recovers through retry', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(taskPage([task]))
+      .mockRejectedValueOnce(apiErrorFromResponse({}, 403))
+      .mockResolvedValueOnce(taskPage([task]));
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine' });
+    try {
+      await flushComponent();
+      expect(textContent(view.root)).toContain(task.name);
+      await trigger(button(view, 'Refresh'), 'onClick');
+      await flushComponent();
+      expect(textContent(view.root)).not.toContain(task.name);
+      expect(button(view, 'New automation').props.disabled).toBe(true);
+      await trigger(button(view, 'Retry'), 'onClick');
+      await flushComponent();
+      expect(textContent(view.root)).toContain(task.name);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('ignores a late list after unmount and never treats read failure as an empty create dialog', async () => {
     const read = deferred<unknown>();
     const request = vi
@@ -677,11 +705,53 @@ describe('Automations workbench', () => {
     try {
       read.resolve(taskPage([task]));
       await flushComponent();
-      expect(textContent(second.root)).toContain('Forbidden');
+      expect(textContent(second.root)).toContain('Failed to load');
+      expect(button(second, 'Retry')).toBeDefined();
+      expect(textContent(second.root)).not.toContain('Forbidden');
       expect(textContent(second.root)).not.toContain(task.name);
       expect(button(second, 'New automation').props.disabled).toBe(true);
     } finally {
       second.unmount();
+    }
+  });
+
+  it('keeps the mobile card append target through a failed manual refresh', async () => {
+    const second = { ...task, id: 'second', name: 'Second task' };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(taskPage([task], 1, 2, 1))
+      .mockRejectedValueOnce(new Error('Append failed'))
+      .mockRejectedValueOnce(new Error('Refresh failed'))
+      .mockResolvedValueOnce(taskPage([second], 2, 2, 1));
+    let notify: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: IntersectionObserverCallback) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const view = renderComponent(AutomationsPanel, { request, section: 'mine', mobile: true });
+    try {
+      await flushComponent();
+      notify?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
+      await flushComponent();
+      expect(button(view, 'Failed to load. Retry')).toBeDefined();
+      await trigger(button(view, 'Refresh'), 'onClick');
+      expect(showMessage).toHaveBeenCalledTimes(1);
+      await trigger(button(view, 'Failed to load. Retry'), 'onClick');
+      expect(
+        request.mock.calls.map(([path]) =>
+          new URL(path, 'https://test.invalid').searchParams.get('page')
+        )
+      ).toEqual(['1', '2', '1', '2']);
+      expect(view.findAll('h3').map(textContent)).toEqual([task.name, second.name]);
+    } finally {
+      view.unmount();
+      vi.unstubAllGlobals();
     }
   });
 
@@ -844,6 +914,7 @@ describe('Automations workbench', () => {
       .mockResolvedValueOnce(historyPage([{ ...history, occurrenceId: 'second' }], 2, 3, 1))
       .mockResolvedValueOnce(historyPage([{ ...history, occurrenceId: 'second' }], 2, 2, 1))
       .mockRejectedValueOnce(new Error('Refresh unavailable'))
+      .mockRejectedValueOnce(new Error('Manual refresh unavailable'))
       .mockResolvedValueOnce(historyPage([older]));
     let intersect: IntersectionObserverCallback | undefined;
     vi.stubGlobal(
@@ -880,12 +951,16 @@ describe('Automations workbench', () => {
       const rows = () => view.findAll('MarTable')[0]?.props.data;
       expect(rows()).toMatchObject([history, { occurrenceId: 'second' }]);
       expect(showMessage).not.toHaveBeenCalled();
+      expect(button(view, 'Failed to load. Retry')).toBeDefined();
+      await trigger(button(view, 'Refresh'), 'onClick');
+      expect(showMessage).toHaveBeenCalledTimes(1);
+      expect(rows()).toMatchObject([history, { occurrenceId: 'second' }]);
       await trigger(button(view, 'Failed to load. Retry'), 'onClick');
       expect(
         request.mock.calls.map(([path]) =>
           new URL(path, 'https://test.invalid').searchParams.get('page')
         )
-      ).toEqual(['1', '2', '3', '1', '1']);
+      ).toEqual(['1', '2', '3', '1', '1', '1']);
       expect(rows()).toMatchObject([older]);
       expect(button(view, 'Failed to load. Retry')).toBeUndefined();
     } finally {
@@ -1261,6 +1336,39 @@ describe('Automations workbench', () => {
       view.unmount();
     }
   });
+
+  it.each(['visible', 'pending'])(
+    'retires a %s occurrence when history access is revoked',
+    async (phase) => {
+      const pending = Promise.withResolvers<unknown>();
+      const detail = { ...history, snapshot: { objective: 'Frozen prompt' } };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(historyPage([history]))
+        .mockReturnValueOnce(pending.promise)
+        .mockRejectedValueOnce(new Error('Offline'))
+        .mockRejectedValueOnce(apiErrorFromResponse({}, 403));
+      const view = renderComponent(AutomationsPanel, { request, section: 'history' });
+      try {
+        await flushComponent();
+        const opening = trigger(button(view, task.name), 'onClick', new Event('click'));
+        if (phase === 'visible') pending.resolve(detail);
+        await flushComponent();
+        await trigger(button(view, 'Refresh'), 'onClick');
+        expect(view.findAll('MarDialog')).toHaveLength(1);
+        if (phase === 'visible') expect(textContent(view.root)).toContain('Frozen prompt');
+        await trigger(button(view, 'Refresh'), 'onClick');
+        expect(view.findAll('MarDialog')).toHaveLength(0);
+        expect(request.mock.calls[1]![1].signal.aborted).toBe(true);
+        pending.resolve(detail);
+        await opening;
+        expect(textContent(view.root)).not.toContain('Frozen prompt');
+      } finally {
+        pending.resolve(detail);
+        view.unmount();
+      }
+    }
+  );
 
   it('rechecks a linked run in its own node and navigates to the authorized session only', async () => {
     const run = { runId: 'run-1', sessionId: 'execution-session' };

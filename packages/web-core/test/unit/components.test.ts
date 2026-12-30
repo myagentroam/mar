@@ -1,3 +1,4 @@
+import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { defineComponent, h } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -108,4 +109,45 @@ describe('independently composed public pages', () => {
       }
     }
   );
+});
+it('retires the system snapshot when a refresh loses access and retries in place', async () => {
+  localePreferenceService().setLocale('en-US');
+  const snapshot = {
+    enabled: false,
+    rows: [],
+    days: 30,
+    timeZone: 'Asia/Shanghai',
+    asOf: Date.now()
+  };
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot)
+    .mockRejectedValueOnce(apiErrorFromResponse({}, 403))
+    .mockResolvedValueOnce(snapshot);
+  const view = renderComponent(SystemInformationPage, {
+    authenticated: true,
+    isAdmin: true,
+    canReadSystemStatus: true,
+    request,
+    logoUrl: '/logo.png',
+    nodeCount: 0,
+    onlineNodeCount: 0
+  });
+  const click = (label: string) =>
+    trigger(
+      view.findAll('MarButton').find((node) => textContent(node).trim() === label)!,
+      'onClick'
+    );
+  try {
+    await flushComponent();
+    expect(textContent(view.root)).toContain('Status collection is disabled.');
+    await click('Refresh');
+    await flushComponent();
+    expect(textContent(view.root)).not.toContain('Status collection is disabled.');
+    await click('Retry');
+    await flushComponent();
+    expect(textContent(view.root)).toContain('Status collection is disabled.');
+  } finally {
+    view.unmount();
+  }
 });
