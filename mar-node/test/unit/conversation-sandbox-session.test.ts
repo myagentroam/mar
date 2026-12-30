@@ -192,7 +192,7 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
     const temporaryDirectory = join(root, 'tmp');
     const starts = vi.spyOn(BubblewrapSandboxExecutor.prototype, 'openSession');
     const keywords = ['release workflow', 'stage-node-internals'];
-    const memoryRecall = vi.fn(async () => ({ result: 'recall-ok' }));
+    const memoryRecall = vi.fn(async () => ({ results: [{ cue: 'recall-ok' }] }));
     let output = '';
     let calls = 0;
     const runtime = new MarAgentConversationRuntime({

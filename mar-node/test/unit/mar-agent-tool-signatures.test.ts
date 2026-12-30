@@ -162,8 +162,21 @@ it('refreshes Work browser guidance without changing discovery or hiding custom 
         const before = JSON.stringify(requests[0]!.messages);
         expect(before.match(/- mar-browser-use:/g)).toHaveLength(1);
         expect(before).toContain('playwright-cli: Custom workflow');
-        expect(before).not.toContain('endpointFile');
-        const after = JSON.stringify(requests[1]!.messages);
+        const latestGuide = (request: ModelRequest) =>
+          request.messages.findLast(
+            (message) => message.contextualBlock?.id === 'runtime:loaded-skill:mar-browser-use'
+          );
+        if (shared) expect(before).not.toContain('endpointFile');
+        else {
+          // Delivered snapshots stay in history until explicit reload, but never grant a tool.
+          expect(requests[0]!.tools.some((tool) => tool.name === 'mar_browser')).toBe(false);
+          const prior = latestGuide(requests[0]!)!;
+          expect(prior.content).toContain('endpointFile');
+          expect(JSON.stringify(requests[0]!.messages.filter((m) => m !== prior))).not.toContain(
+            'endpointFile'
+          );
+        }
+        const after = latestGuide(requests[1]!)!.content;
         expect(after).toContain('MAR_PLAYWRIGHT_CLI');
         expect(after.includes('endpointFile')).toBe(shared);
         expect(after.includes('--mar-resource')).toBe(shared);

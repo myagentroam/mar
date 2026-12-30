@@ -79,7 +79,13 @@ function compactContext(overrides: Partial<ExtensionCompactContext> = {}): Exten
         name: 'read',
         arguments: { reads: [{ path: 'evidence.txt' }] }
       },
-      { role: 'tool', content: 'TOOL_EVIDENCE_MARKER verified', callId: 'read-1', name: 'read' }
+      {
+        role: 'tool',
+        content:
+          '<mar_read_result index="0" path="evidence.txt">\n  <content>1: TOOL_EVIDENCE_MARKER verified</content>\n  <metadata path="evidence.txt" startLine="1" endLine="1" eof="true" />\n</mar_read_result>',
+        callId: 'read-1',
+        name: 'read'
+      }
     ],
     ...overrides
   };

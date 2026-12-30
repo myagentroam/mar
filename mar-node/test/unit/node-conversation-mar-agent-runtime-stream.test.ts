@@ -220,9 +220,11 @@ describe('MAR Agent hosted conversation runtime', () => {
         { action: 'resume', taskId, expectedRevision: 3 },
         { action: 'runs', taskId, limit: 3 }
       ];
-      const automationTool = vi.fn(async (_command: unknown, _signal: AbortSignal) => ({
-        items: [{ name: 'Morning digest' }]
-      }));
+      const automationTool = vi.fn(async (command: { action: string }, _signal: AbortSignal) => {
+        if (command.action === 'list') return { items: [{ name: 'Morning digest' }] };
+        if (command.action === 'runs') return { items: [{ runId: 'fixture-run' }] };
+        return { taskId };
+      });
       let calls = 0;
       const runtime = new MarAgentConversationRuntime({
         generateTitle: async () => undefined,
@@ -272,7 +274,11 @@ describe('MAR Agent hosted conversation runtime', () => {
                   name: codeMode ? 'run_code' : 'automation',
                   arguments: codeMode
                     ? {
-                        code: `for (const command of ${JSON.stringify(commands)}) observe.text((await tools.automation(command)).data.items[0].name);`,
+                        code: `for (const command of ${JSON.stringify(commands)}) {
+                          const result = await tools.automation(command);
+                          const data = result.data;
+                          observe.text(command.action === 'list' ? data.items[0].name : command.action === 'runs' ? data.items[0].runId : data.taskId);
+                        }`,
                         permission: null
                       }
                     : { action: 'list' }
@@ -282,6 +288,7 @@ describe('MAR Agent hosted conversation runtime', () => {
               }
               const messages = JSON.stringify(request.messages);
               expect(messages).toContain('Morning digest');
+              if (codeMode) expect(messages).toContain('fixture-run');
               if (round === 3) {
                 // Retained discovery history must be followed by a withdrawal, never a live grant.
                 expect(JSON.stringify(request.tools)).not.toContain('automation');
