@@ -64,9 +64,7 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
     await expect(page.locator('.workbench-brand')).toBeHidden();
     await expect(toolbar.locator('.desktop-brand img')).toBeVisible();
     await expect(toolbar.locator('.desktop-brand strong')).toHaveText('MyAgentRoam');
-    await expect(toolbar.locator('.desktop-brand span')).toHaveText(
-      'Desktop 0.20.0 · Server 0.20.10'
-    );
+    await expect(toolbar.locator('.desktop-brand span')).toHaveText('Desktop 0.20.0 · Web 0.11.19');
     const bottom = await toolbar.evaluate((el) => el.getBoundingClientRect().bottom);
     expect(bottom).toBeGreaterThanOrEqual(32);
     for (const part of [

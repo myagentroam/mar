@@ -68,10 +68,11 @@ const integrated = computed(
 );
 const frameVersions = computed(() => {
   const desktop = host?.desktopVersion;
-  const server = props.page.resources.serverVersion;
+  // The server can upgrade before this window loads the new Web build.
+  const web = props.page.application.webVersion;
   return [
     desktop && t('navigation.desktopVersion', { version: desktop }),
-    server && t('navigation.serverVersion', { version: server.replace(/^v/i, '') })
+    web && t('webUpdate.webVersion', { version: web.replace(/^v/i, '') })
   ]
     .filter(Boolean)
     .join(' · ');

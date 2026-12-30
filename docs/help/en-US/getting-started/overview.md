@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 ---
 
 # What Is MyAgentRoam?
@@ -41,7 +41,7 @@ Connect only to a server you fully trust. Desktop opens the workbench directly f
 
 **Remember passwords only on a personal device.** The sign-in page can read autofilled passwords. Use only a trusted server and network. If secure storage is available, select **Remember username and password**. After a successful sign-in, Desktop encrypts one account and password per server on this device. Initial passwords that must be changed are not saved. After sign-out or session expiry, Desktop fills in the account and masked password. Anyone using the same Windows account can select **Open console** to sign in. Clear the checkbox on that server’s sign-in page to delete the saved password. Removing a recent address does not delete it. If the password is no longer valid, enter the new one and sign in again.
 
-After signing in, look below the product name on the left of the top toolbar for the Desktop and Server versions. Select **Quick Open** in the center to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
+After signing in, look below the product name on the left of the top toolbar for the Desktop version and the Web version running in this window. After a server upgrade, the Web version changes only when the window loads the updated workbench. Select **Quick Open** in the center to search for workspaces, sessions, chats, or files. Drag an empty area of the toolbar to move the window. The toolbar hides in narrow windows.
 
 When you select a help link, third-party notices, or an external link that opens in a new window, Desktop opens it in your default browser. The workbench or separate file window stays open. If the link does not open, check your default browser settings and try again.
 
