@@ -27,9 +27,6 @@
     "files": [
       "dist/**"
     ],
-    "asarUnpack": [
-      "dist/app-keys.ps1"
-    ],
     "extraResources": [
       "LICENSE",
       "NOTICE",

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // The bundled adapter receives numeric registration IDs and virtual keys only.
@@ -12,6 +13,7 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     { key: string; fire: () => void; done?: (ok: boolean) => void }
   >();
   // Keep writes ordered until the adapter owns stdin and its message queue exists.
+  let stage = 'launch';
   let pending: string[] | undefined;
   function send(worker: ChildProcessWithoutNullStreams, line: string) {
     if (pending) pending.push(line);
@@ -26,7 +28,7 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     return setTimeout(() => {
       if (worker === child) {
         dispose();
-        lost(pending ? 'startup timeout' : 'response timeout');
+        lost(pending ? 'startup timeout: ' + stage : 'response timeout');
       }
     }, 10000);
   }
@@ -38,22 +40,35 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
       'v1.0',
       'powershell.exe'
     );
-    // Windows PowerShell must not treat the open registration pipe as pipeline input.
-    // The external process cannot resolve Electron's virtual app.asar paths.
-    const script = join(resources, 'app-keys.ps1').replace(
-      /\\app\.asar\\dist\\app-keys\.ps1$/i,
-      '\\app.asar.unpacked\\dist\\app-keys.ps1'
-    );
-    const worker = spawn(exe, ['-NoProfile', '-NonInteractive', '-File', script], {
-      windowsHide: true,
-      env: {
-        SystemRoot: process.env.SystemRoot,
-        TEMP: process.env.TEMP,
-        TMP: process.env.TMP,
-        PATH: process.env.PATH,
-        MAR_DESKTOP_PID: String(process.pid)
+    const script = readFileSync(join(resources, 'app-keys.ps1'), 'utf8');
+    const worker = spawn(
+      exe,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(script, 'utf16le').toString('base64')
+      ],
+      {
+        windowsHide: true,
+        cwd: process.env.SystemRoot,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          SystemDrive: process.env.SystemDrive,
+          USERPROFILE: process.env.USERPROFILE,
+          LOCALAPPDATA: process.env.LOCALAPPDATA,
+          APPDATA: process.env.APPDATA,
+          ProgramData: process.env.ProgramData,
+          ProgramFiles: process.env.ProgramFiles,
+          ComSpec: process.env.ComSpec,
+          TEMP: process.env.TEMP,
+          TMP: process.env.TMP,
+          PATH: process.env.PATH,
+          MAR_DESKTOP_PID: String(process.pid)
+        }
       }
-    });
+    );
+    stage = 'launch';
     pending = [];
     function failed() {
       if (child !== worker) return;
@@ -70,6 +85,10 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     worker.stderr.resume();
     createInterface({ input: worker.stdout }).on('line', (line) => {
       if (worker !== child) return;
+      if (line === 'compiling' || line === 'initializing') {
+        stage = line;
+        return;
+      }
       if (line === 'ready' && pending) {
         const queued = pending;
         pending = undefined;

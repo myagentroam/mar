@@ -1,6 +1,7 @@
 # Electron exposes neither key release nor MOD_NOREPEAT. Own only registered chords,
 # on one native message thread, until the Desktop input pipe closes.
 $ErrorActionPreference = 'Stop'
+[Console]::WriteLine('compiling')
 Add-Type -TypeDefinition @'
 using System;
 using System.Threading;
@@ -52,4 +53,5 @@ public static class AppKeys {
     }
 }
 '@
+[Console]::WriteLine('initializing')
 [AppKeys]::Run([uint32]$env:MAR_DESKTOP_PID)
