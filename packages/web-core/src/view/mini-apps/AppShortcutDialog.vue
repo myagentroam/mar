@@ -57,19 +57,26 @@ function close() {
   stop();
   if (model.editing.value === id) model.editing.value = '';
 }
-function listen() {
+let pointerRecording = false;
+function listen(event: MouseEvent) {
   if (listening.value) return stop();
   error.value = '';
+  pointerRecording = event.detail > 0;
   recorder.value?.focus();
   listening.value = true;
   model.record(accept);
+}
+function finishRecording() {
+  stop();
+  // A captured key can promote pointer focus to a keyboard ring. Keep Tab navigation intact.
+  if (pointerRecording) recorder.value?.ref?.blur();
 }
 function accept(value: string) {
   if (!listening.value) return;
   error.value = conflict(value);
   if (!error.value) {
     key.value = value;
-    stop();
+    finishRecording();
   }
 }
 function capture(e: KeyboardEvent) {
@@ -81,15 +88,15 @@ function capture(e: KeyboardEvent) {
   if (e.repeat) return;
   if (e.key === 'Escape') {
     error.value = '';
-    return stop();
+    return finishRecording();
   }
   if (!['Alt', 'Shift', 'Control', 'Meta'].includes(e.key)) accept(chord(e) ?? '');
 }
-function clear() {
+function clear(event: MouseEvent) {
   stop();
   key.value = '';
   error.value = '';
-  recorder.value?.focus();
+  if (!event.detail) recorder.value?.focus();
 }
 async function save() {
   if (!row.value || saving.value || listening.value || !changed.value) return;
@@ -226,12 +233,18 @@ onBeforeUnmount(close);
   border-radius: var(--mar-radius-control);
   min-width: 116px;
 }
-.recorder:focus-within,
+@media (hover: hover) {
+  .recorder:hover:where(:has(button:enabled)) {
+    background: var(--mar-ui-fill-row-hover);
+    border-color: var(--mar-ui-border-medium);
+  }
+}
 .recorder.listening {
   border-color: var(--mar-ui-control-primary-bg);
-  box-shadow: 0 0 0 1px var(--mar-ui-control-primary-bg);
 }
 .recorder .mar-ui-button {
+  --mar-ui-button-hover-bg: transparent;
+  --mar-ui-button-active-bg: transparent;
   flex: 1;
   min-width: 0;
   font-weight: 500;
@@ -239,7 +252,7 @@ onBeforeUnmount(close);
 .separate {
   justify-self: end;
 }
-.clear {
+.recorder .clear {
   display: inline-grid;
   place-items: center;
   padding: 0;
@@ -248,6 +261,16 @@ onBeforeUnmount(close);
   border-radius: 50%;
   margin-inline-end: 6px;
   background: var(--mar-border-default);
+}
+@media (hover: hover) {
+  .recorder .clear:enabled:hover {
+    background: var(--mar-ui-text-secondary);
+    color: var(--mar-bg-panel);
+  }
+}
+.recorder .clear:enabled:active {
+  background: var(--mar-ui-text-primary);
+  color: var(--mar-bg-panel);
 }
 .clear svg {
   width: 14px;
