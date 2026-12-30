@@ -523,6 +523,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 14px;
   margin-top: 12px;
+  margin-block-end: 0.75rem;
   padding: 14px;
   border: 1px solid var(--mar-border-default);
   border-radius: var(--mar-radius-control);

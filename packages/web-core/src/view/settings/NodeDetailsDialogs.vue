@@ -374,6 +374,7 @@ function usagePercentageLabel(value: number): string {
   font-variant-numeric: tabular-nums;
 }
 .node-secret-section {
+  margin-block-start: 0.75rem;
   padding-top: 12px;
   border-top: 1px solid var(--mar-border-default);
 }
