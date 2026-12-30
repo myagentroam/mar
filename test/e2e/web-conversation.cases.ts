@@ -929,6 +929,11 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
     await expect(queue.locator('.queue-item')).toHaveCount(2);
     await expect(queue).toContainText('Queued body');
     await expect(queue.locator('.conversation-file-attachment')).toHaveCount(0);
+    await expect(queue.locator('.queue-summary')).toHaveCount(2);
+    await expect(queue.locator('.queue-summary').last().locator('.queue-count')).toHaveText([
+      '1',
+      '1'
+    ]);
     await expect(queue).not.toContainText(imageName);
     await expect(queue).not.toContainText('mar_attachments');
     const file = page.getByRole('button', {

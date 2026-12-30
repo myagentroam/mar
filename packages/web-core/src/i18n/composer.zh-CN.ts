@@ -128,6 +128,11 @@ export const composerZhCN = {
     implementPrompt: '请执行上述计划。'
   },
   composer: {
+    queueSupplement: '补充消息内容...',
+    queuePreview: '查看排队内容：{summary}',
+    queueImages: '图片',
+    queueFiles: '附件',
+    queueReferences: '引用',
     quote: '引用',
     previewQuote: '预览引用：{name}',
     expandQuote: '展开引用',

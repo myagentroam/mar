@@ -12,7 +12,8 @@
   "
 >
 // Presents queued work and owns local drag and menu feedback; parents handle queue mutations.
-import type { ConversationQueueSource } from '@myagentroam/protocol';
+import QueueResources from './QueueResources.vue';
+import type { ComposerAttachmentFile, ConversationQueueSource } from '@myagentroam/protocol';
 import { formatDateTime } from '../../util/time-presentation.js';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -34,10 +35,7 @@ import { queueKeys } from '../../service/console-shortcut-keys.js';
 import { translate } from '../../service/locale-preference-service.js';
 import type { RunnerCommandState } from '../../model/workbench.js';
 import { composerMessagePresentation } from '../../util/composer-message.js';
-import {
-  composerMessageSource,
-  conversationItemText
-} from '../../util/conversation-presentation.js';
+import { composerMessageSource } from '../../util/conversation-presentation.js';
 
 function queueDetails({ source, createdAt }: T) {
   if (!source) return;
@@ -67,13 +65,25 @@ function queueTooltip(item: T, text: string) {
   return [queueDetails(item), text].filter(Boolean).join('\n');
 }
 
-function messageSource(item: T) {
-  // Structured provenance takes precedence over editable inline tags.
-  if (item.source) return;
-  return composerMessageSource(composerMessagePresentation({ text: item.content }));
-}
+// Presentation only: actions always get the original queue item, never the summary.
+const rows = computed(() =>
+  props.items.map((item) => {
+    const message = composerMessagePresentation({ text: item.content });
+    const text = message.restarted ? translate('presentation.systemRestartMessage') : message.text;
+    const source = item.source ? undefined : composerMessageSource(message);
+    return {
+      item,
+      message,
+      text,
+      source,
+      resources: message.files.length + message.references.length > 0
+    };
+  })
+);
 
 const props = defineProps<{
+  readonly imageResourceUrl?: ((path: string) => string) | undefined;
+  readonly openAttachment?: ((file: ComposerAttachmentFile) => void) | undefined;
   readonly items: readonly T[];
   readonly paused: boolean;
   readonly loading: boolean;
@@ -130,6 +140,12 @@ function setEditingQueueItem(value: unknown): void {
 }
 type SortCommand = 'top' | 'up' | 'down';
 const openSortItemId = ref<string>();
+// Keyboard focus and pointer hover can target different rows. Only one preview owns Escape.
+const previewId = ref<string>();
+function setPreview(id: string, open: boolean) {
+  if (open) previewId.value = id;
+  else if (previewId.value === id) previewId.value = undefined;
+}
 const sortMenus = new Map<string, MarDropdownInstance>();
 const mobileContextMenuHistory = createMobileLayerHistoryService({
   isOpen: () => openSortItemId.value !== undefined,
@@ -237,12 +253,18 @@ function sortItem(command: SortCommand, itemId: string): void {
 }
 
 watch(
-  () => props.items.map((item) => item.queueItemId),
-  (itemIds, previousItemIds) => {
+  rows,
+  (current, previous) => {
+    if (
+      previewId.value &&
+      !current.some(({ item, resources }) => item.queueItemId === previewId.value && resources)
+    )
+      previewId.value = undefined;
+    const itemIds = current.map(({ item }) => item.queueItemId);
     if (nativeDragSource.value !== undefined && !itemIds.includes(nativeDragSource.value)) {
       clearNativeDrag();
     }
-    const previousIds = new Set(previousItemIds);
+    const previousIds = new Set(previous.map(({ item }) => item.queueItemId));
     if (workList.value && itemIds.some((id) => !previousIds.has(id))) {
       workList.value.scrollTop = workList.value.scrollHeight;
     }
@@ -306,7 +328,11 @@ onMounted(() => {
       scope: 'pane',
       owner: () => editingQueueItem,
       keys: [{ key: 'Escape' }],
-      when: () => props.editingQueueItemId !== undefined && openSortItemId.value === undefined,
+      // Escape closes a resource preview before discarding an in-progress body edit.
+      when: () =>
+        props.editingQueueItemId !== undefined &&
+        openSortItemId.value === undefined &&
+        previewId.value === undefined,
       execute: () => {
         if (!props.loading) emit('cancelEdit');
         return 'HANDLED';
@@ -465,7 +491,7 @@ onMounted(() => {
     >
       <ol>
         <li
-          v-for="(item, index) in items"
+          v-for="({ item, message, source, text, resources }, index) in rows"
           :key="item.queueItemId"
           class="work-item queue-item"
           :ref="editingQueueItemId === item.queueItemId ? setEditingQueueItem : undefined"
@@ -523,25 +549,39 @@ onMounted(() => {
               </template>
             </MarDropdown>
             <span class="work-item-kind">{{
-              composerMessagePresentation({ text: item.content }).restarted
+              message.restarted
                 ? translate('presentation.systemRestart')
                 : translate('generated.composerQueue.queueType', { position: index + 1 })
             }}</span>
           </div>
-          <div class="queue-item-content">
+          <div class="queue-item-content" :class="{ 'has-resources': resources }">
             <small v-if="item.failed" role="status">{{
               translate('generated.sessionPresentation.queueFailed')
             }}</small>
             <small v-else-if="!item.content">{{
               translate('generated.sessionPresentation.queueAttachment')
             }}</small>
-            <small
-              v-tooltip="messageSource(item)?.title"
-              v-if="messageSource(item)"
-              :aria-description="messageSource(item)?.title"
-              >{{ messageSource(item)?.label }}</small
+            <small v-tooltip="source?.title" v-if="source" :aria-description="source?.title">{{
+              source?.label
+            }}</small>
+            <p
+              v-if="editingQueueItemId !== item.queueItemId && text"
+              v-tooltip="queueTooltip(item, text)"
+              class="work-item-content"
             >
+              {{ text }}
+            </p>
+            <QueueResources
+              v-if="resources"
+              :message="message"
+              :open="previewId === item.queueItemId"
+              @update:open="setPreview(item.queueItemId, $event)"
+              :compact="!!text && editingQueueItemId !== item.queueItemId"
+              :image-resource-url="imageResourceUrl"
+              :open-attachment="openAttachment"
+            />
             <MarInput
+              :placeholder="resources ? translate('composer.queueSupplement') : undefined"
               v-if="editingQueueItemId === item.queueItemId"
               :ref="setQueueEditor"
               enterkeyhint="enter"
@@ -552,17 +592,6 @@ onMounted(() => {
               :readonly="loading"
               @update:model-value="emit('updateContent', $event)"
             />
-            <template v-else>
-              <p
-                v-tooltip="
-                  queueTooltip(item, conversationItemText('user_message', { text: item.content }))
-                "
-                v-if="conversationItemText('user_message', { text: item.content })"
-                class="work-item-content"
-              >
-                {{ conversationItemText('user_message', { text: item.content }) }}
-              </p>
-            </template>
           </div>
           <div class="work-item-actions queue-item-actions">
             <button
@@ -941,6 +970,26 @@ onMounted(() => {
   line-height: 1.5;
 }
 
+.has-resources {
+  container: queue-content / inline-size;
+}
+.queue-item:not(.editing) .has-resources {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.queue-item:not(.editing) .has-resources > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 30%;
+}
+.queue-item.editing .has-resources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  --queue-resource-space: 25px;
+}
 .composer-queue-input {
   background: transparent;
 }
@@ -1057,8 +1106,8 @@ onMounted(() => {
     /* Keep the editor and actions visible below pinned content, including the row insets. */
     max-height: calc(
       var(--composer-work-max-height) - 6px - 2 * var(--queue-editor-inset) -
-        var(--queue-source-space, 0px) - var(--queue-goal-space, 0px) -
-        var(--queue-paused-space, 0px)
+        var(--queue-resource-space, 0px) - var(--queue-source-space, 0px) -
+        var(--queue-goal-space, 0px) - var(--queue-paused-space, 0px)
     );
   }
 

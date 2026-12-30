@@ -83,6 +83,9 @@ const { attachments, preview, previewOpen } = chat.attachments;
 const { editingQueueItemId, editingContent } = chat.queueEditor;
 const { nameRequired } = props.access;
 const editingName = ref(false);
+function imageResourceUrl(path: string) {
+  return `${props.access.base}/files/content?path=${encodeURIComponent(path)}`;
+}
 const images = createConversationImageService(ref(chat.target.nodeId), {
   sourceUrl: ({ runId, imageSelector }) =>
     `${props.access.base}/runs/${encodeURIComponent(runId)}/images/${encodeURIComponent(imageSelector)}`
@@ -230,9 +233,7 @@ onBeforeUnmount(() => {
           :runs="chat.runs.value"
           :sharer-name="access.session.value!.sharerName"
           :workspace-root="undefined"
-          :image-resource-url="
-            (path) => `${access.base}/files/content?path=${encodeURIComponent(path)}`
-          "
+          :image-resource-url="imageResourceUrl"
           :loading="submission.pending.value"
           :initializing="loadingInitial"
           :initial-render-version="initialRenderVersion"
@@ -298,6 +299,8 @@ onBeforeUnmount(() => {
       >
         <template #queue
           ><ComposerQueue
+            :image-resource-url="imageResourceUrl"
+            :open-attachment="(file) => emit('openFile', file.path, undefined, undefined, false)"
             :items="queue.items"
             :paused="queue.paused"
             :loading="!ready || submission.pending.value"

@@ -1137,6 +1137,12 @@ const composerBindings = computed<WindowComposer | undefined>(() => {
     </template>
     <template #queue>
       <ComposerQueue
+        :image-resource-url="timeline?.imageResourceUrl"
+        :open-attachment="
+          timeline?.onOpenFile
+            ? (file) => timeline?.onOpenFile?.(file.path, undefined, undefined, false, file)
+            : undefined
+        "
         v-if="queue && (queue.items.length || queue.goal?.goal)"
         :key="selectedSubmissionContext ?? ''"
         :items="queue.items"

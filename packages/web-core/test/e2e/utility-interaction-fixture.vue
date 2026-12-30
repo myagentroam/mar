@@ -278,6 +278,8 @@ const request = async <T,>(): Promise<T> => ({}) as T;
     </ConversationComposer>
     <ComposerQueue
       v-else
+      :image-resource-url="(path) => '/api/queue-image?path=' + encodeURIComponent(path)"
+      :open-attachment="(file) => record('preview:' + file.name)"
       :items="items"
       :paused="queuePaused"
       :loading="disabled"

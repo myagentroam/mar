@@ -346,7 +346,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     }
   );
 
-  it('keeps queued attachments hidden while preserving body and queue actions', async () => {
+  it('summarizes queued attachments while preserving body and queue actions', async () => {
     const attachments = serializeComposerTag('mar_attachments', {
       files: [
         { name: 'screenshot.jpg', path: '.mar/temp-files/input/screenshot.jpg', mime: 'image/jpeg' }
@@ -366,7 +366,8 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     expect(html).toContain('Queued message');
     expect(html).toContain('queued-files');
     expect(html).not.toContain('conversation-file-attachment');
-    expect(html).not.toContain('screenshot.jpg');
+    expect(html).toContain('screenshot.jpg');
+    expect(html).not.toContain('.mar/temp-files/');
     expect(html).not.toContain('mar_attachments');
     const actionLabel = locale === 'zh-CN' ? '执行' : 'Steer';
     expect(html).toContain(`aria-label="${actionLabel}"`);
@@ -375,7 +376,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
   });
 
   it.each([false, true])(
-    'keeps references out of queue previews and editors (editing: %s)',
+    'counts mixed references without embedding raw snapshots in rows or editors (editing: %s)',
     async (editing) => {
       const references = serializeComposerTag('mar_references', {
         references: [
@@ -410,6 +411,7 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
       if (editing) expect(html).toContain('<textarea');
       else expect(html).toContain('Queued request');
       expect(html).toContain('data-queue-item-id="references-only"');
+      expect(html.match(/class="queue-summary"/g)).toHaveLength(2);
       for (const hidden of [
         'message-reference-tag',
         locale === 'zh-CN' ? '回复片段' : 'Reply excerpt',

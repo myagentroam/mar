@@ -1647,3 +1647,143 @@ test.describe('touch utility feedback', () => {
     await expect(control).toHaveCSS('color', colors.secondary);
   });
 });
+
+for (const width of [390, 1280])
+  test(`Queue previews resources without a body and preserves them while editing at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=3`);
+    const rows = page.locator('.queue-item');
+    await expect(rows).toHaveCount(3);
+    const resource = (name: string, mime: string) => ({
+      name,
+      mime,
+      path: `mar-attachment://11ab11ab-1234-4321-8901-123412341234/${name}`
+    });
+    const image = serializeComposerTag('mar_attachments', {
+      files: [resource('screen.png', 'image/png')]
+    });
+    const files = serializeComposerTag('mar_attachments', {
+      files: [resource('design.pdf', 'application/pdf'), resource('notes.txt', 'text/plain')]
+    });
+    const quote = serializeComposerTag('mar_references', {
+      references: [
+        {
+          type: 'quote',
+          id: 'excerpt',
+          label: 'Reply',
+          messageId: 'reply',
+          source: 'assistant',
+          text: 'Existing behavior',
+          note: 'Change the timeout'
+        }
+      ]
+    });
+    await page.evaluate(
+      (contents) => {
+        const queue = (window as unknown as { utilityQueue: UtilityQueue }).utilityQueue;
+        queue.replace(queue.items().map((item, i) => ({ ...item, content: contents[i]! })));
+      },
+      [image, quote, files]
+    );
+    const buttons = rows.locator('.queue-summary');
+    await expect(buttons).toHaveCount(3);
+    await expect(buttons.nth(0)).toContainText('screen.png');
+    await expect(buttons.nth(1)).toContainText('Change the timeout');
+    await expect(buttons.nth(2)).toContainText('design.pdf');
+    await buttons.first().focus();
+    await expect(buttons.first()).toHaveAttribute('aria-expanded', 'true');
+    await buttons.nth(1).hover();
+    await expect(buttons.nth(1)).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.queue-preview:visible')).toHaveCount(1);
+    await buttons.nth(1).click();
+    await expect(page.locator('.queue-preview .quote-excerpt')).toContainText('Existing behavior');
+    await page.keyboard.press('Escape');
+    await buttons.nth(2).click();
+    await expect(page.locator('.queue-preview:visible')).toContainText('notes.txt');
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('events')).toHaveText('');
+    const row = rows.nth(1);
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(row.locator('.queue-summary')).toContainText('Change the timeout');
+    await row.locator('.queue-summary').click();
+    await expect(page.locator('.queue-preview:visible')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.queue-preview:visible')).toHaveCount(0);
+    await expect(row.getByRole('textbox')).toBeVisible();
+    await row.getByRole('textbox').fill('Review');
+    await buttons.nth(2).hover();
+    await expect(buttons.nth(2)).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.queue-preview:visible')).toHaveCount(0);
+    await expect(row.getByRole('textbox')).toHaveValue('Review');
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { utilityQueue: UtilityQueue }).utilityQueue.items()[1]!.content
+      )
+    ).toBe(`Review\n${quote}`);
+    await expect(row.locator('.work-item-content')).toHaveText('Review');
+    await expect(row.locator('.queue-summary')).toContainText('1');
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.evaluate((content) => {
+      const q = (window as unknown as { utilityQueue: UtilityQueue }).utilityQueue;
+      q.replace(q.items().map((item, i) => (i === 0 ? { ...item, content } : item)));
+    }, `Review\n${image}\n${files}\n${quote}`);
+    await expect(buttons.first()).toHaveAccessibleName(/Images 1.*Attachments 2.*References 1/);
+    await expect(buttons.first().locator('.queue-total')).toHaveText('4');
+    await expect(buttons.first().locator('.queue-total')).toBeVisible();
+    expect(
+      await buttons.first().evaluate((button) => button.scrollWidth <= button.clientWidth)
+    ).toBe(true);
+  });
+
+test('Queue only loads the requested image preview and delegates opening the original', async ({
+  page
+}) => {
+  let requests = 0;
+  const fallback = page.locator('.queue-preview .conversation-image-fallback');
+  await page.route('**/api/queue-image?*', async (route) => {
+    requests++;
+    const url = route.request().url();
+    if (url.includes('missing.png')) return route.abort();
+    if (url.includes('second.png')) await fallback.waitFor();
+    await route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><rect width="80" height="50" fill="teal"/></svg>'
+    });
+  });
+  await page.goto(`${fixture.url}visual-alignment.html?utility-interaction&queue-count=2`);
+  await expect(page.locator('.queue-item')).toHaveCount(2);
+  const messages = [['first.png'], ['missing.png', 'second.png']].map((names) =>
+    serializeComposerTag('mar_attachments', {
+      files: names.map((name) => ({
+        name,
+        mime: 'image/png',
+        path: `mar-attachment://11ab11ab-1234-4321-8901-123412341234/${name}`
+      }))
+    })
+  );
+  await page.evaluate((contents) => {
+    const q = (window as unknown as { utilityQueue: UtilityQueue }).utilityQueue;
+    q.replace(q.items().map((item, i) => ({ ...item, content: contents[i]! })));
+  }, messages);
+  const summaries = page.locator('.queue-summary');
+  await expect(summaries).toHaveCount(2);
+  expect(requests).toBe(0);
+  await summaries.first().hover();
+  const image = page.locator('.queue-preview img');
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  expect(requests).toBe(1);
+  await image.click();
+  await expect(page.getByTestId('events')).toHaveText('preview:first.png');
+  await expect(page.locator('.queue-preview:visible')).toHaveCount(0);
+  await expect(summaries.first().locator('canvas')).toBeVisible();
+  expect(requests).toBe(1);
+  await summaries.last().hover();
+  await expect(fallback).toBeVisible();
+  await expect(image).toHaveAttribute('data-image-state', 'ready');
+  await expect(summaries.last().locator('canvas')).toBeHidden();
+  await expect(summaries.last()).toContainText('Images × 2');
+});

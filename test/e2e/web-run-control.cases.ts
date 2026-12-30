@@ -112,6 +112,25 @@ test('Queued messages remain only in the queue until an authoritative Turn is pr
   await expect(page.getByLabel('待执行工作')).toContainText(queuedMessage);
   await expect(page.getByRole('button', { name: '发送队列' })).toHaveCount(0);
   const queue = page.getByLabel('待执行工作');
+  // Composer resizing can keep scrolling an already bottom-aligned timeline. Scroll dismisses hints.
+  await page
+    .locator('.conversation-scroll:visible')
+    .first()
+    .evaluate(
+      (timeline) =>
+        new Promise<void>((resolve) => {
+          let timer: number;
+          function onScroll() {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(() => {
+              timeline.removeEventListener('scroll', onScroll);
+              resolve();
+            }, 150);
+          }
+          timeline.addEventListener('scroll', onScroll);
+          onScroll();
+        })
+    );
   await queue.locator('p').hover();
   await expect(page.getByRole('tooltip').filter({ hasText: queuedMessage })).toBeVisible();
   await expect(queue.locator('p')).toHaveCSS('text-overflow', 'ellipsis');

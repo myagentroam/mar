@@ -139,6 +139,11 @@ export const composerEnUS = {
     implementPrompt: 'Implement the plan above.'
   },
   composer: {
+    queueSupplement: 'Add a message...',
+    queuePreview: 'Preview queued content: {summary}',
+    queueImages: 'Images',
+    queueFiles: 'Attachments',
+    queueReferences: 'References',
     quote: 'Quote',
     previewQuote: 'Preview quote: {name}',
     expandQuote: 'Expand quote',
