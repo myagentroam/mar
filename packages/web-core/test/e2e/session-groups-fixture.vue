@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { SessionGroup } from '@myagentroam/protocol';
 import type { Session } from '../../src/model/workbench.js';
 import WorkspaceSessionList from '../../src/view/workspace/WorkspaceSessionList.vue';
 import WorkspaceTabs from '../../src/view/workspace/WorkspaceTabs.vue';
@@ -8,14 +7,12 @@ import ConversationHeader from '../../src/view/conversation/ConversationHeader.v
 import WorkbenchActivityCenter from '../../src/view/workbench/WorkbenchActivityCenter.vue';
 import { createWorkbenchNotificationService } from '../../src/service/workbench-notification-service.js';
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
-import { translate } from '../../src/service/locale-preference-service.js';
 
 const mobile = matchMedia('(max-width: 767px)').matches;
 const watchStatus = new URL(location.href).searchParams.get('watch-status');
 const mobileOpen = ref(false);
 const mobileTarget = document.getElementById('recent-mobile')!;
-const group = ref<SessionGroup>('MAIN');
-const selected = ref('main');
+const selected = ref(new URL(location.href).searchParams.has('open-child') ? 'child' : 'main');
 const networkSession = ref('');
 onMounted(() => document.addEventListener('keydown', consoleKeyboardShortcutService.handle, true));
 onBeforeUnmount(() =>
@@ -111,12 +108,11 @@ if (new URL(location.href).searchParams.has('unread-only')) {
 }
 function openTarget(sessionId: string): void {
   selected.value = sessionId;
-  group.value = sessionId === 'main' ? 'MAIN' : 'CHILD';
 }
 const shown = computed(() =>
   new URL(location.href).searchParams.has('empty-sessions')
     ? []
-    : sessions.value.filter((session) => session.sessionGroup === group.value)
+    : sessions.value.filter((session) => session.sessionGroup === 'MAIN')
 );
 const props = {
   mobileViewport: mobile,
@@ -164,8 +160,7 @@ const props = {
         v-bind="props"
         :sessions="shown"
         :selected-session-id="selected"
-        :session-group="group"
-        @select-group="group = $event"
+        session-group="MAIN"
         @open="selected = $event"
         collaboration-enabled
         @open-collaboration="networkSession = $event"
@@ -201,7 +196,6 @@ const props = {
         :session-title="props.title"
       />
       <p>{{ selected }}</p>
-      <p>{{ translate('sessionGroups.main') }}</p>
       <output data-testid="network-session">{{ networkSession }}</output>
     </section>
     <div class="recent-host">

@@ -1015,7 +1015,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
             :collaboration-enabled="collaborationEnabled"
             @open-aside="openAsideTarget"
             :session-group="page.sessionList.workspaceSessionGroup"
-            @select-group="page.sessionList.selectWorkspaceSessionGroup"
             @open-collaboration="showCollaboration"
             :sessions="page.sessionList.visibleWorkspaceSessions"
             :selected-session-id="page.selection.selectedSessionId"

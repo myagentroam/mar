@@ -810,7 +810,6 @@ if (composerFixture) {
             'ready',
             'busy',
             'main',
-            'child',
             'loading',
             'failed',
             'searching',
@@ -838,13 +837,7 @@ if (composerFixture) {
         "
         :loading="listState === 'busy'"
         :watch-status="listState === 'loading' || listState === 'failed' ? listState : 'ready'"
-        :session-group="
-          listState === 'child'
-            ? 'CHILD'
-            : listState === 'main'
-              ? 'MAIN'
-              : sessionProps.sessionGroup
-        "
+        :session-group="listState === 'main' ? 'MAIN' : sessionProps.sessionGroup"
         :selected-session-id="selectedSession"
         :search-query="search"
         :searching="listState === 'searching'"

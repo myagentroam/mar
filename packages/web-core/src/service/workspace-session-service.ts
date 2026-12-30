@@ -25,6 +25,7 @@ export interface WorkspaceSessionListSnapshot {
 }
 
 interface SessionPaging {
+  readonly visibleLimits: Readonly<Ref<ReadonlyMap<string, number>>>;
   readonly nextCursors: Ref<Map<string, string | null>>;
   readonly loadMoreErrors: Ref<Map<string, unknown>>;
   readonly loadingMore: Ref<boolean>;
@@ -89,30 +90,18 @@ export function createWorkspaceSessionService(options: {
 }) {
   const projection = createWorkspaceSessionProjection();
   const refreshing = ref(false);
-  const groups = ref(new Map<string, SessionGroup>());
-  let groupSelectionRevision = 0;
   const runningCounts = ref<SessionRunningCounts>({ MAIN: 0, CHILD: 0 });
   // Empty pages are valid snapshots; neither row count nor a live Watch proves a page was read.
   const hasSessionPage = ref(false);
   const listedSessionIds = ref<ReadonlySet<string>>(new Set());
-  const currentGroup = computed<SessionGroup | undefined>(() => {
+  const currentGroup = computed<'MAIN' | undefined>(() => {
     const target = options.workspaceTarget.value;
     if (target === undefined || options.groupingSupported?.() !== true) return undefined;
-    return groups.value.get(options.tabId(target.nodeId, target.workspaceId)) ?? 'MAIN';
+    return 'MAIN';
   });
   const groupQuery = () =>
     currentGroup.value === undefined ? '' : `&sessionGroup=${currentGroup.value}`;
 
-  function selectGroup(group: SessionGroup, source: 'explicit' | 'navigation' = 'explicit'): void {
-    const target = options.workspaceTarget.value;
-    if (target === undefined) return;
-    const id = options.tabId(target.nodeId, target.workspaceId);
-    // Keep the intended group during capability refreshes without exposing it on legacy Nodes.
-    const changed = (groups.value.get(id) ?? 'MAIN') !== group;
-    // An explicit choice supersedes delayed navigation even if there is no visible change.
-    if (changed || source === 'explicit') groupSelectionRevision += 1;
-    if (changed) groups.value.set(id, group);
-  }
   const searchQuery = ref('');
   const searchResults = ref<Session[]>([]);
   const searchNextCursor = ref<string | null>(null);
@@ -628,14 +617,23 @@ export function createWorkspaceSessionService(options: {
     readonly unfiltered: Readonly<Ref<readonly Session[]>>;
     readonly canLoadMore: Readonly<Ref<boolean>>;
   }) {
-    const visible = computed(() =>
-      (searchQuery.value.length > 0 ? searchResults.value : input.unfiltered.value).filter(
-        (session) =>
-          currentGroup.value === undefined ||
-          ((session.sessionGroup ?? 'MAIN') === currentGroup.value &&
-            (searchQuery.value.length > 0 || listedSessionIds.value.has(session.id)))
-      )
-    );
+    const visible = computed(() => {
+      const target = options.workspaceTarget.value;
+      if (!target) return [];
+      if (searchQuery.value)
+        return searchResults.value.filter((session) => session.sessionGroup !== 'CHILD');
+      // Cached bodies outside the list must not consume slots in a loaded page.
+      const limit =
+        options.paging.visibleLimits.value.get(options.tabId(target.nodeId, target.workspaceId)) ??
+        options.pageSize;
+      return input.unfiltered.value
+        .filter(
+          (session) =>
+            session.sessionGroup !== 'CHILD' &&
+            (currentGroup.value === undefined || listedSessionIds.value.has(session.id))
+        )
+        .slice(0, limit);
+    });
     const canLoadMore = computed(() =>
       searchQuery.value.length > 0 ? searchNextCursor.value !== null : input.canLoadMore.value
     );
@@ -669,8 +667,6 @@ export function createWorkspaceSessionService(options: {
     restore,
     currentGroup,
     createVisibleList,
-    selectGroup,
-    groupSelectionRevision: () => groupSelectionRevision,
     runningCounts,
     hasSessionPage,
     listedSessionIds,
@@ -716,8 +712,7 @@ export interface WorkbenchSessionListView {
   searchWorkspaceSessions: (query: string) => Promise<void>;
   workspaceSessionSearchEnabled: boolean;
   workspaceSessionSearchQuery: string;
-  workspaceSessionGroup: 'MAIN' | 'CHILD' | undefined;
-  selectWorkspaceSessionGroup: (group: SessionGroup) => void;
+  workspaceSessionGroup: 'MAIN' | undefined;
   deleteSession: (session: Session) => Promise<void>;
   canDeleteSession: (session: Session) => boolean;
   cleanupWorkspaceSessions: (

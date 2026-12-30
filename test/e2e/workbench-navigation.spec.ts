@@ -117,18 +117,8 @@ for (const theme of ['dark', 'daylight']) {
     await expect(active.getByRole('tab')).toHaveAttribute('aria-selected', 'true');
 
     const sessionList = page.locator('.session-list');
-    const groups = page.locator('.session-group-tabs');
     await expect(sessionList).toHaveCSS('border-top-width', '0px');
-    await expect(groups).toHaveCSS('border-top-width', '0px');
-    const categories = groups.getByRole('radiogroup');
-    await expect(categories).toHaveCSS('box-shadow', 'none');
-    const groupBounds = (await categories.boundingBox())!;
-    const newSessionBounds = (await page.locator('.new-session-button').boundingBox())!;
-    expect(groupBounds.y - (newSessionBounds.y + newSessionBounds.height)).toBeCloseTo(10, 0);
-    const childCategory = categories.locator('input[value="CHILD"]');
-    await childCategory.click();
-    await expect(childCategory).toBeChecked();
-    await categories.locator('input[value="MAIN"]').click();
+    await expect(page.locator('.conversation-sidebar').getByRole('radiogroup')).toHaveCount(0);
     const otherSession = page.locator('[data-session-id="session-2"]');
     const link = otherSession.locator('.session-link');
     await link.click({ button: 'right', position: { x: 30, y: 12 } });
@@ -170,76 +160,6 @@ for (const theme of ['dark', 'daylight']) {
     await page.mouse.move(1100, 700);
     await page.screenshot({ path: testInfo.outputPath(`navigation-${theme}.png`) });
     expect(errors).toEqual([]);
-  });
-}
-
-for (const [theme, mobile] of [
-  ['dark', false],
-  ['daylight', true]
-] as const) {
-  test(`Session group indicator stays one pixel inside the border in ${theme}`, async ({
-    browser
-  }, testInfo) => {
-    const context = await browser.newContext({
-      ...(mobile ? devices['Pixel 7'] : { viewport: { width: 1280, height: 800 } }),
-      deviceScaleFactor: 2,
-      reducedMotion: 'reduce'
-    });
-    try {
-      const page = await context.newPage();
-      await page.goto(
-        `${fixture.url}workbench-navigation.html?theme=${theme}&locale=zh-CN${mobile ? '&mobile' : ''}`
-      );
-      const groups = page.locator('.session-group-tabs').getByRole('radiogroup');
-      const indicator = groups.locator('.is-selected .mar-segmented-indicator');
-      await expect(groups).toHaveCSS('height', mobile ? '32px' : '30px');
-
-      for (const selection of ['MAIN', 'CHILD']) {
-        const radio = groups.locator(`input[value="${selection}"]`);
-        if (selection === 'CHILD') {
-          if (mobile) {
-            await radio.tap();
-          } else {
-            await groups.locator('input[value="MAIN"]').press('ArrowRight');
-            await expect(radio).toBeFocused();
-            await expect(radio.locator('..')).toHaveCSS('outline-style', 'solid');
-          }
-        }
-        await expect(radio).toBeChecked();
-        await expect(indicator).toBeVisible();
-        const { insets, cornerInset } = await indicator.evaluate((element, selection) => {
-          const group = element.closest('[role="radiogroup"]')!;
-          const bounds = group.getBoundingClientRect();
-          const fill = element.getBoundingClientRect();
-          const border = getComputedStyle(group);
-          const fillStyle = getComputedStyle(element);
-          const start = selection === 'MAIN';
-          const corner = start ? 'borderTopLeftRadius' : 'borderTopRightRadius';
-          const edge = parseFloat(start ? border.borderLeftWidth : border.borderRightWidth);
-          return {
-            insets: [
-              fill.top - bounds.top - parseFloat(border.borderTopWidth),
-              bounds.bottom - fill.bottom - parseFloat(border.borderBottomWidth),
-              (start ? fill.left - bounds.left : bounds.right - fill.right) - edge
-            ],
-            cornerInset: parseFloat(border[corner]) - edge - parseFloat(fillStyle[corner])
-          };
-        }, selection);
-        for (const inset of insets) expect(inset).toBeCloseTo(1, 1);
-        expect(cornerInset).toBeCloseTo(1, 1);
-
-        if (selection === 'MAIN') {
-          const sidebar = (await page.locator('.conversation-sidebar').boundingBox())!;
-          const track = (await groups.boundingBox())!;
-          await page.screenshot({
-            clip: { ...sidebar, height: track.y + track.height - sidebar.y + 36 },
-            path: testInfo.outputPath(`segmented-${theme}.png`)
-          });
-        }
-      }
-    } finally {
-      await context.close();
-    }
   });
 }
 
@@ -317,7 +237,11 @@ for (const [width, theme] of [
       const cell = table.getByRole('cell', { name, exact: true });
       const lines = await cell.evaluate((element) => {
         const range = document.createRange();
-        range.selectNodeContents(element);
+        // Measure text lines, not the surrounding inline-block's border box.
+        const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode();
+        if (!text || text.textContent !== element.textContent)
+          throw new Error('Expected a plain text cell');
+        range.selectNodeContents(text);
         return new Set(
           [...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.top)
         ).size;

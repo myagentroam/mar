@@ -74,7 +74,6 @@ describe('Workspace notification navigation', () => {
       chatRevision: () => 0,
       openConversationTarget: vi.fn(),
       openLinkedSchedule: vi.fn(),
-      discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
         currentNavigationRevision: () => paneRevision,
         hasAsideSession: () => false,
@@ -135,7 +134,6 @@ describe('Workspace notification navigation', () => {
       syncWorkspaceSessions: vi.fn(async () => undefined),
       openConversationTarget,
       openLinkedSchedule,
-      discovery: { groupSelectionRevision: () => 0, selectGroup: vi.fn() },
       selection: () => ({
         currentNavigationRevision: () => 0,
         hasAsideSession: () => false,
@@ -371,7 +369,7 @@ describe('Workspace notification navigation', () => {
     expect(selectView.mock.invocationCallOrder[2]).toBeLessThan(
       selectSession.mock.invocationCallOrder[0]!
     );
-    expect(selectSession).toHaveBeenCalledWith(notification.sessionId, expect.any(Function));
+    expect(selectSession).toHaveBeenCalledWith(notification.sessionId);
     expect(openNavigatedSession).toHaveBeenCalledTimes(2);
     expect(openLinkedSchedule).not.toHaveBeenCalled();
 

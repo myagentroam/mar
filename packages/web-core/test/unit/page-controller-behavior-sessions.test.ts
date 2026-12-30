@@ -275,11 +275,10 @@ describe('Workbench controller composition behavior', () => {
     ['Node resync', 'initial Watch failure'],
     ['Node resync', 'session promoted to Main']
   ] as const)(
-    'uses the current Aside session group for notifications after %s: %s',
+    'keeps Main visible when opening an Aside notification after %s: %s',
     async (recovery, scenario) => {
       const { page } = controller();
       const initialFailure = scenario === 'initial Watch failure';
-      const previousGroup = initialFailure ? 'MAIN' : 'CHILD';
       const currentGroup = initialFailure ? 'CHILD' : 'MAIN';
       const workspace = { nodeId: node.id, workspaceId: 'workspace-a' };
       const session: Session = {
@@ -301,7 +300,6 @@ describe('Workbench controller composition behavior', () => {
         sessionAside: { apiVersion: 1 }
       } as const;
       await captured.seedManifest!(manifest);
-      page.sessionList.selectWorkspaceSessionGroup(previousGroup);
       const requests: { watchId: string; workbenchConnectionId: string }[] = [];
       vi.mocked(fetch).mockImplementation(async (input, init) => {
         if (String(input).endsWith('/workbench-capabilities')) return Response.json({ manifest });
@@ -365,7 +363,7 @@ describe('Workbench controller composition behavior', () => {
       conversation.confirmInitialRender(conversation.initialRenderVersion.value);
       expect(conversation.initialLoadFailed.value).toBe(false);
       expect(conversation.initialFailureCause.value).toBeUndefined();
-      expect(page.sessionList.workspaceSessionGroup).toBe(previousGroup);
+      expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
 
       const now = Date.now();
       await captured.notificationOptions!.onNotificationClick!(
@@ -389,10 +387,10 @@ describe('Workbench controller composition behavior', () => {
         sessionId: session.id
       });
       expect(requests).toHaveLength(2);
-      expect(page.sessionList.workspaceSessionGroup).toBe(currentGroup);
+      expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
     }
   );
-  it.each(['CHILD', 'MAIN', undefined] as const)(
+  it.each(['MAIN', undefined] as const)(
     'keeps a newly submitted main session reachable after opening New from %s',
     async (initialGroup) => {
       const { page } = controller();
@@ -415,7 +413,6 @@ describe('Workbench controller composition behavior', () => {
         nativeControl: 'MAR_MANAGED',
         activity: 'IDLE'
       };
-      const child: Session = { ...main, id: 'child', sessionGroup: 'CHILD' };
       const starts: Record<string, unknown>[] = [];
       let finishStart!: () => void;
       const pendingStart = new Promise<void>((resolve) => (finishStart = resolve));
@@ -441,10 +438,9 @@ describe('Workbench controller composition behavior', () => {
           );
         }
         if (url.pathname === '/api/agent-sessions') {
-          const group = url.searchParams.get('sessionGroup');
           return new Response(
             JSON.stringify({
-              sessions: group === 'CHILD' ? [child] : created ? [main] : [],
+              sessions: created ? [main] : [],
               nextCursor: null
             })
           );
@@ -464,13 +460,7 @@ describe('Workbench controller composition behavior', () => {
         }
         return new Response(JSON.stringify({ csrfToken: 'fixture', nodes: [], profiles: [] }));
       });
-      if (initialGroup !== undefined) page.sessionList.selectWorkspaceSessionGroup(initialGroup);
       await flushComponent();
-      if (initialGroup === 'CHILD') {
-        await page.sessionList.refreshWorkspaceSessions();
-        expect(page.sessionList.visibleWorkspaceSessions).toEqual([child]);
-      }
-
       page.selection.openNewSessionComposer();
       await flushComponent();
       await page.mainPaneController.composer.loadProfiles();
@@ -543,7 +533,7 @@ describe('Workbench controller composition behavior', () => {
     page.mainPaneController.state.conversation.initialLoadFailed.value = true;
     expect(settled.value).toBe(true);
   });
-  it('returns an already open draft to Main only on explicit New, preserving manual group changes', async () => {
+  it('preserves the current draft when New Session is selected again', async () => {
     const { page } = controller();
     await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.19' }]);
     await captured.seedManifest!({
@@ -555,11 +545,9 @@ describe('Workbench controller composition behavior', () => {
     captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
     page.selection.openNewSessionComposer();
     page.mainPaneController.state.draft.input.value = 'Keep this draft';
-    page.sessionList.selectWorkspaceSessionGroup('CHILD');
     await flushComponent();
     expect(page.selection.draftSessionOpen).toBe(true);
     expect(page.mainPaneController.state.draft.input.value).toBe('Keep this draft');
-    expect(page.sessionList.workspaceSessionGroup).toBe('CHILD');
 
     page.selection.openNewSessionComposer();
     expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
@@ -595,8 +583,6 @@ describe('Workbench controller composition behavior', () => {
       });
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
       captured.setSessions!([main]);
-      const previousGroup = targetGroup === 'MAIN' ? 'CHILD' : 'MAIN';
-      page.sessionList.selectWorkspaceSessionGroup(previousGroup);
       const manifest = page.resources.nodeManifest;
       vi.stubGlobal(
         'fetch',
@@ -657,12 +643,10 @@ describe('Workbench controller composition behavior', () => {
       }
       await flushComponent();
       expect(page.selection.selectedSessionId).toBe(main.id);
-      expect(page.sessionList.workspaceSessionGroup).toBe(
-        entry === 'quick' ? previousGroup : targetGroup
-      );
+      expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
     }
   );
-  it('applies the navigated session group when the Node manifest arrives later', async () => {
+  it('keeps Main when the Node manifest arrives after child navigation', async () => {
     const { page } = controller();
     const session: Session = {
       id: 'child-session',
@@ -694,10 +678,10 @@ describe('Workbench controller composition behavior', () => {
       sessionGroups: { apiVersion: 1 },
       conversation: { available: true, reasonCode: null }
     });
-    expect(page.sessionList.workspaceSessionGroup).toBe('CHILD');
+    expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
   });
   it.each(['session list', 'session detail'] as const)(
-    'preserves a later manual group choice while loading the %s',
+    'keeps Main while loading a child through the %s',
     async (stage) => {
       const { page } = controller();
       const session: Session = {
@@ -714,6 +698,12 @@ describe('Workbench controller composition behavior', () => {
         conversation: { available: true, reasonCode: null }
       });
       captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
+      const main = {
+        ...session,
+        id: 'listed-main',
+        externalSessionId: 'native-main',
+        sessionGroup: 'MAIN' as const
+      };
       captured.setSessions!(stage === 'session list' ? [] : [session]);
       let resolveDetail: (() => void) | undefined;
       vi.stubGlobal(
@@ -726,7 +716,9 @@ describe('Workbench controller composition behavior', () => {
               : String(url).startsWith('/api/agent-sessions/child-session?'))
           )
             await new Promise<void>((resolve) => (resolveDetail = resolve));
-          return new Response(JSON.stringify({ session, sessions: [session], turns: [] }));
+          if (String(url).startsWith('/api/agent-sessions?'))
+            return Response.json({ sessions: [main], nextCursor: null });
+          return Response.json({ session, turns: [] });
         })
       );
       const opening = page.selection.openSessionGroupTarget({
@@ -735,8 +727,6 @@ describe('Workbench controller composition behavior', () => {
         sessionId: session.id
       });
       await vi.waitFor(() => expect(resolveDetail).toBeDefined());
-      page.sessionList.selectWorkspaceSessionGroup('CHILD');
-      page.sessionList.selectWorkspaceSessionGroup('MAIN');
       resolveDetail!();
       await flushComponent();
       page.mainPaneController.state.conversation.confirmInitialRender(
@@ -744,6 +734,9 @@ describe('Workbench controller composition behavior', () => {
       );
       await opening;
       expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
+      expect(page.selection.selectedSessionId).toBe(session.id);
+      await page.sessionList.refreshWorkspaceSessions();
+      expect(page.sessionList.visibleWorkspaceSessions.map((row) => row.id)).toEqual([main.id]);
       expect(page.selection.selectedSessionId).toBe(session.id);
     }
   );
@@ -802,7 +795,7 @@ describe('Workbench controller composition behavior', () => {
       expect(page.selection.draftSessionOpen).toBe(true);
     else expect(page.application.view).toBe('automations');
   });
-  it('coordinates a group change only within the same Workspace', async () => {
+  it('does not restart the Watch for a list switch when changing Workspace', async () => {
     const { page } = controller();
     await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.19' }]);
     await captured.seedManifest!({
@@ -815,23 +808,48 @@ describe('Workbench controller composition behavior', () => {
     await flushComponent();
     captured.startWorkspace.mockClear();
     captured.restartWorkspace.mockClear();
-
-    page.sessionList.selectWorkspaceSessionGroup('CHILD');
-    await flushComponent();
-    expect(captured.startWorkspace).toHaveBeenCalledExactlyOnceWith('workspace-a');
-    expect(captured.restartWorkspace).not.toHaveBeenCalled();
-
-    captured.startWorkspace.mockClear();
     captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-b' });
     await flushComponent();
     expect(page.sessionList.workspaceSessionGroup).toBe('MAIN');
     expect(captured.startWorkspace).not.toHaveBeenCalled();
     expect(captured.restartWorkspace).not.toHaveBeenCalled();
-
-    page.sessionList.selectWorkspaceSessionGroup('CHILD');
-    await flushComponent();
-    expect(captured.startWorkspace).toHaveBeenCalledExactlyOnceWith('workspace-b');
-    expect(captured.restartWorkspace).not.toHaveBeenCalled();
+  });
+  it('does not let a cached child displace the last main session when paging', async () => {
+    const { page } = controller();
+    await captured.seedNodes!([{ ...node, nodeAppVersion: '0.11.19' }]);
+    await captured.seedManifest!({
+      manifestVersion: 1,
+      observedAt: 1,
+      sessionGroups: { apiVersion: 1 },
+      conversation: { available: true, reasonCode: null }
+    });
+    captured.setTarget!({ nodeId: 'node-a', workspaceId: 'workspace-a' });
+    const child: Session = {
+      id: 'child',
+      externalSessionId: 'native-child',
+      workspaceId: 'workspace-a',
+      runner: 'codex',
+      sessionGroup: 'CHILD'
+    };
+    captured.setSessions!([child]);
+    captured.setSession!(child.id);
+    const mains = Array.from({ length: 31 }, (_, i) => ({
+      ...child,
+      id: `main-${i}`,
+      externalSessionId: `native-${i}`,
+      sessionGroup: 'MAIN' as const
+    }));
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ sessions: mains.slice(0, 30), nextCursor: 'last' }))
+      .mockResolvedValueOnce(Response.json({ sessions: mains.slice(30), nextCursor: null }));
+    await page.sessionList.refreshWorkspaceSessions();
+    expect(page.sessionList.visibleWorkspaceSessions).toHaveLength(30);
+    await page.sessionList.loadMoreWorkspaceSessions();
+    expect(page.sessionList.canLoadMoreWorkspaceSessions).toBe(false);
+    expect(page.sessionList.visibleWorkspaceSessions.map((row) => row.id)).toEqual(
+      mains.map((row) => row.id)
+    );
+    expect(page.selection.selectedSessionId).toBe(child.id);
   });
   it('shows only sessions in the current group page while retaining the selected session body', async () => {
     const { page } = controller();

@@ -631,12 +631,11 @@ for (const theme of ['daylight', 'dark']) {
       const sessions = page.getByRole('region', { name: 'Session fixture' });
       const state = sessions.getByRole('combobox', { name: 'Set fixture list state' });
       const empty = sessions.locator('.sidebar-empty');
-      for (const group of ['main', 'child']) {
-        await state.selectOption(group);
-        await expect(empty).toBeVisible();
-        await expect(empty).toHaveCSS('text-align', 'center');
-        await expect(empty).toContainText(group === 'main' ? 'main' : 'child');
-      }
+      await state.selectOption('main');
+      await expect(sessions.getByRole('radiogroup')).toHaveCount(0);
+      await expect(empty).toBeVisible();
+      await expect(empty).toHaveCSS('text-align', 'center');
+      await expect(empty).toContainText('main');
       await sessions.getByRole('textbox', { name: 'Set fixture search' }).fill('unmatched');
       await expect(empty).toContainText('No matching');
       await expect(empty).toHaveCSS('text-align', 'center');

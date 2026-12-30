@@ -82,7 +82,7 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${fixture.url}session-groups.html?locale=en-US&theme=dark`);
     const groups = page.locator('.conversation-sidebar').getByRole('radiogroup');
-    await expect(groups).toHaveCSS('height', '30px');
+    await expect(groups).toHaveCount(0);
     const row = page.locator('.conversation-sidebar .session-row').first();
     await row.locator('..').evaluate((item) => item.after(item.cloneNode(true)));
     const nextRow = page.locator('.conversation-sidebar .session-row').nth(1);
@@ -113,7 +113,7 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 850 });
-    await expect(groups).toHaveCSS('height', '32px');
+    await expect(groups).toHaveCount(0);
     await expect(row).toHaveCSS('height', '34px');
     const mobileBounds = (await row.boundingBox())!;
     const nextMobileBounds = (await nextRow.boundingBox())!;
@@ -134,13 +134,14 @@ test('Mobile session rows remain selectable by touch', async ({ browser }) => {
   });
   try {
     const page = await context.newPage();
-    await page.goto(`${fixture.url}session-groups.html?locale=en-US`);
+    await page.goto(`${fixture.url}session-groups.html?locale=en-US&open-child`);
     const sidebar = page.locator('.conversation-sidebar');
-    await sidebar.getByRole('radio', { name: 'Child Sessions', exact: true }).tap();
+    await expect(sidebar.getByRole('radiogroup')).toHaveCount(0);
     const row = sidebar.locator('.session-row').first();
     await expect(row).toHaveCSS('height', '34px');
-    await row.locator('.session-link').tap();
     await expect(page.locator('.conversation')).toContainText('child');
+    await row.locator('.session-link').tap();
+    await expect(page.locator('.conversation')).toContainText('main');
   } finally {
     await context.close();
     await fixture.close();
@@ -157,88 +158,44 @@ for (const [width, theme, locale] of [
   [1280, 'dark', 'zh-CN'],
   [390, 'dark', 'zh-CN']
 ] as const) {
-  test(`Plain session categories keep selection, unread rows and collaboration actions at ${width}px ${theme} ${locale}`, async ({
+  test(`Main session lists keep selection, unread rows and collaboration actions at ${width}px ${theme} ${locale}`, async ({
     page
   }, testInfo) => {
     const fixture = await startCustomThemeFixture();
     try {
       await page.setViewportSize({ width, height: 850 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.goto(`${fixture.url}session-groups.html?theme=${theme}&locale=${locale}`);
+      await page.goto(
+        `${fixture.url}session-groups.html?theme=${theme}&locale=${locale}&open-child`
+      );
       const chats = page.locator('.conversation-sidebar');
       const categories = chats.getByRole('radiogroup');
-      const radios = categories.getByRole('radio');
-      const options = categories.locator('.mar-segmented-option');
-      const indicator = categories.locator('.is-selected .mar-segmented-indicator');
-      await expect(radios.nth(0)).toBeChecked();
-      await expect(options.nth(0)).toHaveText(locale === 'zh-CN' ? '主会话' : 'Main');
-      await expect(options.nth(1)).toHaveText(locale === 'zh-CN' ? '子会话' : 'Child');
-      const trackBounds = (await categories.boundingBox())!;
-      for (const toolbar of ['.session-search', '.new-session-form']) {
-        const row = chats.locator(toolbar);
+      await expect(categories).toHaveCount(0);
+      await expect(chats.locator('.session-search')).toBeVisible();
+      const trackBounds = (await chats.locator('.session-search').boundingBox())!;
+      {
+        const row = chats.locator('.new-session-form');
         await expect(row).toBeVisible();
         const bounds = (await row.boundingBox())!;
         expect(trackBounds.x).toBeCloseTo(bounds.x, 0);
         expect(trackBounds.x + trackBounds.width).toBeCloseTo(bounds.x + bounds.width, 0);
       }
-      await categories.screenshot({ path: testInfo.outputPath('session-categories.png') });
       await expect(chats.locator('.session-state-badge')).toHaveCount(0);
-      const colors = await categories.evaluate((element) => {
+      const colors = await chats.evaluate((element) => {
         const probe = document.createElement('span');
         element.append(probe);
         const color = (token: string) => {
           probe.style.color = `var(${token})`;
           return getComputedStyle(probe).color;
         };
-        probe.style.backgroundColor =
-          'color-mix(in srgb, var(--mar-ui-fill-row-hover) 45%, transparent)';
         const result = {
           running: color('--mar-control-color-success'),
-          runningText: color('--mar-color-success-text'),
-          track: color('--mar-ui-bg-subtle'),
-          border: color('--mar-ui-border-default'),
-          selected: color('--mar-ui-fill-selection'),
-          currentRow: color('--mar-fill-selection'),
-          hover: getComputedStyle(probe).backgroundColor,
+          runningText: color('--mar-ui-color-success-text'),
           primary: color('--mar-text-primary')
         };
         probe.remove();
         return result;
       });
-      const expectIndicatorAt = async (option: number) => {
-        await expect
-          .poll(async () => {
-            const [slider, target] = await Promise.all([
-              indicator.boundingBox(),
-              options.nth(option).boundingBox()
-            ]);
-            return slider && target
-              ? Math.max(Math.abs(slider.x - target.x), Math.abs(slider.width - target.width))
-              : Infinity;
-          })
-          .toBeLessThanOrEqual(1);
-      };
-      await expectIndicatorAt(0);
-      expect(colors.selected).not.toBe(colors.currentRow);
-      expect(colors.track).toBe('rgba(0, 0, 0, 0)');
-      await expect(indicator).toHaveCSS('background-color', colors.selected);
-      await expect(indicator).toHaveCSS('transition-duration', '0s');
-      await expect(options.nth(1)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-      await expect(categories).toHaveCSS('background-color', colors.track);
-      await expect(categories).toHaveCSS('border-top-width', '1px');
-      await expect(categories).toHaveCSS('border-top-style', 'solid');
-      await expect(categories).toHaveCSS('border-top-color', colors.border);
-      await expect(options.nth(0)).toHaveCSS('border-top-width', '0px');
-      await radios.nth(1).hover();
-      await expect(options.nth(1)).toHaveCSS('background-color', colors.hover);
-      for (const option of await options.all()) {
-        const bounds = (await option.boundingBox())!;
-        const text = (await option.locator('.mar-segmented-label').boundingBox())!;
-        expect(bounds.height).toBeCloseTo(width < 768 ? 28 : 26, 1);
-        expect(text.x + text.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
-        await expect(option).toHaveCSS('font-size', '13px');
-        await expect(option).toHaveCSS('font-weight', '400');
-      }
       const dots = page.locator('.mar-session-activity.running i');
       await expect(page.locator('.conversation-header .mar-session-activity')).toHaveCount(0);
       await expect(dots).toHaveCount(2);
@@ -257,39 +214,10 @@ for (const [width, theme, locale] of [
       expect(
         await unread.evaluate((e) => parseFloat(getComputedStyle(e).borderTopRightRadius))
       ).toBeGreaterThan(0);
-      await radios.nth(0).focus();
-      await page.keyboard.press('ArrowRight');
-      await expect(radios.nth(1)).toBeFocused();
-      await expect(radios.nth(1)).toBeChecked();
-      await expect(options.nth(1)).toHaveCSS('outline-style', 'solid');
-      await expectIndicatorAt(1);
-      await page.keyboard.press('ArrowLeft');
-      await expect(radios.nth(0)).toBeFocused();
-      await expect(radios.nth(0)).toBeChecked();
-      await page.keyboard.press('End');
-      await expect(radios.nth(1)).toBeFocused();
-      await expect(radios.nth(1)).toBeChecked();
-      await page.keyboard.press('Home');
-      await expect(radios.nth(0)).toBeFocused();
-      await expect(radios.nth(0)).toBeChecked();
-      await expectIndicatorAt(0);
-      await page.emulateMedia({ reducedMotion: 'no-preference' });
-      await options
-        .nth(1)
-        .locator('.mar-segmented-indicator')
-        .evaluate((element) => {
-          element.addEventListener('transitionrun', (event) => {
-            if ((event as TransitionEvent).propertyName === 'transform')
-              element.dataset.expanded = 'true';
-          });
-        });
-      await radios.nth(1).click();
-      await expect(indicator).toHaveAttribute('data-expanded', 'true');
-      await expectIndicatorAt(1);
-      await page.emulateMedia({ reducedMotion: 'reduce' });
-      await expect(page.locator('.conversation > p').first()).toHaveText('main');
-      await chats.locator('.session-link').click();
       await expect(page.locator('.conversation > p').first()).toHaveText('child');
+      await expect(chats.locator('.session-row')).toHaveCount(1);
+      await chats.locator('.session-link').click();
+      await expect(page.locator('.conversation > p').first()).toHaveText('main');
       await chats.locator('.session-more-button').click();
       await expect(
         page.getByRole('menuitem', {
@@ -301,7 +229,7 @@ for (const [width, theme, locale] of [
           name: locale === 'zh-CN' ? '查看协作网络' : 'View collaboration network'
         })
         .click();
-      await expect(page.getByTestId('network-session')).toHaveText('child');
+      await expect(page.getByTestId('network-session')).toHaveText('main');
       await expect(chats.locator('.session-link')).toHaveClass(/selected/);
       await page.locator('.activity-center-trigger').click();
       await page
@@ -311,9 +239,8 @@ for (const [width, theme, locale] of [
       const recent = page.locator('.recent-sessions-panel:visible');
       await expect(recent.getByRole('radiogroup')).toHaveCount(0);
       await expect(recent.locator('.session-state-badge')).toHaveCount(0);
-      await expect(radios.nth(1)).toBeChecked();
       await expect(recent.locator('.recent-sessions-list > li')).toHaveCount(1);
-      await expect(page.locator('.conversation > p').first()).toHaveText('child');
+      await expect(page.locator('.conversation > p').first()).toHaveText('main');
       await expect(recent.locator('.recent-session-unread')).toHaveCount(1);
       const marker = recent.locator('.recent-session-unread');
       await expect(marker).toHaveCSS(

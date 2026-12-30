@@ -41,7 +41,8 @@ function state(
 
 describe('Web Workspace Session Discovery', () => {
   it('restores confirmed empty lists but not pending reads or a different group', () => {
-    const { controller, selectedWorkspaceId } = state([], vi.fn(), () => true);
+    const supported = ref(true);
+    const { controller, selectedWorkspaceId } = state([], vi.fn(), () => supported.value);
     const pending = controller.snapshot();
     controller.applySnapshot('node-1', 'workspace-1', { sessions: [], nextCursor: null });
     const empty = controller.snapshot();
@@ -51,7 +52,7 @@ describe('Web Workspace Session Discovery', () => {
     selectedWorkspaceId.value = 'workspace-1';
     controller.restore(empty);
     expect(controller.hasSessionPage.value).toBe(true);
-    controller.selectGroup('CHILD');
+    supported.value = false;
     expect(controller.hasSessionPage.value).toBe(false);
   });
 
@@ -366,13 +367,18 @@ describe('Web Workspace Session Discovery', () => {
           nextCursor: null
         })
         .mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-      const { controller, paging, selectedWorkspaceId, sessions } = state([], request, () => true);
+      const supported = ref(true);
+      const { controller, paging, selectedWorkspaceId, sessions } = state(
+        [],
+        request,
+        () => supported.value
+      );
       controller.applySnapshot('node-1', 'workspace-1', { sessions: first, nextCursor: 'first' });
       await controller.loadMore();
       controller.applySnapshot('node-1', 'workspace-1', { sessions: first, nextCursor: 'new' });
       expect(paging.loadingMore.value).toBe(true);
       if (change === 'workspace') selectedWorkspaceId.value = 'workspace-2';
-      if (change === 'group') controller.selectGroup('CHILD');
+      if (change === 'group') supported.value = false;
       await nextTick();
       controller.applySnapshot('node-1', selectedWorkspaceId.value, {
         sessions: [],
@@ -750,36 +756,31 @@ describe('Web Workspace Session Discovery', () => {
     expect(controller.searchNextCursor.value).toBe('new-cursor');
   });
 
-  it('keeps group selection per Workspace and leaves unsupported Nodes on the mixed list', async () => {
+  it('uses Main across Workspaces and omits the group parameter on unsupported Nodes', async () => {
     const grouped = state(
       [],
       vi.fn().mockResolvedValue({ sessions: [], nextCursor: null }),
       () => true
     );
     expect(grouped.controller.currentGroup.value).toBe('MAIN');
-    grouped.controller.selectGroup('CHILD');
-    expect(grouped.controller.currentGroup.value).toBe('CHILD');
 
     grouped.selectedWorkspaceId.value = 'workspace-2';
     await nextTick();
     expect(grouped.controller.currentGroup.value).toBe('MAIN');
-    grouped.controller.selectGroup('CHILD');
     grouped.selectedWorkspaceId.value = 'workspace-1';
     await nextTick();
-    expect(grouped.controller.currentGroup.value).toBe('CHILD');
+    expect(grouped.controller.currentGroup.value).toBe('MAIN');
 
     grouped.selectedNodeId.value = 'node-2';
     await nextTick();
     expect(grouped.controller.currentGroup.value).toBe('MAIN');
-    grouped.controller.selectGroup('CHILD');
     grouped.selectedNodeId.value = 'node-1';
     await nextTick();
-    expect(grouped.controller.currentGroup.value).toBe('CHILD');
+    expect(grouped.controller.currentGroup.value).toBe('MAIN');
 
     const legacyRequest = vi.fn().mockResolvedValue({ sessions: [], nextCursor: null });
     const legacy = state([], legacyRequest);
     expect(legacy.controller.currentGroup.value).toBeUndefined();
-    legacy.controller.selectGroup('CHILD');
     await legacy.controller.synchronize('workspace-1');
     expect(legacy.controller.currentGroup.value).toBeUndefined();
     expect(legacyRequest).toHaveBeenCalledWith(
@@ -787,53 +788,39 @@ describe('Web Workspace Session Discovery', () => {
     );
   });
 
-  it('retains a navigated group while the Node capability is still being resolved', async () => {
+  it('hides known child rows in a mixed list and its title search without losing the open child', async () => {
+    const row = { workspaceId: 'workspace-1', runner: 'codex' as const };
+    const page = {
+      sessions: [
+        { ...row, id: 'session-1', sessionGroup: 'CHILD' as const },
+        { ...row, id: 'unclassified' }
+      ],
+      nextCursor: null
+    };
+    const { controller } = state([], vi.fn().mockResolvedValue(page));
+    const list = controller.createVisibleList({
+      unfiltered: controller.projection.sessions,
+      canLoadMore: ref(false)
+    });
+    controller.applySnapshot('node-1', 'workspace-1', page);
+    expect(list.visible.value.map((item) => item.id)).toEqual(['unclassified']);
+    await controller.search('session');
+    expect(list.visible.value.map((item) => item.id)).toEqual(['unclassified']);
+    expect(controller.projection.sessions.value.some((item) => item.id === 'session-1')).toBe(true);
+  });
+
+  it('uses Main when the Node capability becomes available', async () => {
     const supported = ref(false);
     const fixture = state(
       [],
       vi.fn().mockResolvedValue({ sessions: [], nextCursor: null }),
       () => supported.value
     );
-    fixture.controller.selectGroup('CHILD', 'navigation');
     expect(fixture.controller.currentGroup.value).toBeUndefined();
     supported.value = true;
     await nextTick();
-    expect(fixture.controller.currentGroup.value).toBe('CHILD');
+    expect(fixture.controller.currentGroup.value).toBe('MAIN');
   });
-
-  it('records an explicit Main selection even when the group does not change', async () => {
-    const request = vi.fn().mockResolvedValue({ sessions: [], nextCursor: null });
-    const { controller } = state([], request, () => true);
-    const revision = controller.groupSelectionRevision();
-
-    controller.selectGroup('MAIN', 'navigation');
-    expect(controller.groupSelectionRevision()).toBe(revision);
-
-    controller.selectGroup('MAIN');
-    await nextTick();
-
-    expect(controller.groupSelectionRevision()).toBe(revision + 1);
-    expect(controller.currentGroup.value).toBe('MAIN');
-    expect(request).not.toHaveBeenCalled();
-  });
-
-  it.each(['MAIN', 'CHILD'] as const)(
-    'retains explicit Main over the remembered %s group and pending navigation during a capability refresh',
-    (remembered) => {
-      const supported = ref(true);
-      const { controller } = state([], vi.fn(), () => supported.value);
-      controller.selectGroup(remembered);
-      const pendingRevision = controller.groupSelectionRevision();
-
-      supported.value = false;
-      controller.selectGroup('MAIN');
-      expect(controller.currentGroup.value).toBeUndefined();
-      expect(controller.groupSelectionRevision()).toBe(pendingRevision + 1);
-
-      supported.value = true;
-      expect(controller.currentGroup.value).toBe('MAIN');
-    }
-  );
 
   it('includes the selected group in every Workspace list and search request', async () => {
     const request = vi.fn().mockResolvedValue({ sessions: [], nextCursor: 'next' });
@@ -857,7 +844,8 @@ describe('Web Workspace Session Discovery', () => {
       .fn()
       .mockResolvedValueOnce({ sessions: [appended], nextCursor: 'append-cursor' })
       .mockResolvedValueOnce({ sessions: [synchronized], nextCursor: null });
-    const { controller, sessions } = state([], request, () => true);
+    const supported = ref(true);
+    const { controller, sessions } = state([], request, () => supported.value);
     const currentBodySession = {
       id: 'session-1',
       workspaceId: 'workspace-1',
@@ -888,7 +876,7 @@ describe('Web Workspace Session Discovery', () => {
     });
     expect(controller.listedSessionIds.value).toEqual(new Set(['watch-replacement']));
 
-    controller.selectGroup('CHILD');
+    supported.value = false;
     expect(controller.listedSessionIds.value).toEqual(new Set());
     expect(sessions.value.some((session) => session.id === currentBodySession.id)).toBe(true);
   });
@@ -897,10 +885,10 @@ describe('Web Workspace Session Discovery', () => {
     let resolveMainAppend!: (page: unknown) => void;
     const mainAppend = new Promise((resolve) => (resolveMainAppend = resolve));
     const request = vi.fn((path: string) => {
-      if (path.includes('sessionGroup=CHILD'))
+      if (!path.includes('sessionGroup='))
         return Promise.resolve({
-          sessions: [{ id: 'child-result', workspaceId: 'workspace-1', runner: 'codex' }],
-          nextCursor: 'child-search-cursor'
+          sessions: [{ id: 'legacy-result', workspaceId: 'workspace-1', runner: 'codex' }],
+          nextCursor: 'legacy-search-cursor'
         });
       if (path.includes('cursor=main-cursor')) return mainAppend;
       if (path.includes('query=release'))
@@ -910,7 +898,8 @@ describe('Web Workspace Session Discovery', () => {
         });
       throw new Error(`Unexpected request: ${path}`);
     });
-    const { controller, paging, sessions } = state([], request, () => true);
+    const supported = ref(true);
+    const { controller, paging, sessions } = state([], request, () => supported.value);
     controller.projection.replaceAll([
       { id: 'main-loaded', workspaceId: 'workspace-1', runner: 'codex' }
     ] as never);
@@ -919,58 +908,57 @@ describe('Web Workspace Session Discovery', () => {
 
     await controller.search('release');
     const oldAppend = controller.loadMore();
-    controller.selectGroup('CHILD');
+    supported.value = false;
     resolveMainAppend({
       sessions: [{ id: 'stale-main-page', workspaceId: 'workspace-1', runner: 'codex' }],
       nextCursor: null
     });
     await oldAppend;
-    await vi.waitFor(() => expect(controller.searchResults.value[0]?.id).toBe('child-result'));
+    await vi.waitFor(() => expect(controller.searchResults.value[0]?.id).toBe('legacy-result'));
 
     expect(request.mock.calls[0]?.[0]).toContain('sessionGroup=MAIN');
     expect(request.mock.calls[1]?.[0]).toContain('sessionGroup=MAIN');
-    expect(request.mock.calls[2]?.[0]).toContain('sessionGroup=CHILD');
-    expect(controller.currentGroup.value).toBe('CHILD');
+    expect(request.mock.calls[2]?.[0]).not.toContain('sessionGroup=');
+    expect(controller.currentGroup.value).toBeUndefined();
     expect(controller.searchQuery.value).toBe('release');
-    expect(controller.searchNextCursor.value).toBe('child-search-cursor');
+    expect(controller.searchNextCursor.value).toBe('legacy-search-cursor');
     expect(paging.nextCursors.value.get('node-1:workspace-1')).toBeNull();
     expect(paging.loadMoreErrors.value.has('node-1:workspace-1')).toBe(false);
     expect(sessions.value.some((session) => session.id === 'stale-main-page')).toBe(false);
   });
 
-  it('refreshes the active grouped search after a move without waiting for a Watch snapshot', async () => {
-    const child = {
-      id: 'child-match',
+  it('refreshes the active grouped search after a membership update without waiting for a Watch snapshot', async () => {
+    const match = {
+      id: 'main-match',
       workspaceId: 'workspace-1',
       runner: 'codex' as const,
-      sessionGroup: 'CHILD' as const
+      sessionGroup: 'MAIN' as const
     };
     const request = vi
       .fn()
-      .mockResolvedValueOnce({ sessions: [child], nextCursor: 'child-search-cursor' })
+      .mockResolvedValueOnce({ sessions: [match], nextCursor: 'main-search-cursor' })
       .mockResolvedValue({
         sessions: [],
         nextCursor: null,
         runningCounts: { MAIN: 1, CHILD: 0 }
       });
     const { controller } = state([], request, () => true);
-    controller.selectGroup('CHILD');
     controller.applySnapshot('node-1', 'workspace-1', {
-      sessions: [child],
+      sessions: [match],
       nextCursor: null,
       runningCounts: { MAIN: 0, CHILD: 1 }
     });
     await controller.search('release');
-    expect(controller.searchResults.value.map((session) => session.id)).toEqual(['child-match']);
+    expect(controller.searchResults.value.map((session) => session.id)).toEqual(['main-match']);
 
-    controller.merge([{ ...child, sessionGroup: 'MAIN' }]);
+    controller.merge([{ ...match, sessionGroup: 'CHILD' }]);
     await controller.refresh();
 
     expect(controller.searchQuery.value).toBe('release');
     expect(controller.searchResults.value).toEqual([]);
     expect(controller.searchNextCursor.value).toBeNull();
     expect(controller.runningCounts.value).toEqual({ MAIN: 1, CHILD: 0 });
-    expect(request.mock.calls[1]?.[0]).toContain('sessionGroup=CHILD&query=release');
+    expect(request.mock.calls[1]?.[0]).toContain('sessionGroup=MAIN&query=release');
     expect(request).toHaveBeenCalledTimes(2);
   });
 
@@ -1354,6 +1342,7 @@ describe('Web Workspace Session Discovery', () => {
       selectedSessionId: ref(),
       setSelectedSessionId: vi.fn(),
       paging: {
+        visibleLimits: ref(new Map()),
         nextCursors: { value: new Map() } as never,
         loadMoreErrors: ref(new Map()),
         loadingMore: { value: false } as never,
@@ -1443,6 +1432,7 @@ describe('Web Workspace Session Discovery', () => {
       selectedSessionId: ref(),
       setSelectedSessionId: vi.fn(),
       paging: {
+        visibleLimits: ref(new Map()),
         nextCursors: nextCursors as never,
         loadMoreErrors: ref(new Map()),
         loadingMore: { value: false } as never,

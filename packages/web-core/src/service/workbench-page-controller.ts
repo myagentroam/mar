@@ -614,8 +614,7 @@ export function createWorkbenchPageController<
 
   const workspaceSessionPaging = baseState.paging;
 
-  const { visibleLimits: workspaceSessionVisibleLimits, nextCursors: workspaceSessionNextCursors } =
-    workspaceSessionPaging;
+  const { nextCursors: workspaceSessionNextCursors } = workspaceSessionPaging;
 
   const workbenchNotificationService = baseState.notifications;
 
@@ -1192,7 +1191,7 @@ export function createWorkbenchPageController<
     canUseComposer,
     canDeleteSession,
     sessionActivityClockNow,
-    visibleWorkspaceSessions: unfilteredWorkspaceSessions,
+    workspaceSessions: unfilteredWorkspaceSessions,
     canLoadMoreWorkspaceSessions: canLoadMoreUnfilteredWorkspaceSessions,
     onlineNodeCount
   } = createWorkbenchPresentationStateService({
@@ -1200,9 +1199,7 @@ export function createWorkbenchPageController<
     workspaceTarget,
     sessions,
     nodes,
-    visibleLimits: workspaceSessionVisibleLimits,
     nextCursors: workspaceSessionNextCursors,
-    pageSize: WORKSPACE_SESSION_PAGE_SIZE,
     tabId: workspaceTabId,
     pane: mainPanePresentation
   });
@@ -1367,7 +1364,6 @@ export function createWorkbenchPageController<
       });
       if (view.value !== 'automations') selectNavigation('automations');
     },
-    discovery: workspaceSessionDiscovery,
     selection: () => workbenchSessionSelectionService,
     onAsideRevealed: (target) => {
       asideSessionLocation.value = { ...target };
@@ -1585,7 +1581,6 @@ export function createWorkbenchPageController<
 
   const {
     currentGroup: workspaceSessionGroup,
-    selectGroup: selectWorkspaceSessionGroup,
     refreshing: refreshingWorkspaceSessions,
     searchQuery: workspaceSessionSearchQuery,
     searching: searchingWorkspaceSessions,
@@ -2348,9 +2343,7 @@ export function createWorkbenchPageController<
     applyRunnerDefaults
   });
   function openNewSessionComposer(): void {
-    // Explicit New starts a main session; restoring an empty Workspace keeps its group.
     workbenchSessionSelectionService.invalidateNavigation();
-    selectWorkspaceSessionGroup('MAIN');
     openDraftSessionComposer();
   }
   openNewSessionComposerShortcut = openNewSessionComposer;
@@ -2911,7 +2904,6 @@ export function createWorkbenchPageController<
       workspaceSessionSearchQuery,
       workspaceSessionSearchReady,
       workspaceSessionGroup,
-      selectWorkspaceSessionGroup,
       deleteSession,
       canDeleteSession,
       cleanupWorkspaceSessions,

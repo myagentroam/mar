@@ -119,9 +119,7 @@ function controlsFixture(sessionResolved = true) {
       observedAt: 0,
       conversation: { available: true, reasonCode: null }
     }),
-    visibleLimits: ref(new Map()),
     nextCursors: ref(new Map()),
-    pageSize: 20,
     tabId: String,
     shouldDisplayItem: vi.fn(() => true),
     runService,

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // Real navigation and content components with deterministic, local-only presentation data.
 import { computed, ref } from 'vue';
-import type { SessionGroup } from '@myagentroam/protocol';
 import type { Session } from '../../src/model/workbench.js';
 import { runnerBrandIcon } from '../../src/util/runner-brand-icon.js';
 import WorkspaceTabs from '../../src/view/workspace/WorkspaceTabs.vue';
@@ -47,7 +46,6 @@ const sessions: Session[] = sessionNames.map((title, index) => ({
 }));
 const selectedId = ref('session-1');
 const selected = computed(() => sessions.find((session) => session.id === selectedId.value));
-const group = ref<SessionGroup>('MAIN');
 const search = ref('');
 const input = ref('');
 const filtered = computed(() =>
@@ -99,7 +97,7 @@ const response = wideContent
     <div class="navigation-content">
       <WorkspaceSessionList
         v-if="target"
-        :session-group="group"
+        session-group="MAIN"
         :sessions="filtered"
         :selected-session-id="selectedId"
         :mobile-viewport="mobile"
@@ -136,7 +134,6 @@ const response = wideContent
         "
         @open="selectedId = $event"
         @search="search = $event"
-        @select-group="group = $event"
       />
       <section v-if="!mobile" class="reading-pane" aria-label="Conversation sample">
         <ConversationHeader

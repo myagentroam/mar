@@ -108,10 +108,6 @@ for (const theme of ['daylight', 'dark', 'custom']) {
 
       await page.locator('.session-row').hover();
       await expect(session.locator('i')).toHaveCSS('background-color', badgeStyle.color);
-      await page
-        .locator('.conversation-sidebar')
-        .getByRole('radio', { name: 'Child Sessions', exact: true })
-        .click();
       await expect(page.locator('.session-row')).toHaveCount(1);
       await expect(session).toHaveAttribute('aria-label', 'Working');
       await expect(session.locator('i')).toHaveCSS('animation-name', 'none');

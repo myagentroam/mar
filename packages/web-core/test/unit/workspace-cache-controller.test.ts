@@ -176,7 +176,6 @@ describe('Public Workspace Cache Controller', () => {
 
     f.selectedWorkspaceId.value = 'workspace-2';
     f.cacheService.activate('node-1', 'workspace-2');
-    discovery.selectGroup('CHILD');
     const child = {
       ...nativeSession('child'),
       workspaceId: 'workspace-2',
@@ -216,8 +215,9 @@ describe('Public Workspace Cache Controller', () => {
     f.controller.restoreWorkspaceView('node-1', 'workspace-2');
     discovery.replaceSessions(f.cacheService.view('node-1', 'workspace-2').sessions);
     await nextTick();
-    expect(discovery.currentGroup.value).toBe('CHILD');
-    expect(list.visible.value.map((session) => session.id)).toEqual(['child']);
+    expect(discovery.currentGroup.value).toBe('MAIN');
+    expect(list.visible.value).toEqual([]);
+    expect(discovery.projection.sessions.value.map((session) => session.id)).toContain('child');
   });
 
   it('captures a pending streaming delta before switching and restoring the session', () => {

@@ -85,9 +85,7 @@ interface WorkbenchPresentationStateOptions {
   readonly nodes: Readonly<Ref<readonly NodeSummary[]>>;
   readonly workspaces: Readonly<Ref<readonly Workspace[]>>;
   readonly nodeManifest: Ref<NodeWorkbenchManifest | undefined>;
-  readonly visibleLimits: Ref<Map<string, number>>;
   readonly nextCursors: Ref<Map<string, string | null>>;
-  readonly pageSize: number;
   readonly tabId: (nodeId: string, workspaceId: string) => string;
   readonly shouldDisplayItem: (
     item: ConversationTurn['items'][number],
@@ -100,7 +98,7 @@ interface WorkbenchPresentationStateOptions {
 
 type SessionPresentationOptions = Omit<
   WorkbenchPresentationStateOptions,
-  'workspaces' | 'visibleLimits' | 'nextCursors' | 'pageSize' | 'tabId'
+  'workspaces' | 'nextCursors' | 'tabId'
 >;
 
 /** Presentation belonging to one target-bound session surface. */
@@ -378,13 +376,7 @@ export function createWorkspaceSessionPresentationStateService(
 export function createWorkbenchPresentationStateService(
   options: Pick<
     WorkbenchPresentationStateOptions,
-    | 'workspaceTarget'
-    | 'sessions'
-    | 'nodes'
-    | 'visibleLimits'
-    | 'nextCursors'
-    | 'pageSize'
-    | 'tabId'
+    'workspaceTarget' | 'sessions' | 'nodes' | 'nextCursors' | 'tabId'
   > & {
     readonly pane: ReturnType<typeof createWorkspaceSessionPresentationStateService>;
     readonly context: ReturnType<typeof createWorkbenchWorkspaceContext>;
@@ -394,15 +386,6 @@ export function createWorkbenchPresentationStateService(
   const workspaceSessions = computed(() =>
     restorableWorkspaceSessions(options.sessions.value, options.workspaceTarget.value?.workspaceId)
   );
-  const visibleWorkspaceSessions = computed(() => {
-    const nodeId = options.workspaceTarget.value?.nodeId;
-    const workspaceId = options.workspaceTarget.value?.workspaceId;
-    if (nodeId === undefined || workspaceId === undefined) return [];
-    return workspaceSessions.value.slice(
-      0,
-      options.visibleLimits.value.get(options.tabId(nodeId, workspaceId)) ?? options.pageSize
-    );
-  });
   const canLoadMoreWorkspaceSessions = computed(() => {
     const nodeId = options.workspaceTarget.value?.nodeId;
     const workspaceId = options.workspaceTarget.value?.workspaceId;
@@ -420,7 +403,6 @@ export function createWorkbenchPresentationStateService(
     ...options.context,
     sessionActivityClockNow,
     workspaceSessions,
-    visibleWorkspaceSessions,
     canLoadMoreWorkspaceSessions,
     onlineNodeCount
   };

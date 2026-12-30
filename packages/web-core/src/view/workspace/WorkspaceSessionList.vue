@@ -25,7 +25,6 @@ import { shortcutTooltip, workspaceKeys } from '../../service/console-shortcut-k
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { MarIcon } from '@myagentroam/mar-ui/icons';
-import SessionGroupTabs from '../session/SessionGroupTabs.vue';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 
 import WorkspaceMenuItems from './WorkspaceMenuItems.vue';
@@ -88,7 +87,6 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  selectGroup: [group: import('@myagentroam/protocol').SessionGroup];
   openCollaboration: [sessionId: string, title: string];
   openAside: [
     target: { readonly nodeId: string; readonly workspaceId: string; readonly sessionId: string }
@@ -518,11 +516,6 @@ function submitSessionSearch(): void {
         {{ translate('generated.workspaceSessionList.newSession') }}
       </MarButton>
     </div>
-    <SessionGroupTabs
-      v-if="sessionGroup"
-      :model-value="sessionGroup"
-      @update:model-value="emit('selectGroup', $event)"
-    />
     <div
       v-if="searchInitialLoading || (initialListLoading && !searchActionLoading)"
       class="watch-status"
@@ -736,9 +729,7 @@ function submitSessionSearch(): void {
             ? 'sessionGroups.noResults'
             : sessionGroup === 'MAIN'
               ? 'sessionGroups.emptyMain'
-              : sessionGroup === 'CHILD'
-                ? 'sessionGroups.emptyChild'
-                : 'generated.workspaceSessionList.syncingOpenCodeCodexAndClaudeCodeSessions'
+              : 'generated.workspaceSessionList.syncingOpenCodeCodexAndClaudeCodeSessions'
         )
       }}
     </p>

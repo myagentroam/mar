@@ -79,10 +79,6 @@ export function createWorkbenchTargetNavigation(input: {
   readonly chatRevision: () => number;
   readonly openConversationTarget: (nodeId: string, conversationId: string) => Promise<void>;
   readonly openLinkedSchedule: (link: AutomationLink) => void;
-  readonly discovery: Pick<
-    ReturnType<typeof import('./workspace-session-service.js').createWorkspaceSessionService>,
-    'groupSelectionRevision' | 'selectGroup'
-  >;
   readonly selection: () => Pick<
     ReturnType<
       typeof import('./workbench-session-selection-service.js').createWorkbenchSessionSelectionService
@@ -106,8 +102,6 @@ export function createWorkbenchTargetNavigation(input: {
     openConversationTarget,
     notice
   } = input;
-  const workspaceSessionDiscovery = input.discovery;
-  const selectWorkspaceSessionGroup = input.discovery.selectGroup;
   let viewRevision = 0;
   let targetRevision = 0;
   // Leaving and returning to Work can retain the same Workspace and Session identities.
@@ -204,7 +198,6 @@ export function createWorkbenchTargetNavigation(input: {
         });
         return;
       }
-      let groupRevision: number | undefined;
       await navigateWorkbenchNotification(target, {
         isCurrent,
         workspaceTarget: () => workspaceTarget.value,
@@ -230,7 +223,6 @@ export function createWorkbenchTargetNavigation(input: {
             current.workspaceId === workspace.workspaceId
           ) {
             reuseWorkspace(workspace);
-            groupRevision = workspaceSessionDiscovery.groupSelectionRevision();
             paneRevision = input.selection().currentNavigationRevision();
             return true;
           }
@@ -243,15 +235,13 @@ export function createWorkbenchTargetNavigation(input: {
                   'behind-aside'
           );
           paneRevision = input.selection().currentNavigationRevision();
-          const activated = await activation;
-          if (activated) groupRevision = workspaceSessionDiscovery.groupSelectionRevision();
-          return activated;
+          return activation;
         },
         synchronizeSessions: syncWorkspaceSessions,
         openSession: (sessionId) => {
           // The pane advances its own revision when this navigation commits.
           paneRevision = undefined;
-          return openNavigatedSession(sessionId, groupRevision, destination, isCurrent);
+          return openNavigatedSession(sessionId, destination, isCurrent);
         },
         openConversation: openConversationTarget
       });
@@ -305,32 +295,13 @@ export function createWorkbenchTargetNavigation(input: {
 
   function openNavigatedSession(
     sessionId: string,
-    groupRevision = workspaceSessionDiscovery.groupSelectionRevision(),
     destination: 'main' | 'reuse' = 'reuse',
     isCurrent?: () => boolean
   ): Promise<void> {
-    const target = workspaceTarget.value;
-    const onSessionResolved = (session: Session) => {
-      if (
-        isCurrent?.() !== false &&
-        target !== undefined &&
-        workspaceTarget.value?.nodeId === target.nodeId &&
-        workspaceTarget.value.workspaceId === target.workspaceId &&
-        session.workspaceId === target.workspaceId &&
-        session.id === sessionId &&
-        workspaceSessionDiscovery.groupSelectionRevision() === groupRevision
-      )
-        selectWorkspaceSessionGroup(session.sessionGroup ?? 'MAIN', 'navigation');
-    };
     const selection = input.selection();
     return destination === 'main'
-      ? selection.selectSession(sessionId, onSessionResolved)
-      : selection.openNavigatedSession(
-          sessionId,
-          onSessionResolved,
-          input.onAsideRevealed,
-          isCurrent
-        );
+      ? selection.selectSession(sessionId)
+      : selection.openNavigatedSession(sessionId, undefined, input.onAsideRevealed, isCurrent);
   }
 
   return {

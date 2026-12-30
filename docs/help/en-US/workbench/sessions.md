@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 ---
 
 # Create and Manage Sessions
@@ -8,18 +8,16 @@ lastUpdated: 2026-12-28
 ## Common tasks
 
 - **Start or continue work:** choose **New Session** or an existing session in the Workspace session list. A new session is created only after its first message is accepted. The list shows sessions you are authorized to view; available actions also depend on your current Workspace and Node permissions.
-- **Find a session:** search by title. On supported Nodes, search can also find sessions not yet loaded into the list. Search, pagination, and Main / Child Sessions categories remain within their stated list scope.
+- **Find a session:** search by title. On supported Nodes, search can also find sessions not yet loaded into the list.
 - **Stop a run:** select **Stop** in the Composer of a running session. This requests that the current run stop; it does not delete the session or its history. Closing an Aside tab, switching Workspaces, or leaving the page does not stop the run.
 - **Delete a session:** select **Delete** from the session list's **More** menu. Deletion cannot be undone and also deletes every descendant session, but does not delete Workspace files. Running sessions cannot be deleted. Before confirming, check that you have selected the right session and no longer need its history.
 - **Clean up sessions in bulk:** use **Clean up sessions** to remove sessions by activity time. See [Clean up sessions](#clean-up-sessions) for its rules and exceptions.
 
-On Nodes that advertise grouping, **Main Sessions / Child Sessions** separates the session list and defaults to Main Sessions. Sessions with a parent relationship appear under Child Sessions; sessions without one appear under Main Sessions. Search and pagination stay within the selected group. Switching groups does not close the conversation or interrupt work. Each Workspace remembers its group for the current page only; reloading defaults to Main Sessions. A Node without grouping capability retains the mixed list.
-
-Group tabs show only their names and selected state, without running counts or unread badges. Clicking a tab only switches the list; it does not open a session. Individual session rows retain their running and unread indicators. Notifications, recent-session items, and Workspace tabs synchronize Main / Child Sessions when they open a target session.
+The Workspace list, title search, and pagination cover main sessions. To open a child session, use **Collaboration Network**. If the session is no longer running, choose **View all**. Opening a child session does not change the list. Older Nodes that cannot identify child sessions may show both kinds together.
 
 Click or tap the conversation title to share or rename the session, view its collaboration network, or manage its prompt and scheduled task where supported. Use the session list's More menu to pin, reorder, or delete it. **Copy session ID** is available from the title and list menus; the ID is not shown in the header.
 
-If your Node does not support collaboration networks, the button and menu items are hidden. Use the session list to find and open other sessions instead.
+If your Node does not support collaboration networks, the button and menu items are hidden. The session list still lets you open main sessions.
 
 Open the **Collaboration Network** dialog from the icon beside the title, the title menu, or the list menu. Open it from any level in Main or Aside to see that session’s ancestors, siblings, and other connected branches. The session you open the dialog from keeps its blue Current session outline even when you view another whiteboard. Large networks show a notice if the display limit is reached. A green dot on a session means it is running. A green dot on the network button means another session in that network is running, even if it is not shown in the graph. Solid arrows point from parent sessions to their children; dashed lines indicate a currently shared whiteboard. Whiteboards are not nodes. The graph fits the current view at up to 100% on open and when using **Fit network**. Use **Locate** to return to the current session without changing zoom. Zoom manually up to 200% with the mouse wheel or zoom buttons. Drag to pan. On a phone, drag with one finger or pinch with two fingers to zoom.
 
@@ -45,7 +43,7 @@ Expand an execution record to inspect the available command or code, output, wor
 
 A regular work session must execute in the selected Workspace's valid root or a subdirectory. An independently registered Git worktree uses its own Workspace. Node rejects new execution if the directory disappears, the registered root is replaced, or a link escapes the Workspace; it does not silently switch directories. If queued messages are paused for this reason, restore a valid directory and use **Resume** in the queue. Messages and attachments are retained and can still be removed through the existing queue controls. This check does not make work mode a host filesystem sandbox or change hosted-conversation isolation.
 
-When there is no session to restore, the main work area shows a new session draft, even if the list contains previous sessions. Start typing or select an existing session from the list. A new session is created only when its first message is accepted. On supported Nodes, selecting **New Session** or using its shortcut switches the list to Main Sessions. Manually switching groups afterward does not change the Composer draft.
+When there is no session to restore, the main work area shows a new session draft, even if the list contains previous sessions. Start typing or select an existing session from the list. A new session is created only when its first message is accepted.
 
 The session list initially loads up to 30 sessions. Scrolling near the bottom automatically loads up to 30 more; search results continue in the same way. New sessions remain visible in the current list. A small ring marks the pending page. A failure preserves the loaded sessions and pauses automatic loading; select **Failed to load. Retry** at the bottom to continue. Retrying shows only the ring.
 
@@ -57,7 +55,7 @@ A turn can contain collapsible **Work processes**, showing public reasoning, too
 
 Scroll to the top of the conversation to load earlier messages. They appear above while your current reading position is preserved. If the top marker is still visible after the initial load, at most one additional page loads automatically; history is not fetched continuously. A failed load does not clear displayed messages; select **Failed to load. Retry**. **Sending** means the message is being submitted, not that the Agent has started. Run status comes from Node; when no specific action is available, the page shows **Running**. Duration uses reliable Run start and end times, includes waits and continuation in that Run, and is omitted when timestamps are unavailable.
 
-Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find sessions in the current Workspace even if they have not been loaded into the list. Clear the search to restore the normal list. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
+Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find main sessions in the current Workspace even if they have not been loaded into the list. Clear the search to restore the normal list. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
 
 Working sessions hide Delete. If a session starts working during deletion confirmation, the operation is not submitted. After a delete request is sent, message submission for that session is blocked for up to eight seconds. The timeout does not cancel the delete request. Rename and Pin remain available.
 
