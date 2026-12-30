@@ -1,6 +1,6 @@
 ---
 title: Continue on Mobile
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 ---
 
 # Continue on Mobile
@@ -13,7 +13,7 @@ In a work conversation, the title is on the left. The menu (which opens the sess
 
 **Sessions & notifications** opens one custom panel with separate **Recent Runs** and **Notifications** tabs; there is no separate bell. Its upper-right number counts unread notifications, and its lower-right dot indicates a main Workspace session or a chat that is running or stopping. See [Reading conversations](conversation.md) for status colors. The panel opens on Notifications for unread items, active Workspace uploads, or [downloads in progress or awaiting retry](files.md). Otherwise it opens on Recent Runs. Click or tap the icon, or use `Ctrl/Cmd+Shift+E`, to toggle it; click outside or press Escape to close. Hovering does not open or close it.
 
-Tap [MAR Mini Apps](mini-apps.md) to see the full list. If **…** appears at the end of the bar, you can also tap it to open the list. Pinned apps appear first. Tap **Edit** and drag a pin to change the order. For Notes, wait for sync before changing devices.
+Tap [MAR Mini Apps](mini-apps.md) to see the full list. If **…** appears at the end of the bar, you can also tap it to open the list. Pinned apps appear first. Tap **Edit** and drag a pin to change the order.
 
 Other top-bar menus, such as Work, Admin, and Settings, have no additional X close button; use the scrim, Escape, or the active top-bar entry to dismiss them. Browser Back, including the browser's edge-swipe back gesture, closes the menu before leaving the current work surface. Switching menu entries replaces the current panel rather than stacking panels; switching to Work or Chat closes existing menus. **Mark all as read** remains available when there are unread notifications. Opening the list alone does not mark all notifications read. Brief previews of new notifications do not automatically open the full panel or mark notifications read.
 

@@ -189,6 +189,10 @@
           });
           return () => watchers.delete(sub);
         },
+        usage: (input) => call('store.usage', '', { input }),
+        batch: (input) => call('store.batch', '', { input }),
+        changes: (input) => call('store.changes', '', { input }),
+        getMany: (input) => call('store.getMany', '', { input }),
         get: (key) => call('store.get', key),
         list: (prefix = '', options = {}) => call('store.list', prefix, options),
         set: (key, value, options) =>

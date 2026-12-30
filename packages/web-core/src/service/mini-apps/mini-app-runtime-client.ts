@@ -105,6 +105,14 @@ export async function openMiniAppRuntime(
         case 'config.get':
           return (await request<{ value: unknown }>('/config?key=' + encodeURIComponent(key)))
             .value;
+        case 'store.usage':
+          return await store.usage();
+        case 'store.batch':
+          return await store.batch(args.input);
+        case 'store.changes':
+          return await store.changes(args.input);
+        case 'store.getMany':
+          return await store.getMany(args.input);
         case 'store.get':
           return await store.get(key);
         case 'store.list':

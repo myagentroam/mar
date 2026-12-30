@@ -106,7 +106,7 @@ const usageKeys = [
   'KEY `model_usage_expiry` ((coalesce(`ended_at`,`started_at`)))'
 ];
 const usageWithGlobal = usageWithWindows.replace(
-  /  KEY `model_usage_user_model_time`[^]*?\n\) ENGINE/,
+  / {2}KEY `model_usage_user_model_time`[^]*?\n\) ENGINE/,
   '  ' +
     [...usageCacheColumns, usageId, usageWindowIndex, ...usageKeys].join(',\n  ') +
     '\n) ENGINE'
@@ -118,6 +118,82 @@ const upgradeUsageIndexes =
   usageKeys.join(', ADD ') +
   ', ALGORITHM=COPY';
 const accessBoundary = "`access_invalid_before` bigint unsigned NOT NULL DEFAULT '0'";
+const counterColumns = ['active_keys', 'active_bytes', 'dead_keys'].map(
+  (name) => '`' + name + "` bigint unsigned NOT NULL DEFAULT '0'"
+);
+// NULL is an unfinished scope, not a zero balance. The temporary index makes restart
+// independent of how many owners have already committed their counts.
+const pendingColumns = ['`active_keys` bigint unsigned DEFAULT NULL', ...counterColumns.slice(1)];
+const progressIndex = 'KEY `mini_app_pending_usage` (`active_keys`)';
+const addCounters =
+  'ALTER TABLE mini_app_users ADD COLUMN ' +
+  pendingColumns.join(', ADD COLUMN ') +
+  ', ADD ' +
+  progressIndex;
+const finishCounters =
+  'ALTER TABLE mini_app_users MODIFY COLUMN ' +
+  counterColumns[0] +
+  ', DROP INDEX mini_app_pending_usage';
+const pendingOwners =
+  'SELECT user_id,app_id FROM mini_app_users WHERE active_keys IS NULL ORDER BY user_id,app_id LIMIT 64 FOR UPDATE';
+const backfillCounters = `UPDATE mini_app_users u JOIN (
+ SELECT COUNT(value_json) live,COALESCE(SUM(OCTET_LENGTH(value_json)),0) bytes_used,COUNT(*)-COUNT(value_json) dead
+ FROM mini_app_data WHERE user_id=? AND app_id=?
+) d SET u.active_keys=d.live,u.active_bytes=d.bytes_used,u.dead_keys=d.dead
+ WHERE u.user_id=? AND u.app_id=? AND u.active_keys IS NULL`;
+async function migrateUsage(connection: MysqlMigrationConnection) {
+  const [columns] = await connection.query(
+    "SELECT IS_NULLABLE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_users' AND COLUMN_NAME='active_keys'"
+  );
+  if (!Array.isArray(columns)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+  if (!columns.length) {
+    await validateMysqlSchema(connection, { mini_app_users: miniAppMysqlSchema.mini_app_users });
+    await connection.query(addCounters);
+  }
+  if (!columns.length || columns[0].IS_NULLABLE === 'YES') {
+    const staging = miniAppMysqlSchema.mini_app_users
+      .replace(
+        '  PRIMARY KEY',
+        pendingColumns.map((c) => '  ' + c + ',\n').join('') + '  PRIMARY KEY'
+      )
+      .replace('\n) ENGINE', ',\n  ' + progressIndex + '\n) ENGINE');
+    await validateMysqlSchema(connection, { mini_app_users: staging });
+    for (;;) {
+      await connection.query('START TRANSACTION');
+      try {
+        const [owners] = await connection.query(pendingOwners);
+        if (!Array.isArray(owners)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+        for (const row of owners)
+          await connection.execute(backfillCounters, [
+            row.user_id,
+            row.app_id,
+            row.user_id,
+            row.app_id
+          ]);
+        await connection.query('COMMIT');
+        if (owners.length < 64) break;
+      } catch (error) {
+        await connection.query('ROLLBACK');
+        throw error;
+      }
+    }
+    await connection.query(finishCounters);
+  }
+  await validateMysqlSchema(connection, { mini_app_users: coreSchemaAt(78).mini_app_users! });
+}
+const projectionColumn = '`projection` varbinary(2048) DEFAULT NULL';
+const addProjection = 'ALTER TABLE mini_app_data ADD COLUMN ' + projectionColumn;
+const expiryColumn = '`expires_at` bigint DEFAULT NULL';
+const expiryIndex = 'KEY `mini_app_expiry` (`expires_at`)';
+const addExpiry = 'ALTER TABLE mini_app_data ADD COLUMN ' + expiryColumn + ', ADD ' + expiryIndex;
+function appDataSchema(version: number) {
+  const fields = version >= 80 ? [projectionColumn, expiryColumn] : [projectionColumn];
+  const base = miniAppMysqlSchema.mini_app_data.replace(
+    '  PRIMARY KEY',
+    fields.map((f) => '  ' + f + ',\n').join('') + '  PRIMARY KEY'
+  );
+  return version >= 80 ? base.replace('\n) ENGINE', ',\n  ' + expiryIndex + '\n) ENGINE') : base;
+}
 const groupingRevision = '`grouping_reviewed_revision` bigint unsigned DEFAULT NULL';
 const addGroupingRevision = 'ALTER TABLE conversation_memory ADD COLUMN ' + groupingRevision;
 const addAccessBoundary = 'ALTER TABLE users ADD COLUMN ' + accessBoundary;
@@ -162,6 +238,13 @@ function coreSchemaAt(version: number): MysqlSchema {
         .replace('  `workbench_notes` json DEFAULT NULL,\n', '')
         .replace('  PRIMARY KEY', '  ' + accessBoundary + ',\n  PRIMARY KEY')
     }),
+    ...(version >= 79 && { mini_app_data: appDataSchema(version) }),
+    ...(version >= 78 && {
+      mini_app_users: miniAppMysqlSchema.mini_app_users.replace(
+        '  PRIMARY KEY',
+        counterColumns.map((c) => '  ' + c + ',\n').join('') + '  PRIMARY KEY'
+      )
+    }),
     ...(version >= 77 && {
       conversation_memory: baseline.conversation_memory.replace(
         '  PRIMARY KEY',
@@ -170,7 +253,7 @@ function coreSchemaAt(version: number): MysqlSchema {
     })
   };
 }
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(77);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(80);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -415,6 +498,46 @@ export const CORE_MYSQL_MIGRATIONS = [
       await validateMysqlSchema(connection, {
         conversation_memory: coreSchemaAt(77).conversation_memory!
       });
+    }
+  },
+  {
+    version: 78,
+    name: 'core_mini_app_usage',
+    checksum: createHash('sha256')
+      .update(addCounters + pendingOwners + backfillCounters + finishCounters)
+      .digest('hex'),
+    up: migrateUsage
+  },
+  {
+    version: 79,
+    name: 'core_mini_app_projections',
+    checksum: createHash('sha256').update(addProjection).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_data' AND COLUMN_NAME='projection'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!rows.length) {
+        await validateMysqlSchema(connection, { mini_app_data: miniAppMysqlSchema.mini_app_data });
+        await connection.query(addProjection);
+      }
+      await validateMysqlSchema(connection, { mini_app_data: coreSchemaAt(79).mini_app_data! });
+    }
+  },
+  {
+    version: 80,
+    name: 'core_mini_app_expiry',
+    checksum: createHash('sha256').update(addExpiry).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mini_app_data' AND COLUMN_NAME='expires_at'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!rows.length) {
+        await validateMysqlSchema(connection, { mini_app_data: appDataSchema(79) });
+        await connection.query(addExpiry);
+      }
+      await validateMysqlSchema(connection, { mini_app_data: appDataSchema(80) });
     }
   }
 ] as const;

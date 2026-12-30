@@ -1,6 +1,6 @@
 ---
 title: 开发 MAR 应用
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-30
 ---
 
 # 开发 MAR 应用
@@ -52,6 +52,12 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 ```
 
 使用 `cursor: page.nextCursor` 和相同查询条件继续翻页，直到游标为空。`store.watch('reports/', refresh)` 返回取消订阅函数，收到 `resync` 后重新读取。每次输入都用 `local.set('draft/editor', value)` 暂存，在同一标签页通过 `local.get` 恢复。仅清除与已确认保存版本一致的草稿。本机暂存不等于同步，暂存失败时保留页面并复制未保存内容。
+
+列表较大时，在 `store.batch` 的 `set` 操作里加上 `fields: ['title']`，再用 `store.list('reports/', { projection: true })` 读取摘要。每条摘要最多 2 KiB，写入时省略 `fields` 会清除摘要。缺少摘要或需要正文时，用 `store.getMany(keys)` 按顺序读取最多 100 个键。若 `remaining` 大于零，继续请求数组末尾尚未返回的键。
+
+`store.batch` 每次最多处理 50 个不同键。每项提供 `op`（`check`、`set` 或 `delete`）、`key` 和 `ifRevision`，写入还需 `value`。任一修订冲突则整批不写，先重读再重试。只有允许过期的数据才设置 `ttlSeconds`，到期后无法读取。下次写入省略该字段会取消期限。
+
+用 `store.usage()` 查看配额和当前修订。从已保存的修订补读时调用 `store.changes({ since })`，用返回的 `revision` 作为下一页的 `since`，保持 `until` 不变，直至两者相等。只需摘要时传入 `projection: true`，缺少摘要或需要完整内容时重新读取发生变化的键；若返回 `reset: true`，重新加载列表。
 
 ## 配置与调用 Agent {#chat}
 

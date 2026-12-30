@@ -11,11 +11,18 @@ export function createStoreClient(
     if (typeof key !== 'string') throw Error('INVALID_KEY');
     return '?key=' + encodeURIComponent(key);
   }
+  function post(action: string, input?: unknown) {
+    return request('', { method: 'POST', body: JSON.stringify({ action, input }) });
+  }
   return {
+    usage: () => post('usage'),
+    changes: (query: unknown) => post('changes', query),
+    getMany: (keys: unknown) => post('getMany', keys),
+    batch: (ops: unknown) => post('batch', ops),
     get: (key: string) => request(keyPath(key)),
     list(prefix = '', options: Options = {}) {
       const params = new URLSearchParams({ prefix });
-      for (const name of ['order', 'limit', 'cursor', 'includeValues'])
+      for (const name of ['order', 'limit', 'cursor', 'includeValues', 'projection'])
         if (options[name] != null) params.set(name, String(options[name]));
       return request('?' + params);
     },

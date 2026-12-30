@@ -724,13 +724,19 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
     expect((await visitor.request.get(new URL(api, href).href)).status()).toBe(401);
     await shareDialog.getByRole('button', { name: '撤销' }).click();
     await expect(publicLink).toHaveCount(1);
-    await page.route('**/api/experimental/apps/*/shares', (route) => route.abort(), { times: 1 });
     await page
       .locator('.mar-message-box')
       .getByRole('button', { name: '撤销', exact: true })
       .click();
     await expect(publicLink).toHaveCount(0);
-    const retryShares = shareDialog.getByRole('button', { name: '刷新' });
+    await expect(shareDialog.getByText('暂无分享链接')).toBeVisible();
+    // Revocation updates the open dialog locally. Reopening performs the next list read.
+    await shareDialog.getByText('关闭', { exact: true }).click();
+    await expect(shareDialog).not.toBeVisible();
+    await page.route('**/api/experimental/apps/*/shares', (route) => route.abort(), { times: 1 });
+    await details.getByRole('button', { name: '分享', exact: true }).click();
+    await expect(shareDialog.getByRole('status')).toHaveText('加载失败');
+    const retryShares = shareDialog.getByRole('button', { name: '重试', exact: true });
     await expect(retryShares).toBeVisible();
     await expect(shareDialog.getByRole('button', { name: '创建链接' })).toBeDisabled();
     await retryShares.click();
@@ -853,6 +859,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   page,
   owner
 }) => {
+  test.setTimeout(60000);
   const notebook = process.env['MAR_TEST_MINI_APP_NOTEBOOK'];
   test.skip(!notebook, 'Supply the official Notes ZIP with MAR_TEST_MINI_APP_NOTEBOOK');
   await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
@@ -914,40 +921,20 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   });
   await openNotebook();
   const notebookFrame = page.frameLocator('.mini-app-widget iframe');
-  const body = notebookFrame.locator('#body');
+  const body = notebookFrame.locator('#body .ProseMirror');
   const widgetEntry = () => page.locator('.mini-app-widget iframe').getAttribute('src');
+  const rows = notebookFrame.locator('.entries article');
+  await expect(rows.first()).toContainText('速记');
+  await rows.first().locator('.summary').click();
   await expect(body).toBeEditable();
-  await expect(body).toBeFocused();
   const firstEntry = await widgetEntry();
   expect(firstEntry).toMatch(/^\/api\/experimental\/app-resources\/[\w-]+\/index\.html$/);
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'enter');
-  await expect(notebookFrame.getByText('速记', { exact: true })).toHaveCount(1);
   await expect(body).toHaveAccessibleName('速记');
   await expect(launcher).toHaveAttribute('aria-expanded', 'false');
-  await expect(notebookFrame.locator('#more')).toBeHidden();
-  await expect(notebookFrame.locator('footer span')).toHaveText('0/4000');
-  await expect(notebookFrame.getByRole('menu')).toBeHidden();
-  const selected = notebookFrame.getByRole('tab', { selected: true });
-  const theme = await page.evaluate(() => {
-    const sample = document.createElement('span');
-    sample.style.backgroundColor = 'var(--mar-fill-selection)';
-    sample.style.color = 'var(--mar-text-primary)';
-    sample.style.borderColor = 'var(--mar-conversation-activity-fg)';
-    document.body.append(sample);
-    const { backgroundColor, color, borderTopColor } = getComputedStyle(sample);
-    sample.remove();
-    return { selection: backgroundColor, text: color, activeBorder: borderTopColor };
-  });
-  await expect(selected.locator('..')).toHaveCSS('background-color', theme.selection);
-  await expect(selected).toHaveCSS('color', theme.text);
-  await expect(selected.locator('..')).toHaveCSS('box-shadow', 'none');
-  await selected.focus();
-  const idleBorder = await body.evaluate((el) => getComputedStyle(el).borderTopColor);
-  expect(idleBorder).not.toBe(theme.activeBorder);
+  await expect(notebookFrame.locator('.popup')).toBeHidden();
   await body.click();
-  await expect(body).toHaveCSS('border-top-color', theme.activeBorder);
-  await selected.focus();
-  await expect(body).toHaveCSS('border-top-color', idleBorder);
+  await expect(body).toBeFocused();
   const toolbar = page.locator('.mini-app-widget header');
   const colors = await toolbar
     .locator('button,a')
@@ -993,7 +980,8 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   await expect(page.locator('.mini-app-widget iframe')).toHaveCount(0);
   await expect(page.locator('body')).toHaveAttribute('data-widget-motion', 'exit');
   await openNotebook();
-  await expect(body).toHaveValue('saved across close');
+  await expect(body).toHaveText('saved across close');
+  await body.click();
   await expect(body).toBeFocused();
   expect(await widgetEntry()).toBe(firstEntry);
   await expect(widget.getByRole('progressbar')).toHaveCount(0);
@@ -1044,68 +1032,26 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     gate.resolve();
   }
   await expect.poll(width).toBe(initialWidth + 56);
-  await expect(body).toHaveValue('saved across close');
+  await expect(body).toHaveText('saved across close');
   expect(await widgetEntry()).toBe(firstEntry);
   await expect(widget.getByRole('progressbar')).toHaveCount(0);
-  await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
-
   await expect(page.getByText('本次运行已结束，请从工作台重新打开。')).toHaveCount(0);
   await expect(page.getByText(/未确认小窗/)).toHaveCount(0);
+  await notebookFrame.locator('section.detail .back').click();
   await notebookFrame.locator('#add').click();
-  const source = dialog.getByText('便签', { exact: true });
-  await expect(source).toBeVisible();
-  await expect(source.locator('svg')).toHaveCount(0);
-  await dialog.getByRole('textbox').fill('second');
-  await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(selected).toHaveText('second');
-  await expect(selected.locator('..')).toHaveCSS('background-color', theme.selection);
-  await expect(selected).toHaveCSS('color', theme.text);
-  const scratchTab = notebookFrame.getByRole('tab', { name: '速记' });
-  await expect(scratchTab.locator('..')).not.toHaveCSS('background-color', theme.selection);
+  await expect(notebookFrame.locator('.title')).toHaveValue('未命名 1');
+  await expect(body).toBeFocused();
   await body.fill('first draft');
-  await expect(body).toHaveCSS('border-top-color', theme.activeBorder);
+  await notebookFrame.locator('.title').fill('renamed');
   await expect(notebookFrame.locator('output')).toHaveText('已同步');
-  const more = notebookFrame.getByRole('button', { name: '更多操作' });
-  const refresh = notebookFrame.locator('#refresh');
-  await expect(refresh).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await refresh.hover();
-  await expect(refresh).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  const tabBox = (await selected.boundingBox())!;
-  const selectedSurface = (await selected.locator('..').boundingBox())!;
-  expect(selectedSurface.height).toBe(24);
-  expect(tabBox.height).toBeGreaterThanOrEqual(24);
-  const toolbarBox = (await notebookFrame.locator('header').boundingBox())!;
-  expect(toolbarBox.height).toBe(29);
-  let previousRight: number | undefined;
-  for (const control of [more, notebookFrame.locator('#add'), refresh]) {
-    const box = (await control.boundingBox())!;
-    expect(box.width).toBe(box.height);
-    expect(box.width).toBeGreaterThanOrEqual(24);
-    expect(box.y + box.height / 2).toBeCloseTo(tabBox.y + tabBox.height / 2, 0);
-    expect(toolbarBox.y + toolbarBox.height - 1 - box.y - box.height).toBeGreaterThanOrEqual(4);
-    if (previousRight !== undefined) expect(box.x - previousRight).toBeCloseTo(4, 0);
-    previousRight = box.x + box.width;
-  }
-  await more.press('ArrowDown');
-  await expect(notebookFrame.locator('#rename')).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(more).toBeFocused();
-  await expect(notebookFrame.getByRole('menu')).toBeHidden();
-  await more.click();
-  await notebookFrame.getByRole('menuitem', { name: '重命名' }).click();
-  await dialog.getByRole('textbox', { name: '重命名' }).fill('renamed');
-  await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('renamed');
-  await notebookFrame.locator('#add').click();
-  await dialog.getByRole('textbox').fill('third');
-  await dialog.getByRole('button', { name: '确定', exact: true }).click();
-  await expect(notebookFrame.getByRole('tab', { selected: true })).toHaveText('third');
-  await more.click();
-  await notebookFrame.locator('#left').click();
-  await expect(notebookFrame.getByRole('tab')).toHaveText(['速记', 'third', 'renamed']);
-  await notebookFrame.getByRole('tab').last().click();
-  await expect(body).toHaveValue('first draft');
+  await notebookFrame.locator('section.detail .back').click();
+  await rows.last().click({ button: 'right' });
+  await notebookFrame.locator('.popup').getByTitle('高', { exact: true }).click();
+  await expect(rows.last()).toHaveClass(/p3/);
+  await rows.last().locator('.summary').click();
+  await expect(body).toHaveText('first draft');
+  await expect(notebookFrame.locator('output')).toHaveText('已同步');
   const phone = await page.context().newPage();
   try {
     await phone.setViewportSize({ width: 390, height: 844 });
@@ -1128,48 +1074,391 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     }
     await expect(phone.locator('iframe')).toBeVisible();
     const mobile = phone.frameLocator('iframe');
-    await expect(mobile.locator('#body')).toBeFocused();
-    await mobile.getByRole('tab', { name: 'renamed' }).click();
+    await expect(mobile.locator('.title')).toHaveValue('renamed');
     await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('height', '844px');
     await expect(phone.locator('.mini-app-page iframe')).toHaveCSS('width', '390px');
-    await expect(mobile.locator('#body')).toHaveValue('first draft');
+    const mobileEditor = mobile.locator('#body .ProseMirror');
+    await expect(mobileEditor).toHaveText('first draft');
+    // Keep both instances mounted. A remote prefix should map the caret, not replace the editor.
+    await body.focus();
+    await body.press('End');
+    await page.keyboard.insertText('!');
+    await expect(mobileEditor).toHaveText('first draft!');
+    await body.press('Home');
+    await body.press('ArrowRight');
+    await body.press('ArrowRight');
+    await body.evaluate((el) => el.setAttribute('data-live-test', 'initial'));
+    await mobileEditor.fill('prefix first draft!');
+    await expect(body).toHaveText('prefix first draft!');
+    await expect(body).toHaveAttribute('data-live-test', 'initial');
+    await expect(body).toBeFocused();
+    expect(await body.evaluate(() => getSelection()?.anchorOffset)).toBe(9);
+    await body.press('Control+z');
+    await expect(body).toHaveText('prefix first draft');
+    await expect(mobileEditor).toHaveText('prefix first draft');
     await mobile.locator('#more').click();
-    await mobile.locator('#rename').click();
-    const sheet = mobile.getByRole('dialog');
-    await sheet.getByRole('textbox').fill('cancelled by back');
-    await phone.evaluate(() => window.history.back());
-    await expect(sheet).not.toBeVisible();
-    await expect(mobile.getByRole('tab', { selected: true })).toHaveText('renamed');
+    await expect(mobile.locator('.popup')).toBeVisible();
+    await mobileEditor.click({ position: { x: 10, y: 10 } });
+    await expect(mobile.locator('.popup')).toBeHidden();
+    await mobile.locator('#more').click();
+    await mobile.locator('.popup').getByText('转换为任务').click();
+    await expect(mobile.locator('output')).toHaveText('已同步');
     await widget.getByRole('button', { name: '关闭' }).click();
     await expect(widget).toHaveCount(0);
-    await mobile.locator('#body').fill('from mobile');
+    await mobileEditor.fill('from mobile');
     await expect(mobile.locator('output')).toHaveText('已同步');
     await openNotebook();
-    await expect(selected).toHaveText('renamed');
-    await expect(body).toHaveValue('from mobile');
+    await expect(body).toHaveText('from mobile');
   } finally {
     await phone.close();
   }
-  await more.click();
-  await notebookFrame.locator('#remove').click();
-  await dialog.getByRole('button', { name: '删除', exact: true }).click();
-  await expect(body).toHaveValue('saved across close');
-  await expect(notebookFrame.locator('footer span')).toHaveText('18/4000');
   await expect.poll(width).toBe(initialWidth + 56);
-  // The scratchpad and one ordinary note remain. Fill the other slots via the public SDK.
-  await body.evaluate(async () => {
-    const store = (window as MiniAppFrame).mar.app.store;
-    for (let i = 0; i < 23; i++) {
-      const key = 'notes/' + crypto.randomUUID();
-      await store.set(
-        key,
-        { title: 'Note ' + i, body: '' },
-        { ifRevision: (await store.get(key)).revision }
-      );
+  {
+    const capture = await page.context().newPage();
+    await capture.setViewportSize({ width: 1360, height: 840 });
+    await capture.goto(new URL(`/apps/${appId}/`, owner.origin).href);
+    const f = capture.frameLocator('iframe');
+    await expect(f.locator('article').first()).toBeVisible();
+    await f.locator('main').evaluate(async () => {
+      const store = (window as MiniAppFrame).mar.app.store;
+      const iso = (n: number) => {
+        const d = new Date();
+        d.setDate(d.getDate() + n);
+        return [
+          d.getFullYear(),
+          String(d.getMonth() + 1).padStart(2, '0'),
+          String(d.getDate()).padStart(2, '0')
+        ].join('-');
+      };
+      const lists = [
+        ['inbox', '', ''],
+        ['design', '产品设计', '工作'],
+        ['research', '调研笔记', '工作'],
+        ['meeting', '会议记录', '工作'],
+        ['books', '阅读清单', '个人'],
+        ['life', '生活计划', '个人']
+      ].map(([id, name, group]) => ({ id, name, group, sort: 'manual', task: id === 'design' }));
+      const seed: [string, string, number, number, string][] = [
+        ['整理访谈记录', 'research', -1, 2, '16:00'],
+        ['梳理便签交互细节', 'design', 0, 3, '10:30'],
+        ['每周产品例会', 'meeting', 0, 2, '14:00'],
+        ['阅读《设计心理学》', 'books', 0, 1, '19:30'],
+        ['周末骑行路线', 'life', 0, 0, ''],
+        ['检查发布说明', 'design', 0, 0, ''],
+        ['确认下一轮测试范围', 'design', 1, 2, '09:00'],
+        ['整理读书笔记', 'books', 2, 0, ''],
+        ['同步产品原型', 'design', 0, 1, '09:00']
+      ];
+      const body =
+        '## 体验目标\n\n把记录想法和安排任务放在同一个工作面。临时记下的内容，之后也可以转换成任务。\n\n## 交互检查\n\n- **快速记录**：输入标题，按 Enter 连续添加\n- **调整计划**：右键修改日期和优先级\n- **跨端编辑**：手机上接着写，返回后保留列表位置\n\n> 先记录，再整理。尽量让每一步都能撤销。';
+      const ops = seed.map(([title, list, n, priority, time], i) => ({
+        op: 'set',
+        key: 'notes/sample' + i,
+        ifRevision: 0,
+        value: {
+          title,
+          list,
+          priority,
+          time,
+          date: iso(Number(n)),
+          position: i,
+          body:
+            i === 1
+              ? body
+              : [
+                  '提炼关键场景与共性问题',
+                  '',
+                  '回顾进展，确认下周安排',
+                  '第三章 · 头脑中的知识与外界知识',
+                  '沿河绿道 · 城市公园',
+                  '核对更新内容和升级步骤'
+                ][i] || '',
+          markdown: true,
+          task: ![4, 7].includes(i),
+          repeat: i === 2 ? 'weekly' : '',
+          done: i === 8 ? Date.now() : 0
+        }
+      }));
+      await store.batch([
+        { op: 'set', key: 'lists', value: lists, ifRevision: (await store.get('lists')).revision },
+        ...ops
+      ]);
+    });
+    await expect(f.locator('nav')).toContainText('产品设计');
+    await f.locator('nav .navrow').first().click();
+    const target = f.locator('article').filter({ hasText: '梳理便签交互细节' });
+    await target.locator('.summary').click();
+    await expect(f.locator('.ProseMirror h2').first()).toHaveText('体验目标');
+
+    await page.evaluate(() => localStorage.setItem('mar.theme', 'daylight'));
+    await capture.reload();
+    await expect(f.locator('html')).toHaveAttribute('data-theme', 'light');
+    await expect(f.locator('.ProseMirror h2').first()).toHaveText('体验目标');
+    await page.evaluate(() => localStorage.setItem('mar.theme', 'dark'));
+    await capture.reload();
+    await expect(f.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(f.locator('.ProseMirror h2').first()).toHaveText('体验目标');
+    await target.click({ button: 'right' });
+    await expect(f.locator('.popup')).toBeVisible();
+    await f.locator('.popup').getByText('自选').click();
+    await expect(f.locator('.popup .date-panel')).toBeVisible();
+    await f.locator('.popup').getByText('确定').click();
+    await expect(f.locator('.popup')).toBeHidden();
+    await expect(f.locator('output')).toHaveText('已同步');
+    await capture.setViewportSize({ width: 390, height: 844 });
+    await expect(f.locator('section.detail .back')).toBeVisible();
+    await f.locator('section.detail .back').click();
+    await capture.setViewportSize({ width: 464, height: 320 });
+    await expect(f.locator('main')).toHaveCSS('width', '464px');
+    await expect(f.locator('main')).toHaveCSS('height', '320px');
+    await expect(f.locator('.middle')).toBeVisible();
+    await capture.setViewportSize({ width: 1360, height: 840 });
+    const quickInput = f.locator('.quick input');
+    const localMinute = () =>
+      capture.evaluate(() => {
+        const d = new Date();
+        return (
+          [
+            d.getFullYear(),
+            String(d.getMonth() + 1).padStart(2, '0'),
+            String(d.getDate()).padStart(2, '0')
+          ].join('-') +
+          ' ' +
+          d.toTimeString().slice(0, 5)
+        );
+      });
+    for (const kind of ['note', 'task']) {
+      const start = await localMinute();
+      if (kind === 'note') {
+        await f.locator('.quick button').first().click();
+        await f.locator('#add').click();
+        await expect(f.locator('.ProseMirror')).toBeFocused();
+        await f.locator('.title').fill('今日笔记');
+      } else {
+        await quickInput.fill('今日任务');
+        await quickInput.press('Enter');
+      }
+      const end = await localMinute();
+      expect([start, end]).toContain((await f.locator('section.detail .plan').innerText()).trim());
+      await expect(f.locator('footer button').first()).toHaveText('收集箱');
+      await expect(f.locator('section.detail .box')).toHaveCount(kind === 'task' ? 1 : 0);
+      await expect(f.locator('output')).toHaveText('已同步');
     }
-  });
-  await expect(notebookFrame.getByRole('tab')).toHaveCount(25);
-  await notebookFrame.locator('#add').click();
-  await expect(dialog.getByText('便签已满，请先释放空间。')).toBeVisible();
-  await expect(dialog.getByRole('textbox')).toHaveCount(0);
+    await f.locator('.quick button').nth(1).click();
+    await f.locator('.popup').getByText('自选').click();
+    await f.locator('.popup input[type=time]').fill('08:17');
+    await f.locator('.popup').getByText('确定').click();
+    await quickInput.fill('快速添加');
+    await quickInput.press('Enter');
+    const created = f.locator('article').filter({ hasText: '快速添加' });
+    await expect(created).toBeVisible();
+    await expect(created).toContainText('08:17');
+    await expect(f.locator('output')).toHaveText('已同步');
+    await created.locator('.box').click();
+    await expect(created).toHaveCount(0);
+    await f.getByText('已完成', { exact: false }).first().click();
+    await expect(created).toHaveClass(/done/);
+    await created.locator('.box').click();
+    await expect(created).not.toHaveClass(/done/);
+    await created.click({ button: 'right' });
+    await f.locator('.popup').getByText('删除', { exact: true }).click();
+    await f.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click();
+    await f.locator('.trash').click();
+    await expect(created).toBeVisible();
+    await created.locator('.summary').click();
+    await f.getByText('恢复', { exact: true }).first().click();
+    await expect(f.locator('.title')).toHaveValue('快速添加');
+    await capture.reload();
+    await expect(f.locator('.title')).toHaveValue('快速添加');
+    await f.locator('nav .navrow').nth(2).click();
+    await expect(f.locator('.summary').filter({ hasText: 'renamed' })).toBeVisible();
+    await f.locator('.summary').filter({ hasText: 'renamed' }).click();
+    await expect(f.locator('.ProseMirror')).toHaveText('from mobile');
+    await f.locator('.tools').getByTitle('Markdown 源码').click();
+    const text = f.locator('#source');
+    await text.fill('文'.repeat(10000));
+    await expect(f.locator('footer small')).toHaveText('10000/10000');
+    await expect(f.locator('output')).toHaveText('已同步');
+    await text.fill('文'.repeat(10001));
+    expect((await text.inputValue()).length).toBe(10000);
+    await f.locator('.tools').getByTitle('Markdown 源码').click();
+    const rich = f.locator('.ProseMirror');
+    await expect(rich).toBeEditable();
+    await rich.fill('字'.repeat(10001));
+    await expect.poll(async () => (await rich.textContent())?.length).toBe(10000);
+    await capture.reload();
+    await expect(f.locator('article').first()).toBeVisible();
+    await f.locator('nav .navrow').nth(1).click();
+    await expect(f.locator('.ProseMirror')).toBeVisible();
+    await f.locator('nav .navrow').filter({ hasText: '产品设计' }).click({ button: 'right' });
+    await f.getByText('移动到分组', { exact: true }).click();
+    await f.locator('.popup').getByText('个人', { exact: true }).click();
+    await expect(f.locator('.popup')).toBeHidden();
+    await f.locator('nav .navrow').first().click();
+    const repeating = f.locator('article').filter({ hasText: '每周产品例会' });
+    await repeating.locator('.box').click();
+    await expect(repeating).toHaveCount(0);
+    await f.getByText('已完成', { exact: false }).first().click();
+    await expect(repeating).toHaveClass(/done/);
+    await repeating.locator('.box').click();
+    await expect(repeating).not.toHaveClass(/done/);
+    await repeating.click({ button: 'right' });
+    await f.locator('.popup').getByText('跳过本次').click();
+    await expect(repeating).toHaveCount(0);
+    await f.locator('nav .navrow').filter({ hasText: '会议记录' }).click();
+    await expect(repeating).toHaveCount(1);
+    await expect(repeating).not.toHaveClass(/done/);
+    await f.locator('nav .navrow').filter({ hasText: '会议记录' }).click({ button: 'right' });
+    await f.locator('.popup').getByText('删除清单').click();
+    await f.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click();
+    await expect(f.locator('nav .navrow').filter({ hasText: '会议记录' })).toHaveCount(0);
+    await expect(repeating).toHaveCount(1);
+    await repeating.locator('.summary').click();
+    await expect(f.locator('.ProseMirror')).toHaveText('回顾进展，确认下周安排');
+    await f.locator('nav .navrow').nth(2).click();
+    await f.locator('main').evaluate(async () => {
+      const store = (window as MiniAppFrame).mar.app.store;
+      const ops = Array.from({ length: 30 }, (_, i) => ({
+        op: 'set',
+        key: 'notes/entry' + i,
+        value: { title: 'Batch ' + i, body: 'body ' + i },
+        ifRevision: 0,
+        fields: ['title']
+      }));
+      await store.batch(ops);
+    });
+    await expect(f.locator('.summary').filter({ hasText: 'Batch ' })).toHaveCount(30);
+    await capture.reload();
+    await f.locator('.summary').filter({ hasText: 'Batch 29' }).click();
+    await expect(f.locator('.ProseMirror')).toHaveText('body 29');
+    const query = f.locator('input[type=search]');
+    const entries = f.locator('.entries');
+    await entries.evaluate((el) => (el.scrollTop = 120));
+    const beforeSearch = await entries.evaluate((el) => el.scrollTop);
+    expect(beforeSearch).toBeGreaterThan(0);
+    await query.fill('检查发布说明');
+    await f.locator('.summary').filter({ hasText: '检查发布说明' }).click();
+    await query.fill('');
+    await expect(f.locator('.title')).toHaveValue('Batch 29');
+    await expect.poll(() => entries.evaluate((el) => el.scrollTop)).toBe(beforeSearch);
+    await query.fill('body 11');
+    await expect(f.getByText('搜索全部正文', { exact: true })).toBeVisible();
+    await f.getByText('搜索全部正文', { exact: true }).click();
+    await expect(f.locator('.summary').filter({ hasText: 'Batch 11' })).toHaveCount(1);
+    await query.fill('');
+    const other = f.locator('article').filter({ hasText: 'Batch 11' });
+    for (const [level, label] of [
+      [3, '高'],
+      [2, '中'],
+      [1, '低'],
+      [0, '无']
+    ] as const) {
+      await other.click({ button: 'right' });
+      await f.locator('.choices').getByRole('button', { name: label, exact: true }).click();
+      await expect(other).toHaveClass(new RegExp('p' + level));
+      await expect(f.locator('.title')).toHaveValue('Batch 29');
+      await expect(f.locator('output')).toHaveText('已同步');
+    }
+    await other.click({ button: 'right' });
+    await f.getByText('下周一', { exact: true }).click();
+    await expect(f.locator('output')).toHaveText('已同步');
+    await other.locator('.summary').click();
+    await expect(f.locator('.ProseMirror')).toHaveText('body 11');
+    const titleInput = f.locator('.title');
+    await titleInput.dispatchEvent('compositionstart');
+    await titleInput.fill('输入法组合');
+    await expect(f.locator('output')).toHaveText('待同步');
+    await titleInput.dispatchEvent('compositionend');
+    await expect(f.locator('output')).toHaveText('已同步');
+    await capture.reload();
+    await expect(f.locator('.title')).toHaveValue('输入法组合');
+    const focused = f.locator('.summary').filter({ hasText: '输入法组合' });
+    const rank = () =>
+      focused.evaluate((el) =>
+        Array.from(el.closest('.entries')!.querySelectorAll('.summary')).indexOf(el)
+      );
+    const originalRank = await rank();
+    expect(originalRank).toBeGreaterThan(0);
+    await focused.press('Alt+ArrowUp');
+    await expect.poll(rank).toBe(originalRank - 1);
+    await expect(f.locator('output')).toHaveText('已同步');
+    await capture.reload();
+    await expect.poll(rank).toBe(originalRank - 1);
+    const inboxRow = f.locator('nav .navrow').nth(2);
+    await inboxRow.click({ button: 'right' });
+    await f.locator('.popup').getByText('默认新建任务').click();
+    await expect(quickInput).toHaveAttribute('placeholder', '添加任务');
+    await quickInput.fill('默认任务');
+    await quickInput.press('Enter');
+    await expect(quickInput).toBeFocused();
+    await expect(
+      f.locator('article').filter({ hasText: '默认任务' }).locator('.box')
+    ).toBeVisible();
+    await f.locator('.quick button').first().click();
+    await expect(quickInput).toHaveAttribute('placeholder', '添加笔记');
+    await quickInput.fill('单次笔记');
+    await quickInput.press('Enter');
+    await expect(f.locator('article').filter({ hasText: '单次笔记' }).locator('.box')).toHaveCount(
+      0
+    );
+    await expect(quickInput).toHaveAttribute('placeholder', '添加任务');
+    await expect(f.locator('output')).toHaveText('已同步');
+    await capture.setViewportSize({ width: 390, height: 844 });
+    await f.locator('section.detail .back').click();
+    await f.locator('.middle header button').first().click();
+    await query.fill('单次笔记');
+    await query.press('Enter');
+    await expect(f.locator('.summary').filter({ hasText: '单次笔记' })).toBeVisible();
+    await expect(f.locator('main')).toHaveCSS('width', '390px');
+    await f.locator('.summary').filter({ hasText: '单次笔记' }).click();
+    await f.locator('section.detail .back').click();
+    await f.locator('.middle header button').last().click();
+    await expect(quickInput).toBeVisible();
+    await quickInput.fill('还没输入完的任务');
+    const navButton = f.locator('.middle header button').first();
+    await navButton.click();
+    await f.locator('nav .navrow').first().click();
+    await expect(quickInput).toHaveValue('');
+    await navButton.click();
+    await inboxRow.click();
+    await expect(quickInput).toHaveValue('还没输入完的任务');
+    await quickInput.press('Enter');
+    await f.locator('.summary').filter({ hasText: '单次笔记' }).click();
+    const detailsMore = f.locator('#more');
+    await detailsMore.press('Enter');
+    await expect(f.locator('.popup button:focus')).toHaveCount(1);
+    await capture.keyboard.press('Escape');
+    await expect(detailsMore).toBeFocused();
+    await detailsMore.click();
+    await f.locator('.popup').getByText('移动到清单').click();
+    await f.locator('.popup').getByText('阅读清单').click();
+    await expect(f.locator('.title')).toBeVisible();
+    await expect(f.locator('.title')).toHaveValue('单次笔记');
+    await f.locator('section.detail .back').click();
+    await expect(f.locator('.middle header b')).toHaveText('阅读清单');
+    await expect(f.locator('article.active .summary')).toContainText('单次笔记');
+    await capture.setViewportSize({ width: 1360, height: 840 });
+    await inboxRow.click();
+    await quickInput.fill('立即完成');
+    await quickInput.press('Enter');
+    const immediate = f.locator('article').filter({ hasText: '立即完成' });
+    await immediate.locator('.box').click();
+    await expect(immediate).toHaveCount(0);
+    await f.getByText('已完成', { exact: false }).first().click();
+    await expect(immediate).toHaveClass(/done/);
+    await immediate.locator('.box').click();
+    await expect(immediate).not.toHaveClass(/done/);
+    await immediate.locator('.summary').click();
+    await f.locator('.ProseMirror').fill('刚刚输入的正文');
+    await detailsMore.click();
+    await f.locator('.popup').getByText('删除', { exact: true }).click();
+    await f.getByRole('dialog').getByRole('button', { name: '确定', exact: true }).click();
+    await expect(immediate).toHaveCount(0);
+    await f.locator('.trash').click();
+    await immediate.locator('.summary').click();
+    await expect(f.locator('#source')).toHaveValue(/刚刚输入的正文/);
+    await f.getByText('恢复', { exact: true }).first().click();
+    await expect(f.locator('.ProseMirror')).toHaveText('刚刚输入的正文');
+    await capture.close();
+  }
 });

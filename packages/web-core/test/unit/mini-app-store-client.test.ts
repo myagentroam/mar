@@ -24,3 +24,19 @@ it('a stale unsubscribe cannot detach a replacement extension watcher', async ()
   live.changed('a', change);
   expect(listener).toHaveBeenCalledTimes(2);
 });
+it('extension batch and projections use the same scoped request endpoint', async () => {
+  const request = vi.fn().mockResolvedValue({});
+  const store = extensionStore(
+    { request },
+    createMiniAppLiveClient(),
+    '/data',
+    { appId: 'a', snapshotId: 'A', entry: 'a.js' },
+    new AbortController().signal
+  );
+  await store.list('docs/', { projection: true });
+  expect(request.mock.calls[0]?.[0]).toBe('/data?prefix=docs%2F&projection=true');
+  const input = [{ op: 'check', key: 'x', ifRevision: 3 }];
+  await store.batch(input);
+  expect(request.mock.calls[1]?.[0]).toBe('/data');
+  expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({ action: 'batch', input });
+});

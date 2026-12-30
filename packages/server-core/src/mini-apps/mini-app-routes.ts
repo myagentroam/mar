@@ -248,7 +248,7 @@ export function registerMiniAppRoutes(
   server.register(async (app) => {
     const timer = setInterval(() => {
       runs.sweep();
-      void Promise.all([membership.sweep(), chat.ledger.prune()]).catch(() =>
+      void Promise.all([membership.sweep(), chat.ledger.prune(), store.sweep()]).catch(() =>
         app.log.warn('Mini App retention cleanup failed')
       );
       for (const [key, ticket] of tickets) if (ticket.expiresAt <= now()) tickets.delete(key);

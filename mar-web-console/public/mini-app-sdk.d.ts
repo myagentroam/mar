@@ -24,6 +24,29 @@ declare namespace MarMiniApp {
   interface WriteOptions {
     ifRevision: number;
   }
+  interface StoreUsage {
+    keys: number;
+    bytes: number;
+    limits: { keys: number; bytes: number };
+  }
+  type StoreMutation = WriteOptions & { key: string } & (
+      | { op: 'check' | 'delete' }
+      | { op: 'set'; value: Json; fields?: string[]; ttlSeconds?: number }
+    );
+  interface StoreSummary {
+    key: string;
+    revision: number;
+    projection?: { [key: string]: Json } | null;
+  }
+  type StoreChanges =
+    | { reset: true; revision: number; items: [] }
+    | {
+        reset: false;
+        revision: number;
+        until: number;
+        usage: StoreUsage;
+        items: (StoreSummary & { exists: boolean })[];
+      };
   interface Receipt {
     requestId: string;
     status:
@@ -55,6 +78,17 @@ declare namespace MarMiniApp {
       delete(key: string): Promise<void>;
     };
     store: {
+      usage(): Promise<StoreUsage & { revision: number }>;
+      batch(input: StoreMutation[]): Promise<Version[]>;
+      changes(input: {
+        since: number;
+        until?: number;
+        projection?: boolean;
+      }): Promise<StoreChanges>;
+      getMany(keys: string[]): Promise<{
+        items: (Version & { key: string; exists: boolean; value: Json })[];
+        remaining: number;
+      }>;
       get(key: string): Promise<Version & { exists: boolean; value: Json }>;
       list(
         prefix?: string,
@@ -63,8 +97,12 @@ declare namespace MarMiniApp {
           order?: 'asc' | 'desc';
           cursor?: string;
           includeValues?: boolean;
+          projection?: boolean;
         }
-      ): Promise<{ items: (Version & { key: string; value?: Json })[]; nextCursor: string | null }>;
+      ): Promise<{
+        items: (Version & StoreSummary & { value?: Json })[];
+        nextCursor: string | null;
+      }>;
       set(key: string, value: Json, options: WriteOptions): Promise<Version>;
       delete(key: string, options: WriteOptions): Promise<Version>;
       watch(prefix: string, listener: (event: Change | Resync) => void): () => void;

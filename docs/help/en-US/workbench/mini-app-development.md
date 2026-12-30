@@ -1,6 +1,6 @@
 ---
 title: Develop a MAR Mini App
-lastUpdated: 2026-12-24
+lastUpdated: 2026-12-30
 ---
 
 # Develop a MAR Mini App
@@ -52,6 +52,12 @@ const page = await store.list('reports/', { limit: 20, includeValues: true });
 ```
 
 Continue with `cursor: page.nextCursor` and the same options until the cursor is null. `store.watch('reports/', refresh)` returns an unsubscribe function. Reread on `resync`. Keep edits in `local.set('draft/editor', value)` on each input. Restore with `local.get` in the same tab. Delete only the draft matching a confirmed save. Device storage is not synchronization. If storage fails, keep the page open and copy unsaved text.
+
+For large lists, pass `fields: ['title']` on a `set` operation in `store.batch` and request `store.list('reports/', { projection: true })`. Each summary is limited to 2 KiB. Writing without `fields` clears it. Read missing summaries or full records with `store.getMany(keys)` (up to 100 keys). If `remaining` is positive, request the unreturned tail of the array.
+
+`store.batch` accepts up to 50 distinct keys. Each operation needs `op` (`check`, `set`, or `delete`), `key`, and `ifRevision`. A `set` also needs `value`. If any revision conflicts, nothing is written. Reread before retrying. Only set `ttlSeconds` for disposable data: the value becomes unavailable at expiry. Omitting it on a later write removes the deadline.
+
+Use `store.usage()` for quotas and the current revision. To catch up from a saved revision, call `store.changes({ since })`. Pass the returned `revision` as `since` and keep `until` fixed until the two match. Pass `projection: true` for summaries. Reread changed keys if the summary is missing or you need the full value. If `reset` is true, reload the list instead.
 
 ## Settings and Agent requests {#chat}
 

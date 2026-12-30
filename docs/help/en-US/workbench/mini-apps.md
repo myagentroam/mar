@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-30
 ---
 
 # MAR Mini Apps
@@ -21,7 +21,7 @@ When the versions differ, **My apps** shows the published version under **App** 
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
-Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. For example, import Notes, leave it enabled by default, publish it, and grant access to the target organization so it appears in their launchers. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.
+Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.
 
 ## Enable an extension {#extensions}
 
@@ -88,9 +88,3 @@ Choose **Share** under **My apps**, set the validity period, create a link, and 
 If the app is disabled, go to **My apps** and select **Existing links** for that app. You do not need to enable it again.
 
 Under **Existing links**, select **Revoke** and confirm to end access. Turning off external sharing in the organization defaults and confirming the change revokes all members’ links for this app. This cannot retrieve information already read or cancel accepted tasks. If a link fails, check the passcode, expiration, revocation, and whether the app is enabled. After repeated failures, wait 10 minutes before trying again.
-
-## Notes
-
-**Upgrading permanently deletes the old built-in notes. They are not migrated.** Copy anything you need before upgrading. Notes is now an optional MAR Mini App. Import and publish the Notes ZIP or use your organization’s release.
-
-Type in the quick note or select `+` to create a note. Select a regular note and open **…** next to **New note** to rename or delete it. If you have multiple regular notes, you can also move the selected note left or right. Wait for sync before switching devices. Keep the original tab open if changes are pending and retry after reconnecting. If edits conflict, compare the remote version and save a copy to keep both. Discarding local edits loses unsynced changes.

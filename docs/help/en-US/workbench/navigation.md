@@ -69,7 +69,7 @@ If you have unsaved model order changes, cancel the prompt to keep editing. Wait
 
 ## MAR Mini Apps
 
-Open [MAR Mini Apps](mini-apps.md) below **Automation** in the desktop activity rail to launch a published app. Notes is optional. [Copy old notes before upgrading](mini-apps.md#notes).
+Open [MAR Mini Apps](mini-apps.md) below **Automation** in the desktop activity rail to launch a published app.
 
 ## Themes
 

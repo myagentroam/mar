@@ -156,8 +156,8 @@ export class MiniAppSnapshotRepository {
     if (id && !rows.length) throw Error('APP_NOT_FOUND');
     if (!rows.length) return [];
     const [indicators] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT app_id,value_json FROM mini_app_data WHERE user_id=? AND data_key=? AND value_json IS NOT NULL AND app_id IN (${rows.map(() => '?').join(',')})`,
-      [user, Buffer.from('$indicator'), ...rows.map((row) => row.id)]
+      `SELECT app_id,value_json FROM mini_app_data WHERE user_id=? AND data_key=? AND value_json IS NOT NULL AND (expires_at IS NULL OR expires_at>?) AND app_id IN (${rows.map(() => '?').join(',')})`,
+      [user, Buffer.from('$indicator'), this.now(), ...rows.map((row) => row.id)]
     );
     const [shares] = await this.pool.execute<RowDataPacket[]>(
       `SELECT app_id,COUNT(*) AS active FROM mini_app_shares WHERE expires_at>? AND (user_id=? OR app_id IN (${

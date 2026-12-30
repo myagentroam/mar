@@ -8,6 +8,7 @@ export type MiniAppFrame = typeof window & {
       config: { get(key: string): Promise<unknown> };
       agent: { get(key: string): Promise<unknown> };
       store: {
+        batch(ops: unknown[]): Promise<unknown[]>;
         watch(prefix: string, receive: (event: MiniAppStoreChange) => void): () => void;
         get(key: string): Promise<{ revision: number; value: unknown; exists: boolean }>;
         set(
