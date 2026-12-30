@@ -184,14 +184,17 @@ export function createWorkbenchWorkspaceTreeController(
     return node;
   }
 
-  async function activateWorkspaceTab(tab: WorkspaceTab): Promise<boolean> {
+  async function activateWorkspaceTab(
+    tab: WorkspaceTab,
+    placement: TabPlacement = 'preserve'
+  ): Promise<boolean> {
     if (resolveTabNode(tab) === undefined) return false;
-    return activateWorkspaceTarget(tab);
+    return activateWorkspaceTarget(tab, true, placement);
   }
 
   async function openWorkspaceTab(
     tab: WorkspaceTab,
-    placement: TabPlacement = 'front'
+    placement: TabPlacement = 'preserve'
   ): Promise<void> {
     const node = resolveTabNode(tab);
     if (node === undefined) return;

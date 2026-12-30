@@ -130,6 +130,41 @@ describe('Workbench controller composition behavior', () => {
     expect(strip.activeId).toBe(chat.id);
     expect(strip.directory).toBe('nodes');
   });
+  it.each(['a', 'b'])(
+    'promotes the existing Workspace %s when opening a notification',
+    async (workspaceId) => {
+      const { page } = controller();
+      await captured.seedNodes!([node]);
+      const workspaces = ['a', 'b'].map((id) => ({
+        id,
+        path: '/' + id,
+        kind: 'DIRECTORY' as const
+      }));
+      captured.setWorkspaces!(workspaces);
+      for (const workspace of workspaces) captured.tabs!.remember(node.id, node, workspace);
+      captured.setTarget!({ nodeId: node.id, workspaceId: 'a' });
+      const strip = page.selection.strip;
+      strip.newChat();
+      const before = strip.tabs.map((tab) => tab.id);
+      const target = strip.tabs.find(
+        (tab) => 'workspaceId' in tab && tab.workspaceId === workspaceId
+      )!;
+      const notifications = captured.notificationService!;
+      notifications.notify({
+        id: 'download',
+        kind: 'download',
+        title: 'Download',
+        message: 'Ready',
+        target: { nodeId: node.id, workspaceId, sessionId: 'main' }
+      });
+      await page.application.openWorkbenchNotification(notifications.notifications.value[0]!);
+      expect(strip.activeId).toBe(target.id);
+      expect(strip.tabs.map((tab) => tab.id)).toEqual([
+        target.id,
+        ...before.filter((id) => id !== target.id)
+      ]);
+    }
+  );
   it('preserves tab order on chat recovery and promotes the same chat on explicit selection', async () => {
     const { page } = controller(undefined, 'conversations');
     const strip = page.selection.strip;
@@ -137,6 +172,19 @@ describe('Workbench controller composition behavior', () => {
     strip.rememberChat(target.nodeId, target.id);
     strip.rememberChat(target.nodeId, 'second');
     const before = strip.tabs.map((tab) => tab.id);
+    await strip.activate(strip.tabs[1]!);
+    expect(strip.tabs.map((tab) => tab.id)).toEqual(before);
+    await page.interactions.openQuickTarget({
+      ...target,
+      kind: 'CONVERSATION',
+      key: target.id,
+      title: 'First',
+      titleSource: 'CUSTOM',
+      project: undefined,
+      stableIndex: 0
+    });
+    expect(strip.tabs.map((tab) => tab.id)).toEqual([...before].reverse());
+    strip.rememberChat(target.nodeId, 'second');
     await page.conversation.selectConversation(target);
     expect(strip.tabs.map((tab) => tab.id)).toEqual(before);
     await page.conversation.selectConversation(target, undefined, 'front');

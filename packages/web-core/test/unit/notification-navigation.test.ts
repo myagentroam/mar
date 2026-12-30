@@ -65,7 +65,7 @@ describe('Workspace notification navigation', () => {
         view.value = target;
       },
       applyWebUpdate: vi.fn(),
-      closeMobileSidebar: vi.fn(),
+      reuseWorkspace: vi.fn(),
       selectWorkspace: vi.fn(),
       syncWorkspaceSessions: vi.fn().mockImplementationOnce(() => {
         syncStarted.resolve();
@@ -117,6 +117,7 @@ describe('Workspace notification navigation', () => {
     const selectSession = vi.fn(async () => undefined);
     const selectView = vi.fn();
     const openConversationTarget = vi.fn();
+    const reuseWorkspace = vi.fn();
     const dismissDialogs = vi.fn<() => Promise<'closed' | 'blocked' | 'cancelled'> | undefined>();
     const chatRevision = ref(0);
     const view = ref<WorkbenchView>('nodes');
@@ -129,7 +130,7 @@ describe('Workspace notification navigation', () => {
       sessions: ref([]),
       selectView,
       applyWebUpdate: vi.fn(),
-      closeMobileSidebar: vi.fn(),
+      reuseWorkspace,
       selectWorkspace: vi.fn(),
       syncWorkspaceSessions: vi.fn(async () => undefined),
       openConversationTarget,
@@ -159,6 +160,7 @@ describe('Workspace notification navigation', () => {
 
     return {
       navigation,
+      reuseWorkspace,
       view,
       chatRevision,
       openConversationTarget,
@@ -313,6 +315,7 @@ describe('Workspace notification navigation', () => {
   it('reveals the conversation for notifications and recent runs, but keeps task links in scheduling', async () => {
     const {
       navigation,
+      reuseWorkspace,
       selectView,
       openNavigatedSession,
       selectSession,
@@ -327,8 +330,10 @@ describe('Workspace notification navigation', () => {
     await navigation.openWorkbenchNotification(entry, begin);
     expect(begin).not.toHaveBeenCalled();
     expect(selectView).not.toHaveBeenCalled();
+    expect(reuseWorkspace).not.toHaveBeenCalled();
     await navigation.openWorkbenchNotification(entry, begin);
     await navigation.openWorkbenchNotification(entry, begin);
+    expect(reuseWorkspace).toHaveBeenCalledTimes(2);
     expect(begin).toHaveBeenCalledTimes(2);
     expect(selectView.mock.calls).toEqual([['nodes'], ['nodes']]);
     expect(selectView.mock.invocationCallOrder[0]).toBeLessThan(

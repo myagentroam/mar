@@ -101,11 +101,10 @@ export function createWorkbenchTabs(input: {
       const tab = collection.promoteDraft(conversationTab(nodeId, id));
       if (!tab || !draft.value) return;
       draft.value = false;
-      if (selected.value?.id !== tab.id && view.value === 'conversations')
-        void activate(tab, 'preserve');
+      if (selected.value?.id !== tab.id && view.value === 'conversations') void activate(tab);
     };
   }
-  async function activate(tab: WorkspaceTab | ChatTarget, placement: TabPlacement = 'front') {
+  async function activate(tab: WorkspaceTab | ChatTarget, placement: TabPlacement = 'preserve') {
     if ('workspaceId' in tab) {
       const opening = input.openWorkspace(tab, placement);
       if (view.value === 'conversations') input.show('nodes');

@@ -1349,12 +1349,16 @@ export function createWorkbenchPageController<
       navigationService.selectView(target, 'preserve-layout');
     },
     applyWebUpdate,
-    closeMobileSidebar,
-    selectWorkspace,
+    reuseWorkspace: (target) => {
+      closeMobileSidebar();
+      workspaceTabService.collection.touch(workspaceTabId(target.nodeId, target.workspaceId));
+    },
+    selectWorkspace: (target, restore) => selectWorkspace(target, restore, 'front'),
     syncWorkspaceSessions: (workspaceId, isCurrent) =>
       workspaceSessionDiscovery.synchronize(workspaceId, { reportFailure: isCurrent }),
     chatRevision: () => conversationSelection.revision(),
-    openConversationTarget: (...args) => openConversationTarget(...args),
+    openConversationTarget: (nodeId, id) =>
+      conversationSelection.openTarget(nodeId, id, undefined, 'front'),
     openLinkedSchedule: (link) => {
       contextNavigation.clear();
       setScheduleLocation({
@@ -1465,7 +1469,6 @@ export function createWorkbenchPageController<
     closeConversationMobileFiles();
     return conversationSelection.select(target, snapshot, placement);
   };
-  const openConversationTarget = conversationSelection.openTarget;
   const clearConversation = conversationSelection.clear;
 
   async function restoreConversationRoute(generation: number): Promise<void> {
@@ -1803,7 +1806,7 @@ export function createWorkbenchPageController<
     selectedSessionId,
     activeTabId: activeWorkspaceTabId,
     allowTabFallback: () => view.value === 'nodes',
-    activateChat: (tab) => void strip.activate(tab, 'preserve'),
+    activateChat: (tab) => void strip.activate(tab),
     showWorkbench: () => {
       navigationService.selectView('nodes', 'preserve-layout');
     },
@@ -1900,7 +1903,7 @@ export function createWorkbenchPageController<
     nodes,
     workspaceTabs: strip.tabs,
     activeWorkspaceTabId: strip.activeId,
-    activateWorkspaceTab: (tab) => strip.activate(tab, 'preserve'),
+    activateWorkspaceTab: strip.activate,
     closeWorkspaceTab: strip.close,
     closeUnpinnedWorkspaceTabs: strip.closeAll,
     workspaceTarget,
@@ -1951,7 +1954,7 @@ export function createWorkbenchPageController<
   ): Promise<boolean | void> {
     if (entry.kind === 'CONVERSATION') {
       strip.directory.value = 'conversations';
-      await strip.activate(chatTab(entry.nodeId, entry.id), 'preserve');
+      await strip.activate(chatTab(entry.nodeId, entry.id), 'front');
       return;
     }
     if (entry.kind === 'FILE' && external) {
@@ -1963,6 +1966,8 @@ export function createWorkbenchPageController<
       return openQuickWorkspace(entry.nodeId, entry.workspaceId);
     }
     showWorkSurface('nodes');
+    if (activeWorkspaceTabId.value)
+      workspaceTabService.collection.touch(activeWorkspaceTabId.value);
     if (entry.kind === 'SESSION') await openSessionFromList(entry.sessionId);
     else openQuickWorkspaceFile(entry.path, entry.line, entry.column);
   }
@@ -1971,8 +1976,8 @@ export function createWorkbenchPageController<
     const existing = workspaceTabs.value.find(
       (tab) => tab.nodeId === nodeId && tab.workspaceId === workspaceId
     );
-    if (existing !== undefined) return activateWorkspaceTab(existing);
-    return selectWorkspace({ nodeId, workspaceId });
+    if (existing !== undefined) return activateWorkspaceTab(existing, 'front');
+    return selectWorkspace({ nodeId, workspaceId }, true, 'front');
   }
 
   const composerController = mainPaneController.composer;

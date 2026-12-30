@@ -842,7 +842,9 @@ describe('Workbench controller composition behavior', () => {
     expect(await openWorkspace('b')).toBe(true);
     expect(draft).toEqual({ contentQuery: '', contentUseRegex: false });
     page.files.setWorkspaceSearchPanel(null);
+    const order = page.selection.strip.tabs.map((tab) => tab.id);
     expect(await openWorkspace('a')).toBe(true);
+    expect(page.selection.strip.tabs.map((tab) => tab.id)).toEqual([...order].reverse());
     expect(await openWorkspace('b')).toBe(true);
     expect(await openWorkspace('a')).toBe(true);
     page.files.setWorkspaceSearchPanel(panel);

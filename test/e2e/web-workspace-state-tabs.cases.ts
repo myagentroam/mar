@@ -669,11 +669,12 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         return Object.fromEntries(tabs.map((item) => [item.id, item.lastActiveAt]));
       });
     await tab(3).click();
-    await expect.poll(order).toEqual(['project-3', 'project-1', 'project-2']);
+    await expect(tab(3)).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(order).toEqual(['project-1', 'project-2', 'project-3']);
     await expect(tab(3)).toBeFocused();
     await tree.getByRole('button', { name: 'project-2', exact: true }).click();
-    await expect.poll(order).toEqual(['project-2', 'project-3', 'project-1']);
-    await tab(1).click();
+    await expect.poll(order).toEqual(['project-2', 'project-1', 'project-3']);
+    await tree.getByRole('button', { name: 'project-1', exact: true }).click();
     await expect.poll(order).toEqual(['project-1', 'project-2', 'project-3']);
     await page.keyboard.press('Control+3');
     await expect(tab(3)).toHaveAttribute('aria-selected', 'true');
@@ -934,15 +935,15 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   await page.getByRole('menuitem', { name: /^project-3(?:\s|$)/ }).click();
   await expect(oldest).toHaveAttribute('aria-selected', 'true');
   await expect(oldest).toBeInViewport({ ratio: 0.99 });
-  await expect(first).toBeInViewport({ ratio: 0.99 });
-  await expect(page.locator('.workspace-tab-content > span').nth(1)).toHaveText('project-3');
+  await expect(first).not.toBeInViewport();
+  await expect(page.locator('.workspace-tab-content > span').last()).toHaveText('project-3');
   await allTabs.click();
   await page.getByRole('menuitem', { name: /^project-10(?:\s|$)/ }).click();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await expect(last).toBeInViewport({ ratio: 0.99 });
   await expect(page.locator('.workspace-tab-content > span').nth(1)).toHaveText('project-10');
-  await expect(page.locator('.workspace-tab-content > span').nth(2)).toHaveText('project-3');
-  await expect(page.getByRole('tab', { name: 'project-4', exact: true })).not.toBeInViewport();
+  await expect(page.locator('.workspace-tab-content > span').last()).toHaveText('project-3');
+  await expect(oldest).not.toBeInViewport();
   await page.screenshot({
     path: test.info().outputPath('scrolled-workspace-tabs.png'),
     animations: 'disabled'
@@ -1013,7 +1014,7 @@ test('Pinned Workspace Tabs do not consume the eight-tab LRU quota and survive r
   await page.keyboard.press('Alt+w');
   await expect(first).toHaveAttribute('aria-selected', 'true');
 });
-test('Admin Workbench retains at most eight ordinary Workspace Tabs with click promotion and LRU eviction', async ({
+test('Admin Workbench retains at most eight ordinary Workspace Tabs with stable positions and LRU eviction', async ({
   page
 }) => {
   const writes: {
@@ -1088,8 +1089,7 @@ test('Admin Workbench retains at most eight ordinary Workspace Tabs with click p
     'aria-selected',
     'true'
   );
-  const activated = ['project-1', ...tabLabels.filter((label) => label !== 'project-1')];
-  await expect(page.locator('.workspace-tab-content > span')).toHaveText(activated);
+  await expect(page.locator('.workspace-tab-content > span')).toHaveText(tabLabels);
   const draggedTab = page.getByRole('tab', { name: /project-6/ }).locator('..');
   const targetTab = page.getByRole('tab', { name: /project-1/ }).locator('..');
   const draggedBox = await draggedTab.boundingBox();
@@ -1099,7 +1099,7 @@ test('Admin Workbench retains at most eight ordinary Workspace Tabs with click p
   await page.mouse.down();
   await page.mouse.move(targetBox.x + 2, targetBox.y + targetBox.height / 2, { steps: 5 });
   await page.mouse.up();
-  const expectedTabLabels = [...activated];
+  const expectedTabLabels = [...tabLabels];
   expectedTabLabels.splice(expectedTabLabels.indexOf('project-6'), 1);
   expectedTabLabels.splice(expectedTabLabels.indexOf('project-1'), 0, 'project-6');
   await expect(page.getByRole('tab', { name: /project-1/ })).toHaveAttribute(
@@ -1128,10 +1128,7 @@ test('Admin Workbench retains at most eight ordinary Workspace Tabs with click p
     .toBeGreaterThan(previousLastActiveAt ?? 0);
 
   await page.getByRole('tab', { name: 'project-1', exact: true }).click();
-  await expect(page.locator('.workspace-tab-content > span')).toHaveText([
-    'project-1',
-    ...expectedTabLabels.filter((label) => label !== 'project-1')
-  ]);
+  await expect(page.locator('.workspace-tab-content > span')).toHaveText(expectedTabLabels);
   const tabTrigger = page.getByRole('tab', { name: /project-6/ });
   const inactiveTab = tabTrigger.locator('..');
   const closeTab = inactiveTab.locator('.tab-close');
@@ -1157,7 +1154,10 @@ test('Admin Workbench retains at most eight ordinary Workspace Tabs with click p
   await page.getByRole('button', { name: '全部已打开工作区' }).click();
   await expect(page.locator('.workspace-tab-menu-list')).toContainText('project-9');
   await page.locator('.workspace-tab-menu-list').getByText('project-1', { exact: true }).click();
-  await expect(page.locator('.workspace-tab').first()).toContainText('project-1');
+  await expect(page.getByRole('tab', { name: 'project-1', exact: true })).toBeInViewport({
+    ratio: 0.99
+  });
+  await expect(page.locator('.workspace-tab').first()).toContainText('project-9');
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('button', { name: '向右浏览工作区标签' })).toBeHidden();

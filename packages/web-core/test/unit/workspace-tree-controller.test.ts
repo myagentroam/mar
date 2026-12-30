@@ -296,12 +296,12 @@ describe('Public Workspace tree controller', () => {
     };
     f.workspaceTabSession.mockReturnValue('unloaded');
     await f.controller.openWorkspaceTab(tab);
-    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, false, 'front');
+    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, false, 'preserve');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledWith('unloaded');
     f.selectedWorkspaceId.value = 'workspace-1';
     f.workspaceTabSession.mockReturnValue(undefined);
     await f.controller.openWorkspaceTab(tab);
-    expect(f.activateWorkspace).toHaveBeenLastCalledWith(tab, true, 'front');
+    expect(f.activateWorkspace).toHaveBeenLastCalledWith(tab, true, 'preserve');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledTimes(1);
     await f.controller.activateWorkspaceTab(tab);
     expect(f.workspaceTabSession).toHaveBeenCalledTimes(2);
@@ -339,7 +339,7 @@ describe('Public Workspace tree controller', () => {
     f.hasAsideSession.mockReturnValue(true);
     await f.controller.openWorkspaceTab(tab);
     expect(f.hasAsideSession).toHaveBeenCalledWith(tab, 'unread');
-    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, 'behind-aside', 'front');
+    expect(f.activateWorkspace).toHaveBeenCalledWith(tab, 'behind-aside', 'preserve');
     expect(f.openWorkspaceTabSession).toHaveBeenCalledWith('unread');
   });
 

@@ -395,27 +395,12 @@ function handlePointerCancel(event: PointerEvent): void {
   resetPointerInteraction();
 }
 
-function commitActivation(tab: WorkbenchTab): void {
-  const focused = document.activeElement;
-  emit('activate', tab);
-  // Moving a keyed tab can blur its button. Never override focus assigned by navigation.
-  if (
-    focused instanceof HTMLElement &&
-    focused.closest('[data-tab-id]')?.getAttribute('data-tab-id') === tab.id
-  ) {
-    void nextTick(() => {
-      if (document.activeElement === document.body && focused.isConnected)
-        focused.focus({ preventScroll: true });
-    });
-  }
-}
-
 function activate(tab: WorkbenchTab): void {
   if (suppressActivation.value) return;
   cancelPending?.();
   if (tab.id === props.activeTabId || document.hidden) {
     if (tab.id === props.activeTabId) scrollTabIntoView(tab.id);
-    commitActivation(tab);
+    emit('activate', tab);
     return;
   }
 
@@ -438,7 +423,7 @@ function activate(tab: WorkbenchTab): void {
   function commit() {
     const current = props.tabs.find((candidate) => candidate.id === id);
     cancel();
-    if (current) commitActivation(current);
+    if (current) emit('activate', current);
   }
   cancelPending = cancel;
   const options = { capture: true, signal: controller.signal };

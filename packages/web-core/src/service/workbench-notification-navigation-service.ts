@@ -70,7 +70,7 @@ export function createWorkbenchTargetNavigation(input: {
   readonly sessions: Readonly<Ref<readonly Session[]>>;
   readonly selectView: (view: WorkbenchView) => void;
   readonly applyWebUpdate: () => Promise<void>;
-  readonly closeMobileSidebar: () => void;
+  readonly reuseWorkspace: (target: WorkspaceTarget) => void;
   readonly selectWorkspace: (
     target: WorkspaceTarget,
     restoreSession?: import('./workbench-workspace-selection-service.js').WorkspaceSessionRestoration
@@ -100,7 +100,7 @@ export function createWorkbenchTargetNavigation(input: {
     sessions,
     selectView,
     applyWebUpdate,
-    closeMobileSidebar,
+    reuseWorkspace,
     selectWorkspace,
     syncWorkspaceSessions,
     openConversationTarget,
@@ -229,7 +229,7 @@ export function createWorkbenchTargetNavigation(input: {
             current?.nodeId === workspace.nodeId &&
             current.workspaceId === workspace.workspaceId
           ) {
-            closeMobileSidebar();
+            reuseWorkspace(workspace);
             groupRevision = workspaceSessionDiscovery.groupSelectionRevision();
             paneRevision = input.selection().currentNavigationRevision();
             return true;
