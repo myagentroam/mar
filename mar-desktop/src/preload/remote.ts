@@ -27,7 +27,9 @@ if (process.isMainFrame) {
           ? `html { box-sizing: border-box !important; padding-top: 32px !important; }
         html::before { content: ''; position: fixed; inset: 0 0 auto; height: 32px;
           right: ${inset + 68}px; -webkit-app-region: drag; z-index: 2147483647; }
-        body:has(> #mar-bootstrap, > #app > .console-shell) { contain: layout !important; }
+        /* A contained body would make the fixed loader follow stale restore bounds. */
+        body > #mar-bootstrap { top: 32px !important; }
+        body:has(> #app > .console-shell):not(:has(> #mar-bootstrap)) { contain: layout !important; }
         /* Console sets a full-viewport body minimum before the shell mounts. */
         body, .console-shell { height: calc(100dvh - 32px) !important; min-height: 0 !important; }
         @media (max-width: 767px) {

@@ -117,9 +117,20 @@ export function preferences() {
       if (bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger))
         place(bounds);
       else if (main) place(win.getBounds());
+      let placement: Promise<void> | undefined;
       if (previous?.maximized) {
         if (process.platform === 'win32' && !win.isVisible())
-          restoreMaximized(win, () => screen.getDisplayMatching(win.getBounds()).scaleFactor, main);
+          placement = restoreMaximized(
+            win,
+            () => screen.getDisplayMatching(win.getBounds()).scaleFactor,
+            main,
+            () => {
+              const { workArea } = screen.getDisplayMatching(win.getBounds());
+              const [width, height] = win.getContentSize();
+              // Allow for the native resize border and fractional DIP rounding.
+              return width >= workArea.width - 2 && height >= workArea.height - 2;
+            }
+          );
         else if (win.isVisible()) win.maximize();
         else win.once('show', () => win.maximize());
       }
@@ -148,7 +159,7 @@ export function preferences() {
         screen.off('display-removed', adjust);
         screen.off('display-metrics-changed', adjust);
       });
-      return capture;
+      return placement;
     }
   };
 }

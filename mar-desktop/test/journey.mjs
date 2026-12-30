@@ -1343,7 +1343,7 @@ test(
         res.setHeader('cache-control', 'no-cache');
         res.setHeader('content-type', 'text/html');
         res.end(
-          '<title>Self signed</title><form data-desktop-login><input name="username"><input type="password" name="password"></form><script src="/assets/console-12345678.js"></script><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
+          '<title>Self signed</title><script>window.firstSize=[innerWidth*devicePixelRatio,innerHeight*devicePixelRatio]</script><form data-desktop-login><input name="username"><input type="password" name="password"></form><script src="/assets/console-12345678.js"></script><a href="/file">Save</a><a href="/slow" id="slow">Slow</a>'
         );
       }
     );
@@ -1529,7 +1529,7 @@ test(
     }
     const remove = /Remove from list|移除记录/;
     await expect(downloads.locator('article[data-state=progressing] button')).toHaveCount(1);
-    await downloads.getByRole('button', { name: remove }).click();
+    await downloads.getByRole('button', { name: /Clear history|清空记录/ }).click();
     await expect(downloads.locator('article[data-state=completed]')).toHaveCount(0);
     assert.equal(await readFile(join(temp, 'result.txt'), 'utf8'), 'original');
     assert.equal(await readFile(join(temp, 'result (1).txt'), 'utf8'), 'sample');
@@ -1682,6 +1682,14 @@ test(
         )
       )
       .toBeCloseTo(0.9);
+    if (process.platform === 'win32') {
+      await client.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize());
+      await expect
+        .poll(() =>
+          client.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())
+        )
+        .toBe(true);
+    }
     await client.close();
     // Start a fresh native process without a debugger attaching mid-navigation.
     const probe = join(temp, 'restart.cjs');
@@ -1700,11 +1708,15 @@ test(
       probe,
       `
       const {app,dialog}=require('electron');
+      // Fail instead of leaving Electron's native exception dialog open in CI.
+      process.on('uncaughtException',error=>{console.error(error);app.exit(8)});
       dialog.showMessageBoxSync=()=>0;
       app.on('web-contents-created',(_,web)=>web.on('did-finish-load',async()=>{
         if(web.getURL().endsWith('#downloads')) {
           const automatic=await web.executeJavaScript('window.localDesktop.init().then(s=>s.useDownloadsFolder)');
           if(automatic!==false)return app.exit(4);
+          const entries=await web.executeJavaScript('window.localDesktop.init().then(s=>s.entries)');
+          if(entries.length!==1 || entries[0].name!=='interrupted.txt' || entries[0].state!=='interrupted' || 'path' in entries[0])return app.exit(6);
           require('node:fs').writeFileSync(${JSON.stringify(displayed)},'shown');
           return app.quit();
         }
@@ -1714,6 +1726,11 @@ test(
         const delivered=await web.executeJavaScript(${JSON.stringify('(' + verifyDisplay.toString() + ')()')});
         if(!delivered)return app.exit(2);
         const win=require('electron').BrowserWindow.fromWebContents(web);
+        if (process.platform==='win32') {
+          const factor=require('electron').screen.getDisplayMatching(win.getBounds()).scaleFactor;
+          const first=await web.executeJavaScript('window.firstSize');
+          if(!win.isMaximized() || win.getContentSize().some((n,i)=>Math.abs(first[i]-n*factor)>2*factor))return app.exit(7);
+        }
         const open=()=>web.executeJavaScript('window.marDesktop.showDownloads()');
         if(win.isFocused())open();
         else {

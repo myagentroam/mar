@@ -198,6 +198,8 @@ export function localPages(
         view.setBorderRadius(10);
         layout();
         web.ipc.on('local:height', (_, h: number) => {
+          // ResizeObserver can report the restored rows after the owner has already closed.
+          if (list !== web || parent.isDestroyed() || web.isDestroyed()) return;
           height = Math.min(maxHeight, h);
           measured = true;
           if (attached) layout();

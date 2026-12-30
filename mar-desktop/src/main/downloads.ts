@@ -1,6 +1,7 @@
 import { app, shell, type Session, type DownloadItem, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
+import type { downloadHistory } from './download-history.ts';
 import { stageDownload } from './download-path.ts';
 import type { Entry, DownloadStatus } from '../download-entry.ts';
 
@@ -21,19 +22,18 @@ export function downloads(
   session: Session,
   changed: () => void,
   notify: (status: DownloadStatus) => void,
-  prefs: { readonly useDownloadsFolder: boolean }
+  prefs: { readonly useDownloadsFolder: boolean },
+  history: ReturnType<typeof downloadHistory>,
+  key: string
 ) {
-  const tasks = new Map<
-    number,
-    { entry: Entry; source: number; item?: DownloadItem; path?: string }
-  >();
+  const tasks = new Map<number, { entry: Entry; source: number; item: DownloadItem }>();
   const pending = new Map<DownloadItem, number>();
-  let next = 1;
+  const finished = (id: number) => history.list(key).find((record) => record.entry.id === id);
   let active = 0,
     failed = false;
   const status = () => ({ active: active > 0, failed });
   function start(_: Electron.Event, item: DownloadItem, source: WebContents) {
-    const id = next++;
+    const id = history.nextId();
     const entry: Entry = {
       id,
       name: basename(item.getFilename()),
@@ -83,8 +83,8 @@ export function downloads(
       entry.state = state;
       entry.received = item.getReceivedBytes();
       if (path) entry.name = basename(path);
-      tasks.set(id, { entry, source: origin, path });
-      changed();
+      tasks.delete(id);
+      history.finish(key, entry, path);
     });
   }
   session.on('will-download', start);
@@ -95,18 +95,19 @@ export function downloads(
       failed = false;
       notify(status());
     },
-    entries: () => Array.from(tasks.values(), (t) => t.entry),
+    entries: () => [...history.list(key), ...tasks.values()].map((t) => t.entry),
     // Pending saves still belong to the initiating window even before the indicator lights up.
     busy: (id?: number) =>
       (id === undefined ? pending.size > 0 : Array.from(pending.values()).includes(id)) ||
-      Array.from(tasks.values()).some((t) => t.item && (id === undefined || t.source === id)),
+      Array.from(tasks.values()).some((t) => id === undefined || t.source === id),
     async icon(id: number) {
-      const task = tasks.get(id);
+      const record = finished(id);
+      const task = record ?? tasks.get(id);
       if (!task) return;
       // Ask the OS for the file association before saving, then use the final icon after rename.
       const extension = extname(task.entry.name);
       const path =
-        task.path ??
+        record?.path ??
         join(
           app.getPath('temp'),
           'mar-download' + (/^\.[a-z0-9]+$/i.test(extension) ? extension : '')
@@ -120,17 +121,15 @@ export function downloads(
     },
     action(id: number, action: string) {
       const task = tasks.get(id);
-      if (action === 'removeRecord' && task && !task.item) {
-        tasks.delete(id);
-        changed();
-        return true;
-      }
+      if (action === 'clearHistory') return history.remove(key);
+      if (action === 'removeRecord' && Number.isSafeInteger(id)) return history.remove(key, id);
       if (action === 'cancel' && task?.item) {
         task.item.cancel();
         return true;
       }
-      if (action === 'reveal' && task?.path && existsSync(task.path)) {
-        shell.showItemInFolder(task.path);
+      const path = finished(id)?.path;
+      if (action === 'reveal' && path && existsSync(path)) {
+        shell.showItemInFolder(path);
         return true;
       }
       return false;
@@ -142,7 +141,7 @@ export function downloads(
       pending.clear();
       tasks.clear();
       for (const item of waiting) item.cancel();
-      for (const task of running) task.item?.cancel();
+      for (const task of running) task.item.cancel();
     }
   };
 }

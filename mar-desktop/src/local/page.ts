@@ -268,6 +268,24 @@ async function start() {
   if (location.hash === '#downloads') {
     const heading = main.querySelector('h1')!;
     heading.textContent = t.downloads;
+    const hasHistory = shallowRef(false);
+    const actions = document.createElement('span');
+    heading.append(actions);
+    createApp(() =>
+      hasHistory.value
+        ? h(
+            MarButton,
+            {
+              text: true,
+              class: 'mar-text-action',
+              onClick: async () => {
+                status.textContent = (await host.action(0, 'clearHistory')) ? '' : t.error;
+              }
+            },
+            () => t.clearHistory
+          )
+        : null
+    ).mount(actions);
     document.title = t.downloads;
     main.classList.add('downloads');
     const section = document.querySelector('section')!;
@@ -286,6 +304,7 @@ async function start() {
       })
     ).mount(preference);
     function render({ entries }: LocalState) {
+      hasHistory.value = entries.some((entry) => entry.state !== 'progressing');
       const visible = new Set(entries.map((entry) => 'task-' + entry.id));
       for (const row of section.querySelectorAll('article')) if (!visible.has(row.id)) row.remove();
       if (!entries.length) section.textContent = t.empty;

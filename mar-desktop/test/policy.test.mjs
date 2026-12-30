@@ -127,12 +127,13 @@ test('only workbench bounds use the desktop minimum, clipped to the available di
 
 import { EventEmitter } from 'node:events';
 import { restoreMaximized } from '../src/main/restore-maximized.ts';
-test('maximized restoration waits for a matching frame and releases stalled or closed windows', (t) => {
+test('maximized restoration waits for a matching frame and releases stalled or closed windows', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   function windowFixture(failSubscription = false, workbench = false) {
     const calls = [];
     let paint;
     let closed = false;
+    let size = workbench && !failSubscription ? [1453, 865] : [1920, 1032];
     const win = Object.assign(new EventEmitter(), {
       webContents: {
         ipc: new EventEmitter(),
@@ -152,20 +153,38 @@ test('maximized restoration waits for a matching frame and releases stalled or c
       },
       setOpacity: (value) => calls.push(value),
       isDestroyed: () => closed,
+      isVisible: () => false,
+      show() {
+        win.emit('show');
+      },
       maximize: () => calls.push('maximize'),
       isMaximized() {
         assert.equal(closed, false);
         return true;
       },
-      getContentSize: () => [1920, 1032]
+      getContentSize: () => size
     });
-    restoreMaximized(win, () => 2, workbench);
-    assert.deepEqual(calls, [0]);
-    win.emit('show');
+    const placement = restoreMaximized(
+      win,
+      () => 2,
+      workbench,
+      () => size[0] >= 1920 && size[1] >= 1032
+    );
+    // The first navigation must never start in the saved normal-size viewport.
+    if (workbench) assert.deepEqual(calls, [0, 'maximize']);
+    else {
+      assert.deepEqual(calls, [0]);
+      win.emit('show');
+    }
     return {
       calls,
+      placement,
       layout(width, height, senderFrame = win.webContents.mainFrame) {
         win.webContents.ipc.emit('desktop:painted', { senderFrame }, width, height);
+      },
+      resize(width, height) {
+        size = [width, height];
+        win.emit('resize');
       },
       paint: (width, height) => paint({ getSize: () => ({ width, height }) }),
       close() {
@@ -177,16 +196,61 @@ test('maximized restoration waits for a matching frame and releases stalled or c
   assert.deepEqual(windowFixture(true).calls, [0, 'maximize', 1]);
   const withoutCapture = windowFixture(true, true);
   assert.deepEqual(withoutCapture.calls, [0, 'maximize']);
+  withoutCapture.layout();
   withoutCapture.layout(3840, 2064);
   assert.deepEqual(withoutCapture.calls, [0, 'maximize', 1]);
   // The compositor can already cover the monitor while the page still uses its normal bounds.
   const main = windowFixture(false, true);
-  main.paint(3840, 2064);
+  let navigated = false;
+  main.placement.then(() => {
+    navigated = true;
+  });
+  await Promise.resolve();
+  assert.equal(navigated, false);
+  main.resize(1920, 865);
+  await Promise.resolve();
+  assert.equal(navigated, false);
+  main.resize(1920, 1032);
+  await Promise.resolve();
+  assert.equal(navigated, true);
+  main.layout(3840, 2064);
+  t.mock.timers.tick(600);
+  assert.deepEqual(main.calls, [0, 'maximize']);
+  main.layout();
   main.layout(2916, 1730);
   main.layout(3840, 2064, {});
   assert.deepEqual(main.calls, [0, 'maximize']);
   main.layout(3840, 2064);
-  assert.deepEqual(main.calls, [0, 'maximize', 1, 'end']);
+  assert.deepEqual(main.calls, [0, 'maximize', 1]);
+  const resized = windowFixture(true, true);
+  resized.layout();
+  resized.resize(1600, 900);
+  resized.layout(3840, 2064);
+  assert.deepEqual(resized.calls, [0, 'maximize']);
+  resized.layout(3200, 1800);
+  assert.deepEqual(resized.calls, [0, 'maximize', 1]);
+  // Native placement may time out. The document must still get its own paint gate.
+  const late = windowFixture(false, true);
+  let released = false;
+  late.placement.then(() => {
+    released = true;
+  });
+  t.mock.timers.tick(500);
+  await Promise.resolve();
+  assert.equal(released, true);
+  assert.deepEqual(late.calls, [0, 'maximize']);
+  late.resize(1920, 1032);
+  late.layout();
+  late.layout(3840, 2064);
+  assert.deepEqual(late.calls, [0, 'maximize', 1]);
+  const stalledMain = windowFixture(false, true);
+  const closedMain = windowFixture(false, true);
+  closedMain.close();
+  t.mock.timers.tick(500);
+  assert.deepEqual(stalledMain.calls, [0, 'maximize']);
+  t.mock.timers.tick(2000);
+  assert.deepEqual(stalledMain.calls, [0, 'maximize', 1]);
+  assert.deepEqual(closedMain.calls, [0, 'maximize']);
   const visible = windowFixture();
   visible.paint(3132, 1970);
   visible.paint(3840, 1970);

@@ -614,6 +614,30 @@ test('Windows bootstrap fits below the caption and fused bars follow the workben
   await page.evaluate(() => window.restore(1920 * devicePixelRatio, 1032 * devicePixelRatio));
   await page.setViewportSize({ width: 1920, height: 1032 });
   await expect.poll(() => page.evaluate(() => window.painted)).toEqual([3360, 1806]);
+  // Reproduce a restored body narrower than the maximized viewport.
+  await page.evaluate(() => {
+    document.body.style.width = '1453px';
+  });
+  assert.equal(
+    await page.locator('.mar-bootstrap__stage').evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return r.x + r.width / 2;
+    }),
+    960
+  );
+  await page.evaluate(() => document.body.style.removeProperty('width'));
+  // Chromium can expose the new viewport while the HTML loading layer is still constrained.
+  await page.evaluate(async () => {
+    window.painted = undefined;
+    const layer = document.getElementById('mar-bootstrap');
+    layer.style.width = '1453px';
+    layer.style.height = '865px';
+    window.restore(1920 * devicePixelRatio, 1032 * devicePixelRatio);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await page.evaluate(() => window.painted), undefined);
+  await page.evaluate(() => document.getElementById('mar-bootstrap').removeAttribute('style'));
+  await expect.poll(() => page.evaluate(() => window.painted)).toEqual([3360, 1806]);
   // A zoom change can invalidate the first matching viewport before the next paint.
   const stale = await page.evaluate(async () => {
     const original = Object.getOwnPropertyDescriptor(window, 'innerWidth');

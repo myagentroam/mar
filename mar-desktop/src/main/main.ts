@@ -8,6 +8,7 @@ import {
   dialog,
   Menu,
   Notification,
+  powerMonitor,
   session,
   shell,
   type WebContents
@@ -28,6 +29,7 @@ import {
   configureTransport
 } from './navigation.ts';
 import { preferences } from './preferences.ts';
+import { downloadHistory } from './download-history.ts';
 import { downloads } from './downloads.ts';
 import { reloadShortcut } from './workbench-controls.ts';
 import { nativeNotifications } from './native-notifications.ts';
@@ -76,6 +78,12 @@ function start() {
     prefs
   );
   const { local, update } = pages;
+  const history = downloadHistory(join(app.getPath('userData'), 'downloads.json'), update);
+  powerMonitor.on('resume', history.resume);
+  app.once('will-quit', () => {
+    powerMonitor.off('resume', history.resume);
+    history.dispose();
+  });
   function publishAppearance(value?: Palette) {
     colors = value;
     if (main) updateMenuPalette(main.win, value);
@@ -231,7 +239,9 @@ function start() {
         main?.actions.downloads(status);
         publishDownloads(status);
       },
-      prefs
+      prefs,
+      history,
+      key
     );
     const frame = (main = createFrame(address, ses, prefs, {
       locale,
@@ -243,7 +253,7 @@ function start() {
     const grant = prefs.notifications(key);
     permissions(ses, address, pages.askNotifications, web, grant);
     if (process.platform === 'win32') nativeNotifications(win, address, grant, Notification);
-    prefs.track(win, key + 'main', true);
+    const placement = prefs.track(win, key + 'main', true);
     attach(win, web, key);
     function connectionFailed() {
       if (main !== frame || closing || win.isDestroyed()) return;
@@ -324,11 +334,17 @@ function start() {
     const clearConnectionTimer = () => clearTimeout(timeout);
     web.once('did-navigate', clearConnectionTimer);
     win.once('closed', clearConnectionTimer);
-    showAfterPaint(win, web);
+    // A restored Windows workbench already owns its first-paint gate.
+    if (!placement) showAfterPaint(win, web);
     pages.setup?.close();
-    void win.loadURL(address).catch((error) => {
-      if (error.code !== 'ERR_ABORTED') connectionFailed();
-    });
+    function navigate() {
+      if (main !== frame || closing || win.isDestroyed()) return;
+      void win.loadURL(address).catch((error) => {
+        if (error.code !== 'ERR_ABORTED') connectionFailed();
+      });
+    }
+    if (placement) void placement.then(navigate);
+    else navigate();
   }
   Menu.setApplicationMenu(null);
   app.on('before-quit', (event) => {
