@@ -63,7 +63,8 @@ export function guardNavigation(
   contents: WebContents,
   address: string,
   t: Messages,
-  child: (win: BrowserWindow, kind: string) => void
+  child: (win: BrowserWindow, kind: string) => void,
+  keyboardChanged?: (active: boolean) => void
 ) {
   const allowed = (url: string) =>
     inside(address, url) || url.startsWith('https://') || url === 'about:blank';
@@ -173,7 +174,10 @@ export function guardNavigation(
     }
     const remote = win.webContents;
     if (consoleWindows.get(remote) === 'remote') {
-      const revoke = () => keyboardDocuments.delete(remote);
+      const revoke = () => {
+        if (keyboardDocuments.delete(remote)) keyboardChanged?.(false);
+      };
+      win.once('closed', revoke);
       win.on('blur', revoke);
       remote.on('did-start-navigation', (event) => {
         if (event.isMainFrame) revoke();
@@ -198,6 +202,7 @@ export function guardNavigation(
         )
           return false;
         keyboardDocuments.set(remote, { url: frame.url, fullscreen: fullscreen === true });
+        keyboardChanged?.(true);
         return true;
       });
     }

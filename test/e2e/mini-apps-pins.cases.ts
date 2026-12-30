@@ -63,6 +63,144 @@ async function withPinnedWidgets(
     }
   }
 }
+test('MAR application shortcut follows the selected entry and survives a reload', async ({
+  page,
+  owner
+}) => {
+  await withPinnedWidgets(page, owner, ['Keyboard sample', 'Another sample'], async () => {
+    await page
+      .locator('.activity-rail')
+      .getByRole('button', { name: 'MAR 应用', exact: true })
+      .click();
+    await page
+      .locator('.mini-app-launcher .mini-app-tile')
+      .filter({ hasText: 'Keyboard sample' })
+      .first()
+      .click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '设置快捷键' }).click();
+    const row = page.getByRole('group', { name: 'Keyboard sample' });
+    await row.getByRole('button', { name: '设置快捷键' }).click();
+    await page.keyboard.press('Control+Shift+F');
+    await expect(row.getByRole('alert')).toBeVisible();
+    await page.keyboard.press('Control+Alt+N');
+    await row.getByRole('button', { name: '保存' }).click();
+    await expect(row.getByRole('status')).toContainText('Ctrl+Alt+N');
+    const second = page.getByRole('group', { name: 'Another sample' });
+    await second.getByRole('button', { name: '设置快捷键' }).click();
+    await page.keyboard.press('Escape');
+    await expect(second.getByRole('button', { name: '保存' })).toHaveCount(0);
+    await second.getByRole('button', { name: '设置快捷键' }).click();
+    await page.keyboard.press('Control+Alt+N');
+    await second.getByRole('button', { name: '保存' }).click();
+    await expect(second.getByRole('alert')).toContainText('Keyboard sample');
+    await second.getByRole('button', { name: '取消' }).click();
+    await page.reload();
+    await page.getByRole('button', { name: '快捷键', exact: true }).click();
+    await expect(row.getByRole('status')).toContainText('Ctrl+Alt+N');
+    await page.keyboard.press('Control+Alt+N');
+    await expect(page.frameLocator('.mini-app-widget iframe').locator('body')).toHaveText(
+      'Keyboard sample'
+    );
+    await page.locator('.mini-app-widget').getByRole('button', { name: '关闭' }).click();
+    await row.getByText('独立打开').click();
+    await row.getByRole('button', { name: '保存' }).click();
+    const opened = page.context().waitForEvent('page');
+    await page.keyboard.press('Control+Alt+N');
+    const child = await opened;
+    await expect(child).toHaveURL(/\/apps\/[^/]+\/$/);
+    expect(await child.evaluate(() => window.opener === null)).toBe(true);
+    await child.close();
+    const peer = await page.context().newPage();
+    await peer.goto(owner.origin + '/console');
+    await peer.locator('.activity-rail').getByRole('button', { name: '设置', exact: true }).click();
+    await peer.getByRole('button', { name: '快捷键', exact: true }).click();
+    const mirrored = peer.getByRole('group', { name: 'Keyboard sample' }).getByRole('status');
+    await expect(mirrored).toContainText('Ctrl+Alt+N');
+    await row.getByRole('button', { name: '清除' }).click();
+    await expect(mirrored).toContainText('未设置');
+    await peer.close();
+    await expect(row.getByRole('status')).toContainText('未设置');
+  });
+});
+test('MAR application shortcut bootstrap suspends the desktop until identity is known', async ({
+  page,
+  owner
+}) => {
+  await page.addInitScript(() => {
+    const events: string[] = [];
+    let notify!: (state: unknown) => void;
+    Object.assign(window, {
+      shortcutEvents: events,
+      marDesktop: {
+        version: 1,
+        platform: 'win32',
+        appearance() {},
+        overlay() {},
+        appShortcuts: {
+          version: 1,
+          watch(callback: (state: unknown) => void) {
+            notify = callback;
+            return () => {};
+          },
+          async send(request: {
+            owner?: string;
+            id?: string;
+            action: string;
+            account?: string;
+            locked?: boolean;
+            ready?: boolean;
+          }) {
+            if (request.action === 'bind') {
+              events.push(request.account ? 'identified' : request.locked ? 'suspended' : 'logout');
+              if (request.account)
+                return {
+                  owner: request.account + ':test',
+                  bindings: {},
+                  active: [],
+                  windows: [],
+                  paused: true
+                };
+            } else if (request.action === 'sync' && request.ready) events.push('ready');
+            if (request.action === 'save' || request.action === 'retry') {
+              events.push(request.action);
+              notify({
+                owner: request.owner,
+                bindings: { [request.id!]: { key: 'Ctrl+Alt+N', separate: true } },
+                windows: [],
+                active: request.action === 'retry' ? [request.id] : [],
+                paused: false
+              });
+            }
+            return 'ok';
+          }
+        }
+      }
+    });
+  });
+  await withPinnedWidgets(page, owner, ['Identity sample'], async () => {
+    const events = () =>
+      page.evaluate(() => (window as Window & { shortcutEvents?: string[] }).shortcutEvents ?? []);
+    await expect.poll(events).toContain('ready');
+    expect(await events()).not.toContain('logout');
+    await page.reload();
+    await expect.poll(events).toContain('ready');
+    expect(await events()).not.toContain('logout');
+    await page.locator('.activity-rail').getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '快捷键', exact: true }).click();
+    const row = page.getByRole('group', { name: 'Identity sample' });
+    await row.getByRole('button', { name: '设置快捷键' }).click();
+    await page.keyboard.press('Control+Alt+N');
+    await row.getByText('独立打开').click();
+    await row.getByRole('button', { name: '保存' }).click();
+    await expect(row.getByRole('status')).toContainText('将自动重试');
+    await row.getByRole('button', { name: '重试' }).click();
+    await expect(row.getByRole('status')).toContainText('全局已生效');
+    expect((await events()).filter((x) => x === 'save' || x === 'retry')).toEqual([
+      'save',
+      'retry'
+    ]);
+  });
+});
 test('Widget LRU preserves three documents and evicts only the least recently used one', async ({
   page,
   owner

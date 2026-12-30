@@ -78,6 +78,9 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   let generation = 0;
   const extensions = createExtensionCatalog(reconcile);
   const synced = ref(false);
+  // A retained list can render offline, but cannot reactivate native shortcuts.
+  const fresh = ref(false);
+  let transport = 0;
   let account = '';
   let consent = new AbortController();
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -91,6 +94,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     needsDirectory = false;
     pendingWrites.value = 0;
     pendingPreferences.value = new Set();
+    fresh.value = false;
     synced.value = false;
     records.value = [];
     directory.value = [];
@@ -122,6 +126,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     clearTimeout(retry);
     const start = extensions.baseline();
     const current = ++generation;
+    const connection = transport;
     loading.value = mode !== 'background';
     let listReceived = false;
     try {
@@ -149,6 +154,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
       listReceived = true;
       records.value = response.items;
       synced.value = true;
+      fresh.value = connection === transport;
       extensions.restrict(visible);
       const lookups = await Promise.allSettled(
         extensions.selected.value.map(async (target) => {
@@ -256,6 +262,11 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     bind,
     extensions,
     synced,
+    fresh,
+    disconnected() {
+      transport++;
+      fresh.value = false;
+    },
     live: createMiniAppLiveClient(reconcile),
     previewGeneration,
     apps,

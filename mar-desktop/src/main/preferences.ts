@@ -11,6 +11,7 @@ interface Placement {
 export function preferences() {
   const path = join(app.getPath('userData'), 'windows.json');
   let data: {
+    closeToTray?: boolean;
     zoom?: number;
     useDownloadsFolder?: boolean;
     notificationGrants?: Record<string, true>;
@@ -39,6 +40,13 @@ export function preferences() {
   const areas = () => screen.getAllDisplays().map((d) => d.workArea);
   return {
     address: data.address,
+    get closeToTray() {
+      return data.closeToTray === true;
+    },
+    set closeToTray(value: boolean) {
+      data.closeToTray = value;
+      save();
+    },
     get zoom() {
       const value = data.zoom;
       return value && value >= 80 && value <= 150 && value % 10 === 0 ? value : 100;

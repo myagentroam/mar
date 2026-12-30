@@ -1,5 +1,10 @@
 export const messages = {
   'en-US': {
+    confirmKey: 'Allow this app to use a Windows global shortcut?',
+    trayOn: 'Close to tray: On',
+    trayOff: 'Close to tray: Off',
+    restore: 'Show workbench',
+    trayError: 'Unable to create the tray icon.',
     more: 'More',
     undo: 'Undo',
     redo: 'Redo',
@@ -53,6 +58,11 @@ export const messages = {
     error: 'Could not complete the operation.'
   },
   'zh-CN': {
+    confirmKey: '允许此应用使用 Windows 全局快捷键？',
+    trayOn: '关闭到托盘：开',
+    trayOff: '关闭到托盘：关',
+    restore: '显示工作台',
+    trayError: '无法创建托盘图标。',
     more: '更多',
     undo: '撤销',
     redo: '重做',

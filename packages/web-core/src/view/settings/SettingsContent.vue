@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppShortcutSettings from '../mini-apps/AppShortcutSettings.vue';
 import ManagementReadFailure from './ManagementReadFailure.vue';
 import { desktopVersionLabel, desktopHost } from '../../service/desktop-host.js';
 import { useMessageBoxSignal } from '../../service/message-box-lifetime.js';
@@ -540,6 +541,7 @@ async function confirmLogout(): Promise<void> {
         {{ translate('generated.settingsContent.theFollowingShortcutsAreAvailableInThe') }}
       </p>
       <p class="account-summary">{{ translate('keyboardShortcuts.platformHint') }}</p>
+      <AppShortcutSettings />
       <section class="shortcut-group" aria-labelledby="shortcut-workspace">
         <h3 id="shortcut-workspace">{{ translate('shortcutGroups.workspace') }}</h3>
         <dl class="shortcut-list">

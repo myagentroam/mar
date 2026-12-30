@@ -20,7 +20,8 @@ export function installBridge(
   ) => void,
   publish: (colors?: Palette) => void,
   showDownloads: (anchor?: Anchor) => void,
-  showNodes: () => void
+  showNodes: () => void,
+  shortcuts: ReturnType<typeof import('./app-shortcuts.ts').appShortcuts>
 ) {
   function allowed(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
     const { main, address } = current();
@@ -31,6 +32,12 @@ export function installBridge(
     )
       return main;
   }
+  ipcMain.handle('desktop:app-keys', (event, request) => {
+    const frame = allowed(event);
+    return frame
+      ? shortcuts.receive(frame.win, current().address, request).catch(() => 'failed')
+      : 'failed';
+  });
   ipcMain.handle('desktop:login', async (e, action, username, password) => {
     const frame = allowed(e);
     if (!frame) return;

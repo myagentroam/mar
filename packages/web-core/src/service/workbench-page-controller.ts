@@ -1,3 +1,4 @@
+import { installAppShortcuts } from './mini-apps/app-shortcuts.js';
 import { useInitialPalette } from './mini-apps/extension-host.js';
 import { useStandaloneFileTheme } from './mini-apps/standalone-file-theme.js';
 import { workspaceHtmlSite } from './html-preview-site.js';
@@ -283,6 +284,7 @@ export function createWorkbenchPageController<
   const workbenchHttpService = baseState.http;
   provide(WORKBENCH_HTTP_KEY, workbenchHttpService);
   const miniApps = createMiniAppCatalogService(workbenchHttpService);
+  let resyncApps = false;
   provide(MINI_APP_CATALOG, miniApps);
 
   const { request, renewCsrfToken } = workbenchHttpService;
@@ -505,7 +507,6 @@ export function createWorkbenchPageController<
       asidePaneController.restoreVisibleWatch();
     },
     onConnectionRestored: () => {
-      miniApps.live.resync();
       // A browser can miss both terminal events and a Node replacement while offline.
       conversationWorkspace.clearActivity();
       if (view.value !== 'conversations') {
@@ -519,6 +520,8 @@ export function createWorkbenchPageController<
       recoverVisibleNotifications();
     },
     onDisconnected: () => {
+      resyncApps = true;
+      miniApps.disconnected();
       browser.disconnected();
       watchCoordinator.current?.pause();
       directTransport.connectionLost();
@@ -526,6 +529,9 @@ export function createWorkbenchPageController<
     onReady: (connectionId, resumed) => {
       // Close the gap between the login snapshot and subscription, including reconnects.
       void refreshServerCapabilities(true);
+      // The first successful open after a failed handshake is not a restored socket.
+      if (resyncApps || workbenchConnectionId.value !== undefined) miniApps.live.resync();
+      resyncApps = false;
       workbenchConnectionId.value = connectionId;
       directTransport.connectionReady(connectionId, resumed);
       browser.controlReady();
@@ -2729,6 +2735,24 @@ export function createWorkbenchPageController<
     uploads: workspaceUploadService,
     automationIndicators
   });
+  if (!standaloneFileMode.value)
+    installAppShortcuts(
+      miniApps,
+      extensionAccount,
+      accountStorage,
+      readyWorkbenchConnectionId,
+      // Only a confirmed logout may discard hidden app windows, not bootstrap or a pending logout.
+      () =>
+        !adminLoaded.value ||
+        adminAuthService.view.authenticationUnknown ||
+        adminAuthService.view.locked ||
+        (adminAuthService.view.signingOut && admin.value.authenticated),
+      (proceed) =>
+        sections.request(() => {
+          contextNavigation.openSettings('shortcuts');
+          proceed();
+        })
+    );
   const extensions = installExtensions(
     miniApps,
     extensionAccount,

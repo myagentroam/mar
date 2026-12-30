@@ -86,6 +86,21 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
   });
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
+    ...(process.platform === 'win32'
+      ? {
+          appShortcuts: {
+            version: 1,
+            send: (intent: unknown) => ipcRenderer.invoke('desktop:app-keys', intent),
+            watch: (callback: (state: unknown) => void) => {
+              const listener = (_: unknown, state: unknown) => callback(state);
+              ipcRenderer.on('desktop:app-state', listener);
+              return () => {
+                ipcRenderer.off('desktop:app-state', listener);
+              };
+            }
+          }
+        }
+      : {}),
     savedLogin: {
       async fill() {
         const form = document.querySelector<HTMLFormElement>('form[data-desktop-login]');

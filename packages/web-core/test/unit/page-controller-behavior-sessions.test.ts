@@ -1204,6 +1204,24 @@ describe('Workbench controller composition behavior', () => {
     expect(showMessage).toHaveBeenCalledWith(translate('webUpdate.checkFailed'), 'error', failure);
     expect(showMessage).not.toHaveBeenCalledWith(translate('webUpdate.upToDate'), 'info');
   });
+  it('revalidates the application directory on first ready after a failed handshake', async () => {
+    controller();
+    await flushComponent();
+    vi.mocked(fetch)
+      .mockClear()
+      .mockImplementation(async () => Response.json({ items: [] }));
+    captured.live!.onDisconnected?.();
+    captured.live!.onReady?.('first', false);
+    await flushComponent();
+    const reads = () =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === '/api/experimental/apps');
+    expect(reads()).toHaveLength(1);
+    captured.live!.onDisconnected?.();
+    captured.live!.onReady?.('second', true);
+    captured.live!.onConnectionRestored?.(true);
+    await flushComponent();
+    expect(reads()).toHaveLength(2);
+  });
   it.each([true, false])(
     'refreshes restored Node state without duplicate workspace Watch (resumed=%s)',
     async (resumed) => {

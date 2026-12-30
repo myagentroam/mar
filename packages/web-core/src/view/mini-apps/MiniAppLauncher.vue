@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAppShortcuts } from '../../service/mini-apps/app-shortcuts.js';
 import { createMobileLayerHistoryService } from '../../service/mobile-layer-history-service.js';
 import { useMiniAppWidgetSize } from '../../service/mini-apps/mini-app-widget-size.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
@@ -45,6 +46,13 @@ const pinTrigger = shallowRef<HTMLElement>();
 let openingFocus: Element | null = null;
 const props = defineProps<{ mobile: boolean; pinSlots: number; userId: string }>();
 const catalog = useMiniAppCatalog();
+const shortcuts = useAppShortcuts();
+if (shortcuts) {
+  shortcuts.widget.value = toggleWidget;
+  onBeforeUnmount(() => {
+    if (shortcuts.widget.value === toggleWidget) shortcuts.widget.value = undefined;
+  });
+}
 const { launchable, pins, loading, error } = catalog;
 const pinOverflow = computed(
   () => props.mobile && props.pinSlots > 0 && pins.value.length > props.pinSlots
@@ -208,7 +216,10 @@ function matchesRelease(widget: Widget) {
 }
 const settings = shallowRef<MiniAppSummary>();
 function menu(app: MiniAppSummary, action: unknown) {
-  if (action === 'settings') {
+  if (action === 'shortcut') {
+    open.value = false;
+    shortcuts?.open(app.appId);
+  } else if (action === 'settings') {
     open.value = false;
     settings.value = app;
   } else if (action === 'details') {
@@ -323,6 +334,9 @@ function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
   )
     return;
   event.preventDefault();
+  toggleWidget(a, pinned ? (event.currentTarget as HTMLElement) : undefined);
+}
+function toggleWidget(a: MiniAppSummary, anchor?: HTMLElement) {
   if (active.value?.appId === a.appId) {
     open.value = false;
     return;
@@ -330,7 +344,7 @@ function select(event: MouseEvent, a: MiniAppSummary, pinned = false) {
   // Capture before the outgoing fade and any pending eviction acknowledgement.
   openingFocus = document.activeElement;
   if (active.value) release();
-  pinTrigger.value = pinned ? (event.currentTarget as HTMLElement) : undefined;
+  pinTrigger.value = anchor;
   deferPopup.value = !open.value;
   active.value = a;
   open.value = true;
@@ -741,6 +755,9 @@ onBeforeUnmount(() => {
             <template #dropdown
               ><MarDropdownMenu>
                 <template v-if="inApps">
+                  <MarDropdownItem v-if="shortcuts" icon="keyboard" command="shortcut">{{
+                    t('keyboardShortcuts.configure')
+                  }}</MarDropdownItem>
                   <MarDropdownItem v-if="app.published?.app" icon="external-link" command="open">{{
                     t('miniApps.open')
                   }}</MarDropdownItem>

@@ -5,6 +5,8 @@ lastUpdated: 2026-12-30
 
 # MAR Mini Apps
 
+To launch an app from the keyboard, right-click its icon and choose **Set shortcut**. See [Keyboard Shortcuts](../reference/keyboard-shortcuts.md#mar-apps) for widgets, standalone pages, Windows global shortcuts and the tray.
+
 Open **MAR Mini Apps** in the desktop activity rail or mobile top bar. Choose a published, enabled app. Apps with a widget open in the workbench. If it has a standalone page, use the arrow beside the title to open the full app. If an app is missing, check its release and enabled status, then ask your organization manager to check access for you or your organization.
 
 When you reopen a widget in the same tab, you can usually pick up where you left off. The workbench keeps up to three recently used widgets open. A widget may reload after a page refresh, an app update, or a long period of inactivity. Save important changes as you go.

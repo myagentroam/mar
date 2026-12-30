@@ -603,7 +603,11 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect.poll(() => popup.evaluate(() => document.hasFocus())).toBe(true);
   await inWorkbench('/popup.html');
   await popup.waitForSelector('[role=menu] button', { timeout: 5000 });
-  await expect(popup.locator('[role=menu] > button')).toHaveText(menuLabels);
+  await expect(popup.locator('[role=menu] > button')).toHaveText(
+    process.platform === 'win32'
+      ? [...menuLabels.slice(0, -1), /Close to tray|关闭到托盘/, menuLabels.at(-1)]
+      : menuLabels
+  );
   await expect(popup.locator('html')).toHaveCSS('overflow', 'clip');
   await expect(popup.getByRole('menu')).toBeInViewport({ ratio: 1 });
   await expect(popup.locator('[role=menu]')).toHaveCSS('background-color', 'rgb(35, 52, 69)');

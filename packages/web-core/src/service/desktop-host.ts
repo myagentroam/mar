@@ -5,7 +5,37 @@ export interface DesktopDownloadStatus {
   failed: boolean;
   event?: 'start' | 'completed';
 }
+export type AppBinding = { key: string; separate: boolean };
+export type AppShortcutSnapshot = {
+  owner: string;
+  bindings: Record<string, AppBinding>;
+  active: string[];
+  windows: string[];
+  paused: boolean;
+};
+export type AppShortcutRequest =
+  | { action: 'bind'; account: string; locked: boolean }
+  | {
+      action: 'sync';
+      owner: string;
+      ready: boolean;
+      apps: { id: string; available: boolean; enabled: boolean; standalone: boolean }[];
+    }
+  | { action: 'save'; owner: string; id: string; binding: AppBinding | null; name: string }
+  | { action: 'record'; owner: string; session: number }
+  | { action: 'show' | 'retry'; owner: string; id: string };
 interface Host {
+  appShortcuts?: {
+    version: 1;
+    send(
+      request: AppShortcutRequest
+    ): Promise<AppShortcutSnapshot | 'ok' | 'failed' | 'denied' | 'busy' | 'stale'>;
+    watch(
+      callback: (
+        state: AppShortcutSnapshot | { owner: string; session: number; key: string }
+      ) => void
+    ): () => void;
+  };
   version: 1;
   desktopVersion?: string;
   savedLogin?: {

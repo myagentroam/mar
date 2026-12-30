@@ -35,6 +35,8 @@ import { reloadShortcut } from './workbench-controls.ts';
 import { nativeNotifications } from './native-notifications.ts';
 import { createFrame } from './frame.ts';
 
+import { appShortcuts } from './app-shortcuts.ts';
+import { workbenchTray } from './workbench-tray.ts';
 // Composition root: only one active server and one owning workbench at a time.
 if (!app.isPackaged)
   app.setPath(
@@ -97,14 +99,26 @@ function start() {
   function showDownloads(anchor?: Anchor) {
     local('downloads', anchor);
   }
+  const shortcuts = appShortcuts(t, (win, placement) => registerChild(win, placement, placement));
+  const restore = () => pages.focus(pages.setup ?? main?.win);
+  const tray = workbenchTray(t, restore, () => stop(() => app.quit()));
+  if (process.platform === 'win32' && prefs.closeToTray && !tray.enable())
+    prefs.closeToTray = false;
+  powerMonitor.on('lock-screen', () => shortcuts.pause('lock', true));
+  powerMonitor.on('unlock-screen', () => shortcuts.pause('lock', false));
+  app.once('will-quit', () => {
+    shortcuts.reset(true);
+    tray.dispose();
+  });
   const publishDownloads = installBridge(
     () => ({ main, address, colors, files }),
     showMenu,
     publishAppearance,
     showDownloads,
-    () => local('nodes')
+    () => local('nodes'),
+    shortcuts
   );
-  app.on('second-instance', () => pages.focus(pages.setup ?? main?.win));
+  app.on('second-instance', restore);
   app.on('window-all-closed', () => app.quit());
   let closing = false,
     afterClose: (() => void) | undefined;
@@ -114,8 +128,14 @@ function start() {
       return;
     }
     if (closing) return;
-    if (pages.busy() && !confirm(t, nodeLabels[locale].leave)) return;
-    if (files?.busy() && !confirm(t, t.active)) return;
+    shortcuts.pause('closing', true);
+    if (
+      (pages.busy() && !confirm(t, nodeLabels[locale].leave)) ||
+      (files?.busy() && !confirm(t, t.active))
+    ) {
+      shortcuts.pause('closing', false);
+      return;
+    }
     closing = true;
     afterClose = next;
     closeNext();
@@ -158,6 +178,22 @@ function start() {
           void shell.openExternal(url).catch(() => dialog.showErrorBox(t.latest, t.browserError));
         }
       },
+      ...(process.platform === 'win32' && main?.win === win
+        ? [
+            {
+              icon: 'node',
+              label: tray.active() ? t.trayOn : t.trayOff,
+              click: () => {
+                if (tray.active()) {
+                  pages.focus(win);
+                  tray.dispose();
+                  prefs.closeToTray = false;
+                } else if (tray.enable()) prefs.closeToTray = true;
+                else dialog.showErrorBox('MAR Desktop', t.trayError);
+              }
+            }
+          ]
+        : []),
       { icon: 'power', label: t.quit, click: () => stop(() => app.quit()) }
     ];
     const controls =
@@ -204,25 +240,32 @@ function start() {
     contextMenu(web, t, () => colors, win);
     bindMenuKey(win, web, web);
     if (main?.win === win) bindMenuKey(win, main.actions.web, web);
-    guardNavigation(web, address, t, (win, kind) => {
-      children.add(win);
-      if (colors || kind === 'file') win.setBackgroundColor(windowBackground(colors));
-      prefs.track(win, key + kind);
-      attach(win, win.webContents, key);
-      win.on('close', (e) => {
-        if (!closing && files?.busy(win.webContents.id) && !confirm(t, t.active))
-          e.preventDefault();
-      });
-      win.once('closed', () => {
-        children.delete(win);
-        if (closing) closeNext();
-      });
-    });
+    guardNavigation(
+      web,
+      address,
+      t,
+      (child, kind) => registerChild(child, key + kind, key, kind),
+      (active) => shortcuts.pause('remote', active)
+    );
     web.on('will-prevent-unload', (event) => {
       if (!event.defaultPrevented) {
         closing = false;
         afterClose = undefined;
+        shortcuts.pause('closing', false);
       }
+    });
+  }
+  function registerChild(win: BrowserWindow, placement: string, key: string, kind = 'app') {
+    children.add(win);
+    if (colors || kind === 'file') win.setBackgroundColor(windowBackground(colors));
+    prefs.track(win, placement);
+    attach(win, win.webContents, key);
+    win.on('close', (e) => {
+      if (!closing && files?.busy(win.webContents.id) && !confirm(t, t.active)) e.preventDefault();
+    });
+    win.once('closed', () => {
+      children.delete(win);
+      if (closing) closeNext();
     });
   }
   function connect(value: string) {
@@ -255,6 +298,12 @@ function start() {
     if (process.platform === 'win32') nativeNotifications(win, address, grant, Notification);
     const placement = prefs.track(win, key + 'main', true);
     attach(win, web, key);
+    win.on('blur', shortcuts.blur);
+    web.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) shortcuts.reset(false);
+    });
+    web.on('render-process-gone', () => shortcuts.reset(false));
+    win.on('session-end', () => shortcuts.reset(true));
     function connectionFailed() {
       if (main !== frame || closing || win.isDestroyed()) return;
       frame.actions.connected();
@@ -285,7 +334,10 @@ function start() {
       if (recorded && workbench(address, url)) connectionFailed();
     });
     web.on('did-navigate-in-page', (_, url, isMainFrame) => {
-      if (isMainFrame && !workbench(address, url)) resetDocument();
+      if (isMainFrame && !workbench(address, url)) {
+        shortcuts.reset(false);
+        resetDocument();
+      }
     });
     // Reloading the current page must not restore a forgotten server.
     web.on('did-finish-load', () => {
@@ -309,12 +361,18 @@ function start() {
       // Only the final close may proceed to Chromium's beforeunload guard.
       if (closing && !children.size) return;
       event.preventDefault();
+      if (!closing && tray.active()) {
+        win.hide();
+        return;
+      }
       if (!closing)
         queueMicrotask(() => {
           if (main === frame) stop();
         });
     });
     win.once('closed', () => {
+      shortcuts.reset(true);
+      shortcuts.pause('closing', false);
       main = undefined;
       files?.dispose();
       files = undefined;

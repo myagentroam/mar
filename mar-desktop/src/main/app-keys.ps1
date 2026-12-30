@@ -1,0 +1,50 @@
+# Electron exposes neither key release nor MOD_NOREPEAT. Own only registered chords,
+# on one native message thread, until the Desktop input pipe closes.
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Threading;
+using System.Runtime.InteropServices;
+public static class AppKeys {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Message { public IntPtr hwnd; public uint id; public UIntPtr w; public IntPtr l; public uint time; public int x,y; public uint extra; }
+    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
+    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+    [DllImport("user32.dll")] static extern int GetMessage(out Message msg,IntPtr hwnd,uint min,uint max);
+    [DllImport("user32.dll")] static extern bool PeekMessage(out Message msg,IntPtr hwnd,uint min,uint max,uint flags);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread,uint msg,UIntPtr w,IntPtr l);
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    public static void Run(uint desktop) {
+        Message msg;
+        PeekMessage(out msg,IntPtr.Zero,0,0,0);
+        uint thread=GetCurrentThreadId();
+        var reader=new Thread(()=>{
+            string line;
+            while((line=Console.ReadLine())!=null){
+                var parts=line.Split(' ');
+                if(parts.Length!=2 || !PostThreadMessage(thread,0x8001,new UIntPtr(uint.Parse(parts[0])),new IntPtr(int.Parse(parts[1]))))break;
+            }
+            PostThreadMessage(thread,0x12,UIntPtr.Zero,IntPtr.Zero);
+        });
+        reader.IsBackground=true;
+        reader.Start();
+        // Cancellation may already be queued when a busy registration is reported.
+        var registered = new System.Collections.Generic.HashSet<int>();
+        while(GetMessage(out msg,IntPtr.Zero,0,0)>0){
+            if(msg.id==0x312){AllowSetForegroundWindow(desktop);Console.WriteLine("key "+msg.w);}
+            if(msg.id!=0x8001)continue;
+            int id=(int)msg.w.ToUInt32();uint code=(uint)msg.l.ToInt32();
+            if(code==0){
+                if(registered.Remove(id) && !UnregisterHotKey(IntPtr.Zero,id))return;
+                Console.WriteLine("released "+id);
+                continue;
+            }
+            bool ok=RegisterHotKey(IntPtr.Zero,id,0x4000|(code>>8),code&255);
+            if(ok)registered.Add(id);
+            Console.WriteLine((ok?"ok ":"busy ")+id);
+        }
+    }
+}
+'@
+[AppKeys]::Run([uint32]$env:MAR_DESKTOP_PID)

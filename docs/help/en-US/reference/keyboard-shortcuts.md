@@ -1,6 +1,6 @@
 ---
 title: Keyboard Shortcuts
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-30
 ---
 
 # Keyboard Shortcuts
@@ -77,3 +77,15 @@ Workbench tab shortcuts apply to Workspaces, chats, and **New chat** in display 
 Numbered workbench tab shortcuts use Control on all platforms and have no Alt/Option equivalent. Repeated keys are consumed without reactivating an existing target. If the browser handles `Ctrl+1…9` itself, click the workbench tab or use `Alt+←/→` (`Option+←/→` on macOS).
 
 When Prompt Tab is enabled in Work mode, press `Tab Tab` in the foreground Composer to request a prediction, or press one `Tab` while pending to cancel. With a suggestion, `Tab` accepts and `Esc` dismisses without stopping the Agent. Plain `Tab` always stays in the editor, even when prediction is unavailable; `Shift+Tab` keeps its original behavior. See [Prompt Tab](../workbench/composer.md#prompt-tab).
+
+## MAR apps
+
+Go to **Settings → Keyboard Shortcuts → MAR apps**, or right-click an app in the launcher and choose **Set shortcut**. Press two or three of Ctrl, Alt, and Shift with a letter, such as `Ctrl+Alt+N`, then select **Save**. Press Esc to cancel recording. If the shortcut conflicts with another command, choose a different combination. Shortcuts are saved on this device for your account. Select **Clear** to remove a binding.
+
+- Apps with a widget open in the workbench by default. Press the combination again while the workbench has focus to hide the widget. If focus is inside the app, use the widget’s close button.
+- With **Open separately**, a browser opens a standalone page only when the workbench receives the shortcut. Apps with only a standalone page always use this option. Extension-only apps cannot have shortcuts.
+- On Windows Desktop versions that support global shortcuts, opening separately requires local approval. **After approval, MAR takes the shortcut even when you use another program.** Check the server, account, app and shortcut before allowing it. When you see **Global shortcut active**, press the shortcut to bring the app forward. Press it again while the window is focused to hide it. Hiding keeps the window open. Save your work before closing it. After clearing the shortcut, use **Show existing window** to retrieve a hidden window while you still have access.
+
+If the status is **Paused**, unlock and wait for the workbench to reconnect, or stop forwarding keyboard input to the remote desktop. Desktop automatically retries registration for saved global shortcuts. If another program uses the shortcut, free it and wait for recovery or select **Retry** to try immediately. If saving a new or changed shortcut fails, the new key will not activate automatically. Check the binding in Settings before saving again.
+
+Windows Desktop normally quits when you close the main window. To keep global shortcuts active, select **Close to tray: Off** in the main window menu and check that it changes to **Close to tray: On**. Click the tray icon to restore the workbench. Choose **Quit** from the tray menu and complete the prompts to release the shortcuts.
