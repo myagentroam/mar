@@ -1915,3 +1915,27 @@ test('Keyboard dismissal keeps the next visible preview focused when older cards
   await expect(rows).toHaveText([/发布检查/]);
   await expect(rows.first().getByRole('button', close)).toBeFocused();
 });
+
+for (const key of ['Enter', 'Escape']) {
+  test('Holding ' + key + ' dismisses only one preview', async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 720 });
+    await page.goto(fixture.url + 'workbench-mobile-drawer.html?locale=en-US&empty-activity&stack');
+    await page.getByRole('button', { name: 'Batch previews' }).click();
+    const rows = page.locator('.activity-preview .preview-row:not([inert]) li');
+    await expect(rows).toHaveCount(2);
+    await rows.last().getByRole('button', { name: 'Close notification preview' }).focus();
+    await page.keyboard.down(key);
+    await expect(rows).toHaveCount(1);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+    await expect(rows).toHaveText([/设计评审/]);
+    await page.keyboard.down(key);
+    await expect(rows).toHaveCount(0);
+    await page.keyboard.down(key);
+    await page.keyboard.up(key);
+    await expect(page.locator('.activity-center-trigger')).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+  });
+}

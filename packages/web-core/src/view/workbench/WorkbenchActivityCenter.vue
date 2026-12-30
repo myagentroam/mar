@@ -196,6 +196,7 @@ onMounted(() => {
     keys: [{ key: 'Escape' }],
     when: () => previewVisible.value || (!props.mobileMode && open.value),
     execute: (event) => {
+      if (event.repeat) return 'HANDLED';
       if (previewVisible.value) {
         const focused = event.target instanceof Element ? event.target : undefined;
         const id = focused?.closest<HTMLElement>('.preview-row')?.dataset.previewId;
@@ -223,6 +224,7 @@ onBeforeUnmount(() => {
         :aria-description="entryDescription"
         :aria-keyshortcuts="activityToggleKeys.map((key) => shortcutKeyLabel(key, true)).join(' ')"
         :aria-expanded="open"
+        @keydown.enter="$event.repeat && $event.preventDefault()"
         @click.stop="toggle"
       >
         <MarIcon name="activity-inbox" aria-hidden="true" />
@@ -282,6 +284,7 @@ onBeforeUnmount(() => {
                 type="button"
                 v-tooltip="translate('activityCenter.closePreview')"
                 :aria-label="translate('activityCenter.closePreview')"
+                @keydown.enter="$event.repeat && $event.preventDefault()"
                 @click="
                   closePreview(
                     id,
