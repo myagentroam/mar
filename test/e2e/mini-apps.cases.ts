@@ -1455,6 +1455,23 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       await expect(f.locator('output')).toHaveText('已同步');
     }
     const detailDate = f.locator('section.detail .plan');
+    const initialPlan = (await detailDate.innerText()).trim();
+    await detailDate.click();
+    await planSave.click();
+    await expect(detailDate).toHaveText(initialPlan);
+    await detailDate.click();
+    const taskRepeat = f
+      .locator('.date-panel')
+      .getByRole('combobox', { name: '重复', exact: true });
+    await taskRepeat.click();
+    await f.locator('.date-panel').getByRole('option', { name: '每天' }).click();
+    await planSave.click();
+    await expect(detailDate).toHaveText(initialPlan);
+    await detailDate.click();
+    await taskRepeat.click();
+    await f.locator('.date-panel').getByRole('option', { name: '不重复' }).click();
+    await planSave.click();
+    await expect(detailDate).toHaveText(initialPlan);
     await detailDate.click();
     const planDate = f.locator('.date-panel .mar-ui-date-picker input').first();
     const clearPlanDate = async () => {
