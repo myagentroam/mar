@@ -183,8 +183,6 @@ const displayRows = computed(() =>
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 0.6rem;
-  border-top: 1px solid var(--mar-border-default);
-  padding-top: 0.75rem;
 }
 .connector-overrides header {
   align-items: center;

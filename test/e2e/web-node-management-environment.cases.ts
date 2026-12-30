@@ -63,11 +63,22 @@ test('Node environment secrets use compact metadata lists and reveal values only
   const details = page.getByRole('dialog', { name: '节点详情' });
   const spacing = await details.evaluate((element) => {
     const connectors = element.querySelector('.connector-overrides')!.getBoundingClientRect();
-    const secrets = element.querySelector('.node-secret-manager')!.getBoundingClientRect();
-    return Math.round(secrets.top - connectors.bottom);
+    const secrets = element.querySelector('.node-secret-manager')!;
+    const section = secrets.parentElement!;
+    const divider = section.getBoundingClientRect().top;
+    return {
+      border: getComputedStyle(section).borderTopWidth,
+      above: Math.round(divider - connectors.bottom),
+      below: Math.round(secrets.getBoundingClientRect().top - divider - section.clientTop),
+      expected: Math.round(parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.75)
+    };
   });
-  expect(spacing).toBeGreaterThanOrEqual(10);
-  expect(spacing).toBeLessThanOrEqual(16);
+  expect(spacing.border).toBe('1px');
+  for (const gap of [spacing.above, spacing.below]) {
+    expect(gap).toBe(spacing.expected);
+    expect(gap).toBeGreaterThanOrEqual(10);
+    expect(gap).toBeLessThanOrEqual(16);
+  }
   const secretTable = details.locator('.secret-table');
   await expect(secretTable).toBeVisible();
   await expect(secretTable.getByRole('table')).toHaveCSS('font-size', '13px');

@@ -1,3 +1,14 @@
+.mar-detail-sections {
+  --mar-detail-section-gap: 0.75rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--mar-detail-section-gap);
+}
+.mar-detail-sections > .mar-detail-divided:not(:first-child) {
+  border-block-start: 1px solid var(--mar-border-default);
+  padding-block-start: var(--mar-detail-section-gap);
+}
+
 .mar-detail-descriptions {
   --mar-ui-descriptions-label-share: 30%;
 }

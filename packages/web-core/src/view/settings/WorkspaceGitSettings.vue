@@ -135,9 +135,8 @@ async function save(): Promise<void> {
   </section>
 </template>
 <style scoped>
-.workspace-git-settings {
-  margin-top: 16px;
-  margin-block-end: 0.75rem;
+.workspace-git-settings > p {
+  margin-block-end: 0;
 }
 .workspace-git-controls {
   display: flex;

@@ -136,47 +136,50 @@ function usagePercentageLabel(value: number): string {
       v-model="activeDetailsTab"
       :show-history="idleUpgradeAdmin"
     >
-      <NodeDetailsOverview
-        :node="node"
-        :ownership-type-label="ownershipTypeLabel"
-        :ownership-type-tag="ownershipTypeTag"
-        :owner-label="ownerLabel"
-        :upgrade="upgrade"
-        :computer-use-enabled="computerUseCapability?.enabled"
-        :computer-use-changing="computerUseChanging"
-        :idle-upgrade-admin="idleUpgradeAdmin"
-        :idle-upgrade-changing="idleUpgradeChanging"
-        :idle-upgrade-frozen="idleUpgradeFrozen"
-        :node-refreshable="nodeRefreshable"
-        :node-refreshing="nodeRefreshing"
-        :usage-loading="usageLoading"
-        :usage-disabled-reason="usageDisabledReason"
-        @usage="emit('usage', $event)"
-        @refresh-node="emit('refreshNode')"
-        @computer-use-change="setComputerUse"
-        @idle-upgrade-change="setIdleUpgrade"
-      >
-        <template #node-properties="scope">
-          <slot name="node-properties" v-bind="scope" />
-        </template>
-      </NodeDetailsOverview>
-      <slot name="node-sections" :node="node" />
-      <ConnectorOverrides
-        :key="`node:${node.id}`"
-        :request="request"
-        :target="{ nodeId: node.id }"
-        :active="nodeOpen"
-        :writable="node.manageable === true && secretWritable === true"
-      />
-      <div v-if="(node.secretManageable ?? node.manageable) === true" class="node-secret-section">
-        <div class="node-secret-manager">
-          <EnvironmentSecretManager
-            :request="request"
-            :scopes="['NODE']"
-            :node-id="node.id"
-            :active="nodeOpen"
-            :writable="secretWritable === true"
-          />
+      <div class="mar-detail-sections">
+        <NodeDetailsOverview
+          :node="node"
+          :ownership-type-label="ownershipTypeLabel"
+          :ownership-type-tag="ownershipTypeTag"
+          :owner-label="ownerLabel"
+          :upgrade="upgrade"
+          :computer-use-enabled="computerUseCapability?.enabled"
+          :computer-use-changing="computerUseChanging"
+          :idle-upgrade-admin="idleUpgradeAdmin"
+          :idle-upgrade-changing="idleUpgradeChanging"
+          :idle-upgrade-frozen="idleUpgradeFrozen"
+          :node-refreshable="nodeRefreshable"
+          :node-refreshing="nodeRefreshing"
+          :usage-loading="usageLoading"
+          :usage-disabled-reason="usageDisabledReason"
+          @usage="emit('usage', $event)"
+          @refresh-node="emit('refreshNode')"
+          @computer-use-change="setComputerUse"
+          @idle-upgrade-change="setIdleUpgrade"
+        >
+          <template #node-properties="scope">
+            <slot name="node-properties" v-bind="scope" />
+          </template>
+        </NodeDetailsOverview>
+        <slot name="node-sections" :node="node" />
+        <ConnectorOverrides
+          class="mar-detail-divided"
+          :key="`node:${node.id}`"
+          :request="request"
+          :target="{ nodeId: node.id }"
+          :active="nodeOpen"
+          :writable="node.manageable === true && secretWritable === true"
+        />
+        <div v-if="(node.secretManageable ?? node.manageable) === true" class="mar-detail-divided">
+          <div class="node-secret-manager">
+            <EnvironmentSecretManager
+              :request="request"
+              :scopes="['NODE']"
+              :node-id="node.id"
+              :active="nodeOpen"
+              :writable="secretWritable === true"
+            />
+          </div>
         </div>
       </div>
       <template #history>
@@ -214,87 +217,94 @@ function usagePercentageLabel(value: number): string {
     width="min(720px, calc(100vw - 32px))"
     @update:model-value="emit('update:workspaceOpen', $event)"
   >
-    <MarDescriptions
-      v-if="workspace !== undefined"
-      class="mar-detail-descriptions"
-      :column="1"
-      border
-    >
-      <MarDescriptionsItem :label="translate('common.workspaceId')"
-        ><code>{{ workspace.id }}</code></MarDescriptionsItem
+    <div class="mar-detail-sections">
+      <MarDescriptions
+        v-if="workspace !== undefined"
+        class="mar-detail-descriptions"
+        :column="1"
+        border
       >
-      <MarDescriptionsItem :label="translate('generated.resourceSharingPage.workspaceName3')">{{
-        workspace.label
-      }}</MarDescriptionsItem>
-      <MarDescriptionsItem
-        v-if="ownershipTypeLabel !== undefined"
-        :label="translate('generated.resourceSharingPage.ownershipType')"
-        ><MarTag :type="ownershipTypeTag ?? 'info'" effect="light">{{
-          ownershipTypeLabel
-        }}</MarTag></MarDescriptionsItem
+        <MarDescriptionsItem :label="translate('common.workspaceId')"
+          ><code>{{ workspace.id }}</code></MarDescriptionsItem
+        >
+        <MarDescriptionsItem :label="translate('generated.resourceSharingPage.workspaceName3')">{{
+          workspace.label
+        }}</MarDescriptionsItem>
+        <MarDescriptionsItem
+          v-if="ownershipTypeLabel !== undefined"
+          :label="translate('generated.resourceSharingPage.ownershipType')"
+          ><MarTag :type="ownershipTypeTag ?? 'info'" effect="light">{{
+            ownershipTypeLabel
+          }}</MarTag></MarDescriptionsItem
+        >
+        <MarDescriptionsItem
+          v-if="ownerLabel !== undefined"
+          :label="translate('generated.resourceSharingPage.owner3')"
+          >{{ ownerLabel }}</MarDescriptionsItem
+        >
+        <MarDescriptionsItem
+          v-if="workspaceNodeLabel !== undefined"
+          :label="translate('generated.resourceSharingPage.node')"
+          >{{ workspaceNodeLabel }}</MarDescriptionsItem
+        >
+        <MarDescriptionsItem :label="translate('generated.resourceSharingPage.fullPath')">{{
+          workspace.path ?? translate('generated.resourceSharingPage.theNodeIsOfflineThePathIs')
+        }}</MarDescriptionsItem>
+        <MarDescriptionsItem
+          v-if="workspace.kind !== undefined"
+          :label="translate('generated.resourceSharingPage.type')"
+          >{{
+            workspaceKindLabel({
+              id: workspace.id,
+              path: workspace.path ?? '',
+              kind: workspace.kind
+            })
+          }}</MarDescriptionsItem
+        >
+        <MarDescriptionsItem
+          v-if="workspace.kind === 'GIT_WORKSPACE'"
+          :label="translate('generated.resourceSharingPage.branch')"
+          >{{ workspace.gitSummary?.branch ?? '-' }}</MarDescriptionsItem
+        >
+      </MarDescriptions>
+      <WorkspaceGitSettings
+        v-if="workspace !== undefined && workspaceNodeId !== undefined"
+        :key="`${workspaceNodeId}:${workspace.id}`"
+        :request="request"
+        :node-id="workspaceNodeId"
+        :workspace-id="workspace.id"
+        :connected="workspaceNodeConnected === true"
+        :writable="workspaceGitManageable === true && secretWritable === true"
+        :initial-value="workspace.preserveGitConfig"
+      />
+      <ConnectorOverrides
+        class="mar-detail-divided"
+        v-if="workspace !== undefined && workspaceNodeId !== undefined"
+        :key="`workspace:${workspaceNodeId}:${workspace.id}`"
+        :request="request"
+        :target="{ nodeId: workspaceNodeId, workspaceId: workspace.id }"
+        :active="workspaceOpen"
+        :writable="workspaceSecretManageable === true && secretWritable === true"
+      />
+      <div
+        v-if="
+          workspace !== undefined &&
+          workspaceNodeId !== undefined &&
+          workspaceSecretManageable === true
+        "
+        class="mar-detail-divided"
       >
-      <MarDescriptionsItem
-        v-if="ownerLabel !== undefined"
-        :label="translate('generated.resourceSharingPage.owner3')"
-        >{{ ownerLabel }}</MarDescriptionsItem
-      >
-      <MarDescriptionsItem
-        v-if="workspaceNodeLabel !== undefined"
-        :label="translate('generated.resourceSharingPage.node')"
-        >{{ workspaceNodeLabel }}</MarDescriptionsItem
-      >
-      <MarDescriptionsItem :label="translate('generated.resourceSharingPage.fullPath')">{{
-        workspace.path ?? translate('generated.resourceSharingPage.theNodeIsOfflineThePathIs')
-      }}</MarDescriptionsItem>
-      <MarDescriptionsItem
-        v-if="workspace.kind !== undefined"
-        :label="translate('generated.resourceSharingPage.type')"
-        >{{
-          workspaceKindLabel({ id: workspace.id, path: workspace.path ?? '', kind: workspace.kind })
-        }}</MarDescriptionsItem
-      >
-      <MarDescriptionsItem
-        v-if="workspace.kind === 'GIT_WORKSPACE'"
-        :label="translate('generated.resourceSharingPage.branch')"
-        >{{ workspace.gitSummary?.branch ?? '-' }}</MarDescriptionsItem
-      >
-    </MarDescriptions>
-    <WorkspaceGitSettings
-      v-if="workspace !== undefined && workspaceNodeId !== undefined"
-      :key="`${workspaceNodeId}:${workspace.id}`"
-      :request="request"
-      :node-id="workspaceNodeId"
-      :workspace-id="workspace.id"
-      :connected="workspaceNodeConnected === true"
-      :writable="workspaceGitManageable === true && secretWritable === true"
-      :initial-value="workspace.preserveGitConfig"
-    />
-    <ConnectorOverrides
-      v-if="workspace !== undefined && workspaceNodeId !== undefined"
-      :key="`workspace:${workspaceNodeId}:${workspace.id}`"
-      :request="request"
-      :target="{ nodeId: workspaceNodeId, workspaceId: workspace.id }"
-      :active="workspaceOpen"
-      :writable="workspaceSecretManageable === true && secretWritable === true"
-    />
-    <div
-      v-if="
-        workspace !== undefined &&
-        workspaceNodeId !== undefined &&
-        workspaceSecretManageable === true
-      "
-      class="node-secret-section"
-    >
-      <div class="node-secret-manager">
-        <EnvironmentSecretManager
-          :request="request"
-          :scopes="['WORKSPACE']"
-          :key="`${workspaceNodeId}:${workspace.id}`"
-          :node-id="workspaceNodeId"
-          :workspace-id="workspace.id"
-          :active="workspaceOpen"
-          :writable="secretWritable === true"
-        />
+        <div class="node-secret-manager">
+          <EnvironmentSecretManager
+            :request="request"
+            :scopes="['WORKSPACE']"
+            :key="`${workspaceNodeId}:${workspace.id}`"
+            :node-id="workspaceNodeId"
+            :workspace-id="workspace.id"
+            :active="workspaceOpen"
+            :writable="secretWritable === true"
+          />
+        </div>
       </div>
     </div>
     <template #footer>
@@ -373,12 +383,6 @@ function usagePercentageLabel(value: number): string {
   font-size: var(--mar-font-size-meta);
   font-variant-numeric: tabular-nums;
 }
-.node-secret-section {
-  margin-block-start: 0.75rem;
-  padding-top: 12px;
-  border-top: 1px solid var(--mar-border-default);
-}
-
 .node-detail-actions {
   display: flex;
   flex-basis: 100%;
