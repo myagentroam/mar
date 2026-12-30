@@ -1,6 +1,6 @@
 import type { MessageFeedback } from '../model/message-feedback.js';
 import type { ComposerQuoteTarget } from '../model/composer-quote.js';
-import { appendComposerQuote } from '../util/composer-quote.js';
+import { bindQuoteReceiver, createQuoteLocator } from './composer-quote-target.js';
 import { translate } from './locale-preference-service.js';
 import { computed, nextTick, ref, watch } from 'vue';
 import {
@@ -97,20 +97,16 @@ export function createSessionShareConversationService(options: {
       access.session.value !== undefined
   );
   const quoteTarget: ComposerQuoteTarget = {
+    locator: createQuoteLocator(),
+    references: () => references.value,
     capture() {
       if (!ready.value || submission.pending.value) return undefined;
       const identity = access.session.value;
-      return (quote) => {
-        if (!ready.value || submission.pending.value || access.session.value !== identity)
-          return false;
-        try {
-          references.value = appendComposerQuote(references.value, quote, input.value);
-          return true;
-        } catch {
-          notice(translate('composer.quoteTooLarge'), 'error');
-          return false;
-        }
-      };
+      return bindQuoteReceiver(
+        { references, input },
+        () => ready.value && !submission.pending.value && access.session.value === identity,
+        () => notice(translate('composer.quoteTooLarge'), 'error')
+      );
     }
   };
   const activeRun = computed(() =>

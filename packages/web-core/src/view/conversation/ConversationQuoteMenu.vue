@@ -7,7 +7,7 @@ import {
   MarDropdownMenu,
   type MarDropdownInstance
 } from '@myagentroam/mar-ui/dropdown';
-import { MarButton } from '@myagentroam/mar-ui/button';
+import QuoteNoteInput from '../composer/QuoteNoteInput.vue';
 // Owns only this timeline's native selection and transient menus. Draft admission belongs to the supplied owner.
 import {
   computed,
@@ -20,6 +20,9 @@ import {
   watchEffect
 } from 'vue';
 import type { ComposerQuoteDraft } from '@myagentroam/protocol';
+import { replyQuoteRange } from '../../util/quote-location.js';
+import QuoteAnnotations from '../composer/QuoteAnnotations.vue';
+import type { SourceQuote } from '../../model/composer-quote.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { isSupportContextMenu, preventNativeContextMenu } from '../../util/context-menu.js';
 import { translate } from '../../service/locale-preference-service.js';
@@ -81,7 +84,9 @@ const mobileMenuHistory = createMobileLayerHistoryService({
   close: dismiss
 });
 
+const noting = ref(false);
 function dismiss(): void {
+  noting.value = false;
   touch.cancel();
   menuRequest += 1;
   touchOrigin = undefined;
@@ -166,6 +171,9 @@ function withQuote(value: TimelineSelection, origin?: SelectedText): SelectedTex
   // Copy-only selections never acquire a draft. A held menu cannot switch receivers.
   const receive = origin ? origin.receive : props.target?.capture();
   if (!receive || (origin && origin.body !== body)) return value;
+  const prefix = body.ownerDocument.createRange();
+  prefix.selectNodeContents(body);
+  if (body.contains(range.startContainer)) prefix.setEnd(range.startContainer, range.startOffset);
   return {
     ...value,
     body,
@@ -173,6 +181,7 @@ function withQuote(value: TimelineSelection, origin?: SelectedText): SelectedTex
     quote: {
       type: 'quote',
       source: 'assistant',
+      textOffset: body.contains(range.startContainer) ? prefix.toString().length + 1 : 1,
       label: translate('composer.quoteAssistant'),
       text,
       messageId,
@@ -182,6 +191,7 @@ function withQuote(value: TimelineSelection, origin?: SelectedText): SelectedTex
   };
 }
 function inspectSelection(): void {
+  if (noting.value) return;
   // Keep the original receiver even if a handle temporarily crosses a reply boundary.
   if (touchOrigin && selected.value) {
     const current = readSelection();
@@ -231,6 +241,20 @@ function sameSelection(previous: TimelineSelection, current: TimelineSelection):
   );
 }
 
+function confirmQuote(note: string) {
+  if (!noting.value) {
+    runAction('quote');
+    return;
+  }
+  const value = selected.value;
+  if (
+    !value?.quote ||
+    !value.body?.isConnected ||
+    value.body.dataset.quoteMessageId !== value.quote.messageId
+  )
+    return dismiss();
+  if (value.receive?.({ ...value.quote, note: note || undefined })) dismiss();
+}
 function runAction(command: string): void {
   const value = selected.value;
   const current = readSelection();
@@ -314,7 +338,7 @@ function contextMenu(event: MouseEvent): void {
     !(event.target instanceof Element) ||
     !props.root?.contains(event.target) ||
     event.target.closest(
-      'a,img,button,input,textarea,select,[contenteditable]:not([contenteditable="false"])'
+      '.quote-annotations,a,img,button,input,textarea,select,[contenteditable]:not([contenteditable="false"])'
     )
   )
     return dismissMenuIfOpen();
@@ -351,6 +375,15 @@ function finishSelection(event: PointerEvent): void {
     inspectSelection();
   }
 }
+function onScroll(event: Event) {
+  // Textarea growth can scroll the popup's own content while typing a multiline note.
+  if (
+    event.target instanceof Element &&
+    event.target.closest('.mar-ui-popover')?.contains(bubbleActions.value ?? null)
+  )
+    return;
+  dismiss();
+}
 function windowBlur(): void {
   selectionPointer = undefined;
   dismiss();
@@ -377,7 +410,7 @@ onMounted(() => {
   document.addEventListener('pointerup', finishSelection, true);
   document.addEventListener('pointercancel', finishSelection, true);
   document.addEventListener('keydown', keydown);
-  document.addEventListener('scroll', dismiss, true);
+  document.addEventListener('scroll', onScroll, true);
   window.addEventListener('blur', windowBlur);
 });
 onBeforeUnmount(() => {
@@ -388,12 +421,29 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerup', finishSelection, true);
   document.removeEventListener('pointercancel', finishSelection, true);
   document.removeEventListener('keydown', keydown);
-  document.removeEventListener('scroll', dismiss, true);
+  document.removeEventListener('scroll', onScroll, true);
   window.removeEventListener('blur', windowBlur);
 });
+function resolveReply(quote: SourceQuote) {
+  if (quote.source !== 'assistant') return;
+  const body = props.root?.querySelector<HTMLElement>(
+    `[data-quote-message-id="${CSS.escape(quote.messageId)}"]`
+  );
+  if (!body) return;
+  const range = replyQuoteRange(body, quote);
+  const rect = range?.getClientRects()[0];
+  if (rect) return { range, top: rect.top };
+}
 </script>
 
 <template>
+  <QuoteAnnotations
+    source="assistant"
+    :selection="noting ? selected?.range : undefined"
+    :target="target"
+    :root="root"
+    :resolve="resolveReply"
+  />
   <MarPopover
     :outside-dismiss="false"
     :visible="mode === 'bubble'"
@@ -417,9 +467,12 @@ onBeforeUnmount(() => {
       :inert="mode !== 'bubble'"
       @pointerdown.prevent
     >
-      <MarButton text icon="quote" @click="runAction('quote')">
-        {{ translate('composer.quote') }}
-      </MarButton>
+      <QuoteNoteInput
+        v-if="mode === 'bubble'"
+        @focus="noting = true"
+        @cancel="dismiss"
+        @confirm="confirmQuote"
+      />
     </div>
   </MarPopover>
   <MarDropdown
@@ -464,11 +517,5 @@ onBeforeUnmount(() => {
 .quote-actions {
   display: flex;
   gap: 0.25rem;
-}
-.quote-actions .mar-ui-button {
-  --mar-ui-action-icon-size: 1em;
-  margin: 0;
-  justify-content: flex-start;
-  border-radius: var(--mar-radius-surface);
 }
 </style>

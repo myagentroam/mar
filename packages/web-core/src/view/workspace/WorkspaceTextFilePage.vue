@@ -15,6 +15,8 @@ import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-
 import '@myagentroam/mar-ui/code-syntax.css';
 import '@myagentroam/mar-ui/surface-chrome.css';
 import './file-preview.css';
+import QuoteAnnotations from '../composer/QuoteAnnotations.vue';
+import type { SourceQuote, QuoteGitLocation } from '../../model/composer-quote.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import {
   mountMobileDialogReturn,
@@ -72,6 +74,7 @@ import type { DirtyTextDraft } from '../../model/workspace-file-workbench.js';
 import InlineFindBar from './InlineFindBar.vue';
 import WorkspaceFilePageFrame from './WorkspaceFilePageFrame.vue';
 import WorkspacePreviewContextMenu from './WorkspacePreviewContextMenu.vue';
+import { fileQuoteColumns, locateFileQuote } from '../../util/quote-location.js';
 import WorkspacePreviewQuoteButton from './WorkspacePreviewQuoteButton.vue';
 
 const CodeFileEditor = defineAsyncComponent(() => import('@myagentroam/code-editor/editor'));
@@ -121,6 +124,7 @@ interface FilePasteRequest {
 const props = withDefaults(
   defineProps<{
     readonly file: FileContent;
+    readonly quoteGit?: QuoteGitLocation;
     readonly quoteTarget?: ComposerQuoteTarget | undefined;
     readonly quoteOrigin?: 'WORKING_TREE' | 'HISTORY';
     readonly quoteRevision?: string | undefined;
@@ -156,7 +160,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   viewed: [range: { startLine: number; endLine: number }];
   close: [];
-  quoted: [];
   download: [share?: boolean];
   'open-markdown-preview': [];
   'open-html-preview': [];
@@ -170,6 +173,7 @@ const emit = defineEmits<{
 }>();
 const dialogSignal = useMessageBoxSignal(() => props.tabIdentity);
 const codeEditor = ref<{
+  visibleRange(from: number, to: number): Range | undefined;
   scrollElement(): HTMLElement | undefined;
   goTo(position: number): void;
   scrollToLine(line: number, column?: number, moveFocus?: boolean): void;
@@ -200,7 +204,9 @@ const contextMenu = ref<{
   close(): void;
 }>();
 const quoteReceiver = computed(() => props.quoteTarget?.capture());
-const quoteAction = ref<() => void>();
+const noting = ref(false);
+const noteRange = shallowRef<Range>();
+const quoteAction = ref<(note?: string) => void>();
 const copiedSelection = ref('');
 const contextMenuOpen = ref(false);
 const quoteBubbleVisible = ref(false);
@@ -292,15 +298,23 @@ function selectedFileTextIsCurrent(selected: FileSelectionSnapshot): boolean {
   );
 }
 
+// Git preview paths are relative to their repository, including the empty root key.
+const quoteRepository = computed(() =>
+  props.quoteGit?.gitFile
+    ? props.quoteGit.repositoryPath
+    : props.quoteGit?.repositoryPath || undefined
+);
 function quoteActionFor(
   selected: FileSelectionSnapshot,
   receive: ReturnType<ComposerQuoteTarget['capture']>
-): (() => void) | undefined {
+): ((note?: string) => void) | undefined {
   if (!receive || !selected.text.trim()) return undefined;
   const path = props.file.path;
   const epoch = selected.epoch;
   const quote = {
     type: 'quote' as const,
+    repositoryPath: quoteRepository.value,
+    worktreePath: props.quoteGit?.worktreePath || undefined,
     source: 'file' as const,
     label: `${path.split('/').at(-1)}:${selected.startLine}–${selected.endLine}`,
     path,
@@ -310,14 +324,19 @@ function quoteActionFor(
       : {}),
     unsaved: dirty.value,
     text: selected.text,
+    ...fileQuoteColumns(editorContent.value, selected.from, selected.to),
     startLine: selected.startLine,
     endLine: selected.endLine
   };
-  return () => {
-    const added = sourceIsCurrent(epoch) && selectedFileTextIsCurrent(selected) && receive(quote);
+  return (note) => {
+    if (
+      sourceIsCurrent(epoch) &&
+      selectedFileTextIsCurrent(selected) &&
+      !receive({ ...quote, note: note || undefined })
+    )
+      return;
     quoteAction.value = undefined;
     hideQuoteBubble(true);
-    if (added) emit('quoted');
   };
 }
 
@@ -351,6 +370,8 @@ function sameFileSelection(
 }
 
 function hideQuoteBubble(dismissCurrent = false): void {
+  noting.value = false;
+  noteRange.value = undefined;
   if (dismissCurrent) {
     const selected = selectedFileText();
     if (selected) dismissedSelection = selected;
@@ -399,6 +420,7 @@ function refreshQuoteBubble(): void {
     hideQuoteBubble();
     return;
   }
+  noteRange.value = currentFileSelectionRange()?.cloneRange();
   quoteAction.value = action;
   // A textarea exposes selection offsets but no DOM Range; anchor above its first line without mirroring native handles.
   quoteBubbleAnchor.value =
@@ -427,6 +449,7 @@ function finishSelectionPointer(event: PointerEvent): void {
 }
 
 function selectionChanged(): void {
+  if (noting.value) return;
   if (selectionPointer !== undefined || props.active === false) return;
   if (!codeEditorEnabled.value || window.getSelection()?.isCollapsed) {
     refreshQuoteBubble();
@@ -1334,6 +1357,52 @@ defineExpose({
   isSaving: () => saving.value,
   prepareForConfirmedClose
 });
+// Re-evaluate model offsets only when the document or its draft changes, not on scroll.
+const filePositions = computed(() => {
+  const positions = new Map<string, number>();
+  if (!fileTextSurfaceReady()) return positions;
+  let content: string | undefined;
+  for (const quote of props.quoteTarget?.references?.() ?? []) {
+    if (
+      quote.type !== 'quote' ||
+      quote.source !== 'file' ||
+      quote.path !== props.file.path ||
+      quote.repositoryPath !== quoteRepository.value ||
+      quote.worktreePath !== (props.quoteGit?.worktreePath || undefined) ||
+      quote.origin !== (props.quoteOrigin ?? 'WORKING_TREE')
+    )
+      continue;
+    if (quote.origin === 'HISTORY' && quote.revision !== (props.quoteRevision ?? revision.value))
+      continue;
+    content ??= editorContent.value.replace(/\r\n?/gu, '\n');
+    const offset = locateFileQuote(content, quote);
+    if (offset !== undefined) positions.set(quote.id, offset);
+  }
+  return positions;
+});
+const resolveFile = computed(() => {
+  const positions = filePositions.value;
+  return (quote: SourceQuote) => {
+    const from = positions.get(quote.id);
+    if (from === undefined) return;
+    const textarea = fallbackTextArea.value;
+    if (textarea) {
+      const style = getComputedStyle(textarea);
+      const height = parseFloat(style.lineHeight);
+      const lines = textarea.value.slice(0, from).split('\n').length - 1;
+      return {
+        top:
+          textarea.getBoundingClientRect().top +
+          parseFloat(style.paddingTop) +
+          lines * height -
+          textarea.scrollTop
+      };
+    }
+    const range = codeEditor.value?.visibleRange(from, from + quote.text.length);
+    const rect = range?.getClientRects()[0];
+    if (rect) return { range, top: rect.top };
+  };
+});
 </script>
 
 <template>
@@ -1843,13 +1912,23 @@ defineExpose({
         </template>
       </template>
     </main>
+    <QuoteAnnotations
+      source="file"
+      :selection="noting ? noteRange : undefined"
+      v-if="active !== false && !markdownPreview"
+      :target="quoteTarget"
+      :root="previewBody"
+      :resolve="resolveFile"
+    />
     <WorkspacePreviewQuoteButton
       :visible="quoteBubbleVisible"
       :anchor="quoteBubbleAnchor"
       :copy-enabled="bubbleCopyEnabled"
       :quote-enabled="quoteAction !== undefined"
       @copy="copyBubbleSelection"
-      @quote="quoteAction?.()"
+      @focus="noting = true"
+      @cancel="hideQuoteBubble(true)"
+      @quote="quoteAction?.($event)"
     />
     <WorkspacePreviewContextMenu
       ref="contextMenu"

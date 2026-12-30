@@ -12,6 +12,8 @@ import './file-tooltip-trigger.css';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarDropdown, MarDropdownItem, MarDropdownMenu } from '@myagentroam/mar-ui/dropdown';
 import './file-preview.css';
+import QuoteAnnotations from '../composer/QuoteAnnotations.vue';
+import type { SourceQuote, QuoteGitLocation } from '../../model/composer-quote.js';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
@@ -34,6 +36,7 @@ import WorkspacePreviewQuoteButton from './WorkspacePreviewQuoteButton.vue';
 const props = withDefaults(
   defineProps<{
     readonly path: string;
+    readonly quoteGit?: QuoteGitLocation & { readonly previousPath?: string | undefined };
     readonly quoteTarget?: ComposerQuoteTarget | undefined;
     readonly revision?: string | undefined;
     readonly diff: unknown;
@@ -53,7 +56,6 @@ const props = withDefaults(
 
 const emit = defineEmits<{
   close: [];
-  quoted: [];
   download: [text: string];
   moveFile: [direction: -1 | 1];
   preview: [];
@@ -88,7 +90,9 @@ const contextMenu = ref<{
   close(): void;
 }>();
 const quoteReceiver = computed(() => props.quoteTarget?.capture());
-const quoteAction = ref<() => void>();
+const noting = ref(false);
+const noteRange = shallowRef<Range>();
+const quoteAction = ref<(note?: string) => void>();
 const copiedSelection = ref('');
 const contextMenuOpen = ref(false);
 const quoteBubbleVisible = ref(false);
@@ -147,6 +151,8 @@ const activeDiffNumber = computed(() =>
 const currentFileNumber = computed(() => props.paths.findIndex((path) => path === props.path) + 1);
 
 interface SelectedDiffLine {
+  readonly from: number;
+  readonly to: number;
   readonly text: string;
   readonly oldLine?: number | undefined;
   readonly newLine?: number | undefined;
@@ -249,6 +255,8 @@ function sameSelectedLines(
     left.length === right.length &&
     left.every(
       (line, index) =>
+        line.from === right[index]?.from &&
+        line.to === right[index]?.to &&
         line.text === right[index]?.text &&
         line.oldLine === right[index]?.oldLine &&
         line.newLine === right[index]?.newLine
@@ -270,7 +278,7 @@ function quoteActionFor(
   selection: DiffSelectionSnapshot,
   receive: ReturnType<ComposerQuoteTarget['capture']>,
   requireCurrentSelection: boolean
-): (() => void) | undefined {
+): ((note?: string) => void) | undefined {
   if (!receive || !selection.text.trim()) return undefined;
   const oldLines = selection.rows.flatMap(({ oldLine }) =>
     oldLine === undefined ? [] : [oldLine]
@@ -282,6 +290,9 @@ function quoteActionFor(
   const path = props.path;
   const quote = {
     type: 'quote' as const,
+    repositoryPath: props.quoteGit?.repositoryPath || undefined,
+    worktreePath: props.quoteGit?.worktreePath || undefined,
+    previousPath: props.quoteGit?.previousPath,
     source: 'diff' as const,
     path,
     label: `${path.split('/').at(-1)} · Diff`,
@@ -291,21 +302,24 @@ function quoteActionFor(
       'mixed' | 'old' | 'new',
     ...(newLines.length ? { startLine: newLines[0]!, endLine: newLines.at(-1)! } : {}),
     ...(oldLines.length ? { oldStartLine: oldLines[0]!, oldEndLine: oldLines.at(-1)! } : {}),
+    startColumn: selection.rows[0]!.from + 1,
+    endColumn: selection.rows.at(-1)!.to + 1,
     text: selection.text
   };
-  return () => {
+  return (note) => {
     const current =
       selection.epoch === interactionEpoch &&
       diffTextSurfaceReady() &&
-      (!requireCurrentSelection || selectionIsCurrent(selection));
-    const added = current && receive(quote);
+      (noting.value || !requireCurrentSelection || selectionIsCurrent(selection));
+    if (current && !receive({ ...quote, note: note || undefined })) return;
     quoteAction.value = undefined;
     hideQuoteBubble(true);
-    if (added) emit('quoted');
   };
 }
 
 function hideQuoteBubble(dismissCurrent = false): void {
+  noting.value = false;
+  noteRange.value = undefined;
   if (dismissCurrent) dismissedSelection = currentQuoteRange() ?? dismissedSelection;
   quoteBubbleVisible.value = false;
   quoteBubbleAnchor.value = undefined;
@@ -339,6 +353,7 @@ function refreshQuoteBubble(): void {
     return;
   }
   const snapshot = { ...selection, range };
+  noteRange.value = range.cloneRange();
   quoteAction.value = quoteActionFor(snapshot, quoteReceiver.value, true);
   quoteBubbleAnchor.value = new DOMRect(rect.x, rect.y, rect.width, rect.height);
   quoteBubbleVisible.value = quoteAction.value !== undefined;
@@ -364,6 +379,7 @@ function finishSelectionPointer(event: PointerEvent): void {
 }
 
 function selectionChanged(): void {
+  if (noting.value) return;
   if (contextMenuOpen.value) {
     const range = currentDiffRange();
     if (range && menuSelection && !sameRange(range, menuSelection.range)) selectionIntentVersion++;
@@ -377,7 +393,12 @@ function windowBlurred(): void {
   if (props.active !== false) hideQuoteBubble(true);
 }
 
-function dismissQuoteBubbleOnScroll(): void {
+function dismissQuoteBubbleOnScroll(event: Event): void {
+  if (
+    event.target instanceof Element &&
+    event.target.closest('.mar-ui-popover')?.querySelector('[data-workspace-preview-quote-actions]')
+  )
+    return;
   if (quoteBubbleVisible.value) hideQuoteBubble(true);
 }
 
@@ -680,6 +701,21 @@ defineExpose({
   toggleEdit,
   canClose
 });
+function resolveDiff(quote: SourceQuote) {
+  if (
+    quote.source !== 'diff' ||
+    quote.path !== props.path ||
+    quote.previousPath !== props.quoteGit?.previousPath ||
+    quote.repositoryPath !== (props.quoteGit?.repositoryPath || undefined) ||
+    quote.worktreePath !== (props.quoteGit?.worktreePath || undefined) ||
+    quote.origin !== (props.source ?? 'WORKING_TREE') ||
+    quote.revision !== props.revision
+  )
+    return;
+  const range = diffView.value?.rangeForLines(quote);
+  const rect = range?.getClientRects()[0];
+  if (rect) return { range, top: rect.top };
+}
 </script>
 
 <template>
@@ -1011,10 +1047,20 @@ defineExpose({
         </FilePreviewState>
       </template>
     </CodeDiffView>
+    <QuoteAnnotations
+      source="diff"
+      :selection="noting ? noteRange : undefined"
+      v-if="active !== false"
+      :target="quoteTarget"
+      :root="diffView?.pane"
+      :resolve="resolveDiff"
+    />
     <WorkspacePreviewQuoteButton
       :visible="quoteBubbleVisible"
       :anchor="quoteBubbleAnchor"
-      @quote="quoteAction?.()"
+      @focus="noting = true"
+      @cancel="hideQuoteBubble(true)"
+      @quote="quoteAction?.($event)"
     />
     <WorkspacePreviewContextMenu
       ref="contextMenu"

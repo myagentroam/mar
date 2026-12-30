@@ -7,7 +7,9 @@ import { themePreferenceService } from '../../../packages/web-core/src/service/t
 themePreferenceService().setTheme(
   new URL(location.href).searchParams.get('theme') === 'daylight' ? 'daylight' : 'dark'
 );
-localePreferenceService().setLocale('en-US');
+localePreferenceService().setLocale(
+  new URL(location.href).searchParams.get('lang') === 'zh-CN' ? 'zh-CN' : 'en-US'
+);
 // This fixture mounts the preview without App.vue; exercise the same capture-phase shortcut dispatch.
 document.addEventListener('keydown', consoleKeyboardShortcutService.handle, { capture: true });
 createTooltipApp(Fixture).mount('#app');

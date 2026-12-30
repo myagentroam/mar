@@ -16,6 +16,7 @@ import {
   composerReferenceDescription
 } from '../../util/composer-reference.js';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
+import { numberedQuotes } from '../../util/composer-quote.js';
 import ComposerQuoteTag from './ComposerQuoteTag.vue';
 import PromptCompletionEditor from './PromptCompletionEditor.vue';
 import type { PromptCompletionBinding } from '../../service/prompt-completion-client-service.js';
@@ -91,6 +92,8 @@ const props = withDefaults(
     loading?: boolean;
     submitting?: boolean;
     skillTokens: readonly ComposerSkillToken[];
+    quoteTarget?: import('../../model/composer-quote.js').ComposerQuoteTarget | undefined;
+    openQuoteFile?: ((path: string, line?: number, column?: number) => void) | undefined;
     fileReferences?: readonly ComposerReference[];
     completion?: PromptCompletionBinding | undefined;
     completionBlocked?: boolean;
@@ -381,6 +384,12 @@ const emit = defineEmits<{
   removeReference: [key: string];
   'update:fileReferences': [references: readonly ComposerReference[]];
 }>();
+const quoteNumbers = computed(() => {
+  const numbers = new Map<string, number>();
+  for (const { quote, number } of numberedQuotes(props.fileReferences))
+    numbers.set(quote.id, number);
+  return numbers;
+});
 </script>
 
 <template>
@@ -468,6 +477,9 @@ const emit = defineEmits<{
             <ComposerQuoteTag
               v-if="reference.type === 'quote'"
               :reference="reference"
+              :target="quoteTarget"
+              :open-file="openQuoteFile"
+              :number="quoteNumbers.get(reference.id) ?? 0"
               :disabled="draftLocked"
               @remove="emit('removeReference', composerReferenceKey(reference))"
             />

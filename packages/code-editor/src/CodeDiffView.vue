@@ -250,22 +250,96 @@ function selectAll(requireFocusWithin?: HTMLElement): boolean {
   return true;
 }
 
-function selectedLines() {
-  const element = pane.value;
+// Selection and saved ranges use exactly the same row projection and exclude the gutter.
+const textRows = computed(() => {
   const model = props.model;
-  if (!element || !model) return [];
-  const rows = model.hasFullText
+  if (!model) return [];
+  return model.hasFullText
     ? model.workingTreeRows.map((row) => ({
         text: row.text,
         oldLine: row.kind === 'deleted' ? row.oldLine : undefined,
         newLine: row.lineNumber ?? undefined
       }))
     : model.unifiedLines;
-  return selectedTextOffsets(element, [
+});
+function textElements(element: HTMLElement) {
+  return [
     ...element.querySelectorAll<HTMLElement>(
-      model.hasFullText ? '[data-diff-line-content]' : 'code > span'
+      props.model?.hasFullText ? '[data-diff-line-content]' : 'code > span'
     )
-  ]).map(({ index, from, to }) => ({ ...rows[index]!, text: rows[index]!.text.slice(from, to) }));
+  ];
+}
+function selectedLines() {
+  const element = pane.value;
+  if (!element) return [];
+  return selectedTextOffsets(element, textElements(element)).map(({ index, from, to }) => {
+    const row = textRows.value[index]!;
+    return { ...row, from, to, text: row.text.slice(from, to) };
+  });
+}
+function rangeForLines(location: {
+  text: string;
+  startLine?: number | undefined;
+  oldStartLine?: number | undefined;
+  startColumn?: number | undefined;
+  endColumn?: number | undefined;
+}) {
+  const element = pane.value;
+  if (!element || !location.startColumn || !location.endColumn) return;
+  const lines = location.text.split('\n');
+  const rows = textRows.value;
+  const from = location.startColumn - 1;
+  const to = location.endColumn - 1;
+  const first = rows.findIndex(
+    (r) =>
+      (location.startLine !== undefined && r.newLine === location.startLine) ||
+      (location.oldStartLine !== undefined && r.oldLine === location.oldStartLine)
+  );
+  if (first < 0) return;
+  // Whole-patch selections can include unnumbered leading hunk headers.
+  let start = first;
+  while (
+    start > 0 &&
+    rows[start - 1]!.newLine === undefined &&
+    rows[start - 1]!.oldLine === undefined &&
+    first - start < lines.length - 1
+  )
+    start--;
+  for (; start <= first; start++) {
+    const last = start + lines.length - 1;
+    if (last >= rows.length) continue;
+    if (
+      !lines.every(
+        (line, i) =>
+          rows[start + i]!.text.slice(i === 0 ? from : 0, start + i === last ? to : undefined) ===
+          line
+      )
+    )
+      continue;
+    const selected = rows.slice(start, last + 1);
+    if (
+      selected.find((r) => r.oldLine !== undefined)?.oldLine !== location.oldStartLine ||
+      selected.find((r) => r.newLine !== undefined)?.newLine !== location.startLine
+    )
+      continue;
+    const elements = textElements(element);
+    const left = elements[start],
+      right = elements[last];
+    if (!left || !right) return;
+    const range = element.ownerDocument.createRange();
+    function endpoint(row: HTMLElement, offset: number) {
+      const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const count = n.textContent!.length;
+        if (offset <= count) return [n, offset] as const;
+        offset -= count;
+      }
+      return [row, 0] as const;
+    }
+    range.setStart(...endpoint(left, from));
+    range.setEnd(...endpoint(right, to));
+    return range;
+  }
 }
 
 // Scroll requests target the rendered pane, and the observer never outlives that pane.
@@ -298,7 +372,7 @@ watch(
   { flush: 'post' }
 );
 
-defineExpose({ pane, selectAll, selectedLines, scrollToChange, scrollToMatch });
+defineExpose({ pane, selectAll, selectedLines, rangeForLines, scrollToChange, scrollToMatch });
 </script>
 
 <template>

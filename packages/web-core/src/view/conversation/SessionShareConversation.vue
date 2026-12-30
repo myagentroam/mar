@@ -39,6 +39,9 @@ const chat = createSessionShareConversationService({
   beforeSend: props.access.ensureNamed,
   notice: showMessage
 });
+function openQuoteFile(path: string, line?: number, column?: number) {
+  emit('openFile', path, line, column);
+}
 defineExpose({ quoteTarget: chat.quoteTarget });
 const {
   input,
@@ -256,6 +259,8 @@ onBeforeUnmount(() => {
         />
       </ConversationScroll>
       <ConversationComposer
+        :quote-target="chat.quoteTarget"
+        :open-quote-file="openQuoteFile"
         ref="composer"
         v-model:input="input"
         :placeholder="translate('sessionShare.messagePlaceholder')"

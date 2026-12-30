@@ -469,7 +469,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
       @close="removeWorkspaceFileTab"
       @close-all="closeWorkspaceFileTabs"
       @close-last="closeStandaloneFileWindow"
-      v-slot="{ tab, active, registerPageHandle, requestClose, requestCloseAll }"
+      v-slot="{ tab, active, registerPageHandle, requestClose }"
     >
       <WorkspaceFilePageFrame
         v-if="pendingComparison?.tab.id === tab.id"
@@ -498,6 +498,7 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
         />
         <WorkspaceTextFilePage
           :quote-target="props.quoteTargetFor?.(tab)"
+          :quote-git="tab"
           :quote-origin="tab.kind === 'HISTORY_TEXT' ? 'HISTORY' : 'WORKING_TREE'"
           :quote-revision="tab.commit"
           v-else-if="
@@ -539,7 +540,6 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
           :tab-identity="tab.identity"
           :initial-dirty-draft="fileWorkbench.draftFor(tab.identity)"
           @close="requestClose"
-          @quoted="requestCloseAll"
           :share-enabled="true"
           @download="downloadPreviewFile(preview, $event)"
           @open-markdown-file="
@@ -597,7 +597,6 @@ async function moveDiffFile(tab: WorkspaceFileTab, direction: -1 | 1): Promise<v
         @viewed="active && recordPredictionAttention(tab)"
         :tab="tab"
         @close="requestClose"
-        @quoted="requestCloseAll"
         @edit="openDiffEditor(tab)"
         @move-file="moveDiffFile(tab, $event)"
         @preview="previewDiffFile(tab, $event)"

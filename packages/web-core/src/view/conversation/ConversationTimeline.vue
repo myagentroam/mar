@@ -2029,6 +2029,7 @@ function openLinkedFile(
 }
 
 .conversation-timeline {
+  position: relative;
   --conversation-block-gap: 8px;
   --conversation-turn-gap: 12px;
   --conversation-record-gap: 4px;

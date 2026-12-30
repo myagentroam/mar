@@ -919,7 +919,7 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
     @activate="activateStandaloneTab"
     @close="closeStandaloneTab"
     @close-all="closeStandaloneTabs"
-    v-slot="{ tab, active, registerPageHandle, requestClose, requestCloseAll }"
+    v-slot="{ tab, active, registerPageHandle, requestClose }"
   >
     <p v-if="active && downloadFailure" class="standalone-error" role="alert">
       {{ filePreviewErrorMessage(downloadFailure, file?.path ?? '') }}
@@ -949,7 +949,6 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
         dirtyDrafts.find((draft) => draft.tabIdentity === tab.identity && draft.path === tab.path)
       "
       @close="requestClose"
-      @quoted="requestCloseAll"
       @download="download"
       @open-html-preview="openHtml(file.path)"
       @open-markdown-preview="openMarkdown(file.path)"

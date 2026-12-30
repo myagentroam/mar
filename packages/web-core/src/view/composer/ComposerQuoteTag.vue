@@ -7,10 +7,15 @@ import type { ComposerReference } from '@myagentroam/protocol';
 import { translate } from '../../service/locale-preference-service.js';
 import { composerReferenceLabel } from '../../util/composer-reference.js';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { showMessage } from '../../service/message-feedback-service.js';
+import { MarButton } from '@myagentroam/mar-ui/button';
 import QuoteExcerpt from './QuoteExcerpt.vue';
 
 const props = defineProps<{
   readonly reference: Extract<ComposerReference, { type: 'quote' }>;
+  readonly target?: import('../../model/composer-quote.js').ComposerQuoteTarget | undefined;
+  readonly number?: number;
+  readonly openFile?: ((path: string, line?: number, column?: number) => void) | undefined;
   readonly disabled: boolean;
 }>();
 const emit = defineEmits<{ remove: [] }>();
@@ -21,6 +26,24 @@ const content = ref<HTMLElement>();
 function close(): void {
   open.value = false;
   popover.value?.hide();
+}
+function locate() {
+  const q = props.reference;
+  if (q.source === 'browser') return;
+  close();
+  if (props.target?.locator?.reveal(q)) return;
+  if (q.source !== 'assistant' && props.target?.openGitSource?.(q)) return;
+  if (
+    q.source === 'file' &&
+    q.origin === 'WORKING_TREE' &&
+    !q.worktreePath &&
+    q.repositoryPath === undefined &&
+    props.openFile
+  ) {
+    props.openFile(q.path, q.startLine, q.startColumn);
+    return;
+  }
+  showMessage(translate('composer.quoteUnavailable'), 'warning');
 }
 const summary = computed(() => composerReferenceLabel(props.reference));
 </script>
@@ -50,7 +73,9 @@ const summary = computed(() => composerReferenceLabel(props.reference));
           @click="open = true"
           @keydown.esc.stop="close"
         >
-          <MarIcon name="quote" /><span>{{ summary }}</span>
+          <MarIcon name="quote" /><b v-if="number && reference.source !== 'browser'">{{ number }}</b
+          ><span>{{ summary }}</span
+          ><MarIcon v-if="'note' in reference && reference.note" name="edit" />
         </button>
       </template>
       <div
@@ -62,6 +87,9 @@ const summary = computed(() => composerReferenceLabel(props.reference));
         @keydown.esc.stop="close"
       >
         <QuoteExcerpt :reference="reference" />
+        <MarButton v-if="target && reference.source !== 'browser'" text @click="locate">{{
+          translate('composer.locateQuote')
+        }}</MarButton>
       </div>
     </MarPopover>
     <button

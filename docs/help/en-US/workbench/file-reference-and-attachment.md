@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-22
+lastUpdated: 2026-12-30
 ---
 
 # References, Folders, and Attachments
@@ -35,9 +35,11 @@ A quote saves the text you currently see as a snapshot. Unlike an `@` file refer
 
 - Select text in a text file or Diff, then choose **Quote** from the content menu. **Select all** includes only the body loaded on the current page; it does not read other files or send anything.
 - In Chat, select text in an Agent reply and use the nearby **Quote** button. Supported browsers may also offer a Copy/Quote menu. Text in your own message can be copied but not quoted. Links, images, and other native targets keep their normal browser menus.
-- The quote is added to the draft associated with the source. Hover, focus, or select its tag to preview the excerpt; use the remove button to delete it. A successful file or Diff quote closes the source preview and returns to the conversation. If there are unsaved edits, cancelling the close keeps both the edits and quote. You can send a quote without additional message text.
+- Add an optional note (up to 2,000 characters) beside the selection. Use `Shift+Enter` for a new line and `Enter` or **Quote** to add it to your draft. The Agent receives the note with the excerpt; it is not a private annotation. Leave the note blank to quote without one, or press `Esc` to cancel. You can send a quote without a message body.
+- The file or Diff stays open so you can quote more passages. Close the window with **×** when done and respond to any prompt about unsaved changes. Closing the window keeps your quotes.
+- Select a numbered marker to review the quote, edit the note, or remove the quote. If nearby markers are grouped, choose the number you want. Preview the tag in the message box to see the snapshot or **Locate source**. Reopening the same file restores markers for quotes still in your draft. If the source changed and the excerpt cannot be located unambiguously, the tag still shows the snapshot. Sending clears the corresponding draft markers.
 - Each excerpt is limited to 8,000 characters. All references share a 128-item and encoded-size limit. Reduce the selection or remove references if a limit is reached; text is never silently truncated. A saved quote does not change when its source changes.
-- After sending, the quote source and read-only excerpt appear above your message. Long previews show up to 500 characters followed by an ellipsis; the saved snapshot and sent content remain complete.
+- After sending, the source, note, and read-only excerpt appear above your message. Long previews show up to 500 characters followed by an ellipsis; the saved snapshot and sent content remain complete.
 
 ## Attachment retention
 

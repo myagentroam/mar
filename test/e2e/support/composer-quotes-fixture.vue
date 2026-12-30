@@ -11,7 +11,10 @@ import {
   createSessionDraftService,
   type DraftTarget
 } from '../../../packages/web-core/src/service/session-draft-service.js';
-import { appendComposerQuote } from '../../../packages/web-core/src/util/composer-quote.js';
+import {
+  bindQuoteReceiver,
+  createQuoteLocator
+} from '../../../packages/web-core/src/service/composer-quote-target.js';
 import { composerReferenceKey } from '../../../packages/web-core/src/util/composer-reference.js';
 import { serializeComposerMessage } from '../../../packages/web-core/src/service/composer-skill-token-service.js';
 import type { ComposerQuoteTarget } from '../../../packages/web-core/src/model/composer-quote.js';
@@ -58,20 +61,19 @@ const failure = ref('');
 const reloadCount = ref(0);
 const diffLoadCount = ref(0);
 const quoteTarget: ComposerQuoteTarget = {
+  locator: createQuoteLocator(),
+  references: () => references.value,
   capture() {
     if (locked.value) return undefined;
     const origin = target.value;
     const slot = draft.value;
-    return (quote) => {
-      if (locked.value || origin !== target.value || slot !== draft.value) return false;
-      try {
-        slot.references.value = appendComposerQuote(slot.references.value, quote, slot.input.value);
-        return true;
-      } catch {
+    return bindQuoteReceiver(
+      slot,
+      () => !locked.value && origin === target.value && slot === draft.value,
+      () => {
         failure.value = 'Quote rejected';
-        return false;
       }
-    };
+    );
   }
 };
 const file = ref({
@@ -185,7 +187,7 @@ Object.assign(window, {
       :active-tab-id="activeTabId"
       @activate="activeTabId = $event"
       @close-all="surface = 'chat'"
-      v-slot="{ tab, active, registerPageHandle, requestClose, requestCloseAll }"
+      v-slot="{ tab, active, registerPageHandle, requestClose }"
     >
       <WorkspaceTextFilePage
         v-if="tab.kind === 'WORKTREE_TEXT'"
@@ -201,7 +203,6 @@ Object.assign(window, {
         :write-enabled="true"
         :save-file="async () => 'r2'"
         @close="requestClose"
-        @quoted="requestCloseAll"
         @reload="reloadCount++"
       />
       <WorkspaceGitDiffPage
@@ -213,7 +214,6 @@ Object.assign(window, {
         :load="loadDiff"
         :quote-target="quoteTarget"
         @close="requestClose"
-        @quoted="requestCloseAll"
       />
     </WorkspaceFileTabs>
     <ConversationTimeline
@@ -242,6 +242,7 @@ Object.assign(window, {
     />
   </main>
   <ConversationComposer
+    :quote-target="quoteTarget"
     v-model:input="input"
     :file-references="references"
     :skill-tokens="[]"

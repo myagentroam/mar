@@ -19,7 +19,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   viewed: [];
   close: [];
-  quoted: [];
   moveFile: [direction: -1 | 1];
   preview: [diff: unknown];
   edit: [];
@@ -97,7 +96,8 @@ defineExpose({
 <template>
   <GitDiffViewer
     :quote-target="props.quoteTarget"
-    :revision="props.tab.commit"
+    :quote-git="props.tab"
+    :revision="props.tab.toolChange?.changeId ?? props.tab.commit"
     ref="viewer"
     :active="props.active"
     :focus-on-mount="props.focusOnMount !== false"
@@ -123,7 +123,6 @@ defineExpose({
           : 'WORKING_TREE'
     "
     @close="emit('close')"
-    @quoted="emit('quoted')"
     @download="downloadDiffContent($event, props.tab.path, props.tab.id)"
     @edit="emit('edit')"
     @move-file="emit('moveFile', $event)"

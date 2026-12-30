@@ -335,12 +335,18 @@ describe('hosted message draft preservation', () => {
 
   it('sends a quote-only input through the existing message owner and clears an unchanged draft', async () => {
     const { composer, responses, sendMessage } = conversationFixture();
-    composer.quoteTarget.capture()!(quote);
+    const receive = composer.quoteTarget.capture()!;
+    receive(quote);
+    const original = composer.references.value[0]!;
+    if (original.type !== 'quote') throw new Error('Expected a quote');
+    expect(receive({ ...quote, note: 'Check & review' }, { original })).toBe(true);
+    expect(receive(quote, { original, remove: true })).toBe(false);
     expect(composer.input.value).toBe('');
     await nextTick();
     const pending = composer.send();
     expect(sendMessage.mock.calls[0]![0].prompt).toContain('<reference type="quote"');
     expect(sendMessage.mock.calls[0]![0].prompt).toContain(quote.text);
+    expect(sendMessage.mock.calls[0]![0].prompt).toContain('note="Check &amp; review"');
     responses[0]!.resolve();
     await pending;
     expect(composer.references.value).toEqual([]);

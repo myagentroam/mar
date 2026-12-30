@@ -15,6 +15,7 @@ const quoteFields = {
   type: z.literal('quote'),
   id: z.string().min(1).max(128),
   label: name,
+  note: z.string().min(1).max(2000).optional(),
   text: z
     .string()
     .min(1)
@@ -22,6 +23,14 @@ const quoteFields = {
     .refine((value) => value.trim().length > 0)
 };
 const quoteLine = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
+// One-based UTF-16 columns. The end is exclusive on the last selected row.
+const quoteLocation = {
+  startColumn: quoteLine.optional(),
+  endColumn: quoteLine.optional(),
+  // An explicit empty Git root is distinct from ordinary workspace access.
+  repositoryPath: z.string().max(4096).optional(),
+  worktreePath: path.optional()
+};
 const browserQuoteFields = {
   pageTitle: z.string().min(1).max(160).optional(),
   origin: z
@@ -52,6 +61,7 @@ export const composerQuoteSchema = z
       .object({
         ...quoteFields,
         source: z.literal('file'),
+        ...quoteLocation,
         path,
         origin: z.enum(['WORKING_TREE', 'HISTORY']),
         startLine: quoteLine,
@@ -64,6 +74,8 @@ export const composerQuoteSchema = z
       .object({
         ...quoteFields,
         source: z.literal('diff'),
+        previousPath: path.optional(),
+        ...quoteLocation,
         path,
         origin: z.enum(['WORKING_TREE', 'HISTORY', 'TOOL_CHANGE']),
         revision: name.optional(),
@@ -78,6 +90,7 @@ export const composerQuoteSchema = z
       .object({
         ...quoteFields,
         source: z.literal('assistant'),
+        textOffset: quoteLine.optional(),
         messageId: z.string().min(1).max(512),
         timestamp: name.optional(),
         streaming: z.boolean().optional()
@@ -91,6 +104,7 @@ export const composerQuoteSchema = z
   ])
   .refine((quote) => {
     if (quote.source === 'assistant' || quote.source === 'browser') return true;
+    if ((quote.startColumn === undefined) !== (quote.endColumn === undefined)) return false;
     if ((quote.startLine === undefined) !== (quote.endLine === undefined)) return false;
     if (quote.startLine !== undefined && quote.endLine! < quote.startLine) return false;
     return (
@@ -367,7 +381,15 @@ function parseComposerPayload(raw: string): ComposerTagPart | undefined {
         const entry: Record<string, unknown> = { ...field.attributes };
         if (quote) {
           entry.text = field.text;
-          for (const key of ['startLine', 'endLine', 'oldStartLine', 'oldEndLine']) {
+          for (const key of [
+            'startLine',
+            'endLine',
+            'oldStartLine',
+            'oldEndLine',
+            'startColumn',
+            'endColumn',
+            'textOffset'
+          ]) {
             if (typeof entry[key] === 'string' && /^[1-9]\d*$/u.test(entry[key]))
               entry[key] = Number(entry[key]);
           }

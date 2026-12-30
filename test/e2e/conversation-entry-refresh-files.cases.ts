@@ -182,6 +182,8 @@ async function verifyConversationFileContextMenu(page: Page, format: 'text' | 'm
     await source.press('Shift+End');
     await page.mouse.click(point.x, point.y, { button: 'right' });
     await quote.click();
+    await expect(page.locator('.quote-pin')).toBeVisible();
+    await page.locator('.workspace-file-window-close').click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.composer-quote-tag')).toContainText('second body');
   }

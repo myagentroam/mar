@@ -69,6 +69,12 @@ defineExpose({ editor });
     v-if="composer"
     ref="editor"
     v-bind="composer"
+    :quote-target="timeline?.quoteTarget"
+    :open-quote-file="
+      timeline?.onOpenFile
+        ? (path, line, column) => timeline?.onOpenFile?.(path, line, column, false)
+        : undefined
+    "
     :activity-context="history?.contextKey"
     :class="{ 'conversation-draft-composer': draft }"
     :connection-busy="disconnected"

@@ -54,7 +54,9 @@ test('desktop selection adds only a tag and quote-only history copies readable t
   const buttonWidth = await bubble
     .getByRole('button')
     .evaluate((element) => element.getBoundingClientRect().width);
-  expect(Math.abs(bubbleWidth - buttonWidth)).toBeLessThan(2);
+  const note = await bubble.getByRole('textbox').boundingBox();
+  expect(note!.width).toBeGreaterThan(80);
+  expect(bubbleWidth - buttonWidth - note!.width).toBeLessThan(20);
   await page.screenshot({
     path: testInfo.outputPath('chat-quote-selection.png'),
     animations: 'disabled'
@@ -1149,7 +1151,7 @@ test('the Chat context menu stays available for a scrolled multiline selection',
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   expect(await result(page, 'references')).toMatchObject([{ text: text.trimEnd() }]);
 });
-test('file menu quotes the model text and closes the source window without changing the opinion', async ({
+test('file menu quotes the model text and retains the source window without changing the opinion', async ({
   page
 }) => {
   await page.getByRole('button', { name: 'File', exact: true }).click();
@@ -1162,7 +1164,9 @@ test('file menu quotes the model text and closes the source window without chang
   await expect(page.locator('.composer-file-reference-state')).toHaveCount(0);
   await editor.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
-  await expect(editor).toHaveCount(0);
+  await expect(editor).toBeVisible();
+  await expect(page.locator('.quote-pin')).toBeVisible();
+  await page.locator('.workspace-file-window-close').click();
   await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
   await expect(page.locator('textarea.composer-input')).toHaveValue('Keep my opinion unchanged.');
   expect(await result(page, 'references')).toMatchObject([
@@ -1185,7 +1189,7 @@ test('Diff select all does not quote implicitly and preserves new and old line n
   await pane.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   await expect(page.locator('#failure')).toBeEmpty();
-  await expect(pane).toHaveCount(0);
+  await expect(pane).toBeVisible();
   await expect(page.locator('.composer-file-reference-state')).toHaveCount(1);
   expect(await result(page, 'references')).toMatchObject([
     {
@@ -1203,8 +1207,9 @@ test('Diff select all does not quote implicitly and preserves new and old line n
   expect(references).toContain('-old value');
   expect(references).toContain('+new value');
   expect(references).not.toContain('Select all');
+  await expect(page.locator('.quote-pin')).toBeVisible();
 });
-test('quoting closes the entire source window when multiple tabs are open', async ({ page }) => {
+test('quoting keeps the entire source window when multiple tabs are open', async ({ page }) => {
   await page.evaluate(() =>
     (
       window as unknown as { quoteFixture: { setSurface(value: string): void } }
@@ -1216,7 +1221,7 @@ test('quoting closes the entire source window when multiple tabs are open', asyn
   await page.getByRole('menuitem', { name: 'Select all', exact: true }).click();
   await editor.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
-  await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  await expect(page.getByRole('tab')).toHaveCount(2);
   expect(await result(page, 'references')).toMatchObject([{ source: 'file' }]);
 });
 for (const source of ['File', 'Diff'] as const) {
@@ -1276,6 +1281,8 @@ test('a successful quote respects the unsaved-file close guard', async ({ page }
   await editor.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: 'Unsaved changes', exact: true });
+  await expect(confirmation).toHaveCount(0);
+  await page.locator('.workspace-file-window-close').click();
   await expect(confirmation).toBeVisible();
   expect(await result(page, 'references')).toMatchObject([
     { source: 'file', text: 'Unsaved source text', unsaved: true }
@@ -1284,4 +1291,182 @@ test('a successful quote respects the unsaved-file close guard', async ({ page }
   await expect(confirmation).toHaveCount(0);
   await expect(editor).toHaveText('Unsaved source text');
   await expect(page.locator('.workspace-file-tabs')).toBeVisible();
+});
+test('reply notes survive editing and follow the snapshot into history', async ({ page }) => {
+  await selectReply(page);
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  await field.fill('Check the conclusion.');
+  await field.press('Shift+Enter');
+  await field.evaluate((el) =>
+    el.closest('.mar-ui-popup__content')!.dispatchEvent(new Event('scroll'))
+  );
+  await field.press('A');
+  await field.press('Enter');
+  const pin = page.locator('.quote-pin');
+  await expect(pin).toBeVisible();
+  await page.locator('.quote-tag-preview').click();
+  await page.getByRole('button', { name: 'Locate source' }).click();
+  await expect(field).toHaveValue('Check the conclusion.\nA');
+  await field.fill('Keep this statement.');
+  await field.press('Enter');
+  await expect
+    .poll(() => result(page, 'references'))
+    .toMatchObject([{ note: 'Keep this statement.', text: 'Select this reply excerpt.' }]);
+  await page.locator('#send').click();
+  await expect(pin).toHaveCount(0);
+  await expect(page.locator('.quote-excerpt-note:visible')).toContainText('Keep this statement.');
+});
+test('file notes restore after closing, relocate uniquely and disappear on removal', async ({
+  page
+}) => {
+  const open = page.getByRole('button', { name: 'File', exact: true });
+  await open.click();
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await editor.press('Control+Home');
+  await editor.press('Shift+End');
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  await field.fill('Review the first line.');
+  await field.press('Enter');
+  const pin = page.locator('.quote-pin');
+  await expect(pin).toBeVisible();
+  await page.locator('.workspace-file-window-close').click();
+  await page.reload();
+  await open.click();
+  await expect(pin).toBeVisible();
+  const original = (await pin.boundingBox())!.y;
+  await page.locator('.workspace-file-window-close').click();
+  await page.evaluate(() =>
+    (
+      window as unknown as { quoteFixture: { replaceFile(text: string): void } }
+    ).quoteFixture.replaceFile('added\nconst first = 1;\nsecond')
+  );
+  await open.click();
+  await expect(pin).toBeVisible();
+  await expect.poll(async () => (await pin.boundingBox())?.y).toBeGreaterThan(original + 8);
+  await pin.click();
+  await expect(field).toHaveValue('Review the first line.');
+  await page.locator('.quote-detail').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(pin).toHaveCount(0);
+  expect(await result(page, 'references')).toEqual([]);
+});
+
+test('nearby draft quotes share a marker but keep distinct notes', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const note = page.getByRole('textbox', { name: 'Note', exact: true });
+  for (const text of ['First note', 'Second note']) {
+    await page
+      .locator('[data-quote-message-id] p')
+      .first()
+      .evaluate(
+        (p, start) => {
+          const range = new Range();
+          range.setStart(p.firstChild!, start);
+          range.setEnd(p.firstChild!, start + 6);
+          const selection = getSelection()!;
+          selection.removeAllRanges();
+          selection.addRange(range);
+        },
+        text === 'First note' ? 0 : 7
+      );
+    await note.fill(text);
+    await note.press('Enter');
+    await page.locator('textarea.composer-input').click();
+  }
+  const pin = page.locator('.quote-pin');
+  await expect(pin).toHaveCount(1);
+  await pin.click();
+  await page.locator('.quote-detail').getByRole('button', { name: 'Quote 2' }).click();
+  await expect(note).toHaveValue('Second note');
+  await page.locator('.quote-detail').getByRole('button', { name: 'Remove' }).click();
+  expect(await result(page, 'references')).toMatchObject([{ note: 'First note' }]);
+});
+test('Diff note uses the selected side after switching focus and reopening', async ({ page }) => {
+  const open = page.getByRole('button', { name: 'Diff', exact: true });
+  await open.click();
+  await page
+    .locator('.unified-history-diff code > span')
+    .filter({ hasText: '+new value' })
+    .evaluate((row) => {
+      const r = new Range();
+      r.selectNodeContents(row);
+      const selection = getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(r);
+    });
+  const note = page.getByRole('textbox', { name: 'Note', exact: true });
+  await note.fill('Only the new side');
+  await note.press('Enter');
+  await expect(page.locator('.quote-pin')).toBeVisible();
+  await page.locator('.workspace-file-window-close').click();
+  await open.click();
+  await page.locator('.quote-pin').click();
+  await expect(note).toHaveValue('Only the new side');
+  expect(await result(page, 'references')).toMatchObject([
+    { text: '+new value', side: 'new', note: 'Only the new side' }
+  ]);
+});
+
+test('a note ignores the IME confirmation key even after compositionend', async ({ page }) => {
+  await selectReply(page);
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  await field.fill('输入中');
+  await field.evaluate((el) =>
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true })
+    )
+  );
+  expect(await result(page, 'references')).toEqual([]);
+  await field.press('Enter');
+  await expect(page.locator('.quote-pin')).toBeVisible();
+});
+for (const edit of [false, true])
+  test(`Escape cancels a ${edit ? 'saved' : 'new'} note without closing the file window`, async ({
+    page
+  }) => {
+    await page.getByRole('button', { name: 'File', exact: true }).click();
+    const editor = page.locator('.cm-content');
+    await editor.click();
+    await editor.press('Control+Home');
+    await editor.press('Shift+End');
+    const field = page.getByRole('textbox', { name: 'Note', exact: true });
+    if (edit) {
+      await field.fill('Original');
+      await field.press('Enter');
+      await page.locator('.quote-pin').click();
+    }
+    await field.fill('Incomplete');
+    await field.press('Escape');
+    await expect(field).toHaveCount(0);
+    await expect(editor).toBeVisible();
+    await expect(page.locator('.workspace-file-window-close')).toBeVisible();
+    expect(await result(page, 'references')).toMatchObject(edit ? [{ note: 'Original' }] : []);
+    await editor.click();
+    await editor.press('Escape');
+    await expect(editor).toHaveCount(0);
+  });
+test('a file note cannot outlive its captured draft target', async ({ page }) => {
+  await page.getByRole('button', { name: 'File', exact: true }).click();
+  const editor = page.locator('.cm-content');
+  await editor.click();
+  await editor.press('Control+Home');
+  await editor.press('Shift+End');
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  await field.fill('Do not retarget');
+  await action(page, 'changeTarget');
+  await expect(field).toHaveCount(0);
+  expect(await result(page, 'references')).toEqual([]);
+});
+test('a locked draft no longer offers edits on an open marker', async ({ page }) => {
+  await selectReply(page);
+  const field = page.getByRole('textbox', { name: 'Note', exact: true });
+  await field.fill('Original');
+  await field.press('Enter');
+  await page.locator('.quote-pin').click();
+  await field.fill('Cannot save');
+  await action(page, 'lock');
+  await expect(field).toHaveCount(0);
+  await expect(page.locator('.quote-detail').getByText('Remove')).toHaveCount(0);
+  await expect(page.locator('.quote-detail .quote-excerpt-note')).toContainText('Original');
+  expect(await result(page, 'references')).toMatchObject([{ note: 'Original' }]);
 });

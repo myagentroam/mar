@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarPopover } from '@myagentroam/mar-ui/popover';
+import QuoteNoteInput from '../composer/QuoteNoteInput.vue';
 import { computed } from 'vue';
 import { translate } from '../../service/locale-preference-service.js';
 
@@ -13,7 +14,7 @@ const props = withDefaults(
   }>(),
   { quoteEnabled: true }
 );
-const emit = defineEmits<{ quote: []; copy: [] }>();
+const emit = defineEmits<{ quote: [note: string]; copy: []; focus: []; cancel: [] }>();
 
 const virtualReference = computed(() => ({
   getBoundingClientRect: () => props.anchor ?? new DOMRect()
@@ -49,9 +50,12 @@ const virtualReference = computed(() => ({
       <MarButton v-if="props.copyEnabled" text icon="copy" @click="emit('copy')">
         {{ translate('filePreviewContext.copy') }}
       </MarButton>
-      <MarButton v-if="props.quoteEnabled" text icon="quote" @click="emit('quote')">
-        {{ translate('composer.quote') }}
-      </MarButton>
+      <QuoteNoteInput
+        v-if="props.visible && props.quoteEnabled"
+        @focus="emit('focus')"
+        @cancel="emit('cancel')"
+        @confirm="emit('quote', $event)"
+      />
     </div>
   </MarPopover>
 </template>
@@ -59,6 +63,8 @@ const virtualReference = computed(() => ({
 <style scoped>
 .workspace-preview-quote-actions {
   display: flex;
+  align-items: center;
+  max-width: calc(100vw - 1.5rem);
   gap: 0.25rem;
 }
 

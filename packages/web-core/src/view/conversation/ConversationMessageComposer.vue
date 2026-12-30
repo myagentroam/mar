@@ -19,7 +19,7 @@ import { createUuid } from '../../util/uuid.js';
 // Owns target-specific attachments and quotes; quote callbacks bind its watch and reuse the existing submission snapshot.
 import { parseComposerTags, type ComposerReference } from '@myagentroam/protocol';
 import type { ComposerQuoteTarget } from '../../model/composer-quote.js';
-import { appendComposerQuote } from '../../util/composer-quote.js';
+import { bindQuoteReceiver, createQuoteLocator } from '../../service/composer-quote-target.js';
 import { composerReferenceKey } from '../../util/composer-reference.js';
 import { serializeComposerMessage } from '../../service/composer-skill-token-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
@@ -169,20 +169,20 @@ function restoreMessage(text: string): void {
 }
 
 const quoteTarget: ComposerQuoteTarget = {
+  locator: createQuoteLocator(),
+  references: () => references.value,
   capture() {
     const target = props.workspace.selectedWatchId();
     if (props.draft || composerReadonly.value || disposed || target === undefined) return undefined;
-    return (quote) => {
-      if (composerReadonly.value || disposed || target !== props.workspace.selectedWatchId())
-        return false;
-      try {
-        references.value = appendComposerQuote(references.value, quote, input.value);
-        return true;
-      } catch {
-        showMessage(translate('composer.quoteTooLarge'), 'warning');
-        return false;
-      }
-    };
+    return bindQuoteReceiver(
+      { references, input },
+      () =>
+        !props.draft &&
+        !composerReadonly.value &&
+        !disposed &&
+        target === props.workspace.selectedWatchId(),
+      () => showMessage(translate('composer.quoteTooLarge'), 'warning')
+    );
   }
 };
 defineExpose({ restoreMessage, quoteTarget });

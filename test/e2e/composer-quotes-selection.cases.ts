@@ -150,7 +150,7 @@ test('Diff quotation excludes the unselected line at an end boundary', async ({ 
     { source: 'diff', text: '+new value', side: 'new', startLine: 2, endLine: 2 }
   ]);
 });
-test('the mobile file context menu preserves selection until quoting closes the source window', async ({
+test('the mobile file context menu preserves selection and keeps the source window open', async ({
   page
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -165,7 +165,7 @@ test('the mobile file context menu preserves selection until quoting closes the 
   await expect(page.getByRole('menuitem', { name: 'Quote', exact: true })).toBeEnabled();
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   await expect(page.locator('.composer-file-reference-state')).toHaveCount(1);
-  await expect(editor).toHaveCount(0);
+  await expect(editor).toBeVisible();
   expect(await result(page, 'references')).toMatchObject([
     { source: 'file', text: 'const first = 1;\nconst second = 2;\nreturn first + second;' }
   ]);
@@ -568,7 +568,7 @@ for (const selectionCase of [
     await selectBody();
     await rightClickSelection(page);
     await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
-    await expect(pane).toHaveCount(0);
+    await expect(pane).toBeVisible();
     const references = (await result(page, 'references')) as Record<string, unknown>[];
     expect(references).toHaveLength(1);
     expect(references[0]).toMatchObject({
@@ -684,7 +684,7 @@ test('file selection exposes a quote button and the menu keeps the captured exce
       animations: 'disabled'
     });
   await quoteItem.click();
-  await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  await expect(page.locator('.workspace-file-tabs')).toBeVisible();
   expect(await result(page, 'references')).toMatchObject([
     { source: 'file', text: 'const first = 1;\nconst second = 2;\nreturn first + second;' }
   ]);
@@ -728,7 +728,7 @@ test('Diff selection exposes a quote button and keeps line identity in the conte
       animations: 'disabled'
     });
   await quoteItem.click();
-  await expect(page.locator('.workspace-file-tabs')).toHaveCount(0);
+  await expect(page.locator('.workspace-file-tabs')).toBeVisible();
   expect(await result(page, 'references')).toMatchObject([
     { source: 'diff', text: '+new value', side: 'new', startLine: 2, endLine: 2 }
   ]);

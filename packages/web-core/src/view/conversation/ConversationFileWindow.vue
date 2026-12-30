@@ -61,7 +61,7 @@ function pageProps(id: number) {
     can-go-forward
     @back="owner.travel(-1)"
     @forward="owner.travel(1)"
-    v-slot="{ tab, active, registerPageHandle, requestClose, requestCloseAll }"
+    v-slot="{ tab, active, registerPageHandle, requestClose }"
   >
     <WorkspaceTextFilePage
       v-if="frames.get(tab.id)!.preview.kind.value === 'text'"
@@ -86,7 +86,6 @@ function pageProps(id: number) {
       :markdown-resolve-path="resolveConversationMarkdownPath"
       :write-enabled="false"
       @close="requestClose"
-      @quoted="requestCloseAll"
       @open-html-preview="emit('html', tab.id)"
       @open-markdown-file="(path, external) => emit('link', tab.id, path, external)"
     />

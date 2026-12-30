@@ -8,7 +8,7 @@
  */
 import { computed, getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { ComposerQuoteTarget } from '../model/composer-quote.js';
-import { appendComposerQuote } from '../util/composer-quote.js';
+import { bindQuoteReceiver } from './composer-quote-target.js';
 import { createComposerQueueService } from './composer-queue-service.js';
 import { createConversationScrollService } from './conversation-scroll-service.js';
 import { createConversationStateService } from './conversation-state-service.js';
@@ -359,22 +359,14 @@ export function createWorkspaceSessionPaneState(options: {
       const target = options.draftTarget.value;
       if (!target || !enabled()) return undefined;
       const slot = options.drafts.forTarget(target, options.pane);
-      return (quote) => {
-        if (options.draftTarget.value !== target || !enabled()) return false;
-        if (quote.source === 'assistant' && target.kind !== 'session') return false;
-        try {
-          slot.references.value = appendComposerQuote(
-            slot.references.value,
-            quote,
-            slot.input.value
-          );
-          slot.persist();
-          return true;
-        } catch {
-          rejected();
-          return false;
-        }
-      };
+      return bindQuoteReceiver(
+        slot,
+        (quote) =>
+          options.draftTarget.value === target &&
+          enabled() &&
+          (quote.source !== 'assistant' || target.kind === 'session'),
+        rejected
+      );
     },
     attachments,
     skillTokens,

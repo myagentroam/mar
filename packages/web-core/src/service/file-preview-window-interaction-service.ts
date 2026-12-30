@@ -70,12 +70,14 @@ export function createFilePreviewWindowInteractionService(
       event.defaultPrevented ||
       event.isComposing ||
       event.keyCode === 229 ||
-      // The window shortcut can run in capture; let the focused menu consume Escape first.
+      // The window shortcut runs in capture; focused menus and inline quote editors own Escape first.
       event.composedPath().some((target) => {
         const menu = target as Element;
         return (
           menu.nodeType === 1 &&
-          menu.matches('.mar-ui-dropdown__popup:is(:popover-open, [data-open]):not([inert])')
+          menu.matches(
+            '.mar-ui-dropdown__popup:is(:popover-open, [data-open]):not([inert]), [data-file-escape-owner]'
+          )
         );
       }) ||
       // A dialog can disappear before a listener sees Escape. The original

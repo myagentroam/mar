@@ -496,6 +496,7 @@ export function createWorkspaceFileWorkbenchController(options: {
     const source = currentPosition();
     const tab = tabs.open({
       kind: 'HISTORY_TEXT',
+      ...(intent.quotePane ? { quotePane: intent.quotePane } : {}),
       ...target,
       path: intent.path,
       repositoryPath: intent.repositoryPath,
@@ -614,6 +615,28 @@ export function createWorkspaceFileWorkbenchController(options: {
       return;
     const generation = continueOpen ? openGeneration : beginOpen();
     setSuspended(false);
+    // A scoped text intent needs its preview frame as well as its tab identity.
+    if (intent.kind === 'WORKTREE_TEXT' && (intent.gitFile || intent.worktreePath)) {
+      const source = currentPosition();
+      const opening = openWorkspaceFile(
+        intent.path,
+        intent.targetLine,
+        intent.worktreePath || undefined,
+        true,
+        intent.targetColumn,
+        intent.gitFile ? intent.repositoryPath : undefined,
+        true,
+        true
+      );
+      const id = tabs.activeTabId.value;
+      if (id !== undefined) {
+        tabs.setQuotePane(id, intent.quotePane ?? 'main');
+        recordNavigation(source, id, intent.targetLine, intent.targetColumn);
+      }
+      if (!finishComparison()) focusWhenReady(tabs.activeTab.value, generation);
+      await opening;
+      return;
+    }
     if (
       usesRawFilePreview(intent.path) &&
       (intent.kind === 'WORKTREE_DIFF' ||

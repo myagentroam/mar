@@ -71,6 +71,10 @@ describe('Composer product tags', () => {
       {
         type: 'quote' as const,
         id: 'quote-file',
+        repositoryPath: '',
+        note: 'Check "<a>" & </reference>\nsecond line',
+        startColumn: 3,
+        endColumn: 12,
         label: 'main.ts:8–9',
         source: 'file' as const,
         path: 'src/main.ts',
@@ -84,6 +88,8 @@ describe('Composer product tags', () => {
       {
         type: 'quote' as const,
         id: 'quote-diff',
+        repositoryPath: 'subproject',
+        previousPath: 'src/old.ts',
         label: 'main.ts:8–10',
         source: 'diff' as const,
         path: 'src/main.ts',
@@ -98,6 +104,7 @@ describe('Composer product tags', () => {
       {
         type: 'quote' as const,
         id: 'quote-assistant',
+        textOffset: 1,
         label: 'Assistant response',
         source: 'assistant' as const,
         messageId: 'message-42',
@@ -156,6 +163,9 @@ describe('Composer product tags', () => {
     const invalidXml = [
       '<mar_references><reference type="quote" id="q" label="main.ts:8" source="url" path="src/main.ts" origin="WORKING_TREE" startLine="8" endLine="8">text</reference></mar_references>',
       '<mar_references><reference type="quote" id="q" label="main.ts:8" source="file" path="src/main.ts" origin="WORKING_TREE" startLine="8" endLine="8" messageId="unexpected">text</reference></mar_references>',
+      `<mar_references><reference type="quote" id="q" label="assistant" source="assistant" messageId="m" note="${'n'.repeat(2001)}">text</reference></mar_references>`,
+      '<mar_references><reference type="quote" id="q" label="assistant" source="assistant" messageId="m" textOffset="0">text</reference></mar_references>',
+      '<mar_references><reference type="quote" id="q" label="main" source="file" path="main" origin="WORKING_TREE" startLine="1" endLine="1" startColumn="1">text</reference></mar_references>',
       '<mar_references><reference type="quote" id="q" label="assistant" source="assistant" messageId="m" path="src/main.ts">text</reference></mar_references>',
       '<mar_references><reference type="quote" id="q" label="main.ts:8" source="file" path="src/main.ts" origin="WORKING_TREE" startLine="8" endLine="8"> \n\t </reference></mar_references>',
       `<mar_references><reference type="quote" id="q" label="main.ts:8" source="file" path="src/main.ts" origin="WORKING_TREE" startLine="8" endLine="8">${'x'.repeat(8001)}</reference></mar_references>`,

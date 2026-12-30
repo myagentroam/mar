@@ -17,6 +17,8 @@ import {
   watch as watchRef,
   type Ref
 } from 'vue';
+import { gitQuoteIntent } from '../util/quote-location.js';
+import { createQuoteLocator } from './composer-quote-target.js';
 import type { ComposerQuoteTarget } from '../model/composer-quote.js';
 import { MarMessageBox } from './message-box-service.js';
 import {
@@ -1234,6 +1236,16 @@ export function createWorkspaceSessionPaneController(
   );
   const canQuote = () => !presentation.composerInputDisabled.value && !submitting.value;
   const quoteTarget: ComposerQuoteTarget = {
+    locator: createQuoteLocator(),
+    openGitSource(quote) {
+      const target = state.workspaceTarget.value;
+      if (!target || !filesReady.value) return false;
+      const intent = gitQuoteIntent(target, quote);
+      if (!intent) return false;
+      options.files.openChange(intent);
+      return true;
+    },
+    references: () => state.draft.references.value,
     capture: () =>
       state.captureQuote(canQuote, () =>
         common.notice(translate('composer.quoteTooLarge'), 'warning')

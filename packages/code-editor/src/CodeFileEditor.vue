@@ -515,7 +515,23 @@ function isFocused(): boolean {
   return view?.hasFocus ?? false;
 }
 
+// Hosts can decorate visible ranges without taking ownership of the editor or its selection.
+function visibleRange(from: number, to: number) {
+  if (
+    !view ||
+    to > view.state.doc.length ||
+    !view.visibleRanges.some((r) => r.from <= from && from < r.to)
+  )
+    return;
+  const start = view.domAtPos(from);
+  const end = view.domAtPos(Math.min(to, view.viewport.to));
+  const range = view.dom.ownerDocument.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  return range;
+}
 defineExpose({
+  visibleRange,
   scrollElement: () => view?.scrollDOM,
   goTo,
   scrollToLine,
