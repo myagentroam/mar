@@ -1196,6 +1196,7 @@ test('A browser extension remains available when its standalone app is disabled'
   await row.getByText('Mixed', { exact: true }).click();
   await expect(details).toBeVisible();
   await expect(details.getByRole('link')).toHaveCount(0);
+  await expect(details.getByRole('button', { name: '复制链接' })).toHaveCount(0);
   await expect(details.getByRole('switch', { name: /Mixed 扩展/ })).toBeChecked();
   await page.keyboard.press('Escape');
   const style = () =>
@@ -1220,7 +1221,9 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(mixedTile.getByRole('link')).toHaveCount(0);
   await mixedTile.getByRole('button', { name: 'Mixed' }).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: '配置' })).toBeVisible();
-  await expect(page.getByRole('menuitem', { name: /固定|独立打开|更新|停用/ })).toHaveCount(0);
+  await expect(
+    page.getByRole('menuitem', { name: /固定|独立打开|复制链接|更新|停用/ })
+  ).toHaveCount(0);
   await page.getByRole('menuitem', { name: '扩展详情' }).click();
   await expect(page.getByRole('dialog', { name: '扩展详情' })).toContainText('当前扩展 1.0.0');
   await page.keyboard.press('Escape');
@@ -1244,6 +1247,7 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(row.getByRole('button', { name: '更新 1.1.0' })).toBeVisible();
   await row.getByRole('button', { name: 'Mixed' }).press('Enter');
   await expect(details.getByRole('link', { name: '独立打开' })).toBeVisible();
+  await expect(details.getByRole('button', { name: '复制链接' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(account).toBeChecked();
   await local.click();
@@ -1269,4 +1273,87 @@ test('A browser extension remains available when its standalone app is disabled'
   await expect(page.getByRole('menuitem', { name: /停用|更新/ })).toHaveCount(0);
   await page.getByRole('menuitem', { name: '应用详情' }).click();
   await expect(details).toContainText('发布版本 1.1.0');
+});
+
+test('Published app links use the same authenticated entry in details, launcher and pins', async ({
+  page,
+  owner
+}) => {
+  const dir = process.env['MAR_NOTES_SHOTS'];
+  await page.setViewportSize({ width: 1380, height: 880 });
+  await page.addInitScript(() => {
+    localStorage.setItem('mar.theme', 'dark');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (text: string) => {
+          if (document.body.dataset.denyCopy) throw new DOMException('Denied', 'NotAllowedError');
+          document.body.dataset.copied = text;
+        }
+      }
+    });
+  });
+  const name = 'Link sample';
+  await withPinnedWidgets(page, owner, [name], async ([app]) => {
+    await page.goto(owner.origin + '/console?view=management&management=mini-apps');
+    const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
+    await manager.getByRole('button', { name: '我的应用', exact: true }).click();
+    await manager
+      .getByRole('listitem')
+      .filter({ hasText: name })
+      .getByText(name, { exact: true })
+      .click();
+    const details = page.getByRole('dialog', { name: '应用详情' });
+    const link = details.getByRole('link', { name: '独立打开' });
+    await expect(link).toHaveAttribute('href', `/apps/${app!.appId}/`);
+    const url = new URL((await link.getAttribute('href'))!, owner.origin).href;
+    const check = async () => {
+      await expect(page.locator('body')).toHaveAttribute('data-copied', url);
+      await page.evaluate(() => delete document.body.dataset.copied);
+    };
+    if (dir) await expect(page.locator('.mar-ui-message')).toHaveCount(0);
+    if (dir) await details.screenshot({ path: dir + '/details.png', animations: 'disabled' });
+    await details.getByRole('button', { name: '复制链接' }).click();
+    await check();
+    await page.goto(owner.origin + '/console');
+    await page
+      .locator('.activity-rail')
+      .getByRole('button', { name: 'MAR 应用', exact: true })
+      .click();
+    const tile = page.locator('.mini-app-grid').getByRole('link', { name, exact: true });
+    const copy = page.getByRole('menuitem', { name: '复制链接', exact: true });
+    await tile.click({ button: 'right', position: { x: 62, y: 34 } });
+    await expect(copy).toBeVisible();
+    if (dir) await page.screenshot({ path: dir + '/launcher.png', animations: 'disabled' });
+    await copy.click();
+    await check();
+    const pin = page.locator(`.activity-rail .mini-app-pin[href="/apps/${app!.appId}/"]`);
+    await expect(pin).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(tile).toBeHidden();
+    if (dir) await expect(page.locator('.mar-ui-message')).toHaveCount(0);
+    await pin.click({ button: 'right', position: { x: 36, y: 24 } });
+    await expect(copy).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: '取消固定' })).toBeVisible();
+    if (dir) await page.screenshot({ path: dir + '/pin.png', animations: 'disabled' });
+    await copy.click();
+    await check();
+    await pin.focus();
+    await pin.press('Shift+F10');
+    await expect(copy).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(copy).toBeHidden();
+    await expect(pin).toBeFocused();
+    await page.evaluate(() => {
+      document.body.dataset.denyCopy = '1';
+    });
+    await pin.click({ button: 'right' });
+    await copy.click();
+    await expect(
+      page.getByText('无法复制应用链接。请点「独立打开」，再从地址栏复制。')
+    ).toBeVisible();
+    await page.evaluate(() => delete document.body.dataset.denyCopy);
+    await pin.click({ button: 'right' });
+    await copy.click();
+    await check();
+  });
 });

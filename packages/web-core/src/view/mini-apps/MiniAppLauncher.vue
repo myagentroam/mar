@@ -27,6 +27,8 @@ import {
 } from '@myagentroam/mar-ui/dropdown';
 import MiniAppSettings from './MiniAppSettings.vue';
 import AppShortcutDialog from './AppShortcutDialog.vue';
+import MiniAppMenu from './MiniAppMenu.vue';
+import { copyMiniAppLink } from '../../service/mini-apps/mini-app-link.js';
 import MiniAppIcon from './MiniAppIcon.vue';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { MarSegmented } from '@myagentroam/mar-ui/segmented';
@@ -216,7 +218,10 @@ function matchesRelease(widget: Widget) {
   );
 }
 const settings = shallowRef<MiniAppSummary>();
-function menu(app: MiniAppSummary, action: unknown) {
+function menu(app: MiniAppSummary, action: unknown, application = inApps.value) {
+  if (action === 'copy') return void copyMiniAppLink(app);
+  if (action === 'earlier' || action === 'later')
+    return movePin(app, adjacent(app, action === 'earlier' ? -1 : 1));
   if (action === 'shortcut') {
     open.value = false;
     if (shortcuts) shortcuts.editing.value = app.appId;
@@ -230,10 +235,10 @@ function menu(app: MiniAppSummary, action: unknown) {
     const message = [
       app.published?.name || app.published?.shortName || app.appId,
       catalog.ownerLabel(app.organizationId),
-      inApps.value
+      application
         ? t('miniApps.publishedVersion') + ' ' + version.latest
         : t('miniApps.currentExtension', { version: version.current }),
-      !inApps.value &&
+      !application &&
         app.extensionUpdate &&
         t('miniApps.latestExtension', { version: version.latest }),
       app.published?.description
@@ -242,7 +247,7 @@ function menu(app: MiniAppSummary, action: unknown) {
       .join('\n');
     void MarMessageBox.alert(
       message,
-      t(inApps.value ? 'miniApps.details' : 'miniApps.extensionDetails')
+      t(application ? 'miniApps.details' : 'miniApps.extensionDetails')
     ).catch(() => {});
   } else if (action === 'update') {
     open.value = false;
@@ -311,12 +316,13 @@ function finishPin(event: PointerEvent) {
 }
 const editing = ref(false);
 const tileMenus = new Map<string, MarDropdownInstance>();
-function bindMenu(id: string, instance: MarDropdownInstance | null) {
-  if (instance) tileMenus.set(id, instance);
-  else tileMenus.delete(id);
+const pinMenus = new Map<string, MarDropdownInstance>();
+function bindMenu(id: string, instance: MarDropdownInstance | null, menus = tileMenus) {
+  if (instance) menus.set(id, instance);
+  else menus.delete(id);
 }
-function openTileMenu(event: MouseEvent, app: MiniAppSummary) {
-  const dropdown = tileMenus.get(app.appId);
+function openTileMenu(event: MouseEvent, app: MiniAppSummary, menus = tileMenus) {
+  const dropdown = menus.get(app.appId);
   if (!dropdown || !isSupportContextMenu() || !preventNativeContextMenu(event)) return;
   const origin = event.currentTarget as HTMLElement;
   void dropdown.handleOpenAt(event.clientX || event.clientY ? event : origin, origin);
@@ -758,85 +764,58 @@ onBeforeUnmount(() => {
             >
               <MarIcon name="more" aria-hidden="true" />
             </button>
-            <template #dropdown
-              ><MarDropdownMenu>
-                <template v-if="inApps">
-                  <MarDropdownItem v-if="shortcuts" icon="keyboard" command="shortcut">{{
-                    t('keyboardShortcuts.configure')
-                  }}</MarDropdownItem>
-                  <MarDropdownItem v-if="app.published?.app" icon="external-link" command="open">{{
-                    t('miniApps.open')
-                  }}</MarDropdownItem>
-                  <MarDropdownItem
-                    command="pin"
-                    :icon="app.pinOrder === null ? 'pin' : 'pin-off'"
-                    :disabled="catalog.busy.value"
-                    >{{
-                      t(app.pinOrder === null ? 'miniApps.pin' : 'miniApps.unpin')
-                    }}</MarDropdownItem
-                  >
-                  <template v-if="app.pinOrder !== null && pins.length > 1">
-                    <MarDropdownItem
-                      v-for="step in [-1, 1]"
-                      :key="step"
-                      :icon="step < 0 ? 'arrow-up' : 'arrow-down'"
-                      :disabled="catalog.busy.value || !adjacent(app, step)"
-                      @click="movePin(app, adjacent(app, step))"
-                      >{{
-                        t(step < 0 ? 'miniApps.pinEarlier' : 'miniApps.pinLater')
-                      }}</MarDropdownItem
-                    >
-                  </template>
-                </template>
-                <MarDropdownItem icon="settings" command="settings">{{
-                  t('miniApps.settings')
-                }}</MarDropdownItem>
-                <MarDropdownItem
-                  v-if="update"
-                  icon="upload"
-                  command="update"
-                  :disabled="updateDisabled(app.appId)"
-                  >{{ t('miniApps.applyUpdate', { version: update }) }}</MarDropdownItem
-                >
-                <MarDropdownItem icon="info" command="details">{{
-                  t(inApps ? 'miniApps.details' : 'miniApps.extensionDetails')
-                }}</MarDropdownItem>
-              </MarDropdownMenu></template
-            >
+            <template #dropdown>
+              <MiniAppMenu
+                :app="app"
+                :application="inApps"
+                :shortcuts="!!shortcuts"
+                :update="update"
+                :update-disabled="!!update && updateDisabled(app.appId)"
+              />
+            </template>
           </MarDropdown>
         </div>
       </div>
     </section>
   </MarPopover>
-  <a
-    v-for="app in visiblePins"
-    :key="app.appId"
-    class="nav-menu-button mar-icon-action mini-app-pin"
-    :aria-expanded="app.published?.widget ? open && active?.appId === app.appId : undefined"
-    :draggable="!props.mobile"
-    @dragstart="dragging = app"
-    :class="{ 'pin-target': dropTarget === app.appId }"
-    @dragover="dragOver($event, app)"
-    @dragleave="dropTarget = undefined"
-    @drop.prevent="drop(app)"
-    @dragend="endDrag"
-    :aria-label="
-      [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
-    "
-    v-tooltip="{
-      content: app.indicator?.title ?? label(app),
-      placement: props.mobile ? 'bottom' : 'right'
-    }"
-    :href="app.published?.app ? miniAppUrl(app) : undefined"
-    :role="!app.published?.app ? 'button' : undefined"
-    :tabindex="!app.published?.app ? 0 : undefined"
-    @keydown.enter="!app.published?.app && ($event.currentTarget as HTMLElement).click()"
-    target="_blank"
-    rel="noopener"
-    @keydown.esc="open = false"
-    @click="select($event, app, true)"
-    ><MiniAppIcon :app="app" :size="24"
-  /></a>
+  <template v-for="app in visiblePins" :key="app.appId">
+    <a
+      @contextmenu="openTileMenu($event, app, pinMenus)"
+      class="nav-menu-button mar-icon-action mini-app-pin"
+      :aria-expanded="app.published?.widget ? open && active?.appId === app.appId : undefined"
+      :draggable="!props.mobile"
+      @dragstart="dragging = app"
+      :class="{ 'pin-target': dropTarget === app.appId }"
+      @dragover="dragOver($event, app)"
+      @dragleave="dropTarget = undefined"
+      @drop.prevent="drop(app)"
+      @dragend="endDrag"
+      :aria-label="
+        [label(app), app.indicator?.text, app.indicator?.title].filter(Boolean).join(' · ')
+      "
+      v-tooltip="{
+        content: app.indicator?.title ?? label(app),
+        placement: props.mobile ? 'bottom' : 'right'
+      }"
+      :href="app.published?.app ? miniAppUrl(app) : undefined"
+      :role="!app.published?.app ? 'button' : undefined"
+      :tabindex="!app.published?.app ? 0 : undefined"
+      @keydown.enter="!app.published?.app && ($event.currentTarget as HTMLElement).click()"
+      target="_blank"
+      rel="noopener"
+      @keydown.esc="open = false"
+      @click="select($event, app, true)"
+      ><MiniAppIcon :app="app" :size="24"
+    /></a>
+    <MarDropdown
+      :ref="(instance) => bindMenu(app.appId, instance as MarDropdownInstance | null, pinMenus)"
+      virtual-triggering
+      :persistent="false"
+      @command="menu(app, $event, true)"
+    >
+      <template #dropdown><MiniAppMenu :app="app" application :shortcuts="!!shortcuts" /></template>
+    </MarDropdown>
+  </template>
   <button
     v-if="pinOverflow"
     ref="overflowTrigger"

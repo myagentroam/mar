@@ -1,4 +1,4 @@
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { MiniAppFrame } from './mini-app-runtime.js';
 
 export async function checkWidgetFeedback(widget: Locator, dialog: Locator, appName: string) {
@@ -35,4 +35,27 @@ export async function checkWidgetFeedback(widget: Locator, dialog: Locator, appN
   await expect(dialog).not.toContainText(appName);
   await dialog.getByRole('button', { name: 'Decline' }).click();
   await expect(widget).toHaveAttribute('data-feedback', '["edit","",false]');
+}
+
+export async function checkNotesToast(capture: Page) {
+  const f = capture.frameLocator('iframe');
+  await f.locator('main').evaluate(() => {
+    void (window as MiniAppFrame).mar.app.ui.toast({
+      message: '切换到自定义排序后可调整顺序。',
+      tone: 'info'
+    });
+  });
+  const toast = f.locator('.mini-app-toast .mar-ui-message');
+  await expect(toast).toBeVisible();
+  await toast.hover();
+  const dir = process.env['MAR_NOTES_SHOTS'];
+  if (dir) await capture.screenshot({ path: dir + '/toast.png', animations: 'disabled' });
+  await expect(toast.locator(':scope > *')).toHaveCount(3);
+  const centers = await toast.evaluate((el) =>
+    Array.from(el.children, (node) => {
+      const r = node.getBoundingClientRect();
+      return r.top + r.height / 2;
+    })
+  );
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
 }

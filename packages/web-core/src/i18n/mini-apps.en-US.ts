@@ -165,6 +165,9 @@ export const miniAppsEnUS = {
   newLink: 'Create link',
   passcode: 'Six-digit passcode',
   expires: 'Expires',
+  appLinkCopied: 'App link copied. Access is still required.',
+  appLinkCopyFailed:
+    'Could not copy the app link. Select “Open separately” and copy the URL from the address bar.',
   copyLink: 'Copy link',
   copied: 'Link copied. Send the passcode separately.',
   manualCopy: 'Select the link above and copy it manually.',

@@ -20,6 +20,7 @@ import {
   type MiniAppSummary,
   miniAppUrl
 } from '../../service/mini-apps/mini-app-catalog-service.js';
+import { copyMiniAppLink } from '../../service/mini-apps/mini-app-link.js';
 import MiniAppIcon from './MiniAppIcon.vue';
 defineProps<{ pending: ReadonlySet<string> }>();
 const emit = defineEmits<{
@@ -255,6 +256,12 @@ watch(detail, (row) => {
         <span v-if="detail.hasExtension">{{ t('miniApps.extensionHint') }}</span>
       </div>
       <template #footer>
+        <MarButton
+          v-if="detail.app.enabled && detail.app.published?.app"
+          icon="copy"
+          @click="copyMiniAppLink(detail.app)"
+          >{{ t('miniApps.copyLink') }}</MarButton
+        >
         <MarButton icon="settings" @click="emit('settings', detail.app)">{{
           t('miniApps.settings')
         }}</MarButton>

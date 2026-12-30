@@ -1,4 +1,4 @@
-import { checkWidgetFeedback } from './support/mini-app-feedback.js';
+import { checkNotesToast, checkWidgetFeedback } from './support/mini-app-feedback.js';
 import { test } from './support/mini-apps-fixture.js';
 import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { randomUUID } from 'node:crypto';
@@ -1990,6 +1990,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await selectedList.locator('.name').hover();
     await expect(selectedList).toHaveCSS('background-color', selectedBackground);
     await expect(selectedList.locator('.name')).toHaveCSS('background-color', transparent);
+    await checkNotesToast(capture);
     await capture.close();
   }
 });

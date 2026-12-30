@@ -156,6 +156,8 @@ export const miniAppsZhCN = {
   newLink: '创建链接',
   passcode: '六位访问密码',
   expires: '到期时间',
+  appLinkCopied: '已复制应用链接，打开时仍需访问权限。',
+  appLinkCopyFailed: '无法复制应用链接。请点「独立打开」，再从地址栏复制。',
   copyLink: '复制链接',
   copied: '链接已复制，请单独发送密码。',
   manualCopy: '请选中链接手动复制。',

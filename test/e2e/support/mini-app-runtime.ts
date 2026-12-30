@@ -23,6 +23,7 @@ export type MiniAppFrame = typeof window & {
         ): Promise<{ items: { value: unknown }[] }>;
       };
       ui: {
+        toast(input: Record<string, unknown>): Promise<unknown>;
         actionSheet(input: Record<string, unknown>): Promise<unknown>;
         prompt(input: Record<string, unknown>): Promise<unknown>;
         confirm(input: Record<string, unknown>): Promise<boolean>;
