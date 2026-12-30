@@ -129,7 +129,7 @@ test(
     const { windowsKeys } = await import('../src/main/windows-keys.ts');
     const create = () =>
       windowsKeys(
-        () => assert.fail('adapter exited unexpectedly'),
+        (reason) => assert.fail('adapter exited unexpectedly: ' + reason),
         join(import.meta.dirname, '../src/main')
       );
     const first = create(),

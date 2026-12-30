@@ -5,13 +5,19 @@ import { join } from 'node:path';
 
 // The bundled adapter receives numeric registration IDs and virtual keys only.
 // EOF also tears down the native registrations on an unexpected host exit.
-export function windowsKeys(lost: () => void, resources = __dirname) {
+export function windowsKeys(lost: (reason: string) => void, resources = __dirname) {
   let child: ChildProcessWithoutNullStreams | undefined,
     serial = 0;
   const entries = new Map<
     number,
     { key: string; fire: () => void; done?: (ok: boolean) => void }
   >();
+  // Keep writes ordered until the adapter owns stdin and its message queue exists.
+  let pending: string[] | undefined;
+  function send(worker: ChildProcessWithoutNullStreams, line: string) {
+    if (pending) pending.push(line);
+    else worker.stdin.write(line);
+  }
   const releases = new Map<number, () => void>();
   function finishReleases() {
     for (const resolve of releases.values()) resolve();
@@ -21,7 +27,7 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
     return setTimeout(() => {
       if (worker === child) {
         dispose();
-        lost();
+        lost(pending ? 'startup timeout' : 'response timeout');
       }
     }, 10000);
   }
@@ -53,6 +59,7 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
         }
       }
     );
+    pending = [];
     function failed() {
       if (child !== worker) return;
       child = undefined;
@@ -60,7 +67,7 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
       finishReleases();
       for (const e of entries.values()) e.done?.(false);
       entries.clear();
-      lost();
+      lost('process or pipe closed');
     }
     worker.on('error', failed);
     worker.once('exit', failed);
@@ -68,6 +75,12 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
     worker.stderr.resume();
     createInterface({ input: worker.stdout }).on('line', (line) => {
       if (worker !== child) return;
+      if (line === 'ready' && pending) {
+        const queued = pending;
+        pending = undefined;
+        for (const command of queued) worker.stdin.write(command);
+        return;
+      }
       const [kind, num] = line.split(' '),
         id = Number(num),
         entry = entries.get(id);
@@ -120,7 +133,7 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
             resolve(ok);
           }
         });
-        worker.stdin.write(id + ' ' + code + '\n');
+        send(worker, id + ' ' + code + '\n');
       });
     },
     unregister(key: string) {
@@ -136,7 +149,7 @@ export function windowsKeys(lost: () => void, resources = __dirname) {
               clearTimeout(timeout);
               resolve();
             });
-            worker.stdin.write(id + ' 0\n');
+            send(worker, id + ' 0\n');
           });
         }
     }
