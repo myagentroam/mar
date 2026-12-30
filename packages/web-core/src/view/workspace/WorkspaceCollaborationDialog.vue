@@ -17,6 +17,8 @@ import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { MarTag } from '@myagentroam/mar-ui/tag';
 import { readOverflowText } from '@myagentroam/mar-ui/tooltip';
 import type { SessionCollaborationEdge } from '@myagentroam/protocol';
+import type { RunnerProfile } from '../../model/workbench.js';
+import { effortPresentation } from '../../util/workbench-presentation.js';
 import type { CollaborationMessagePreview } from '../../service/collaboration-message-preview.js';
 import type {
   NavigationSession,
@@ -32,6 +34,7 @@ import WorkspaceCollaborationCanvas from './WorkspaceCollaborationCanvas.vue';
 const props = defineProps<{
   anchor: string;
   title: string;
+  profiles: readonly Pick<RunnerProfile, 'runner' | 'models'>[];
   snapshot: NavigationSnapshot | undefined;
   status: 'idle' | 'loading' | 'ready' | 'failed';
   canRetry: boolean;
@@ -157,6 +160,13 @@ const names = computed(
   () => new Map(currentGraph.value?.sessions.map((session) => [session.id, session]))
 );
 const messageSession = computed(() => names.value.get(messageSessionId.value));
+const messageModel = computed(() => {
+  const session = messageSession.value;
+  if (!session?.modelId) return;
+  const profile = props.profiles.find(({ runner }) => runner === session.runner);
+  const label = profile?.models.find(({ id }) => id === session.modelId)?.label || session.modelId;
+  return session.effort ? `${label} ${effortPresentation(session.effort)}` : label;
+});
 const messageTarget = computed(() =>
   inspectorMode.value === 'message' && props.status === 'ready'
     ? messageSession.value?.id
@@ -341,6 +351,7 @@ function time(at: number) {
               <h3 v-if="messageSession" ref="messageHeading" class="message-title" tabindex="-1">
                 {{ messageSession.title }}
               </h3>
+              <small v-if="messageModel" class="message-model">{{ messageModel }}</small>
               <small v-if="message?.kind === 'message' && message.at !== undefined">
                 {{ time(message.at) }}
               </small>
@@ -534,6 +545,10 @@ function time(at: number) {
 }
 .message-heading {
   margin-block-end: 0.75rem;
+}
+.message-model {
+  display: block;
+  margin-block-start: 0.25rem;
 }
 .message-heading:empty {
   display: none;

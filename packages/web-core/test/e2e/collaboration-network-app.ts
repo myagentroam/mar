@@ -25,6 +25,11 @@ function session(
     title,
     parentSessionId,
     runner: 'mar-agent',
+    ...(id === 'release-current'
+      ? { modelId: 'model-astra', effort: 'medium' }
+      : id === 'peer-a'
+        ? { modelId: 'Review Model' }
+        : {}),
     activity: 'IDLE',
     status: 'IDLE',
     lastActivityAt: 0
@@ -241,6 +246,14 @@ const Fixture = defineComponent({
               anchor: entry.value.id,
               title: entry.value.title,
               snapshot: view.value,
+              profiles: [
+                {
+                  runner: 'mar-agent',
+                  models: [
+                    { id: 'model-astra', label: 'GPT-6.3-Astra', supportedEfforts: ['medium'] }
+                  ]
+                }
+              ],
               status: status.value,
               canRetry: status.value === 'failed',
               readMessage: (id: string, signal: AbortSignal) =>

@@ -224,6 +224,7 @@ test('opens on the entry reply, switches to a dashed edge board, and returns to 
   await expect(messages.getByText('关键用例全部通过', { exact: true })).toBeVisible();
   await expect(messages.getByText(/旧回复|不应显示的工具结果/)).toHaveCount(0);
   expect(reads).toEqual(['release-current']);
+  await expect(messages.getByText('GPT-6.3-Astra Medium', { exact: true })).toBeVisible();
   const fitted = await scale.innerText();
   expect(Number.parseInt(fitted)).toBeLessThanOrEqual(100);
   const panel = dialog.locator('.mar-ui-dialog');
@@ -264,6 +265,8 @@ test('opens on the entry reply, switches to a dashed edge board, and returns to 
   await expect(messages.getByText('关键用例全部通过', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: '安全审查', exact: true }).press('Enter');
   await expect(messages.getByRole('heading', { name: '安全审查' })).toBeVisible();
+  await expect(messages.getByText('Review Model', { exact: true })).toBeVisible();
+  await expect(messages.getByText('GPT-6.3-Astra Medium')).toHaveCount(0);
   await expect(messages.getByText('无法读取最近消息。')).toBeVisible();
   await expect(messages.getByText('关键用例全部通过', { exact: true })).toHaveCount(0);
   const retryMessage = messages.getByRole('button', { name: '重试' });

@@ -44,6 +44,8 @@ export interface NavigationSession {
   readonly parentSessionId: string | null;
   readonly title: string;
   readonly runner: string;
+  readonly modelId?: string;
+  readonly effort?: string;
   readonly activity: string;
   readonly status: string;
   readonly lastActivityAt: number;
@@ -95,6 +97,8 @@ function session(value: unknown): value is NavigationSession {
     (value.parentSessionId === null || typeof value.parentSessionId === 'string') &&
     typeof value.title === 'string' &&
     typeof value.runner === 'string' &&
+    (value.modelId === undefined || typeof value.modelId === 'string') &&
+    (value.effort === undefined || typeof value.effort === 'string') &&
     typeof value.activity === 'string' &&
     typeof value.status === 'string' &&
     typeof value.lastActivityAt === 'number'

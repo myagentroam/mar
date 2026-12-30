@@ -1,4 +1,10 @@
-import type { Workspace, WorkspaceTarget, AgentRun, Session } from '../model/workbench.js';
+import type {
+  Workspace,
+  WorkspaceTarget,
+  AgentRun,
+  Session,
+  RunnerProfile
+} from '../model/workbench.js';
 import type {
   WorkspaceSessionCleanupResult,
   SessionGroup,
@@ -732,6 +738,7 @@ export interface WorkbenchSessionListView {
   collaborationEnabled: boolean;
   setCollaborationAnchor: (sessionId: string | undefined) => void;
   setCollaborationBoard: (sessionId: string | undefined) => void;
+  collaborationProfiles: readonly RunnerProfile[];
   readCollaborationMessage: (
     sessionId: string,
     signal: AbortSignal

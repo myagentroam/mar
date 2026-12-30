@@ -2917,6 +2917,7 @@ export function createWorkbenchPageController<
       setCollaborationBoard: (sessionId: string | undefined) => {
         collaborationBoardSessionId.value = sessionId;
       },
+      collaborationProfiles: runnerProfiles,
       readCollaborationMessage: async (sessionId: string, signal: AbortSignal) => {
         const target = workspaceTarget.value;
         if (!target) throw new Error('The collaboration workspace is unavailable.');

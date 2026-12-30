@@ -68,6 +68,14 @@ describe('Session Navigation projection', () => {
       tree: { anchorSessionId: 'agent', parent: null, nodes: [], truncated: false },
       collaboration: { anchor, peers: [], sharing: [], truncated: false }
     };
+    for (const invalid of [{ modelId: 1 }, { effort: [] }]) {
+      expect(
+        projection.accept(workspace, withoutBoard, {
+          ...payload,
+          collaboration: { ...payload.collaboration, anchor: { ...anchor, ...invalid } }
+        })
+      ).toBe(false);
+    }
     expect(projection.accept(workspace, withoutBoard, payload)).toBe(true);
     expect(projection.current(workspace, readBoard)).toBeUndefined();
     const board = {

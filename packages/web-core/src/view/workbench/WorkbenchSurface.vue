@@ -1616,6 +1616,7 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       :anchor="collaborationDialog.sessionId"
       :title="collaborationDialog.title"
       :snapshot="page.sessionList.sessionNavigationSnapshot"
+      :profiles="page.sessionList.collaborationProfiles"
       :status="collaborationStatus"
       :can-retry="!workspacePaused && collaborationStatus === 'failed'"
       :read-message="page.sessionList.readCollaborationMessage"

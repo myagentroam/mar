@@ -431,6 +431,7 @@ export class SessionCatalogService {
     });
     const anchor = query.treeAnchor === undefined ? undefined : get(query.treeAnchor);
     if (anchor && query.collaboration && collaboration) {
+      const { projectCollaboration } = projector();
       const scope = collectSessionCollaborationScope({
         anchor,
         limit: query.limit,
@@ -458,14 +459,14 @@ export class SessionCatalogService {
         summaries,
         tree: {
           anchorSessionId: anchor.id,
-          parent: scope.parent ? project(scope.parent) : null,
-          nodes: scope.nodes.map(project),
+          parent: scope.parent ? projectCollaboration(scope.parent) : null,
+          nodes: scope.nodes.map(projectCollaboration),
           truncated: scope.truncated
         },
         missingSessionIds,
         collaboration: {
-          anchor: project(anchor),
-          peers: scope.peers.map(project),
+          anchor: projectCollaboration(anchor),
+          peers: scope.peers.map(projectCollaboration),
           sharing: scope.sharing,
           ...(scope.omittedFollowedBoards.length > 0 && {
             omittedFollowedBoards: scope.omittedFollowedBoards
@@ -598,15 +599,23 @@ export class SessionCatalogService {
         )
       };
     };
+    const summary = (session: RegisteredSession) => {
+      let value = projected.get(session.id);
+      if (value === undefined) {
+        value = project(session);
+        projected.set(session.id, value);
+      }
+      return value;
+    };
     return {
       lastActivityAt,
-      project: (session: RegisteredSession) => {
-        let value = projected.get(session.id);
-        if (value === undefined) {
-          value = project(session);
-          projected.set(session.id, value);
-        }
-        return value;
+      project: summary,
+      projectCollaboration: (session: RegisteredSession) => {
+        const base = summary(session);
+        const live = current(session);
+        // Never pair a live model with a stale effort or mutate a shared navigation summary.
+        const { modelId, effort } = live?.modelId ? live : session.metadata;
+        return modelId ? { ...base, modelId, ...(effort && { effort }) } : base;
       }
     };
   }

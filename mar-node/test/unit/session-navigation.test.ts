@@ -121,6 +121,61 @@ function fixture() {
 }
 
 describe('Session Navigation bounded tree', () => {
+  it('projects a model and effort from the same session configuration without loading history', () => {
+    const f = fixture();
+    try {
+      f.database.saveNativeSessionMetadata({
+        runner: 'codex',
+        workspaceId: f.workspace.id,
+        externalSessionId: 'child',
+        parentSessionId: 'root',
+        modelId: 'saved',
+        effort: 'medium'
+      });
+      const whiteboard = new WhiteboardService({
+        store: () => new WhiteboardStore(f.database.raw),
+        activeRun: () => undefined,
+        activeOwnerRunId: () => undefined,
+        boardInWorkspace: () => false
+      });
+      const network = () =>
+        f.catalog.navigation(
+          {
+            workspaceId: f.workspace.id,
+            sessionIds: ['child'],
+            summaryAnchors: [],
+            treeAnchor: 'root',
+            collaboration: {},
+            limit: 100
+          },
+          { userId: 7, whiteboard }
+        );
+      const saved = network();
+      expect(saved.sessions[0]).not.toHaveProperty('modelId');
+      expect(saved.sessions[0]).not.toHaveProperty('effort');
+      expect(f.navigation().tree?.nodes[0]).not.toHaveProperty('modelId');
+      expect(saved.tree?.nodes[0]).toMatchObject({
+        id: 'child',
+        modelId: 'saved',
+        effort: 'medium'
+      });
+      f.runtime.createAgentSession({
+        runner: 'codex',
+        workspaceId: f.workspace.id,
+        cwd: f.workspace.path,
+        externalSessionId: 'child',
+        nativeControl: 'MAR_MANAGED',
+        modelId: 'active'
+      });
+      const active = network().tree?.nodes[0];
+      expect(active).toMatchObject({ id: 'child', modelId: 'active' });
+      expect(active).not.toHaveProperty('effort');
+      expect(f.history).not.toHaveBeenCalled();
+    } finally {
+      f.database.close();
+    }
+  });
+
   it('returns the same authorized connected network from any entry and only reads the requested board', () => {
     const f = fixture();
     try {
