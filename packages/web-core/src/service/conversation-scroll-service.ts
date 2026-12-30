@@ -75,7 +75,8 @@ export function createConversationScrollService(
   let clampedTop: number | undefined;
   let latestJump: { target: number; distant: boolean } | undefined;
   let historyReading = false;
-  let readingAnchor: { readonly element: Element; readonly top: number } | undefined;
+  type Anchor = { readonly element: Element; readonly top: number };
+  let readingAnchor: (Anchor & { readonly center?: Anchor | undefined }) | undefined;
 
   // Check the old range before a patch or delayed calibration can overwrite
   // native travel. Leave lastScrollTop for scroll delivery and history paging.
@@ -157,37 +158,61 @@ export function createConversationScrollService(
     return changed;
   }
 
-  function firstVisibleEntry(current: HTMLElement, viewport: DOMRect) {
+  function firstVisibleEntry(current: HTMLElement, viewport: DOMRect, from = viewport.top) {
     for (const item of current.querySelectorAll<HTMLElement>('[data-entry-key]')) {
       const bounds = item.getBoundingClientRect();
-      if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) return item;
+      if (bounds.bottom > from && bounds.top < viewport.bottom) return item;
     }
   }
 
-  function centerElement(current: HTMLElement, bounds: DOMRect) {
+  function readingElement(current: HTMLElement, bounds: DOMRect, offset = bounds.height / 2) {
     const hit = current.ownerDocument.elementFromPoint(
       bounds.left + bounds.width / 2,
-      bounds.top + bounds.height / 2
+      bounds.top + offset
     );
     return hit && hit !== current && current.contains(hit) ? hit : undefined;
   }
 
   function visibleReadingAnchor(current: HTMLElement) {
     const bounds = current.getBoundingClientRect();
-    let candidate = centerElement(current, bounds);
-    // A fast upward scroll can put the midpoint in a virtual spacer while
-    // the lower part of the viewport still contains a real reading position.
-    if (
-      candidate?.classList?.contains('conversation-timeline') &&
-      candidate.hasAttribute('data-windowed')
-    ) {
-      candidate = firstVisibleEntry(current, bounds);
+    // Expanding rows inside the viewport must not push the first line away.
+    const windowed = hasWindowedTimeline(current);
+
+    // A spacer or the body spanning a whole process is not a reading row.
+    const usable = (node: Element | undefined) =>
+      node &&
+      !node.classList?.contains('process-content') &&
+      !node.classList?.contains('conversation-timeline');
+    // A floating control can obscure either hit. Resolve each at its own
+    // reading height: a shrinking top row cannot stand in for the center.
+    function at(offset: number) {
+      const hit = readingElement(current, bounds, offset);
+      return windowed && !usable(hit)
+        ? firstVisibleEntry(current, bounds, bounds.top + offset)
+        : hit;
     }
-    return candidate && { element: candidate, top: candidate.getBoundingClientRect().top };
+    const center = at(bounds.height / 2);
+    const candidate = windowed ? (at(1) ?? center) : center;
+    if (!candidate) return;
+    const snapshot = (element: Element) => ({
+      element,
+      top: element.getBoundingClientRect().top - bounds.top
+    });
+    return {
+      ...snapshot(candidate),
+      center: center && center !== candidate ? snapshot(center) : undefined
+    };
   }
 
   function captureReadingAnchor(current: HTMLElement): void {
     readingAnchor = visibleReadingAnchor(current);
+  }
+
+  // The pane can move independently of its content (e.g. a header appearing).
+  function anchorMovement(current: HTMLElement, anchor: Anchor) {
+    return (
+      anchor.element.getBoundingClientRect().top - current.getBoundingClientRect().top - anchor.top
+    );
   }
 
   function readingPositionUnchanged(current: HTMLElement): boolean {
@@ -195,13 +220,41 @@ export function createConversationScrollService(
     return (
       readingAnchor !== undefined &&
       current.contains(readingAnchor.element) &&
-      Math.abs(readingAnchor.element.getBoundingClientRect().top - readingAnchor.top) < 1
+      Math.abs(anchorMovement(current, readingAnchor)) < 1
     );
+  }
+
+  // A row above the reader can resize after native travel but before either
+  // scroll delivery or a streaming patch. Preserve the travel, not the old
+  // screen coordinate: only the change in content coordinates is reflow.
+  function reconcileReadingTravel(current: HTMLElement) {
+    if (!readingAnchor || following.value || latestJump) return;
+    const travel = lastScrollTop - current.scrollTop;
+    // Once an earlier row crosses the top edge, its own shrinking bottom
+    // cannot track travel. Keep using the body of the page during motion.
+    const anchor = travel ? (readingAnchor.center ?? readingAnchor) : readingAnchor;
+    if (!current.contains(anchor.element)) return;
+    if (Math.abs(travel) >= current.clientHeight) return;
+    // The content ResizeObserver also delivers stationary reflows before paint.
+    if (!travel && current.scrollHeight === scrollHeight) return;
+    const movement = scrollDisplacement(current, anchorMovement(current, anchor));
+    const shift = movement - travel;
+    if (Math.abs(shift) < 1 || !hasWindowedTimeline(current)) return;
+    const before = current.scrollTop;
+    // Round opposite half-pixel shifts symmetrically on integer scroll rails.
+    current.scrollTop =
+      before +
+      (Number.isInteger(before) && Number.isInteger(lastScrollTop)
+        ? Math.sign(shift) * Math.round(Math.abs(shift))
+        : shift);
+    lastScrollTop += current.scrollTop - before;
+    if (!travel) captureReadingAnchor(current);
   }
 
   function handleScroll(onLoadOlder: () => void): void {
     const current = element.value;
     if (current === undefined || positioningInitialConversation.value) return;
+    reconcileReadingTravel(current);
     const clamped = clampedTop === current.scrollTop;
     clampedTop = undefined;
     const layoutChanged = updateLayout(current);
@@ -346,6 +399,7 @@ export function createConversationScrollService(
   ): () => void {
     const target = element.value;
     if (target === undefined) return () => undefined;
+    if (mode === 'window') reconcileReadingTravel(target);
     const previousHeight = target.scrollHeight;
     const previousTop = target.scrollTop;
     // A jump to the local history boundary can land on an estimated spacer.
@@ -395,10 +449,7 @@ export function createConversationScrollService(
       // A virtual swap must use a row, never total growth, for compensation.
       let displacement = 0;
       if (pageAnchor && target.contains(pageAnchor.element)) {
-        displacement = scrollDisplacement(
-          target,
-          pageAnchor.element.getBoundingClientRect().top - pageAnchor.top
-        );
+        displacement = scrollDisplacement(target, anchorMovement(target, pageAnchor));
       } else if (landingKey) {
         // A fast jump can land entirely in a spacer. After reflow the old
         // offset may still fit but point at a different message.
@@ -415,7 +466,12 @@ export function createConversationScrollService(
       }
       if (displacement !== 0) target.scrollTop = top + displacement;
       updateLayout(target);
-      if (pendingUp && previousTop < lastScrollTop) return;
+      if (pendingUp && previousTop < lastScrollTop) {
+        // Move the origin along with the window so scroll delivery sees only
+        // the outstanding gesture, never a second copy of this correction.
+        lastScrollTop += target.scrollTop - previousTop;
+        return;
+      }
       lastScrollTop = target.scrollTop;
       if (!following.value) captureReadingAnchor(target);
     };
@@ -444,7 +500,7 @@ export function createConversationScrollService(
     // The tab picker can cover the reader. In that case hit testing sees the
     // picker, but mounted entries still have their original viewport offsets.
     const visible =
-      centerElement(current, viewport)?.closest<HTMLElement>('[data-entry-key]') ??
+      readingElement(current, viewport)?.closest<HTMLElement>('[data-entry-key]') ??
       firstVisibleEntry(current, viewport);
     const scrollTop = current.scrollTop;
     const key = visible?.dataset['entryKey'];

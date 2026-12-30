@@ -103,17 +103,13 @@ export function createConversationRenderWindow(options: {
     if (measuringHeight.value)
       return {
         minHeight: measuringHeight.value + 'px',
-        alignContent: 'start',
-        overflowAnchor: 'none'
+        alignContent: 'start'
       };
     const current = track.value;
     if (!current || !('tailHeight' in current)) return current;
     if (!scrollState?.following()) return;
     return {
       minHeight: Math.min(current.tailHeight, measuredHeight.value) + 'px',
-      // The scroll service owns the tail. Native anchoring can otherwise
-      // move it back after the last frame of a process expansion.
-      overflowAnchor: 'none',
       alignContent: 'end'
     };
   });
@@ -333,9 +329,6 @@ export function createConversationRenderWindow(options: {
     );
     track.value = dragging
       ? {
-          // The thumb owns this fixed track. Native anchoring would otherwise
-          // apply a partial correction before the release anchor is restored.
-          overflowAnchor: 'none',
           height: height + 'px',
           '--before': before + 'px',
           '--window-edge': Math.min(0, size - extent) + 'px'
@@ -343,8 +336,7 @@ export function createConversationRenderWindow(options: {
       : last === index.rows.length - 1
         ? { tailHeight: height }
         : undefined;
-    // Only the incoming prefix is under manual anchoring. Leave ordinary
-    // resizes (e.g. an image decoding above the reader) to the browser.
+    // Hold the old range until the incoming prefix has been measured.
     if (swap) measuringHeight.value = swap.offsetHeight;
     mounted.value = blocks;
     if (restore)
@@ -568,7 +560,7 @@ export function createConversationRenderWindow(options: {
     if (pinned) top = index.rows.at(-1)!.end - viewport.clientHeight;
     render(top, changed, 'preserve', inSpacer, visible);
   }
-  // Native anchoring may scroll by several screens before ResizeObserver
+  // Anchor restoration may move several screens before ResizeObserver
   // delivers a changed row. Resolve a still-visible row in the old index so
   // that we don't evict it by treating the new offset as a seek.
   function reconcileReadingTop(root: HTMLElement, viewport: HTMLElement) {

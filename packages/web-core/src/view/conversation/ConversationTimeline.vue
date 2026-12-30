@@ -2044,6 +2044,12 @@ function openLinkedFile(
   gap: 0;
 }
 
+/* Virtual rows have a measured reading anchor. Native corrections would be
+   indistinguishable from user travel when an earlier row shrinks by that amount. */
+.conversation-timeline[data-windowed] {
+  overflow-anchor: none;
+}
+
 /* Keep normal rows in the timeline grid. During native thumb tracking, the
    compositor can move several screens before Vue patches the next slice. Clamp
    the painted slice to the track until its replacement has been committed. */

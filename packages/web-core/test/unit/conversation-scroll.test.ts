@@ -11,6 +11,7 @@ function scrollElement(values: {
     ownerDocument: { elementFromPoint: () => null },
     getBoundingClientRect: () => ({ top: 0, left: 0, width: 100, height: values.clientHeight }),
     querySelector: () => null,
+    querySelectorAll: () => [],
     contains: () => false
   } as unknown as HTMLElement;
 }
@@ -226,6 +227,29 @@ describe('Web session scrolling status', () => {
       element.scrollTop = 1000;
       state.handleScroll(loadOlder);
       expect(state.following.value).toBe(true);
+    }
+  );
+
+  it.each(['scroll', 'window'])(
+    'preserves upward travel when %s sees a shrinking prefix first',
+    (first) => {
+      const element = scrollElement({ scrollHeight: 2000, scrollTop: 500, clientHeight: 300 });
+      Object.assign(element, { querySelector: () => ({}) });
+      const anchor = readingAnchor(element);
+      const state = createConversationScrollService();
+      state.setElement(element);
+      state.stopFollowing();
+      element.scrollTop -= 30;
+      anchor.shiftContent(-180);
+      if (first === 'window') {
+        const restore = state.captureRenderAnchor('window');
+        anchor.shiftContent(20);
+        restore();
+      }
+      state.handleScroll(vi.fn());
+      state.handleScroll(vi.fn());
+      expect(element.scrollTop).toBe(first === 'window' ? 310 : 290);
+      expect(state.following.value).toBe(false);
     }
   );
 

@@ -986,3 +986,106 @@ for (const zoom of [1, 1.25])
     }, zoom);
     expect(drift).toBeLessThanOrEqual(1);
   });
+
+for (const mode of ['inertia', 'covered', 'streaming'] as const) {
+  test(`Upward reading keeps every step when earlier rows resize before scroll delivery: ${mode}`, async ({
+    page
+  }) => {
+    await page.goto(
+      `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+    );
+    const region = page.locator('.conversation-scroll');
+    await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+    const offsets = await region.evaluate(async (el, mode) => {
+      const streaming = mode === 'streaming';
+      const tick = () => new Promise(requestAnimationFrame);
+      const up = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, bubbles: true }));
+      const push = document.querySelector<HTMLButtonElement>('[data-testid="stream-reply"]')!;
+      up();
+      el.scrollTop = Math.round(el.scrollHeight / 2);
+      for (let i = 0; i < 8; i++) await tick();
+      const bounds = el.getBoundingClientRect();
+      const rows = [...el.querySelectorAll<HTMLElement>('[data-window-block]')];
+      const above = rows
+        .filter((row) => row.getBoundingClientRect().bottom <= bounds.top)
+        .at(streaming ? -6 : -3)!;
+      const reader = rows.find(
+        (row) => row.getBoundingClientRect().bottom > bounds.top + bounds.height / 2
+      )!;
+      if (mode !== 'inertia') {
+        // A floating control may obscure hit testing without obscuring the rows.
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:9999';
+        if (mode === 'covered') {
+          overlay.style.top = `${bounds.top + bounds.height / 2 - 25}px`;
+          overlay.style.height = '50px';
+        }
+        document.body.append(overlay);
+      }
+      if (!streaming) {
+        // The shrinking row will cross the upper edge during inertial travel.
+        above.style.height = '600px';
+        for (let i = 0; i < 8; i++) await tick();
+      }
+      const initial = reader.getBoundingClientRect().top;
+      const errors = [];
+      for (let i = 0; i < 8; i++) {
+        if (streaming || i === 0) up();
+        el.scrollTop -= 30;
+        // Layout can change between native travel and delivery of the scroll event.
+        if (streaming) above.style.minHeight = [240, 210, 180, 150, 120, 90, 240, 0][i] + 'px';
+        else above.style.height = 600 - (i + 1) * 30 + 'px';
+        if (streaming) push.click();
+        await tick();
+        errors.push(reader.getBoundingClientRect().top - initial - (i + 1) * 30);
+        await tick();
+      }
+      return errors;
+    }, mode);
+    for (const error of offsets) expect(Math.abs(error)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('following')).toHaveText('false');
+  });
+}
+
+test('Virtual reading preserves direction across pane movement and prefix reflow', async ({
+  page
+}) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&live-history&no-older`
+  );
+  const region = page.locator('.conversation-scroll');
+  await expect(region.getByText('Live message 499', { exact: true })).toBeInViewport();
+  const offsets = await region.evaluate(async (el) => {
+    const tick = () => new Promise(requestAnimationFrame);
+    const wheel = (deltaY: number) =>
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+    wheel(-80);
+    el.scrollTop = Math.round(el.scrollHeight / 2);
+    for (let i = 0; i < 8; i++) await tick();
+    const bounds = el.getBoundingClientRect();
+    const rows = [...el.querySelectorAll<HTMLElement>('[data-window-block]')];
+    const above = rows.filter((row) => row.getBoundingClientRect().bottom <= bounds.top).at(-5)!;
+    const reader = rows.find(
+      (row) => row.getBoundingClientRect().bottom > bounds.top + bounds.height / 2
+    )!;
+    const position = () => reader.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    const start = position();
+    const result = [];
+    for (const [step, translation, height] of [
+      [-30, 60, 0],
+      [-30, 0, 0],
+      [30, 0, 240],
+      [30, 0, 0]
+    ] as const) {
+      wheel(step);
+      el.scrollTop += step;
+      el.style.transform = `translateY(${translation}px)`;
+      above.style.minHeight = `${height}px`;
+      await tick();
+      result.push(Math.round(position() - start));
+      await tick();
+    }
+    return result;
+  });
+  expect(offsets).toEqual([30, 60, 30, 0]);
+});
