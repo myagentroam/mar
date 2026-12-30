@@ -81,13 +81,37 @@ export function replyQuoteRange(
   quote: Extract<ComposerQuote, { source: 'assistant' }>
 ) {
   const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text);
-  const text = nodes.map((node) => node.data).join('');
-  const expected = (quote.textOffset ?? 0) - 1;
+  const nodes: { node: Text; separator: string }[] = [];
+  const expectedOffset = (quote.textOffset ?? 0) - 1;
+  let expected = expectedOffset,
+    offset = 0;
+  let previous: HTMLTableCellElement | undefined;
+  // Selection serializes cell boundaries as tabs. Range offsets count only
+  // actual UTF-16 text, so project the anchor and range through the same gaps.
+  const table = quote.text.includes('\t') && body.querySelector('table');
+  for (let current = walker.nextNode(); current; current = walker.nextNode()) {
+    const node = current as Text;
+    if (!node.length) continue;
+    const cell = table ? node.parentElement?.closest<HTMLTableCellElement>('td,th') : undefined;
+    let separator = '';
+    if (cell && previous && cell !== previous && cell.parentElement === previous.parentElement) {
+      separator = '\t'.repeat(cell.cellIndex - previous.cellIndex);
+      if (offset <= expectedOffset) expected += separator.length;
+    }
+    if (cell || node.data.trim()) previous = cell ?? undefined;
+    nodes.push({ node, separator });
+    offset += node.length;
+  }
+  const text = nodes.map(({ node, separator }) => separator + node.data).join('');
   // Native selection inserts layout newlines between Markdown blocks, unlike Range.toString().
   const excerpt = quote.text.replace(/\n/gu, '');
-  const position = locateText(text, quote.text, expected);
+  // A literal tab in a code block can be an exact match elsewhere while the
+  // selected table contains formatting newlines. Compare both in one projection
+  // before accepting a relocated match; never let the code block win by default.
+  const position =
+    table && !(expected >= 0 && text.startsWith(quote.text, expected))
+      ? undefined
+      : locateText(text, quote.text, expected);
   const compact = position === undefined;
   const from =
     position ??
@@ -100,7 +124,15 @@ export function replyQuoteRange(
   const end = from + (compact ? excerpt.length : quote.text.length);
   const range = body.ownerDocument.createRange();
   let index = 0;
-  for (const node of nodes) {
+  for (const { node, separator } of nodes) {
+    // A synthetic tab has no text-node offset. Clamp partial selections to
+    // the adjacent cell edge rather than leaving the Range at document start.
+    if (separator && index <= from && from < index + separator.length) range.setStart(node, 0);
+    index += separator.length;
+    if (separator && end <= index) {
+      range.setEnd(node, 0);
+      return range.collapsed ? undefined : range;
+    }
     for (let i = 0; i < node.length; i++) {
       if (compact && node.data[i] === '\n') continue;
       if (index === from) range.setStart(node, i);

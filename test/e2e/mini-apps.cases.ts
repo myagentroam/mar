@@ -1487,6 +1487,37 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await expect(f.locator('#source')).toHaveValue(/刚刚输入的正文/);
     await f.getByText('恢复', { exact: true }).first().click();
     await expect(f.locator('.ProseMirror')).toHaveText('刚刚输入的正文');
+    // Both calendar streams fit in one server page, but not in one rendered section.
+    await f.locator('main').evaluate(async () => {
+      const { store } = (window as MiniAppFrame).mar.app;
+      const { encodeNote } = await import('./notebook-index.js' as string);
+      const now = new Date();
+      const date = [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0')
+      ].join('-');
+      for (const task of [false, true]) {
+        await store.batch(
+          Array.from({ length: 30 }, (_, i) =>
+            encodeNote({
+              op: 'set',
+              key: `notes/mixed-${task}-${i}`,
+              ifRevision: 0,
+              value: { title: `Mixed ${task} ${i}`, body: '', date, task, priority: 3, pin: true }
+            })
+          )
+        );
+      }
+    });
+    await f.locator('nav .navrow').first().click();
+    const mixed = f.locator('.summary').filter({ hasText: 'Mixed ' });
+    await expect(mixed).toHaveCount(50);
+    const more = f.getByRole('button', { name: '加载更多', exact: true });
+    await expect(more).toBeVisible();
+    await entries.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(mixed).toHaveCount(60);
+    await expect(more).toHaveCount(0);
     await capture.close();
   }
 });

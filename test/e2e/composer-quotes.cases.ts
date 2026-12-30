@@ -1470,3 +1470,88 @@ test('a locked draft no longer offers edits on an open marker', async ({ page })
   await expect(page.locator('.quote-detail .quote-excerpt-note')).toContainText('Original');
   expect(await result(page, 'references')).toMatchObject([{ note: 'Original' }]);
 });
+
+for (const target of ['across cells', 'across rows', 'literal code tab', 'matching code block']) {
+  test(`reply separator: ${target}`, async ({ page }) => {
+    const code = target === 'literal code tab';
+    const markdown = code
+      ? '```text\nleft\tright\n```'
+      : '| A | B |\n|---|---|\n| 🧭left | **right** |\n| lower | last |';
+    const render = (text: string) =>
+      page.evaluate(
+        (value) =>
+          (
+            window as unknown as { quoteFixture: { replaceReply(text: string): void } }
+          ).quoteFixture.replaceReply(value),
+        text
+      );
+    await render(
+      target === 'matching code block'
+        ? markdown + '\n\n```text\nleft\tright\n```'
+        : code
+          ? markdown
+          : markdown + '\n\n' + markdown
+    );
+    const body = page.locator('[data-quote-message-id]');
+    const cells = body.locator(code ? 'pre code' : 'tbody td');
+    await expect(cells.first()).toContainText('left');
+    const { snapshot, originalRange } = await cells.evaluateAll((elements, target) => {
+      const text = (el: Element) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!;
+      const range = document.createRange();
+      range.setStart(text(elements[0]!), target === 'literal code tab' ? 0 : 2);
+      const end = target === 'across rows' ? 3 : target === 'literal code tab' ? 0 : 1;
+      range.setEnd(text(elements[end]!), end === 3 ? 4 : end === 1 ? 5 : 10);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return { snapshot: selection.toString(), originalRange: range.toString() };
+    }, target);
+    expect(snapshot).toContain('left\tright');
+    const field = page.getByRole('textbox', { name: 'Note', exact: true });
+    await field.fill('Check the separators');
+    await field.press('Enter');
+    await expect
+      .poll(() => result(page, 'references'))
+      .toMatchObject([{ text: snapshot, note: 'Check the separators' }]);
+    const pin = page.locator('.quote-pin');
+    await expect(pin).toBeVisible();
+    if (target === 'matching code block') {
+      await pin.hover();
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Array.from(
+              CSS.highlights.get('mar-quote-focus') ?? [],
+              (r) => (r as Range).startContainer.parentElement?.closest('td')?.textContent
+            )
+          )
+        )
+        .toContain('🧭left');
+    }
+    await render('Moved 🧭\n\n' + markdown);
+    await expect(body).toContainText('Moved');
+    await expect(pin).toBeVisible();
+    await page.locator('.quote-tag-preview').click();
+    await page.getByRole('button', { name: 'Locate source' }).click();
+    await expect(field).toHaveValue('Check the separators');
+    if (await page.evaluate(() => !!CSS.highlights)) {
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Array.from(CSS.highlights.get('mar-quote-focus') ?? [], (r) => r.toString())
+          )
+        )
+        .toContain(originalRange);
+    }
+    await page.keyboard.press('Escape');
+    await render(
+      code
+        ? markdown.replace('\t', '')
+        : 'Different prefix\n\n' +
+            markdown +
+            '\n\n' +
+            (target === 'matching code block' ? '```text\nleft\tright\n```' : markdown)
+    );
+    await expect(pin).toHaveCount(0);
+  });
+}
