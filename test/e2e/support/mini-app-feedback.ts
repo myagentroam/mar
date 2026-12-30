@@ -37,7 +37,7 @@ export async function checkWidgetFeedback(widget: Locator, dialog: Locator, appN
   await expect(widget).toHaveAttribute('data-feedback', '["edit","",false]');
 }
 
-export async function checkNotesToast(capture: Page) {
+export async function checkTodoListToast(capture: Page) {
   const f = capture.frameLocator('iframe');
   await f.locator('main').evaluate(() => {
     void (window as MiniAppFrame).mar.app.ui.toast({

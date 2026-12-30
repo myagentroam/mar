@@ -1,5 +1,5 @@
-import { checkNotesToast, checkWidgetFeedback } from './support/mini-app-feedback.js';
-import { test } from './support/mini-apps-fixture.js';
+import { checkTodoListToast, checkWidgetFeedback } from './support/mini-app-feedback.js';
+import { test, installOfficialApp } from './support/mini-apps-fixture.js';
 import type { MiniAppFrame } from './support/mini-app-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
@@ -830,59 +830,19 @@ test('Mini App imports, pins a running snapshot, rejects stale edits and serves 
   await expect(row.getByRole('button', { name: '撤回' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: '预览' })).toBeEnabled();
 });
-test('Official Notes restores edits, persists widget size and syncs with a mobile tab', async ({
+test('Official TodoList restores edits, persists widget size and syncs with a mobile tab', async ({
   page,
   owner
 }) => {
   test.setTimeout(60000);
-  const notebook = process.env['MAR_TEST_MINI_APP_NOTEBOOK'];
-  test.skip(!notebook, 'Supply the official Notes ZIP with MAR_TEST_MINI_APP_NOTEBOOK');
-  await page.goto(new URL('/console?view=management&management=mini-apps', owner.origin).href);
-  const manager = page.locator('[data-testid=mini-app-management], [data-testid=personal-apps]');
-  await expect(manager).toBeVisible();
-  const dialog = page.getByRole('dialog');
-  const launcher = page
-    .locator('.activity-rail')
-    .getByRole('button', { name: 'MAR 应用', exact: true });
-  await manager.getByRole('button', { name: '导入 ZIP', exact: true }).click();
-  await dialog.locator('input[type=file]').setInputFiles(notebook!);
-  await dialog.getByRole('button', { name: '导入 ZIP', exact: true }).click();
-  const notes = manager.getByRole('row').filter({ hasText: '便签' });
-  await notes.getByRole('button', { name: '发布', exact: true }).click();
-  await dialog.getByRole('button', { name: '发布', exact: true }).click();
-  await expect(notes.getByText('已发布', { exact: true })).toBeVisible();
-  const appId = (await (await page.request.get('/api/experimental/apps')).json()).items.find(
-    (item: { published?: { name: string } }) => item.published?.name === 'Notes'
-  ).appId;
-  for (const [language, expected] of [
-    ['zh-CN', '便签'],
-    ['zh,en;q=0.9', '便签'],
-    ['zh;q=0,en-US', 'Notes'],
-    ['en;q=0.2,zh-CN;q=1', '便签'],
-    ['fr,zh;q=0.8,en;q=0.5', '便签'],
-    ['en-US', 'Notes'],
-    ['fr-FR', 'Notes']
-  ] as const) {
-    const manifest = await page.request.get(`/apps/${appId}/manifest.webmanifest`, {
-      headers: { 'accept-language': language }
-    });
-    expect(await manifest.json()).toMatchObject({ name: expected, short_name: expected });
-  }
-  await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
-  await page.reload();
-  await expect(manager.getByText('Notes', { exact: true })).toBeVisible();
-  await page.evaluate(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
-  await page.reload();
-  await expect(notes).toBeVisible();
-  await notes.getByRole('button', { name: '配置', exact: true }).click();
-  await expect(dialog.getByRole('status')).toHaveText('此应用无需配置');
-  await expect(dialog.getByRole('textbox')).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: '保存' })).toHaveCount(0);
-  await dialog.getByText('关闭', { exact: true }).click();
-  const openNotebook = async () => {
-    await launcher.click();
-    await page.locator('.mini-app-grid').getByRole('link', { name: '便签', exact: true }).click();
-  };
+  const notebook = process.env['MAR_TEST_MINI_APP_TODOLIST'];
+  test.skip(!notebook, 'Supply the official TodoList ZIP with MAR_TEST_MINI_APP_TODOLIST');
+  const { appId, notes, launcher, openNotebook } = await installOfficialApp(
+    page,
+    owner.origin,
+    notebook!,
+    'TodoList'
+  );
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.evaluate(() => {
     document.addEventListener('transitionrun', (event) => {
@@ -1017,7 +977,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
   const checkNameDialog = async (frame: typeof notebookFrame) => {
     await frame.getByRole('button', { name: '新建清单' }).click();
     const dialog = frame.getByRole('dialog', { name: '新建清单' });
-    await expect(dialog.getByText('便签', { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText('待办清单', { exact: true })).toHaveCount(0);
     const field = dialog.getByRole('textbox', { name: '清单名称' });
     await expect(field).toBeFocused();
     await expect(field).toHaveCSS('outline-style', 'none');
@@ -1591,7 +1551,8 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
         const observer = new MutationObserver(() => {
           if (!el.isConnected) return observer.disconnect();
           if (el.querySelector('.box .mar-icon')) list.dataset.completion = 'checked';
-          if (el.inert && el.getAnimations().length) list.dataset.completion = 'leaving';
+          if (el instanceof HTMLElement && el.inert && el.getAnimations().length)
+            list.dataset.completion = 'leaving';
         });
         observer.observe(list, { subtree: true, childList: true, attributeFilter: ['inert'] });
       });
@@ -1990,7 +1951,7 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
     await selectedList.locator('.name').hover();
     await expect(selectedList).toHaveCSS('background-color', selectedBackground);
     await expect(selectedList.locator('.name')).toHaveCSS('background-color', transparent);
-    await checkNotesToast(capture);
+    await checkTodoListToast(capture);
     await capture.close();
   }
 });
