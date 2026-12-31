@@ -144,7 +144,6 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
           codeMode: false,
           hostedWebSearch: false
         }),
-      authorizeCredential: async () => {},
       resolveCredential: async () => {
         throw Error('Unexpected dynamic credential');
       },

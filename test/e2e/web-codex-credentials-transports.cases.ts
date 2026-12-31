@@ -451,7 +451,7 @@ test('Codex catalog conflicts require reconfirmation and model tests target comp
     .click();
   const importResult = page.getByRole('dialog', { name: 'OAuth 模型导入结果' });
   await expect(importResult.getByText('已创建', { exact: true })).toBeVisible();
-  await importResult.getByRole('button', { name: '关闭', exact: true }).click();
+  await importResult.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
 
   await page.getByRole('tab', { name: '模型', exact: true }).click();
   const modelRow = page.locator('.mar-ui-table__row').filter({ hasText: 'GPT Codex Catalog' });
@@ -474,7 +474,7 @@ test('Codex catalog conflicts require reconfirmation and model tests target comp
   await successfulModelTest.getByRole('combobox').click();
   await page.getByRole('option', { name: 'Runtime Node', exact: true }).click();
   await successfulModelTest.getByRole('button', { name: '测试', exact: true }).click();
-  await expect(page.getByText('连接测试成功。', { exact: true })).toBeVisible();
+  await expect(successfulModelTest.locator('.model-test-result-heading')).toHaveText('成功');
   await expect(successfulModelTest).toBeVisible();
   await expect(successfulModelTest.getByText('响应正文', { exact: true })).toHaveCount(0);
   await successfulModelTest.getByRole('button', { name: '取消', exact: true }).click();
@@ -642,7 +642,10 @@ for (const english of [false, true]) {
     ).toBeVisible();
     await expect(details.getByText(/2036/u)).toHaveCount(2);
     expect(refreshCalls).toBe(2);
-    await details.getByRole('button', { name: english ? 'Close' : '关闭', exact: true }).click();
+    await details
+      .locator('footer')
+      .getByRole('button', { name: english ? 'Close' : '关闭', exact: true })
+      .click();
     await row.getByRole('button', { name: english ? 'Edit' : '编辑', exact: true }).click();
     const edit = page.getByRole('dialog', {
       name: english ? 'Edit OAuth credential' : '编辑 OAuth 凭据'
@@ -748,10 +751,13 @@ test('English Codex credentials preserve keyboard tab semantics and stable reaut
     .getByRole('button', { name: 'Refresh credential', exact: true })
     .click();
   await expect(
-    page.getByText('The OAuth credential is no longer valid. Sign in again.', { exact: true })
+    page.getByText(
+      'The OAuth credential is no longer valid. Sign in again. Code: CODEX_CREDENTIAL_REAUTH_REQUIRED',
+      { exact: true }
+    )
   ).toBeVisible();
 });
-test('Enterprise model grants and organization credential ownership reuse shared pages and block invalid requests', async ({
+test('Enterprise model grants preserve existing credentials and new subscriptions are personal', async ({
   page
 }) => {
   await mockConsoleApi(page, 'MANAGED', ['history.read', 'turn.start'], []);
@@ -799,7 +805,16 @@ test('Enterprise model grants and organization credential ownership reuse shared
     })
   );
   await page.route(/\/api\/admin\/mar-agent\/codex-credentials$/, (route) =>
-    json(route, { credentials: [shared] })
+    json(route, {
+      credentials: [
+        shared,
+        credential({
+          id: 'personal-codex',
+          name: 'My subscription',
+          ownership: { ownerType: 'PERSONAL', ownerUserId: 1 }
+        })
+      ]
+    })
   );
   await page.route('**/api/resource-grants**', (route) => {
     if (route.request().method() === 'POST') {
@@ -825,9 +840,22 @@ test('Enterprise model grants and organization credential ownership reuse shared
     });
   });
   await openManagement(page);
+  await page.getByRole('button', { name: '添加模型', exact: true }).click();
+  const addModel = page.getByRole('dialog', { name: '添加模型' });
+  await addModel.getByRole('combobox', { name: '模型归属' }).click();
+  await page.getByRole('option', { name: '组织', exact: true }).click();
+  await addModel.locator('.mar-ui-cascader input').fill('Platform');
+  await page.getByRole('button', { name: 'Root / Platform', exact: true }).click();
+  await addModel.getByRole('combobox', { name: '协议' }).click();
+  await page.getByRole('option', { name: 'Codex (legacy)', exact: true }).click();
+  await addModel.getByRole('combobox', { name: 'OAuth 凭据' }).click();
+  await page.getByRole('option', { name: 'My subscription', exact: true }).click();
+  await expect(addModel.getByText(/执行节点会收到运行凭据/u)).toBeVisible();
+  await addModel.getByRole('button', { name: '取消', exact: true }).click();
   const row = page.locator('.mar-ui-table__row').filter({ hasText: 'GPT Codex Catalog' });
   await row.getByRole('button', { name: '授权', exact: true }).click();
   const grantDialog = page.getByRole('dialog');
+  await expect(grantDialog.getByText(/执行节点会收到运行凭据/u)).toBeVisible();
   const grantAction = grantDialog.getByRole('button', { name: '授权', exact: true });
   await expect(grantAction).toBeVisible();
   await expect(grantAction.locator('[data-mar-icon]')).toHaveCount(0);
@@ -861,16 +889,11 @@ test('Enterprise model grants and organization credential ownership reuse shared
   await credentialDialog.getByRole('button', { name: '开始设备登录', exact: true }).click();
   await expect(credentialDialog.locator('.mar-ui-form-item__error')).toBeVisible();
   expect(loginWrites).toHaveLength(0);
-  await credentialDialog.getByRole('textbox').first().fill('Organization Codex');
-  await credentialDialog.getByRole('combobox', { name: '凭据作用域', exact: true }).click();
-  await page.getByRole('option', { name: '组织', exact: true }).click();
-  await credentialDialog.locator('.mar-ui-cascader input').fill('Platform');
-  await page.getByRole('button', { name: 'Root / Platform', exact: true }).click();
+  await expect(credentialDialog.getByText('凭据作用域', { exact: true })).toHaveCount(0);
+  await credentialDialog.getByRole('textbox').first().fill('Personal Codex');
   await credentialDialog.getByRole('button', { name: '开始设备登录', exact: true }).click();
   await expect.poll(() => loginWrites.length).toBe(1);
-  expect(loginWrites).toEqual([
-    { name: 'Organization Codex', ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 7 } }
-  ]);
+  expect(loginWrites).toEqual([{ name: 'Personal Codex', ownership: { ownerType: 'PERSONAL' } }]);
   expect(pageErrors).toEqual([]);
 });
 test('organization proxy administration opens scoped access without disclosing the saved URL', async ({

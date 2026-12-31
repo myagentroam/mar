@@ -76,7 +76,7 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     expect(await call(proxies + '/options')).toMatchObject({ items: [{ id: personalProxy.id }] });
     expect((await adminApi.post(proxies, { data: body })).status()).toBe(403);
     await call('/api/license/import', 'POST', { document: createPlaywrightTestLicenseDocument() });
-    const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 };
+    const ownership = { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 } as const;
     const { user, temporaryPassword } = await call(
       '/api/enterprise/users',
       'POST',
@@ -334,7 +334,8 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
     const images = new ConnectorConfigurationService(database, {
       catalog: connectorCatalog.manifests,
       access: connectorAccess(database, new ResourceAccessService(database, authorization), oauth),
-      networkProxies: resolver
+      networkProxies: resolver,
+      credentials: oauth
     });
     await database.raw.execute(
       "INSERT INTO nodes(id,owner_type,owner_user_id,registered_address,metadata,created_at,updated_at) VALUES ('proxy-node','PERSONAL',?,'test','{}',1,1)",
@@ -344,6 +345,143 @@ test('proxy grants, rotation, reference counts and deletion use the same persist
       "INSERT INTO workspaces(workspace_id,display_name,node_id,owner_type,owner_user_id,registered_at) VALUES ('proxy-ws','Proxy','proxy-node','PERSONAL',?,1)",
       [user.id]
     );
+    await test.step('organization bindings permit use through a grant, never direct access to personal resources', async () => {
+      const other = await member.call(proxies, 'POST', {
+        ...body,
+        ownership: { ownerType: 'PERSONAL', ownerUserId: user.id }
+      });
+      const options = await resolver.options(1, ownership);
+      expect(options.map((option) => option.id)).toContain(personalProxy.id);
+      expect(options.map((option) => option.id)).not.toContain(other.id);
+      await expect(resolver.assertBinding(1, other.id, ownership)).rejects.toThrow(
+        'NETWORK_PROXY_ACCESS_DENIED'
+      );
+      await expect(resolver.resolve(user.id, personalProxy.id)).rejects.toThrow(
+        'NETWORK_PROXY_ACCESS_DENIED'
+      );
+      const { model: delegatedModel } = await call(
+        models,
+        'POST',
+        { ...input, ownership, name: 'Personal exit', networkProxyId: personalProxy.id },
+        201
+      );
+      await call(
+        grants,
+        'POST',
+        {
+          resourceType: 'MODEL',
+          modelId: delegatedModel.id,
+          targetType: 'USER',
+          targetUserId: user.id
+        },
+        201
+      );
+      await expect(service.runtimeForUser(user.id, delegatedModel.id)).resolves.toMatchObject({
+        socks5Url: body.socks5Url
+      });
+      const { CredentialDocumentStore } =
+        await import('../../packages/server-core/src/credential-document-store.js');
+      await new CredentialDocumentStore(database.raw, Date.now).mutate((doc) => {
+        doc.credentials.push({
+          ...doc.credentials[0]!,
+          id: 'personal-image',
+          name: 'Image',
+          ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+          networkProxyId: personalProxy.id
+        });
+      });
+      const { instance: image } = await call(
+        connectors,
+        'POST',
+        {
+          packageId: 'imagegen',
+          ownership,
+          configVersion: 1,
+          enabled: true,
+          defaultEnabled: true,
+          config: {
+            provider: 'OPENAI',
+            authType: 'CODEX_OAUTH',
+            credentialId: 'personal-image',
+            modelId: 'gpt-image-1'
+          }
+        },
+        201
+      );
+      const scope = {
+        userId: user.id,
+        scene: 'RUN' as const,
+        nodeId: 'proxy-node',
+        workspaceId: 'proxy-ws'
+      };
+      const current = () =>
+        images.assertCredentialBindingCurrent({
+          ...scope,
+          instanceId: image.id,
+          bindingRevision: 1,
+          name: 'codex',
+          type: 'CODEX_OAUTH',
+          credentialId: 'personal-image'
+        });
+      await expect(current()).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+      const grant = await call(
+        grants,
+        'POST',
+        {
+          resourceType: 'CONNECTOR',
+          connectorId: image.id,
+          targetType: 'USER',
+          targetUserId: user.id
+        },
+        201
+      );
+      await expect(oauth.assertUserInScope(user.id, 'personal-image')).rejects.toThrow(
+        'CODEX_CREDENTIAL_SCOPE_FORBIDDEN'
+      );
+      await database.raw.execute('UPDATE users SET enabled=0 WHERE id=1');
+      await expect(service.runtimeForUser(user.id, delegatedModel.id)).rejects.toThrow(
+        'NETWORK_PROXY_ACCESS_DENIED'
+      );
+      await expect(current()).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+      await database.raw.execute('UPDATE users SET enabled=1 WHERE id=1');
+      await expect(service.runtimeForUser(user.id, delegatedModel.id)).resolves.toMatchObject({
+        socks5Url: body.socks5Url
+      });
+      await expect(current()).resolves.toBeUndefined();
+      expect(
+        (await images.selectForExecution(scope)).some((item) =>
+          item.bindings.some((b) => b.credentialId === 'personal-image')
+        )
+      ).toBe(true);
+      await service.update(1, delegatedModel.id, { name: 'Current rename' });
+      expect((await service.stored(delegatedModel.id)).networkProxyId).toBe(personalProxy.id);
+      // Interleave a committed proxy change between the editor snapshot and its write transaction.
+      for (const nextId of [id, null]) {
+        const staleEditor = new (class extends MarAgentModelService {
+          override async stored(modelId: string) {
+            const snapshot = await super.stored(modelId);
+            await call(models + '/' + modelId, 'PUT', { networkProxyId: nextId });
+            return snapshot;
+          }
+        })(
+          database,
+          Date.now,
+          undefined,
+          new ResourceAccessService(database, new AuthorizationService(database)),
+          undefined,
+          undefined,
+          resolver
+        );
+        await expect(
+          staleEditor.update(1, delegatedModel.id, { name: 'Stale rename' })
+        ).rejects.toThrow('NETWORK_PROXY_REFERENCE_CHANGED');
+        const saved = await service.stored(delegatedModel.id);
+        expect(saved.networkProxyId).toBe(nextId ?? undefined);
+        expect(saved.name).toBe('Current rename');
+      }
+      await call(grants + '/' + grant.id, 'DELETE', undefined, 204);
+      await expect(current()).rejects.toThrow('CONNECTOR_CREDENTIAL_UNAVAILABLE');
+    });
     const resolveImage = () =>
       images.resolveCredentialBinding({
         userId: user.id,

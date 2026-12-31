@@ -746,6 +746,92 @@ test('Enterprise v10 upgrades proxy grants and retries committed v11 DDL without
   });
 });
 
+test('Enterprise v13 transfers organization subscriptions to the fixed admin exactly once', async () => {
+  await withDatabase('subscription-owner', async (pool) => {
+    await prepareMysqlDatabase(pool);
+    await pool.query("DELETE FROM schema_migrations WHERE namespace='enterprise' AND version=13");
+    const base = {
+      type: 'CODEX_OAUTH',
+      status: 'ACTIVE',
+      accessToken: 'fixture-access',
+      refreshToken: 'fixture-refresh',
+      accountId: 'fixture-account',
+      accessTokenExpiresAt: 5000,
+      lastRefreshAt: null,
+      lastCheckedAt: null,
+      proxy: 'socks5://localhost:1080',
+      revision: 3,
+      createdAt: 1,
+      updatedAt: 2
+    };
+    const admin = { ownerType: 'PERSONAL', ownerUserId: 42 };
+    const org = { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 };
+    const longName = 'a'.repeat(126) + '😀';
+    const credentials = [
+      { ...base, id: 'root', name: 'TEAM', ownership: org },
+      { ...base, id: 'admin', name: 'Team', ownership: admin },
+      { ...base, id: 'other', name: 'Team', ownership: { ownerType: 'PERSONAL', ownerUserId: 7 } },
+      { ...base, id: 'unique', name: 'TEAM (2)', ownership: org },
+      { ...base, id: 'long', name: longName, ownership: admin },
+      {
+        ...base,
+        id: 'child',
+        name: longName,
+        ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 2 },
+        type: 'XAI_OAUTH',
+        xai: { subject: 'fixture', scopes: ['read'] }
+      }
+    ];
+    const original = { version: 3, credentials };
+    const save = async (document: unknown) =>
+      pool.execute(
+        "REPLACE INTO system_settings VALUES ('mar_agent_credentials',CAST(? AS JSON),1)",
+        [JSON.stringify(document)]
+      );
+    const read = async () => {
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        "SELECT setting_value FROM system_settings WHERE setting_key='mar_agent_credentials'"
+      );
+      return rows[0]!['setting_value'];
+    };
+    await save(original);
+    await pool.query(
+      "INSERT INTO users(id,username,is_fixed_admin,role,organization_id,created_at,updated_at) VALUES(7,'manager',FALSE,'ADMIN',1,1,1)"
+    );
+    await expect(prepareMysqlDatabase(pool)).rejects.toThrow('SERVER_DATABASE_FIXED_ADMIN_INVALID');
+    expect(await read()).toEqual(original);
+    await pool.query(
+      "INSERT INTO users(id,username,is_fixed_admin,role,organization_id,created_at,updated_at) VALUES(42,'admin',TRUE,'ADMIN',1,1,1)"
+    );
+    await prepareMysqlDatabase(pool);
+    const migrated = await read();
+    expect(migrated.credentials).toEqual(
+      credentials.map((entry) =>
+        entry.ownership.ownerType === 'PERSONAL'
+          ? entry
+          : {
+              ...entry,
+              ownership: admin,
+              revision: 4,
+              updatedAt: expect.any(Number),
+              name:
+                entry.id === 'root'
+                  ? 'TEAM (3)'
+                  : entry.id === 'child'
+                    ? 'a'.repeat(124) + ' (2)'
+                    : entry.name
+            }
+      )
+    );
+    await pool.query("DELETE FROM schema_migrations WHERE namespace='enterprise' AND version=13");
+    await prepareMysqlDatabase(pool);
+    expect(await read()).toEqual(migrated);
+    await save(original);
+    await prepareMysqlDatabase(pool);
+    expect(await read()).toEqual(original);
+  });
+});
+
 test('Enterprise v12 migrates legacy member releases once without restoring revoked grants', async () => {
   await withDatabase('mini-app-grants', async (pool) => {
     const connection = await pool.getConnection();

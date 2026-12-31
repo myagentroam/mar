@@ -54,19 +54,38 @@ export class CodexCredentialService
     await this.enterpriseScopes.assertModelGrantWithinScope(modelId, target, connection);
   }
   /** Resolve only ownership metadata, once per model directory request. */
-  async visibleCredentialIds(user: number, ancestors: ReadonlySet<number>) {
+  async modelCredentialVisibility(
+    user: number,
+    ancestors: ReadonlySet<number>,
+    organizationRefs: ReadonlySet<string>
+  ) {
     const { credentials } = await this.documentStore.read();
-    return new Set(
-      credentials
-        .filter(({ ownership: o }) =>
-          o.ownerType === 'PERSONAL' ? o.ownerUserId === user : ancestors.has(o.ownerOrganizationId)
-        )
-        .map((c) => c.id)
+    const personal = credentials.filter(
+      (c) => organizationRefs.has(c.id) && c.ownership.ownerType === 'PERSONAL'
     );
+    const states = await this.enterpriseScopes.maintenanceOwners(personal.map((c) => c.ownership));
+    const direct = new Set<string>(),
+      delegated = new Set<string>();
+    for (const { id, ownership } of credentials) {
+      if (ownership.ownerType === 'PERSONAL') {
+        if (ownership.ownerUserId === user) direct.add(id);
+        if (
+          organizationRefs.has(id) &&
+          states.get('PERSONAL:' + ownership.ownerUserId) === 'active'
+        )
+          delegated.add(id);
+      } else if (ancestors.has(ownership.ownerOrganizationId)) direct.add(id);
+    }
+    return (id: string, organizationModel: boolean) =>
+      direct.has(id) || (organizationModel && delegated.has(id));
   }
 
-  async canUserUseModelCredential(userId: number, modelId: string): Promise<boolean> {
-    return this.enterpriseScopes.canUserUseModelCredential(userId, modelId);
+  async canUserUseModelCredential(
+    userId: number,
+    modelId: string,
+    expectedCredentialId?: string
+  ): Promise<boolean> {
+    return this.enterpriseScopes.canUserUseModelCredential(userId, modelId, expectedCredentialId);
   }
   async assertModelCredentialBinding(
     actorUserId: number,
@@ -87,6 +106,10 @@ export class CodexCredentialService
   async lockCredentialDocument(connection: Pick<PoolConnection, 'execute'>): Promise<void> {
     // Credential-document locking precedes connector/grant row locks to keep binding writes ordered.
     await this.documentStore.lockForUpdate(connection);
+  }
+
+  async assertConnectorCredentialScope(user: number, id: string, owner: ResourceOwnership) {
+    return this.enterpriseScopes.assertConnectorCredentialScope(user, id, owner);
   }
 
   async assertConnectorCredentialBinding(
@@ -110,8 +133,13 @@ export class CodexCredentialService
     target: GrantTarget,
     connection: Pick<PoolConnection, 'execute'>
   ): Promise<void> {
-    const credentialId = await connectorCodexCredential(connection, connectorId);
-    if (credentialId === undefined) return;
-    await this.enterpriseScopes.assertConnectorGrantWithinScope(credentialId, target, connection);
+    const binding = await connectorCodexCredential(connection, connectorId);
+    if (binding === undefined) return;
+    await this.enterpriseScopes.assertConnectorGrantWithinScope(
+      binding.id,
+      target,
+      connection,
+      binding.ownerType
+    );
   }
 }

@@ -40,7 +40,8 @@ describe('Codex connector credential binding scope', () => {
       service.assertConnectorGrantWithinScope(
         'codex-credential',
         { targetType: 'USER', targetUserId: 8 },
-        { execute: vi.fn() } as never
+        { execute: vi.fn() } as never,
+        'PERSONAL'
       )
     ).rejects.toThrow('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
     expect(databaseExecute).not.toHaveBeenCalled();

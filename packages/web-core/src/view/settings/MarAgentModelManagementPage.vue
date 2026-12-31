@@ -167,11 +167,6 @@ const props = defineProps<{
   readonly catalogOwnershipRules?: FormRules;
   readonly prepareCatalog?: (credential: CodexCredentialSummary) => Promise<void>;
   readonly catalogOwnership?: () => ResourceOwnership | undefined;
-  readonly credentialContext?: Readonly<Record<string, unknown>>;
-  readonly credentialOwnershipRules?: FormRules;
-  readonly prepareCredential?: (credential?: CodexCredentialSummary) => Promise<void>;
-  readonly credentialOwnership?: () =>
-    CodexCredentialOwnership | { readonly ownerType: 'PERSONAL' };
   readonly credentialScopeLabel?: (ownership: CodexCredentialOwnership) => string;
 }>();
 const {
@@ -192,16 +187,11 @@ function currentModelProxyOwnership(): ResourceOwnership | null | undefined {
     return null;
   }
 }
-function currentCredentialProxyOwnership(): ResourceOwnership | null | undefined {
-  try {
-    const ownership = props.credentialOwnership?.() ?? credentialOwnershipValue.value;
-    return ownership.ownerType === 'PERSONAL' ? undefined : ownership;
-  } catch {
-    return null;
-  }
-}
 const modelProxyOwnership = computed(currentModelProxyOwnership);
-const credentialProxyOwnership = computed(currentCredentialProxyOwnership);
+const credentialProxyOwnership = computed(() => {
+  const ownership = credentialOwnershipValue.value;
+  return ownership.ownerType === 'PERSONAL' ? undefined : ownership;
+});
 const activeTab = ref<ActiveTab>(canManageModels.value ? 'models' : 'codexCredentials');
 // Model and OAuth credential tabs render the server response as-is.
 // Those reads already return the full authorized set with no page or limit, and the
@@ -1040,14 +1030,13 @@ function resetCredentialDetails(): void {
 async function openCredentialLogin(credential?: CodexCredentialSummary): Promise<void> {
   const sequence = ++credentialEditSequence;
   try {
-    await props.prepareCredential?.(credential);
     const details = credential
       ? selectedCredentialDetails.value?.credential.id === credential.id
         ? selectedCredentialDetails.value
         : await credentialService.credentialDetails(credential.id)
       : undefined;
     if (sequence !== credentialEditSequence) return;
-    credentialOwnershipValue.value = credential?.ownership ?? { ownerType: 'PERSONAL' };
+    credentialOwnershipValue.value = details?.credential.ownership ?? { ownerType: 'PERSONAL' };
     credentialDetailOpen.value = false;
     credentialEditId.value = undefined;
     Object.assign(credentialDraft, emptyCredentialDraft(), {
@@ -1072,8 +1061,6 @@ async function openCredentialEdit(
   const sequence = ++credentialEditSequence;
   try {
     const details = loadedDetails ?? (await credentialService.credentialDetails(credential.id));
-    if (sequence !== credentialEditSequence) return;
-    await props.prepareCredential?.(details.credential);
     if (sequence !== credentialEditSequence) return;
     credentialOwnershipValue.value = details.credential.ownership;
     credentialEditId.value = credential.id;
@@ -1106,7 +1093,7 @@ async function submitCredentialLogin(): Promise<void> {
     if (editingCredentialId !== undefined) {
       await credentialService.updateCredential(editingCredentialId, {
         name: credentialDraft.name,
-        ownership: props.credentialOwnership?.() ?? credentialOwnershipValue.value,
+        ownership: credentialOwnershipValue.value,
         ...proxyUpdate(credentialDraft.proxySelection)
       });
       if (sequence === credentialEditSequence) {
@@ -1124,7 +1111,7 @@ async function submitCredentialLogin(): Promise<void> {
           ? { type: 'XAI_OAUTH' as const }
           : {}),
       name: credentialDraft.name,
-      ownership: props.credentialOwnership?.() ?? credentialOwnershipValue.value,
+      ownership: credentialOwnershipValue.value,
       ...proxyUpdate(credentialDraft.proxySelection),
       ...(credentialDraft.targetCredentialId === undefined
         ? {}
@@ -2280,8 +2267,8 @@ onBeforeUnmount(() => {
         ref="credentialFormRef"
         :disabled="credentialSaving"
         scroll-to-error
-        :model="{ ...credentialContext, ...credentialDraft }"
-        :rules="{ ...credentialOwnershipRules, ...credentialRules }"
+        :model="credentialDraft"
+        :rules="credentialRules"
         label-position="top"
       >
         <MarFormItem :label="translate('marAgentModels.credentialType')">
@@ -2333,18 +2320,6 @@ onBeforeUnmount(() => {
         <MarFormItem :label="translate('marAgentModels.credentialName')" prop="name">
           <MarInput v-model="credentialDraft.name" />
         </MarFormItem>
-        <slot name="credential-ownership">
-          <MarFormItem :label="translate('marAgentModels.codexCredentialScope')">
-            <MarSelect
-              model-value="PERSONAL"
-              :clear-icon="marIcon('clear-input')"
-              :suffix-icon="marIcon('chevron-down')"
-              ><MarOption
-                value="PERSONAL"
-                :label="translate('marAgentModels.codexCredentialScopePersonal')"
-            /></MarSelect>
-          </MarFormItem>
-        </slot>
         <p v-if="credentialDraft.type === 'XAI_OAUTH'" class="dialog-summary">
           {{ translate('marAgentModels.grokExperimentalHint') }}
         </p>

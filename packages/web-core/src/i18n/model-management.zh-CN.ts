@@ -157,7 +157,8 @@ export const modelManagementZhCN = {
     protocolCodex: 'Codex (legacy)',
     grokProtocol: 'X订阅',
     modelOwnership: '模型归属',
-    modelOwnershipHint: '个人模型不可共享。选择组织后，可在凭据作用域内授权给用户、组织或全企业。',
+    modelOwnershipHint:
+      '个人模型不可共享。组织模型可授权给用户、组织或全企业。调用会消耗所绑定账号的额度，执行节点会收到运行凭据，请仅授权给使用可信节点的用户。',
     protocolOpenAI: 'OpenAI Responses',
     protocolAnthropic: 'Anthropic Messages',
     url: '基础 URL',

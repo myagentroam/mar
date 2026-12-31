@@ -109,7 +109,11 @@ export interface ConnectorConfigurationServiceOptions {
   >;
   readonly credentials?: {
     type?(credentialId: string): Promise<string>;
-    assertUserInScope?(userId: number, credentialId: string): Promise<void>;
+    assertConnectorCredentialScope?(
+      userId: number,
+      credentialId: string,
+      owner: ResourceOwnership
+    ): Promise<void>;
     status?(credentialId: string): Promise<'ACTIVE' | 'DEGRADED' | 'REAUTH_REQUIRED'>;
   };
   readonly packageStatus?: (
@@ -331,14 +335,18 @@ export class ConnectorConfigurationService {
         input.networkProxyIds,
         connection
       );
-      await this.#validateCodex(
-        actorUserId,
-        current.ownership,
-        manifest,
-        config,
-        connection,
-        instanceId
-      );
+      if (
+        this.#codexCredentialId(manifest, config) !==
+        this.#codexCredentialId(manifest, current.config)
+      )
+        await this.#validateCodex(
+          actorUserId,
+          current.ownership,
+          manifest,
+          config,
+          connection,
+          instanceId
+        );
       const bindingChanged =
         current.configVersion !== manifest.configVersion || !sameConfig(current.config, config);
       const now = this.#now();
@@ -587,7 +595,7 @@ export class ConnectorConfigurationService {
       const codexCredentialId = this.#codexCredentialId(manifest, item.config);
       if (
         codexCredentialId !== undefined &&
-        !(await this.#codexUsable(scope.userId, codexCredentialId))
+        !(await this.#codexUsable(scope.userId, codexCredentialId, item.ownership))
       )
         continue;
       const fields = activeFields(manifest, item.config);
@@ -670,7 +678,7 @@ export class ConnectorConfigurationService {
       const currentId = item.config[binding.field];
       if (typeof currentId !== 'string' || currentId !== input.credentialId)
         throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
-      if (!(await this.#codexUsable(input.userId, currentId)))
+      if (!(await this.#codexUsable(input.userId, currentId, item.ownership)))
         throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
     }
   }
@@ -930,12 +938,17 @@ export class ConnectorConfigurationService {
       await this.options.networkProxies!.assertBinding(userId, id, ownership, connection);
   }
 
-  async #codexUsable(userId: number, credentialId: string): Promise<boolean> {
+  async #codexUsable(
+    userId: number,
+    credentialId: string,
+    owner: ResourceOwnership
+  ): Promise<boolean> {
     const credentials = this.options.credentials;
-    if (!credentials?.type || !credentials.assertUserInScope || !credentials.status) return false;
+    if (!credentials?.type || !credentials.assertConnectorCredentialScope || !credentials.status)
+      return false;
     try {
       if ((await credentials.type(credentialId)) !== 'CODEX_OAUTH') return false;
-      await credentials.assertUserInScope(userId, credentialId);
+      await credentials.assertConnectorCredentialScope(userId, credentialId, owner);
       return (await credentials.status(credentialId)) !== 'REAUTH_REQUIRED';
     } catch (error) {
       if (

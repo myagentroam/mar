@@ -1363,8 +1363,11 @@ for (const english of [false, true]) {
     const credentialField = sameProtocolCopy
       .locator('.mar-ui-form-item')
       .filter({ hasText: strings.codexCredential });
-    await expect(credentialField.getByRole('combobox')).toContainText(
-      english ? 'leave blank to keep the current reference' : '留空可保留当前引用'
+    await expect(credentialField.getByRole('combobox')).toHaveAttribute(
+      'placeholder',
+      english
+        ? 'Select a replacement credential, or leave blank to keep the current reference.'
+        : '选择新凭据；留空可保留当前引用。'
     );
     await sameProtocolCopy.getByRole('button', { name: strings.save, exact: true }).click();
     await expect(

@@ -793,7 +793,7 @@ export const enUS = {
     manageAccess: 'Access',
     accessDialogTitle: 'Model access',
     publicHint:
-      'Granting access to the entire enterprise lets all users in this enterprise use this model (shown as Public). Otherwise, only granted users and organizations can use it.',
+      'Granting access to the entire enterprise makes this model public. Otherwise, only authorized users and organizations can use it. Requests consume the linked account’s quota and send runtime credentials to the executing Node. Grant access only to users running trusted Nodes.',
     targetType: 'Target type',
     enterprise: 'Entire enterprise',
     organization: 'Organization',

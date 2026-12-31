@@ -1,3 +1,4 @@
+import { subscriptionOwnersV13 } from './subscription-owners-v13.js';
 import { createHash } from 'node:crypto';
 import appSchema from './mini-app-grants-v12.json' with { type: 'json' };
 import proxySchema from './network-proxies-v11.json' with { type: 'json' };
@@ -108,7 +109,8 @@ export const ENTERPRISE_MYSQL_MIGRATIONS = [
         throw error;
       }
     }
-  }
+  },
+  subscriptionOwnersV13
 ] as const;
 
 export async function validateEnterpriseMysqlBaseline(

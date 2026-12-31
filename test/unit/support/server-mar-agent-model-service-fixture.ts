@@ -2,6 +2,7 @@ import { vi } from 'vitest';
 import type { MysqlServerDatabase } from '../../../ee/server/src/mysql/server-database.js';
 
 export function database(responses: unknown[] = []) {
+  const storedBindings = new Map<string, string>();
   const settings = new Map<string, string>();
   let candidateRows: readonly Record<string, unknown>[] | undefined;
   const execute = vi.fn(async (...args: unknown[]) => {
@@ -85,6 +86,8 @@ export function database(responses: unknown[] = []) {
         );
         for (const row of rows) {
           if (typeof row['id'] !== 'string' || typeof row['protocol'] !== 'string') continue;
+          if (typeof row['credential'] === 'string')
+            storedBindings.set(row['id'], row['credential']);
           const key = `mar_agent_model_config:${row['id']}`;
           if (settings.has(key)) continue;
           const configured = Object.hasOwn(row, 'modelSettings')
@@ -165,6 +168,14 @@ export function database(responses: unknown[] = []) {
     const sql = String(args[0]);
     const values = Array.isArray(args[1]) ? args[1] : [];
     if (sql.includes('SELECT id FROM users')) return [values.map((id) => ({ id })), []];
+    if (
+      sql ===
+      "SELECT id FROM mar_agent_models WHERE id=? AND credential->>'$.credentialId'=? FOR UPDATE"
+    ) {
+      const stored = storedBindings.get(String(values[0]));
+      const credential = stored && JSON.parse(stored);
+      return [credential?.credentialId === values[1] ? [{ id: values[0] }] : [], []];
+    }
     if (/^SELECT id FROM mar_agent_models WHERE id=\? FOR (?:SHARE|UPDATE)$/u.test(sql))
       return [[{ id: values[0] }], []];
     if (

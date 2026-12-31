@@ -18,9 +18,8 @@ import {
 } from '../model-network-proxy.js';
 
 export interface MemoryModelAccess extends ModelProxySource {
-  canUseModel(userId: number, modelId: string): Promise<boolean>;
+  canUseModel(userId: number, modelId: string, expectedCredentialId?: string): Promise<boolean>;
   readModel(id: string): Promise<StoredModel>;
-  authorizeCredential(userId: number, id: string): Promise<void>;
   resolveCredential(
     id: string,
     reason: 'RUNTIME' | 'UNAUTHORIZED',
@@ -49,8 +48,6 @@ export class MemoryModel {
     } = await resolveModelProxies(this.access, userId, [config]);
     if (!resolved) throw new MemoryError('MEMORY_MODEL_UNAVAILABLE');
     const { credential, socks5Url } = resolved;
-    if (credential.type === 'CREDENTIAL_REF')
-      await this.access.authorizeCredential(userId, credential.credentialId);
     const model: AgentModelConfiguration = {
       id: config.id,
       name: config.name,
@@ -80,6 +77,9 @@ export class MemoryModel {
         : {
             credentialProvider: {
               acquire: async (reason) => {
+                // A refresh or reconnect is a new use of the current model binding.
+                if (!(await this.access.canUseModel(userId, modelId, credential.credentialId)))
+                  throw new MemoryError('MEMORY_MODEL_FORBIDDEN');
                 const value = await this.access.resolveCredential(
                   credential.credentialId,
                   reason === 'UNAUTHORIZED' ? 'UNAUTHORIZED' : 'RUNTIME',

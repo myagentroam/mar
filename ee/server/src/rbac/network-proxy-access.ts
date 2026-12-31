@@ -129,4 +129,6 @@ function ancestors(name: string) {
 }
 const actorScope = ancestors('actor_organizations');
 const targetScope = ancestors('target_organizations');
-const allowedTarget = `(p.owner_organization_id=? OR EXISTS (SELECT 1 FROM resource_grants g WHERE g.network_proxy_id=p.id AND g.target_organization_id IN (SELECT id FROM target_organizations)))`;
+// The picker and writer already require direct use (personal owner only). At runtime
+// only a stored reference on an authorized resource reaches the target predicate.
+const allowedTarget = `((p.owner_type='PERSONAL' AND EXISTS (SELECT 1 FROM users u WHERE u.id=p.owner_user_id AND u.enabled=1)) OR p.owner_organization_id=? OR EXISTS (SELECT 1 FROM resource_grants g WHERE g.network_proxy_id=p.id AND g.target_organization_id IN (SELECT id FROM target_organizations)))`;

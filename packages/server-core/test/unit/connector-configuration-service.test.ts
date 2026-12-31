@@ -782,7 +782,7 @@ describe('ConnectorConfigurationService', () => {
 
   it('does not use a Codex management scope check for runtime binding revalidation', async () => {
     const credentials = {
-      assertUserInScope: vi.fn(async () => undefined),
+      assertConnectorCredentialScope: vi.fn(async () => undefined),
       type: vi.fn(async () => 'CODEX_OAUTH'),
       status: vi.fn(async () => 'ACTIVE' as const)
     };
@@ -826,13 +826,16 @@ describe('ConnectorConfigurationService', () => {
       type: 'CODEX_OAUTH',
       credentialId: 'cred-1'
     });
-    expect(credentials.assertUserInScope).toHaveBeenCalledWith(7, 'cred-1');
+    expect(credentials.assertConnectorCredentialScope).toHaveBeenCalledWith(7, 'cred-1', {
+      ownerType: 'PERSONAL',
+      ownerUserId: 7
+    });
     expect(credentials.type).toHaveBeenCalledWith('cred-1');
   });
 
   it('filters a selected Codex connector whose credential is out of scope or requires reauthentication', async () => {
     const credentials = {
-      assertUserInScope: vi.fn(async () => undefined),
+      assertConnectorCredentialScope: vi.fn(async () => undefined),
       type: vi.fn(async () => 'CODEX_OAUTH'),
       status: vi.fn(async () => 'ACTIVE' as 'ACTIVE' | 'REAUTH_REQUIRED')
     };
@@ -868,7 +871,7 @@ describe('ConnectorConfigurationService', () => {
     }).service;
     const codexCredentials = {
       type: vi.fn(async () => 'CODEX_OAUTH'),
-      assertUserInScope: vi.fn(async () => undefined),
+      assertConnectorCredentialScope: vi.fn(async () => undefined),
       status: vi.fn(async () => 'ACTIVE' as const)
     };
     const codexSetup = setup({

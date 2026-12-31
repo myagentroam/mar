@@ -100,10 +100,7 @@ test('Enterprise members can manage their own models and Codex credentials', asy
 
   await page.getByRole('button', { name: '添加 OAuth 凭据', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '添加 OAuth 凭据' });
-  await dialog.getByRole('combobox', { name: '凭据作用域', exact: true }).click({ force: true });
-  await expect(page.getByRole('option', { name: '个人', exact: true })).toBeVisible();
-  await expect(page.getByRole('option', { name: '组织', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('option', { name: '全企业', exact: true })).toHaveCount(0);
+  await expect(dialog.getByText('凭据作用域', { exact: true })).toHaveCount(0);
 });
 test('Codex credentials appear only after device login and support refresh, testing, and reauthentication', async ({
   page
@@ -1021,7 +1018,7 @@ test('Grok subscription catalog and model tests use only compatible Nodes', asyn
   await catalogDialog.getByRole('button', { name: '导入所选模型', exact: true }).click();
   const importResult = page.getByRole('dialog', { name: 'OAuth 模型导入结果' });
   await expect(importResult).toContainText('已创建');
-  await importResult.getByRole('button', { name: '关闭', exact: true }).click();
+  await importResult.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
 
   await page.getByRole('tab', { name: '模型', exact: true }).click();
   const modelRow = page.locator('.mar-ui-table__row').filter({ hasText: 'Grok Reasoning' });
@@ -1050,7 +1047,7 @@ test('Grok subscription catalog and model tests use only compatible Nodes', asyn
 
   await modelTest.getByRole('button', { name: '测试', exact: true }).click();
   await expect(modelTest.getByText('成功', { exact: true })).toBeVisible();
-  await expect(page.getByText('连接测试成功。', { exact: true })).toBeVisible();
+  await expect(modelTest.locator('.model-test-result-heading')).toHaveText('成功');
   await expect(modelTest.getByText('server-grok-request-success', { exact: true })).toBeVisible();
   await expect(modelTest.locator('textarea')).toHaveCount(0);
   await modelTest.getByRole('button', { name: '测试', exact: true }).click();

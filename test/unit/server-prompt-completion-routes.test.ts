@@ -459,7 +459,9 @@ function fixture() {
     databaseError: (reply: FastifyReply, error: unknown) =>
       reply.code(400).send({ error: { code: error instanceof Error ? error.message : 'ERROR' } }),
     models: {
-      storedConfigurationsForUser: vi.fn(async () => [{ id: 'model-1', enabled: true }])
+      canUseEnabledModel: vi.fn(
+        async (userId: number, id: string) => userId === 7 && id === 'model-1'
+      )
     } as never,
     runtimeModels: runtimeModels as never,
     resources,

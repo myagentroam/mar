@@ -31,7 +31,7 @@ const canSelectOrganization = computed(() => allowsOrganizationScope(props));
 async function prepareCatalog(): Promise<void> {
   await catalogOwnership.prepare();
 }
-const { draft: credentialDraft, organizationOptions } = ownership;
+const { organizationOptions } = ownership;
 onMounted(() => {
   void ownership.loadOrganizations();
 });
@@ -58,10 +58,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
     :catalog-ownership-rules="catalogOwnership.rules.value"
     :prepare-catalog="prepareCatalog"
     :catalog-ownership="catalogOwnership.serializeModel"
-    :credential-context="credentialDraft"
-    :credential-ownership-rules="ownership.rules.value"
-    :prepare-credential="ownership.prepare"
-    :credential-ownership="ownership.serialize"
     :credential-scope-label="ownership.label"
   >
     <template #model-ownership="{ editing }">
@@ -129,35 +125,6 @@ function accessLabel(access: MarAgentModelSummary['access']): string {
         />
       </MarFormItem>
       <p class="ownership-hint">{{ translate('marAgentModels.modelOwnershipHint') }}</p>
-    </template>
-    <template #credential-ownership>
-      <MarFormItem :label="translate('marAgentModels.codexCredentialScope')">
-        <MarSelect
-          v-model="credentialDraft.ownerType"
-          :clear-icon="marIcon('clear-input')"
-          :suffix-icon="marIcon('chevron-down')"
-        >
-          <MarOption
-            :label="translate('marAgentModels.codexCredentialScopePersonal')"
-            value="PERSONAL"
-          />
-          <MarOption
-            v-if="canSelectOrganization"
-            :label="translate('marAgentModels.codexCredentialScopeOrganizationOption')"
-            value="ORGANIZATION"
-          />
-        </MarSelect>
-      </MarFormItem>
-      <MarFormItem
-        v-if="credentialDraft.ownerType === 'ORGANIZATION'"
-        :label="translate('marAgentModels.organization')"
-        prop="ownerOrganizationId"
-      >
-        <OrganizationPicker
-          v-model="credentialDraft.ownerOrganizationId"
-          :options="organizationOptions"
-        />
-      </MarFormItem>
     </template>
     <template #model-access-column>
       <MarTableColumn :label="translate('marAgentModels.access')" width="110">

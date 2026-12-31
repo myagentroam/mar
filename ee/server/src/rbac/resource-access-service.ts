@@ -52,11 +52,16 @@ export class ResourceAccessService {
     private readonly authorization: AuthorizationProvider,
     private readonly now: () => number = Date.now,
     private readonly credentialScopes?: {
-      visibleCredentialIds?(
+      modelCredentialVisibility?(
         user: number,
-        ancestors: ReadonlySet<number>
-      ): Promise<ReadonlySet<string>>;
-      canUserUseModelCredential(userId: number, modelId: string): Promise<boolean>;
+        ancestors: ReadonlySet<number>,
+        organizationRefs: ReadonlySet<string>
+      ): Promise<(id: string, organizationModel: boolean) => boolean>;
+      canUserUseModelCredential(
+        userId: number,
+        modelId: string,
+        expectedCredentialId?: string
+      ): Promise<boolean>;
     },
     private readonly personalHostingAdmission?: (userId: number) => Promise<boolean>
   ) {
@@ -151,7 +156,7 @@ export class ResourceAccessService {
     if (id !== undefined) parameters.push(id);
     const [rows] = await this.database.raw.execute<RowDataPacket[]>(
       `${actorOrganizations}
-      SELECT m.id,m.credential->>'$.type' AS kind,m.credential->>'$.credentialId' AS credential_id
+      SELECT m.id,m.owner_type,m.credential->>'$.type' AS kind,m.credential->>'$.credentialId' AS credential_id
       FROM mar_agent_models m WHERE ((m.owner_type='PERSONAL' AND m.owner_user_id=?)${organization})
       ${managed ? '' : 'AND m.enabled=1'} ${mode === 'conversation' ? 'AND m.conversation_model=1' : ''} ${id === undefined ? '' : 'AND m.id=?'}`,
       parameters
@@ -162,18 +167,29 @@ export class ResourceAccessService {
       `${actorOrganizations} SELECT id FROM actor_organizations`,
       [user]
     );
-    const allowed = await this.credentialScopes.visibleCredentialIds?.(
+    const allowed = await this.credentialScopes.modelCredentialVisibility?.(
       user,
-      new Set(lineage.map((row) => Number(row.id)))
+      new Set(lineage.map((row) => Number(row.id))),
+      new Set(
+        rows
+          .filter((row) => row.owner_type === 'ORGANIZATION' && row['kind'] === 'CREDENTIAL_REF')
+          .map((row) => String(row['credential_id']))
+      )
     );
     return rows
       .filter(
-        (row) => row['kind'] !== 'CREDENTIAL_REF' || allowed?.has(String(row['credential_id']))
+        (row) =>
+          row['kind'] !== 'CREDENTIAL_REF' ||
+          allowed?.(String(row['credential_id']), row.owner_type === 'ORGANIZATION')
       )
       .map((row) => String(row.id));
   }
 
-  async canUseModel(actorUserId: number, modelId: string): Promise<boolean> {
+  async canUseModel(
+    actorUserId: number,
+    modelId: string,
+    expectedCredentialId?: string
+  ): Promise<boolean> {
     if (
       (await this.authorization.actorContext(actorUserId)) === undefined &&
       !(await this.authorization.isPersonalAdmin(actorUserId))
@@ -186,8 +202,12 @@ export class ResourceAccessService {
         ? resource.ownerUserId === actorUserId
         : await this.hasGrant(actorUserId, 'MODEL', resourceKey('MODEL', modelId, null));
     if (!authorized) return false;
-    if (this.credentialScopes === undefined) return true;
-    return this.credentialScopes.canUserUseModelCredential(actorUserId, modelId);
+    if (this.credentialScopes === undefined) return expectedCredentialId === undefined;
+    return this.credentialScopes.canUserUseModelCredential(
+      actorUserId,
+      modelId,
+      expectedCredentialId
+    );
   }
 
   async canManageModel(actorUserId: number, modelId: string): Promise<boolean> {

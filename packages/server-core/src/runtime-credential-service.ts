@@ -43,8 +43,8 @@ interface RuntimeCredentialServiceOptions {
     userId: number
   ) => Promise<ResolvedRuntimeCredential>;
   readonly readModel: (modelId: string) => Promise<MarAgentStoredModelConfiguration>;
-  readonly canUseModel?: (userId: number, modelId: string) => Promise<boolean>;
-  readonly canUseCredential?: (userId: number, credentialId: string) => Promise<void>;
+  readonly canUseModel: (userId: number, modelId: string, credentialId: string) => Promise<boolean>;
+  readonly canUseImageCredential?: (userId: number, credentialId: string) => Promise<void>;
   readonly connectors?: Pick<
     ConnectorConfigurationService,
     'resolveCredentialBinding' | 'assertCredentialBindingCurrent'
@@ -95,7 +95,7 @@ export class RuntimeCredentialService {
   readonly #resolveCredential: RuntimeCredentialServiceOptions['resolveCredential'];
   readonly #readModel: RuntimeCredentialServiceOptions['readModel'];
   readonly #canUseModel: RuntimeCredentialServiceOptions['canUseModel'];
-  readonly #canUseCredential: RuntimeCredentialServiceOptions['canUseCredential'];
+  readonly #canUseImageCredential: RuntimeCredentialServiceOptions['canUseImageCredential'];
   readonly #connectors: RuntimeCredentialServiceOptions['connectors'];
   readonly #now: () => number;
   readonly #nonce: () => string;
@@ -107,7 +107,7 @@ export class RuntimeCredentialService {
     this.#resolveCredential = options.resolveCredential;
     this.#readModel = options.readModel;
     this.#canUseModel = options.canUseModel;
-    this.#canUseCredential = options.canUseCredential;
+    this.#canUseImageCredential = options.canUseImageCredential;
     this.#connectors = options.connectors;
     this.#now = options.now ?? Date.now;
     this.#nonce = options.nonce ?? randomUUID;
@@ -202,13 +202,6 @@ export class RuntimeCredentialService {
     return credential;
   }
 
-  async #assertUserCanUseModels(userId: number, modelIds: readonly string[]): Promise<void> {
-    if (this.#canUseModel === undefined) return;
-    for (const modelId of modelIds)
-      if (!(await this.#canUseModel(userId, modelId)))
-        throw new Error('MAR_AGENT_RUNTIME_MODEL_FORBIDDEN');
-  }
-
   async resolve(nodeId: string, raw: unknown): Promise<RuntimeCredentialResolveResponse> {
     try {
       const request = runtimeCredentialResolveRequestSchema.parse(raw);
@@ -240,7 +233,12 @@ export class RuntimeCredentialService {
     }
   }
 
-  async #validateModels(credentialId: string, modelIds: readonly string[]): Promise<void> {
+  async #validateModels(
+    userId: number,
+    credentialId: string,
+    modelIds: readonly string[]
+  ): Promise<void> {
+    if (!modelIds.length) throw new Error('MAR_AGENT_RUNTIME_CREDENTIAL_SCOPE_INVALID');
     for (const modelId of modelIds) {
       const model = await this.#readModel(modelId);
       if (
@@ -250,6 +248,9 @@ export class RuntimeCredentialService {
         model.credential.credentialId !== credentialId
       )
         throw new Error('MAR_AGENT_RUNTIME_MODEL_CREDENTIAL_CHANGED');
+      // Reauthorize the exact model/credential pair, not independent access to the subscription.
+      if (!(await this.#canUseModel(userId, modelId, credentialId)))
+        throw new Error('MAR_AGENT_RUNTIME_MODEL_FORBIDDEN');
     }
   }
 
@@ -263,8 +264,9 @@ export class RuntimeCredentialService {
       // Connector scope checks include the current Codex authorization. Only legacy tickets
       // use the credential-only check, never both checks for the same resource.
       if (input.connector === undefined) {
-        if (!this.#canUseCredential) throw new Error('MAR_AGENT_RUNTIME_CREDENTIAL_SCOPE_INVALID');
-        await this.#canUseCredential(input.userId, input.credentialId);
+        if (!this.#canUseImageCredential)
+          throw new Error('MAR_AGENT_RUNTIME_CREDENTIAL_SCOPE_INVALID');
+        await this.#canUseImageCredential(input.userId, input.credentialId);
       } else {
         if (this.#connectors === undefined) throw new Error('CONNECTOR_CREDENTIAL_UNAVAILABLE');
         if (recheckConnectorBinding)
@@ -288,9 +290,7 @@ export class RuntimeCredentialService {
       }
       return;
     }
-    await this.#validateModels(input.credentialId, input.allowedModelIds);
-    await this.#assertUserCanUseModels(input.userId, input.allowedModelIds);
-    await this.#canUseCredential?.(input.userId, input.credentialId);
+    await this.#validateModels(input.userId, input.credentialId, input.allowedModelIds);
   }
 
   #sign(input: RuntimeCredentialTicketInput): RuntimeCredentialTicket {

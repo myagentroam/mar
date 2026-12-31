@@ -57,12 +57,12 @@ function service(
   }));
   const readModel = vi.fn(async () => storedModel(options.credentialId));
   const canUseModel = vi.fn(async () => true);
-  const canUseCredential = vi.fn(async () => undefined);
+  const canUseImageCredential = vi.fn(async () => undefined);
   const runtimeCredentials = new RuntimeCredentialService({
     resolveCredential,
     readModel,
     canUseModel,
-    canUseCredential,
+    canUseImageCredential,
     ...(options.connectors === undefined ? {} : { connectors: options.connectors }),
     now: options.now ?? (() => NOW),
     nonce: (() => {
@@ -76,7 +76,7 @@ function service(
     resolveCredential,
     readModel,
     canUseModel,
-    canUseCredential
+    canUseImageCredential
   };
 }
 
@@ -226,7 +226,8 @@ describe('Server MAR Agent runtime credential service', () => {
     }
     expect(now).toBeGreaterThan(initialExpiry);
     expect(fixture.canUseModel).toHaveBeenCalledTimes(4);
-    expect(fixture.canUseCredential).toHaveBeenCalledTimes(4);
+    expect(fixture.canUseModel).toHaveBeenLastCalledWith(7, 'model-codex', 'credential-1');
+    expect(fixture.canUseImageCredential).not.toHaveBeenCalled();
   });
 
   it('signs a 24-hour ticket and validates Node, Workspace, Session, scope and model bindings', async () => {
@@ -331,7 +332,7 @@ describe('Server MAR Agent runtime credential service', () => {
 
     expect(fixture.readModel).not.toHaveBeenCalled();
     expect(fixture.canUseModel).not.toHaveBeenCalled();
-    expect(fixture.canUseCredential).toHaveBeenCalledWith(7, 'credential-image');
+    expect(fixture.canUseImageCredential).toHaveBeenCalledWith(7, 'credential-image');
     await expect(
       fixture.runtimeCredentials.resolve('node-1', {
         ticket,
@@ -341,7 +342,7 @@ describe('Server MAR Agent runtime credential service', () => {
         reason: 'REQUEST'
       })
     ).resolves.toMatchObject({ credential: { bearer: 'access-secret' } });
-    expect(fixture.canUseCredential).toHaveBeenCalledTimes(2);
+    expect(fixture.canUseImageCredential).toHaveBeenCalledTimes(2);
   });
 
   it('signs one static connector binding and rechecks it when resolving by name', async () => {
@@ -569,7 +570,7 @@ describe('Server MAR Agent runtime credential service', () => {
         recoverable: false
       }
     });
-    expect(fixture.canUseModel).toHaveBeenLastCalledWith(7, 'model-codex');
+    expect(fixture.canUseModel).toHaveBeenLastCalledWith(7, 'model-codex', 'credential-1');
     expect(fixture.resolveCredential).not.toHaveBeenCalled();
   });
 

@@ -17,7 +17,7 @@ interface SentNodeRequest {
     readonly userAuthorization: {
       readonly userId: number;
       readonly sessionHash: string;
-      readonly usageGrant?: ModelUsageGrant;
+      readonly preparedExecution?: { readonly usageGrant?: ModelUsageGrant };
     };
   };
 }
@@ -45,8 +45,11 @@ describe('Prompt completion Node broker and identity', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     const work = sent[0]!.payload.userAuthorization;
     expect(work).toMatchObject({ userId: 7, sessionHash: 'fake-cookie-session-hash' });
-    expect(grants.verify('node-1', work.usageGrant)).toMatchObject({ userId: 7, mode: 'work' });
-    expect(work.usageGrant).not.toEqual(forgedPayload.usageGrant);
+    expect(grants.verify('node-1', work.preparedExecution?.usageGrant)).toMatchObject({
+      userId: 7,
+      mode: 'work'
+    });
+    expect(work.preparedExecution?.usageGrant).not.toEqual(forgedPayload.usageGrant);
     expect(sent[0]!.payload.data).toEqual(forgedPayload);
 
     broker.resolve(

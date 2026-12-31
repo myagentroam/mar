@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto';
 import { MarAgentResourceInputService } from './mar-agent-resource-input-service.js';
 import {
   ModelSettingsStore,
+  modelSettingsKey,
   modelSettingsFromInput,
   parseStoredModelSettings,
   type ModelSettings
@@ -442,24 +443,42 @@ export class MarAgentModelService {
       },
       true
     );
-    await this.#assertTarget(actorUserId, parsed);
+    const retainedId =
+      parsed.credential.type === 'CREDENTIAL_REF' &&
+      existing.credential.type === 'CREDENTIAL_REF' &&
+      parsed.credential.credentialId === existing.credential.credentialId &&
+      parsed.protocol === existing.protocol &&
+      parsed.baseUrl === existing.baseUrl
+        ? parsed.credential.credentialId
+        : undefined;
+    if (!retainedId) await this.#assertTarget(actorUserId, parsed);
     await withMysqlTransaction(this.database.raw, async (connection) => {
       if (parsed.credential.type === 'CREDENTIAL_REF' && existingSummary.ownership)
         await this.#lockOwnership(connection, existingSummary.ownership, actorUserId);
-      await this.#assertCredentialBinding(
-        connection,
-        actorUserId,
-        parsed.credential,
-        modelId,
-        existingSummary.ownership
-      );
-      // Lock the parent exclusively before updating it and its associated settings.
+      if (!retainedId)
+        await this.#assertCredentialBinding(
+          connection,
+          actorUserId,
+          parsed.credential,
+          modelId,
+          existingSummary.ownership
+        );
+      // A manager retaining an existing reference must never restore a concurrent rebind.
       const [lockedModels] = await connection.execute<RowDataPacket[]>(
-        'SELECT id FROM mar_agent_models WHERE id=? FOR UPDATE',
-        [modelId]
+        retainedId
+          ? "SELECT id FROM mar_agent_models WHERE id=? AND credential->>'$.credentialId'=? FOR UPDATE"
+          : 'SELECT id FROM mar_agent_models WHERE id=? FOR UPDATE',
+        retainedId ? [modelId, retainedId] : [modelId]
       );
       if (lockedModels.length !== 1) throw new Error('MAR_AGENT_MODEL_NOT_FOUND');
-      if (parsed.networkProxyId !== existing.networkProxyId)
+      if (parsed.networkProxyId && parsed.networkProxyId === existing.networkProxyId) {
+        // Retaining a proxy is not permission to restore a binding removed by another editor.
+        const [settings] = await connection.execute<RowDataPacket[]>(
+          "SELECT setting_key FROM system_settings WHERE setting_key=? AND setting_value->>'$.networkProxyId'=? FOR UPDATE",
+          [modelSettingsKey(modelId), parsed.networkProxyId]
+        );
+        if (!settings.length) throw new Error('NETWORK_PROXY_REFERENCE_CHANGED');
+      } else if (parsed.networkProxyId)
         await this.#assertNetworkProxyBinding(
           actorUserId,
           parsed.networkProxyId,

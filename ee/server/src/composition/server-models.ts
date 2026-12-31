@@ -57,8 +57,10 @@ export function composeServerModels(input: {
     resolveCredential: (credentialId, reason, userId) =>
       credentials.resolve(credentialId, reason, userId),
     readModel: (modelId) => models.stored(modelId),
-    canUseModel: (userId, modelId) => resources.canUseModel(userId, modelId),
-    canUseCredential: (userId, credentialId) => credentials.assertUserInScope(userId, credentialId),
+    canUseModel: (userId, modelId, credentialId) =>
+      resources.canUseModel(userId, modelId, credentialId),
+    canUseImageCredential: (userId, credentialId) =>
+      credentials.assertUserInScope(userId, credentialId),
     now,
     hmacKey: input.runtimeCredentialHmacKey
   });

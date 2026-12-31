@@ -169,7 +169,7 @@ export const modelManagementEnUS = {
     grokProtocol: 'X subscription',
     modelOwnership: 'Model ownership',
     modelOwnershipHint:
-      'Personal models cannot be shared. Select an organization to grant access to users, organizations, or the enterprise, within the credential scope.',
+      'Personal models cannot be shared. You can grant organization models to users, organizations, or the enterprise. Requests use the linked account’s quota and send runtime credentials to the executing Node. Grant access only to users running trusted Nodes.',
     protocolOpenAI: 'OpenAI Responses',
     protocolAnthropic: 'Anthropic Messages',
     url: 'Base URL',

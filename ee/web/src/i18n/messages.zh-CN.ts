@@ -784,7 +784,8 @@ export const zhCN = {
     actions: modelManagementZhCN.marAgentModels.actions,
     manageAccess: '授权',
     accessDialogTitle: '模型使用授权',
-    publicHint: '授予整个企业后模型为公共模型；否则仅授权用户和组织可以使用。',
+    publicHint:
+      '授予整个企业后，所有成员均可使用该模型；否则仅授权用户和组织可以使用。调用会消耗所绑定账号的额度，执行节点会收到运行凭据。请仅授权给使用可信节点的用户。',
     targetType: '授权目标类型',
     enterprise: '整个企业',
     organization: '组织',

@@ -617,8 +617,7 @@ export async function composeServerApplication(
       canManage: (user, id) => marAgentModels.assertCanManage(user, id),
       models: {
         readModel: (id) => marAgentModels.stored(id),
-        canUseModel: (user, id) => resources.canUseModel(user, id),
-        authorizeCredential: (user, id) => codexCredentials.assertUserInScope(user, id),
+        canUseModel: (user, id, credentialId) => resources.canUseModel(user, id, credentialId),
         resolveNetworkProxy: (owner, id) => marAgentModels.resolveNetworkProxy(owner, id),
         resolveCredential: (id, reason, userId) => codexCredentials.resolve(id, reason, userId),
         usage: modelUsage

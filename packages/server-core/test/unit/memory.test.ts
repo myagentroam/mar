@@ -1,3 +1,5 @@
+import * as agent from '@myagentroam/agent';
+import { marAgentStoredModelConfigurationSchema } from '@myagentroam/protocol';
 import { AgentError } from '@myagentroam/agent';
 import { applyMemoryPatch } from '../../src/memory/memory-patch.js';
 import { MemoryDreaming } from '../../src/memory/memory-dreaming.js';
@@ -38,6 +40,58 @@ const add = { content: 'Use GC', keywords: ['GC', 'gc'], messages: [1] };
 const empty = { cues: [], retire: [] };
 
 describe('Personal memory', () => {
+  it('stops credential refresh when model access is revoked during memory generation', async () => {
+    let granted = true;
+    const resolveCredential = vi.fn(async () => ({
+      bearer: 'fixture',
+      headers: {},
+      revision: 1,
+      expiresAt: 1000
+    }));
+    const memory = new MemoryModel({
+      canUseModel: async () => granted,
+      readModel: async () =>
+        marAgentStoredModelConfigurationSchema.parse({
+          id: 'model',
+          name: 'Memory',
+          modelId: 'demo',
+          protocol: 'OPENAI_RESPONSES',
+          baseUrl: 'https://chatgpt.com/backend-api/codex',
+          credential: { type: 'CREDENTIAL_REF', credentialId: 'subscription' },
+          inputCapabilities: ['TEXT'],
+          outputCapabilities: ['TEXT'],
+          reasoningEfforts: ['low'],
+          defaultReasoningEffort: 'low',
+          maxOutputTokens: 8192,
+          contextWindowTokens: 65536,
+          enabled: true,
+          titleGeneration: false,
+          codeMode: false,
+          hostedWebSearch: false
+        }),
+      resolveCredential,
+      usage: { recordMemory: async () => {} }
+    });
+    const generate = vi.spyOn(agent, 'generateModelText').mockImplementation(async ({ model }) => {
+      await model.credentialProvider!.acquire('REQUEST');
+      granted = false;
+      await model.credentialProvider!.acquire('UNAUTHORIZED');
+      return { text: 'unexpected' };
+    });
+    try {
+      await expect(
+        memory.generate(7, 'model', {
+          system: 'test',
+          messages: [],
+          signal: new AbortController().signal
+        })
+      ).rejects.toThrow('MEMORY_MODEL_FORBIDDEN');
+      expect(resolveCredential).toHaveBeenCalledTimes(1);
+    } finally {
+      generate.mockRestore();
+    }
+  });
+
   it('does not add a status-only configuration read when collection is disabled', async () => {
     vi.useFakeTimers();
     try {
@@ -597,7 +651,7 @@ it('does not submit a partial batch when the profile stage returns a raw replace
 });
 
 it('recalls user-owned cues when the source is inaccessible without leaking its identifiers', async () => {
-  const entry = { ...a, messages: ['a', 'missing'], attached: true };
+  const entry = { ...a, messages: ['a', 'missing'], sourceProject: undefined, attached: true };
   const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   vi.spyOn(memory, 'configuration').mockResolvedValue({
     enabled: true,
@@ -655,7 +709,7 @@ it('falls back to the cue for legacy long prefixes or incomplete located evidenc
     summary: '',
     revision: 0
   });
-  const entry = { ...a, attached: true };
+  const entry = { ...a, sourceProject: undefined, attached: true };
   vi.spyOn(memory.store, 'index').mockResolvedValue([entry]);
   const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue([entry]);
   const read = vi.fn();
@@ -752,7 +806,7 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
       consumedMemoryVersion: 0
     });
     vi.spyOn(memory.store, 'reportSource').mockResolvedValue(true);
-    const entry = { ...a, attached: true };
+    const entry = { ...a, sourceProject: undefined, attached: true };
     vi.spyOn(memory.store, 'index').mockImplementation(async () => {
       if (reason === 'during index') memory.stop();
       return [entry];
@@ -876,6 +930,7 @@ it('shares one recall budget across distinct source messages and whole fallback 
   });
   const entries = Array.from({ length: 4 }, (_, i) => ({
     ...cue(String(i), ['gc'], 4 - i),
+    sourceProject: undefined,
     attached: true,
     messages: Array.from({ length: 5 }, (_, j) => String(4 * i + j))
   }));
@@ -904,6 +959,7 @@ it('shares one recall budget across distinct source messages and whole fallback 
   const query = { recallId: prep!.recallId, keywords: ['gc'] };
   const detached = Array.from({ length: 11 }, (_, i) => ({
     ...cue(`d${i}`, ['gc'], 100 - i),
+    sourceProject: undefined,
     attached: false
   }));
   entries.push(...detached);
@@ -1139,11 +1195,12 @@ it('does not reintroduce retired or superseded cues through profile search', asy
   const memory = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   const eligible = Array.from({ length: 20 }, (_, i) => ({
     ...cue(String(i), ['gc'], i + 1),
+    sourceProject: undefined,
     attached: true
   }));
   vi.spyOn(memory.store, 'index').mockResolvedValue([
-    { ...a, attached: true, occurredAt: 100 },
-    { ...b, attached: true, occurredAt: 101 },
+    { ...a, sourceProject: undefined, attached: true, occurredAt: 100 },
+    { ...b, sourceProject: undefined, attached: true, occurredAt: 101 },
     ...eligible
   ]);
   const bodies = vi.spyOn(memory.store, 'bodies').mockResolvedValue(eligible.slice(-10).reverse());

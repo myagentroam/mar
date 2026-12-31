@@ -11,14 +11,14 @@ const codexId = `CASE WHEN package_id='imagegen'
 /** Read within the caller's credential-document lock; never load static secrets into grant policy. */
 export async function connectorCodexCredential(connection: Reader, instanceId: string) {
   const [rows] = await connection.execute<RowDataPacket[]>(
-    `SELECT ${codexId} AS credential_id FROM mar_agent_image_models WHERE id=? FOR UPDATE`,
+    `SELECT ${codexId} AS credential_id,owner_type FROM mar_agent_image_models WHERE id=? FOR UPDATE`,
     [instanceId]
   );
   if (!rows[0]) throw new Error('RESOURCE_NOT_FOUND');
   const id: unknown = rows[0]['credential_id'];
   if (id === null) return undefined;
   if (typeof id !== 'string' || !id) throw new Error('CONNECTOR_CONFIG_INVALID');
-  return id;
+  return { id, ownerType: rows[0]['owner_type'] as ResourceOwnership['ownerType'] };
 }
 
 export async function codexConnectorReferences(

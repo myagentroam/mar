@@ -28,7 +28,11 @@ export interface CodexCredentialScopeChecker {
     target: GrantTarget,
     connection?: Pick<PoolConnection, 'execute'>
   ): Promise<void>;
-  canUserUseModelCredential(userId: number, modelId: string): Promise<boolean>;
+  canUserUseModelCredential(
+    userId: number,
+    modelId: string,
+    expectedCredentialId?: string
+  ): Promise<boolean>;
   assertConnectorCredentialBinding(
     actorUserId: number,
     credentialId: string,
@@ -39,7 +43,8 @@ export interface CodexCredentialScopeChecker {
   assertConnectorGrantWithinScope(
     credentialId: string,
     target: GrantTarget,
-    connection: Pick<PoolConnection, 'execute'>
+    connection: Pick<PoolConnection, 'execute'>,
+    ownerType: ResourceOwnership['ownerType']
   ): Promise<void>;
 }
 
@@ -157,6 +162,50 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
       throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
   }
 
+  /** The resource owner is from the authorized, persisted binding, never caller input. */
+  private async bindingScope(
+    credentialId: string,
+    resourceType: ResourceOwnership['ownerType'],
+    connection?: Pick<PoolConnection, 'execute'>
+  ) {
+    const ownership = await this.readOwnership(credentialId, connection);
+    if (resourceType !== 'ORGANIZATION' || ownership?.ownerType !== 'PERSONAL') return ownership;
+    const active = await this.maintenanceOwners([ownership], connection);
+    return active.get('PERSONAL:' + ownership.ownerUserId) === 'active'
+      ? ('RESOURCE_GRANT' as const)
+      : undefined;
+  }
+
+  async assertConnectorCredentialScope(
+    userId: number,
+    credentialId: string,
+    owner: ResourceOwnership
+  ) {
+    const scope = await this.bindingScope(credentialId, owner.ownerType);
+    if (scope === 'RESOURCE_GRANT') return;
+    if (!scope || !(await this.isUserInOwnership(userId, scope)))
+      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+  }
+
+  private async managedBinding(
+    actor: number,
+    id: string,
+    resource: ResourceOwnership | undefined,
+    connection?: Pick<PoolConnection, 'execute'>
+  ) {
+    const credential = await this.readOwnership(id, connection);
+    if (!credential || !(await this.canActorManageOwnership(actor, credential, connection)))
+      throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
+    if (resource?.ownerType === 'ORGANIZATION' && credential.ownerType === 'PERSONAL')
+      return 'RESOURCE_GRANT' as const;
+    if (
+      resource &&
+      !(await this.isGrantWithinOwnership(ownerTarget(resource), credential, connection))
+    )
+      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    return credential;
+  }
+
   async assertModelCredentialBinding(
     actorUserId: number,
     credentialId: string,
@@ -164,14 +213,13 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
     modelOwnership?: ResourceOwnership,
     connection?: Pick<PoolConnection, 'execute'>
   ): Promise<void> {
-    const ownership = await this.readOwnership(credentialId, connection);
-    if (!ownership || !(await this.canActorManageOwnership(actorUserId, ownership, connection)))
-      throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-    if (
-      modelOwnership &&
-      !(await this.isGrantWithinOwnership(ownerTarget(modelOwnership), ownership, connection))
-    )
-      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    const ownership = await this.managedBinding(
+      actorUserId,
+      credentialId,
+      modelOwnership,
+      connection
+    );
+    if (ownership === 'RESOURCE_GRANT') return;
     if (modelId !== undefined)
       await this.assertModelGrantsWithinOwnership(modelId, ownership, connection);
   }
@@ -181,8 +229,8 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
     target: GrantTarget,
     connection?: Pick<PoolConnection, 'execute'>
   ): Promise<void> {
-    const ownership = await this.modelCredentialOwnership(modelId, connection);
-    if (ownership === null) return;
+    const ownership = await this.modelCredentialScope(modelId, connection);
+    if (ownership === 'RESOURCE_GRANT') return;
     if (ownership === undefined) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
     if (!(await this.isGrantWithinOwnership(target, ownership, connection)))
       throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
@@ -195,12 +243,7 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
     connection: Pick<PoolConnection, 'execute'>,
     instanceId?: string
   ): Promise<void> {
-    const credential = await this.readOwnership(credentialId, connection);
-    if (credential === undefined) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-    if (!(await this.canActorManageOwnership(actorUserId, credential)))
-      throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
-    if (!(await this.isGrantWithinOwnership(ownerTarget(ownership), credential, connection)))
-      throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+    const credential = await this.managedBinding(actorUserId, credentialId, ownership, connection);
     if (instanceId === undefined) return;
 
     const [instances] = await connection.execute<RowDataPacket[]>(
@@ -219,6 +262,7 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
     )
       throw new Error('CONNECTOR_INSTANCE_NOT_FOUND');
 
+    if (credential === 'RESOURCE_GRANT') return;
     const [rows] = await connection.execute<RowDataPacket[]>(
       `SELECT target_type,target_user_id,target_organization_id FROM resource_grants
        WHERE resource_type='CONNECTOR' AND connector_id=? FOR UPDATE`,
@@ -232,17 +276,23 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
   async assertConnectorGrantWithinScope(
     credentialId: string,
     target: GrantTarget,
-    connection: Pick<PoolConnection, 'execute'>
+    connection: Pick<PoolConnection, 'execute'>,
+    ownerType: ResourceOwnership['ownerType']
   ): Promise<void> {
-    const ownership = await this.readOwnership(credentialId, connection);
+    const ownership = await this.bindingScope(credentialId, ownerType, connection);
+    if (ownership === 'RESOURCE_GRANT') return;
     if (ownership === undefined) throw new Error('CODEX_CREDENTIAL_NOT_FOUND');
     if (!(await this.isGrantWithinOwnership(target, ownership, connection)))
       throw new Error('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
   }
 
-  async canUserUseModelCredential(userId: number, modelId: string): Promise<boolean> {
-    const ownership = await this.modelCredentialOwnership(modelId);
-    if (ownership === null) return true;
+  async canUserUseModelCredential(
+    userId: number,
+    modelId: string,
+    expectedCredentialId?: string
+  ): Promise<boolean> {
+    const ownership = await this.modelCredentialScope(modelId, undefined, expectedCredentialId);
+    if (ownership === 'RESOURCE_GRANT') return true;
     return ownership !== undefined && this.isUserInOwnership(userId, ownership);
   }
 
@@ -314,12 +364,14 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
         throw new Error('CODEX_CREDENTIAL_SCOPE_CONFLICT');
   }
 
-  private async modelCredentialOwnership(
+  /** RESOURCE_GRANT requires the caller to enforce resource access. It never authorizes direct credential use. */
+  private async modelCredentialScope(
     modelId: string,
-    connection?: Pick<PoolConnection, 'execute'>
-  ): Promise<CodexCredentialOwnership | null | undefined> {
+    connection?: Pick<PoolConnection, 'execute'>,
+    expectedCredentialId?: string
+  ): Promise<CodexCredentialOwnership | 'RESOURCE_GRANT' | undefined> {
     const [rows] = await (connection ?? this.database.raw).execute<RowDataPacket[]>(
-      `SELECT credential FROM mar_agent_models WHERE id=?${connection ? ' FOR SHARE' : ''}`,
+      `SELECT credential,owner_type FROM mar_agent_models WHERE id=?${expectedCredentialId === undefined ? '' : ' AND enabled=1'}${connection ? ' FOR SHARE' : ''}`,
       [modelId]
     );
     const raw = rows[0]?.['credential'];
@@ -332,9 +384,11 @@ export class CodexCredentialScopeService implements CodexCredentialScopeChecker 
             ? JSON.parse(raw.toString('utf8'))
             : raw
       );
-      return parsed.type === 'CREDENTIAL_REF'
-        ? await this.readOwnership(parsed.credentialId, connection)
-        : null;
+      if (parsed.type !== 'CREDENTIAL_REF')
+        return expectedCredentialId === undefined ? 'RESOURCE_GRANT' : undefined;
+      if (expectedCredentialId !== undefined && parsed.credentialId !== expectedCredentialId)
+        return undefined;
+      return await this.bindingScope(parsed.credentialId, rows[0]!['owner_type'], connection);
     } catch {
       return undefined;
     }

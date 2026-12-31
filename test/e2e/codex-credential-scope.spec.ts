@@ -271,15 +271,113 @@ test('Codex credential scope governs management, model grants, visibility, and r
 
     let nonce = 0;
     const runtimeCredentials = new RuntimeCredentialService({
-      resolveCredential: (credentialId, reason) => credentials.resolve(credentialId, reason),
+      resolveCredential: (credentialId, reason, user) =>
+        credentials.resolve(credentialId, reason, user),
+      canUseImageCredential: (user, id) => credentials.assertUserInScope(user, id),
       readModel: (modelId) => models.stored(modelId),
-      canUseModel: (userId, modelId) => resources.canUseModel(userId, modelId),
+      canUseModel: (userId, modelId, credentialId) =>
+        resources.canUseModel(userId, modelId, credentialId),
       now: () => now,
       nonce: () => `scope-nonce-${++nonce}`,
       hmacKey: Buffer.alloc(32, 7)
     });
     const nodeId = 'credential-scope-node';
     runtimeCredentials.activateNodeConnection(nodeId);
+    await test.step('only an authorized organization model can consume its owner’s personal subscription', async () => {
+      const store = new CredentialDocumentStore(database.raw, Date.now);
+      const personalId = 'personal-subscription';
+      await store.mutate((doc) => {
+        doc.credentials.push(
+          credential(
+            personalId,
+            'Personal subscription',
+            { ownerType: 'PERSONAL', ownerUserId: orgAdminRecord.id },
+            now
+          )
+        );
+      });
+      const owner = { ownerType: 'ORGANIZATION', ownerOrganizationId: organizationA } as const;
+      await expect(
+        credentials.assertModelCredentialBinding(adminUserId, personalId, undefined, owner)
+      ).rejects.toThrow('CODEX_CREDENTIAL_NOT_FOUND');
+      const modelId = await createModel(orgAdmin, personalId, 'Shared subscription', owner);
+      await models.update(adminUserId, modelId, { name: 'Renamed by a model manager' });
+      await expect(
+        models.duplicate(adminUserId, modelId, {
+          ...(await models.stored(modelId)),
+          name: 'Unapproved copy',
+          ownership: owner,
+          credential: undefined,
+          id: undefined
+        })
+      ).rejects.toThrow('CODEX_CREDENTIAL_NOT_FOUND');
+      const visible = () => resources.visibleModelIds(memberARecord.id, 'conversation');
+      expect(await visible()).not.toContain(modelId);
+      await writeJson(
+        admin,
+        'POST',
+        '/api/resource-grants',
+        {
+          resourceType: 'MODEL',
+          modelId,
+          targetType: 'ORGANIZATION',
+          targetOrganizationId: organizationA
+        },
+        201
+      );
+      expect(await visible()).toContain(modelId);
+      expect(await resources.canUseModel(memberBRecord.id, modelId)).toBe(false);
+      expect(await credentialIds(memberA.context)).not.toContain(personalId);
+      await expect(credentials.assertUserInScope(memberARecord.id, personalId)).rejects.toThrow(
+        'CODEX_CREDENTIAL_SCOPE_FORBIDDEN'
+      );
+      const scope = {
+        userId: memberARecord.id,
+        credentialId: personalId,
+        nodeId,
+        workspaceId: 'workspace',
+        runtimeScopeId: 'shared-model',
+        allowedModelIds: [modelId]
+      };
+      expect(await resources.canUseModel(memberARecord.id, modelId, 'credential-member-a')).toBe(
+        false
+      );
+      const summary = (await models.listForUser(memberARecord.id)).find(
+        (model) => model.id === modelId
+      );
+      expect(summary).toBeDefined();
+      expect(summary).not.toHaveProperty('credential');
+      expect(summary).not.toHaveProperty('credentialId');
+      await expect(
+        runtimeCredentials.issue({ ...scope, userId: memberBRecord.id })
+      ).rejects.toThrow('MAR_AGENT_RUNTIME_MODEL_FORBIDDEN');
+      const ticket = await runtimeCredentials.issue(scope);
+      const resolve = () => resolveRuntime(runtimeCredentials, nodeId, ticket, modelId);
+      expect(await resolve()).toMatchObject({
+        credential: { bearer: 'access-personal-subscription' }
+      });
+      await expect(
+        runtimeCredentials.issue({ ...scope, purpose: 'IMAGE_GENERATION' })
+      ).rejects.toThrow('CODEX_CREDENTIAL_SCOPE_FORBIDDEN');
+      await database.raw.execute('UPDATE mar_agent_models SET enabled=0 WHERE id=?', [modelId]);
+      expect(await resources.canUseModel(memberARecord.id, modelId, personalId)).toBe(false);
+      await database.raw.execute('UPDATE mar_agent_models SET enabled=1 WHERE id=?', [modelId]);
+      expect(await resources.canUseModel(memberARecord.id, modelId, personalId)).toBe(true);
+      await database.raw.execute('UPDATE users SET enabled=0 WHERE id=?', [orgAdminRecord.id]);
+      expect(await visible()).not.toContain(modelId);
+      expect(await resolve()).toMatchObject({
+        error: { code: 'MAR_AGENT_RUNTIME_MODEL_FORBIDDEN' }
+      });
+      await database.raw.execute('UPDATE users SET enabled=1 WHERE id=?', [orgAdminRecord.id]);
+      expect(await visible()).toContain(modelId);
+      await database.raw.execute(
+        "DELETE FROM resource_grants WHERE resource_type='MODEL' AND model_id=?",
+        [modelId]
+      );
+      expect(await resolve()).toMatchObject({
+        error: { code: 'MAR_AGENT_RUNTIME_MODEL_FORBIDDEN' }
+      });
+    });
     const ticket = await runtimeCredentials.issue({
       userId: memberARecord.id,
       credentialId: 'credential-org-a',

@@ -661,7 +661,11 @@ describe('Server Node/Workspace ownership and grants', () => {
     );
 
     await expect(service.canUseModel(8, 'model-1')).resolves.toBe(false);
-    expect(credentialScopes.canUserUseModelCredential).toHaveBeenCalledWith(8, 'model-1');
+    expect(credentialScopes.canUserUseModelCredential).toHaveBeenCalledWith(
+      8,
+      'model-1',
+      undefined
+    );
   });
   it('rejects model use for a disabled user even when a direct grant still exists', async () => {
     const fixture = resourceFixture();

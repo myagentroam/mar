@@ -41,7 +41,10 @@ function fixture(
     .mockResolvedValue(models as Awaited<ReturnType<MarAgentModelService['listForUser']>>);
   const listAuthorizedConversationModels = vi.spyOn(
     service as unknown as {
-      listAuthorizedConversationModels: (userId: number) => Promise<unknown[]>;
+      listAuthorizedConversationModels: (
+        userId: number,
+        scope: 'user' | 'template'
+      ) => Promise<unknown[]>;
     },
     'listAuthorizedConversationModels'
   );
@@ -72,7 +75,10 @@ describe('Node-scoped conversation template model options', () => {
       const client = createConversationTemplateService(async () => ({ models: options }) as never);
       await expect(client.listModelOptions('node-1')).resolves.toEqual(options);
       if (ownership.ownerType === 'PERSONAL') {
-        expect(listAuthorizedConversationModels).toHaveBeenCalledWith(ownership.ownerUserId);
+        expect(listAuthorizedConversationModels).toHaveBeenCalledWith(
+          ownership.ownerUserId,
+          'template'
+        );
         expect(listForUser).not.toHaveBeenCalled();
         expect(execute).not.toHaveBeenCalled();
       } else {
