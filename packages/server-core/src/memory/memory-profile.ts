@@ -343,7 +343,8 @@ export class MemoryProfile {
         this.draft === this.current
           ? 'evaluate'
           : this.project
-            ? 'Review the whole project draft against the latest user correction. Remove superseded names entirely, including from explanations, former choices and negative statements. Retire invalidated candidates. Keep only current decisions and open blockers.'
+            ? 'Review the whole project draft against the latest user correction. Remove superseded names entirely, including from explanations, former choices and negative statements. Keep only current decisions and open blockers.' +
+              (this.evidence ? ' Retire invalidated candidates.' : '')
             : 'review: compare the change with every untouched statement on this topic. Does any old instruction still require a different default or first step? Correct it before finishing.',
       headings: Object.fromEntries(this.sections.map((k) => [k, heading(k, this.language)])),
       searches: this.searchWindow(limit)
@@ -353,7 +354,20 @@ export class MemoryProfile {
   // leave earlier edits visible when the model corrects the rejected action.
   stageEdits(edits: unknown[]) {
     const data = new Map([...this.data].map(([section, topics]) => [section, new Map(topics)]));
-    const actions = edits.map((args) => this.edit(data, args));
+    const actions = edits.map((args, index) => {
+      try {
+        return this.edit(data, args);
+      } catch (error) {
+        if (error instanceof MemoryPatchError) {
+          const scope = this.project ? 'project' : 'personal';
+          throw new MemoryPatchError(
+            error.code,
+            ` in ${scope} edit ${index + 1} of ${edits.length}`
+          );
+        }
+        throw error;
+      }
+    });
     return () => {
       this.data = data;
       if (actions.some((a) => a.changed)) this.draft = render(data, this.language);

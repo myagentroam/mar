@@ -69,6 +69,9 @@ export class MemoryDreaming {
     progress?: MemoryProgress
   ) {
     let feedback = '';
+    let consecutiveRejections = 0;
+    let unchanged = 0;
+    let content = JSON.stringify(preview.snapshot());
     const rejected: string[] = [];
     let attempts = 1;
     const started = performance.now();
@@ -85,7 +88,7 @@ export class MemoryDreaming {
             signal,
             ...(effort ? { reasoningEffort: effort } : {}),
             system: `${base} ${preview.instructions}${feedback}`,
-            messages: [{ role: 'user', content: JSON.stringify(preview.snapshot()) }],
+            messages: [{ role: 'user', content }],
             tools: preview.tools
           });
           signal.throwIfAborted();
@@ -98,12 +101,20 @@ export class MemoryDreaming {
           if (name === 'search_memory') progress?.('searching');
           const finished = await preview.act(name, args);
           signal.throwIfAborted();
-          feedback = '';
           if (name === 'edit_items') progress?.('reviewing');
           if (finished) {
             record('success');
             return finished;
           }
+          // Compare the exact input already needed for the next turn. Rejections
+          // never mutate the preview and must keep their own correction hint.
+          const next = JSON.stringify(preview.snapshot());
+          consecutiveRejections = 0;
+          unchanged = next === content ? unchanged + 1 : 0;
+          content = next;
+          feedback = unchanged
+            ? ` Last tool succeeded with an unchanged preview (${unchanged} consecutive no-op actions). Do not repeat it. If the task is satisfied call finish_memory; otherwise try a different action.`
+            : '';
         } catch (error) {
           signal.throwIfAborted();
           const invalidTool =
@@ -112,9 +123,11 @@ export class MemoryDreaming {
             error.details?.reason === 'INVALID_TOOL_CALL';
           const failure = invalidTool ? new MemoryPatchError('MEMORY_PATCH_RESPONSE') : error;
           if (failure instanceof MemoryExtractionError || failure instanceof MemoryPatchError) {
+            consecutiveRejections++;
+            unchanged = 0;
             rejected.push(failure.code);
             if (rejected.length > 4) rejected.shift();
-            feedback = ` Last action rejected: ${failure.feedback} Recent rejections: ${rejected.join(', ')}. Change the failed approach; the rejected action made no changes.`;
+            feedback = ` Last action rejected: ${failure.feedback} Recent rejections: ${rejected.join(', ')}.${consecutiveRejections > 1 ? ` ${consecutiveRejections} consecutive rejections. Isolate the failing operation and use the latest draft or search hits.` : ''} Change the failed approach; the rejected action made no changes.`;
           } else if (!(await recoverModelStream(error, { attempts: attempts++ }, signal)))
             throw error;
           progress?.(

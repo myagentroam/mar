@@ -236,3 +236,63 @@ it('does not claim rollback if the connection fails during commit at the deadlin
     await app.close();
   }
 });
+
+it('locates a rejected edit and keeps feedback changing after four failures without disclosing rejected text', async () => {
+  const wrong = action('edit_items', {
+    edits: [
+      { section: 'identity', replace: [], items: ['private rejected fact'] },
+      { section: 'workflow', replace: [1], items: [] }
+    ]
+  });
+  const generate = vi.fn();
+  for (let i = 0; i < 6; i++) generate.mockResolvedValueOnce(wrong);
+  generate
+    .mockResolvedValueOnce(
+      action('edit_items', { edits: [{ section: 'identity', replace: [1], items: ['Designer'] }] })
+    )
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('unexpected turn'));
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '# About me\n- Developer',
+    'update my role',
+    'high'
+  );
+  expect(result).toBe('# About me\n- Designer');
+  const inputs = generate.mock.calls.map((c) => c[2]);
+  expect(inputs[6].system).toContain('edit 2 of 2');
+  expect(inputs[6].system).toContain('6 consecutive rejections');
+  expect(inputs[6].system).not.toBe(inputs[5].system);
+  expect(inputs[7].system).not.toContain('consecutive rejections');
+  expect(JSON.stringify(inputs)).not.toContain('private rejected fact');
+});
+
+it('flags repeated unchanged previews without forcing completion or suggesting unavailable cue tools', async () => {
+  const same = action('edit_items', {
+    edits: [{ section: 'progress', replace: [], items: ['Waiting'] }]
+  });
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce(same)
+    .mockResolvedValueOnce(same)
+    .mockResolvedValueOnce(same)
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('unexpected turn'));
+  const result = await new MemoryDreaming({ generate }).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'Track the blocker',
+    'high',
+    { id: 'p', name: 'Test' }
+  );
+  expect(result).toBe('# Current progress\n- Waiting');
+  const inputs = generate.mock.calls.map((c) => c[2]);
+  expect(inputs[1].system).not.toContain('unchanged preview');
+  expect(inputs[2].system).toContain('unchanged preview');
+  expect(inputs[3].system).not.toBe(inputs[2].system);
+  expect(inputs[1].messages[0].content).not.toContain('Retire invalidated candidates');
+});
