@@ -238,7 +238,8 @@ function onTouchMove(event: TouchEvent): void {
 
 function onScrollFocus(): void {
   // Keep the browser's indication at focus entry, not when a modifier later changes its heuristic.
-  showFocusOutline.value = element.value?.matches(':focus-visible') === true;
+  showFocusOutline.value =
+    element.value?.matches(':focus-visible:not([data-mar-quiet-focus])') === true;
 }
 
 function onScrollKeydown(event: KeyboardEvent): void {
@@ -256,6 +257,7 @@ function onScrollKeydown(event: KeyboardEvent): void {
     ['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey);
   if (
     target === event.currentTarget &&
+    !element.value?.hasAttribute('data-mar-quiet-focus') &&
     (scrollsUp || ['ArrowDown', 'PageDown', 'End', ' '].includes(event.key))
   )
     showFocusOutline.value = true;

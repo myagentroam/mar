@@ -764,6 +764,20 @@ test('Modified Page keys do not interrupt following or request older messages', 
   await expect(page.getByTestId('following')).toHaveText('false');
   await expect(requests).toHaveText('2');
 });
+// @test-covers packages/web-core/src/service/console-focus-indication.ts
+test('Screenshot shortcuts keep the pointer-focused timeline quiet', async ({ page }) => {
+  await page.goto(
+    `${fixture.url}conversation-style.html?cached-scroll&timeline-history&long-process&compact-history&no-older&live-history&batch`
+  );
+  const timeline = page.locator('.conversation-timeline');
+  await timeline.getByText('After work 13', { exact: true }).click();
+  await expect(timeline).toBeFocused();
+  await expect(timeline).toHaveCSS('outline-style', 'none');
+  await page.keyboard.press('Control+Shift+4');
+  await page.keyboard.press('Escape');
+  await expect(timeline).toBeFocused();
+  await expect(timeline).toHaveCSS('outline-style', 'none');
+});
 for (const theme of ['daylight', 'dark']) {
   test(`Conversation shows keyboard focus without outlining pointer focus in ${theme}`, async ({
     page
@@ -779,6 +793,11 @@ for (const theme of ['daylight', 'dark']) {
     await page.getByTestId('finish-older').click();
     await page.getByText('Latest cached message', { exact: true }).click();
     await expect(scroll).toBeFocused();
+    await expect(scroll).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Escape');
+    await scroll.dispatchEvent('blur');
+    await scroll.dispatchEvent('focus');
+    await page.keyboard.press('Control+ArrowDown');
     await expect(scroll).toHaveCSS('outline-style', 'none');
 
     await page.keyboard.press('PageUp');
@@ -798,6 +817,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(scroll).toHaveCSS('outline-style', 'solid');
 
     const latest = page.getByRole('button', { name: 'Jump to latest' });
+    await expect(latest).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(latest).toBeFocused();
     await page.keyboard.press('Shift+Tab');
@@ -806,6 +826,11 @@ for (const theme of ['daylight', 'dark']) {
 
     await page.getByText('Latest cached message', { exact: true }).click();
     await expect(scroll).toBeFocused();
+    await expect(scroll).toHaveCSS('outline-style', 'none');
+    // Clicking the already focused viewport does not dispatch a new focus event.
+    await page.keyboard.press('Escape');
+    await scroll.dispatchEvent('blur');
+    await scroll.dispatchEvent('focus');
     await expect(scroll).toHaveCSS('outline-style', 'none');
   });
 }

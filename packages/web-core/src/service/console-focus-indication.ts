@@ -1,6 +1,19 @@
-// Chromium can promote an already focused control to :focus-visible before
-// dispatching Shift. Preserve the initial indication until a non-modifier key
-// or a focus change, without interfering with native focus or key handling.
+// Chromium can promote pointer focus to :focus-visible on unrelated keystrokes.
+// Only navigation or activation should reveal the ring on the same element.
+const focusKeys = new Set([
+  'Tab',
+  'Enter',
+  ' ',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown'
+]);
+
 export function connectConsoleFocusIndication(doc: Document): () => void {
   const quiet = 'data-mar-quiet-focus';
   let target: Element | undefined;
@@ -10,25 +23,54 @@ export function connectConsoleFocusIndication(doc: Document): () => void {
     target = undefined;
   }
 
+  function onBlur(): void {
+    // Switching windows can blur the element without changing document focus.
+    if (doc.activeElement !== target) clear();
+  }
+
+  function markQuiet(element: Element): void {
+    target = element;
+    target.setAttribute(quiet, '');
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    // Re-clicking the same focus owner does not fire focus. Editing surfaces
+    // still need their native indication while the pointer positions the caret.
+    if (target || event.button !== 0) return;
+    const active = doc.activeElement;
+    if (
+      active &&
+      !(active instanceof HTMLElement && active.isContentEditable) &&
+      active.matches(
+        'button, a[href], summary, input[type=checkbox], input[type=radio], [tabindex]:not(input, textarea, select)'
+      ) &&
+      event.composedPath().includes(active)
+    )
+      markQuiet(active);
+  }
+
   function onFocus(event: FocusEvent): void {
+    if (event.target === target) return;
     clear();
     if (event.target instanceof Element && !event.target.matches(':focus-visible')) {
-      target = event.target;
-      target.setAttribute(quiet, '');
+      markQuiet(event.target);
     }
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (target && !['Shift', 'Control', 'Alt', 'Meta', 'AltGraph'].includes(event.key)) clear();
+    if (!target || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (focusKeys.has(event.key)) clear();
   }
 
+  doc.addEventListener('pointerdown', onPointerDown, true);
   doc.addEventListener('focus', onFocus, true);
-  doc.addEventListener('blur', clear, true);
+  doc.addEventListener('blur', onBlur, true);
   doc.addEventListener('keydown', onKeyDown, true);
   return () => {
     clear();
+    doc.removeEventListener('pointerdown', onPointerDown, true);
     doc.removeEventListener('focus', onFocus, true);
-    doc.removeEventListener('blur', clear, true);
+    doc.removeEventListener('blur', onBlur, true);
     doc.removeEventListener('keydown', onKeyDown, true);
   };
 }

@@ -75,6 +75,15 @@ test('Modifier keys preserve the current Console focus indication', async ({ pag
   const fixture = await startCustomThemeFixture('test/e2e/support/console-focus-styles.html');
   try {
     await page.goto(`${fixture.url}console-focus-styles.html`);
+    const graphic = page.getByRole('img', { name: 'Graphic' });
+    await page.keyboard.press('Tab');
+    await expect(graphic).toBeFocused();
+    await expectFocusOutline(graphic, 'rgb(23, 78, 158)');
+    await graphic.click();
+    await page.keyboard.press('Escape');
+    await expect(graphic).toBeFocused();
+    await expect(graphic).toHaveCSS('outline-style', 'none');
+
     const button = page.getByRole('button', { name: 'Native action' });
     await button.click();
     await expect(button).toHaveCSS('outline-style', 'none');
@@ -83,15 +92,32 @@ test('Modifier keys preserve the current Console focus indication', async ({ pag
     await page.keyboard.up('Shift');
     await expect(button).toBeFocused();
     await expect(button).toHaveCSS('outline-style', 'none');
+    for (const key of ['Control+Shift+4', 'Escape', 'Meta+Shift+S', 'F8']) {
+      await page.keyboard.press(key);
+      await expect(button).toHaveCSS('outline-style', 'none');
+    }
+    // A window switch dispatches blur/focus without moving the document's active element.
+    await button.dispatchEvent('blur');
+    await button.dispatchEvent('focus');
+    await expect(button).toBeFocused();
+    await expect(button).toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Tab');
     const text = page.getByRole('textbox');
     await expect(text).toBeFocused();
     await page.keyboard.press('Shift+A');
     await expect(text).toHaveValue('A');
+    await text.click();
+    await expect(text).not.toHaveCSS('outline-style', 'none');
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift');
     await expect(button).toBeFocused();
     await expectFocusOutline(button, 'rgb(23, 78, 158)');
+
+    await button.click();
+    await page.keyboard.press('Escape');
+    await expect(button).toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Tab');
+    await expect(text).toBeFocused();
 
     const toggle = page.getByRole('switch');
     const track = page.locator('.mar-ui-switch__track');
@@ -109,6 +135,10 @@ test('Modifier keys preserve the current Console focus indication', async ({ pag
     await page.keyboard.press('Tab');
     await expect(toggle).toBeFocused();
     await expectFocusOutline(track, 'rgb(23, 78, 158)');
+    await toggle.click();
+    await page.keyboard.press('Escape');
+    await expect(toggle).toBeFocused();
+    await expect(track).toHaveCSS('outline-style', 'none');
   } finally {
     await fixture.close();
   }
