@@ -772,7 +772,11 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   let attempts = 0;
   let personalEnabled = true;
   let loseResponse = false;
-  await page.route('**/api/memory', (r) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/api/memory', async (r) => {
     if (r.request().method() === 'PUT') {
       personalEnabled = r.request().postDataJSON().enabled;
       if (loseResponse) return r.abort();
@@ -782,7 +786,17 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
         request: '请记住，我更喜欢 TypeScript 示例。',
         revision: 1
       });
-      if (++attempts === 1)
+      expect(r.request().headers().accept).toBe('application/x-ndjson');
+      if (++attempts === 1) {
+        await gate;
+        return r.abort();
+      }
+      if (attempts === 2)
+        return r.fulfill({
+          contentType: 'application/x-ndjson',
+          body: JSON.stringify({ error: { status: 504, code: 'MEMORY_TIMEOUT' } }) + '\n'
+        });
+      if (attempts === 3)
         return json(r, { error: { code: 'MEMORY_DISABLED', message: 'Memory disabled.' } }, 409);
       summary =
         '# 沟通偏好\r\n- 中文优先。\r\n\r\n# 工作与协作\r\n\r\n## Atlas\r\n- **TypeScript** 示例。\r\n- <b>plain</b>\r\n- ![示意图](https://example.invalid/p.png)';
@@ -791,7 +805,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
       summary,
       personalEnabled,
       systemEnabled: saved,
-      revision: attempts === 2 ? 2 : 1
+      revision: attempts === 4 ? 2 : 1
     });
   });
   await page.route('**/api/oauth-bindings', (r) => json(r, { bindings: [] }));
@@ -847,6 +861,17 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await box.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
   expect(attempts).toBe(0);
   await box.press('Enter');
+  await expect.poll(() => attempts).toBe(1);
+  const feedback = page.locator('.memory-actions [role=status]');
+  await expect(feedback).toContainText('正在整理');
+  await page.getByRole('button', { name: '停止', exact: true }).click();
+  release();
+  await expect(feedback).toContainText('已停止');
+  await expect(box).not.toBeEmpty();
+  await send.click();
+  await expect(feedback).toContainText('超时');
+  await expect(box).not.toBeEmpty();
+  await send.click();
   await expect(page.locator('.memory-actions [role=status]')).toContainText('未更新');
   await expect(box).not.toBeEmpty();
   await send.click();
@@ -859,6 +884,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
     '<b>plain</b>',
     '示意图'
   ]);
+  await expect(feedback).toContainText('新增 4 条');
   await expect(preview.locator('strong')).toHaveText('TypeScript');
   await expect(preview.locator('img,b')).toHaveCount(0);
   await expect(page.locator('.memory-body')).toContainText('TypeScript');

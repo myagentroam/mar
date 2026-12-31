@@ -433,6 +433,10 @@ it.each(['history', 'index'])(
 );
 
 const action = (name: string, args: unknown = {}) => ({ toolCalls: [{ name, arguments: args }] });
+const manual = (entry: unknown) => action('edit_items', { edits: [entry] });
+const manualAdd = (section: string, ...items: string[]) => manual({ section, replace: [], items });
+const manualReplace = (section: string, id: number, ...items: string[]) =>
+  manual({ section, replace: [id], items });
 const edit = (section: string, ...items: string[]) =>
   action('edit_items', { section, replace: [], items });
 const replace = (section: string, old: string, ...items: string[]) =>
@@ -492,9 +496,10 @@ it.each(['', '# Long-term interests\n- Building maps.'])(
           cues: [{ ...add, content: request }],
           retire: []
         });
-      const { draft } = JSON.parse(messages[0].content);
-      if (!draft) return edit('interests', 'Building maps.');
-      return draft === expected ? finish : edit('communication', 'Short explanations.');
+      const draft = JSON.parse(messages[0].content).draft.replace(/^- \[\d+\] /gm, '- ');
+      const addItems = tools[0].name === 'edit_cues' ? edit : manualAdd;
+      if (!draft) return addItems('interests', 'Building maps.');
+      return draft === expected ? finish : addItems('communication', 'Short explanations.');
     });
     const dream = new MemoryDreaming({ generate });
     const signal = AbortSignal.timeout(2000);
@@ -557,9 +562,9 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
 it('repairs malformed edits without echoing rejected text or erasing the draft', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(edit('identity', 'private-syntax\nextra'))
-    .mockResolvedValueOnce(edit('unknown', 'private-mismatch'))
-    .mockResolvedValueOnce(replace('identity', 'old', 'new'))
+    .mockResolvedValueOnce(manualAdd('identity', 'private-syntax\nextra'))
+    .mockResolvedValueOnce(manualAdd('unknown', 'private-mismatch'))
+    .mockResolvedValueOnce(manualReplace('identity', 1, 'new'))
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   await expect(
@@ -1048,10 +1053,10 @@ it('reviews a structured draft after many searches and edits without publishing 
   for (let i = 0; i < 9; i++)
     generate.mockResolvedValueOnce(action('search_memory', { keywords: ['map', String(i)] }));
   generate
-    .mockResolvedValueOnce(edit('workflow', 'x'.repeat(8001)))
+    .mockResolvedValueOnce(manualAdd('workflow', 'x'.repeat(8001)))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(replace('workflow', 'x'.repeat(8001), 'Review maps.'))
-    .mockResolvedValueOnce(edit('directives', 'Ask first.'))
+    .mockResolvedValueOnce(manualReplace('workflow', 2, 'Review maps.'))
+    .mockResolvedValueOnce(manualAdd('directives', 'Ask first.'))
     .mockResolvedValueOnce(finish);
   const search = vi.fn(async () => [{ id: 'map', content: 'Map conventions', occurredAt: 5 }]);
   const dream = new MemoryDreaming({ generate }, undefined, undefined, search);
@@ -1069,7 +1074,12 @@ it('reviews a structured draft after many searches and edits without publishing 
   expect(search).toHaveBeenCalledTimes(9);
   expect(generate.mock.calls[9]![2].messages[0].content).toContain('Map conventions');
   expect(generate.mock.calls[11]![2].system).toContain('MEMORY_PATCH_LIMIT');
-  expect(JSON.parse(generate.mock.calls.at(-1)![2].messages[0].content).draft).toBe(result);
+  expect(
+    JSON.parse(generate.mock.calls.at(-1)![2].messages[0].content).draft.replace(
+      /^- \[\d+\] /gm,
+      '- '
+    )
+  ).toBe(result);
 });
 
 it('checks the owner, caches identical searches and stops on cancellation inside lookup', async () => {
@@ -1115,7 +1125,7 @@ it('requires a separate review and rejects automatic erasure without restarting 
     ['profile', 'success']
   ]);
   expect(retry).toHaveBeenCalledOnce();
-  generate.mockResolvedValueOnce(replace('workflow', 'Old')).mockResolvedValueOnce(finish);
+  generate.mockResolvedValueOnce(manualReplace('workflow', 1)).mockResolvedValueOnce(finish);
   expect(await dream.revise(1, 'm', signal, current, 'forget all', 'low')).toBe('');
 });
 
@@ -1125,7 +1135,7 @@ it('rejects mixed edit and finish, preserves existing directives and returns nul
     .mockResolvedValueOnce({
       toolCalls: [...edit('directives', 'wrong').toolCalls, ...finish.toolCalls]
     })
-    .mockResolvedValueOnce(edit('communication', '说中文。'))
+    .mockResolvedValueOnce(manualAdd('communication', '说中文。'))
     .mockResolvedValueOnce(finish)
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
@@ -1238,7 +1248,7 @@ it('does not rewrite existing out-of-order headings on a no-op', async () => {
 it('edits CRLF Markdown without repeating an impossible patch', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(replace('identity', 'Surveyor.', 'Map maker.'))
+    .mockResolvedValueOnce(manualReplace('identity', 1, 'Map maker.'))
     .mockResolvedValueOnce(finish)
     .mockRejectedValue(new Error('unexpected retry'));
   const result = await new MemoryDreaming({ generate }).revise(
@@ -1371,7 +1381,7 @@ it('rolls back the whole batch when cancellation arrives during the final summar
 it('recognizes structured CRLF profiles and keeps their standing rules protected', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(replace('workflow', 'Rust', 'GC'))
+    .mockResolvedValueOnce(manualReplace('workflow', 2, 'GC'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).revise(
     1,
@@ -1472,10 +1482,10 @@ it('keeps a recognized standing section safe while adding workflow facts', async
 it('prevents duplicated statements inside sections and asks for review of cross-section duplicates', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(edit('communication', 'Short answers.', ' Short answers. '))
-    .mockResolvedValueOnce(edit('workflow', 'Short answers.'))
+    .mockResolvedValueOnce(manualAdd('communication', 'Short answers.', ' Short answers. '))
+    .mockResolvedValueOnce(manualAdd('workflow', 'Short answers.'))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(replace('workflow', 'Short answers.', 'Check formatting.'))
+    .mockResolvedValueOnce(manualReplace('workflow', 2, 'Check formatting.'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).revise(
     1,
@@ -1512,8 +1522,8 @@ it('retains a bilingual rule while retracting a speculative item', async () => {
 it('supports moving a fact between sections without rejecting intermediate duplicates', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(edit('workflow', 'Use GC'))
-    .mockResolvedValueOnce(replace('identity', 'Use GC'))
+    .mockResolvedValueOnce(manualAdd('workflow', 'Use GC'))
+    .mockResolvedValueOnce(manualReplace('identity', 1))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).revise(
     1,
@@ -1660,9 +1670,9 @@ it('consolidates only selected nonadjacent items in place and keeps unrelated te
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
-      action('edit_items', {
+      manual({
         section: 'workflow',
-        replace: ['Verify claims.', 'Cite sources.'],
+        replace: [2, 4],
         items: ['Verify claims and cite sources.']
       })
     )
@@ -1682,10 +1692,8 @@ it('consolidates only selected nonadjacent items in place and keeps unrelated te
 it('never treats omitted or repeated targets as permission to clear a section', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(action('edit_items', { section: 'identity', items: [] }))
-    .mockResolvedValueOnce(
-      action('edit_items', { section: 'identity', replace: ['A', 'A'], items: [] })
-    )
+    .mockResolvedValueOnce(manual({ section: 'identity', items: [] }))
+    .mockResolvedValueOnce(manual({ section: 'identity', replace: [1, 1], items: [] }))
     .mockResolvedValueOnce(finish);
   const current = '# About me\n- A\n- B';
   expect(
@@ -1702,14 +1710,12 @@ it('never treats omitted or repeated targets as permission to clear a section', 
   expect(generate.mock.calls[2]![2].system).toContain('MEMORY_ITEM_TARGET');
 });
 
-it.each([{ selected: [] }, { selected: ['A', 'C'] }])(
+it.each([{ selected: [] }, { selected: [1, 3] }])(
   'preserves original order and formatting when selected items do not change (%j)',
   async ({ selected }) => {
     const generate = vi
       .fn()
-      .mockResolvedValueOnce(
-        action('edit_items', { section: 'workflow', replace: selected, items: ['A', 'C'] })
-      )
+      .mockResolvedValueOnce(manual({ section: 'workflow', replace: selected, items: ['A', 'C'] }))
       .mockResolvedValueOnce(finish);
     const current = '# Working style\r\n- A\r\n- B\r\n- C\r\n';
     expect(
@@ -1752,16 +1758,16 @@ it('advertises disjoint new and rewritten cue shapes and rejects mixed provenanc
 
 it('round-trips two topics with identical facts and edits only the named project', async () => {
   const current = '# 长期关注\n- 通用。';
-  const scoped = (topic: string, replace: string[], items: string[]) =>
-    action('edit_items', { section: 'interests', topic, replace, items });
+  const scoped = (topic: string, replace: number[], items: string[]) =>
+    manual({ section: 'interests', topic, replace, items });
   const generate = vi
     .fn()
     .mockResolvedValueOnce(scoped('松林', [], ['五星。']))
     .mockResolvedValueOnce(scoped('星河', [], ['五星。']))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(scoped('松林', ['五星。'], ['不评分。']))
+    .mockResolvedValueOnce(scoped('松林', [2], ['不评分。']))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(scoped('松林', ['不评分。'], []))
+    .mockResolvedValueOnce(scoped('松林', [2], []))
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   const revise = (s: string) =>
@@ -1777,15 +1783,13 @@ it('creates facts by topic, rejects nested headings and removes the final empty 
   const entry = { section: 'workflow', topic: 'Atlas', items: ['Review.'] };
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(action('edit_items', { ...entry, replace: [] }))
-    .mockResolvedValueOnce(action('edit_items', { ...entry, topic: 'Ocean', replace: [] }))
-    .mockResolvedValueOnce(action('edit_items', { ...entry, replace: [], items: ['### Deep'] }))
-    .mockResolvedValueOnce(action('edit_items', { ...entry, topic: '### Deep', replace: [] }))
+    .mockResolvedValueOnce(manual({ ...entry, replace: [] }))
+    .mockResolvedValueOnce(manual({ ...entry, topic: 'Ocean', replace: [] }))
+    .mockResolvedValueOnce(manual({ ...entry, replace: [], items: ['### Deep'] }))
+    .mockResolvedValueOnce(manual({ ...entry, topic: '### Deep', replace: [] }))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(action('edit_items', { ...entry, replace: entry.items, items: [] }))
-    .mockResolvedValueOnce(
-      action('edit_items', { ...entry, topic: 'Ocean', replace: entry.items, items: [] })
-    )
+    .mockResolvedValueOnce(manual({ ...entry, replace: [1], items: [] }))
+    .mockResolvedValueOnce(manual({ ...entry, topic: 'Ocean', replace: [2], items: [] }))
     .mockResolvedValueOnce(finish);
   const dream = new MemoryDreaming({ generate });
   const saved = await dream.revise(
@@ -1903,9 +1907,9 @@ it('rejects a new duplicate even when two other sections already share that fact
   const current = '# Standing instructions\n- Ask first.\n\n# Working style\n- Ask first.';
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(edit('identity', 'Ask first.'))
+    .mockResolvedValueOnce(manualAdd('identity', 'Ask first.'))
     .mockResolvedValueOnce(finish)
-    .mockResolvedValueOnce(replace('identity', 'Ask first.'))
+    .mockResolvedValueOnce(manualReplace('identity', 3))
     .mockResolvedValueOnce(finish)
     .mockRejectedValue(new Error('Unexpected retry'));
   expect(

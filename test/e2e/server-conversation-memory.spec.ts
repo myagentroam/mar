@@ -73,11 +73,9 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
         : calls.length === 2
           ? { section: 'unknown', replace: [], items: ['wrong target'] }
           : name === 'edit_items'
-            ? {
-                section: 'workflow',
-                replace: calls.length === 3 ? [] : ['Private summary'],
-                items: [calls.length === 3 ? 'Private summary' : 'Updated summary']
-              }
+            ? calls.length === 3
+              ? { section: 'workflow', replace: [], items: ['Private summary'] }
+              : { edits: [{ section: 'workflow', replace: [1], items: ['Updated summary'] }] }
             : name === 'search_memory'
               ? { keywords: ['bm25'] }
               : {};

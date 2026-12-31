@@ -50,7 +50,7 @@ const edit = z
   })
   .strict();
 const itemEdit = edit.extend({
-  replace: z.array(item),
+  replace: z.array(z.union([item, z.number().int().positive()])),
   correction: z.number().refine(Number.isInteger).positive().optional()
 });
 const search = z.object({ keywords: z.array(z.string().trim().min(1)).min(1) }).strict();
@@ -70,12 +70,12 @@ export function memoryTool(
   description: string,
   properties: Record<string, unknown>,
   required = Object.keys(properties)
-): Tool {
+) {
   return {
     name,
     description,
     inputSchema: {
-      type: 'object',
+      type: 'object' as const,
       properties,
       required,
       additionalProperties: false
@@ -107,6 +107,19 @@ const editItems = (allowed: Section[]) =>
     },
     ['section', 'items', 'replace']
   );
+// Manual maintenance can cover multiple topics in a single atomic action.
+function manualEdit(allowed: Section[]) {
+  const shape = editItems(allowed).inputSchema;
+  const fields = {
+    ...shape.properties,
+    replace: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true }
+  };
+  return memoryTool(
+    'edit_items',
+    'Batch the requested changes. One edit per section and topic. Use replace:[2,3] for the draft IDs [2] and [3], never quote old text. Omit topic for direct entries. Empty replace adds; empty items deletes. Never include IDs in new text.',
+    { edits: { type: 'array', minItems: 1, items: { ...shape, properties: fields } } }
+  );
+}
 const sharedTools = [
   memoryTool(
     'finish_memory',
@@ -121,6 +134,7 @@ const sharedTools = [
 ];
 const profileTarget = 1500;
 const jointSearchLimit = searchContextLimit / 2;
+const manualBatch = z.object({ edits: z.array(z.unknown()).min(1) }).strict();
 const jointEdit = z
   .object({ personal: z.array(z.unknown()), project: z.array(z.unknown()) })
   .strict();
@@ -155,7 +169,7 @@ const projectGuidance = `Maintain the current project's concise reference, not a
 const projectInstructions = `${projectGuidance}\n${reviewInstructions}`;
 const profileInstructions = `Maintain a compact, useful personal profile, not a conversation log. Evaluate scope, stability and impact on future unrelated interactions. Preserve explicit constraints, conditions and unrelated durable facts. A sustained relationship to a named project is personal background, not a technical decision. When the user states an ongoing responsibility and how they refer to the project, preserve their role, project name and exact alias/code together in identity or interests. Do not discard this relationship simply because it mentions a project. Do not import project-only facts from mixed evidence. Avoid flattery and personality inference. Keep historical decisions, UI details, opinions and temporary tasks out of the profile. Prefer actionable conclusions over rationale. Do not erase uncertain facts just because they are old.
 ${reviewInstructions}
-Use edit_items for one topic at a time. Within a fixed section optionally group related entries by a single second-level topic (## Name), especially project-specific rules. Use a specific project name rather than a generic project category. Reuse exact topic names. Never nest topics. Omit topic for general entries. Do not transfer or merge preferences across projects. The server renders topic headings and removes empty groups. When evidence changes an existing rule, locate every overlapping draft statement BEFORE editing. Replace the conflicting statements in place; adding a rule beside an incompatible one is not a correction. If a general rule changes the order of operations, update conflicting narrower rules while retaining their specific checks. Merge statements only when they express the same principle; keep distinct conditions, exceptions and scope. Do not join unrelated preferences into a long sentence. Separate facts by what they govern, not by the message where they appeared. Directives cover enduring permissions, prohibitions, and action boundaries (including when not to automate); preserve their concrete triggers and exceptions. Communication covers preferred human language, tone and detail. Workflow covers collaboration and defaults for code or tools. Do not combine a language preference with a coding default. Identity is stable background; interests are enduring goals or project principles. Keep each statement on one line. The server orders headings and adds bullets. Never add headings or bullets to items. Omit empty topics. Use the section keys, not the localized titles.
+Each edit addresses one topic. Within a fixed section optionally group related entries by a single second-level topic (## Name), especially project-specific rules. Use a specific project name rather than a generic project category. Reuse exact topic names. Never nest topics. Omit topic for general entries. Do not transfer or merge preferences across projects. The server renders topic headings and removes empty groups. When evidence changes an existing rule, locate every overlapping draft statement BEFORE editing. Replace the conflicting statements in place; adding a rule beside an incompatible one is not a correction. If a general rule changes the order of operations, update conflicting narrower rules while retaining their specific checks. Merge statements only when they express the same principle; keep distinct conditions, exceptions and scope. Do not join unrelated preferences into a long sentence. Separate facts by what they govern, not by the message where they appeared. Directives cover enduring permissions, prohibitions, and action boundaries (including when not to automate); preserve their concrete triggers and exceptions. Communication covers preferred human language, tone and detail. Workflow covers collaboration and defaults for code or tools. Do not combine a language preference with a coding default. Identity is stable background; interests are enduring goals or project principles. Keep each statement on one line. The server orders headings and adds bullets. Never add headings or bullets to items. Omit empty topics. Use the section keys, not the localized titles.
 After every edit, inspect the full draft. Check every original standing agreement is still present under directives, and each communication preference under communication, except for facts explicitly corrected or removed by the user. For corrections, change only the affected clause; carry the rest of each targeted line forward verbatim when possible. Check all related lines for conflicting old defaults, scope or sequence. Resolve those conflicts too. Compare each replaced line against current and restore any lost conditions, exceptions or independent requirements before finish_memory. Aim for a short profile, typically under ${profileTarget} characters, never pad. Final limit ${summaryLimit} characters. finish_memory confirms the in-memory preview; the service handles persistence.`;
 
 // Both heading spellings identify the same fixed sections. Only render Markdown.
@@ -203,15 +217,21 @@ export function parseProfile(current: string, sample = '', project = false) {
   if ([...data.values()].some((topics) => !topics.size)) return;
   return { language, data };
 }
-function render(data: Profile, language: 0 | 1) {
+function render(
+  data: Profile,
+  language: 0 | 1,
+  label?: (section: Section, topic: string, text: string) => string
+) {
   const blocks: string[] = [];
-  const bullets = (items: string[]) => items.map((line) => '- ' + line);
+
   for (const section of sections) {
+    const bullets = (items: string[], topic = '') =>
+      items.map((line) => '- ' + (label ? label(section, topic, line) : line));
     const topics = data.get(section);
     if (!topics?.size) continue;
     blocks.push([heading(section, language), ...bullets(topics.get('') ?? [])].join('\n'));
     for (const [topic, items] of topics)
-      if (topic) blocks.push(['## ' + topic, ...bullets(items)].join('\n'));
+      if (topic) blocks.push(['## ' + topic, ...bullets(items, topic)].join('\n'));
   }
   return blocks.join('\n\n');
 }
@@ -225,6 +245,22 @@ export class MemoryProfile {
   readonly language: 0 | 1;
   private readonly original: Profile;
   private draft: string;
+  private readonly ids = new Map<string, number>();
+  private nextId = 1;
+  // IDs are local to the latest draft, never stored or reused for another fact.
+  get changed() {
+    return this.draft !== this.current;
+  }
+  private numberedDraft() {
+    const previous = new Map(this.ids);
+    this.ids.clear();
+    return render(this.data, this.language, (section, topic, line) => {
+      const key = JSON.stringify([section, topic, line]);
+      const id = previous.get(key) ?? this.nextId++;
+      this.ids.set(key, id);
+      return `[${id}] ${line}`;
+    });
+  }
   private readonly completed = new Set<string>();
   private excluded = new Set<string>();
   private readonly lookups = new Map<string, SearchHit[]>();
@@ -239,7 +275,7 @@ export class MemoryProfile {
     private readonly project = false
   ) {
     this.sections = sectionsFor(project);
-    this.tools = [editItems(this.sections), ...sharedTools];
+    this.tools = [evidence ? editItems(this.sections) : manualEdit(this.sections), ...sharedTools];
     this.instructions = project ? projectInstructions : profileInstructions;
     const parsed = parseProfile(current, sample, project);
     if (!parsed) throw new MemoryPatchError('MEMORY_SECTION_INVALID');
@@ -300,7 +336,7 @@ export class MemoryProfile {
   }
   snapshot(limit = searchContextLimit) {
     return {
-      draft: this.draft,
+      draft: this.evidence ? this.draft : this.numberedDraft(),
       remainingCharacters: summaryLimit - this.draft.length,
       completed: [...this.completed],
       phase:
@@ -328,8 +364,18 @@ export class MemoryProfile {
     const change = itemEdit.safeParse(args);
     if (!change.success || !this.sections.includes(change.data.section))
       throw new MemoryPatchError('MEMORY_SECTION_INVALID');
-    const { section, topic, replace, items, correction } = change.data;
+    const { section, topic, items, correction } = change.data;
     const previous = data.get(section)?.get(topic) ?? [];
+    const replace = change.data.replace.map((ref) => {
+      if (this.evidence && typeof ref === 'string') return ref;
+      if (this.evidence || typeof ref !== 'number')
+        throw new MemoryPatchError('MEMORY_ITEM_TARGET');
+      const line = previous.find(
+        (text) => this.ids.get(JSON.stringify([section, topic, text])) === ref
+      );
+      if (!line) throw new MemoryPatchError('MEMORY_ITEM_TARGET');
+      return line;
+    });
     // Match the latest draft, not a shifting list position. An omitted sibling is
     // never a deletion, and a stale target invalidates the entire edit.
     const targets = new Set(replace);
@@ -382,7 +428,11 @@ export class MemoryProfile {
       return;
     }
     if (name === 'edit_items') {
-      this.stageEdits([args])();
+      if (!this.evidence) {
+        const batch = manualBatch.safeParse(args);
+        if (!batch.success) throw new MemoryPatchError('MEMORY_PATCH_RESPONSE');
+        this.stageEdits(batch.data.edits)();
+      } else this.stageEdits([args])();
       return;
     }
     if (name !== 'finish_memory') throw new MemoryPatchError('MEMORY_PATCH_RESPONSE');

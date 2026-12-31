@@ -9,10 +9,14 @@ export class AuthenticationContextChangedError extends DOMException {
   }
 }
 
+type HttpInit = RequestInit & {
+  responseType?: 'arrayBuffer';
+  readResponse?: (response: Response) => Promise<unknown>;
+};
 export interface WorkbenchHttpService {
   readonly authenticationSignal: AbortSignal;
   readonly networkUnavailable: Readonly<Ref<boolean>>;
-  request<T>(path: string, init?: RequestInit & { responseType?: 'arrayBuffer' }): Promise<T>;
+  request<T>(path: string, init?: HttpInit): Promise<T>;
   renewCsrfToken(): Promise<string>;
   invalidateAuthentication(): void;
 }
@@ -80,11 +84,14 @@ export function createWorkbenchHttpService(
 
   async function request<T>(
     path: string,
-    init: RequestInit & { responseType?: 'arrayBuffer' } = {},
+    init: HttpInit = {},
     retriedAfterCsrfRenewal = false,
     generation = authentication.signal
   ): Promise<T> {
-    const { responseType, ...fetchInit } = init;
+    const { responseType, readResponse, ...fetchInit } = init;
+    // Stream ownership extends through the final frame, not just the headers.
+    if (readResponse)
+      fetchInit.signal = init.signal ? AbortSignal.any([init.signal, generation]) : generation;
     const response = await fetchResponse(
       path,
       {
@@ -110,6 +117,13 @@ export function createWorkbenchHttpService(
         return request<T>(path, init, true, generation);
       }
       throw error;
+    }
+    if (readResponse) {
+      try {
+        return (await readResponse(response)) as T;
+      } finally {
+        assertCurrent(generation);
+      }
     }
     if (response.status === 204) return undefined as T;
     const result = (await (responseType === 'arrayBuffer'

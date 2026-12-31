@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream';
 import { MemoryError, memorySkipReason } from './memory-error.js';
 import {
   conversationProjectSchema,
@@ -20,7 +21,7 @@ import { sendError } from '../http-errors.js';
 import { withMysqlTransaction } from '../mysql-reference-store.js';
 import { MemoryStore } from './memory-store.js';
 import { rankCues } from './memory-cues.js';
-import { MemoryDreaming, memoryTaskTimeoutMs } from './memory-dreaming.js';
+import { MemoryDreaming, memoryTaskTimeoutMs, type MemoryProgress } from './memory-dreaming.js';
 import { MemoryModel, type MemoryModelAccess } from './memory-model.js';
 import type { SystemStatusSink } from '../system-status/system-status-sink.js';
 
@@ -148,10 +149,20 @@ export class MemoryService {
       retries: this.retries
     });
   }
-  async revise(user: number, revision: number, request: string, projectId?: string) {
+  async revise(
+    user: number,
+    revision: number,
+    request: string,
+    projectId?: string,
+    execution?: { signal: AbortSignal; progress: MemoryProgress }
+  ) {
     const started = performance.now();
-    const owner = this.userSignal(user);
-    const signal = AbortSignal.any([owner, AbortSignal.timeout(memoryTaskTimeoutMs)]);
+    const owner = execution
+      ? AbortSignal.any([this.userSignal(user), execution.signal])
+      : this.userSignal(user);
+    const deadline = AbortSignal.timeout(memoryTaskTimeoutMs);
+    const signal = AbortSignal.any([owner, deadline]);
+    let saving = false;
     try {
       const cfg = await this.configuration();
       if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
@@ -159,6 +170,8 @@ export class MemoryService {
       if (!before.personalEnabled) throw new MemoryError('MEMORY_DISABLED');
       const project = projectId ? await this.store.readProject(user, projectId) : undefined;
       if ((project ?? before).revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
+      signal.throwIfAborted();
+      execution?.progress('analyzing');
       const next = await this.dream.revise(
         user,
         cfg.modelId,
@@ -166,8 +179,12 @@ export class MemoryService {
         (project ?? before).summary,
         request,
         cfg.reasoningEffort,
-        project
+        project,
+        execution?.progress
       );
+      signal.throwIfAborted();
+      saving = true;
+      execution?.progress('saving');
       const result = project
         ? await this.store.commitProject(user, project, next, signal)
         : await this.store.commit(user, before, next, signal);
@@ -185,6 +202,16 @@ export class MemoryService {
         skip ?? 'MEMORY_MANUAL_FAILED',
         performance.now() - started
       );
+      // After entering settlement only the transaction's own abort check can
+      // confirm a timeout rollback. A lost COMMIT acknowledgement is ambiguous.
+      if (
+        deadline.aborted &&
+        signal.reason === deadline.reason &&
+        (!saving || error === deadline.reason)
+      )
+        throw new MemoryError('MEMORY_TIMEOUT');
+      if (saving && !(error instanceof MemoryError) && !owner.aborted)
+        throw new MemoryError('MEMORY_RESULT_UNKNOWN');
       throw error;
     }
   }
@@ -210,21 +237,94 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
     }
     return user;
   }
-  function failure(reply: FastifyReply, error: unknown) {
+  function publicFailure(error: unknown) {
     const code = error instanceof MemoryError ? error.code : '';
-    if (code === 'CONVERSATION_PROJECT_NOT_FOUND')
-      return sendError(reply, 404, code, { message: 'Project not found.' });
-    if (code === 'MEMORY_CONFLICT')
-      return sendError(reply, 409, code, {
-        message: 'The memory summary changed. Reload before submitting.'
-      });
-    if (code === 'MEMORY_DISABLED')
-      return sendError(reply, 409, code, { message: 'The memory service is disabled.' });
-    if (code === 'MEMORY_MODEL_FORBIDDEN')
-      return sendError(reply, 403, code, { message: 'You cannot use the memory model.' });
-    return sendError(reply, 503, 'MEMORY_UNAVAILABLE', {
-      message: 'Memory is unavailable. Check the configured model and try again.'
+    switch (code) {
+      case 'CONVERSATION_PROJECT_NOT_FOUND':
+        return { status: 404, code, message: 'Project not found.' };
+      case 'MEMORY_CONFLICT':
+        return {
+          status: 409,
+          code,
+          message: 'The memory summary changed. Reload before submitting.'
+        };
+      case 'MEMORY_DISABLED':
+        return { status: 409, code, message: 'The memory service is disabled.' };
+      case 'MEMORY_MODEL_FORBIDDEN':
+        return { status: 403, code, message: 'You cannot use the memory model.' };
+      case 'MEMORY_RESULT_UNKNOWN':
+        return {
+          status: 503,
+          code,
+          message: 'The result is uncertain. Reload the summary before retrying.'
+        };
+      case 'MEMORY_TIMEOUT':
+        return { status: 504, code, message: 'The memory adjustment timed out.' };
+      default:
+        return {
+          status: 503,
+          code: 'MEMORY_UNAVAILABLE',
+          message: 'Memory is unavailable. Check the configured model and try again.'
+        };
+    }
+  }
+  function failure(reply: FastifyReply, error: unknown) {
+    const { status, code, message } = publicFailure(error);
+    return sendError(reply, status, code, { message });
+  }
+  // A single authenticated POST owns both the optional progress stream and its
+  // cancellation lifetime. Only the committed snapshot may cross this boundary.
+  async function adjust(req: FastifyRequest, res: FastifyReply, user: number, projectId?: string) {
+    const parsed = change.safeParse(req.body);
+    if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
+    const { revision, request } = parsed.data;
+    const run = async (execution?: { signal: AbortSignal; progress: MemoryProgress }) => ({
+      ...(await memory.revise(user, revision, request, projectId, execution)),
+      systemEnabled: true
     });
+    if (req.headers.accept !== 'application/x-ndjson') {
+      try {
+        return await run();
+      } catch (error) {
+        return failure(res, error);
+      }
+    }
+    const controller = new AbortController();
+    const stream = new PassThrough();
+    const close = () => controller.abort();
+    res.raw.once('close', close);
+    let corrections = 0;
+    let lastRejection: string | undefined;
+    const line = (event: object) => JSON.stringify(event) + '\n';
+    void run({
+      signal: controller.signal,
+      progress: (phase, reason) => {
+        if (phase === 'correcting') {
+          corrections++;
+          lastRejection = reason;
+        }
+        if (!stream.destroyed) stream.write(line({ phase }));
+      }
+    })
+      .then(
+        (result) => stream.end(line({ result })),
+        (error) => {
+          const failure = publicFailure(error);
+          if (!controller.signal.aborted && failure.status >= 500)
+            req.log.warn(
+              {
+                code: failure.code,
+                corrections,
+                lastRejection,
+                scope: projectId ? 'project' : 'personal'
+              },
+              'Memory adjustment failed'
+            );
+          stream.end(line({ error: { ...failure, requestId: req.id } }));
+        }
+      )
+      .finally(() => res.raw.off('close', close));
+    return res.header('X-Accel-Buffering', 'no').type('application/x-ndjson').send(stream);
   }
   const path = '/api/admin/mar-agent/memory';
   app.get(path, async (req, res) => {
@@ -290,16 +390,7 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
   app.post('/api/memory', { bodyLimit: 32768 }, async (req, res) => {
     const user = actor(req, res);
     if (!user) return;
-    const parsed = change.safeParse(req.body);
-    if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
-    try {
-      return {
-        ...(await memory.revise(user.userId, parsed.data.revision, parsed.data.request)),
-        systemEnabled: true
-      };
-    } catch (e) {
-      return failure(res, e);
-    }
+    return adjust(req, res, user.userId);
   });
   app.route({
     method: ['GET', 'POST'],
@@ -316,17 +407,7 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
       try {
         if (req.method === 'GET' || req.method === 'HEAD')
           return await memory.snapshot(user.userId, projectId);
-        const parsed = change.safeParse(req.body);
-        if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
-        return {
-          ...(await memory.revise(
-            user.userId,
-            parsed.data.revision,
-            parsed.data.request,
-            projectId
-          )),
-          systemEnabled: true
-        };
+        return adjust(req, res, user.userId, projectId);
       } catch (e) {
         return failure(res, e);
       }

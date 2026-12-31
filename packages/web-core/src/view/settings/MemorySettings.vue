@@ -1,4 +1,10 @@
 <script setup lang="ts">
+import { MarButton } from '@myagentroam/mar-ui/button';
+import {
+  createMemoryAdjustment,
+  summaryDelta,
+  type MemorySnapshot as Snapshot
+} from '../../service/memory-adjustment-service.js';
 import ManagementReadFailure from './ManagementReadFailure.vue';
 import RichMarkdownPreview from '@myagentroam/markdown-preview/rich';
 import { conversationMarkdownLabels } from '../conversation/conversation-markdown-labels.js';
@@ -9,6 +15,7 @@ import '../composer/composer-toolbar.css';
 import MarBusyIndicator from '@myagentroam/mar-ui/busy-indicator';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
+import { AuthenticationContextChangedError } from '../../service/workbench-http-service.js';
 import { ApiError } from '../../util/api-error.js';
 
 const props = defineProps<{
@@ -18,12 +25,7 @@ const props = defineProps<{
 const path = props.projectId
   ? `/api/conversation-projects/${encodeURIComponent(props.projectId)}/memory`
   : '/api/memory';
-type Snapshot = {
-  systemEnabled: boolean;
-  personalEnabled: boolean;
-  revision: number;
-  summary: string;
-};
+const { run, phase, seconds, stop } = createMemoryAdjustment(props.request, path);
 const titleId = useId();
 const switchId = useId();
 const hintId = useId();
@@ -94,17 +96,22 @@ async function send() {
   busy.value = true;
   failed.value = false;
   message.value = '';
-  const revision = data.value.revision;
+  const { revision, summary } = data.value;
   try {
-    data.value = await props.request<Snapshot>(path, {
-      method: 'POST',
-      signal: lifetime.signal,
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ revision, request: draft.value.trim() })
-    });
+    data.value = await run(revision, draft.value.trim());
     draft.value = '';
-    message.value = t(data.value.revision === revision ? 'memory.unchanged' : 'memory.updated');
+    message.value = t(data.value.revision === revision ? 'memory.unchanged' : 'memory.updated', {
+      ...summaryDelta(summary, data.value.summary),
+      seconds: seconds.value
+    });
   } catch (error) {
+    if (lifetime.signal.aborted || error instanceof AuthenticationContextChangedError) return;
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      await load();
+      if (data.value)
+        message.value = t(data.value.revision === revision ? 'memory.stopped' : 'memory.conflict');
+      return;
+    }
     const code = error instanceof ApiError ? error.code : '';
     if (code === 'MEMORY_CONFLICT' || code === 'MEMORY_DISABLED') {
       await load();
@@ -112,11 +119,13 @@ async function send() {
       message.value = t(code === 'MEMORY_CONFLICT' ? 'memory.conflict' : 'memory.disabled');
     } else
       message.value = t(
-        code === 'MEMORY_UNAVAILABLE'
-          ? 'memory.unavailable'
-          : code === 'MEMORY_MODEL_FORBIDDEN'
-            ? 'memory.forbidden'
-            : 'memory.error'
+        code === 'MEMORY_TIMEOUT'
+          ? 'memory.timeout'
+          : code === 'MEMORY_UNAVAILABLE'
+            ? 'memory.unavailable'
+            : code === 'MEMORY_MODEL_FORBIDDEN'
+              ? 'memory.forbidden'
+              : 'memory.error'
       );
     failed.value = true;
   } finally {
@@ -199,9 +208,18 @@ async function send() {
           @keydown="onKey"
         />
         <div class="memory-actions mar-composer-toolbar">
-          <span :id="feedbackId" role="status" :class="{ failed }">{{ message }}</span>
+          <span :id="feedbackId" :class="{ failed }"
+            ><span role="status">{{ phase ? t('memory.' + phase) : message }}</span
+            ><span v-if="phase" aria-hidden="true">
+              · {{ t('memory.elapsed', { seconds }) }}</span
+            ></span
+          >
+          <MarButton v-if="phase" link :disabled="phase === 'saving'" @click="stop">{{
+            t('memory.stop')
+          }}</MarButton>
           <!-- There is no running turn to steer in personal settings. -->
           <ComposerSendButton
+            v-else
             class="mar-composer-action"
             :mobile-viewport="false"
             :can-steer="false"
@@ -311,6 +329,8 @@ async function send() {
   gap: 0.75rem;
   margin-top: 1rem;
 }
+.memory-actions .failed,
+.memory-actions .failed span,
 .failed {
   color: var(--mar-color-danger-text);
 }

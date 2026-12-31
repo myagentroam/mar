@@ -3,6 +3,8 @@ export class MemoryError extends Error {
   constructor(
     readonly code:
       | 'CONVERSATION_PROJECT_NOT_FOUND'
+      | 'MEMORY_RESULT_UNKNOWN'
+      | 'MEMORY_TIMEOUT'
       | 'MEMORY_CONFLICT'
       | 'MEMORY_DISABLED'
       | 'MEMORY_MODEL_FORBIDDEN'

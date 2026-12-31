@@ -10,7 +10,7 @@ const corrections = {
   MEMORY_SECTION_INVALID:
     'Use a declared section, optional plain topic name and single-line items without bullets or headings.',
   MEMORY_ITEM_TARGET:
-    'Select distinct exact statements from the latest draft in this section and topic without bullets. To add, use replace: [] and nonempty items.',
+    'For numbered drafts select distinct integer IDs from this section and topic; otherwise use exact current statements without bullets. To add, use replace: [] and nonempty items.',
   MEMORY_DIRECTIVE_EVIDENCE:
     'Keep existing directives verbatim unless a fresh user correction applies. Cite its evidence number in correction.',
   MEMORY_PROFILE_DUPLICATE:
@@ -29,7 +29,10 @@ const corrections = {
 /** SDK diagnostics may quote private text. Only expose a fixed hint and numeric location. */
 export class MemoryPatchError extends Error {
   readonly feedback: string;
-  constructor(code: keyof typeof corrections, location = '') {
+  constructor(
+    readonly code: keyof typeof corrections,
+    location = ''
+  ) {
     super(code);
     this.feedback = `${code}${location}: ${corrections[code]}`;
   }

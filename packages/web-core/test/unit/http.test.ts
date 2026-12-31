@@ -96,6 +96,35 @@ describe('Web Workbench Request Service', () => {
     expect(service.networkUnavailable.value).toBe(false);
   });
 
+  it('does not deliver an old stream after authentication changes during decoding', async () => {
+    const service = createWorkbenchHttpService({
+      csrfToken: { value: 'token' } as never,
+      csrfStorageKey: 'csrf',
+      onUnauthenticated: vi.fn()
+    });
+    const decoding = Promise.withResolvers<void>();
+    const decoded = Promise.withResolvers<string>();
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_path, init) => {
+        signal = init.signal;
+        return new Response('{}');
+      })
+    );
+    const request = service.request('/api/memory', {
+      readResponse: () => {
+        decoding.resolve();
+        return decoded.promise;
+      }
+    });
+    await Promise.race([decoding.promise, request]);
+    service.invalidateAuthentication();
+    decoded.resolve('obsolete');
+    await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signal?.aborted).toBe(true);
+  });
+
   it('renews CSRF once after expiration and retries the write with the new token', async () => {
     const csrfToken = { value: 'expired' };
     const storage = new Map<string, string>();
