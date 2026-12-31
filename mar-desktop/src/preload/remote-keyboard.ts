@@ -1,3 +1,5 @@
+import { styleLike } from './scoped-style.ts';
+
 const labels = {
   'zh-CN': {
     start: '键盘直通',
@@ -25,16 +27,21 @@ export function installRemoteKeyboard(
     navigator as Navigator & { keyboard?: { lock(): Promise<void>; unlock(): void } }
   ).keyboard;
   const group = document.createElement('div');
+  group.className = 'remote-desktop-input-actions';
+  group.dataset.marKeyboard = '';
   group.style.cssText =
-    'display:flex;align-items:center;flex-wrap:wrap;gap:0.5rem;font-size:var(--mar-font-size-detail);color:var(--mar-text-secondary)';
+    'flex-wrap:wrap;font-size:var(--mar-font-size-detail);color:var(--mar-text-secondary)';
   const button = (id: string) => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'mar-ui-button mar-ui-button--default';
     el.dataset.testid = id;
     el.style.marginLeft = '0';
+    const label = document.createElement('span');
+    label.className = 'mar-ui-button__label';
+    el.append(label);
     group.append(el);
-    return el;
+    return { el, label };
   };
   const toggle = button('desktop-passthrough');
   const full = button('desktop-fullscreen-keys');
@@ -51,10 +58,10 @@ export function installRemoteKeyboard(
     const text = (el: HTMLElement, value: string) => {
       if (el.textContent !== value) el.textContent = value;
     };
-    text(toggle, session ? words.stop : words.start);
-    text(full, words.full);
-    toggle.setAttribute('aria-pressed', String(!!session?.ready));
-    full.style.display = session || !keyboard?.lock || !document.fullscreenEnabled ? 'none' : '';
+    text(toggle.label, session ? words.stop : words.start);
+    text(full.label, words.full);
+    toggle.el.setAttribute('aria-pressed', String(!!session?.ready));
+    full.el.style.display = session || !keyboard?.lock || !document.fullscreenEnabled ? 'none' : '';
     text(status, session ? words.exit : failed ? words.failed : '');
     status.hidden = !status.textContent;
   }
@@ -81,7 +88,9 @@ export function installRemoteKeyboard(
   function control() {
     if (!allowed() || document.hidden) return;
     const page = document.querySelector('.remote-desktop-page');
-    const actions = page?.querySelector('.remote-desktop-toolbar .remote-desktop-input-actions');
+    const actions = page?.querySelector(
+      '.remote-desktop-toolbar .remote-desktop-input-actions:not([data-mar-keyboard])'
+    );
     const canvas = page?.querySelector<HTMLCanvasElement>(
       '.remote-desktop-target.is-interactive canvas'
     );
@@ -96,7 +105,17 @@ export function installRemoteKeyboard(
       failed = false;
       return;
     }
-    if (group.nextElementSibling !== current.actions) current.actions.before(group);
+    if (group.nextElementSibling !== current.actions) {
+      // Match the loaded Console version without copying button state or event handlers.
+      styleLike(group, current.actions);
+      const template = current.actions.querySelector('button.mar-ui-button--default');
+      const label = template?.querySelector('.mar-ui-button__label') ?? null;
+      for (const action of [toggle, full]) {
+        styleLike(action.el, template);
+        styleLike(action.label, label);
+      }
+      current.actions.before(group);
+    }
     draw();
   }
   async function start(event: MouseEvent, fullscreen: boolean) {
@@ -152,9 +171,9 @@ export function installRemoteKeyboard(
       if (session === attempt) stop(true);
     }
   }
-  toggle.addEventListener('mousedown', (event) => event.preventDefault());
-  toggle.addEventListener('click', (event) => void start(event, false));
-  full.addEventListener('click', (event) => void start(event, true));
+  toggle.el.addEventListener('mousedown', (event) => event.preventDefault());
+  toggle.el.addEventListener('click', (event) => void start(event, false));
+  full.el.addEventListener('click', (event) => void start(event, true));
   window.addEventListener(
     'keydown',
     (event) => {

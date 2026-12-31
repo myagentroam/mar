@@ -112,7 +112,9 @@ test(
         child.evaluate(() => {
           document.body.insertAdjacentHTML(
             'beforeend',
-            `<main class="remote-desktop-page"><header class="remote-desktop-toolbar"><div class="remote-desktop-input-actions"><button>View</button></div></header><div class="remote-desktop-target"><canvas tabindex="0"></canvas></div></main>`
+            `<main class="remote-desktop-page"><header class="remote-desktop-toolbar"><div class="remote-desktop-input-actions" data-v-toolbar>
+              <button class="mar-ui-button mar-ui-button--default" data-v-button data-v-page><span class="mar-ui-button__label" data-v-button>View</span></button>
+            </div></header><div class="remote-desktop-target"><canvas tabindex="0"></canvas></div></main>`
           );
         });
       const toggle = child.getByTestId('desktop-passthrough');
@@ -123,6 +125,21 @@ test(
         .evaluate((el) => el.classList.add('is-interactive'));
       await expect(toggle).toHaveCount(remote ? 1 : 0);
       if (remote) {
+        await child.addStyleTag({
+          content: `
+          .mar-ui-button[data-v-button] { border-radius: 9px; padding-inline: 12px; }
+          .mar-ui-button__label[data-v-button] { line-height: 27px; }
+          .remote-desktop-input-actions[data-v-toolbar] .mar-ui-button { padding-inline: 4px; line-height: 1.2; }
+        `
+        });
+        const style = (locator) =>
+          locator.evaluate((el) => {
+            const css = getComputedStyle(el);
+            return [css.borderRadius, css.paddingLeft, css.height, css.lineHeight];
+          });
+        const reference = await style(child.getByRole('button', { name: 'View', exact: true }));
+        await expect.poll(() => style(toggle), { timeout: 1500 }).toEqual(reference);
+        expect(await style(child.getByTestId('desktop-fullscreen-keys'))).toEqual(reference);
         const denied = async () => {
           await child.evaluate(() => {
             const button = document.createElement('button');
@@ -152,6 +169,7 @@ test(
         await toggle.click();
         await expect(toggle).toHaveAttribute('aria-pressed', 'true');
         await expect(child.locator('canvas')).toBeFocused();
+        expect(await style(toggle)).toEqual(reference);
         await child.evaluate(() => history.pushState(null, '', '#changed'));
         await expect(toggle).toHaveAttribute('aria-pressed', 'false', { timeout: 1500 });
         await child.evaluate(() =>

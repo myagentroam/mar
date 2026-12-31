@@ -1,3 +1,5 @@
+import { styleLike } from './scoped-style.ts';
+
 // Desktop owns this optional enhancement. Match existing Web structure, never a host slot.
 declare const MENU_ICONS: Record<string, string>;
 const toolbar = '.resource-management-panel > .mar-table-actions';
@@ -8,11 +10,6 @@ const labels = {
   'en-US': { empty: 'No nodes', install: 'Install local node' }
 };
 
-// Copy only scoped style attributes, not page handlers, identities or loading state.
-function styleLike(target: Element, source: Element | null) {
-  for (const attr of source?.getAttributeNames() ?? [])
-    if (attr.startsWith('data-v-')) target.setAttribute(attr, '');
-}
 function createButton(template: HTMLButtonElement | null) {
   const button = document.createElement('button');
   button.type = 'button';
