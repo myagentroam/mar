@@ -14,7 +14,6 @@ import QuoteExcerpt from './QuoteExcerpt.vue';
 const props = defineProps<{
   readonly reference: Extract<ComposerReference, { type: 'quote' }>;
   readonly target?: import('../../model/composer-quote.js').ComposerQuoteTarget | undefined;
-  readonly number?: number;
   readonly openFile?: ((path: string, line?: number, column?: number) => void) | undefined;
   readonly disabled: boolean;
 }>();
@@ -75,9 +74,6 @@ const summary = computed(() => composerReferenceLabel(props.reference));
           @keydown.esc.stop="close"
         >
           <MarIcon name="quote" />
-          <span v-if="number && reference.source !== 'browser'" class="quote-tag-number">{{
-            number
-          }}</span>
           <span class="quote-tag-summary">{{ summary }}</span>
         </button>
       </template>
@@ -136,20 +132,6 @@ const summary = computed(() => composerReferenceLabel(props.reference));
   color: inherit;
   font: inherit;
   cursor: pointer;
-}
-.quote-tag-number {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  box-sizing: border-box;
-  font-size: var(--mar-font-size-nano);
-  min-width: 1.4em;
-  height: 1.4em;
-  padding-inline: 0.2em;
-  border: 1px solid var(--mar-border-strong);
-  border-radius: 999px;
-  color: var(--mar-text-secondary);
-  line-height: 1;
 }
 .quote-tag-summary {
   overflow: hidden;

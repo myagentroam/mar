@@ -1091,14 +1091,10 @@ test('a long draft quote stays compact while preserving its full snapshot', asyn
   await selectReply(page);
   await page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button').click();
   const tag = page.locator('.composer-quote-tag');
-  const number = tag.locator('.quote-tag-number');
-  await expect(number).toHaveText('1');
-  await expect(number).toHaveCSS('font-weight', '400');
-  const badge = (await number.boundingBox())!;
-  expect(badge.width).toBeCloseTo(badge.height, 1);
   const summary = await tag.locator('.quote-tag-summary').textContent();
   expect(Array.from(summary!)).toHaveLength(32);
   expect(summary).toBe(`${Array.from(text).slice(0, 31).join('')}…`);
+  await expect(tag.locator('.quote-tag-preview')).toHaveText(summary!);
   const rootFontSize = await page.evaluate(() =>
     parseFloat(getComputedStyle(document.documentElement).fontSize)
   );
