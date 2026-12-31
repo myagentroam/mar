@@ -835,8 +835,6 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([
       adminUserId,
       adminUserId,
-      adminUserId,
-      adminUserId,
       adminUserId
     ]);
     const requestsBeforeImageCopy = modelRequests.length;

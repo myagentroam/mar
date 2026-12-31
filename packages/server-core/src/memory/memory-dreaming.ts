@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { AgentError, recoverModelStream } from '@myagentroam/agent';
 import type { MemoryModel } from './memory-model.js';
-import { MemoryProfile, memoryTool, type ProfileSearch } from './memory-profile.js';
+import {
+  JointMemoryProfile,
+  MemoryProfile,
+  memoryTool,
+  type ProfileSearch
+} from './memory-profile.js';
 import { MemoryPatchError } from './memory-patch.js';
 import { cueLimits, resolveDream, type MemoryDreamBatch } from './memory-cues.js';
 
@@ -96,7 +101,7 @@ export class MemoryDreaming {
     stage: 'extract' | 'profile' | 'manual',
     data: object,
     run: (name: string, args: unknown) => Promise<T | undefined>,
-    draft?: MemoryProfile,
+    draft?: MemoryProfile | JointMemoryProfile,
     dual = false
   ): Promise<T> {
     const started = performance.now();
@@ -104,7 +109,7 @@ export class MemoryDreaming {
       ? draft.instructions +
         (stage === 'manual'
           ? ' Change facts only as requested. Explicit deletion is allowed.'
-          : ' The field profile contains PENDING proposals, not saved facts. Only draft is the document. For EACH proposal supported by numbered user evidence, call edit_items to add it if missing from draft or replace the obsolete entry. An empty draft has no saved facts: use replace: [] to add. finish_profile alone saves nothing new. Skip unsupported, temporary or already satisfied proposals. Only fresh user evidence can change facts. Do not expand the task to unrelated clauses in the same evidence. No edit is needed for an already satisfied proposal. Preserve standing rules unless directly corrected. Consolidate redundant expressions, not complementary requirements: keep separate statements if merging would lose a distinct instruction. Drop incidental task details but never delete a fact just to meet a length target.')
+          : ' The proposal fields contain PENDING proposals, not saved facts. Only draft is the document. For EACH proposal supported by numbered user evidence, call edit_items to add it if missing from draft or replace the obsolete entry. An empty draft has no saved facts: use replace: [] to add. finish_profile alone saves nothing new. Skip unsupported, temporary or already satisfied proposals. Only fresh user evidence can change facts. Do not expand the task to unrelated clauses in the same evidence. No edit is needed for an already satisfied proposal. Preserve standing rules unless directly corrected. Consolidate redundant expressions, not complementary requirements: keep separate statements if merging would lose a distinct instruction. Drop incidental task details but never delete a fact just to meet a length target.')
       : dual
         ? projectExtract
         : extract;
@@ -161,20 +166,16 @@ export class MemoryDreaming {
       throw error;
     }
   }
-  #profile(
+  #draft(
     user: number,
-    model: string,
     signal: AbortSignal,
     current: string,
-    input:
-      | { request: string }
-      | { profile: readonly unknown[]; evidence: { number: number; time: number; text: string }[] },
-    effort: MemoryReasoningEffort,
+    input: { request: string } | { evidence: { number: number; time: number; text: string }[] },
     excluded: ReadonlySet<string> = new Set(),
     project?: Project
   ) {
     const manual = 'request' in input;
-    const draft = new MemoryProfile(
+    return new MemoryProfile(
       current,
       manual ? undefined : input.evidence,
       manual ? input.request : input.evidence.map((e) => e.text).join(' '),
@@ -186,16 +187,6 @@ export class MemoryDreaming {
       },
       !!project
     );
-    return this.#stage<string | null>(
-      user,
-      model,
-      signal,
-      effort,
-      manual ? 'manual' : 'profile',
-      { current, ...input, ...(project ? { projectName: project.name } : {}) },
-      (name, args) => draft.act(name, args),
-      draft
-    );
   }
   async revise(
     user: number,
@@ -206,7 +197,17 @@ export class MemoryDreaming {
     effort: MemoryReasoningEffort,
     project?: Project
   ) {
-    return this.#profile(user, model, signal, current, { request }, effort, undefined, project);
+    const draft = this.#draft(user, signal, current, { request }, undefined, project);
+    return this.#stage(
+      user,
+      model,
+      signal,
+      effort,
+      'manual',
+      { current, request, ...(project ? { projectName: project.name } : {}) },
+      (name, args) => draft.act(name, args),
+      draft
+    );
   }
   async learn(
     user: number,
@@ -247,7 +248,7 @@ export class MemoryDreaming {
         })
       };
     }
-    const personal = background(current, batch);
+    const personalContext = background(current, batch);
     const data = {
       now: new Date().toISOString(),
       messages: batch.messages.map(({ role, text, time }, i) => ({
@@ -257,8 +258,11 @@ export class MemoryDreaming {
         time
       })),
       ...(project
-        ? { personal, project: { name: project.name, ...background(project.summary, project) } }
-        : personal)
+        ? {
+            personal: personalContext,
+            project: { name: project.name, ...background(project.summary, project) }
+          }
+        : personalContext)
     };
     const extracted = await this.#stage(
       user,
@@ -284,36 +288,85 @@ export class MemoryDreaming {
       undefined,
       !!project
     );
-    const revise = async (
-      current: string,
-      { profile, ...changes }: ReturnType<typeof resolveDream>,
+    // The two drafts share one review loop. Keep correction IDs and excluded
+    // candidates local, even when both proposals cite the same sentence.
+    const prepare = (
+      summary: string,
+      changes: ReturnType<typeof resolveDream>,
       scope?: Project
     ) => {
-      // Several facts can cite the same long message. Send each user excerpt once, never the old candidates.
+      const profile = changes.profile;
+      if (!profile.length) return;
       const cited = new Set(profile.flatMap((c) => c.evidence));
-      const evidence = batch.messages.flatMap(({ time, text }, index) =>
-        cited.has(index + 1) ? [{ number: index + 1, time, text }] : []
+      const evidence = batch.messages.flatMap(({ time, text }, i) =>
+        cited.has(i + 1) ? [{ number: i + 1, time, text }] : []
       );
-      const summary = profile.length
-        ? await this.#profile(
-            user,
-            model,
-            signal,
-            current,
-            { profile, evidence },
-            effort,
-            new Set([...changes.retire, ...changes.update.map((cue) => cue.id)]),
-            scope
-          )
-        : null;
-      return { ...changes, summary };
+      const draft = this.#draft(
+        user,
+        signal,
+        summary,
+        { evidence },
+        new Set([...changes.retire, ...changes.update.map((c) => c.id)]),
+        scope
+      );
+      return { draft, profile, evidence };
     };
-    const personalResult = await revise(current, extracted.personal);
+    const personal = prepare(current, extracted.personal);
+    const local =
+      project && extracted.project
+        ? prepare(project.summary, extracted.project, project)
+        : undefined;
+    let personalSummary: string | null = null;
+    let projectSummary: string | null = null;
+    if (personal && local && project) {
+      const draft = new JointMemoryProfile(personal.draft, local.draft);
+      const evidence = [
+        ...new Map([...personal.evidence, ...local.evidence].map((e) => [e.number, e])).values()
+      ].sort((x, y) => x.number - y.number);
+      const result = await this.#stage(
+        user,
+        model,
+        signal,
+        effort,
+        'profile',
+        {
+          projectName: project.name,
+          personalProposals: personal.profile,
+          projectProposals: local.profile,
+          evidence
+        },
+        (name, args) => draft.act(name, args),
+        draft
+      );
+      personalSummary = result.personal;
+      projectSummary = result.project;
+    } else if (personal || local) {
+      const { draft, profile, evidence } = (personal ?? local)!;
+      const summary = await this.#stage(
+        user,
+        model,
+        signal,
+        effort,
+        'profile',
+        {
+          current: draft.current,
+          profile,
+          evidence,
+          ...(local && project ? { projectName: project.name } : {})
+        },
+        (name, args) => draft.act(name, args),
+        draft
+      );
+      if (personal) personalSummary = summary;
+      else projectSummary = summary;
+    }
+    const changes = (
+      { create, update, retire }: ReturnType<typeof resolveDream>,
+      summary: string | null
+    ) => ({ create, update, retire, summary });
     return {
-      ...personalResult,
-      ...(project && extracted.project
-        ? { project: await revise(project.summary, extracted.project, project) }
-        : {})
+      ...changes(extracted.personal, personalSummary),
+      ...(extracted.project ? { project: changes(extracted.project, projectSummary) } : {})
     };
   }
 }

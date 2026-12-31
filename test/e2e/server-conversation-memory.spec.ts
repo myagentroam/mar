@@ -929,9 +929,13 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
     });
     const calls = [
       ['submit_cues', { personal: group('Brief answers'), project: group('Use quartz') }],
-      ['edit_items', { section: 'communication', items: ['Brief answers'], replace: [] }],
-      ['finish_profile', {}],
-      ['edit_items', { section: 'decisions', items: ['Use quartz'], replace: [] }],
+      [
+        'edit_items',
+        {
+          personal: [{ section: 'communication', items: ['Brief answers'], replace: [] }],
+          project: [{ section: 'decisions', items: ['Use quartz'], replace: [] }]
+        }
+      ],
       ['finish_profile', {}]
     ] as const;
     let step = 0;
@@ -944,6 +948,7 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
     service.dream.learn = fake.learn.bind(fake);
     const [source] = await service.store.pendingSources(Date.now() + 10);
     expect(await runtime.learn(source!, 'model', service.signal, 'low')).toBe(true);
+    expect(step).toBe(3);
     const first = await runtime.prepareContext(1, s);
     expect(first.projectContext).toEqual({
       name: 'pine',

@@ -146,13 +146,11 @@ export async function startResponsesServer(
             `printf '{"ok":true}' | marapp callback ${delivery} --status success --stdin`
           )
         : undefined;
-      const projectDraft =
-        (serialized.includes('projectName') && serialized.includes('Key decisions')) ||
-        serialized.includes('项目概况');
       const memoryTool = serialized.includes('"name":"submit_cues"')
         ? 'submit_cues'
         : serialized.includes('"name":"finish_profile"')
-          ? serialized.includes(projectDraft ? 'Project decision fixture' : 'Hosted memory fixture')
+          ? serialized.includes('Project decision fixture') &&
+            serialized.includes('Hosted memory fixture')
             ? 'finish_profile'
             : 'edit_items'
           : undefined;
@@ -191,9 +189,14 @@ export async function startResponsesServer(
                       }
                     }
                   : memoryTool === 'edit_items'
-                    ? projectDraft
-                      ? { section: 'decisions', replace: [], items: ['Project decision fixture'] }
-                      : { section: 'workflow', replace: [], items: ['Hosted memory fixture'] }
+                    ? {
+                        personal: [
+                          { section: 'workflow', replace: [], items: ['Hosted memory fixture'] }
+                        ],
+                        project: [
+                          { section: 'decisions', replace: [], items: ['Project decision fixture'] }
+                        ]
+                      }
                     : {}
               )
             }
