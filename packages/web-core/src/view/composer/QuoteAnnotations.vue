@@ -259,6 +259,5 @@ watch(
 <style>
 ::highlight(mar-quote-focus) {
   background-color: color-mix(in srgb, var(--mar-conversation-activity-fill) 32%, transparent);
-  text-decoration: underline;
 }
 </style>
