@@ -11,7 +11,7 @@ import {
   keywords,
   rankCues,
   reviewCandidates,
-  resolveDream,
+  resolveCueEdit,
   type MemoryCue
 } from '../../src/memory/memory-cues.js';
 
@@ -33,7 +33,8 @@ const batch = {
   candidates: [a, b],
   remaining: 0
 };
-const add = { updateSummary: false, content: 'Use GC', keywords: ['GC', 'gc'], messages: [1] };
+const resolveDream = (...args: Parameters<typeof resolveCueEdit>) => resolveCueEdit(...args).change;
+const add = { content: 'Use GC', keywords: ['GC', 'gc'], messages: [1] };
 const empty = { cues: [], retire: [] };
 
 describe('Personal memory', () => {
@@ -177,18 +178,17 @@ describe('Personal memory', () => {
     ])
       expect(() => resolveDream(invalid, batch)).toThrow();
   });
-  it('fills released slots in order and keeps all profile evidence', () => {
+  it('fills released cue slots in order without changing batch evidence', () => {
     const result = resolveDream(
-      { cues: [add, { ...add, content: 'profile', updateSummary: true }], retire: [1] },
+      { cues: [add, { ...add, content: 'profile' }], retire: [1] },
       batch
     );
     expect(result.create.map((c) => c.content)).toEqual(['Use GC']);
-    expect(result.profile).toEqual([{ content: 'profile', evidence: [1] }]);
+    expect(batch.messages[0]?.text).toBe('Use GC');
     expect(result.retire).toEqual(['a']);
   });
   it('distinguishes unchanged from an invalid result and preserves source on rewrite', () => {
     expect(resolveDream(empty, batch)).toEqual({
-      profile: [],
       create: [],
       update: [],
       retire: []
@@ -246,8 +246,8 @@ it.each([
   }
 );
 
-it('requires exactly one structured memory response and never retries malformed cue extraction', async () => {
-  const call = { name: 'submit_cues', arguments: empty };
+it('requires exactly one valid submission per turn and lets the agent correct malformed extraction', async () => {
+  const call = { name: 'finish_memory', arguments: {} };
   for (const toolCalls of [
     [],
     [call, call],
@@ -255,13 +255,17 @@ it('requires exactly one structured memory response and never retries malformed 
     [{ ...call, arguments: { summary: null } }],
     [call]
   ]) {
-    const generate = vi.fn(async () => ({ text: 'plain', toolCalls }));
+    const generate = vi
+      .fn()
+      .mockResolvedValueOnce({ text: 'plain', toolCalls })
+      .mockResolvedValueOnce({ toolCalls: [call] })
+      .mockRejectedValue(new Error('unexpected turn'));
     const dream = new MemoryDreaming({ generate } as never);
     const result = dream.learn(
       1,
       'model',
       new AbortController().signal,
-      'summary',
+      '',
       {
         remaining: 2,
         candidates: [],
@@ -269,10 +273,8 @@ it('requires exactly one structured memory response and never retries malformed 
       },
       'low'
     );
-    if (toolCalls[0] === call && toolCalls.length === 1)
-      await expect(result).resolves.toMatchObject({ summary: null, create: [], retire: [] });
-    else await expect(result).rejects.toThrow();
-    expect(generate).toHaveBeenCalledTimes(1);
+    await expect(result).resolves.toMatchObject({ summary: null, create: [], retire: [] });
+    expect(generate).toHaveBeenCalledTimes(toolCalls[0] === call && toolCalls.length === 1 ? 1 : 2);
   }
 });
 it('aborts late results across disable and re-enable and skips inference on a filtered batch', async () => {
@@ -381,7 +383,7 @@ const edit = (section: string, ...items: string[]) =>
   action('edit_items', { section, replace: [], items });
 const replace = (section: string, old: string, ...items: string[]) =>
   action('edit_items', { section, replace: [old], items });
-const finish = action('finish_profile');
+const finish = action('finish_memory');
 
 describe('Memory document', () => {
   const wrap = (body: string) => ({ patch: '*** Begin Patch\n' + body + '\n*** End Patch' });
@@ -431,9 +433,9 @@ it.each(['', '# Long-term interests\n- Building maps.'])(
     const expected =
       '# Communication preferences\n- Short explanations.\n\n# Long-term interests\n- Building maps.';
     const generate = vi.fn().mockImplementation(async (_user, _model, { tools, messages }) => {
-      if (tools[0].name === 'submit_cues')
-        return action('submit_cues', {
-          cues: [{ ...add, content: request, updateSummary: true }],
+      if (tools[0].name === 'edit_cues' && !JSON.parse(messages[0].content).cuePreview)
+        return action('edit_cues', {
+          cues: [{ ...add, content: request }],
           retire: []
         });
       const { draft } = JSON.parse(messages[0].content);
@@ -462,9 +464,7 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
   const generate = vi
     .fn()
     .mockResolvedValueOnce({
-      toolCalls: [
-        { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
-      ]
+      toolCalls: [{ name: 'edit_cues', arguments: { cues: [{ ...add }], retire: [] } }]
     })
     .mockResolvedValueOnce(replace('workflow', 'old', 'GC'))
     .mockResolvedValueOnce(finish);
@@ -486,7 +486,7 @@ it('uses only fresh evidence for patches, even when the cue index is full', asyn
   expect(generate).toHaveBeenCalledTimes(3);
   expect(JSON.parse(generate.mock.calls[1]![2].messages[0].content)).toMatchObject({
     current: '# Working style\n- old\n- keep',
-    profile: [{ content: 'Use GC', evidence: [1] }],
+    cuePreview: { cues: [], retire: [] },
     evidence: [{ number: 1, text: 'Use GC' }]
   });
   expect(() =>
@@ -555,9 +555,7 @@ it('does not submit a partial batch when the profile stage returns a raw replace
   const generate = vi
     .fn()
     .mockResolvedValueOnce({
-      toolCalls: [
-        { name: 'submit_cues', arguments: { cues: [{ ...add, updateSummary: true }], retire: [] } }
-      ]
+      toolCalls: [{ name: 'edit_cues', arguments: { cues: [{ ...add }], retire: [] } }]
     })
     .mockResolvedValueOnce(action('submit_patch', { summary: 'replacement' }))
     .mockImplementationOnce(async () => {
@@ -681,7 +679,7 @@ it('falls back to the cue for legacy long prefixes or incomplete located evidenc
   expect(read).toHaveBeenCalledTimes(4);
 });
 
-it('rechecks net growth after another source filled the last slot', async () => {
+it('rejects the preview without advancing when another source filled the last slot', async () => {
   const service = new MemoryService({} as never, Buffer.alloc(32, 7), {} as never);
   const source = {
     userId: 1,
@@ -701,9 +699,9 @@ it('rechecks net growth after another source filled the last slot', async () => 
       update: [],
       retire: []
     })
-  ).resolves.toBeUndefined();
-  expect(execute).toHaveBeenCalledTimes(3);
-  expect(execute.mock.calls[2]![0]).toContain('SET position=');
+  ).rejects.toThrow('MEMORY_CONFLICT');
+  expect(execute).toHaveBeenCalledTimes(2);
+  expect(execute.mock.calls.some(([sql]) => sql.includes('SET position='))).toBe(false);
 });
 
 it('binds a rewritten cue and its terms to a fresh identity while keeping its source', async () => {
@@ -1042,9 +1040,7 @@ it('checks the owner, caches identical searches and stops on cancellation inside
 it('requires a separate review and rejects automatic erasure without restarting extraction', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(replace('workflow', 'Old'))
     .mockResolvedValueOnce(finish)
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
@@ -1133,11 +1129,8 @@ it('does not reintroduce retired or superseded cues through profile search', asy
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
-      action('submit_cues', {
-        cues: [
-          { ...add, updateSummary: true },
-          { candidate: 2, content: 'new', keywords: ['gc'] }
-        ],
+      action('edit_cues', {
+        cues: [{ ...add }, { candidate: 2, content: 'new', keywords: ['gc'] }],
         retire: [1]
       })
     )
@@ -1205,9 +1198,7 @@ it('edits CRLF Markdown without repeating an impossible patch', async () => {
 it('rejects dropping the entire standing section during an unrelated automatic change', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(replace('directives', 'Ask before scheduling.'))
     .mockResolvedValueOnce(replace('workflow', 'Use Rust', 'Use GC'))
     .mockResolvedValueOnce(finish);
@@ -1234,8 +1225,8 @@ it('accepts a direct correction only with a reference to fresh user evidence', a
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
-      action('submit_cues', {
-        cues: [{ ...add, content: request, updateSummary: true }],
+      action('edit_cues', {
+        cues: [{ ...add, content: request }],
         retire: []
       })
     )
@@ -1262,10 +1253,10 @@ it('preserves dated user evidence in message order rather than model priority or
   const generate = vi
     .fn()
     .mockResolvedValueOnce(
-      action('submit_cues', {
+      action('edit_cues', {
         cues: [
-          { ...add, content: 'Default Rust', messages: [2, 1], updateSummary: true },
-          { ...add, content: 'Use Rust', messages: [2], updateSummary: true }
+          { ...add, content: 'Default Rust', messages: [2, 1] },
+          { ...add, content: 'Use Rust', messages: [2] }
         ],
         retire: []
       })
@@ -1339,9 +1330,7 @@ it('recognizes structured CRLF profiles and keeps their standing rules protected
 it('allows review to retract a draft-only directive without changing saved rules', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('directives', 'Ask first.', 'Temporary guess.'))
     .mockResolvedValueOnce(replace('directives', 'Temporary guess.'))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
@@ -1380,9 +1369,7 @@ it('reuses one search snapshot for equivalent keyword sets across review rounds'
 it('protects a restored original rule when a later edit lacks evidence', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(
       action('edit_items', {
         section: 'directives',
@@ -1409,9 +1396,7 @@ it('protects a restored original rule when a later edit lacks evidence', async (
 it('keeps a recognized standing section safe while adding workflow facts', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).learn(
@@ -1451,9 +1436,7 @@ it('prevents duplicated statements inside sections and asks for review of cross-
 it('retains a bilingual rule while retracting a speculative item', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('directives', 'Always deploy.'))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(replace('directives', 'Always deploy.'))
@@ -1489,9 +1472,7 @@ it('supports moving a fact between sections without rejecting intermediate dupli
 it('keeps a Chinese agreement verbatim during learning', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('workflow', '使用 GC。'))
     .mockResolvedValueOnce(finish);
   const result = await new MemoryDreaming({ generate }).learn(
@@ -1590,9 +1571,7 @@ it('updates one preference without dropping siblings, and rejects a stale multi-
     '# Communication preferences\n- Plain language.\n- TypeScript examples.\n- Include audio.\n- Attribute claims.';
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(
       action('edit_items', {
         section: 'communication',
@@ -1692,12 +1671,13 @@ it.each([{ selected: [] }, { selected: ['A', 'C'] }])(
 it('advertises disjoint new and rewritten cue shapes and rejects mixed provenance', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true, candidate: 1 }], retire: [] })
-    );
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add, candidate: 1 }], retire: [] }))
+    .mockResolvedValueOnce(finish)
+    .mockRejectedValue(new Error('unexpected turn'));
   await expect(
     new MemoryDreaming({ generate }).learn(1, 'm', AbortSignal.timeout(2000), '', batch, 'low')
-  ).rejects.toThrow();
+  ).resolves.toMatchObject({ create: [], update: [] });
+  expect(generate.mock.calls[1]![2].system).toContain('MEMORY_EXTRACT_SCHEMA');
   const tool = generate.mock.calls[0]![2].tools[0];
   const branches = tool.inputSchema.properties.cues.items.anyOf;
   expect(branches).toHaveLength(2);
@@ -1707,7 +1687,7 @@ it('advertises disjoint new and rewritten cue shapes and rejects mixed provenanc
   }
   expect(branches.map((b: { required: string[] }) => b.required.sort())).toEqual(
     expect.arrayContaining([
-      ['content', 'keywords', 'messages', 'updateSummary'],
+      ['content', 'keywords', 'messages'],
       ['candidate', 'content', 'keywords']
     ])
   );
@@ -1766,9 +1746,7 @@ it('creates facts by topic, rejects nested headings and removes the final empty 
 it('retains scoped standing rules during automatic learning without making them global', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(
       action('edit_items', {
@@ -1805,14 +1783,7 @@ it.each([
 ] as const)(
   'never requests grouping for a %s layout across three batches',
   async (_, current, count) => {
-    const generate = vi.fn(
-      async (_user: number, _model: string, request: Parameters<MemoryModel['generate']>[2]) => ({
-        text: '',
-        ...(request.tools?.some((t) => t.name === 'submit_cues')
-          ? action('submit_cues', empty)
-          : finish)
-      })
-    );
+    const generate = vi.fn(async () => ({ text: '', ...finish }));
 
     for (let i = 0; i < 3; i++) {
       const learned = await new MemoryDreaming({ generate }).learn(
@@ -1832,9 +1803,7 @@ it.each([
 it('applies fresh evidence directly to flat Markdown', async () => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(finish)
     .mockRejectedValue(new Error('Unexpected grouping request'));
@@ -1856,9 +1825,7 @@ it.each([
 ])('does not force unrelated duplicate cleanup while learning from %s', async (current) => {
   const generate = vi
     .fn()
-    .mockResolvedValueOnce(
-      action('submit_cues', { cues: [{ ...add, updateSummary: true }], retire: [] })
-    )
+    .mockResolvedValueOnce(action('edit_cues', { cues: [{ ...add }], retire: [] }))
     .mockResolvedValueOnce(edit('workflow', 'Use GC'))
     .mockResolvedValueOnce(finish)
     .mockRejectedValue(new Error('Unrelated duplicate blocked learning'));
@@ -1903,11 +1870,11 @@ it('splits shared evidence in one extraction without exposing project excerpts i
     .mockResolvedValueOnce({
       toolCalls: [
         {
-          name: 'submit_cues',
+          name: 'edit_cues',
           arguments: {
             personal: { cues: [add], retire: [] },
             project: {
-              cues: [{ ...add, content: 'Use GC here', messages: [2], updateSummary: true }],
+              cues: [{ ...add, content: 'Use GC here', messages: [2] }],
               retire: []
             }
           }
@@ -1918,11 +1885,14 @@ it('splits shared evidence in one extraction without exposing project excerpts i
       toolCalls: [
         {
           name: 'edit_items',
-          arguments: { section: 'decisions', replace: [], items: ['Use GC here'] }
+          arguments: {
+            personal: [],
+            project: [{ section: 'decisions', replace: [], items: ['Use GC here'] }]
+          }
         }
       ]
     })
-    .mockResolvedValueOnce({ toolCalls: [{ name: 'finish_profile', arguments: {} }] });
+    .mockResolvedValueOnce({ toolCalls: [{ name: 'finish_memory', arguments: {} }] });
   const result = await new MemoryDreaming({ generate }).learn(
     1,
     'model',

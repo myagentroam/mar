@@ -1,4 +1,5 @@
 import type { MemoryRange } from '@myagentroam/protocol';
+import { MemoryExtractionError } from './memory-error.js';
 import { z } from 'zod';
 
 export const cueLimit = 2000;
@@ -107,7 +108,6 @@ const dreamResult = z
           z
             .object({
               ...details,
-              updateSummary: z.boolean(),
               messages: z.array(index).min(1).max(cueLimits.messages)
             })
             .strict(),
@@ -141,37 +141,40 @@ function evidenceRange(
 }
 
 /** Resolve model-local indices against immutable input; no database IDs come from the model. */
-export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
-  const result = dreamResult.parse(value);
+export function resolveCueEdit(value: unknown, batch: MemoryDreamBatch) {
+  const parsed = dreamResult.safeParse(value);
+  if (!parsed.success) throw new MemoryExtractionError('MEMORY_EXTRACT_SCHEMA');
+  const result = parsed.data;
   const seen = new Set<number>();
   function existing(i: number) {
     const cue = batch.candidates[i - 1];
-    if (!cue || seen.has(i)) throw new Error('Invalid candidate reference');
+    if (!cue || seen.has(i)) throw new MemoryExtractionError('MEMORY_EXTRACT_CANDIDATE');
     seen.add(i);
     return cue;
   }
   const retire = result.retire.map((i) => existing(i).id);
   const update: MemoryCueChanges['update'] = [];
   const create: MemoryCueChanges['create'] = [];
-  const profile: { content: string; evidence: number[] }[] = [];
+  const accepted: typeof result.cues = [];
+  const slots = batch.remaining + retire.length;
   for (const cue of result.cues) {
     const { content, keywords } = cue;
     if ('candidate' in cue) {
       update.push({ ...existing(cue.candidate), content, keywords });
+      accepted.push(cue);
       continue;
     }
-    const refs = [...new Set(cue.messages)].map((i) => {
+    const messages = [...new Set(cue.messages)];
+    const refs = messages.map((i) => {
       const msg = batch.messages[i - 1];
-      if (!msg) throw new Error('Invalid message reference');
+      if (!msg) throw new MemoryExtractionError('MEMORY_EXTRACT_MESSAGE');
       return msg;
     });
     const user = refs.find((msg) => msg.role === 'user');
-    if (!user) throw new Error('Missing user evidence');
-    if (cue.updateSummary)
-      profile.push({
-        content,
-        evidence: [...new Set(cue.messages)].filter((i) => batch.messages[i - 1]!.role === 'user')
-      });
+    if (!user) throw new MemoryExtractionError('MEMORY_EXTRACT_EVIDENCE');
+    // Keep local references for the model and durable references for settlement.
+    if (create.length >= slots) continue;
+    accepted.push({ ...cue, messages });
     // Keep the ID-only request for complete short messages, including on older Nodes.
     const byMessage = Map.groupBy(refs, (msg) => msg.id);
     const ranges = [...byMessage.values()]
@@ -201,7 +204,9 @@ export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
       ...(ranges.length ? { ranges: ranges.every((r) => r !== null) ? ranges : null } : {})
     });
   }
-  // A full index must not prevent an explicit preference from reaching the profile.
-  const slots = batch.remaining + retire.length;
-  return { profile, create: create.slice(0, slots), update, retire };
+  return {
+    requested: result.cues.length,
+    change: { create, update, retire },
+    preview: { cues: accepted, retire: result.retire }
+  };
 }

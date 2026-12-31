@@ -170,7 +170,9 @@ In **Settings → Memory**, **Use personal memory** is at the top and is on by d
 
 When both switches are on, the server sends new conversation text and existing memory to the configured model. Automatic processing is scheduled after five minutes without another completed reply in that conversation. To update the summary sooner, follow the manual steps below.
 
-Each batch extracts notes, then updates personal and project summaries as needed. Both automatic processing and manual edits can make several model calls. Each counts toward **Usage statistics → Memory processing**. Summaries and notes are encrypted at rest, but search terms are stored in plain text. Keep passwords and keys out of your messages.
+The Agent looks up notes and updates personal and project memory as needed. Changes are saved together when the Agent finishes. The first time it processes a project, it can also use recent personal notes from chats in that project without rereading the full chat history. If processing fails, existing memory stays intact. If the first attempt fails, the Agent retries that initial review after new messages in the chat.
+
+Both automatic processing and manual edits can make several model calls. Each counts toward **Usage statistics → Memory processing**. Summaries and notes are encrypted at rest, but search terms are stored in plain text. Keep passwords and keys out of your messages.
 
 Conversations under the same account can use personal memory across projects, environments, and Nodes. They can also reference past messages you still have permission to read. If a conversation is deleted, access changes, or a Node is offline, the Agent may still recall details from notes already saved to your account. These recollections aren’t quotations. Verify important details independently. Moving a conversation or rolling back history doesn’t reset the summary either.
 

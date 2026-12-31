@@ -146,14 +146,15 @@ export async function startResponsesServer(
             `printf '{"ok":true}' | marapp callback ${delivery} --status success --stdin`
           )
         : undefined;
-      const memoryTool = serialized.includes('"name":"submit_cues"')
-        ? 'submit_cues'
-        : serialized.includes('"name":"finish_profile"')
-          ? serialized.includes('Project decision fixture') &&
-            serialized.includes('Hosted memory fixture')
-            ? 'finish_profile'
-            : 'edit_items'
-          : undefined;
+      const memoryTool =
+        serialized.includes('"name":"edit_cues"') && !serialized.includes('Fixture preference')
+          ? 'edit_cues'
+          : serialized.includes('"name":"finish_memory"')
+            ? serialized.includes('Project decision fixture') &&
+              serialized.includes('Hosted memory fixture')
+              ? 'finish_memory'
+              : 'edit_items'
+            : undefined;
       const memoryCall = memoryTool
         ? {
             type: 'response.output_item.done',
@@ -163,15 +164,14 @@ export async function startResponsesServer(
               call_id: 'memory-' + requests.length,
               name: memoryTool,
               arguments: JSON.stringify(
-                memoryTool === 'submit_cues'
+                memoryTool === 'edit_cues'
                   ? {
                       project: {
                         cues: [
                           {
                             content: 'Research decision',
                             keywords: ['research'],
-                            messages: [1],
-                            updateSummary: true
+                            messages: [1]
                           }
                         ],
                         retire: []
@@ -181,8 +181,7 @@ export async function startResponsesServer(
                           {
                             content: 'Fixture preference',
                             keywords: ['fixture'],
-                            messages: [1],
-                            updateSummary: true
+                            messages: [1]
                           }
                         ],
                         retire: []

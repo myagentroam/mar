@@ -72,7 +72,8 @@ export class MemoryStore {
     );
     if (!rows.length || Number(rows[0]!.memory_revision) !== expected.revision)
       throw new MemoryError('MEMORY_CONFLICT');
-    if (next === null || next === expected.summary) return expected;
+    // A successful first review may legitimately find nothing to remember.
+    if (next === null || (next === expected.summary && expected.revision !== 0)) return expected;
     await db.execute(
       'UPDATE conversation_projects SET memory_revision=memory_revision+1,memory_summary=? WHERE owner_user_id=? AND id=?',
       [this.#cipher.seal(user, 'project:' + expected.id, next), user, expected.id]
@@ -120,7 +121,7 @@ export class MemoryStore {
     );
     const row = rows[0];
     if (!row) return undefined;
-    // Pending is cleared before inference. Only the committed cursor proves consumption.
+    // Only the committed cursor proves consumption, never the scheduling flag.
     return {
       ...(row.project_id
         ? { project: this.projectSnapshot(userId, String(row.project_id), row) }
@@ -185,7 +186,8 @@ export class MemoryStore {
     );
     return result.affectedRows === 1;
   }
-  // Consume scheduling eligibility, not the read position. Failed inference is not retried until new input.
+  // Claim only the trigger. A failed first pass keeps revision zero and the
+  // original position, so a subsequent settlement extends that same batch.
   async claimSource(s: MemorySource) {
     const [claim] = await this.pool.execute<ResultSetHeader>(
       'UPDATE conversation_memory_sources SET pending=0 WHERE user_id=? AND node_id=? AND conversation_id=? AND progress_id=? AND pending=1 AND position=? AND upper_bound=?',
@@ -245,7 +247,7 @@ export class MemoryStore {
   }
   async index(user: number, projectId?: string) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT c.id,c.node_id,c.conversation_id,c.occurred_at,c.reviewed_at,d.conversation_id IS NOT NULL AS attached,JSON_ARRAYAGG(t.term) AS terms FROM conversation_memory_cues c JOIN conversation_memory_terms t ON t.user_id=c.user_id AND t.cue_id=c.id LEFT JOIN conversation_directory d ON d.user_id=c.user_id AND d.node_id=c.node_id AND d.conversation_id=c.conversation_id WHERE c.user_id=? AND c.project_id <=> ? GROUP BY c.user_id,c.id,d.conversation_id`,
+      `SELECT c.id,c.node_id,c.conversation_id,c.occurred_at,c.reviewed_at,d.project_id AS source_project,d.conversation_id IS NOT NULL AS attached,JSON_ARRAYAGG(t.term) AS terms FROM conversation_memory_cues c JOIN conversation_memory_terms t ON t.user_id=c.user_id AND t.cue_id=c.id LEFT JOIN conversation_directory d ON d.user_id=c.user_id AND d.node_id=c.node_id AND d.conversation_id=c.conversation_id WHERE c.user_id=? AND c.project_id <=> ? GROUP BY c.user_id,c.id,d.conversation_id,d.project_id`,
       [user, projectId ?? null]
     );
     return rows.map((r) => ({
@@ -253,6 +255,7 @@ export class MemoryStore {
       nodeId: String(r.node_id),
       conversationId: String(r.conversation_id),
       attached: Boolean(r.attached),
+      sourceProject: r.source_project ? String(r.source_project) : undefined,
       occurredAt: Number(r.occurred_at),
       reviewedAt: Number(r.reviewed_at),
       keywords: (typeof r.terms === 'string' ? JSON.parse(r.terms) : r.terms) as string[]
@@ -281,8 +284,24 @@ export class MemoryStore {
     position: string,
     candidates: MemoryCue[],
     change: MemoryCueChanges,
-    project?: { id: string; candidates: MemoryCue[]; change: MemoryCueChanges }
+    project?: {
+      id: string;
+      candidates: MemoryCue[];
+      change: MemoryCueChanges;
+      historyIds: string[];
+    }
   ) {
+    // Match conversation moves: lock directory bindings before the source cursor.
+    // The active cursor cannot protect other chats used for initial context.
+    // Lock only their immutable cue identities and current project bindings.
+    if (project?.historyIds.length) {
+      const [history] = await db.query<RowDataPacket[]>(
+        `SELECT c.id FROM conversation_memory_cues c JOIN conversation_directory d USING(user_id,node_id,conversation_id)
+         WHERE c.user_id=? AND c.id IN (?) AND c.project_id IS NULL AND d.project_id=? FOR UPDATE`,
+        [s.userId, project.historyIds, project.id]
+      );
+      if (history.length !== project.historyIds.length) throw new MemoryError('MEMORY_CONFLICT');
+    }
     const [rows] = await db.execute<RowDataPacket[]>(
       `SELECT position,progress_id FROM conversation_memory_sources WHERE ${owner} FOR UPDATE`,
       args(s)
@@ -307,15 +326,14 @@ export class MemoryStore {
   ) {
     // Another source may have added cues without changing the summary revision.
     // The user lock held by commit serializes this capacity check with all cue writers.
-    let additions = change.create;
+    const additions = change.create;
     const growth = additions.length - change.retire.length;
     if (growth > 0) {
       const [counts] = await db.execute<RowDataPacket[]>(
         'SELECT COUNT(*) AS total FROM conversation_memory_cues WHERE user_id=? AND project_id <=> ?',
         [s.userId, projectId ?? null]
       );
-      const slots = Math.max(0, cueLimit - Number(counts[0]!.total) + change.retire.length);
-      additions = additions.slice(0, slots);
+      if (Number(counts[0]!.total) + growth > cueLimit) throw new MemoryError('MEMORY_CONFLICT');
     }
     const now = Date.now();
     if (candidates.length) {

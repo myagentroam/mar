@@ -5,7 +5,7 @@ export const summaryLimit = 8000;
 const response = z.object({ patch: z.string().nullable() }).strict();
 const corrections = {
   MEMORY_PATCH_RESPONSE:
-    'Call exactly one available tool with its declared arguments. Use finish_profile to confirm.',
+    'Call exactly one available tool with its declared arguments. Use finish_memory to confirm.',
   MEMORY_SEARCH_QUERY: 'Use concise search terms instead of long passages.',
   MEMORY_SECTION_INVALID:
     'Use a declared section, optional plain topic name and single-line items without bullets or headings.',

@@ -472,7 +472,34 @@ export class MemoryRuntime {
         : [];
       const items = users.length ? await this.memory.store.index(s.userId) : [];
       signal.throwIfAborted();
-      const candidates = await this.memory.store.bodies(s.userId, reviewCandidates(items, text));
+      const selected = reviewCandidates(items, text);
+      // Reuse the authorized index. Historical cues are context, never editable
+      // candidates by virtue of initialization or new message references.
+      const initial = project?.revision === 0 && users.length > 0;
+      const recent = initial
+        ? items
+            .filter((item) => item.sourceProject === project.id)
+            .sort((a, b) => b.occurredAt - a.occurredAt)
+            .slice(0, 24)
+        : [];
+      const bodies = await this.memory.store.bodies(s.userId, [
+        ...new Set([...selected, ...recent])
+      ]);
+      const candidates = bodies.filter((item) => selected.some((c) => c.id === item.id));
+      const historyIds: string[] = [];
+      const history = initial
+        ? recent.flatMap((item) => {
+            const cue = bodies.find((c) => c.id === item.id);
+            if (!cue) return [];
+            historyIds.push(cue.id);
+            const index = candidates.indexOf(cue);
+            return [
+              index < 0
+                ? { content: cue.content, occurredAt: cue.occurredAt }
+                : { personalCandidate: index + 1 }
+            ];
+          })
+        : undefined;
       signal.throwIfAborted();
       if (!(await this.memory.store.claimSource(s))) {
         this.#record('memory', 'skip', 'MEMORY_CLAIM_MISSED', performance.now() - started);
@@ -494,6 +521,7 @@ export class MemoryRuntime {
             project
               ? {
                   ...project,
+                  ...(history ? { history } : {}),
                   candidates: projectCandidates,
                   remaining: Math.max(0, cueLimit - projectItems.length)
                 }
@@ -513,7 +541,7 @@ export class MemoryRuntime {
               db,
               s.userId,
               project,
-              result.project?.summary ?? null
+              result.project?.summary ?? (project.revision === 0 && result.project ? '' : null)
             );
           await this.memory.store.saveBatch(
             db,
@@ -522,7 +550,12 @@ export class MemoryRuntime {
             candidates,
             result,
             project && result.project
-              ? { id: project.id, candidates: projectCandidates, change: result.project }
+              ? {
+                  id: project.id,
+                  candidates: projectCandidates,
+                  change: result.project,
+                  historyIds
+                }
               : undefined
           );
         });

@@ -49,13 +49,13 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     for await (const chunk of req) body += chunk;
     const name =
       [
-        'submit_cues',
+        'edit_cues',
         'edit_items',
         'edit_items',
-        'finish_profile',
+        'finish_memory',
         'search_memory',
         'edit_items',
-        'finish_profile'
+        'finish_memory'
       ][calls.length] ?? 'unexpected';
     calls.push(name);
     const change =
@@ -64,7 +64,6 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
             cues: [
               {
                 content: 'Private cue',
-                updateSummary: true,
                 messages: [1],
                 keywords: ['BM25', 'ranking']
               }
@@ -315,7 +314,7 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await runtime.learn(source, 'model', memory.signal, 'low');
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
-    expect(calls).toEqual(['submit_cues', 'edit_items', 'edit_items', 'finish_profile']);
+    expect(calls).toEqual(['edit_cues', 'edit_items', 'edit_items', 'finish_memory']);
     await entries.updateConversation(1, 'a', 'origin', { projectId: 'project' }, 7, 'first');
     await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 8, 'first');
     await projects.deleteProject(1, 'project', 5);
@@ -627,13 +626,12 @@ test('Server SDK: ignore incompatible snapshots but never regroup unchanged Mark
           configuration: async () => ({ enabled: true, modelId: 'm', reasoningEffort: 'low' }),
           store: new MemoryStore(pool, key),
           dream: new MemoryDreaming({
-            generate: async (_user, _model, input) => {
-              const extract = input.tools?.some((t) => t.name === 'submit_cues');
-              const name = extract ? 'submit_cues' : 'finish_profile';
+            generate: async () => {
+              const name = 'finish_memory';
               calls.push(name);
               return {
                 text: '',
-                toolCalls: [{ name, arguments: extract ? { cues: [], retire: [] } : {} }]
+                toolCalls: [{ name, arguments: {} }]
               };
             }
           })
@@ -661,7 +659,7 @@ test('Server SDK: ignore incompatible snapshots but never regroup unchanged Mark
     }
     await advance('end', 'two');
     await advance('two', 'three');
-    expect(calls).toEqual(['submit_cues', 'submit_cues', 'submit_cues']);
+    expect(calls).toEqual(['finish_memory', 'finish_memory', 'finish_memory']);
     expect(await store.read(1)).toEqual(before);
     // A restart after DDL but before the migration ledger write must preserve Markdown.
     const connection = await pool.getConnection();
@@ -673,7 +671,7 @@ test('Server SDK: ignore incompatible snapshots but never regroup unchanged Mark
     expect(await store.read(1)).toEqual(before);
     const updated = await store.commit(1, before, flat + '\n- C', signal);
     await advance('three', 'four');
-    expect(calls.slice(3)).toEqual(['submit_cues']);
+    expect(calls.slice(3)).toEqual(['finish_memory']);
     expect(await store.read(1)).toEqual(updated);
   } finally {
     await pool.end();
@@ -907,9 +905,9 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
     const service = new MemoryService(pool, randomBytes(32), {} as never);
     const s = { nodeId: 'a', conversationId: 'origin' };
     const runtime = new MemoryRuntime(service, {
-      read: async () => ({
+      read: async (_owner, input) => ({
         messages: [{ id: 'msg', role: 'user', time: 2, text: 'Brief answers. Pine uses quartz.' }],
-        position: 'end'
+        position: input.kind === 'learn' ? input.upper : 'end'
       })
     });
     expect(await runtime.prepareContext(1, s)).toEqual({ projectContext: { name: 'pine' } });
@@ -924,11 +922,11 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
       memory: { progressId: before!.progressId, recallId: before!.recallId, clientMessageId: 'end' }
     });
     const group = (content: string) => ({
-      cues: [{ content, keywords: ['sample'], messages: [1], updateSummary: true }],
+      cues: [{ content, keywords: ['sample'], messages: [1] }],
       retire: []
     });
     const calls = [
-      ['submit_cues', { personal: group('Brief answers'), project: group('Use quartz') }],
+      ['edit_cues', { personal: group('Brief answers'), project: group('Use quartz') }],
       [
         'edit_items',
         {
@@ -936,7 +934,7 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
           project: [{ section: 'decisions', items: ['Use quartz'], replace: [] }]
         }
       ],
-      ['finish_profile', {}]
+      ['finish_memory', {}]
     ] as const;
     let step = 0;
     const fake = new MemoryDreaming({
@@ -945,9 +943,37 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
         return { toolCalls: [{ name, arguments: args }] } as never;
       }
     });
-    service.dream.learn = fake.learn.bind(fake);
+    service.dream.learn = async (...args) => {
+      expect(args[6]?.history).toEqual([]);
+      throw new Error('first learning failed');
+    };
     const [source] = await service.store.pendingSources(Date.now() + 10);
-    expect(await runtime.learn(source!, 'model', service.signal, 'low')).toBe(true);
+    await expect(runtime.learn(source!, 'model', service.signal, 'low')).rejects.toThrow(
+      'first learning failed'
+    );
+    expect((await service.snapshot(1, 'pine')).revision).toBe(0);
+    expect(await service.store.pendingSources(Date.now() + 600000)).toHaveLength(0);
+    const resumed = await runtime.prepare(1, s);
+    await runtime.report('a', {
+      kind: 'memory',
+      conversationId: 'origin',
+      userId: 1,
+      templateId: 'first',
+      version: 2,
+      memory: {
+        progressId: resumed!.progressId,
+        recallId: resumed!.recallId,
+        clientMessageId: 'later'
+      }
+    });
+    const [retry] = await service.store.pendingSources(Date.now() + 10);
+    expect(retry).toMatchObject({ position: source!.position, upper: 'later' });
+    expect(await service.store.claimSource(source!)).toBe(false);
+    service.dream.learn = async (...args) => {
+      expect(args[6]?.history).toEqual([]);
+      return fake.learn(...args);
+    };
+    expect(await runtime.learn(retry!, 'model', service.signal, 'low')).toBe(true);
     expect(step).toBe(3);
     const first = await runtime.prepareContext(1, s);
     expect(first.projectContext).toEqual({
@@ -956,10 +982,38 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
     });
     expect(first.memory?.summary).toContain('Brief answers');
     const other = await runtime.prepareContext(1, { ...s, conversationId: 'other' });
-    expect(other.projectContext).toEqual({ name: 'oak', summary: '' });
     const recall = (recallId: string) => runtime.recall('a', { recallId, keywords: ['sample'] });
     expect(JSON.stringify(await recall(other.memory!.recallId))).not.toContain('quartz');
     expect(JSON.stringify(await recall(first.memory!.recallId))).toContain('quartz');
+    expect(other.projectContext).toEqual({ name: 'oak', summary: '' });
+    await runtime.report('a', {
+      kind: 'memory',
+      conversationId: 'other',
+      userId: 1,
+      templateId: 'first',
+      version: 1,
+      memory: {
+        progressId: other.memory!.progressId,
+        recallId: other.memory!.recallId,
+        clientMessageId: 'end'
+      }
+    });
+    const noChanges = new MemoryDreaming({
+      generate: async () =>
+        ({
+          toolCalls: [{ name: 'finish_memory', arguments: {} }]
+        }) as never
+    });
+    service.dream.learn = async (...args) => {
+      expect(args[6]?.history).toEqual([]);
+      return noChanges.learn(...args);
+    };
+    const [next] = await service.store.pendingSources(Date.now() + 10);
+    expect(next?.projectId).toBe('oak');
+    expect(await runtime.learn(next!, 'model', service.signal, 'low')).toBe(true);
+    expect(await service.snapshot(1, 'oak')).toMatchObject({ revision: 1, summary: '' });
+    expect(await service.store.pendingSources(Date.now() + 600000)).toEqual([]);
+    expect(await runtime.learn(next!, 'model', service.signal, 'low')).toBe(false);
     await expect(service.snapshot(2, 'pine')).rejects.toThrow('CONVERSATION_PROJECT_NOT_FOUND');
     const personal = await service.store.read(1);
     const saved = await service.store.readProject(1, 'pine');
@@ -996,6 +1050,58 @@ test('Project memory: mixed learning, scoped recall, move and deletion', async (
     await move('origin', 'oak');
     await expect(recall(ungrouped.memory!.recallId)).rejects.toThrow('MEMORY_DISABLED');
     await expect(service.snapshot(1, 'pine')).rejects.toThrow('CONVERSATION_PROJECT_NOT_FOUND');
+    await projects.createProject(1, { id: 'cedar', name: 'cedar', createdAt: 10 });
+    await move('origin', 'cedar');
+    await move('other', 'cedar');
+    // Moving a different chat must invalidate its historical contribution, even
+    // though the active source and both summary revisions are unchanged.
+    const trigger = await runtime.prepare(1, { ...s, conversationId: 'other' });
+    await runtime.report('a', {
+      kind: 'memory',
+      conversationId: 'other',
+      userId: 1,
+      templateId: 'first',
+      version: 2,
+      memory: {
+        progressId: trigger!.progressId,
+        recallId: trigger!.recallId,
+        clientMessageId: 'race'
+      }
+    });
+    const [race] = await service.store.pendingSources(Date.now() + 10);
+    service.dream.learn = async (...args) => {
+      expect(args[6]?.history).toEqual([{ personalCandidate: 1 }]);
+      await move('origin', 'oak');
+      return noChanges.learn(...args);
+    };
+    await expect(runtime.learn(race!, 'model', service.signal, 'low')).rejects.toThrow(
+      'MEMORY_CONFLICT'
+    );
+    expect((await service.snapshot(1, 'cedar')).revision).toBe(0);
+    await move('origin', 'cedar');
+    for (const version of [3, 4]) {
+      const context = await runtime.prepare(1, s);
+      await runtime.report('a', {
+        kind: 'memory',
+        conversationId: 'origin',
+        userId: 1,
+        templateId: 'first',
+        version,
+        memory: {
+          progressId: context!.progressId,
+          recallId: context!.recallId,
+          clientMessageId: 'cedar' + version
+        }
+      });
+      const [pending] = await service.store.pendingSources(Date.now() + 10);
+      service.dream.learn = async (...args) => {
+        expect(args[6]?.history).toEqual(version === 3 ? [{ personalCandidate: 1 }] : undefined);
+        expect(args[4].candidates[0]?.content).toBe('Brief answers');
+        return noChanges.learn(...args);
+      };
+      expect(await runtime.learn(pending!, 'model', service.signal, 'low')).toBe(true);
+      expect((await service.snapshot(1, 'cedar')).revision).toBe(1);
+    }
   } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);

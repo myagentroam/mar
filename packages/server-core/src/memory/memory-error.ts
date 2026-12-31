@@ -22,3 +22,24 @@ export function memorySkipReason(error: unknown, owner: AbortSignal) {
   )
     return error.code;
 }
+
+// Fixed diagnostics only: parser errors can contain private model output.
+const extractionHints = {
+  MEMORY_EXTRACT_SCHEMA:
+    'Follow the tool schema exactly. Each group needs cues and retire. New cues need messages; rewrites use candidate instead. Check field and array limits.',
+  MEMORY_EXTRACT_LIMIT:
+    'Keep the total number of new and rewritten cues across both scopes within the shared limit.',
+  MEMORY_EXTRACT_MESSAGE: 'Use only message numbers present in this batch.',
+  MEMORY_EXTRACT_EVIDENCE:
+    'Every new cue must cite a numbered user message that supports it. Omit unsupported claims.',
+  MEMORY_EXTRACT_CANDIDATE:
+    'Use each existing candidate number at most once in its own group, for either rewrite or retirement.'
+};
+export class MemoryExtractionError extends Error {
+  constructor(readonly code: keyof typeof extractionHints) {
+    super(code);
+  }
+  get feedback() {
+    return `${this.code}: ${extractionHints[this.code]}`;
+  }
+}
