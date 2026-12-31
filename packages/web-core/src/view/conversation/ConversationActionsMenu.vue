@@ -55,7 +55,7 @@ defineProps<{
     </MarDropdownItem>
     <MarDropdownItem
       v-if="conversation.agentCollaboration !== undefined && !actions.isAssistant(conversation)"
-      icon="agent-settings"
+      icon="agent-collaboration"
       @click="actions.collaboration(conversation)"
     >
       {{ translate('conversations.agentCollaboration') }}
