@@ -95,7 +95,7 @@ Start a hosted chat from an authorized environment without opening a coding Work
 
 In supported environments, open the Node Browser alongside a conversation. With Browser Use enabled, the Agent can work from the same page as you. In a supported chat, you can also ask the Agent to create a Mini App, preview it before publishing, and open it as a widget or standalone page when the app provides that entry.
 
-[Hosted Chat and memory](docs/help/en-US/workbench/hosted-conversations.md) · [Node Browser](docs/help/en-US/workbench/hosted-conversations.md#chat-browser) · [MAR Mini Apps](docs/help/en-US/workbench/mini-apps.md)
+[Hosted Chat and memory](docs/help/en-US/workbench/hosted-conversations.md) · [Node Browser](docs/help/en-US/workbench/hosted-conversations.md#open-the-browser-in-a-chat-chat-browser) · [MAR Mini Apps](docs/help/en-US/workbench/mini-apps.md)
 
 <a id="mar-agent"></a>
 

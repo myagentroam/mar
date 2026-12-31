@@ -95,7 +95,7 @@ _角色由用户组织，围绕工作区协作；Agent Network 不是另一套�
 
 在受支持的环境中，节点浏览器可与对话并排打开。启用 Browser Use 后，Agent 可以与你查看同一页面。也可以让 Agent 在支持的对话中创建 Mini App，先预览再发布；按应用提供的入口在工作台小组件或独立页面中打开。
 
-[托管对话与记忆](docs/help/workbench/hosted-conversations.md) · [节点浏览器](docs/help/workbench/hosted-conversations.md#chat-browser) · [MAR Mini Apps](docs/help/workbench/mini-apps.md)
+[托管对话与记忆](docs/help/workbench/hosted-conversations.md) · [节点浏览器](docs/help/workbench/hosted-conversations.md#在对话中打开浏览器-chat-browser) · [MAR Mini Apps](docs/help/workbench/mini-apps.md)
 
 <a id="mar-agent"></a>
 
