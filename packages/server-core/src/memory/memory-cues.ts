@@ -173,13 +173,30 @@ export function resolveDream(value: unknown, batch: MemoryDreamBatch) {
         evidence: [...new Set(cue.messages)].filter((i) => batch.messages[i - 1]!.role === 'user')
       });
     // Keep the ID-only request for complete short messages, including on older Nodes.
-    const ranges = refs
-      .filter((msg) => msg.offset || msg.text.length > 1200)
-      .map((msg) => evidenceRange(msg, content, keywords));
+    const byMessage = Map.groupBy(refs, (msg) => msg.id);
+    const ranges = [...byMessage.values()]
+      .filter(
+        (parts) =>
+          parts.length > 1 || parts[0]!.offset !== undefined || parts[0]!.text.length > 1200
+      )
+      .map((parts) => {
+        if (parts.length === 1) return evidenceRange(parts[0]!, content, keywords);
+        // The wire supports one window per message. Never drop a qualifying sentence
+        // or include an uncited gap just to make multiple citations fit.
+        parts.sort((a, b) => a.offset! - b.offset!);
+        const { id, offset: start } = parts[0]!;
+        if (start === undefined) return null;
+        let end = start;
+        for (const part of parts) {
+          if (part.offset !== end) return null;
+          end += part.text.length;
+        }
+        return end - start <= 1200 ? { id, start, end } : null;
+      });
     create.push({
       content,
       keywords,
-      messages: refs.map((m) => m.id),
+      messages: [...byMessage.keys()],
       occurredAt: user.time,
       ...(ranges.length ? { ranges: ranges.every((r) => r !== null) ? ranges : null } : {})
     });

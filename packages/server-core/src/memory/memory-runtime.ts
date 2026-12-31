@@ -30,6 +30,10 @@ interface MemoryRuntimePort {
   configuration(): Promise<MemoryConfiguration>;
   readonly store: Pick<
     MemoryStore,
+    | 'projectFor'
+    | 'currentSource'
+    | 'readProject'
+    | 'writeProject'
     | 'read'
     | 'prepareSource'
     | 'reportSource'
@@ -48,6 +52,8 @@ interface MemoryHistory {
   read: (s: MemoryOwner, input: MemoryRead) => Promise<unknown>;
 }
 interface MemoryRecallScope extends MemoryOwner {
+  progressId: string;
+  projectId?: string;
   expires: number;
   signal: AbortSignal;
 }
@@ -107,6 +113,23 @@ export class MemoryRuntime {
     this.scopes.clear();
     await this.running;
   }
+  async prepareContext(
+    userId: number,
+    s: { nodeId: string; conversationId: string }
+  ): Promise<{
+    memory?: import('@myagentroam/protocol').PreparedMemory & {
+      consumedMemoryVersion?: number | undefined;
+    };
+    projectContext?: import('@myagentroam/protocol').ProjectContext;
+  }> {
+    const prepared = await this.prepare(userId, s).catch(() => undefined);
+    if (!prepared) {
+      const project = await this.memory.store.projectFor({ userId, ...s });
+      return project ? { projectContext: { name: project.name } } : {};
+    }
+    const { projectContext, ...memory } = prepared;
+    return { memory, ...(projectContext ? { projectContext } : {}) };
+  }
   async prepare(userId: number, s: { nodeId: string; conversationId: string }) {
     const started = performance.now();
     const signal = this.memory.userSignal(userId);
@@ -125,10 +148,24 @@ export class MemoryRuntime {
         this.#record('memoryPrepare', 'skip', 'MEMORY_DISABLED', performance.now() - started);
         return undefined;
       }
+      const { project, progressId, consumedMemoryVersion } = source;
       const recallId = randomUUID();
-      this.scopes.set(recallId, { ...s, userId, signal, expires: Date.now() + 86400000 });
+      this.scopes.set(recallId, {
+        ...s,
+        userId,
+        progressId,
+        ...(project ? { projectId: project.id } : {}),
+        signal,
+        expires: Date.now() + 86400000
+      });
       this.#record('memoryPrepare', 'success', undefined, performance.now() - started);
-      return { summary, recallId, ...source };
+      return {
+        summary,
+        recallId,
+        progressId,
+        consumedMemoryVersion,
+        ...(project ? { projectContext: { name: project.name, summary: project.summary } } : {})
+      };
     } catch (error) {
       const cancelled = signal.aborted;
       this.#record(
@@ -174,7 +211,16 @@ export class MemoryRuntime {
       };
       requireActive();
       const { userId } = scope;
+      // Moving into a project invalidates an ungrouped source just like moving out.
+      const requireSource = async () => {
+        if (!(await this.memory.store.currentSource(scope, scope.progressId)))
+          throw new MemoryError('MEMORY_DISABLED');
+        requireActive();
+      };
+      await requireSource();
       const items = await this.memory.store.index(userId);
+      requireActive();
+      if (scope.projectId) items.push(...(await this.memory.store.index(userId, scope.projectId)));
       requireActive();
       const hits = rankCues(
         items.filter(
@@ -254,6 +300,7 @@ export class MemoryRuntime {
           remaining -= content.length;
         }
       }
+      await requireSource();
       this.#record(
         'memoryRecall',
         sourceReadFailed ? 'partial' : 'success',
@@ -414,12 +461,18 @@ export class MemoryRuntime {
         i === 0 && part && part.recordId === msg.id ? { ...msg, offset: part.offset } : msg
       );
       const users = messages.filter((m) => m.role === 'user');
+      const project = s.projectId
+        ? await this.memory.store.readProject(s.userId, s.projectId)
+        : undefined;
+      const projectItems =
+        users.length && project ? await this.memory.store.index(s.userId, project.id) : [];
+      const text = users.map((m) => m.text).join(' ');
+      const projectCandidates = project
+        ? await this.memory.store.bodies(s.userId, reviewCandidates(projectItems, text))
+        : [];
       const items = users.length ? await this.memory.store.index(s.userId) : [];
       signal.throwIfAborted();
-      const candidates = await this.memory.store.bodies(
-        s.userId,
-        reviewCandidates(items, users.map((m) => m.text).join(' '))
-      );
+      const candidates = await this.memory.store.bodies(s.userId, reviewCandidates(items, text));
       signal.throwIfAborted();
       if (!(await this.memory.store.claimSource(s))) {
         this.#record('memory', 'skip', 'MEMORY_CLAIM_MISSED', performance.now() - started);
@@ -437,7 +490,14 @@ export class MemoryRuntime {
             signal,
             before.summary,
             { candidates, messages, remaining: Math.max(0, cueLimit - items.length) },
-            effort
+            effort,
+            project
+              ? {
+                  ...project,
+                  candidates: projectCandidates,
+                  remaining: Math.max(0, cueLimit - projectItems.length)
+                }
+              : undefined
           );
         } finally {
           if (!owner.aborted) this.#gauge({ inferring: 0, progressAt: Date.now() });
@@ -447,9 +507,25 @@ export class MemoryRuntime {
       reason = 'MEMORY_COMMIT_FAILED';
       if (!owner.aborted) this.#gauge({ stageAt: Date.now() });
       try {
-        await this.memory.store.commit(s.userId, before, result.summary, signal, (db) =>
-          this.memory.store.saveBatch(db, s, page.position, candidates, result)
-        );
+        await this.memory.store.commit(s.userId, before, result.summary, signal, async (db) => {
+          if (project)
+            await this.memory.store.writeProject(
+              db,
+              s.userId,
+              project,
+              result.project?.summary ?? null
+            );
+          await this.memory.store.saveBatch(
+            db,
+            s,
+            page.position,
+            candidates,
+            result,
+            project && result.project
+              ? { id: project.id, candidates: projectCandidates, change: result.project }
+              : undefined
+          );
+        });
         if (!owner.aborted) this.#gauge({ commitAt: Date.now() });
         this.#record('memoryCommit', 'success', undefined, performance.now() - commitStarted);
       } catch (error) {

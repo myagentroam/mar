@@ -1079,7 +1079,7 @@ export async function composeServerApplication(
     const conversationRuntime = {
       directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
       personalAgentRevision: personalAgent.revision.bind(personalAgent),
-      prepareMemory: memoryRuntime.prepare.bind(memoryRuntime),
+      prepareMemory: memoryRuntime.prepareContext.bind(memoryRuntime),
       composerSecrets: environmentSecrets.composerSecrets,
       personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),
       git: personalGit,

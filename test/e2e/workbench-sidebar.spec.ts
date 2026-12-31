@@ -1482,3 +1482,62 @@ for (const theme of ['daylight', 'dark']) {
     });
   }
 }
+
+for (const width of [1280, 390]) {
+  test(`Project memory can be reviewed and updated without a clear action at ${width}px`, async ({
+    page
+  }) => {
+    await page.setViewportSize({ width, height: 820 });
+    let projectSummary = 'Initial decision';
+    let memoryRevision = 1;
+
+    await page.route('**/api/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/conversation-projects')
+        return route.fulfill({
+          json: {
+            items: [{ id: 'beta', name: 'Beta', pinnedAt: null, createdAt: 1 }],
+            nextCursor: null
+          }
+        });
+      if (path === '/api/conversations')
+        return route.fulfill({ json: makeConversationDirectoryPage([]) });
+      if (path === '/api/conversation-templates') return route.fulfill({ json: { templates: [] } });
+      if (path === '/api/conversation-projects/beta/memory') {
+        if (route.request().method() !== 'GET') {
+          const data = route.request().postDataJSON();
+          expect(data.revision).toBe(memoryRevision++);
+          expect(route.request().method()).toBe('POST');
+          projectSummary = data.request;
+        }
+        return route.fulfill({
+          json: {
+            personalEnabled: true,
+            systemEnabled: true,
+            summary: projectSummary,
+            revision: memoryRevision
+          }
+        });
+      }
+
+      return route.fulfill({ json: {} });
+    });
+    await page.goto(
+      `${fixture.url}conversation-entry.html?workspace-page&history-open&theme=daylight`
+    );
+    const project = page.locator('.conversation-project-toggle').filter({ hasText: 'Beta' });
+    await expect(project).toBeVisible();
+    await project.hover();
+    await project.locator('..').locator('.conversation-project-more-button').click();
+    await page.getByRole('menuitem', { name: 'Project memory' }).click();
+    const memory = page.getByRole('dialog', { name: /Project memory/ });
+    await expect(memory).toContainText('Initial decision');
+    await expect(memory.getByRole('switch')).toHaveCount(0);
+    await memory.getByRole('textbox').fill('Updated decision');
+    await memory.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(memory).toContainText('Updated decision');
+    await expect(memory.getByRole('button', { name: 'Clear project memory' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(memory).toBeHidden();
+  });
+}

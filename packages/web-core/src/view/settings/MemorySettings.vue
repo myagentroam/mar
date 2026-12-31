@@ -11,7 +11,13 @@ import { MarInput } from '@myagentroam/mar-ui/input';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { ApiError } from '../../util/api-error.js';
 
-const props = defineProps<{ request: <T>(path: string, init?: RequestInit) => Promise<T> }>();
+const props = defineProps<{
+  projectId?: string;
+  request: <T>(path: string, init?: RequestInit) => Promise<T>;
+}>();
+const path = props.projectId
+  ? `/api/conversation-projects/${encodeURIComponent(props.projectId)}/memory`
+  : '/api/memory';
 type Snapshot = {
   systemEnabled: boolean;
   personalEnabled: boolean;
@@ -49,7 +55,7 @@ onBeforeUnmount(() => lifetime.abort());
 async function load() {
   busy.value = true;
   try {
-    data.value = await props.request<Snapshot>('/api/memory', { signal: lifetime.signal });
+    data.value = await props.request<Snapshot>(path, { signal: lifetime.signal });
     message.value = '';
     failed.value = false;
   } catch {
@@ -90,7 +96,7 @@ async function send() {
   message.value = '';
   const revision = data.value.revision;
   try {
-    data.value = await props.request<Snapshot>('/api/memory', {
+    data.value = await props.request<Snapshot>(path, {
       method: 'POST',
       signal: lifetime.signal,
       headers: { 'content-type': 'application/json' },
@@ -120,13 +126,28 @@ async function send() {
 </script>
 <template>
   <section
-    class="full mar-settings-page mar-settings-grouped-page memory-settings"
+    :class="
+      projectId
+        ? 'project-memory'
+        : 'full mar-settings-page mar-settings-grouped-page memory-settings'
+    "
     :aria-labelledby="titleId"
   >
-    <header class="mar-settings-heading">
+    <p v-if="projectId" :id="titleId" class="mar-settings-group-help">
+      {{
+        t(
+          !data || active
+            ? 'memory.projectHint'
+            : !data.systemEnabled
+              ? 'memory.systemOff'
+              : 'memory.projectDisabled'
+        )
+      }}
+    </p>
+    <header v-else class="mar-settings-heading">
       <h1 :id="titleId" class="mar-settings-page-title">{{ t('memory.title') }}</h1>
     </header>
-    <div v-if="data" class="memory-preference">
+    <div v-if="data && !projectId" class="memory-preference">
       <div>
         <label :for="switchId">{{ t('memory.personal') }}</label>
         <p :id="hintId" class="mar-settings-group-help">
@@ -161,7 +182,7 @@ async function send() {
           read-only-preview
           images-as-text
         />
-        <template v-else>{{ t('memory.empty') }}</template>
+        <template v-else>{{ t(projectId ? 'memory.projectEmpty' : 'memory.empty') }}</template>
       </div>
       <form class="memory-request" @submit.prevent="send">
         <label class="memory-label" :for="inputId">{{ t('memory.adjust') }}</label>
@@ -213,6 +234,15 @@ async function send() {
   </section>
 </template>
 <style scoped>
+.project-memory {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.project-memory .memory-body {
+  max-height: 38dvh;
+}
 .memory-settings {
   align-content: start;
 }

@@ -108,8 +108,9 @@ test('Core persists scoped conversation projects and applies ordered directory c
   await withIsolatedDatabase(async (pool) => {
     const connection = await pool.getConnection();
     try {
-      // Directory deletion also pauses tasks bound to the removed chat.
+      // Project deletion clears scoped memory as well as updating the directory.
       await CORE_MYSQL_MIGRATIONS[0].up(connection);
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 84)!.up(connection);
       await seedOwners(connection);
     } finally {
       connection.release();

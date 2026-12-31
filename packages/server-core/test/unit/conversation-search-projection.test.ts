@@ -116,10 +116,13 @@ describe('hosted execution search projection', () => {
           // Unbinding invalidates all old progress before a new cursor can be issued.
           bound = false;
           return {
-            summary: '',
-            progressId: 'new-progress',
-            recallId: 'e14557be-5891-4303-87ae-f23874631cfa',
-            consumedMemoryVersion: 0
+            projectContext: { name: 'Pine' },
+            memory: {
+              summary: '',
+              progressId: 'new-progress',
+              recallId: 'e14557be-5891-4303-87ae-f23874631cfa',
+              consumedMemoryVersion: 0
+            }
           };
         }
       },
@@ -127,6 +130,7 @@ describe('hosted execution search projection', () => {
       identifiers,
       undefined
     );
+    expect(preparedExecution.projectContext).toEqual({ name: 'Pine' });
     expect(preparedExecution.memory?.progressId).toBe('new-progress');
     expect(preparedExecution.dispatchHints?.personalAgentRevision).toBeUndefined();
   });

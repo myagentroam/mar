@@ -271,6 +271,8 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await entries.updateConversation(1, 'a', 'origin', { pinned: true }, 4, 'first');
     expect(await directory.allowedConversationCleanup('a', cleanupTargets)).toEqual([]);
     await entries.updateConversation(1, 'a', 'origin', { pinned: false }, 5, 'first');
+    // Personal-only evidence retains exact historical excerpts after a move.
+    await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 6, 'first');
     const prep = await runtime.prepare(1, origin);
     await reportAssistant(2);
     expect(await memory.store.pendingSources(Date.now() + 1)).toEqual([]);
@@ -314,7 +316,8 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     await runtime.report('a', change);
     await runtime.learn(source, 'model', memory.signal, 'low');
     expect(calls).toEqual(['submit_cues', 'edit_items', 'edit_items', 'finish_profile']);
-    await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 4, 'first');
+    await entries.updateConversation(1, 'a', 'origin', { projectId: 'project' }, 7, 'first');
+    await entries.updateConversation(1, 'a', 'origin', { projectId: null }, 8, 'first');
     await projects.deleteProject(1, 'project', 5);
     const second = await runtime.prepare(1, { nodeId: 'b', conversationId: 'new' });
     expect(second?.summary).toBe('# Working style\n- Private summary');
@@ -363,7 +366,16 @@ test('Server SDK: learn, recall across nodes, revise, and remove source without 
     const snapshot = await memory.store.read(1);
     const ranked = await memory.store.index(1);
     const candidates = await memory.store.bodies(1, ranked);
-    const next = { ...source, position: '#start:next', upper: 'last' };
+    const moved = (await runtime.prepare(1, origin))!;
+    expect(moved.progressId).not.toBe(source.progressId);
+    change.memory.progressId = moved.progressId;
+    change.memory.recallId = moved.recallId;
+    const next = {
+      ...source,
+      progressId: moved.progressId,
+      position: '#start:next',
+      upper: 'last'
+    };
     await runtime.report('a', {
       ...change,
       version: 3,
@@ -867,6 +879,163 @@ test('work signals: durable early event, producer identity, cancellation, and on
   } finally {
     await service.close();
     await restart.close();
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('Project memory: mixed learning, scoped recall, move and deletion', async () => {
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-scope-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    await prepareMysqlDatabase(pool);
+    await new MysqlServerDatabase(pool).initialize();
+    await pool.query(
+      `INSERT INTO conversation_directory (user_id,node_id,conversation_id,template_id,template_name,title,title_source,created_at,last_activity_at,updated_at,source_version,directory_version) VALUES (1,'a','origin','first','A','test','AUTO',1,1,1,1,1),(1,'a','other','first','A','other','AUTO',1,1,1,1,1)`
+    );
+    const projects = new ConversationProjectStore(pool),
+      entries = new ConversationEntryStore(pool, removeMemorySource);
+    for (const id of ['pine', 'oak'])
+      await projects.createProject(1, { id, name: id, createdAt: 1 });
+    const move = (id: string, projectId: string) =>
+      entries.updateConversation(1, 'a', id, { projectId }, 3, 'first');
+    await move('origin', 'pine');
+    await move('other', 'oak');
+    const service = new MemoryService(pool, randomBytes(32), {} as never);
+    const s = { nodeId: 'a', conversationId: 'origin' };
+    const runtime = new MemoryRuntime(service, {
+      read: async () => ({
+        messages: [{ id: 'msg', role: 'user', time: 2, text: 'Brief answers. Pine uses quartz.' }],
+        position: 'end'
+      })
+    });
+    expect(await runtime.prepareContext(1, s)).toEqual({ projectContext: { name: 'pine' } });
+    await service.configure({ enabled: true, modelId: 'model', reasoningEffort: 'low' });
+    const before = await runtime.prepare(1, s);
+    await runtime.report('a', {
+      kind: 'memory',
+      conversationId: 'origin',
+      userId: 1,
+      templateId: 'first',
+      version: 1,
+      memory: { progressId: before!.progressId, recallId: before!.recallId, clientMessageId: 'end' }
+    });
+    const group = (content: string) => ({
+      cues: [{ content, keywords: ['sample'], messages: [1], updateSummary: true }],
+      retire: []
+    });
+    const calls = [
+      ['submit_cues', { personal: group('Brief answers'), project: group('Use quartz') }],
+      ['edit_items', { section: 'communication', items: ['Brief answers'], replace: [] }],
+      ['finish_profile', {}],
+      ['edit_items', { section: 'decisions', items: ['Use quartz'], replace: [] }],
+      ['finish_profile', {}]
+    ] as const;
+    let step = 0;
+    const fake = new MemoryDreaming({
+      generate: async () => {
+        const [name, args] = calls[step++]!;
+        return { toolCalls: [{ name, arguments: args }] } as never;
+      }
+    });
+    service.dream.learn = fake.learn.bind(fake);
+    const [source] = await service.store.pendingSources(Date.now() + 10);
+    expect(await runtime.learn(source!, 'model', service.signal, 'low')).toBe(true);
+    const first = await runtime.prepareContext(1, s);
+    expect(first.projectContext).toEqual({
+      name: 'pine',
+      summary: '# Key decisions\n- Use quartz'
+    });
+    expect(first.memory?.summary).toContain('Brief answers');
+    const other = await runtime.prepareContext(1, { ...s, conversationId: 'other' });
+    expect(other.projectContext).toEqual({ name: 'oak', summary: '' });
+    const recall = (recallId: string) => runtime.recall('a', { recallId, keywords: ['sample'] });
+    expect(JSON.stringify(await recall(other.memory!.recallId))).not.toContain('quartz');
+    expect(JSON.stringify(await recall(first.memory!.recallId))).toContain('quartz');
+    await expect(service.snapshot(2, 'pine')).rejects.toThrow('CONVERSATION_PROJECT_NOT_FOUND');
+    const personal = await service.store.read(1);
+    const saved = await service.store.readProject(1, 'pine');
+    await expect(
+      service.store.commit(1, personal, '# About me\n- Replacement', service.signal, async (db) => {
+        await service.store.writeProject(db, 1, saved, '# Key decisions\n- Replacement');
+        throw new Error('abort batch');
+      })
+    ).rejects.toThrow('abort batch');
+    expect(await service.store.readProject(1, 'pine')).toEqual(saved);
+    expect(await service.store.read(1)).toEqual(personal);
+    // Interleave a move and a change to the old project immediately after binding the source.
+    const prepareSource = service.store.prepareSource.bind(service.store);
+    service.store.prepareSource = async (...args) => {
+      const bound = await prepareSource(...args);
+      await move('origin', 'oak');
+      await service.store.commitProject(1, saved, '# Key decisions\n- After move', service.signal);
+      return bound;
+    };
+    const inFlight = await runtime.prepareContext(1, s);
+    service.store.prepareSource = prepareSource;
+    expect(inFlight.projectContext).toEqual(first.projectContext);
+    expect((await runtime.prepareContext(1, s)).projectContext).toEqual(other.projectContext);
+    await expect(recall(first.memory!.recallId)).rejects.toThrow('MEMORY_DISABLED');
+    await move('origin', 'pine');
+    expect((await service.snapshot(1, 'pine')).revision).toBe(2);
+    await expect(service.revise(1, 0, 'stale', 'pine')).rejects.toThrow('MEMORY_CONFLICT');
+    expect(await service.store.index(1, 'pine')).toHaveLength(1);
+    await projects.deleteProject(1, 'pine', 9);
+    expect(await service.store.index(1, 'pine')).toHaveLength(0);
+    expect(await service.store.index(1)).toHaveLength(1);
+    const ungrouped = await runtime.prepareContext(1, s);
+    expect(ungrouped.projectContext).toBeUndefined();
+    await move('origin', 'oak');
+    await expect(recall(ungrouped.memory!.recallId)).rejects.toThrow('MEMORY_DISABLED');
+    await expect(service.snapshot(1, 'pine')).rejects.toThrow('CONVERSATION_PROJECT_NOT_FOUND');
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
+test('Core v84 preflights both memory tables and resumes after the first ALTER', async () => {
+  const target = resolvePlaywrightTestDatabase(
+    `${process.env['MAR_TEST_RUN_ID']}-project-upgrade-${randomUUID()}`
+  );
+  await createPlaywrightTestDatabase(target);
+  const pool = mysql.createPool(target.databaseUrl);
+  try {
+    const connection = await pool.getConnection();
+    try {
+      const migration = CORE_MYSQL_MIGRATIONS.find((step) => step.version === 84)!;
+      await connection.query(CORE_MYSQL_SCHEMA_V64.conversation_projects!);
+      await connection.query(CORE_MYSQL_SCHEMA_V64.conversation_memory_cues!);
+      await connection.query(
+        "INSERT INTO conversation_projects(id,owner_user_id,name,created_at) VALUES ('p',1,'Pine',1)"
+      );
+      await connection.query('ALTER TABLE conversation_memory_cues ADD COLUMN unexpected INT');
+      await expect(migration.up(connection)).rejects.toThrow('SERVER_DATABASE_SCHEMA_MISMATCH');
+      expect(
+        (
+          await connection.query("SHOW COLUMNS FROM conversation_projects LIKE 'memory_revision'")
+        )[0]
+      ).toHaveLength(0);
+      await connection.query('ALTER TABLE conversation_memory_cues DROP COLUMN unexpected');
+      await connection.query(
+        'ALTER TABLE conversation_projects ADD COLUMN memory_revision bigint unsigned NOT NULL DEFAULT 0, ADD COLUMN memory_summary blob'
+      );
+      await migration.up(connection);
+      await migration.up(connection);
+      expect(
+        (
+          await connection.query(
+            'SELECT name,memory_revision,memory_summary FROM conversation_projects'
+          )
+        )[0]
+      ).toEqual([{ name: 'Pine', memory_revision: 0, memory_summary: null }]);
+    } finally {
+      connection.release();
+    }
+  } finally {
     await pool.end();
     await dropPlaywrightTestDatabase(target);
   }

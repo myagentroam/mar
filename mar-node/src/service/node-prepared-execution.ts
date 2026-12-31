@@ -26,6 +26,7 @@ export function projectPreparedExecution(
     __queueSource: _queueSource,
     __temporarySecrets: _temporarySecrets,
     __hostedProcess: _process,
+    __projectContext: _projectContext,
     __memory: _memory,
     __personalAgentRevision: _personalAgentRevision,
     __consumedMemoryVersion: _consumedMemoryVersion,
@@ -120,6 +121,9 @@ export function projectPreparedExecution(
               gitConfiguration: prepared.gitConfiguration
             }
           }
+        : {}),
+      ...(operation === 'conversation.runtime.message' && prepared?.projectContext
+        ? { __projectContext: prepared.projectContext }
         : {}),
       ...(operation === 'conversation.runtime.message' && prepared?.memory
         ? { __memory: prepared.memory }

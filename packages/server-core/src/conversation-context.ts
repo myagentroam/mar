@@ -28,7 +28,7 @@ export interface ConversationContextDependencies extends ConversationProcessReso
     userId: number,
     target: { nodeId: string; conversationId: string }
   ) => Promise<number | undefined>;
-  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
+  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepareContext'];
   readonly searchBackendAvailable?: () => boolean;
   readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
@@ -205,7 +205,9 @@ export async function prepareConversationMessageContext(
   }
   // Bind last: a role change invalidates earlier memory progress, but a cursor created
   // after unbinding must never be paired with the previous assistant's tool grant.
-  const memory = await input.prepareMemory?.(actor.userId, identifiers).catch(() => undefined);
+  const { memory, projectContext } =
+    (await input.prepareMemory?.(actor.userId, identifiers).catch(() => undefined)) ?? {};
+  if (projectContext) preparedExecution.projectContext = projectContext;
   const personalAgentRevision = await input.personalAgentRevision?.(actor.userId, identifiers);
   if (personalAgentRevision !== undefined)
     preparedExecution.dispatchHints = { ...preparedExecution.dispatchHints, personalAgentRevision };

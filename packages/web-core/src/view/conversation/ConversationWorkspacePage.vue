@@ -106,6 +106,12 @@ import ConversationEntryPage from '../../view/conversation/ConversationEntryPage
 import { useConversationFilePages } from '../../service/conversation-file-pages.js';
 import ConversationFileTree from './ConversationFileTree.vue';
 import { createConversationEntryService } from '../../service/conversation-entry-service.js';
+import { MarDialog } from '@myagentroam/mar-ui/dialog';
+import {
+  mountMobileDialogReturn,
+  unmountMobileDialogReturn
+} from '../../service/mobile-dialog-return-service.js';
+import MemorySettings from '../settings/MemorySettings.vue';
 import PersonalAgentSettingsDialog from './PersonalAgentSettingsDialog.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import ConversationFileWindow from './ConversationFileWindow.vue';
@@ -1140,6 +1146,16 @@ async function moveConversationToProject(
   }
 }
 
+const memoryProjectId = ref<string>();
+const memoryProject = computed(() =>
+  props.workspace.projects.value.find((p) => p.id === memoryProjectId.value)
+);
+watch(
+  () => memoryProjectId.value && props.workspace.isProjectDeleted(memoryProjectId.value),
+  (deleted) => {
+    if (deleted) memoryProjectId.value = undefined;
+  }
+);
 async function renameProject(project: ConversationProject): Promise<void> {
   const name = await promptProjectName(
     translate('conversations.projectNamePrompt'),
@@ -2295,6 +2311,11 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                               }}</MarDropdownItem
                             ></template
                           >
+                          <MarDropdownItem @click="memoryProjectId = section.project!.id">
+                            <MarIcon name="document" />{{
+                              translate('conversations.projectMemory')
+                            }}
+                          </MarDropdownItem>
                           <MarDropdownItem @click="renameProject(section.project!)">
                             <MarIcon name="edit" />{{ translate('conversations.renameProject') }}
                           </MarDropdownItem>
@@ -2925,6 +2946,18 @@ const timeline = computed<WindowTimeline | undefined>(() => {
         @open-source="openChangeSourceFile"
         @error="showMessage(conversationErrorMessage($event), 'error', $event)"
       />
+      <MarDialog
+        v-if="memoryProject"
+        :key="memoryProject.id"
+        :model-value="true"
+        :title="translate('conversations.projectMemoryTitle', { name: memoryProject.name })"
+        width="min(660px, calc(100vw - 32px))"
+        @vue:mounted="mountMobileDialogReturn"
+        @vue:before-unmount="unmountMobileDialogReturn"
+        @close="memoryProjectId = undefined"
+      >
+        <MemorySettings :project-id="memoryProject.id" :request="request" />
+      </MarDialog>
       <PersonalAgentSettingsDialog
         v-if="settingsTarget && assistantBinding?.bound && assistantBinding.autoPreferenceSupported"
         :key="assistantBinding.revision + ':' + assistantBinding.autoRevision"

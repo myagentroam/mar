@@ -1,5 +1,6 @@
 import { MemoryError, memorySkipReason } from './memory-error.js';
 import {
+  conversationProjectSchema,
   memoryConfigurationSchema as config,
   resolveMarAgentDefaultReasoningEffort
 } from '@myagentroam/protocol';
@@ -73,8 +74,8 @@ export class MemoryService {
               : undefined,
           ms
         ),
-      async (user, terms, signal, excluded) => {
-        const index = await this.store.index(user);
+      async (user, terms, signal, excluded, projectId) => {
+        const index = await this.store.index(user, projectId);
         signal.throwIfAborted();
         // Pending changes are not visible in the store until commit. Exclude stale
         // rows before ranking, then decrypt only the most relevant candidates.
@@ -108,15 +109,16 @@ export class MemoryService {
       this.personal.delete(user);
     }
   }
-  async snapshot(user: number) {
+  async snapshot(user: number, projectId?: string) {
     const signal = this.userSignal(user);
     const [data, cfg] = await Promise.all([this.store.read(user), this.configuration()]);
+    const scope = projectId ? await this.store.readProject(user, projectId) : data;
     signal.throwIfAborted();
     return {
       personalEnabled: data.personalEnabled,
-      revision: data.revision,
+      revision: scope.revision,
       systemEnabled: cfg.enabled,
-      summary: cfg.enabled && data.personalEnabled ? data.summary : ''
+      summary: cfg.enabled && data.personalEnabled ? scope.summary : ''
     };
   }
   async configuration() {
@@ -146,7 +148,7 @@ export class MemoryService {
       retries: this.retries
     });
   }
-  async revise(user: number, revision: number, request: string) {
+  async revise(user: number, revision: number, request: string, projectId?: string) {
     const started = performance.now();
     const owner = this.userSignal(user);
     const signal = AbortSignal.any([owner, AbortSignal.timeout(memoryTaskTimeoutMs)]);
@@ -155,16 +157,20 @@ export class MemoryService {
       if (!cfg.enabled || !cfg.modelId) throw new MemoryError('MEMORY_DISABLED');
       const before = await this.store.read(user);
       if (!before.personalEnabled) throw new MemoryError('MEMORY_DISABLED');
-      if (before.revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
+      const project = projectId ? await this.store.readProject(user, projectId) : undefined;
+      if ((project ?? before).revision !== revision) throw new MemoryError('MEMORY_CONFLICT');
       const next = await this.dream.revise(
         user,
         cfg.modelId,
         signal,
-        before.summary,
+        (project ?? before).summary,
         request,
-        cfg.reasoningEffort
+        cfg.reasoningEffort,
+        project
       );
-      const result = await this.store.commit(user, before, next, signal);
+      const result = project
+        ? await this.store.commitProject(user, project, next, signal)
+        : await this.store.commit(user, before, next, signal);
       this.status?.record('memoryManual', 'success', undefined, performance.now() - started);
       return {
         personalEnabled: result.personalEnabled,
@@ -206,6 +212,8 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
   }
   function failure(reply: FastifyReply, error: unknown) {
     const code = error instanceof MemoryError ? error.code : '';
+    if (code === 'CONVERSATION_PROJECT_NOT_FOUND')
+      return sendError(reply, 404, code, { message: 'Project not found.' });
     if (code === 'MEMORY_CONFLICT')
       return sendError(reply, 409, code, {
         message: 'The memory summary changed. Reload before submitting.'
@@ -291,6 +299,37 @@ export function registerMemoryRoutes(input: MemoryRouteOptions) {
       };
     } catch (e) {
       return failure(res, e);
+    }
+  });
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/api/conversation-projects/:projectId/memory',
+    bodyLimit: 32768,
+    async handler(req, res) {
+      const user = actor(req, res);
+      if (!user) return;
+      const params = z
+        .object({ projectId: conversationProjectSchema.shape.id })
+        .safeParse(req.params);
+      if (!params.success) return sendError(res, 400, 'MEMORY_INVALID');
+      const { projectId } = params.data;
+      try {
+        if (req.method === 'GET' || req.method === 'HEAD')
+          return await memory.snapshot(user.userId, projectId);
+        const parsed = change.safeParse(req.body);
+        if (!parsed.success) return sendError(res, 400, 'MEMORY_INVALID');
+        return {
+          ...(await memory.revise(
+            user.userId,
+            parsed.data.revision,
+            parsed.data.request,
+            projectId
+          )),
+          systemEnabled: true
+        };
+      } catch (e) {
+        return failure(res, e);
+      }
     }
   });
   return memory;

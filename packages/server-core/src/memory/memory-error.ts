@@ -2,7 +2,11 @@
 export class MemoryError extends Error {
   constructor(
     readonly code:
-      'MEMORY_CONFLICT' | 'MEMORY_DISABLED' | 'MEMORY_MODEL_FORBIDDEN' | 'MEMORY_MODEL_UNAVAILABLE'
+      | 'CONVERSATION_PROJECT_NOT_FOUND'
+      | 'MEMORY_CONFLICT'
+      | 'MEMORY_DISABLED'
+      | 'MEMORY_MODEL_FORBIDDEN'
+      | 'MEMORY_MODEL_UNAVAILABLE'
   ) {
     super(code);
     this.name = 'MemoryError';

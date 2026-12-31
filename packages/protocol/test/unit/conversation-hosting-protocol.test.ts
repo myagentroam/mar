@@ -1537,3 +1537,11 @@ it('keeps colon-bearing admission and evidence IDs distinct in memory continuati
   });
   expect(parseMemoryPart('#start:client:1')).toBeUndefined();
 });
+
+it('strips future project context fields and validates known fields', () => {
+  const projectContext = { name: 'Example', summary: 'Facts' };
+  expect(
+    preparedExecutionSchema.parse({ projectContext: { ...projectContext, future: true } })
+  ).toEqual({ projectContext });
+  expect(preparedExecutionSchema.safeParse({ projectContext: { name: 123 } }).success).toBe(false);
+});

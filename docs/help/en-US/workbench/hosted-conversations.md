@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-28
+lastUpdated: 2026-12-31
 ---
 
 # Choose an Environment and Start a Chat
@@ -162,7 +162,7 @@ You can also ask to follow a running task once or cancel the follow-up without s
 
 **Remote commands and copies require permission to use each target Node.** Specify the Node, command or source and destination, and absolute remote paths. No workspace is required. Commands run as the Node service account with your applicable environment variables and personal Git credentials. Files can move between the chat environment and a Node or between Nodes. Copies can overwrite existing files. Confirm the destination first. If disconnected, check the result before trying again.
 
-The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal memory. Removing the role resumes learning from new messages only.
+The assistant can read existing personal memory according to your settings. Messages sent while it is your assistant do not contribute to personal or project memory. Removing the role resumes learning from new messages only.
 
 ## Review and update personal memory
 
@@ -170,9 +170,9 @@ In **Settings → Memory**, **Use personal memory** is at the top and is on by d
 
 When both switches are on, the server sends new conversation text and existing memory to the configured model. Automatic processing is scheduled after five minutes without another completed reply in that conversation. To update the summary sooner, follow the manual steps below.
 
-Each batch uses one call to extract notes and a second only if the summary needs review. A manual change uses one call. Each call counts toward **Usage statistics → Memory processing**. The server encrypts summaries and retrieval notes at rest, but stores search terms in plain text. Keep passwords and keys out of your messages.
+Each batch extracts notes, then updates personal and project summaries as needed. Both automatic processing and manual edits can make several model calls. Each counts toward **Usage statistics → Memory processing**. Summaries and notes are encrypted at rest, but search terms are stored in plain text. Keep passwords and keys out of your messages.
 
-Conversations under the same account can use the summary across projects, environments, and Nodes. They can also reference past messages you still have permission to read. If a conversation is deleted, access changes, or a Node is offline, the Agent may still recall details from notes already saved to your account. These recollections aren’t quotations. Verify important details independently. Moving a conversation or rolling back history doesn’t reset the summary either.
+Conversations under the same account can use personal memory across projects, environments, and Nodes. They can also reference past messages you still have permission to read. If a conversation is deleted, access changes, or a Node is offline, the Agent may still recall details from notes already saved to your account. These recollections aren’t quotations. Verify important details independently. Moving a conversation or rolling back history doesn’t reset the summary either.
 
 Open **Settings → Memory**, read the summary, enter a request such as “Forget my previous travel plans,” and select the paper plane. Check the updated summary. This changes only the summary, not existing retrieval notes or the original conversations. If the summary changed in the meantime, review it before sending again. If the model is unavailable or access is denied, the summary stays intact. Contact your administrator. If the outcome is uncertain, reopen the page to check before retrying.
 
@@ -213,7 +213,7 @@ On desktop, history is on the left, messages in the center, and related files on
 
 ## Organize conversations in projects
 
-A project is a private group that syncs across your devices. Conversations in it don’t share messages, files, or instructions. A conversation can belong to one project at a time.
+A project is a private group that syncs across your devices. A chat can belong to one project at a time. Files and instructions aren’t shared. The Agent sees the project name even when memory is off.
 
 1. Select **New project** (board with a plus) beside **Projects**. Enter a name and select **Create**. New projects start collapsed. Select a project name to expand it.
 2. Hover over the project row or focus it with the keyboard to reveal **New chat** and **…**. Both are always visible on touchscreens. Select the **New chat** bubble with a plus on the project row to start a conversation there. The **New chat** button beside **Chats** starts one outside any project. In both cases, send the first message to create the conversation.
@@ -225,9 +225,15 @@ Projects appear above chats outside projects. Collapse the section to reach conv
 
 To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
-**Delete project** removes the group only. Its conversations return to the list below the projects and keep their pins.
+**Delete project** permanently removes the group and its project memory. Chats return to the list below the projects and keep their pins.
 
 If the project was deleted, look under **Chats** for the conversation. If it hasn’t been created yet, your draft is still available. In chat history, select **New chat** next to another project or **Chats** to continue editing. If the creation result is still unconfirmed, retry the original request first.
+
+### Review and update project memory
+
+Select **… → Project memory** next to the project. If the summary is hidden, check [personal memory settings](#review-and-update-personal-memory). When enabled, chats use personal memory and the current project’s memory, not other projects’ memories. For example, “I manage Pine, code SL-27” may become personal memory, while Pine’s search design belongs in project memory. Moving a chat changes the context for future requests without moving saved memories or erasing chat history.
+
+Enter a correction below the summary, send it, and check the result. If the summary changed or you’re unsure whether the update succeeded, reopen it before resending. Editing a summary doesn’t remove recall notes.
 
 ## Titles, pinning, and deletion
 

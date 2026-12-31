@@ -1,3 +1,4 @@
+import { removeMemorySource } from './memory/memory-store.js';
 import { QUICK_OPEN_SCORE, type ConversationDirectoryItem } from '@myagentroam/protocol';
 import type { Pool, PoolConnection } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
@@ -292,6 +293,8 @@ export async function updateLockedConversation(
         conversationId
       ]
     );
+  if (projectId !== current.item.projectId)
+    await removeMemorySource(connection, { userId, nodeId, conversationId });
   const item: Conversation = {
     id: current.item.id,
     nodeId,

@@ -11,6 +11,7 @@ import {
   conversationApprovalDecisionSchema,
   conversationAutomationSchema,
   type ConversationAutomation,
+  projectContextSchema,
   preparedMemorySchema,
   memoryReadSchema
 } from '@myagentroam/protocol';
@@ -1644,6 +1645,7 @@ interface ConversationRequestPayload extends SnapshotContext {
   readonly consumedMemoryVersion?: number;
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly processResources?: HostedProcessResources;
+  readonly projectContext?: import('@myagentroam/protocol').ProjectContext;
   readonly personalInstructions?: string;
   readonly intelligentUi?: boolean;
   readonly browserUseEnabled?: boolean;
@@ -1681,6 +1683,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __marAgentConnectors,
     __browserUseEnabled,
     __searchBackendAvailable,
+    __projectContext,
     __memory,
     __workWake,
     __personalAgentRevision,
@@ -1747,6 +1750,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     ...(typeof __consumedMemoryVersion === 'number'
       ? { consumedMemoryVersion: __consumedMemoryVersion }
       : {}),
+    ...(__projectContext ? { projectContext: projectContextSchema.parse(__projectContext) } : {}),
     ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),

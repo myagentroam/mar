@@ -1,3 +1,4 @@
+import { clearProjectMemory } from './memory/memory-store.js';
 import type { Pool } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
 import {
@@ -112,6 +113,7 @@ export class ConversationProjectStore {
     await withMysqlTransaction(this.pool, async (connection) => {
       const project = await lockProject(connection, userId, projectId);
       if (project === null) throw new Error('CONVERSATION_PROJECT_NOT_FOUND');
+      await clearProjectMemory(connection, userId, projectId);
       await connection.execute(
         `UPDATE conversation_directory
          SET project_id=NULL,directory_version=directory_version+1,updated_at=?

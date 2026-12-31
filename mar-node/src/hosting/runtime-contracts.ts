@@ -164,6 +164,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
   readonly memory?: import('@myagentroam/protocol').PreparedMemory;
   readonly guaranteedCommands?: Readonly<Record<string, string>>;
   readonly executionEnvironment?: Readonly<Record<string, string>>;
+  readonly projectContext?: import('@myagentroam/protocol').ProjectContext;
   readonly personalInstructions?: string;
   readonly conversationPreferences?: string;
   readonly intelligentUi?: boolean;

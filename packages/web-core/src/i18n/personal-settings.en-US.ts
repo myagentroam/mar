@@ -1,5 +1,10 @@
 export const personalSettingsEnUS = {
   memory: {
+    projectHint:
+      'View and update this project’s summary here. Chats in this project can also update your personal memory.',
+    projectDisabled: 'Turn on personal memory in Settings → Memory to use project memory.',
+    projectEmpty: 'No project summary yet. Add context, guidelines, or decisions below.',
+
     personal: 'Use personal memory',
     personalOn: 'Use saved memory in conversations and remember new preferences and details.',
     personalOff: 'Your memory is saved but won’t be used or updated.',

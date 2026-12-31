@@ -380,6 +380,7 @@ export class ConversationRuns {
       readonly searchBackendAvailable?: boolean;
       readonly memory?: import('@myagentroam/protocol').PreparedMemory;
       readonly processResources?: HostedProcessResources;
+      readonly projectContext?: import('@myagentroam/protocol').ProjectContext;
       readonly personalInstructions?: string;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
@@ -672,6 +673,7 @@ export class ConversationRuns {
         ...(payload.memory
           ? { memory: payload.memory, memoryRecall: this.options.memoryRecall }
           : {}),
+        ...(payload.projectContext ? { projectContext: payload.projectContext } : {}),
         ...(payload.personalInstructions
           ? { personalInstructions: payload.personalInstructions }
           : {}),

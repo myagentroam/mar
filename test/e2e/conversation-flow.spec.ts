@@ -819,6 +819,12 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     await expect
       .poll(() => readJson(adminContext, '/api/memory'), { timeout: 45_000, intervals: [1000] })
       .toMatchObject({ summary: '# 工作与协作\n- Hosted memory fixture', revision: 1 });
+    const projectMemoryPath = `/api/conversation-projects/${project.id}/memory`;
+    expect(await readJson(adminContext, projectMemoryPath)).toMatchObject({
+      summary: '# 关键决策\n- Project decision fixture',
+      revision: 1
+    });
+    expect((await member.context.get(projectMemoryPath)).status()).toBe(404);
     expect(await readJson(member.context, '/api/memory')).toMatchObject({
       summary: '',
       revision: 0
@@ -827,6 +833,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
       "SELECT user_id FROM model_usage_records WHERE purpose='memory'"
     );
     expect(memoryUsage.map((row) => Number(row['user_id']))).toEqual([
+      adminUserId,
+      adminUserId,
       adminUserId,
       adminUserId,
       adminUserId
@@ -965,6 +973,8 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     );
     expect(afterEdit).toContain('PRIVATE_INBOX_TWO');
     expect(afterEdit).toContain('Hosted memory fixture');
+    expect(afterEdit).toContain('Project decision fixture');
+    expect(afterEdit).toContain('Research');
     expect(afterEdit).toMatch(/mar.node.conversation.account.{0,180}\(none\)/);
     await rm(prefsPath);
     expect(
@@ -1123,6 +1133,13 @@ test('Real Server and Node cover template publication, user isolation, Run-bound
     });
     expect((await member.context.get(grouped)).ok()).toBe(false);
     await writeJson(admin, 'PATCH', address, { title: 'Pinned offline', pinned: true });
+    const snapshot = await readJson<{ revision: number }>(adminContext, projectMemoryPath);
+    const removed = await admin.context.delete(projectMemoryPath, {
+      headers: { 'x-csrf-token': admin.csrfToken },
+      data: { revision: snapshot.revision }
+    });
+    expect(removed.status()).toBe(404);
+    expect(await readJson(adminContext, projectMemoryPath)).toEqual(snapshot);
     await writeNoContent(admin, 'DELETE', `/api/conversation-projects/${project.id}`, {});
     expect(await readJson(admin.context, '/api/conversations?scope=ungrouped')).toMatchObject({
       items: [

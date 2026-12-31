@@ -169,7 +169,7 @@ interface ConversationRouteDependencies extends ConversationProcessResources {
   readonly htmlPreviewOrigin?: { read(): Promise<string> };
   readonly directory: ConversationDirectory;
   readonly searchBackendAvailable?: () => boolean;
-  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepare'];
+  readonly prepareMemory?: import('./memory/memory-runtime.js').MemoryRuntime['prepareContext'];
   readonly conversationInstructions?: (userId: number) => Promise<string>;
   readonly intelligentUiEnabled?: (userId: number) => Promise<boolean>;
   readonly app: FastifyInstance;

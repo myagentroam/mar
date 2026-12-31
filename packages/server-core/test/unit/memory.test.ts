@@ -142,6 +142,23 @@ describe('Personal memory', () => {
     expect(text.slice(range!.start - 24000, range!.end - 24000)).toContain('C++');
     expect(range!.end - range!.start).toBeLessThanOrEqual(1200);
   });
+  it('keeps all adjacent cited sentences regardless of citation order and never quotes only part of a condition', () => {
+    const messages = ['Only in staging. ', 'Enable GC. ', 'Never in production.'].map(
+      (text, i) => ({ ...batch.messages[0]!, text, offset: [120, 137, 148][i]! })
+    );
+    const locate = (indices: number[]) =>
+      resolveDream(
+        { ...empty, cues: [{ ...add, messages: indices }] },
+        { ...batch, remaining: 1, messages }
+      ).create[0];
+    expect(locate([2, 1])).toMatchObject({
+      messages: ['m'],
+      ranges: [{ id: 'm', start: 120, end: 148 }]
+    });
+    expect(locate([1, 3])?.ranges).toBeNull();
+    messages[1]!.text = 'x'.repeat(1200);
+    expect(locate([1, 2])?.ranges).toBeNull();
+  });
   it('resolves batch-local references without trusting model IDs or counting duplicate retirements', () => {
     expect(resolveDream({ ...empty, cues: [add], retire: [1] }, batch)).toMatchObject({
       retire: ['a'],
@@ -589,6 +606,7 @@ it('recalls user-owned cues when the source is inaccessible without leaking its 
     modelId: 'm',
     reasoningEffort: 'low'
   });
+  vi.spyOn(memory.store, 'currentSource').mockResolvedValue(true);
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
     progressId: 'p',
     consumedMemoryVersion: 0
@@ -629,6 +647,7 @@ it('falls back to the cue for legacy long prefixes or incomplete located evidenc
     modelId: 'm',
     reasoningEffort: 'low'
   });
+  vi.spyOn(memory.store, 'currentSource').mockResolvedValue(true);
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
     progressId: 'p',
     consumedMemoryVersion: 0
@@ -729,6 +748,7 @@ it.each(['disable', 'settle', 'expire', 'during index', 'during source read'])(
       summary: '',
       revision: 0
     });
+    vi.spyOn(memory.store, 'currentSource').mockResolvedValue(true);
     vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
       progressId: 'p',
       consumedMemoryVersion: 0
@@ -846,6 +866,7 @@ it('shares one recall budget across distinct source messages and whole fallback 
     modelId: 'm',
     reasoningEffort: 'low'
   });
+  vi.spyOn(memory.store, 'currentSource').mockResolvedValue(true);
   vi.spyOn(memory.store, 'prepareSource').mockResolvedValue({
     progressId: 'p',
     consumedMemoryVersion: 0
@@ -1874,4 +1895,51 @@ it('rejects a new duplicate even when two other sections already share that fact
     )
   ).toBeNull();
   expect(generate.mock.calls[2]![2].system).toContain('MEMORY_PROFILE_DUPLICATE');
+});
+
+it('splits shared evidence in one extraction without exposing project excerpts in personal recall', async () => {
+  const generate = vi
+    .fn()
+    .mockResolvedValueOnce({
+      toolCalls: [
+        {
+          name: 'submit_cues',
+          arguments: {
+            personal: { cues: [add], retire: [] },
+            project: {
+              cues: [{ ...add, content: 'Use GC here', messages: [2], updateSummary: true }],
+              retire: []
+            }
+          }
+        }
+      ]
+    })
+    .mockResolvedValueOnce({
+      toolCalls: [
+        {
+          name: 'edit_items',
+          arguments: { section: 'decisions', replace: [], items: ['Use GC here'] }
+        }
+      ]
+    })
+    .mockResolvedValueOnce({ toolCalls: [{ name: 'finish_profile', arguments: {} }] });
+  const result = await new MemoryDreaming({ generate }).learn(
+    1,
+    'model',
+    new AbortController().signal,
+    '',
+    {
+      ...batch,
+      messages: [{ id: 'm', time: 1, role: 'user', text: 'Keep it short. Use GC here.' }],
+      remaining: 5
+    },
+    null,
+    { id: 'p', name: 'Project', summary: '', candidates: [], remaining: 5 }
+  );
+  expect(result.summary).toBeNull();
+  expect(result.create[0]?.ranges).toBeNull();
+  expect(result.project?.summary).toBe('# Key decisions\n- Use GC here');
+  expect(result.project?.create[0]?.messages).toEqual(['m']);
+  expect(result.project?.create[0]?.ranges).toEqual([{ id: 'm', start: 15, end: 27 }]);
+  expect(generate).toHaveBeenCalledTimes(3);
 });

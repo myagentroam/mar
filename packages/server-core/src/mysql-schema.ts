@@ -19,6 +19,7 @@ import releasedHistory from './released-history-v64.json' with { type: 'json' };
 
 // Physical keys are not installed. These logical links are still checked on every startup.
 const coreReferences = [
+  ['conversation_memory_cues', 'project_id', 'conversation_projects', 'id'],
   ['mini_app_policies', 'app_id', 'mini_apps', 'id'],
   ['mini_apps', 'owner_user_id', 'users', 'id'],
   ['mini_app_snapshots', 'app_id', 'mini_apps', 'id'],
@@ -200,6 +201,28 @@ function appDataSchema(version: number) {
   return version >= 80 ? base.replace('\n) ENGINE', ',\n  ' + expiryIndex + '\n) ENGINE') : base;
 }
 const groupingRevision = '`grouping_reviewed_revision` bigint unsigned DEFAULT NULL';
+const projectMemoryColumns = [
+  "`memory_revision` bigint unsigned NOT NULL DEFAULT '0'",
+  '`memory_summary` blob'
+];
+const cueProjectColumn =
+  '`project_id` varchar(160) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin DEFAULT NULL';
+const cueProjectIndex = 'KEY `memory_scope` (`user_id`,`project_id`)';
+const memoryAlterations = [
+  [
+    'conversation_projects',
+    'memory_revision',
+    'ALTER TABLE conversation_projects ADD COLUMN ' + projectMemoryColumns.join(', ADD COLUMN ')
+  ],
+  [
+    'conversation_memory_cues',
+    'project_id',
+    'ALTER TABLE conversation_memory_cues ADD COLUMN ' +
+      cueProjectColumn +
+      ', ADD ' +
+      cueProjectIndex
+  ]
+] as const;
 const addGroupingRevision = 'ALTER TABLE conversation_memory ADD COLUMN ' + groupingRevision;
 const addAccessBoundary = 'ALTER TABLE users ADD COLUMN ' + accessBoundary;
 const dropTemplateNameIndex =
@@ -214,6 +237,15 @@ const templatesWithoutNameIndex = baseline.conversation_templates.replace(
 function coreSchemaAt(version: number): MysqlSchema {
   const schema: MysqlSchema = {
     ...CORE_MYSQL_SCHEMA_V64,
+    ...(version >= 84 && {
+      conversation_projects: baseline.conversation_projects.replace(
+        '  PRIMARY KEY',
+        projectMemoryColumns.map((c) => '  ' + c + ',\n').join('') + '  PRIMARY KEY'
+      ),
+      conversation_memory_cues: baseline.conversation_memory_cues
+        .replace('  PRIMARY KEY', '  ' + cueProjectColumn + ',\n  PRIMARY KEY')
+        .replace('\n) ENGINE', ',\n  ' + cueProjectIndex + '\n) ENGINE')
+    }),
     ...(version >= 82 && collectionSchema),
     ...(version >= 65 && temporarySchema),
     ...(version >= 66 && miniAppMysqlSchema),
@@ -275,7 +307,7 @@ function coreSchemaAt(version: number): MysqlSchema {
 const addCreation =
   'ALTER TABLE mini_app_records ADD COLUMN `created_revision` bigint unsigned DEFAULT NULL';
 const fenceStore = 'RENAME TABLE mini_app_data TO mini_app_records';
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(83);
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(84);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -600,6 +632,28 @@ export const CORE_MYSQL_MIGRATIONS = [
       await validateMysqlSchema(connection, {
         mini_app_records: coreSchemaAt(83).mini_app_records!
       });
+    }
+  },
+  {
+    version: 84,
+    name: 'core_project_memory',
+    checksum: createHash('sha256').update(JSON.stringify(memoryAlterations)).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      // MySQL commits each ALTER independently. Validate both tables before changing either.
+      const pending: string[] = [];
+      for (const [table, column, sql] of memoryAlterations) {
+        const [rows] = await connection.query(
+          `SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='${table}' AND COLUMN_NAME='${column}'`
+        );
+        if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+        await validateMysqlSchema(connection, {
+          [table]: rows.length ? CORE_MYSQL_SCHEMA[table]! : baseline[table]
+        });
+        if (!rows.length) pending.push(sql);
+      }
+      for (const sql of pending) await connection.query(sql);
+      for (const [table] of memoryAlterations)
+        await validateMysqlSchema(connection, { [table]: CORE_MYSQL_SCHEMA[table]! });
     }
   }
 ] as const;

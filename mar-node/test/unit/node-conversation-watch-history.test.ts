@@ -742,9 +742,13 @@ describe('Node hosted conversation watch', () => {
       attachmentIds: [],
       __requestUserId: 7,
       __marAgentModels: [model],
+      __projectContext: { name: 'Forgery' },
       personalInstructions: 'Forged'
     };
     const operation = 'conversation.runtime.message';
+    expect(projectPreparedExecution(operation, body, undefined, undefined)).not.toHaveProperty(
+      '__projectContext'
+    );
     expect(projectPreparedExecution(operation, body, undefined, undefined)).not.toHaveProperty(
       'personalInstructions'
     );
@@ -760,12 +764,17 @@ describe('Node hosted conversation watch', () => {
       projectPreparedExecution(
         operation,
         body,
-        { personalInstructions: 'Account guidance', model: { catalog: [model] } },
+        {
+          projectContext: { name: 'Pine', summary: 'Private decision' },
+          personalInstructions: 'Account guidance',
+          model: { catalog: [model] }
+        },
         undefined
       )
     );
     const input = fixture.runtime.startRun.mock.calls[0]![0];
     expect(input).toMatchObject({
+      projectContext: { name: 'Pine', summary: 'Private decision' },
       personalInstructions: 'Account guidance',
       conversationPreferences: 'Prefer short examples',
       userPrompt: 'Discuss.',

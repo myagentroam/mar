@@ -1,5 +1,9 @@
 export const personalSettingsZhCN = {
   memory: {
+    projectHint: '这里仅显示和调整本项目的摘要。项目对话也可能更新个人记忆。',
+    projectDisabled: '请在「设置 → 记忆」开启个人记忆后使用项目记忆。',
+    projectEmpty: '暂无项目摘要。可在下方补充项目背景、约定或决策。',
+
     personal: '使用个人记忆',
     personalOn: '在对话中使用记忆，自动整理新偏好。',
     personalOff: '已保留现有记忆，不再使用或更新。',

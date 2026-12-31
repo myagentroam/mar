@@ -26,10 +26,16 @@ export const conversationDirectoryBaselineSchema = z.object({
 });
 export type ConversationDirectoryBaseline = z.infer<typeof conversationDirectoryBaselineSchema>;
 
+export const projectContextSchema = z.object({
+  name: z.string().min(1).max(256),
+  summary: z.string().max(8000).optional()
+});
+export type ProjectContext = z.infer<typeof projectContextSchema>;
 export const preparedExecutionSchema = z.object({
   connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
   environment: z.record(z.string(), z.string()).optional(),
+  projectContext: projectContextSchema.optional(),
   memory: preparedMemorySchema.optional(),
   personalInstructions: z.unknown().optional(),
   gitConfiguration: z.unknown().optional(),
