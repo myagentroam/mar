@@ -85,7 +85,7 @@ export async function checkNodeDeploySource(source, deployed) {
     await sameFiles(
       resolve(source, 'packages/marctl', part),
       resolve(deployed, 'dist/marctl', part),
-      (path) => /\.(?:mjs|cjs)$/u.test(path)
+      (path) => /\.(?:mjs|cjs)$/u.test(path) || path === 'collaboration.md'
     );
   const node = await json(resolve(source, 'mar-node/package.json'));
   const runtime = computerRuntimeTarget(process.platform, process.arch);

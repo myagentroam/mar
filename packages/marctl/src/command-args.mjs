@@ -1,6 +1,7 @@
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 import { parseTcpForward } from './tcp-forward.mjs';
+import { parseWorkArgs, workHelp } from './work-args.mjs';
 import { parseSessionArgs } from './session-args.mjs';
 export async function withCommandSignals(run) {
   const controller = new AbortController();
@@ -29,7 +30,42 @@ export function matchNode(nodes, reference, translate) {
   return matches[0];
 }
 
-export function parseArgs(argv, translate = createTranslator()) {
+export function parseArgs(argv, translate = createTranslator(), { currentWorkspace = true } = {}) {
+  if (argv[0] !== 'agents') return parseCommand(argv, translate, currentWorkspace);
+  try {
+    return parseCommand(argv, translate, currentWorkspace);
+  } catch (error) {
+    if (error instanceof MarctlError) error.json ??= requestedJson(argv, currentWorkspace);
+    throw error;
+  }
+}
+
+// Recover the output flag only when parsing failed before producing options.
+function requestedJson(argv, currentWorkspace) {
+  for (let i = 1; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--') break;
+    if (token === '--json') return true;
+    if (
+      token === '-m' ||
+      token === '--message' ||
+      (!currentWorkspace && ['--query', '--cursor'].includes(token))
+    )
+      i++;
+  }
+  return false;
+}
+
+function parseCommand(argv, translate, currentWorkspace) {
+  if (argv[0] === 'workspaces') {
+    const help = workHelp(argv);
+    return help ? { command: 'workspaces', help } : parseWorkArgs(argv);
+  }
+  if (!currentWorkspace) {
+    const help = workHelp(argv);
+    if (help) return { help };
+    if (!['ssh', 'scp'].includes(argv[0])) return parseWorkArgs(argv);
+  }
   if (argv[0] === 'agents') return parseSessionArgs(argv.slice(1), translate);
   let command;
   let nodeId;

@@ -1005,6 +1005,16 @@ describe('conversation hosting protocol', () => {
         sessionId: 'session-1'
       }).success
     ).toBe(false);
+    for (const agentCollaboration of [true, false]) {
+      const input = { conversationId: 'conversation-1', agentCollaboration };
+      expect(conversationMetadataUpdateInputSchema.parse(input)).toEqual(input);
+    }
+    expect(
+      conversationMetadataUpdateInputSchema.safeParse({
+        conversationId: 'conversation-1',
+        agentCollaboration: 'true'
+      }).success
+    ).toBe(false);
     expect(
       conversationMetadataUpdateInputSchema.parse({
         conversationId: 'conversation-1',

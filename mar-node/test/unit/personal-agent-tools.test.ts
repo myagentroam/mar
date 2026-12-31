@@ -6,17 +6,58 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
 import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
-import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
+import { acquireSandboxMarctl } from '../../src/service/sandbox-marctl.js';
 import { describe, expect, it, vi } from 'vitest';
-import { parseMarpa, createMarpa } from '../../src/hosting/marpa.js';
+import { createMarctl as createRelay } from '../../src/hosting/marctl.js';
+import { parseWorkArgs, prepareWorkCommand, workHelp } from '@myagentroam/marctl/src/work-args.mjs';
+import { personalAgentCommandSchema } from '@myagentroam/protocol';
+import { Readable } from 'node:stream';
 
-describe('Personal agent command boundary', () => {
+function parseMarctl(args: string[]) {
+  try {
+    return personalAgentCommandSchema.safeParse(parseWorkArgs(args)).data;
+  } catch {
+    return undefined;
+  }
+}
+function createMarctl(invoke: Parameters<typeof createRelay>[0]) {
+  const relay = createRelay(invoke);
+  return async ({ argv, stdin }: { argv: string[]; stdin?: string }, signal: AbortSignal) => {
+    const help = workHelp(argv);
+    if (help) return help;
+    const args = parseWorkArgs(argv);
+    if (stdin !== undefined && args.messageFile !== '-') throw Error('Unexpected input');
+    return relay(await prepareWorkCommand(args, Readable.from([stdin ?? ''])), signal);
+  };
+}
+it('does not allow a sandbox process to call the internal receipt check', async () => {
+  const invoke = vi.fn();
+  await expect(
+    createRelay(invoke)(
+      { action: 'receipt.check', subscriptionId: 'c9cc542b-e967-4229-8cf6-49355753ab18' },
+      new AbortController().signal
+    )
+  ).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+});
+it('never exposes a terminal grant through the command endpoint', async () => {
+  const invoke = vi.fn();
+  await expect(
+    createRelay(invoke)(
+      { action: 'terminal', target: { nodeId: 'n', rows: 24, cols: 80, command: 'pwd' } },
+      new AbortController().signal
+    )
+  ).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+describe('Conversation marctl command boundary', () => {
   it('accepts only a single typed command with no caller-controlled authority', () => {
     expect(
-      parseMarpa(['agents', 'view', '--node', 'n', '--workspace', 'w', '--session', 's'])
+      parseMarctl(['agents', 'view', '--node', 'n', '--workspace', 'w', '--session', 's'])
     ).toEqual({ action: 'view', nodeId: 'n', workspaceId: 'w', sessionId: 's' });
     expect(
-      parseMarpa(['agents', 'list', '--node', 'n', '--workspace', 'w', '--workspace', 'x'])
+      parseMarctl(['agents', 'list', '--node', 'n', '--workspace', 'w', '--workspace', 'x'])
     ).toBeUndefined();
     for (const args of [
       ['--help', 'nodes'],
@@ -27,10 +68,10 @@ describe('Personal agent command boundary', () => {
       ['nodes', ';', 'ls'],
       ['agents', 'approval', 'decide']
     ])
-      expect(parseMarpa(args)).toBeUndefined();
+      expect(parseMarctl(args)).toBeUndefined();
   });
   it('keeps snapshot, directory and question selectors disjoint', () => {
-    const parse = (text: string) => parseMarpa(text.split(' '));
+    const parse = (text: string) => parseMarctl(text.split(' '));
     expect(parse('overview')).toEqual({ action: 'overview' });
     expect(parse('runs list --attention --limit 2')).toEqual({
       action: 'runs',
@@ -39,6 +80,26 @@ describe('Personal agent command boundary', () => {
     });
     expect(parse('notifications list --unread')).toEqual({ action: 'notifications', unread: true });
     expect(parse('notifications list --id key')).toEqual({ action: 'notifications', id: 'key' });
+    expect(parse('agents list --node n --workspace w')).toEqual({
+      action: 'active',
+      nodeId: 'n',
+      workspaceId: 'w'
+    });
+    expect(parse('agents list --node n --workspace w --all')).toEqual({
+      action: 'list',
+      nodeId: 'n',
+      workspaceId: 'w'
+    });
+    expect(parse('agents wait s --node n --workspace w --timeout 0ms')).toMatchObject({
+      action: 'wait',
+      sessionId: 's',
+      timeoutMs: 0
+    });
+    expect(parse('agents search term --node n --workspace w')).toBeUndefined();
+    expect(parse('agents search term --node n --workspace w --all')).toMatchObject({
+      action: 'search',
+      query: 'term'
+    });
     expect(parse('agents list --all --query Test')).toEqual({ action: 'recent', query: 'Test' });
     expect(parse('agents view --node n --workspace w --session s --questions')?.action).toBe(
       'questions'
@@ -64,7 +125,7 @@ describe('Personal agent command boundary', () => {
         return { workspaceId: 'w', sessionId: 's', runId: 'r', requests: [{ requestId: 'q' }] };
       throw Error('lost receipt');
     });
-    const run = createMarpa(invoke);
+    const run = createMarctl(invoke);
     const signal = new AbortController().signal;
     const address = ['--node', 'n', '--workspace', 'w', '--session', 's'];
     const view = () => run({ argv: ['agents', 'view', ...address, '--questions'] }, signal);
@@ -105,7 +166,7 @@ describe('Personal agent command boundary', () => {
       })
       .mockRejectedValueOnce(new AgentError('USER_INPUT_INVALID', 'Invalid option'))
       .mockResolvedValueOnce({ accepted: true });
-    const run = createMarpa(invoke),
+    const run = createMarctl(invoke),
       signal = new AbortController().signal,
       address = ['--node', 'n', '--workspace', 'w', '--session', 's'];
     await run({ argv: ['agents', 'view', ...address, '--questions'] }, signal);
@@ -134,28 +195,28 @@ describe('Personal agent command boundary', () => {
   });
   it('requires one exact history selector', () => {
     const args = ['agents', 'history', '--node', 'n', '--workspace', 'w', '--session', 's'];
-    expect(parseMarpa([...args, '--page', '--cursor', 'before'])).toMatchObject({
+    expect(parseMarctl([...args, '--page', '--cursor', 'before'])).toMatchObject({
       page: true,
       cursor: 'before'
     });
-    expect(parseMarpa([...args, '--page', '--turn', 't'])).toBeUndefined();
-    expect(parseMarpa([...args, '--turn', 't', '--cursor', 'before'])).toBeUndefined();
-    expect(parseMarpa([...args, '--turn', 't'])).toMatchObject({ action: 'history', turnId: 't' });
-    expect(parseMarpa([...args, '--input', 'b'])).toMatchObject({
+    expect(parseMarctl([...args, '--page', '--turn', 't'])).toBeUndefined();
+    expect(parseMarctl([...args, '--turn', 't', '--cursor', 'before'])).toBeUndefined();
+    expect(parseMarctl([...args, '--turn', 't'])).toMatchObject({ action: 'history', turnId: 't' });
+    expect(parseMarctl([...args, '--input', 'b'])).toMatchObject({
       action: 'history',
       clientMessageId: 'b'
     });
-    expect(parseMarpa([...args, '--input', 'b', '--turn', 't'])).toBeUndefined();
-    expect(parseMarpa([...args, '--message', 'r', '--input', 'b'])).toBeUndefined();
-    expect(parseMarpa(args)).toBeUndefined();
+    expect(parseMarctl([...args, '--input', 'b', '--turn', 't'])).toBeUndefined();
+    expect(parseMarctl([...args, '--message', 'r', '--input', 'b'])).toBeUndefined();
+    expect(parseMarctl(args)).toMatchObject({ page: true });
   });
   it('does not use the relay for help or invalid input and passes cancellation to reads', async () => {
     const invoke = vi.fn(async () => ({ nodes: [] }));
-    const extension = createMarpa(invoke);
+    const extension = createMarctl(invoke);
     const signal = new AbortController().signal;
     const call = (argv: string[]) => extension({ argv }, signal);
-    expect(await call(['--help'])).toContain('marpa nodes');
-    expect(await call(['nodes', '--help'])).toBe('marpa nodes [--query ID_OR_NAME]');
+    expect(await call(['--help'])).toContain('marctl nodes');
+    expect(await call(['nodes', '--help'])).toBe('marctl nodes [--query ID_OR_NAME]');
     const help = await call(['agents', 'approval', '--help']);
     expect(help).toContain('approval show');
     expect(help).not.toContain('agents list');
@@ -170,7 +231,7 @@ it('requires inspecting the same approval and consumes that inspection on uncert
     .fn()
     .mockResolvedValueOnce({ details: { command: 'pwd' } })
     .mockRejectedValueOnce(new Error('timeout'));
-  const extension = createMarpa(invoke);
+  const extension = createMarctl(invoke);
   const call = (verb: string, id = 'a') =>
     extension(
       {
@@ -204,11 +265,11 @@ it('requires inspecting the same approval and consumes that inspection on uncert
 });
 
 it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
-  'mounts marpa only for the admitted offline sandbox and retires it at settlement',
+  'mounts marctl only for the admitted offline sandbox and retires it at settlement',
   async () => {
     const root = await mkdtemp(join(tmpdir(), 'mar-pa-'));
     const invoke = vi.fn(async () => ({ nodes: [] }));
-    const lease = await acquireSandboxMarpa(root, invoke);
+    const lease = await acquireSandboxMarctl(root, invoke);
     try {
       const workspaceDirectory = join(root, 'workspace');
       const profile = {
@@ -241,8 +302,8 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
           args: [
             '-ec',
             granted
-              ? 'marpa agents --help >/dev/null; marpa nodes'
-              : '! command -v marpa; test ! -e /mar-pa/relay.sock'
+              ? 'marctl agents --help >/dev/null; marctl nodes'
+              : '! command -v marctl; test ! -e /mar-ctl/relay.sock'
           ],
           environment: {},
           detached: false
@@ -267,13 +328,18 @@ it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
     }
   }
 );
-it('dispatches stdin once, defaults to queue and keeps goal commands separate', async () => {
+it('dispatches stdin once, defaults to Composer steering and keeps goal commands separate', async () => {
   const invoke = vi.fn(async () => ({ ok: true }));
-  const cli = createMarpa(invoke);
+  const cli = createMarctl(invoke);
   const signal = new AbortController().signal;
   const target = ['--node', 'n', '--workspace', 'w', '--session', 's'];
   const send = ['agents', 'send', ...target, '--request-id', 'm', '--stdin'];
   await cli({ argv: send, stdin: 'a\nb' }, signal);
+  expect(invoke).toHaveBeenLastCalledWith(
+    expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' }),
+    signal
+  );
+  await cli({ argv: [...send, '--queue'], stdin: 'a\nb' }, signal);
   expect(invoke).toHaveBeenCalledWith(
     {
       action: 'send',
@@ -288,7 +354,7 @@ it('dispatches stdin once, defaults to queue and keeps goal commands separate', 
   );
   await cli({ argv: [...send, '--steer'], stdin: 'update' }, signal);
   expect(invoke).toHaveBeenLastCalledWith(
-    expect.objectContaining({ deliveryIntent: 'SEND' }),
+    expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' }),
     signal
   );
   await cli({ argv: ['agents', 'goal', 'set', ...target, '--stdin'], stdin: 'task' }, signal);
@@ -298,10 +364,11 @@ it('dispatches stdin once, defaults to queue and keeps goal commands separate', 
   );
   for (const argv of [
     [...send, '--queue', '--steer'],
+    [...send, '--steer', '--wake'],
     ['agents', 'send', ...target, '--input', 'm', '--stdin'],
     ['agents', 'goal', 'clear', ...target, '--stdin'],
     ['nodes']
   ])
     await expect(cli({ argv, stdin: 'task' }, signal)).rejects.toThrow();
-  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(invoke).toHaveBeenCalledTimes(4);
 });

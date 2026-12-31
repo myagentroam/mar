@@ -36,6 +36,12 @@ export async function authorizeMarctlExecutionOperation(input: {
 }): Promise<void> {
   if (!isPlainRecord(input.caller)) throw new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID');
   if (input.caller.type === 'terminal') return;
+  // Target of an explicit, authenticated cross-workspace call. Never a local Execution.
+  if (input.caller.type === 'workspace') {
+    if (executionReadOperations.has(input.operation) || input.operation === 'run.approval.decide')
+      return;
+    throw new Error('MARCTL_AGENT_NETWORK_REQUIRED');
+  }
   if (input.caller.type !== 'execution' || typeof input.caller.sessionId !== 'string')
     throw new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID');
   if (executionReadOperations.has(input.operation)) return;
@@ -77,6 +83,7 @@ export function resolveMarctlCaller(input: {
   readonly coordinator: ContinuousRunCoordinator<unknown>;
 }):
   | { readonly type: 'terminal' }
+  | { readonly type: 'workspace' }
   | {
       readonly type: 'execution';
       readonly sessionId: string;
@@ -84,7 +91,8 @@ export function resolveMarctlCaller(input: {
     }
   | undefined {
   if (!isPlainRecord(input.caller)) return undefined;
-  if (input.caller.type === 'terminal') return { type: 'terminal' };
+  if (input.caller.type === 'terminal' || input.caller.type === 'workspace')
+    return { type: input.caller.type };
   if (
     input.caller.type !== 'execution' ||
     typeof input.caller.sessionId !== 'string' ||

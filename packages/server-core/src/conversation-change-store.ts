@@ -1,3 +1,4 @@
+import { WorkSubscriptions } from './work-subscriptions.js';
 import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { withMysqlTransaction } from './mysql-reference-store.js';
@@ -237,10 +238,13 @@ export class ConversationChangeStore {
         templateId = change.templateId;
         templateName = change.templateName;
       }
+      if (templateId !== current.item.templateId && current.item.agentCollaboration)
+        await WorkSubscriptions.retireSource(connection, userId, nodeId, change.conversationId);
       const directoryVersion = current.directoryVersion + 1;
       await connection.execute(
         `UPDATE conversation_directory SET template_id=?,template_name=?,title=?,title_source=?,
-         title_final=?,last_activity_at=?,updated_at=?,source_version=?,directory_version=?
+         title_final=?,last_activity_at=?,updated_at=?,source_version=?,directory_version=?,
+         collaboration_revision=IF(?,NULL,collaboration_revision)
          WHERE user_id=? AND node_id=? AND conversation_id=?`,
         [
           templateId,
@@ -252,6 +256,7 @@ export class ConversationChangeStore {
           now,
           change.version,
           directoryVersion,
+          templateId !== current.item.templateId,
           userId,
           nodeId,
           change.conversationId
@@ -259,6 +264,7 @@ export class ConversationChangeStore {
       );
       const item: Conversation = {
         ...current.item,
+        ...(templateId !== current.item.templateId ? { agentCollaboration: false } : {}),
         templateId,
         templateName,
         title,

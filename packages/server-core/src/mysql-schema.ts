@@ -237,6 +237,12 @@ const templatesWithoutNameIndex = baseline.conversation_templates.replace(
 function coreSchemaAt(version: number): MysqlSchema {
   const schema: MysqlSchema = {
     ...CORE_MYSQL_SCHEMA_V64,
+    ...(version >= 85 && {
+      conversation_directory: baseline.conversation_directory.replace(
+        '  PRIMARY KEY',
+        '  ' + collaborationColumn + ',\n  PRIMARY KEY'
+      )
+    }),
     ...(version >= 84 && {
       conversation_projects: baseline.conversation_projects.replace(
         '  PRIMARY KEY',
@@ -307,7 +313,9 @@ function coreSchemaAt(version: number): MysqlSchema {
 const addCreation =
   'ALTER TABLE mini_app_records ADD COLUMN `created_revision` bigint unsigned DEFAULT NULL';
 const fenceStore = 'RENAME TABLE mini_app_data TO mini_app_records';
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(84);
+const collaborationColumn = '`collaboration_revision` bigint unsigned DEFAULT NULL';
+const addCollaboration = 'ALTER TABLE conversation_directory ADD COLUMN ' + collaborationColumn;
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(85);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -654,6 +662,26 @@ export const CORE_MYSQL_MIGRATIONS = [
       for (const sql of pending) await connection.query(sql);
       for (const [table] of memoryAlterations)
         await validateMysqlSchema(connection, { [table]: CORE_MYSQL_SCHEMA[table]! });
+    }
+  },
+  {
+    version: 85,
+    name: 'core_conversation_collaboration',
+    checksum: createHash('sha256').update(addCollaboration).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_directory' AND COLUMN_NAME='collaboration_revision'"
+      );
+      if (!Array.isArray(rows)) throw Error('SERVER_DATABASE_SCHEMA_MISMATCH');
+      if (!rows.length) {
+        await validateMysqlSchema(connection, {
+          conversation_directory: baseline.conversation_directory
+        });
+        await connection.query(addCollaboration);
+      }
+      await validateMysqlSchema(connection, {
+        conversation_directory: CORE_MYSQL_SCHEMA.conversation_directory!
+      });
     }
   }
 ] as const;

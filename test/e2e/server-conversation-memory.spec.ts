@@ -777,6 +777,24 @@ test('work signals: durable early event, producer identity, cancellation, and on
     } finally {
       await pair.close();
     }
+    // Revocation wins even if a previously ambiguous delivery later reports busy.
+    const stale = new WorkSubscriptions(pool, {
+      completion: async () => {
+        await service.revalidate(['completion'], 1, 'node', async () => false);
+        return 'deferred' as const;
+      }
+    });
+    const revoked = (await stale.register({ ...input, identity: ['revoked'] })).notifyId;
+    await stale.bind(revoked, input.context, ['revoked']);
+    await stale.signal('node', revoked);
+    await pool.execute('UPDATE work_subscriptions SET lease_until=1 WHERE id=?', [revoked]);
+    stale.start();
+    try {
+      await expect.poll(() => stale.list(1, 'completion')).toHaveLength(0);
+    } finally {
+      await stale.close();
+    }
+    expect(await stale.receipt(1, revoked)).toBeUndefined();
     const busy = new WorkSubscriptions(pool, {
       completion: async (row) => {
         if (row.id === pendingId) throw new Error('UNKNOWN_RECEIPT');
@@ -815,6 +833,17 @@ test('work signals: durable early event, producer identity, cancellation, and on
       revision: 3,
       messageId: 'request'
     };
+    await pool.execute(
+      `INSERT INTO conversation_directory
+      (user_id,node_id,conversation_id,template_id,template_name,title,title_source,created_at,last_activity_at,updated_at,source_version,directory_version,collaboration_revision)
+      VALUES (1,'host','chat','tpl','A','Assistant','AUTO',1,1,1,1,1,NULL),
+      (1,'host','first','tpl','A','First','AUTO',1,1,1,1,2,?),
+      (1,'host','second','tpl','A','Second','AUTO',1,1,1,1,2,?)`,
+      [2 ** 52 + 2, 2 ** 52 + 2]
+    );
+    await pool.execute(
+      `INSERT INTO personal_agents(user_id,node_id,conversation_id,revision) VALUES (1,'host','chat',3)`
+    );
     const start = { origin, workspaceId: 'w', clientMessageId: 'm', started: true };
     const binding = await wake.register('node', start);
     const session = { ...start, sessionId: 's' };
@@ -846,6 +875,20 @@ test('work signals: durable early event, producer identity, cancellation, and on
     expect(await wake.cancel(origin, binding.notifyId, detach)).toMatchObject({ cancelled: true });
     await service.signal('node', binding.notifyId);
     expect(await service.list(1, 'pa.completion')).toHaveLength(1);
+    // Two conversations can have the same directory generation and follow the same input.
+    const firstChat = { ...origin, conversationId: 'first', revision: 2 ** 52 + 2 };
+    const secondChat = { ...firstChat, conversationId: 'second' };
+    const own = await wake.register('node', { ...session, origin: firstChat });
+    const other = await wake.register('node', { ...session, origin: secondChat });
+    expect(other.notifyId).not.toBe(own.notifyId);
+    expect((await wake.list(firstChat, async () => [{ id: 'w' }])).subscriptions).toEqual([
+      expect.objectContaining({ subscriptionId: own.notifyId })
+    ]);
+    await expect(wake.cancel(secondChat, own.notifyId, detach)).rejects.toThrow(
+      'SUBSCRIPTION_NOT_CANCELLABLE'
+    );
+    await wake.cancel(firstChat, own.notifyId, detach);
+    await wake.cancel(secondChat, other.notifyId, detach);
     const registration = {
       origin,
       workspaceId: 'w',

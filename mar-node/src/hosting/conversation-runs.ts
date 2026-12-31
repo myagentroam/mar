@@ -14,7 +14,7 @@ import { conversationFilePathSchema } from '@myagentroam/protocol';
 import { resolveConversationLink } from './conversation-linked-file.js';
 import { withConversationFileSource } from './conversation-file-reader.js';
 import { acquireSandboxMarapp } from '../service/sandbox-marapp.js';
-import { acquireSandboxMarpa } from '../service/sandbox-marpa.js';
+import { acquireSandboxMarctl } from '../service/sandbox-marctl.js';
 import {
   conversationBrowserCapability,
   prepareConversationBrowser,
@@ -127,7 +127,7 @@ interface ConversationRunsOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string | undefined;
-  readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay | undefined;
+  readonly personalAgentTool?: import('./marctl.js').PersonalAgentRelay | undefined;
   readonly operator?:
     import('../service/workbench-operator.js').WorkbenchOperatorControl | undefined;
   readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
@@ -185,6 +185,12 @@ function queueSource(
     ...(target && target.event !== 'push' ? { number: target.number } : {})
   };
 }
+class ReceiptRevoked extends Error {
+  constructor() {
+    super('RESOURCE_ACCESS_DENIED');
+  }
+}
+class ReceiptDeferred extends Error {}
 interface HostedInput {
   miniApp?: boolean;
   readonly source: ConversationQueueSource;
@@ -196,6 +202,8 @@ interface HostedInput {
   automation: ConversationAutomation | undefined;
   content: string;
   failed?: boolean;
+  receiptRetry?: NodeJS.Timeout;
+  receiptRevision?: number;
   resumeAfterStop?: number;
   begin: (
     queued: boolean,
@@ -489,7 +497,7 @@ export class ConversationRuns {
       ReturnType<import('../service/workbench-operator.js').WorkbenchOperatorControl['hosted']>
     >;
     let marapp: Awaited<ReturnType<typeof acquireSandboxMarapp>> | undefined;
-    let marpa: Awaited<ReturnType<typeof acquireSandboxMarpa>> | undefined;
+    let marctl: Awaited<ReturnType<typeof acquireSandboxMarctl>> | undefined;
     let handle: ConversationRuntimeHandle;
     let restoreQuota: (() => Promise<void>) | undefined;
     const startup: StartingRun = { controller: new AbortController() };
@@ -507,13 +515,13 @@ export class ConversationRuns {
     const browserLifetime = new AbortController();
     const releaseResources = async () => {
       browserLifetime.abort();
-      await Promise.all([git?.close(), marpa?.close(), marapp?.close(), operator?.close()]);
+      await Promise.all([git?.close(), marctl?.close(), marapp?.close(), operator?.close()]);
     };
     try {
       const { personalAgentRevision: revision } = payload;
       const { personalAgentTool, automationTool, miniApps, notify, scheduling } = this.options;
       if (revision && personalAgentTool) {
-        marpa = await acquireSandboxMarpa(
+        marctl = await acquireSandboxMarctl(
           commandRoot,
           (command, signal) => {
             if (payload.automation && !personalAgentReadOnly(command))
@@ -588,7 +596,7 @@ export class ConversationRuns {
         signal: browserLifetime.signal
       });
       const runInput: ConversationRuntimeRunInput = {
-        ...(marpa ? { marpa: true } : {}),
+        ...(marctl ? { marctl: true } : {}),
         ...(notify && scheduling?.supportsNotification()
           ? {
               notify: (request) =>
@@ -689,7 +697,7 @@ export class ConversationRuns {
           generatedImagesLogicalPath,
           ...(connectorMounts.length ? { connectorMounts } : {}),
           ...(packageRuntime ? { packageRuntime } : {}),
-          mountedCommands: [git, marpa, marapp, operator].flatMap((lease) =>
+          mountedCommands: [git, marctl, marapp, operator].flatMap((lease) =>
             lease ? [lease.profile] : []
           ),
           bundled
@@ -1137,7 +1145,8 @@ export class ConversationRuns {
     }
     if (item.miniApp) throw Error('QUEUE_ITEM_INVALID');
     if (command.action === 'edit') {
-      this.inputs.update({ ...item, content: command.content });
+      // Deferred admission resumes the same queue item, including the latest user edit.
+      item.content = command.content;
       this.publishQueue(id, false);
       return;
     }
@@ -1190,13 +1199,56 @@ export class ConversationRuns {
     this.acceptMessage(id, claim.clientMessageId, operation);
     return operation;
   }
+  // Only a lost read-only check can be retried, never an unconfirmed start.
+  private resumeReceipt(item: HostedInput) {
+    if (!item.receiptRetry) return;
+    clearTimeout(item.receiptRetry);
+    delete item.receiptRetry;
+    delete item.failed;
+    this.drain(item.sessionId);
+    // A busy or paused queue keeps the recovered item visible. An immediate
+    // reservation already published its removal from the visible queue.
+    if (!this.inputs.isReceiving(item.id)) this.publishQueue(item.sessionId, false);
+  }
+  private async beginQueued(item: HostedInput, immediate: boolean) {
+    const { receiptRevision: revision, sessionId: conversationId, clientMessageId, userId } = item;
+    if (revision !== undefined) {
+      if (!this.options.personalAgentTool) throw new ReceiptRevoked();
+      const receipt = await this.options
+        .personalAgentTool(
+          {
+            userId,
+            conversationId,
+            revision,
+            source: 'MANUAL',
+            command: { action: 'receipt.check', subscriptionId: clientMessageId }
+          },
+          this.queueLifetime.signal
+        )
+        .catch((error: unknown) => {
+          const code = safeErrorCode(error, 'PERSONAL_AGENT_SERVER_UNAVAILABLE');
+          if (code === 'RESOURCE_ACCESS_DENIED') throw new ReceiptRevoked();
+          // The Server owns the decision. A failed read cannot prove denial, even
+          // when a storage or transport error keeps its original error code.
+          throw new ReceiptDeferred(code);
+        });
+      if (!isPlainRecord(receipt) || typeof receipt.allowed !== 'boolean')
+        throw new ReceiptDeferred('NODE_RESPONSE_INVALID');
+      if (!receipt.allowed) throw new ReceiptRevoked();
+      this.assertRuntimeAdmission(conversationId);
+    }
+    return item.begin(true, item.content, immediate);
+  }
   private startQueued(item: HostedInput, immediate: boolean) {
+    if (item.receiptRetry) {
+      clearTimeout(item.receiptRetry);
+      delete item.receiptRetry;
+    }
     const { sessionId: id, clientMessageId } = item;
     const epoch = this.inputs.pauseVersion(id);
     const release = this.inputs.reserve(item.id);
     this.publishQueue(id, true);
-    const operation = item
-      .begin(true, item.content, immediate)
+    const operation = this.beginQueued(item, immediate)
       .then((result) => {
         this.inputs.remove(item);
         this.resume(id, epoch);
@@ -1205,6 +1257,7 @@ export class ConversationRuns {
       .catch((error: unknown) => {
         if (this.inputs.get(item.id) === item) {
           if (
+            error instanceof ReceiptRevoked ||
             item.miniApp ||
             item.automation ||
             this.options.store.findMessage(item.userId, id, clientMessageId)
@@ -1218,6 +1271,8 @@ export class ConversationRuns {
               this.inputs.pauseVersion(id) !== epoch &&
               safeErrorCode(error, 'CONVERSATION_START_FAILED') === 'CONVERSATION_RUN_ACTIVE';
             if (!stopped) item.failed = true;
+            if (error instanceof ReceiptDeferred && !this.closed)
+              item.receiptRetry = setTimeout(() => this.resumeReceipt(item), 10000).unref();
           }
         }
         nodeLog('conversation.queue.start.failed', {
@@ -1238,12 +1293,14 @@ export class ConversationRuns {
     this.inputs.clear(conversationId, (item) => this.removed(item));
   }
   private removed(item: {
+    receiptRetry?: NodeJS.Timeout;
     miniApp?: boolean;
     clientMessageId: string;
     id: string;
     userId: number;
     automation: ConversationAutomation | undefined;
   }) {
+    clearTimeout(item.receiptRetry);
     const { automation, userId, id } = item;
     if (item.miniApp && !this.closed)
       this.options.store.miniAppAdmission.finish(
@@ -1265,7 +1322,8 @@ export class ConversationRuns {
     begin: HostedInput['begin'],
     workSource?: ConversationWorkSource,
     delivery?: MiniAppDeliveryHint,
-    goal?: ConversationMessageInput['goal']
+    goal?: ConversationMessageInput['goal'],
+    receiptRevision?: number
   ): Promise<unknown> {
     const pending = this.pendingMessages.get(conversationId)?.get(clientMessageId);
     if (pending !== undefined) return pending;
@@ -1350,6 +1408,7 @@ export class ConversationRuns {
         return Promise.reject(new Error('CONVERSATION_QUEUE_FULL'));
       admit();
       const item: HostedInput = {
+        ...(receiptRevision === undefined ? {} : { receiptRevision }),
         miniApp: !!delivery,
         source: queueSource(automation, workSource),
         createdAt: this.options.now(),
@@ -1785,6 +1844,8 @@ export class ConversationRuns {
 
   // A new control connection starts with an empty directory projection, not a new Run.
   replayActiveConversations(): void {
+    for (const id of this.inputs.sessions())
+      for (const key of this.inputs.ids(id)) this.resumeReceipt(this.inputs.get(key)!);
     for (const projection of this.activities.values()) {
       if (projection.activity.status !== 'IDLE')
         this.options.publishWorkbenchEvent({ kind: 'activity', ...projection });

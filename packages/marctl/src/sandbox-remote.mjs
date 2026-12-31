@@ -1,14 +1,11 @@
-import { parseScpEndpoint, hasScpPattern } from '@myagentroam/marctl/src/scp-endpoint.mjs';
+import { MarctlError } from './errors.mjs';
+import { parseScpEndpoint, hasScpPattern } from './scp-endpoint.mjs';
 import { request } from 'node:http';
 import { EventEmitter } from 'node:events';
-import {
-  parseArgs,
-  resolveNodeId,
-  withCommandSignals
-} from '@myagentroam/marctl/src/command-args.mjs';
-import { runTerminalSession } from '@myagentroam/marctl/src/terminal.mjs';
-import { runScp } from '@myagentroam/marctl/src/scp.mjs';
-import { createTranslator } from '@myagentroam/marctl/src/i18n/index.mjs';
+import { resolveNodeId, withCommandSignals } from './command-args.mjs';
+import { runTerminalSession } from './terminal.mjs';
+import { runScp } from './scp.mjs';
+import { createTranslator } from './i18n/index.mjs';
 import { readTerminalRecords, writeTerminalRecord } from '@myagentroam/protocol/terminal-stream';
 
 // The sandbox only sees the byte pipe for the terminal it just created, never its relay ticket.
@@ -41,10 +38,9 @@ class RunEndpoint extends EventEmitter {
     }
   }
 }
-export async function remote(argv, call, socketPath) {
+export async function remote(args, call, socketPath) {
   const translate = createTranslator();
-  const args = parseArgs(argv, translate);
-  // The personal assistant sandbox ships the single-file worker only.
+  // The conversation sandbox ships the single-file worker only.
   if (
     args.recursive ||
     args.additionalSources ||
@@ -54,7 +50,9 @@ export async function remote(argv, call, socketPath) {
     args.help ||
     args.version
   )
-    throw new Error('Unsupported marpa option.');
+    throw new MarctlError(
+      'Unsupported sandbox option. Use ssh HOST [COMMAND ...] or scp [-pq] SOURCE DESTINATION for a single file.'
+    );
   if (args.command === 'scp')
     for (const value of [args.source, args.destination]) {
       const endpoint = parseScpEndpoint(value);
@@ -62,7 +60,7 @@ export async function remote(argv, call, socketPath) {
         endpoint.host &&
         (!/^(?:\/|[a-z]:[\\/])/iu.test(endpoint.path) || hasScpPattern(endpoint.path))
       )
-        throw new Error('Use an absolute Node file path.');
+        throw new MarctlError('Use an absolute Node file path without wildcards.');
     }
   const endpoints = new Map();
   return withCommandSignals(async (signal) => {
@@ -103,15 +101,13 @@ export async function remote(argv, call, socketPath) {
       }
     };
     const resolveHost = async (reference) => {
-      const { nodes, truncated } = JSON.parse(
-        await call({ argv: ['nodes', '--query', reference] })
-      );
-      if (truncated) throw new Error('Node directory is incomplete.');
+      const { nodes, truncated } = JSON.parse(await call({ action: 'nodes', query: reference }));
+      if (truncated) throw new MarctlError('Multiple matching nodes. Use an exact node ID.');
       // A visible but restricted ID must not fall through to another node's name.
       const listNodes = async () => nodes.map((n) => ({ id: n.id, displayName: n.name }));
       const id = await resolveNodeId({ listNodes }, reference, translate);
       if (!nodes.find((n) => n.id === id)?.canUseNode)
-        throw new Error('Node use is not authorized.');
+        throw new MarctlError('Node use is not authorized.', { code: 'RESOURCE_ACCESS_DENIED' });
       return id;
     };
     if (args.command === 'scp')

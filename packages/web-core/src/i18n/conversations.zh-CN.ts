@@ -17,6 +17,9 @@ export const conversationsZhCN = {
     setAssistant: '设为个人助理',
     unsetAssistant: '取消个人助理',
     unsetAssistantAction: '解除绑定',
+    agentCollaboration: 'Agent 协作',
+    agentCollaborationDescription:
+      '从下次运行起，此对话可在你的权限内访问工作区、委派任务、跟进结果、处理审批和问题、执行远程命令及传输文件。工作内容可能发送给当前模型。关闭后不再跟进，已委派的任务会继续执行。',
     assistantSettings: '个人助理配置',
     autoHandle: '自动处理',
     saveSettings: '保存',

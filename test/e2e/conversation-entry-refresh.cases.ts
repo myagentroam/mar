@@ -40,6 +40,7 @@ for (const [width, theme, createColor] of [
       createdAt: 1,
       updatedAt: 1,
       lastActivityAt: 1,
+      agentCollaboration: false,
       pinnedAt: 8,
       projectId: null,
       directoryVersion: 1,
@@ -52,6 +53,14 @@ for (const [width, theme, createColor] of [
     let rejectSave = true;
     await page.route('**/api/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
+      if (path === '/api/nodes/node/conversations/chat' && route.request().method() === 'PATCH') {
+        expect(route.request().postDataJSON()).toEqual({
+          agentCollaboration: !chat.agentCollaboration
+        });
+        chat.agentCollaboration = !chat.agentCollaboration;
+        chat.directoryVersion++;
+        return route.fulfill({ json: chat });
+      }
       if (path === '/api/personal-agent') {
         if (route.request().method() === 'PUT') {
           const body = route.request().postDataJSON();
@@ -113,6 +122,23 @@ for (const [width, theme, createColor] of [
       const text = await row.locator('strong').boundingBox();
       expect(text!.x + text!.width).toBeLessThanOrEqual((await more.boundingBox())!.x);
       await more.click();
+      const collaboration = page.getByRole('menuitem', { name: 'Agent Collaboration' });
+      if (!bound) {
+        for (const enabled of [false, true]) {
+          await collaboration.click();
+          const dialog = page.getByRole('dialog', { name: 'Agent Collaboration' });
+          const toggle = dialog.getByRole('switch', { name: 'Agent Collaboration' });
+          await expect(toggle).toBeChecked({ checked: enabled });
+          await expect(toggle).toHaveAccessibleDescription(/does not stop delegated work/);
+          await toggle.press('Space');
+          await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+          await expect(dialog).toHaveCount(0);
+          expect(chat.agentCollaboration).toBe(!enabled);
+          expect(revision).toBe(0);
+          await row.hover();
+          await more.click();
+        }
+      } else await expect(collaboration).toHaveCount(0);
       const action = page.getByRole('menuitem', { name: label, exact: true });
       const icon = label.startsWith('Set') ? 'agent-session' : 'agent-session-off';
       await expect(action.locator('[data-mar-icon="' + icon + '"]')).toBeVisible({ timeout: 2500 });

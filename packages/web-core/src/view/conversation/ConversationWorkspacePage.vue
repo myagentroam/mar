@@ -112,7 +112,7 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import MemorySettings from '../settings/MemorySettings.vue';
-import PersonalAgentSettingsDialog from './PersonalAgentSettingsDialog.vue';
+import ConversationSwitchDialog from './ConversationSwitchDialog.vue';
 import ImagePreviewDialogs from './ImagePreviewDialogs.vue';
 import ConversationFileWindow from './ConversationFileWindow.vue';
 import { conversationBrowserKey } from '@myagentroam/protocol';
@@ -915,6 +915,25 @@ async function changeAssistant(item?: Conversation) {
     mutatingConversationKey.value = undefined;
   }
 }
+const collaborationTarget = shallowRef<Conversation>();
+const collaborationItem = computed(() => {
+  const target = collaborationTarget.value;
+  if (!target || isAssistant(target)) return;
+  return props.workspace.findConversation(target.nodeId, target.id);
+});
+async function saveCollaboration(enabled: boolean) {
+  const item = collaborationItem.value;
+  if (!item || mutatingConversationKey.value !== undefined) return;
+  mutatingConversationKey.value = conversationKey(item);
+  try {
+    await props.workspace.updateMetadata({ agentCollaboration: enabled }, item.nodeId, item.id);
+    collaborationTarget.value = undefined;
+  } catch (error) {
+    showMessage(conversationErrorMessage(error), 'error', error);
+  } finally {
+    mutatingConversationKey.value = undefined;
+  }
+}
 const settingsTarget = shallowRef<Conversation>();
 // A directory removal can invalidate the target before the binding refresh returns.
 watch([assistantBinding, assistant, settingsTarget], ([binding, , target]) => {
@@ -1311,6 +1330,9 @@ const conversationActions = computed(() => ({
   ),
   isAssistant: (item: Conversation) => !!isAssistant(item),
   changeAssistant,
+  collaboration: (item: Conversation) => {
+    collaborationTarget.value = item;
+  },
   settings: (item: Conversation) => {
     settingsTarget.value = item;
   },
@@ -2958,10 +2980,24 @@ const timeline = computed<WindowTimeline | undefined>(() => {
       >
         <MemorySettings :project-id="memoryProject.id" :request="request" />
       </MarDialog>
-      <PersonalAgentSettingsDialog
+      <ConversationSwitchDialog
+        v-if="collaborationItem?.agentCollaboration !== undefined"
+        :key="conversationKey(collaborationItem) + ':' + collaborationItem.agentCollaboration"
+        :title="translate('conversations.agentCollaboration')"
+        :label="translate('conversations.agentCollaboration')"
+        :description="translate('conversations.agentCollaborationDescription')"
+        :initial="collaborationItem.agentCollaboration"
+        :saving="mutatingConversationKey !== undefined"
+        @cancel="collaborationTarget = undefined"
+        @save="saveCollaboration"
+      />
+      <ConversationSwitchDialog
         v-if="settingsTarget && assistantBinding?.bound && assistantBinding.autoPreferenceSupported"
         :key="assistantBinding.revision + ':' + assistantBinding.autoRevision"
-        :auto-handle="assistantBinding.autoHandle"
+        :title="translate('conversations.assistantSettings')"
+        :label="translate('conversations.autoHandle')"
+        :description="translate('conversations.autoHandleDescription')"
+        :initial="assistantBinding.autoHandle"
         :saving="mutatingConversationKey !== undefined"
         @cancel="settingsTarget = undefined"
         @save="saveAssistantSettings"

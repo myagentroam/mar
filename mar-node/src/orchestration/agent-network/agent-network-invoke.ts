@@ -168,14 +168,14 @@ export function agentNetworkExecutionCommand(input: {
     // Older Nodes reject the distinct relay action instead of silently creating a child.
     const action = (data.action === 'start-peer' ? 'start' : data.action) as AgentNetworkAction;
     const payload = data.action === 'start-peer' ? { ...data.input, relation: 'peer' } : data.input;
-    if (data.__marctlCaller.type === 'terminal') {
+    if (data.__marctlCaller.type === 'terminal' || data.__marctlCaller.type === 'workspace') {
       if (
         !input.observations ||
         !Number.isSafeInteger(data.__requestUserId) ||
         data.__requestUserId <= 0
       )
         throw new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID');
-      const observationId = `terminal:${randomUUID()}`;
+      const observationId = `${data.__marctlCaller.type}:${randomUUID()}`;
       const observer = input.observations.attach(observationId);
       const environment =
         isPlainRecord(data.secretEnvironment) &&

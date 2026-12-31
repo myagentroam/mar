@@ -29,6 +29,10 @@ export async function main(
   let args;
   try {
     args = parseArgs(argv, translate);
+    if (typeof args.help === 'string') {
+      writeLine(stdout, args.help);
+      return 0;
+    }
     if (args.help) {
       writeLine(
         stdout,
@@ -57,6 +61,14 @@ export async function main(
         translate,
         reuseTerminalConnections: WebSocketClass === undefined && !args.noReuse
       });
+    if (args.action === 'workspaces') {
+      const { json, ...command } = args;
+      writeLine(
+        stdout,
+        JSON.stringify(await marctlClient.sessionCommand(command), null, json ? undefined : 2)
+      );
+      return 0;
+    }
     if (args.command === 'nodes') {
       const nodes = await marctlClient.listNodes();
       writeLine(stdout, translate('nodesHeader'));
@@ -182,8 +194,7 @@ export async function main(
         ...(error.progress === undefined ? {} : { progress: error.progress }),
         ...(error.clientMessageId === undefined ? {} : { clientMessageId: error.clientMessageId })
       };
-      if (args?.json ?? error.json ?? (args === undefined && argv.includes('--json')))
-        writeLine(stdout, JSON.stringify({ error: failure }));
+      if (args?.json ?? error.json) writeLine(stdout, JSON.stringify({ error: failure }));
       else {
         writeLine(stderr, program + ': ' + failure.message + ' [' + failure.code + ']');
         if (failure.details !== undefined) writeLine(stderr, failure.details);

@@ -1,3 +1,4 @@
+import { WorkSubscriptions } from './work-subscriptions.js';
 import { pauseConversationTasks } from './conversation-automation-store.js';
 import type { PoolConnection, RowDataPacket } from 'mysql2/promise';
 import type {
@@ -59,6 +60,7 @@ export type DirectoryRow = RowDataPacket & {
   title: string;
   title_source: ConversationTitleSource;
   title_final: number | string;
+  collaboration_revision: number | string | null;
   pinned_at: number | string | null;
   created_at: number | string;
   last_activity_at: number | string;
@@ -88,7 +90,7 @@ export interface VersionRow extends RowDataPacket {
 }
 
 export const DIRECTORY_COLUMNS = `user_id,node_id,conversation_id,template_id,template_name,title,title_source,
-  title_final,pinned_at,created_at,last_activity_at,updated_at,project_id,source_version,directory_version`;
+  title_final,pinned_at,created_at,last_activity_at,updated_at,project_id,source_version,directory_version,collaboration_revision`;
 
 export interface LockedDirectory {
   readonly item: Conversation;
@@ -191,6 +193,7 @@ export async function deleteDirectoryRow(
     [userId, nodeId, conversationId]
   );
   await cleanup?.(connection, input);
+  await WorkSubscriptions.retireSource(connection, userId, nodeId, conversationId);
   await connection.execute(
     'DELETE FROM conversation_directory WHERE user_id=? AND node_id=? AND conversation_id=?',
     [userId, nodeId, conversationId]
@@ -210,6 +213,7 @@ export function toDirectoryItem(row: DirectoryRow): Conversation {
     templateName: row.template_name,
     title: row.title,
     titleSource: row.title_source,
+    agentCollaboration: row.collaboration_revision != null,
     pinnedAt: nullableSafeNumber(row.pinned_at),
     createdAt: asSafeNumber(row.created_at),
     lastActivityAt: asSafeNumber(row.last_activity_at),

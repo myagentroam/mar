@@ -12,6 +12,7 @@ Usage:
 
 Commands:
   agents   Inspect and coordinate Sessions in the current Workspace.
+  workspaces  Discover authorized Workspaces
   nodes    List accessible Nodes and their connection status.
   ssh      Open a Node terminal or execute a remote command.
   computer Run a JavaScript desktop script on an authorized Node desktop and save PNG results.
@@ -124,6 +125,9 @@ Input and results:
   Session and cannot be combined with --parent. An explicit child from a
   terminal requires --parent; otherwise a terminal with no parent starts a root.
   Start returns without waiting.
+  For another Workspace add --node ID --workspace ID after the action
+  and any Session ID.
+  Specify --runner for independent starts. No parent is inferred.
   Send defaults to --steer for timely communication or course correction.
   If it cannot deliver in place, Node may interrupt the current execution.
   --goal sets or replaces a Goal; --clear-goal clears it. Send can update a Goal

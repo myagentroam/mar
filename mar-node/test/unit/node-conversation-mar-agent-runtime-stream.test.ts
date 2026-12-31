@@ -10,7 +10,7 @@ import { ConversationGoals } from '../../src/hosting/conversation-goals.js';
 import { workbenchDebugSkill } from '../../src/runner/mar-agent/workbench-debug-skill.js';
 import { acquireSandboxMarapp } from '../../src/service/sandbox-marapp.js';
 import { randomUUID } from 'node:crypto';
-import { acquireSandboxMarpa } from '../../src/service/sandbox-marpa.js';
+import { acquireSandboxMarctl } from '../../src/service/sandbox-marctl.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { directLocalProcessExecutor } from '../../../mar-agent/dist/host/local-process-executor.js';
@@ -852,9 +852,9 @@ describe('MAR Agent hosted conversation runtime', () => {
         '--approval',
         target.approvalId
       ];
-      const marpa = vi.fn(async () => ({ details: { command: 'pwd' } }));
+      const marctl = vi.fn(async () => ({ details: { command: 'pwd' } }));
       const onApproval = vi.fn();
-      const cli = await acquireSandboxMarpa(root, marpa);
+      const cli = await acquireSandboxMarctl(root, marctl);
       let round = caller === 'direct' && decision === 'APPROVED' ? -1 : 0;
       const runtime = new MarAgentConversationRuntime({
         generateTitle: async () => undefined,
@@ -863,22 +863,34 @@ describe('MAR Agent hosted conversation runtime', () => {
             configuration,
             async *start(request): AsyncIterable<ModelEvent> {
               const i = round++;
-              expect(request.tools.map((t) => t.name)).not.toContain('marpa');
+              expect(request.tools.map((t) => t.name)).not.toContain('marctl');
               if (i === -1) {
+                expect(JSON.stringify(request.messages)).not.toContain('marctl agents list --all');
                 yield {
                   type: 'client_tool.call',
                   callId: 'guide',
                   name: 'skill_load',
-                  arguments: { name: 'marpa' }
+                  arguments: { name: 'marctl' }
                 };
                 yield { type: 'completed', reason: 'tool_use' };
                 return;
               }
-              if (i === 0 && caller === 'direct' && decision === 'APPROVED')
-                expect(JSON.stringify(request.messages)).toContain('marpa agents list');
+              if (i === 0 && caller === 'direct' && decision === 'APPROVED') {
+                const context = JSON.stringify(request.messages);
+                expect(context).toContain('marctl agents list --all');
+                expect(context).toContain(
+                  'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID'
+                );
+                expect(context).toContain(
+                  'marctl agents history S --node N --workspace W --input ID'
+                );
+                expect(context).toContain('--steer');
+                expect(context).toContain('Acceptance is not completion');
+                expect(context).toContain('interrupt and replace');
+              }
               if (i < 2) {
                 const command = [
-                  'marpa',
+                  'marctl',
                   'agents',
                   'approval',
                   i === 0 ? 'show' : 'decide',
@@ -928,7 +940,7 @@ describe('MAR Agent hosted conversation runtime', () => {
                 ...request,
                 environment: {
                   ...request.environment,
-                  MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock'),
+                  MARCTL_SOCKET: join(cli.profile.mount.source, 'relay.sock'),
                   PATH: cli.profile.mount.source + ':' + process.env.PATH
                 }
               })
@@ -946,14 +958,14 @@ describe('MAR Agent hosted conversation runtime', () => {
           modelId: model.id,
           temporaryDirectory: root,
           webAccess: false,
-          marpa: true,
+          marctl: true,
           onApproval
         });
         if (decision === 'ALLOW') {
           await expect(handle.completion).resolves.toMatchObject({ status: 'SUCCEEDED' });
           expect(onApproval).not.toHaveBeenCalled();
-          expect(marpa).toHaveBeenCalledTimes(2);
-          expect(marpa).toHaveBeenLastCalledWith(
+          expect(marctl).toHaveBeenCalledTimes(2);
+          expect(marctl).toHaveBeenLastCalledWith(
             { ...target, action: 'approval.decide', decision: 'approve' },
             expect.any(AbortSignal)
           );
@@ -963,7 +975,7 @@ describe('MAR Agent hosted conversation runtime', () => {
         const [runId, id] = onApproval.mock.calls[0]!;
         expect(runId).toBe(handle.run.id);
         expect(id).not.toBe(target.approvalId);
-        expect(marpa).toHaveBeenCalledExactlyOnceWith(
+        expect(marctl).toHaveBeenCalledExactlyOnceWith(
           { ...target, action: 'approval.show' },
           expect.any(AbortSignal)
         );
@@ -971,16 +983,16 @@ describe('MAR Agent hosted conversation runtime', () => {
           expect(handle.cancel()).toBe(true);
           await expect(handle.completion).resolves.toMatchObject({ status: 'INTERRUPTED' });
           expect(handle.approvals!.decide(id, 'APPROVED')).toBe(false);
-          expect(marpa).toHaveBeenCalledTimes(1);
+          expect(marctl).toHaveBeenCalledTimes(1);
           return;
         }
         expect(handle.approvals!.decide(target.approvalId, decision)).toBe(false);
         expect(handle.approvals!.decide(id, decision)).toBe(true);
         expect(handle.approvals!.decide(id, decision)).toBe(false);
         await handle.completion;
-        expect(marpa).toHaveBeenCalledTimes(decision === 'APPROVED' ? 2 : 1);
+        expect(marctl).toHaveBeenCalledTimes(decision === 'APPROVED' ? 2 : 1);
         if (decision === 'APPROVED')
-          expect(marpa).toHaveBeenLastCalledWith(
+          expect(marctl).toHaveBeenLastCalledWith(
             { ...target, action: 'approval.decide', decision: 'approve' },
             expect.any(AbortSignal)
           );
@@ -1186,7 +1198,7 @@ it.each([
       modelId: model.id,
       temporaryDirectory: root,
       webAccess: false,
-      marpa: pa,
+      marctl: pa,
       deliver: async (file) => ({ ...file, path: '/workspace/files/' + file.path }),
       marapp: cli,
       onEvent: (event) => {

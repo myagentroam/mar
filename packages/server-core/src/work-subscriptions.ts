@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Pool, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 
 type Registration = {
   userId: number;
@@ -8,6 +8,8 @@ type Registration = {
   identity: readonly unknown[];
   /** Resolve provisional identities under the same owner lock as the insert. */
   matches?: (row: Subscription) => boolean;
+  // Validate the source epoch before taking subscription locks, in directory mutation order.
+  assertCurrent?: (db: PoolConnection) => Promise<void>;
   context: object;
   expiresAt?: number;
 };
@@ -36,6 +38,20 @@ export class WorkSubscriptions {
       Record<string, (row: Subscription) => Promise<void | 'deferred'>>
     >
   ) {}
+  // Retire one source's grants in the same transaction that changes its directory state.
+  static async retireSource(
+    db: Pick<PoolConnection, 'execute'>,
+    userId: number,
+    nodeId: string,
+    conversationId: string
+  ) {
+    await db.execute(
+      `UPDATE work_subscriptions SET bound=2,signaled=0
+      WHERE user_id=? AND receiver IN ('pa.completion','pa.approval') AND (bound<>2 OR signaled=1)
+      AND context->>'$.origin.sourceNode'=? AND context->>'$.origin.conversationId'=?`,
+      [userId, nodeId, conversationId]
+    );
+  }
   async register(input: Registration) {
     const connection = await this.pool.getConnection();
     try {
@@ -45,6 +61,7 @@ export class WorkSubscriptions {
         [input.userId]
       );
       if (!owners.length) throw new Error('USER_NOT_FOUND');
+      await input.assertCurrent?.(connection);
       const now = Date.now();
       const [active] = await connection.execute<Subscription[]>(
         'SELECT * FROM work_subscriptions WHERE user_id=? AND expires_at>? FOR UPDATE',
@@ -129,6 +146,53 @@ export class WorkSubscriptions {
     );
     return rows;
   }
+  // Access changes are event-driven. Retire revoked registrations like consumed ones so
+  // reconnecting or restoring a grant cannot replay a signal, even during retry backoff.
+  async revalidate(
+    receivers: readonly string[],
+    userId: number | undefined,
+    producer: string | undefined,
+    allowed: (row: Subscription) => Promise<boolean>
+  ) {
+    let after = '';
+    for (;;) {
+      const [rows] = await this.pool.query<Subscription[]>(
+        `SELECT * FROM work_subscriptions WHERE receiver IN (?) AND (bound<>2 OR signaled=1) AND expires_at>? AND id>?
+          ${userId === undefined ? '' : 'AND user_id=?'} ${producer === undefined ? '' : 'AND producer=?'} ORDER BY id LIMIT 100`,
+        [
+          receivers,
+          Date.now(),
+          after,
+          ...(userId === undefined ? [] : [userId]),
+          ...(producer === undefined ? [] : [producer])
+        ]
+      );
+      for (const row of rows) {
+        if (!(await allowed(row)))
+          await this.pool.execute('UPDATE work_subscriptions SET bound=2,signaled=0 WHERE id=?', [
+            row.id
+          ]);
+      }
+      if (rows.length < 100) return;
+      after = rows.at(-1)!.id;
+    }
+  }
+  // A queued admission may outlive delivery acknowledgement (bound=2). Keep the
+  // original source binding until expiry, but invalidate it on resource revocation.
+  async receipt(userId: number, id: string) {
+    const [rows] = await this.pool.execute<Subscription[]>(
+      'SELECT * FROM work_subscriptions WHERE user_id=? AND id=? AND bound<>0 AND signaled=1 AND expires_at>?',
+      [userId, id, Date.now()]
+    );
+    return rows[0];
+  }
+  async stillBound(id: string) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM work_subscriptions WHERE id=? AND bound=1 AND expires_at>?',
+      [id, Date.now()]
+    );
+    return rows.length === 1;
+  }
   async cancel(userId: number, id: string) {
     const [result] = await this.pool.execute<ResultSetHeader>(
       'DELETE FROM work_subscriptions WHERE id=? AND user_id=? AND bound<>2 AND (lease_until=0 OR signaled=2)',
@@ -182,23 +246,24 @@ export class WorkSubscriptions {
       if (!claimed.affectedRows) continue;
       claimedAny = true;
       try {
+        // Revocation can retire a claimed row during receive. Only the active lease may finish.
         // Only explicit non-admission releases cancellation during backoff (signaled=2).
         // A previous ambiguous claim stays protected even if a retry finds a busy chat.
         if ((await receive(row)) === 'deferred') {
           const cancellable = Number(row.lease_until) === 0 || row.signaled === 2;
           await this.pool.execute(
-            'UPDATE work_subscriptions SET signaled=?,lease_until=? WHERE id=? AND lease_until=?',
+            'UPDATE work_subscriptions SET signaled=?,lease_until=? WHERE id=? AND lease_until=? AND bound=1',
             [cancellable ? 2 : 1, Date.now() + 10000, row.id, lease]
           );
           continue;
         }
         await this.pool.execute(
-          'UPDATE work_subscriptions SET bound=2 WHERE id=? AND lease_until=?',
+          'UPDATE work_subscriptions SET bound=2 WHERE id=? AND lease_until=? AND bound=1',
           [row.id, lease]
         );
       } catch {
         await this.pool.execute(
-          'UPDATE work_subscriptions SET lease_until=? WHERE id=? AND lease_until=?',
+          'UPDATE work_subscriptions SET lease_until=? WHERE id=? AND lease_until=? AND bound=1',
           [Date.now() + 10000, row.id, lease]
         );
       }

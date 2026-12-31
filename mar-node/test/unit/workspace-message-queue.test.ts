@@ -701,13 +701,18 @@ describe('Node Session message FIFO', () => {
     'webhook',
     'stopped',
     'unconfirmed',
+    'composerSteer',
     'delegated',
     'steer',
     'watched'
   ] as const)(
     'returns the MAR Agent message receipt at the correct boundary (%s)',
     async (outcome) => {
-      const delegated = outcome === 'delegated' || outcome === 'steer' || outcome === 'watched';
+      const delegated =
+        outcome === 'composerSteer' ||
+        outcome === 'delegated' ||
+        outcome === 'steer' ||
+        outcome === 'watched';
       const admission = vi.fn();
       const queued = outcome === 'queued' || outcome === 'webhook' || delegated;
       const goalMessage = vi.fn(() => undefined);
@@ -795,7 +800,12 @@ describe('Node Session message FIFO', () => {
                   messageId: 'original'
                 }
               },
-              deliveryIntent: outcome === 'delegated' ? 'QUEUE' : 'SEND'
+              deliveryIntent:
+                outcome === 'composerSteer'
+                  ? 'REPLACE_CURRENT'
+                  : outcome === 'delegated'
+                    ? 'QUEUE'
+                    : 'SEND'
             }
           : {}),
         clientMessageId: 'pending-message',
@@ -830,10 +840,10 @@ describe('Node Session message FIFO', () => {
       }
       if (delegated) {
         expect(goalMessage).not.toHaveBeenCalled();
-        if (outcome === 'steer')
+        if (outcome === 'steer' || outcome === 'composerSteer')
           expect(admission).toHaveBeenCalledWith(
             expect.objectContaining({
-              intent: 'SEND',
+              intent: outcome === 'composerSteer' ? 'REPLACE_CURRENT' : 'SEND',
               steerTarget: expect.any(Object),
               activeRunId: runtime.activeSessionRun(current.id)?.id
             })

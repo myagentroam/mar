@@ -1,3 +1,4 @@
+import { assertGrantCurrent, isDirectoryGrant } from './collaboration-grant.js';
 import {
   eventId,
   eventPrompt,
@@ -31,8 +32,15 @@ type Target = {
   runId?: string;
 };
 type Read = (host: string, request: PersonalAgentRequest) => Promise<unknown>;
+const sameOrigin = (a: WorkOrigin, b: Omit<WorkOrigin, 'messageId'>) =>
+  a.userId === b.userId &&
+  a.sourceNode === b.sourceNode &&
+  a.conversationId === b.conversationId &&
+  a.revision === b.revision;
 const identity = (producer: string, t: Target) => [
   t.approvalId ? 'pa.approval' : 'pa.completion',
+  // PA revisions were account-unique. Preserve in-flight keys; directory epochs are local.
+  ...(isDirectoryGrant(t.origin.revision) ? [t.origin.sourceNode, t.origin.conversationId] : []),
   t.origin.revision,
   producer,
   t.workspaceId,
@@ -85,13 +93,13 @@ type Lane = {
   idle: boolean;
 };
 
-/** PA-specific receiver. Subscription storage never sees model input or work output. */
+/** Source-bound receipts and independent PA-only global events. Subscription storage never sees model input or work output. */
 export class PersonalAgentWake {
   readonly subscriptions: WorkSubscriptions;
   constructor(
     pool: Pool,
     private readonly channels: Pick<InboundChannel, 'submit'>,
-    private readonly revision: ConversationContextDependencies['personalAgentRevision'],
+    private readonly revision: ConversationContextDependencies['collaborationRevision'],
     private readonly read: Read,
     private readonly access?: EventAccess
   ) {
@@ -107,11 +115,12 @@ export class PersonalAgentWake {
       userId: origin.userId,
       producer,
       receiver: 'pa.completion',
+      assertCurrent: (db) => assertGrantCurrent(db, origin),
       identity: identity(producer, target),
       matches: (row) => {
         const saved = context(row);
         if (
-          saved.origin.revision !== origin.revision ||
+          !sameOrigin(saved.origin, origin) ||
           saved.workspaceId !== target.workspaceId ||
           saved.clientMessageId !== target.clientMessageId
         )
@@ -146,6 +155,7 @@ export class PersonalAgentWake {
       userId: origin.userId,
       producer,
       receiver: 'pa.approval',
+      assertCurrent: (db) => assertGrantCurrent(db, origin),
       context: target,
       identity: key,
       expiresAt
@@ -153,9 +163,16 @@ export class PersonalAgentWake {
     if (!result.bound) await this.subscriptions.bind(result.notifyId, target, key);
     return { notifyId: result.notifyId };
   }
+  async receiptTarget(origin: Omit<WorkOrigin, 'messageId'>, id: string) {
+    const row = await this.subscriptions.receipt(origin.userId, id);
+    if (!row || !['pa.completion', 'pa.approval'].includes(row.receiver)) return;
+    const target = context(row);
+    if (!sameOrigin(target.origin, origin)) return;
+    return { nodeId: row.producer, workspaceId: target.workspaceId };
+  }
   private async active(origin: WorkOrigin) {
-    return (await this.subscriptions.list(origin.userId, 'pa.completion')).filter(
-      (row) => context(row).origin.revision === origin.revision
+    return (await this.subscriptions.list(origin.userId, 'pa.completion')).filter((row) =>
+      sameOrigin(context(row).origin, origin)
     );
   }
   async list(origin: WorkOrigin, workspaces: (node: string) => Promise<readonly { id: string }[]>) {
@@ -245,6 +262,8 @@ export class PersonalAgentWake {
       const prompt = tag + '\n' + receipt;
       await this.channels.submit({
         channel: 'WORK_SUBSCRIPTION',
+        // A resource revocation may retire this lease while the target reply is in flight.
+        valid: () => this.subscriptions.stillBound(row.id),
         sourceNodeId: row.producer,
         userId: origin.userId,
         nodeId: origin.sourceNode,
@@ -260,6 +279,7 @@ export class PersonalAgentWake {
       if (code === 'CONVERSATION_RUN_ACTIVE') return 'deferred' as const;
       if (
         ![
+          'WORKSPACE_ACCESS_DENIED',
           'NODE_ACCESS_DENIED',
           'CONVERSATION_TEMPLATE_NOT_AUTHORIZED',
           'RESOURCE_ACCESS_DENIED',

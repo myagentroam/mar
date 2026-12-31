@@ -3,32 +3,36 @@ import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 import { sessionTarget } from './session-target.mjs';
 
-const commands = {
-  current: [],
+const messageOptions = ['message', 'message-file'];
+const dispatchOptions = [...messageOptions, 'client-message-id', 'request-id'];
+export const workTarget = ['node', 'workspace'];
+// Common session operations own their options here. Workspace-only controls require
+// a local caller; the hosted relay adds exact receipt and one-shot follow-up selectors.
+const sessionOperations = {
   list: ['scope', 'query', 'limit'],
+  view: [],
+  start: ['runner', 'model-id', 'effort', 'title', ...dispatchOptions],
+  send: [...dispatchOptions, 'steer', 'queue'],
+  stop: [],
+  wait: ['timeout', 'wait-for', 'mode'],
+  'goal.get': [],
+  'goal.set': messageOptions,
+  'goal.clear': [],
+  'approval.decide': ['run', 'approval', 'decision'],
+  history: ['cursor', 'message-ref']
+};
+const commands = {
+  ...sessionOperations,
+  current: [],
   graph: ['limit'],
   show: [],
-  view: [],
-  history: ['cursor', 'limit', 'message-ref', 'segment-id', 'item-id', 'query'],
-  start: [
-    'runner',
-    'model-id',
-    'effort',
-    'title',
-    'message',
-    'message-file',
-    'client-message-id',
-    'relation',
-    'parent',
-    'goal',
-    'clear-goal'
-  ],
+  history: [...sessionOperations.history, 'limit', 'segment-id', 'item-id', 'query'],
+  start: [...sessionOperations.start, 'relation', 'parent', 'goal', 'clear-goal'],
   config: ['model-id', 'effort'],
   rename: ['title'],
   'prompt.get': [],
   'prompt.set': ['message', 'message-file'],
   'prompt.clear': [],
-  'approval.decide': ['run', 'approval', 'decision'],
   'schedule.list': ['cursor', 'limit', 'session'],
   'schedule.get': ['task'],
   'schedule.runs': ['task', 'page'],
@@ -50,24 +54,66 @@ const commands = {
     'message-file',
     'expected-revision'
   ],
-  send: [
-    'message',
-    'message-file',
-    'steer',
-    'queue',
-    'client-message-id',
-    'goal',
-    'clear-goal',
-    'approval',
-    'decision'
-  ],
-  stop: [],
-  'goal.get': [],
-  'goal.set': ['message', 'message-file'],
-  'goal.clear': [],
-  wait: ['timeout', 'wait-for', 'mode', 'agent', 'run', 'until']
+  send: [...sessionOperations.send, 'goal', 'clear-goal', 'approval', 'decision'],
+  wait: [...sessionOperations.wait, 'agent', 'run', 'until']
 };
+const relayExtensions = {
+  list: ['cursor', 'all'],
+  view: ['questions'],
+  start: ['reason', 'wake'],
+  send: ['reason', 'wake'],
+  stop: ['run'],
+  history: ['page', 'turn', 'input'],
+  search: ['query', 'all'],
+  'approval.show': ['run', 'approval'],
+  'question.answer': ['run', 'question', ...messageOptions]
+};
+
+// Shared command path and positional parsing. The relay has no implicit Workspace or Session.
+export function sessionArguments(input, invalid, hosted = false) {
+  let action = input.shift();
+  if (!action || action.includes('.')) throw invalid();
+  if (action === 'automation') action = 'schedule';
+  if (['goal', 'schedule', 'prompt', 'approval', 'question'].includes(action))
+    action += '.' + input.shift();
+  const common = Object.hasOwn(sessionOperations, action);
+  if (
+    hosted ? !common && !Object.hasOwn(relayExtensions, action) : !Object.hasOwn(commands, action)
+  )
+    throw hosted
+      ? invalid(
+          'This action requires a Workspace context or is unavailable. Use marctl agents --help for explicit targets.'
+        )
+      : invalid();
+  const args = { action };
+  const session = sessionTarget[action] !== 'workspace';
+  if (session && input[0] && !input[0].startsWith('-')) {
+    const value = input.shift();
+    if (value.length > 512) throw invalid();
+    args[action === 'search' ? 'query' : 'sessionId'] = value;
+  }
+  if (!hosted && sessionTarget[action] === 'explicit' && !args.sessionId) throw invalid();
+  const options = hosted
+    ? [
+        ...(sessionOperations[action] ?? []),
+        ...(relayExtensions[action] ?? []),
+        ...workTarget,
+        ...(session ? ['session'] : [])
+      ]
+    : common
+      ? [...commands[action], ...workTarget]
+      : commands[action];
+  readOptions(input, args, options, invalid, hosted);
+  return { args, options };
+}
 const fieldNames = {
+  node: 'nodeId',
+  workspace: 'workspaceId',
+  'request-id': 'clientMessageId',
+  input: 'clientMessageId',
+  turn: 'turnId',
+  question: 'requestId',
+  subscription: 'subscriptionId',
   'model-id': 'modelId',
   parent: 'parentSessionId',
   'expected-revision': 'expectedRevision',
@@ -87,6 +133,8 @@ const fieldNames = {
 };
 
 const searchOptions = {
+  node: { type: 'string' },
+  workspace: { type: 'string' },
   all: { type: 'boolean' },
   session: { type: 'string' },
   limit: { type: 'string' },
@@ -123,6 +171,9 @@ function parseSearchArgs(argv, invalid) {
   }
   const { values, positionals, tokens } = parsed;
   if (values.help) return { command: 'agents', help: true };
+  const target = values.node !== undefined || values.workspace !== undefined;
+  if (target && (!values.node || !values.workspace || (!values.session && !values.all)))
+    throw invalid();
   const query = historyQuery(positionals[0]);
   const limit = values.limit === undefined ? undefined : positiveInteger(values.limit, 100);
   const optionNames = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
@@ -137,6 +188,7 @@ function parseSearchArgs(argv, invalid) {
   return {
     command: 'agents',
     action: 'search',
+    ...(target ? { target: { nodeId: values.node, workspaceId: values.workspace } } : {}),
     query,
     ...(values.session === undefined ? {} : { sessionId: values.session }),
     ...(values.all === undefined ? {} : { all: values.all }),
@@ -166,86 +218,23 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     )
   )
     return { command: 'agents', help: true };
-  const input = [...argv];
-  let action = input.shift();
-  if (action === 'automation') action = 'schedule';
-  if (['goal', 'schedule', 'prompt', 'approval'].includes(action)) action += '.' + input.shift();
-  if (!Object.hasOwn(commands, action)) throw invalid();
-  const args = { command: 'agents', action };
-  if (sessionTarget[action] !== 'workspace') {
-    if (
-      (input[0] === undefined || input[0].startsWith('-')) &&
-      sessionTarget[action] === 'explicit'
-    )
-      throw invalid();
-    if (input[0] !== undefined && !input[0].startsWith('-')) {
-      const sessionId = input.shift();
-      if (!sessionId || sessionId.length > 512) throw invalid();
-      args.sessionId = sessionId;
-    }
-  }
-  while (input.length > 0) {
-    const rawFlag = input.shift();
-    const flag = rawFlag === '-m' ? '--message' : rawFlag;
-    if (flag === '--json' && args.json === undefined) {
-      args.json = true;
-      continue;
-    }
-    if (action === 'send' && (flag === '--steer' || flag === '--queue')) {
-      const key = flag.slice(2);
-      if (Object.hasOwn(args, key)) throw invalid();
-      args[key] = true;
-      continue;
-    }
-    if (action === 'schedule.create' && ['--new-session', '--default-model'].includes(flag)) {
-      const key = flag === '--new-session' ? 'newSession' : 'defaultModel';
-      if (args[key]) throw invalid();
-      args[key] = true;
-      continue;
-    }
-    if (action === 'schedule.list' && flag === '--current') {
-      if (args.current) throw invalid();
-      args.current = true;
-      continue;
-    }
-    if (flag === '--clear-goal' && ['start', 'send'].includes(action)) {
-      const key = 'clearGoal';
-      if (Object.hasOwn(args, key)) throw invalid();
-      args[key] = true;
-      continue;
-    }
-    const inlineQuery =
-      action === 'history' && flag.startsWith('--query=') ? flag.slice(8) : undefined;
-    const name = inlineQuery !== undefined ? 'query' : flag.startsWith('--') ? flag.slice(2) : '';
-    const key = fieldNames[name] ?? name;
-    if (
-      !commands[action].includes(name) ||
-      (!(name === 'agent' && action === 'wait') && Object.hasOwn(args, key))
-    )
-      throw invalid();
-    const value = inlineQuery ?? input.shift();
-    if (
-      value === undefined ||
-      (value === '' && name !== 'effort') ||
-      (name !== 'message' && inlineQuery === undefined && value.startsWith('--'))
-    )
-      throw invalid();
-    if (name === 'agent' && action === 'wait') {
-      (args.agentIds ??= []).push(value);
-      if (args.agentIds.length > 8) throw invalid();
-    } else if (name === 'limit' || name === 'expected-revision' || name === 'page') {
-      const number = positiveInteger(value, name === 'limit' ? 100 : undefined);
-      if (number === undefined) throw invalid();
-      args[key] = number;
-    } else if (action === 'history' && name === 'query') {
-      args.query = historyQuery(value);
-      if (args.query === undefined) throw invalid();
-    } else if (name === 'timeout') {
-      const match = /^(0|[1-9][0-9]*)(ms|s|m)$/u.exec(value);
-      const ms = match === null ? 0 : Number(match[1]) * { ms: 1, s: 1000, m: 60000 }[match[2]];
-      if (match === null || !Number.isSafeInteger(ms) || ms > 300000) throw invalid();
-      args[key] = ms;
-    } else args[key] = value;
+  const { args } = sessionArguments([...argv], invalid);
+  args.command = 'agents';
+  const { action } = args;
+  if (args.nodeId !== undefined || args.workspaceId !== undefined) {
+    if (!args.nodeId || !args.workspaceId)
+      throw invalid(undefined, 'Specify both --node and --workspace.');
+    if (action === 'start' && (!args.runner || args.parentSessionId || args.relation === 'child'))
+      throw invalid(
+        undefined,
+        'Cross-workspace start requires --runner and creates an independent session.'
+      );
+    if (action === 'wait' && (args.runId || (!args.agentIds && !args.sessionId))) throw invalid();
+    if (['view', 'history'].includes(action) && !args.sessionId) throw invalid();
+    if (args.scope === 'tree') throw invalid();
+    args.target = { nodeId: args.nodeId, workspaceId: args.workspaceId };
+    delete args.nodeId;
+    delete args.workspaceId;
   }
   if (
     action === 'history' &&
@@ -380,4 +369,103 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
   )
     throw invalid();
   return args;
+}
+
+// Both explicit work targets and implicit Workspace sessions consume one option grammar.
+export function readOptions(input, args, options, invalid, explicit = false) {
+  const { action } = args;
+  while (input.length > 0) {
+    const rawFlag = input.shift();
+    const flag =
+      explicit && action === 'history' && rawFlag === '--message'
+        ? '--message-ref'
+        : rawFlag === '-m'
+          ? '--message'
+          : rawFlag;
+    if (flag === '--stdin' && options.includes('message-file')) {
+      if (args.messageFile !== undefined) throw invalid();
+      args.messageFile = '-';
+      continue;
+    }
+    if (
+      explicit &&
+      [
+        '--page',
+        '--wake',
+        '--unread',
+        '--active',
+        '--attention',
+        '--failed',
+        '--questions',
+        '--all'
+      ].includes(flag)
+    ) {
+      const key = flag.slice(2);
+      if (!options.includes(key) || Object.hasOwn(args, key)) throw invalid();
+      args[key] = true;
+      continue;
+    }
+    if (flag === '--json' && args.json === undefined) {
+      args.json = true;
+      continue;
+    }
+    if (action === 'send' && (flag === '--steer' || flag === '--queue')) {
+      const key = flag.slice(2);
+      if (Object.hasOwn(args, key)) throw invalid();
+      args[key] = true;
+      continue;
+    }
+    if (action === 'schedule.create' && ['--new-session', '--default-model'].includes(flag)) {
+      const key = flag === '--new-session' ? 'newSession' : 'defaultModel';
+      if (args[key]) throw invalid();
+      args[key] = true;
+      continue;
+    }
+    if (action === 'schedule.list' && flag === '--current') {
+      if (args.current) throw invalid();
+      args.current = true;
+      continue;
+    }
+    if (!explicit && flag === '--clear-goal' && ['start', 'send'].includes(action)) {
+      const key = 'clearGoal';
+      if (Object.hasOwn(args, key)) throw invalid();
+      args[key] = true;
+      continue;
+    }
+    const inlineQuery =
+      action === 'history' && flag.startsWith('--query=') ? flag.slice(8) : undefined;
+    const name = inlineQuery !== undefined ? 'query' : flag.startsWith('--') ? flag.slice(2) : '';
+    const key = fieldNames[name] ?? name;
+    if (
+      !options.includes(name) ||
+      (!(name === 'agent' && action === 'wait') && Object.hasOwn(args, key))
+    )
+      throw invalid();
+    const value = inlineQuery ?? input.shift();
+    if (
+      value === undefined ||
+      (value === '' && name !== 'effort') ||
+      (name !== 'message' &&
+        !(explicit && ['query', 'cursor'].includes(name)) &&
+        inlineQuery === undefined &&
+        value.startsWith('--'))
+    )
+      throw invalid();
+    if (name === 'agent' && action === 'wait') {
+      (args.agentIds ??= []).push(value);
+      if (args.agentIds.length > 8) throw invalid();
+    } else if (name === 'limit' || name === 'expected-revision' || name === 'page') {
+      const number = positiveInteger(value, name === 'limit' ? 100 : undefined);
+      if (number === undefined) throw invalid();
+      args[key] = number;
+    } else if (action === 'history' && name === 'query') {
+      args.query = historyQuery(value);
+      if (args.query === undefined) throw invalid();
+    } else if (name === 'timeout') {
+      const match = /^(0|[1-9][0-9]*)(ms|s|m)$/u.exec(value);
+      const ms = match === null ? 0 : Number(match[1]) * { ms: 1, s: 1000, m: 60000 }[match[2]];
+      if (match === null || !Number.isSafeInteger(ms) || ms > 300000) throw invalid();
+      args[key] = ms;
+    } else args[key] = value;
+  }
 }

@@ -11,6 +11,7 @@ export default Object.freeze({
 
 子命令：
   agents   查看和协调当前工作区中的会话。
+  workspaces  查找已授权的工作区
   nodes    列出有权限的节点及连接状态。
   ssh      打开节点终端或执行远程命令。
   computer 在已授权的 Node 桌面运行 JavaScript 桌面脚本并保存 PNG。
@@ -119,6 +120,8 @@ ${configurationHelp}
   Agent 默认创建子会话；--relation peer 创建独立会话，不能与 --parent 同用。
   从终端显式创建 child 须指定 --parent；未指定关系和父会话时创建根会话。
   start 不等待。
+  跨工作区操作在动作和会话 ID 后加 --node ID --workspace ID。
+  新建独立会话须指定 --runner，不继承当前会话或父会话。
   send 默认使用 --steer，用于即时沟通或纠偏。无法在当前执行内交付时，
   Node 可能中断当前执行。--goal 设置或替换目标；--clear-goal 清除目标。
   send 可仅更新目标，省略则不修改。

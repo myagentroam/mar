@@ -18,6 +18,14 @@ test('Node internal staging rewrites supported imports and rejects unknown inter
       resolve(import.meta.dirname, '../../scripts/stage-node-internals.mjs'),
       join(root, 'scripts/stage-node-internals.mjs')
     );
+    await put('scripts/build-marctl.mjs', 'export {};');
+    await put('packages/web-core/src/view/workspace/html-frame-bridge.js', 'export {};');
+    for (const file of [
+      'mini-app-development',
+      ...['ui', 'extension', 'theme', 'workbench', 'api'].map((name) => 'mini-apps/' + name)
+    ])
+      await put('docs/help/en-US/workbench/' + file + '.md', 'fixture');
+    await put('packages/marctl/src/collaboration.md', 'guide');
     await put('mar-node/package.json', JSON.stringify({ version: '1.2.3' }));
     await put('mar-node/src/terminal-pty-host.mjs', 'export {};');
     await put('mar-node/src/terminal-pty-tree.mjs', 'export {};');
@@ -29,7 +37,7 @@ test('Node internal staging rewrites supported imports and rejects unknown inter
     const entry = join(root, 'mar-node/dist/entry.js');
     await put(
       'mar-node/dist/entry.js',
-      "import '@myagentroam/browser-vnc';\nimport '@myagentroam/code-navigation';\nimport '@myagentroam/marctl/bin/marctl.mjs';\n"
+      "import '@myagentroam/browser-vnc';\nimport '@myagentroam/code-navigation';\nimport '@myagentroam/marctl/bin/marctl.mjs';\nimport.meta.resolve('@myagentroam/marctl/src/collaboration.md');\n"
     );
     const script = join(root, 'scripts/stage-node-internals.mjs');
     execFileSync(process.execPath, [script]);
@@ -48,6 +56,7 @@ test('Node internal staging rewrites supported imports and rejects unknown inter
       'export {};'
     );
     assert.match(output, /\.\/code-navigation\/index\.js/u);
+    assert.ok(output.includes('./marctl/src/collaboration.md'));
     assert.match(output, /\.\/marctl\/bin\/marctl\.mjs/u);
     assert.equal(
       JSON.parse(await readFile(join(root, 'mar-node/dist/marctl/package.json'), 'utf8')).version,

@@ -152,7 +152,7 @@ export interface ConversationRuntimeRunInput extends ConversationInputAttachment
         >
       ) => Promise<NotificationChannelsResult>)
     | undefined;
-  readonly marpa?: boolean;
+  readonly marctl?: boolean;
   readonly marapp?: {
     palette?: MiniAppPalette;
     bind(publish: (artifact: MiniAppArtifactReference) => Promise<void>): void;

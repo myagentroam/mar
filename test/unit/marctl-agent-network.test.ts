@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,6 +37,9 @@ async function fixture(title?: string) {
     kind: 'DIRECTORY',
     gitSummary: null
   });
+  const otherPath = join(directory, 'other');
+  await mkdir(otherPath);
+  const other = database.saveWorkspace({ path: otherPath, kind: 'DIRECTORY', gitSummary: null });
   let sequence = 0;
   const startTurn = vi.fn<CodexAppServerClient['startTurn']>(async () => ({
     turn: { id: `turn-${++sequence}` }
@@ -124,6 +127,11 @@ async function fixture(title?: string) {
     credentials: new MarctlUserCredentials(pool, signingKey),
     publicOrigin: undefined,
     authorizedNode: async () => true,
+    workDirectory: {
+      nodes: async () => [{ id: 'node', name: 'dev', connected: true, canUseNode: false }],
+      workspaces: async () => [{ id: other.id }]
+    },
+    canUseWorkspace: async (user, node, id) => user === 7 && node === 'node' && id === other.id,
     ownsWorkbenchConnection: (_hash, connectionId) => connectionId === 'network-connection',
     requestNode: async (_node, operation, data, user) =>
       node.executeNodeOperation(operation, {
@@ -137,7 +145,7 @@ async function fixture(title?: string) {
   const command = async (...args: string[]) => {
     const result = await promisify(execFile)(
       process.execPath,
-      [cliPath, 'agents', ...args, '--json'],
+      [cliPath, ...(args[0] === 'workspaces' ? [] : ['agents']), ...args, '--json'],
       {
         timeout: 10_000,
         env: {
@@ -163,6 +171,7 @@ async function fixture(title?: string) {
   return {
     node,
     database,
+    other,
     session,
     startTurn,
     respond,
@@ -185,6 +194,52 @@ async function fixture(title?: string) {
 }
 
 describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
+  it('requires an explicit pair and keeps remote start, list, send, wait and stop in the selected workspace', async () => {
+    const h = await fixture();
+    try {
+      expect(await h.command('workspaces', '--node', 'node')).toMatchObject({
+        workspaces: [{ nodeId: 'node', workspaceId: h.other.id }]
+      });
+      const scope = ['--node', 'node', '--workspace', h.other.id];
+      await expect(h.command('list', '--node', 'node')).rejects.toThrow(
+        'MARCTL_SESSION_INPUT_INVALID'
+      );
+      await expect(h.command('list', '--node', 'node', '--workspace', 'denied')).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
+      await expect(h.command('view', h.session.id, ...scope)).rejects.toThrow('SESSION_NOT_FOUND');
+      const { agentId } = await h.command(
+        'start',
+        ...scope,
+        '--runner',
+        'codex',
+        '--model-id',
+        'gpt-5.6-terra',
+        '-m',
+        'Review other workspace'
+      );
+      expect(h.node.runtime.getAgentSession(agentId)).toMatchObject({
+        workspaceId: h.other.id,
+        parentSessionId: null
+      });
+      await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
+      expect(await h.command('list', ...scope)).toMatchObject({
+        scope: 'active',
+        sessions: [{ id: agentId }]
+      });
+      expect(await h.command('send', agentId, ...scope, '--queue', '-m', 'later')).toMatchObject({
+        message: { status: 'accepted', result: { delivery: 'QUEUED' } }
+      });
+      expect(await h.command('wait', agentId, ...scope, '--timeout', '0ms')).toMatchObject({
+        waitOutcome: 'snapshot'
+      });
+      expect(await h.command('stop', agentId, ...scope)).toMatchObject({
+        cancel: { status: 'accepted' }
+      });
+    } finally {
+      await h.close();
+    }
+  });
   it('starts an independent peer through the CLI and explicitly waits by Agent ID', async () => {
     const h = await fixture();
     try {

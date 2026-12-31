@@ -1,3 +1,5 @@
+import { sourceGrant, sourceKey, revisionSql } from './collaboration-grant.js';
+import { listWorkResources, type WorkDirectory } from './work-directory.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Pool, RowDataPacket } from 'mysql2/promise';
 import {
@@ -7,19 +9,24 @@ import {
   personalAgentHistoryPageSchema,
   personalAgentApprovalSchema,
   personalAgentTurnSchema,
+  type WorkOrigin,
   type PersonalAgentRequest
 } from '@myagentroam/protocol';
 import { z } from 'zod';
 import { NodeRequestError } from './node-request-error.js';
 import { relayHistorySearch, relayHistoryWindow } from './marctl-history.js';
-import type { UserNodeAuthorization } from './node-access-contracts.js';
+import {
+  matchesNodeOperation,
+  type NodeOperationScope,
+  type UserNodeAuthorization
+} from './node-access-contracts.js';
 
 import { watchReceipt } from './personal-agent-wake.js';
 import { personalAgentWork, type WorkInputs } from './personal-agent-work.js';
 import { readPersonalOverview, type OverviewSources } from './personal-agent-overview.js';
 import { listPersonalAgentSessions } from './personal-agent-directory.js';
 import { personalAgentQuestions } from './personal-agent-questions.js';
-interface Directory {
+interface Directory extends WorkDirectory {
   overview?: OverviewSources;
   openTerminal(
     user: UserNodeAuthorization,
@@ -27,19 +34,14 @@ interface Directory {
   ): Promise<{ terminalId: string; ticket: string }>;
   inputs: WorkInputs;
   wake: () => import('./personal-agent-wake.js').PersonalAgentWake;
-  nodes(
-    userId: number
-  ): Promise<{ id: string; name: string; connected: boolean; canUseNode: boolean }[]>;
-  workspaces(
-    userId: number,
-    nodeId: string
-  ): Promise<readonly { id: string; displayName?: string }[]>;
+  canUseWorkspace(userId: number, nodeId: string, workspaceId: string): Promise<boolean>;
   authorizeConversation(userId: number, nodeId: string, templateId: string): Promise<boolean>;
   requestNode(
     nodeId: string,
     operation: string,
     data: unknown,
-    actor: UserNodeAuthorization
+    actor: UserNodeAuthorization,
+    timeoutMs?: number
   ): Promise<unknown>;
 }
 function readProjection<T>(
@@ -53,33 +55,81 @@ function readProjection<T>(
 }
 
 /** Source authorization is separate from the target relay's existing live Workspace check. */
-export class PersonalAgentService {
+export class ConversationCollaborationService {
   constructor(
     private readonly pool: Pool,
     private readonly directory: Directory
   ) {}
   async revision(userId: number, target: { nodeId: string; conversationId: string }) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(
-      'SELECT revision FROM personal_agents WHERE user_id=? AND node_id=? AND conversation_id=?',
+      `SELECT ${revisionSql} AS revision ${sourceGrant} WHERE ${sourceKey}`,
       [userId, target.nodeId, target.conversationId]
     );
-    return rows[0] ? Number(rows[0].revision) : undefined;
+    return rows[0]?.revision == null ? undefined : Number(rows[0].revision);
+  }
+  private async sourceAllowed(
+    {
+      userId,
+      sourceNode,
+      conversationId,
+      revision
+    }: Pick<WorkOrigin, 'userId' | 'sourceNode' | 'conversationId' | 'revision'>,
+    changedTemplate?: string
+  ) {
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `SELECT d.template_id ${sourceGrant} JOIN users u ON u.id=d.user_id AND u.enabled=TRUE
+  WHERE ${sourceKey} AND ${revisionSql}=?`,
+      [userId, sourceNode, conversationId, revision]
+    );
+    const row = rows[0];
+    if (!row) return false;
+    if (changedTemplate && changedTemplate !== row.template_id) return true;
+    return this.directory.authorizeConversation(userId, sourceNode, row.template_id);
+  }
+  /** Revalidate outstanding collaboration receipts independently from global PA events. */
+  async revalidate(scope: NodeOperationScope | { templateId: string }) {
+    const template = 'templateId' in scope ? scope.templateId : undefined;
+    const resources = 'templateId' in scope ? {} : scope;
+    return this.directory
+      .wake()
+      .subscriptions.revalidate(
+        ['pa.completion', 'pa.approval'],
+        resources.userId,
+        resources.workspaceId ? resources.nodeId : undefined,
+        async (row) => {
+          const { origin, workspaceId } = row.context as {
+            origin: WorkOrigin;
+            workspaceId: string;
+          };
+          const userId = origin.userId;
+          if (
+            (template || matchesNodeOperation(resources, { userId, nodeId: origin.sourceNode })) &&
+            !(await this.sourceAllowed(origin, template))
+          )
+            return false;
+          return (
+            !!template ||
+            !matchesNodeOperation(resources, { userId, nodeId: row.producer, workspaceId }) ||
+            this.directory.canUseWorkspace(userId, row.producer, workspaceId)
+          );
+        }
+      );
   }
   async invoke(
     sourceNode: string,
     { userId, revision, conversationId, command, source, messageId }: PersonalAgentRequest
   ) {
-    const [rows] = await this.pool.execute<RowDataPacket[]>(
-      `SELECT d.template_id FROM personal_agents p JOIN users u ON u.id=p.user_id AND u.enabled=TRUE
-  JOIN conversation_directory d ON d.user_id=p.user_id AND d.node_id=p.node_id AND d.conversation_id=p.conversation_id
-  WHERE p.user_id=? AND p.node_id=? AND p.conversation_id=? AND p.revision=?`,
-      [userId, sourceNode, conversationId, revision]
-    );
-    if (
-      !rows[0] ||
-      !(await this.directory.authorizeConversation(userId, sourceNode, rows[0].template_id))
-    )
-      throw new Error('RESOURCE_ACCESS_DENIED');
+    const originKey = { userId, sourceNode, conversationId, revision };
+    if (command.action === 'receipt.check') {
+      if (!(await this.sourceAllowed(originKey))) return { allowed: false };
+      const target = await this.directory.wake().receiptTarget(originKey, command.subscriptionId);
+      return {
+        allowed:
+          !!target &&
+          (await this.directory.canUseWorkspace(userId, target.nodeId, target.workspaceId))
+      };
+    }
+    if (!(await this.sourceAllowed(originKey))) throw new Error('RESOURCE_ACCESS_DENIED');
     if (source === 'SCHEDULED' && !personalAgentReadOnly(command))
       throw new Error('RESOURCE_ACCESS_DENIED');
     if (
@@ -104,7 +154,8 @@ export class PersonalAgentService {
         });
     }
     const workCall =
-      (nodeId: string, workspaceId: string) => (operation: string, data: Record<string, unknown>) =>
+      (nodeId: string, workspaceId: string) =>
+      (operation: string, data: Record<string, unknown>, ...budget: [timeoutMs?: number]) =>
         this.directory.requestNode(
           nodeId,
           operation,
@@ -114,7 +165,8 @@ export class PersonalAgentService {
             sessionHash,
             workspaceId,
             preparedExecution: { dispatchHints: { personalAgentRevision: revision } }
-          }
+          },
+          ...budget
         );
     if (command.action === 'recent')
       return listPersonalAgentSessions(userId, command, this.directory, workCall);
@@ -131,32 +183,36 @@ export class PersonalAgentService {
           })
         );
     if (command.action === 'nodes' || command.action === 'workspaces') {
-      const nodes = await this.directory.nodes(userId);
-      if (command.action === 'nodes') {
-        const { query } = command;
-        const exact = query === undefined ? undefined : nodes.find((node) => node.id === query);
-        if (exact) return { nodes: [exact], truncated: false };
-        const matches = query === undefined ? nodes : nodes.filter((node) => node.name === query);
-        return { nodes: matches.slice(0, 100), truncated: matches.length > 100 };
-      }
-      const workspaces = [];
-      for (const node of nodes) {
-        if (command.nodeId !== undefined && node.id !== command.nodeId) continue;
-        for (const item of await this.directory.workspaces(userId, node.id)) {
-          const name = item.displayName ?? item.id;
-          if (command.query && !name.toLowerCase().includes(command.query.toLowerCase())) continue;
-          if (workspaces.length === 100) return { workspaces, truncated: true };
-          workspaces.push({
-            nodeId: node.id,
-            workspaceId: item.id,
-            name,
-            connected: node.connected
-          });
-        }
-      }
-      return { workspaces, truncated: false };
+      return listWorkResources(this.directory, userId, command);
     }
     const { nodeId, workspaceId } = command;
+    // No local parent exists. Use the same Workspace-scoped Agent Network owner as
+    // explicit CLI targets. Only the closed command variants below can reach it.
+    if (
+      command.action === 'active' ||
+      command.action === 'wait' ||
+      (command.action === 'stop' && !command.runId)
+    ) {
+      const action = command.action === 'active' ? 'list' : command.action;
+      const input =
+        command.action === 'active'
+          ? { query: command.query, limit: command.limit, scope: 'active' }
+          : command.action === 'wait'
+            ? {
+                agentIds: [command.sessionId],
+                waitMs: command.timeoutMs,
+                mode: command.mode,
+                waitFor: command.waitFor
+              }
+            : { agentId: command.sessionId };
+      return this.directory.requestNode(
+        nodeId,
+        'agent.network',
+        { workspaceId, action, input },
+        { userId, sessionHash, workspaceId, marctlCaller: { type: 'workspace' } },
+        command.action === 'wait' ? (command.timeoutMs ?? 30000) + 5000 : undefined
+      );
+    }
     const call = workCall(nodeId, workspaceId);
     const sessionView = (raw: unknown, sessionId: string) => {
       const found = readProjection(personalAgentViewSchema, raw);

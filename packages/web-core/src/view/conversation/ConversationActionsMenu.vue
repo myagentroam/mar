@@ -20,6 +20,7 @@ defineProps<{
     settingsAvailable: boolean;
     isAssistant: (conversation: Conversation) => boolean;
     changeAssistant: Command;
+    collaboration: Command;
     settings: Command;
     setConversationPinned: (conversation: Conversation, pinned: boolean) => void;
     schedule: Command;
@@ -51,6 +52,13 @@ defineProps<{
       @click="actions.settings(conversation)"
     >
       {{ translate('conversations.assistantSettings') }}
+    </MarDropdownItem>
+    <MarDropdownItem
+      v-if="conversation.agentCollaboration !== undefined && !actions.isAssistant(conversation)"
+      icon="agent-settings"
+      @click="actions.collaboration(conversation)"
+    >
+      {{ translate('conversations.agentCollaboration') }}
     </MarDropdownItem>
     <template v-if="surface === 'history'">
       <MarDropdownItem

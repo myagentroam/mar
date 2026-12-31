@@ -28,7 +28,7 @@ export interface WorkInputs extends Pick<
 > {
   profileContext(context: SessionExecutionContext): Promise<object>;
 }
-/** Adapt PA selectors to the normal work entrypoints. Never replay a write on missing acknowledgement. */
+/** Adapt explicit session selectors to the normal work entrypoints. Never replay a write on missing acknowledgement. */
 export async function personalAgentWork(
   command: Command,
   context: SessionExecutionContext,
@@ -56,13 +56,11 @@ export async function personalAgentWork(
     session?.runner === 'mar-agent' && session.modelId ? { modelId: session.modelId } : {};
   // Discovery failures precede both subscription registration and any write.
   const start =
-    command.action === 'start'
-      ? await prepareStart(command.runner, context, inputs, call)
-      : undefined;
+    command.action === 'start' ? await prepareStart(command, context, inputs, call) : undefined;
   try {
     if (command.action === 'stop') {
       const { sessionId, runId } = command;
-      if (session?.runId !== runId) throw new Error('RUN_STATE_CONFLICT');
+      if (!runId || session?.runId !== runId) throw new Error('RUN_STATE_CONFLICT');
       const result = z
         .object({
           run: z.object({
@@ -178,7 +176,7 @@ export async function personalAgentWork(
 }
 
 async function prepareStart(
-  runner: Extract<Command, { action: 'start' }>['runner'],
+  { runner, modelId: requested, title, effort }: Extract<Command, { action: 'start' }>,
   context: SessionExecutionContext,
   inputs: WorkInputs,
   call: WorkCall
@@ -211,8 +209,15 @@ async function prepareStart(
   const profile = profiles.data.profiles.find((p) => p.runner === runner);
   if (!profile) throw new Error('RUNNER_UNAVAILABLE');
   const modelId =
+    requested ??
     profiles.data.defaults?.find((p) => p.runner === runner)?.modelId ??
     profile.models?.find((m) => m.isDefault)?.id;
   if (!modelId && runner === 'mar-agent') throw new Error('MODEL_ID_REQUIRED');
-  return { runner, cwd: location.data.workspace.path, ...(modelId ? { modelId } : {}) };
+  return {
+    runner,
+    ...(title ? { title } : {}),
+    ...(effort !== undefined ? { effort } : {}),
+    cwd: location.data.workspace.path,
+    ...(modelId ? { modelId } : {})
+  };
 }

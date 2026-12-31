@@ -4,16 +4,16 @@ import { relayPersonalTerminal } from './personal-terminal.js';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { AgentError } from '@myagentroam/agent';
-import { createMarpa, type Marpa } from '../hosting/marpa.js';
+import { createMarctl, type Marctl } from '../hosting/marctl.js';
 import { safeErrorCode } from '../util/safe-error.js';
 
 /** Each admitted Run gets its own read-only command and Unix endpoint, including offline sandboxes. */
-export async function acquireSandboxMarpa(
+export async function acquireSandboxMarctl(
   transientRoot: string | { conversationRoot: string },
-  invoke: Marpa,
+  invoke: Marctl,
   serverUrl?: string
 ) {
-  const execute = createMarpa(invoke);
+  const execute = createMarctl(invoke);
   const server = createServer(async (req, res) => {
     const controller = new AbortController();
     res.once('close', () => controller.abort());
@@ -44,7 +44,7 @@ export async function acquireSandboxMarpa(
           known
             ? { error: error.code, message: error.publicMessage, details: error.details }
             : {
-                error: safeErrorCode(error, 'MARPA_REQUEST_FAILED'),
+                error: safeErrorCode(error, 'MARCTL_REQUEST_FAILED'),
                 message: 'The command could not be completed.'
               }
         ) + '\n'
@@ -53,12 +53,8 @@ export async function acquireSandboxMarpa(
   });
   // A terminal's chunked request stays open for stdin until the remote process exits.
   server.requestTimeout = 0;
-  return mountCommand(transientRoot, 'marpa', '/mar-pa', server, async (directory, source) => {
-    await copyFile(new URL('../../marpa/marpa', import.meta.url), source);
-    await copyFile(
-      new URL('../../dist/marpa-remote.mjs', import.meta.url),
-      join(directory, 'remote.mjs')
-    );
+  return mountCommand(transientRoot, 'marctl', '/mar-ctl', server, async (directory, source) => {
+    await copyFile(new URL('../../dist/marctl-sandbox.mjs', import.meta.url), source);
     await copyFile(
       new URL(import.meta.resolve('@myagentroam/marctl/src/scp-worker.cjs')),
       join(directory, 'scp-worker.cjs')

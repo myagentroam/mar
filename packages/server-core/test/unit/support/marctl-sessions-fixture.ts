@@ -137,6 +137,8 @@ export async function fixture(
     credentials,
     publicOrigin: 'https://server.test',
     authorizedNode,
+    canUseWorkspace: async (user, node, workspace) =>
+      user === 7 && node === 'other' && workspace === 'target',
     requestNode,
     automation,
     secrets,

@@ -1,10 +1,10 @@
 import { openCliTerminal } from '@myagentroam/server-core/marctl-routes';
-import { acquireSandboxMarpa } from '../../../../mar-node/src/service/sandbox-marpa.js';
+import { acquireSandboxMarctl } from '../../../../mar-node/src/service/sandbox-marctl.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { writeFile, readFile } from 'node:fs/promises';
 import { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
-import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
+import { ConversationCollaborationService } from '@myagentroam/server-core/conversation-collaboration-service';
 import { SessionInputService } from '@myagentroam/server-core/session-input-service';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
@@ -387,10 +387,12 @@ test(
         secrets: { resolve: async () => ({}) },
         publicOrigin: undefined
       });
-      const pa = new PersonalAgentService(
+      const pa = new ConversationCollaborationService(
         { execute: async () => [[{ template_id: 'template' }]] } as never,
         {
           authorizeConversation: async () => true,
+          canUseWorkspace: async (user, node, id) =>
+            paAllowed && user === 1 && node === nodeId && id === workspace.id,
           inputs,
           nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
           openTerminal: async (user, target) => {
@@ -478,7 +480,7 @@ test(
           }
         })
       ).resolves.toMatchObject({ sessionId: session.sessionId });
-      const cli = await acquireSandboxMarpa(
+      const cli = await acquireSandboxMarctl(
         root,
         (command) => pa.invoke('host', { ...from, command }),
         baseURL
@@ -486,7 +488,7 @@ test(
       const runRemote = async (...args: string[]) =>
         promisify(execFile)(process.execPath, [cli.profile.command.source, ...args], {
           cwd: root,
-          env: { ...process.env, MARPA_SOCKET: join(cli.profile.mount.source, 'relay.sock') },
+          env: { ...process.env, MARCTL_SOCKET: join(cli.profile.mount.source, 'relay.sock') },
           timeout: 7000
         });
       try {
@@ -537,10 +539,26 @@ test(
           ...session,
           content: 'Review',
           clientMessageId: randomUUID(),
-          deliveryIntent: 'SEND'
+          deliveryIntent: 'REPLACE_CURRENT'
         }
       })) as { runId: string };
       await expect.poll(() => signals).toContain('approval');
+      await expect(
+        pa.invoke('host', {
+          ...from,
+          command: { action: 'active', nodeId, workspaceId: workspace.id }
+        })
+      ).resolves.toMatchObject({
+        scope: 'active',
+        currentAgentId: null,
+        sessions: expect.arrayContaining([expect.objectContaining({ id: session.sessionId })])
+      });
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'wait', ...session, timeoutMs: 0 } })
+      ).resolves.toMatchObject({
+        waitOutcome: 'snapshot',
+        agents: [{ agentId: session.sessionId }]
+      });
       expect(approvals[0]).toMatchObject({
         approvalId,
         sessionId: session.sessionId,
@@ -661,6 +679,10 @@ test(
       await expect(
         pa.invoke('host', { ...from, command: { action: 'stop', ...session, runId: long.runId } })
       ).resolves.toMatchObject({ runId: long.runId });
+      await waitIdle();
+      await expect(
+        pa.invoke('host', { ...from, command: { action: 'stop', ...session } })
+      ).resolves.toMatchObject({ cancel: { status: 'idle' } });
       paAllowed = false;
       await expect(
         pa.invoke('host', {

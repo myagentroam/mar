@@ -13,6 +13,38 @@ import type {
 } from '../../src/session-run-contracts.js';
 
 describe('Workspace-bound marctl agents', () => {
+  it('checks the live source before switching scope; never forwards its execution identity', async () => {
+    const { app, headers, requestNode } = await fixture(true, false, { executionSource: 'source' });
+    const command = () =>
+      app.inject({
+        method: 'POST',
+        url: '/api/marctl/sessions',
+        headers,
+        payload: {
+          workspaceTarget: { nodeId: 'other', workspaceId: 'target' },
+          action: 'network',
+          command: { operation: 'list', input: {} }
+        }
+      });
+    requestNode.mockRejectedValueOnce(new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID'));
+    expect((await command()).statusCode).not.toBe(200);
+    expect(requestNode).toHaveBeenCalledTimes(1);
+    expect(requestNode.mock.calls[0]).toMatchObject([
+      'node',
+      'session.cli.context',
+      { workspaceId: 'workspace' },
+      { marctlCaller: { type: 'execution' } }
+    ]);
+    requestNode.mockResolvedValueOnce({}).mockResolvedValueOnce({ sessions: [] });
+    expect((await command()).statusCode).toBe(200);
+    expect(requestNode.mock.calls.at(-1)?.slice(0, 4)).toMatchObject([
+      'other',
+      'agent.network',
+      { workspaceId: 'target' },
+      { marctlCaller: { type: 'workspace' } }
+    ]);
+    expect(requestNode.mock.calls.at(-1)?.[3]?.marctlCaller).toEqual({ type: 'workspace' });
+  });
   it('scopes scan IDs to the authorized caller and target, and rejects scope overrides', async () => {
     const { app, headers, credentials, scope, requestNode } = await fixture(true, false, {
       executionSource: 'source'

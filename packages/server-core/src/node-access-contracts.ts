@@ -33,6 +33,7 @@ export interface UserNodeAuthorization {
   /** Server-verified marctl caller; never derived from a request body or environment. */
   readonly marctlCaller?:
     | { readonly type: 'terminal' }
+    | { readonly type: 'workspace' }
     | { readonly type: 'execution'; readonly sessionId: string; readonly executionId: string }
     | { readonly type: 'execution'; readonly sessionId: string; readonly bindingId: string };
 }

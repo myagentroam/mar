@@ -41,6 +41,7 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
     ['packages/browser-vnc/dist/index.js', 'dist/browser-vnc/index.js'],
     ['packages/code-navigation/dist/index.js', 'dist/code-navigation/index.js'],
     ['packages/marctl/bin/marctl.mjs', 'dist/marctl/bin/marctl.mjs'],
+    ['packages/marctl/src/collaboration.md', 'dist/marctl/src/collaboration.md'],
     ['packages/marctl/src/scp-worker.cjs', 'dist/marctl/src/scp-worker.cjs']
   ]) {
     await put(join(source, original), 'fixture');
@@ -70,6 +71,7 @@ test('Node deploy source verifies binaries and embedded navigation and CLI again
     `node_modules/@myagentroam/${platformPackage}/vendor/ripgrep/${platform}/rg`,
     'dist/browser-vnc/index.js',
     'dist/code-navigation/index.js',
+    'dist/marctl/src/collaboration.md',
     'dist/marctl/src/scp-worker.cjs'
   ]) {
     await put(join(stage, path), 'mismatch');

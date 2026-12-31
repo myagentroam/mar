@@ -3374,6 +3374,7 @@ export const conversationRuntimeSummarySchema = conversationBaseObjectSchema
   .strict();
 export type ConversationRuntimeSummary = z.infer<typeof conversationRuntimeSummarySchema>;
 const directoryFields = {
+  agentCollaboration: z.boolean().optional(),
   title: z.string().trim().min(1).max(160),
   titleSource: z.enum(['DEFAULT', 'AUTO', 'CUSTOM']),
   pinnedAt: wireInteger.nonnegative().nullable(),
@@ -3931,11 +3932,17 @@ export const conversationMetadataUpdateInputSchema = z
     conversationId: protocolIdSchema,
     title: z.string().trim().min(1).max(160).optional(),
     pinned: z.boolean().optional(),
+    agentCollaboration: z.boolean().optional(),
     projectId: directoryFields.projectId.optional()
   })
   .strict()
   .superRefine((input, context) => {
-    if (input.title === undefined && input.pinned === undefined && input.projectId === undefined)
+    if (
+      input.title === undefined &&
+      input.pinned === undefined &&
+      input.projectId === undefined &&
+      input.agentCollaboration === undefined
+    )
       context.addIssue({ code: 'custom', message: 'metadata update requires a change' });
   });
 export type ConversationMetadataUpdateInput = z.infer<typeof conversationMetadataUpdateInputSchema>;

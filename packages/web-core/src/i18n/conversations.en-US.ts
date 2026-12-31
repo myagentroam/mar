@@ -20,6 +20,9 @@ export const conversationsEnUS = {
     setAssistant: 'Set as Personal Agent',
     unsetAssistant: 'Remove Personal Agent',
     unsetAssistantAction: 'Remove Personal Agent',
+    agentCollaboration: 'Agent Collaboration',
+    agentCollaborationDescription:
+      'Starting with the next run, this chat can access workspaces, delegate tasks, follow results, handle approvals and questions, run commands and transfer files within your permissions. Work content may be sent to the model. Turning this off ends follow-ups but does not stop delegated work.',
     assistantSettings: 'Personal Agent settings',
     autoHandle: 'Automatic handling',
     saveSettings: 'Save',

@@ -2,6 +2,7 @@ import type { Pool, RowDataPacket } from 'mysql2/promise';
 import type { PersonalAgentChange } from '@myagentroam/protocol';
 import { lockDirectory } from './conversation-directory-store-common.js';
 import { updateLockedConversation } from './conversation-entry-store.js';
+import { WorkSubscriptions } from './work-subscriptions.js';
 import { removeMemorySource } from './memory/memory-store.js';
 import { withMysqlTransaction, lockMysqlUsers } from './mysql-reference-store.js';
 
@@ -80,10 +81,26 @@ export async function changeBinding(
     );
     // Hold the entry lock through binding and naming so a concurrent manual rename always wins.
     const renamed =
-      targetChanged && row && row.item.titleSource !== 'CUSTOM'
-        ? await updateLockedConversation(db, userId, row, { title: 'MAR Assistant' }, now)
+      targetChanged && row && (row.item.titleSource !== 'CUSTOM' || row.item.agentCollaboration)
+        ? await updateLockedConversation(
+            db,
+            userId,
+            row,
+            {
+              ...(row.item.titleSource !== 'CUSTOM' ? { title: 'MAR Assistant' } : {}),
+              agentCollaboration: false
+            },
+            now
+          )
         : null;
     if (targetChanged) {
+      if (before.target)
+        await WorkSubscriptions.retireSource(
+          db,
+          userId,
+          before.target.nodeId,
+          before.target.conversationId
+        );
       // Late settlements and claimed batches must not cross a binding change.
       for (const address of [before.target, target])
         if (address) await removeMemorySource(db, { userId, ...address });

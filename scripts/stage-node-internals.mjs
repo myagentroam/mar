@@ -59,7 +59,7 @@ async function rewrite(directory) {
     const source = await readFile(path, 'utf8');
     const staged = source.replace('../../../' + bridge, './html-frame-bridge.js');
     const output = staged.replace(
-      /@myagentroam\/(browser-vnc|code-navigation(?:\/symbol-navigation)?|marctl\/(?:bin\/(?:marctl|marnodes|marssh|marscp)\.mjs|src\/(?:node-relay\.mjs|terminal-relay-sender\.mjs|tcp-forward-socket\.mjs|scp-worker-close\.mjs|scp-worker\.cjs)))(?=['"])/gu,
+      /@myagentroam\/(browser-vnc|code-navigation(?:\/symbol-navigation)?|marctl\/(?:bin\/(?:marctl|marnodes|marssh|marscp)\.mjs|src\/(?:collaboration\.md|node-relay\.mjs|terminal-relay-sender\.mjs|tcp-forward-socket\.mjs|scp-worker-close\.mjs|scp-worker\.cjs)))(?=['"])/gu,
       (_, target) => {
         const destination = target.startsWith('code-navigation')
           ? resolve(
@@ -79,4 +79,4 @@ async function rewrite(directory) {
   }
 }
 await rewrite(dist);
-await import('./build-marpa.mjs');
+await import('./build-marctl.mjs');

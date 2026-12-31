@@ -8,6 +8,24 @@ import {
 import { waitForSessionRun } from './session-wait.mjs';
 import { searchSessionHistory } from './session-search.mjs';
 
+export function isSessionWrite(action) {
+  return [
+    'start',
+    'send',
+    'config',
+    'rename',
+    'prompt.set',
+    'prompt.clear',
+    'approval.decide',
+    'question.answer',
+    'schedule.create',
+    'schedule.update',
+    'stop',
+    'goal.set',
+    'goal.clear'
+  ].includes(action);
+}
+
 export async function runSessionCommand({
   args,
   client,
@@ -18,6 +36,16 @@ export async function runSessionCommand({
   signal
 }) {
   args = { ...args, ...(args.images === undefined ? {} : { images: [...args.images] }) };
+  if (args.target) {
+    // Never carry a local session or parent ID across workspaces. Include selectors only
+    // in the signed-context request; the Server verifies both ends before dispatch.
+    env = {};
+    const transport = client;
+    client = {
+      sessionCommand: (command, options) =>
+        transport.sessionCommand({ ...command, workspaceTarget: args.target }, options)
+    };
+  }
   if (args.action === 'search')
     return searchSessionHistory({ args, client, env, translate, signal });
   const targeted = sessionTarget[args.action] !== 'workspace';
@@ -64,20 +92,7 @@ export async function runSessionCommand({
   } catch (error) {
     if (clientMessageId !== undefined) error.clientMessageId = clientMessageId;
     if (
-      [
-        'start',
-        'send',
-        'config',
-        'rename',
-        'prompt.set',
-        'prompt.clear',
-        'approval.decide',
-        'schedule.create',
-        'schedule.update',
-        'stop',
-        'goal.set',
-        'goal.clear'
-      ].includes(args.action) &&
+      isSessionWrite(args.action) &&
       ['MARCTL_REQUEST_TIMEOUT', 'MARCTL_SERVER_UNREACHABLE', 'MARCTL_RESPONSE_INVALID'].includes(
         error.code
       )
@@ -90,11 +105,38 @@ export async function runSessionCommand({
 }
 
 export function sessionExitCode(error) {
-  if (error.code === 'MARCTL_SESSION_INPUT_INVALID') return 2;
-  if ([401, 403].includes(error.statusCode)) return 3;
+  // The hosted relay carries the public error code but no HTTP status.
+  if (
+    ['MARCTL_SESSION_INPUT_INVALID', 'MAR_AGENT_TOOL_INPUT_INVALID', 'USER_INPUT_INVALID'].includes(
+      error.code
+    )
+  )
+    return 2;
+  if (
+    [401, 403].includes(error.statusCode) ||
+    ['RESOURCE_ACCESS_DENIED', 'NODE_ACCESS_DENIED', 'WORKSPACE_ACCESS_DENIED'].includes(error.code)
+  )
+    return 3;
   if (error.code?.includes('UNSUPPORTED')) return 4;
-  if (error.code === 'MARCTL_WAIT_TIMEOUT' || error.code === 'MARCTL_REQUEST_TIMEOUT') return 5;
-  if (['MARCTL_OUTCOME_UNKNOWN', 'MARCTL_WAIT_UNKNOWN'].includes(error.code)) return 6;
+  if (
+    [
+      'MARCTL_WAIT_TIMEOUT',
+      'MARCTL_REQUEST_TIMEOUT',
+      'NODE_REQUEST_TIMEOUT',
+      'PERSONAL_AGENT_AUTH_TIMEOUT'
+    ].includes(error.code)
+  )
+    return 5;
+  if (
+    [
+      'MARCTL_OUTCOME_UNKNOWN',
+      'MARCTL_WAIT_UNKNOWN',
+      'MESSAGE_INPUT_NOT_CONFIRMED',
+      'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+      'REMOTE_OPERATION_OUTCOME_UNKNOWN'
+    ].includes(error.code)
+  )
+    return 6;
   if (['MARCTL_WAIT_CANCELLED', 'MARCTL_SEARCH_CANCELLED'].includes(error.code)) return 130;
   return 1;
 }

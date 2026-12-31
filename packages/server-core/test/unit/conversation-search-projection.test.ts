@@ -111,7 +111,7 @@ describe('hosted execution search projection', () => {
     const { preparedExecution } = await prepareConversationMessageContext(
       {
         ...deps,
-        personalAgentRevision: async () => (bound ? 7 : undefined),
+        collaborationRevision: async () => (bound ? 7 : undefined),
         prepareMemory: async () => {
           // Unbinding invalidates all old progress before a new cursor can be issued.
           bound = false;

@@ -220,6 +220,36 @@ describe('execution resource control', () => {
     control.close();
   });
 
+  it.each([
+    { action: 'search' as const, query: 'needle' },
+    { action: 'history' as const, sessionId: 's', messageRef: 'ref' }
+  ])('allows the full target history deadline for $action', async (selector) => {
+    vi.useFakeTimers();
+    const sent: NodeEnvelope[] = [];
+    const control = recordingControl(sent);
+    control.connected();
+    const reply = control.invokePersonalAgent(
+      {
+        source: 'MANUAL',
+        userId: 1,
+        conversationId: 'chat',
+        revision: 1,
+        command: { ...selector, nodeId: 'node', workspaceId: 'workspace' }
+      },
+      new AbortController().signal
+    );
+    const verified = expect(reply).resolves.toEqual({ matches: [] });
+    vi.advanceTimersByTime(30_000);
+    control.handle(
+      createEnvelope(
+        'personal-agent.call.response',
+        { result: { matches: [] } },
+        { replyTo: sent[0]!.id }
+      )
+    );
+    await verified;
+    control.close();
+  });
   it('keeps only public and correlated Personal Agent failure fields', async () => {
     const sent: NodeEnvelope[] = [];
     const control = recordingControl(sent);

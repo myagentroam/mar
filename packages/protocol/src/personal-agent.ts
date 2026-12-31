@@ -82,7 +82,7 @@ const pageOptions = {
   since: offsetTimestamp.optional()
 };
 const marker = z.literal(true).optional();
-/** The host translates argv to a closed set of operations. No shell, credentials or raw RPC. */
+/** The host validates a closed set of collaboration operations. No shell, credentials or raw RPC. */
 export const personalAgentCommandSchema = z
   .discriminatedUnion('action', [
     z.strictObject({ action: z.literal('terminal'), target: personalTerminalSchema }),
@@ -119,6 +119,8 @@ export const personalAgentCommandSchema = z
       turnId: id,
       reason: dispatch.reason
     }),
+    // Internal queue admission only; never a model-facing CLI command.
+    z.strictObject({ action: z.literal('receipt.check'), subscriptionId: z.guid() }),
     z.strictObject({ action: z.literal('subscriptions') }),
     z.strictObject({ action: z.literal('unsubscribe'), subscriptionId: z.guid() }),
     z.strictObject({
@@ -136,15 +138,33 @@ export const personalAgentCommandSchema = z
       action: z.literal('start'),
       ...workspace,
       ...dispatch,
+      modelId: z.string().trim().min(1).max(120).optional(),
+      title: z.string().trim().min(1).max(160).optional(),
+      effort: z.string().max(120).optional(),
       runner: z.enum(['mar-agent', 'codex', 'claude-code', 'opencode'])
     }),
     z.strictObject({
       action: z.literal('send'),
       ...session,
       ...dispatch,
-      deliveryIntent: z.enum(['SEND', 'QUEUE'])
+      // SEND remains readable for older hosted Node clients. New callers use Composer intent.
+      deliveryIntent: z.enum(['SEND', 'QUEUE', 'REPLACE_CURRENT'])
     }),
-    z.strictObject({ action: z.literal('stop'), ...session, runId: id }),
+    z.strictObject({ action: z.literal('stop'), ...session, runId: id.optional() }),
+    z.strictObject({
+      action: z.literal('active'),
+      ...workspace,
+      scope: z.literal('active').optional(),
+      query: z.string().max(160).optional(),
+      limit: z.number().int().min(1).max(100).optional()
+    }),
+    z.strictObject({
+      action: z.literal('wait'),
+      ...session,
+      timeoutMs: z.number().int().min(0).max(300000).optional(),
+      mode: z.enum(['all', 'any']).optional(),
+      waitFor: z.enum(['message', 'completion']).optional()
+    }),
     z.strictObject({ action: z.literal('goal.get'), ...session }),
     z.strictObject({
       action: z.literal('goal.set'),
@@ -177,6 +197,9 @@ export const personalAgentCommandSchema = z
       clientMessageId: id.optional()
     })
   ])
+  .refine(
+    (value) => value.action !== 'send' || value.deliveryIntent !== 'REPLACE_CURRENT' || !value.wake
+  )
   .refine(
     (value) =>
       value.action !== 'runs' ||
@@ -321,11 +344,14 @@ export const personalAgentRequestSchema = z.object({
 export type PersonalAgentCommand = z.infer<typeof personalAgentCommandSchema>;
 export function personalAgentReadOnly(command: PersonalAgentCommand) {
   return [
+    'receipt.check',
     'nodes',
     'overview',
     'runs',
     'notifications',
     'recent',
+    'active',
+    'wait',
     'questions',
     'workspaces',
     'list',

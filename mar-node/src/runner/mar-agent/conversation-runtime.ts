@@ -769,17 +769,20 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         ...(runInput?.guaranteedCommands?.['playwright-cli']
           ? [conversationBrowserExtensions(runInput.browserUse)]
           : []),
-        ...(runInput?.marpa
+        ...(runInput?.marctl
           ? [
               {
                 skills: [
                   {
-                    name: 'marpa',
+                    name: 'marctl',
                     description:
-                      'Use the Personal Agent CLI to query and dispatch work, manage goals, follow results, handle approvals, run commands and transfer files. Run marpa --help via run_command.',
+                      'Use marctl across authorized workspaces to query and dispatch work, manage goals, follow results, handle approvals, run commands and transfer files. Run marctl --help via run_command.',
                     requiredTools: ['run_command'],
                     load: () =>
-                      readFile(new URL('../../../marpa/SKILL.md', import.meta.url), 'utf8')
+                      readFile(
+                        new URL(import.meta.resolve('@myagentroam/marctl/src/collaboration.md')),
+                        'utf8'
+                      )
                   }
                 ]
               }

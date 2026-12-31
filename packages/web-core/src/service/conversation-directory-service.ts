@@ -734,7 +734,7 @@ export function mergeDirectoryMetadata(
   current: ConversationSummary
 ): ConversationSummary {
   if (item.directoryVersion < current.directoryVersion) return current;
-  const { title, titleSource, pinnedAt, projectId, directoryVersion } = item;
+  const { title, titleSource, pinnedAt, projectId, agentCollaboration, directoryVersion } = item;
   return {
     ...current,
     title,
@@ -742,6 +742,7 @@ export function mergeDirectoryMetadata(
     pinnedAt,
     projectId,
     directoryVersion,
+    agentCollaboration,
     updatedAt: Math.max(current.updatedAt, item.updatedAt),
     lastActivityAt: Math.max(current.lastActivityAt, item.lastActivityAt)
   };

@@ -8,16 +8,22 @@ import {
   unmountMobileDialogReturn
 } from '../../service/mobile-dialog-return-service.js';
 import { translate } from '../../service/locale-preference-service.js';
-const props = defineProps<{ autoHandle: boolean; saving: boolean }>();
+const props = defineProps<{
+  initial: boolean;
+  title: string;
+  label: string;
+  description: string;
+  saving: boolean;
+}>();
 const emit = defineEmits<{ save: [enabled: boolean]; cancel: [] }>();
-const enabled = ref(props.autoHandle);
+const enabled = ref(props.initial);
 const toggleId = useId();
 const descriptionId = useId();
 </script>
 <template>
   <MarDialog
     :model-value="true"
-    :title="translate('conversations.assistantSettings')"
+    :title="title"
     width="min(460px, calc(100vw - 32px))"
     :doing="saving"
     @vue:mounted="mountMobileDialogReturn"
@@ -25,7 +31,7 @@ const descriptionId = useId();
     @close="emit('cancel')"
   >
     <div class="setting-row">
-      <label :for="toggleId">{{ translate('conversations.autoHandle') }}</label
+      <label :for="toggleId">{{ label }}</label
       ><MarSwitch
         :id="toggleId"
         v-model="enabled"
@@ -34,7 +40,7 @@ const descriptionId = useId();
       />
     </div>
     <p :id="descriptionId" class="setting-description">
-      {{ translate('conversations.autoHandleDescription') }}
+      {{ description }}
     </p>
     <template #footer>
       <MarButton :disabled="saving" @click="emit('cancel')">{{
@@ -42,7 +48,7 @@ const descriptionId = useId();
       }}</MarButton>
       <MarButton
         type="primary"
-        :disabled="saving || enabled === autoHandle"
+        :disabled="saving || enabled === initial"
         :loading="saving"
         @click="emit('save', enabled)"
         >{{ translate('conversations.saveSettings') }}</MarButton

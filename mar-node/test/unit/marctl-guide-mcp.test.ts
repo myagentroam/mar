@@ -95,6 +95,8 @@ it('publishes paired full MCP and management-only Host guidance without credenti
     expect(await skill.load()).toBe(marctlManagementInstructions);
     expect(await skill.load()).toContain('native agent_* tools');
     expect(await skill.load()).not.toContain('agents start');
+    expect(await skill.load()).toContain('marctl workspaces');
+    expect(await skill.load()).toContain('never the local IDs');
     for (const guidance of [await skill.load(), marctlInstructions]) {
       expect(guidance).toContain('marctl agents history <id>');
       expect(guidance).toContain('marctl agents search <query> [--session <id> | --all]');

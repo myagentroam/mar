@@ -1,6 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import { NodeRequestError } from '../../src/node-request-error.js';
-import { PersonalAgentService } from '../../src/personal-agent-service.js';
+import { ConversationCollaborationService } from '../../src/conversation-collaboration-service.js';
 const source = { source: 'MANUAL' as const, userId: 3, conversationId: 'chat', revision: 7 };
 const session = { id: 's', title: 'Work', runner: 'mar-agent', status: 'RUNNING', runId: 'r' };
 const detail = {
@@ -27,10 +27,36 @@ function fixture() {
     nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true, canUseNode: true }]),
     workspaces: vi.fn(async () => [{ id: 'workspace', displayName: 'Documents' }]),
     authorizeConversation: vi.fn(async () => true),
+    canUseWorkspace: vi.fn(async () => true),
     requestNode: vi.fn().mockResolvedValue({ view: 'marctl', session: detail, workspaceId: 'w' })
   };
-  return { service: new PersonalAgentService({ execute } as never, directory), execute, directory };
+  return {
+    service: new ConversationCollaborationService({ execute } as never, directory),
+    execute,
+    directory
+  };
 }
+it('uses the exact receipt target permission, not directory visibility, and preserves lookup errors', async () => {
+  const { service, directory } = fixture();
+  const receiptTarget = vi.fn().mockResolvedValue({ nodeId: 'node', workspaceId: 'workspace' });
+  directory.wake.mockReturnValue({ receiptTarget });
+  const check = () =>
+    service.invoke('host', {
+      ...source,
+      command: { action: 'receipt.check', subscriptionId: 'b73da34c-448e-410b-bf04-46898143cc76' }
+    });
+  directory.canUseWorkspace
+    .mockResolvedValueOnce(false)
+    .mockRejectedValueOnce(new Error('ECONNRESET'));
+  await expect(check()).resolves.toEqual({ allowed: false });
+  expect(directory.canUseWorkspace).toHaveBeenCalledWith(3, 'node', 'workspace');
+  await expect(check()).rejects.toThrow('ECONNRESET');
+  await expect(check()).resolves.toEqual({ allowed: true });
+  receiptTarget.mockResolvedValueOnce(undefined);
+  await expect(check()).resolves.toEqual({ allowed: false });
+  expect(directory.canUseWorkspace).toHaveBeenCalledTimes(3);
+  expect(directory.workspaces).not.toHaveBeenCalled();
+});
 it('matches remote references across the full visible directory before limiting results', async () => {
   const { service, directory } = fixture();
   const nodes = Array.from({ length: 101 }, (_, i) => ({
@@ -57,12 +83,10 @@ it('checks the source binding and template on each operation, including schedule
   const read = () =>
     service.invoke('host', { ...source, command: { action: 'workspaces', query: 'docs' } });
   expect(await read()).toEqual({ workspaces: [], truncated: false });
-  expect(execute).toHaveBeenCalledWith(expect.stringContaining('p.revision=?'), [
-    3,
-    'host',
-    'chat',
-    7
-  ]);
+  expect(execute).toHaveBeenCalledWith(
+    expect.stringContaining('COALESCE(p.revision,d.collaboration_revision)=?'),
+    [3, 'host', 'chat', 7]
+  );
   execute.mockResolvedValueOnce([[]]);
   await expect(read()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
   directory.authorizeConversation.mockResolvedValueOnce(false);
@@ -150,6 +174,21 @@ it('rejects malformed known public fields instead of passing arbitrary objects t
   await expect(
     service.invoke('host', { ...source, command: { ...workspace, action: 'view', sessionId: 's' } })
   ).rejects.toThrow('NODE_RESPONSE_INVALID');
+});
+it('preserves the history relay deadline when searching from a hosted conversation', async () => {
+  const { service, directory } = fixture();
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    matches: [],
+    nextCursor: null,
+    partial: false,
+    scan: { offset: 0, done: true }
+  });
+  await service.invoke('host', {
+    ...source,
+    command: { action: 'search', nodeId: 'n', workspaceId: 'w', query: 'needle' }
+  });
+  expect(directory.requestNode.mock.calls[0]?.[4]).toBe(30_000);
 });
 it('uses a scoped public session view, never a foreign workspace or raw runner response', async () => {
   const { service, directory } = fixture();

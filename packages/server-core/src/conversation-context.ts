@@ -24,7 +24,7 @@ export interface ConversationProcessResources {
   readonly git?: Pick<PersonalGitService, 'getRuntime'>;
 }
 export interface ConversationContextDependencies extends ConversationProcessResources {
-  readonly personalAgentRevision?: (
+  readonly collaborationRevision?: (
     userId: number,
     target: { nodeId: string; conversationId: string }
   ) => Promise<number | undefined>;
@@ -208,7 +208,7 @@ export async function prepareConversationMessageContext(
   const { memory, projectContext } =
     (await input.prepareMemory?.(actor.userId, identifiers).catch(() => undefined)) ?? {};
   if (projectContext) preparedExecution.projectContext = projectContext;
-  const personalAgentRevision = await input.personalAgentRevision?.(actor.userId, identifiers);
+  const personalAgentRevision = await input.collaborationRevision?.(actor.userId, identifiers);
   if (personalAgentRevision !== undefined)
     preparedExecution.dispatchHints = { ...preparedExecution.dispatchHints, personalAgentRevision };
   if (memory) {

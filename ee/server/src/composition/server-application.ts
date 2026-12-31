@@ -125,7 +125,7 @@ import {
   registerConversationRoutes
 } from '../route/conversation-routes.js';
 import { PersonalAgentWake } from '@myagentroam/server-core/personal-agent-wake';
-import { PersonalAgentService } from '@myagentroam/server-core/personal-agent-service';
+import { ConversationCollaborationService } from '@myagentroam/server-core/conversation-collaboration-service';
 import { ConversationDirectoryService } from '@myagentroam/server-core/conversation-directory-service';
 import { ConversationActivityService } from '../service/conversation-activity-service.js';
 import { NodeUpgradeProgress } from '@myagentroam/server-core/node-upgrade-progress';
@@ -394,7 +394,7 @@ export async function composeServerApplication(
         automationDispatch,
         workSignal: async (nodeId, id) => workWake.subscriptions.signal(nodeId, id),
         workApproval: async (nodeId, registration) => workWake.approval(nodeId, registration),
-        personalAgentTool: (nodeId, input) => personalAgent.invoke(nodeId, input),
+        personalAgentTool: (nodeId, input) => collaboration.invoke(nodeId, input),
         operator: (node, type, value) => operator.receive(node, type, value),
         operatorDisconnect: (node) => operator.disconnect(node),
         invalidateMiniAppLogin: (hash) => {
@@ -499,7 +499,9 @@ export async function composeServerApplication(
         memoryReady: (nodeId, change) => memoryRuntime.report(nodeId, change),
         conversationChange: (nodeId, change) =>
           conversationDirectory.applyNodeChange(nodeId, change),
-        revalidateAssistantEvents: (scope) => workWake.revalidate(scope),
+        revalidateAssistantEvents: async (scope) => {
+          await Promise.all([workWake.revalidate(scope), collaboration.revalidate(scope)]);
+        },
         clearConversationActivity: (nodeId) => conversationActivity.disconnect(nodeId),
         conversationActivity: (nodeId, payload) => conversationActivity.consume(nodeId, payload),
         recentRuns: (nodeId, payload) => recentRuns.consume(nodeId, payload),
@@ -666,17 +668,25 @@ export async function composeServerApplication(
         nodeControl.nodeCapabilities(nodeId)?.conversationHosting
           ?.supportsOptionalTemplateModels === true
     );
-    const authorizeConversation = async (
+    const checkConversationAccess = async (
       userId: number,
       nodeId: string,
       templateId: string
     ): Promise<boolean> => {
       try {
         return (await conversationTemplates.assertCanUse(userId, templateId)).nodeId === nodeId;
-      } catch {
-        return false;
+      } catch (error) {
+        const code = safeErrorCode(error);
+        if (
+          code === 'CONVERSATION_TEMPLATE_NOT_FOUND' ||
+          code === 'CONVERSATION_TEMPLATE_NOT_AUTHORIZED'
+        )
+          return false;
+        throw error;
       }
     };
+    const authorizeConversation = (userId: number, nodeId: string, templateId: string) =>
+      checkConversationAccess(userId, nodeId, templateId).catch(() => false);
     const conversationActivity = new ConversationActivityService(
       conversationTemplates,
       (userId, message) => nodeControl.pushUserWorkbench(userId, message),
@@ -811,7 +821,25 @@ export async function composeServerApplication(
       traffic,
       publicOrigin
     });
+    const workDirectory = {
+      nodes: async (userId: number) =>
+        (await resources.listVisibleNodes(userId)).map(({ node, usable }) => ({
+          id: node.id,
+          name: node.displayName ?? node.id,
+          connected: nodeControl.isNodeConnected(node.id),
+          canUseNode: usable
+        })),
+      workspaces: async (userId: number, nodeId: string) =>
+        resources.projectNodeWorkspaces(
+          userId,
+          nodeId,
+          await automationStore.registeredWorkspaces(nodeId)
+        )
+    };
+    const canUseWorkspace = resources.canUseWorkspace.bind(resources);
     const marctl = registerMarctlRoutes({
+      workDirectory,
+      canUseWorkspace,
       ...searchProjection,
       app,
       userCredentials,
@@ -1031,7 +1059,7 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
-    const personalAgent: PersonalAgentService = new PersonalAgentService(mysqlPool, {
+    const collaboration = new ConversationCollaborationService(mysqlPool, {
       openTerminal: async (user, target) => {
         const { nodeId } = target;
         const terminalId = await openCliTerminal(
@@ -1059,25 +1087,15 @@ export async function composeServerApplication(
       },
       wake: () => workWake,
       inputs,
-      authorizeConversation,
+      // A failed lookup must not permanently retire a subscription.
+      authorizeConversation: checkConversationAccess,
+      canUseWorkspace,
       requestNode: (...args) => nodeControl.requestNode(...args),
-      nodes: async (userId) =>
-        (await resources.listVisibleNodes(userId)).map(({ node, usable }) => ({
-          id: node.id,
-          name: node.displayName ?? node.id,
-          connected: nodeControl.isNodeConnected(node.id),
-          canUseNode: usable
-        })),
-      workspaces: async (userId, nodeId) =>
-        resources.projectNodeWorkspaces(
-          userId,
-          nodeId,
-          await automationStore.registeredWorkspaces(nodeId)
-        )
+      ...workDirectory
     });
     const conversationRuntime = {
       directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
-      personalAgentRevision: personalAgent.revision.bind(personalAgent),
+      collaborationRevision: collaboration.revision.bind(collaboration),
       prepareMemory: memoryRuntime.prepareContext.bind(memoryRuntime),
       composerSecrets: environmentSecrets.composerSecrets,
       personalEnvironment: (userId: number) => environmentSecrets.resolvePersonal(userId),
@@ -1109,8 +1127,8 @@ export async function composeServerApplication(
     const workWake: PersonalAgentWake = new PersonalAgentWake(
       mysqlPool,
       channels,
-      conversationRuntime.personalAgentRevision,
-      (node, input) => personalAgent.invoke(node, input),
+      conversationRuntime.collaborationRevision,
+      (node, input) => collaboration.invoke(node, input),
       {
         binding: (...args) => conversationDirectory.autoTarget(...args),
         pending: (nodeId, request) => nodeControl.notificationAttentionPending(nodeId, request),

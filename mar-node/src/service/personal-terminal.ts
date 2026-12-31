@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { personalTerminalSchema } from '@myagentroam/protocol';
 import { readTerminalRecords, writeTerminalRecord } from '@myagentroam/protocol/terminal-stream';
 import { connectCliNodeRelay } from '@myagentroam/marctl/src/node-relay.mjs';
-import type { Marpa } from '../hosting/marpa.js';
+import type { Marctl } from '../hosting/marctl.js';
 import { z } from 'zod';
 
 /** A Run owns the attached relay. Admission expires, but an attached terminal has no command deadline. */
@@ -10,7 +10,7 @@ export async function relayPersonalTerminal(
   req: IncomingMessage,
   res: ServerResponse,
   serverUrl: string,
-  invoke: Marpa,
+  invoke: Marctl,
   signal: AbortSignal
 ) {
   const records = readTerminalRecords(req);

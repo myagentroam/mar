@@ -429,8 +429,8 @@ export class SessionMessageService {
           (!queueBeforeCreate.paused && queueBeforeCreate.itemIds.length > 0))
       )
         throw new Error('SCHEDULE_SESSION_BUSY');
-      // A watched input needs its own Turn. Unwatched PA updates may join an execution,
-      // but unlike REPLACE_CURRENT they must never interrupt it on refusal.
+      // Legacy delegated SEND can only join natively. Composer and marctl Steer both use
+      // REPLACE_CURRENT and share the coordinator fallback.
       const nativeOnly = delegatedWork && !delegatedWork.binding && input.deliveryIntent === 'SEND';
       const targetRun = intent === 'REPLACE_CURRENT' || nativeOnly ? active : undefined;
       const userMessage =
@@ -728,7 +728,8 @@ export class SessionMessageService {
             : await this.options.coordinator.settle({
                 onNativeAccepted: () => {
                   nativeAccepted = true;
-                  if (nativeOnly) undoDelegation?.();
+                  // Native acceptance joins the existing Turn without taking over its approvals.
+                  undoDelegation?.();
                 },
                 submissionId,
                 intent,

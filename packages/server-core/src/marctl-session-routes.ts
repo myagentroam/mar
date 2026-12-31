@@ -202,6 +202,11 @@ const commandSchema = z
       expectedRevision: scheduledTaskRevisionSchema,
       patch: scheduledTaskPatchSchema
     }),
+    z.strictObject({
+      action: z.literal('workspaces'),
+      nodeId: id.optional(),
+      query: z.string().min(1).max(256).optional()
+    }),
     z.object({ action: z.literal('graph'), sessionId: id, limit: page.limit }).strict(),
     z.object({ action: z.literal('history'), sessionId: id, ...page }).strict(),
     historySearchCommandSchema,
@@ -283,7 +288,15 @@ const commandSchema = z
     { message: 'Use a message reference or both Segment and Item IDs.' }
   );
 
+import { listWorkResources, type WorkDirectory } from './work-directory.js';
+const explicitTarget = z.strictObject({ nodeId: id, workspaceId: id });
 export interface MarctlSessionDependencies {
+  readonly workDirectory?: WorkDirectory;
+  readonly canUseWorkspace?: (
+    userId: number,
+    nodeId: string,
+    workspaceId: string
+  ) => Promise<boolean>;
   readonly automation?: (
     scope: AutomationCommandScope,
     command: AutomationCommand,
@@ -338,7 +351,10 @@ export function registerMarctlSessionRoutes(
           request.headers.authorization
         );
         if (authenticated === undefined) return sendError(reply, 401, 'UNAUTHENTICATED');
-        const command = commandSchema.safeParse(request.body);
+        const { workspaceTarget: requestedTarget, ...payload } = isObject(request.body)
+          ? request.body
+          : {};
+        const command = commandSchema.safeParse(payload);
         if (!command.success)
           return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID', {
             details: command.error.issues
@@ -350,16 +366,54 @@ export function registerMarctlSessionRoutes(
               .join(' ')
               .slice(0, 2000)
           });
-        const { scope, scheduled, channel } = authenticated;
+        const { scope: source, scheduled, channel } = authenticated;
         const caller = authenticated.source;
         if (caller.type === 'delegation')
           return sendError(reply, 403, 'MARCTL_EXECUTION_CREDENTIAL_REQUIRED');
+        if (!source) return sendError(reply, 403, 'MARCTL_SESSION_CONTEXT_REQUIRED');
         const user = {
           ...authenticated.user,
           marctlCaller: caller,
           marctlExpiresAt: authenticated.expiresAt
         };
-        if (scope === undefined) return sendError(reply, 403, 'MARCTL_SESSION_CONTEXT_REQUIRED');
+        let scope = source;
+        const explicit = requestedTarget !== undefined;
+        if (command.data.action === 'workspaces' || explicit) {
+          if (scheduled || channel) return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+          if (caller.type === 'execution')
+            await input.requestNode(
+              source.nodeId,
+              'session.cli.context',
+              { workspaceId: source.workspaceId },
+              { ...user, workspaceId: source.workspaceId }
+            );
+          if (command.data.action === 'workspaces') {
+            if (explicit || !input.workDirectory)
+              return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
+            return reply.send(
+              await listWorkResources(input.workDirectory, user.userId, command.data)
+            );
+          }
+          const target = explicitTarget.safeParse(requestedTarget);
+          if (
+            !target.success ||
+            ![
+              'network',
+              'history',
+              'history.window',
+              'search',
+              'goal.get',
+              'goal.clear',
+              'goal.set',
+              'approval.decide'
+            ].includes(command.data.action)
+          )
+            return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
+          // Only the source Node sees the Execution identity. The target checks its own scope.
+          scope = target.data;
+          if (!(await input.canUseWorkspace?.(user.userId, scope.nodeId, scope.workspaceId)))
+            return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+        }
         const call = async (
           operation: string,
           data: Record<string, unknown> = {},
@@ -385,6 +439,7 @@ export function registerMarctlSessionRoutes(
           };
           const authorization = {
             ...user,
+            ...(explicit ? { marctlCaller: { type: 'workspace' as const } } : {}),
             workspaceId: scope.workspaceId,
             ...(preparedExecution === undefined ? {} : { preparedExecution })
           };
@@ -404,7 +459,7 @@ export function registerMarctlSessionRoutes(
         const originalBody = command.data;
         // Normalize Goal aliases before preparing resources for the shared network path.
         const body: typeof command.data =
-          caller.type === 'execution' &&
+          (explicit || caller.type === 'execution') &&
           (originalBody.action === 'goal.clear' || originalBody.action === 'goal.set')
             ? {
                 action: 'network',
@@ -473,11 +528,17 @@ export function registerMarctlSessionRoutes(
             })
           );
         }
-        if (!(await input.authorizedNode(user, scope.nodeId)))
+        if (!explicit && !(await input.authorizedNode(user, scope.nodeId)))
           return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         if (body.action === 'network') {
           const { operation, input: arguments_ } = body.command;
           const networkInput: Record<string, unknown> = { ...arguments_ };
+          if (
+            explicit &&
+            operation === 'start' &&
+            (!arguments_.runner || arguments_.parentSessionId || arguments_.relation === 'child')
+          )
+            return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
           const peerStart = operation === 'start' && arguments_.relation === 'peer';
           if (operation === 'start') {
             if (peerStart && arguments_.parentSessionId !== undefined)
@@ -508,7 +569,7 @@ export function registerMarctlSessionRoutes(
               (hasMessage || (isObject(arguments_.goal) && 'objective' in arguments_.goal)));
           const resources: Record<string, unknown> = {};
           let executionResources: Record<string, unknown> | undefined;
-          if (caller.type === 'terminal' && requiresExecutionResources) {
+          if ((explicit || caller.type === 'terminal') && requiresExecutionResources) {
             const profileContext = await prepareRunnerProfileContext({
               userId: user.userId,
               nodeId: scope.nodeId,
@@ -593,6 +654,7 @@ export function registerMarctlSessionRoutes(
                 );
             }
           } else if (
+            !explicit &&
             caller.type === 'execution' &&
             requiresExecutionResources &&
             (operation !== 'start' ||
@@ -690,7 +752,7 @@ export function registerMarctlSessionRoutes(
               controller?.signal,
               executionResources !== undefined
                 ? preparedSessionResources(executionResources)
-                : caller.type === 'terminal' && requiresExecutionResources
+                : (explicit || caller.type === 'terminal') && requiresExecutionResources
                   ? preparedSessionResources(resources)
                   : undefined
             );

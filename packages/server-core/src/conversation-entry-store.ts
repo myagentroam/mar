@@ -1,3 +1,5 @@
+import { WorkSubscriptions } from './work-subscriptions.js';
+import { directoryGrant } from './collaboration-grant.js';
 import { removeMemorySource } from './memory/memory-store.js';
 import { QUICK_OPEN_SCORE, type ConversationDirectoryItem } from '@myagentroam/protocol';
 import type { Pool, PoolConnection } from 'mysql2/promise';
@@ -199,6 +201,14 @@ export class ConversationEntryStore {
       if (current === null) throw new Error('CONVERSATION_NOT_FOUND');
       if (current.item.templateId !== expectedTemplateId)
         throw new Error('CONVERSATION_NOT_AUTHORIZED');
+      if (patch.agentCollaboration) {
+        // Binding changes lock this same entry first. Never leave a dormant grant on a PA.
+        const [bound] = await connection.execute<DirectoryRow[]>(
+          'SELECT user_id FROM personal_agents WHERE user_id=? AND node_id=? AND conversation_id=? FOR UPDATE',
+          [userId, nodeId, conversationId]
+        );
+        if (bound.length) throw new Error('PERSONAL_AGENT_REVISION_CONFLICT');
+      }
       return updateLockedConversation(connection, userId, current, patch, now);
     });
   }
@@ -268,7 +278,10 @@ export async function updateLockedConversation(
   }
   if (patch.pinned !== undefined) pinnedAt = patch.pinned ? (pinnedAt ?? now) : null;
   if (patch.projectId !== undefined) projectId = patch.projectId;
+  const agentCollaboration = patch.agentCollaboration ?? current.item.agentCollaboration ?? false;
+  const grantChanged = agentCollaboration !== current.item.agentCollaboration;
   const changed =
+    grantChanged ||
     title !== current.item.title ||
     titleSource !== current.item.titleSource ||
     titleFinal !== current.titleFinal ||
@@ -278,7 +291,8 @@ export async function updateLockedConversation(
   if (changed)
     await connection.execute(
       `UPDATE conversation_directory
-           SET title=?,title_source=?,title_final=?,pinned_at=?,project_id=?,updated_at=?,directory_version=?
+           SET title=?,title_source=?,title_final=?,pinned_at=?,project_id=?,updated_at=?,directory_version=?,
+             collaboration_revision=IF(?, ?, collaboration_revision)
            WHERE user_id=? AND node_id=? AND conversation_id=?`,
       [
         title,
@@ -288,15 +302,21 @@ export async function updateLockedConversation(
         projectId,
         now,
         directoryVersion,
+        grantChanged,
+        // Keep ordinary grants disjoint from the existing PA counter on the positive integer wire.
+        agentCollaboration ? directoryGrant(directoryVersion) : null,
         userId,
         nodeId,
         conversationId
       ]
     );
+  if (grantChanged && !agentCollaboration)
+    await WorkSubscriptions.retireSource(connection, userId, nodeId, conversationId);
   if (projectId !== current.item.projectId)
     await removeMemorySource(connection, { userId, nodeId, conversationId });
   const item: Conversation = {
     id: current.item.id,
+    agentCollaboration,
     nodeId,
     templateId: current.item.templateId,
     templateName: current.item.templateName,

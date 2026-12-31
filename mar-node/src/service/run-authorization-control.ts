@@ -220,6 +220,10 @@ export class RunAuthorizationControl {
     signal: AbortSignal
   ) {
     const { command } = input;
+    // History scans and anchored reads have a 30s target deadline, just as in Workspace CLI.
+    const historyRead =
+      command.action === 'search' ||
+      (command.action === 'history' && command.messageRef !== undefined);
     const writing = command.action === 'approval.decide';
     const remoteWrite = command.action === 'terminal' || command.action === 'question.answer';
     const missing = writing
@@ -264,7 +268,12 @@ export class RunAuthorizationControl {
         return { sessionId, runId, approvalId, decision };
       },
       signal,
-      missing
+      missing,
+      command.action === 'wait'
+        ? { timeoutMs: (command.timeoutMs ?? 30000) + 15000 }
+        : historyRead
+          ? { timeoutMs: 35_000 }
+          : {}
     );
   }
 
@@ -332,9 +341,11 @@ export class RunAuthorizationControl {
     missingReceipt?: (requestId: string) => Error,
     {
       notSent = () => new Error(`${prefix}_SERVER_UNAVAILABLE`),
+      timeoutMs = 15000,
       cancellationLosesReceipt = false
     }: {
       notSent?: () => Error;
+      timeoutMs?: number;
       cancellationLosesReceipt?: boolean;
     } = {}
   ): Promise<T> {
@@ -354,7 +365,7 @@ export class RunAuthorizationControl {
       const lost = (error: Error) => settle(() => reject(missingReceipt?.(envelope.id) ?? error));
       const abort = () =>
         cancellationLosesReceipt ? lost(signal?.reason) : settle(() => reject(signal?.reason));
-      const timer = setTimeout(() => lost(new Error(`${prefix}_AUTH_TIMEOUT`)), 15000);
+      const timer = setTimeout(() => lost(new Error(`${prefix}_AUTH_TIMEOUT`)), timeoutMs);
       timer.unref();
       this.#pending.set(envelope.id, {
         generation: this.#generation,

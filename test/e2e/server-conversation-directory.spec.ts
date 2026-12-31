@@ -1,3 +1,5 @@
+import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
+import { ConversationCollaborationService } from '../../packages/server-core/src/conversation-collaboration-service.js';
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import mysql, { type Pool } from 'mysql2/promise';
@@ -43,7 +45,9 @@ async function installDirectory(db: mysql.PoolConnection) {
     'conversation_projects',
     'conversation_directory',
     'conversation_directory_tombstones',
-    'conversation_create_intents'
+    'conversation_create_intents',
+    'work_subscriptions',
+    'conversation_memory_sources'
   ])
     await db.query(CORE_MYSQL_SCHEMA[table]!);
 }
@@ -104,6 +108,164 @@ test('Personal Agent bindings default to disabled and survive baseline retry', a
   });
 });
 
+test('Collaboration is scoped to a directory entry and cannot survive revocation or PA promotion', async () => {
+  await withIsolatedDatabase(async (pool) => {
+    const db = await pool.getConnection();
+    try {
+      await CORE_MYSQL_MIGRATIONS[0].up(db);
+      await seedOwners(db);
+      await db.execute(
+        `INSERT INTO conversation_directory (user_id,node_id,conversation_id,template_id,template_name,title,title_source,created_at,last_activity_at,updated_at,source_version,directory_version) VALUES (71,'n','c','tpl','A','keep','CUSTOM',1,1,1,1,1)`
+      );
+      const migration = CORE_MYSQL_MIGRATIONS.find((step) => step.version === 85)!;
+      await migration.up(db);
+      await migration.up(db);
+    } finally {
+      db.release();
+    }
+    const directory = new ConversationDirectoryService(
+      pool,
+      async () => true,
+      () => {}
+    );
+    const actor = { userId: 71 };
+    const target = { nodeId: 'n', conversationId: 'c' };
+    const received: unknown[] = [];
+    const wake: PersonalAgentWake = new PersonalAgentWake(
+      pool,
+      {
+        submit: async (input: unknown) => {
+          received.push(input);
+          return true;
+        }
+      } as never,
+      async () => revision(),
+      (node, input) => service.invoke(node, input)
+    );
+    let authorized = true;
+    let workspaceAllowed = true;
+    const service: ConversationCollaborationService = new ConversationCollaborationService(pool, {
+      requestNode: async (
+        _node: string,
+        _operation: string,
+        data: { clientMessageId: string }
+      ) => ({
+        view: 'turn',
+        workspaceId: 'w',
+        sessionId: 's',
+        turnId: 'turn',
+        status: 'SUCCEEDED',
+        clientMessageId: data.clientMessageId,
+        text: 'verified',
+        truncated: false
+      }),
+      workspaces: async () => [{ id: 'w' }],
+      authorizeConversation: async () => authorized,
+      canUseWorkspace: async () => workspaceAllowed,
+      nodes: async () => [],
+      wake: () => wake
+    } as never);
+    const revision = () => service.revision(71, target);
+    const invoke = (revision: number) =>
+      service.invoke('n', {
+        ...actor,
+        source: 'MANUAL',
+        conversationId: 'c',
+        revision,
+        command: { action: 'nodes' }
+      });
+    const toggle = (agentCollaboration: boolean) =>
+      directory.updateConversation(actor, 'n', 'c', { agentCollaboration });
+    expect(await revision()).toBeUndefined();
+    expect((await toggle(true)).agentCollaboration).toBe(true);
+    const before = (await revision())!;
+    expect(await invoke(before)).toEqual({ nodes: [], truncated: false });
+    const origin = {
+      userId: 71,
+      sourceNode: 'n',
+      conversationId: 'c',
+      revision: before,
+      messageId: 'source'
+    };
+    const follow = async (clientMessageId: string) => {
+      const input = { origin, workspaceId: 'w', sessionId: 's', clientMessageId };
+      return wake.bind(await wake.register('producer', input), 'producer', input);
+    };
+    const list = async () => (await wake.list(origin, async () => [{ id: 'w' }])).subscriptions;
+    const result = await follow('done');
+    await wake.subscriptions.signal('producer', result.subscriptionId);
+    wake.subscriptions.start();
+    try {
+      await expect.poll(list).toHaveLength(0);
+      expect(received).toEqual([
+        expect.objectContaining({
+          channel: 'WORK_SUBSCRIPTION',
+          nodeId: 'n',
+          conversationId: 'c',
+          revision: before,
+          messageId: result.subscriptionId,
+          prompt: expect.stringContaining('verified')
+        })
+      ]);
+    } finally {
+      await wake.subscriptions.close();
+    }
+    const queued = () =>
+      service.invoke('n', {
+        ...actor,
+        source: 'MANUAL',
+        conversationId: 'c',
+        revision: before,
+        command: { action: 'receipt.check', subscriptionId: result.subscriptionId }
+      });
+    expect(await queued()).toEqual({ allowed: true });
+    await follow('one');
+    workspaceAllowed = false;
+    await service.revalidate({ userId: 71, nodeId: 'producer', workspaceId: 'other' });
+    expect(await list()).toHaveLength(1);
+    expect(await queued()).toEqual({ allowed: false });
+    await service.revalidate({ userId: 71, nodeId: 'producer', workspaceId: 'w' });
+    workspaceAllowed = true;
+    await service.revalidate({ userId: 71, nodeId: 'producer', workspaceId: 'w' });
+    expect(await list()).toHaveLength(0);
+    expect(await queued()).toEqual({ allowed: false });
+    await follow('two');
+    authorized = false;
+    await service.revalidate({ templateId: 'tpl' });
+    authorized = true;
+    expect(await list()).toHaveLength(0);
+    expect(await directory.autoTarget(71)).toBeUndefined();
+    expect((await directory.personalAgent(actor)).bound).toBe(false);
+    const late = await follow('late');
+    await toggle(false);
+    // Revoked subscriptions must not occupy the shared account cap until their TTL.
+    expect(await wake.subscriptions.list(71, 'pa.completion')).toHaveLength(0);
+    await expect(invoke(before)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    await toggle(true);
+    const after = (await revision())!;
+    expect(after).not.toBe(before);
+    await expect(follow('delayed')).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    expect(await wake.subscriptions.list(71, 'pa.completion')).toHaveLength(0);
+    await wake.subscriptions.signal('producer', late.subscriptionId);
+    wake.subscriptions.start();
+    try {
+      await expect.poll(list).toHaveLength(0);
+      expect(received).toHaveLength(1);
+    } finally {
+      await wake.subscriptions.close();
+    }
+    await expect(invoke(before)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    const pa = await directory.setPersonalAgent(actor, { revision: 0, target });
+    expect(pa.item).toMatchObject({ agentCollaboration: false, title: 'keep' });
+    await expect(invoke(after)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    await expect(toggle(true)).rejects.toThrow('PERSONAL_AGENT_REVISION_CONFLICT');
+    expect(await invoke(pa.revision)).toMatchObject({ nodes: [] });
+    await directory.setPersonalAgent(actor, { revision: pa.revision, target: null });
+    expect(await revision()).toBeUndefined();
+    await expect(invoke(pa.revision)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  });
+});
+
 test('Core persists scoped conversation projects and applies ordered directory changes', async () => {
   await withIsolatedDatabase(async (pool) => {
     const connection = await pool.getConnection();
@@ -111,6 +273,7 @@ test('Core persists scoped conversation projects and applies ordered directory c
       // Project deletion clears scoped memory as well as updating the directory.
       await CORE_MYSQL_MIGRATIONS[0].up(connection);
       await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 84)!.up(connection);
+      await CORE_MYSQL_MIGRATIONS.find((step) => step.version === 85)!.up(connection);
       await seedOwners(connection);
     } finally {
       connection.release();

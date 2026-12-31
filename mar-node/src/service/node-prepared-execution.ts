@@ -41,7 +41,7 @@ export function projectPreparedExecution(
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
-  // Only Server-prepared PA queries may reuse the bounded public CLI projection.
+  // Only Server-prepared collaboration queries may reuse the bounded public CLI projection.
   if (
     prepared?.dispatchHints?.personalAgentRevision &&
     [
@@ -179,7 +179,7 @@ export function projectPreparedExecution(
         : input;
     }
     if (
-      marctlCaller.type !== 'terminal' ||
+      (marctlCaller.type !== 'terminal' && marctlCaller.type !== 'workspace') ||
       !['start', 'start-peer', 'send'].includes(String(input.action))
     )
       return input;
@@ -203,7 +203,7 @@ export function projectPreparedExecution(
         marctlCaller !== null &&
         typeof marctlCaller === 'object' &&
         'type' in marctlCaller &&
-        marctlCaller.type === 'terminal'))
+        (marctlCaller.type === 'terminal' || marctlCaller.type === 'workspace')))
       ? { marAgentConnectors: prepared.connectors }
       : {}),
     ...(prepared?.environment === undefined ? {} : { secretEnvironment: prepared.environment }),

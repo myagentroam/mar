@@ -122,7 +122,7 @@ interface ConversationNodeServiceOptions {
   readonly notify?:
     import('../runner/mar-agent/conversation-automation-tools.js').ConversationNotify | undefined;
   readonly relayServerUrl?: string;
-  readonly personalAgentTool?: import('./marpa.js').PersonalAgentRelay;
+  readonly personalAgentTool?: import('./marctl.js').PersonalAgentRelay;
   readonly operator?:
     import('../service/workbench-operator.js').WorkbenchOperatorControl | undefined;
   readonly miniApps?: import('./runtime-contracts.js').MiniAppRelay | undefined;
@@ -1036,7 +1036,8 @@ export class ConversationNodeService {
       },
       payload.queueSource,
       payload.miniAppDelivery,
-      input.goal
+      input.goal,
+      payload.workWake ? payload.personalAgentRevision : undefined
     );
   }
 

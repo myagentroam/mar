@@ -18,8 +18,16 @@ export function displaySummary(
 ): ConversationSummary {
   if (!item || item.nodeId !== runtime.nodeId || item.id !== runtime.id)
     throw new Error('CONVERSATION_DIRECTORY_NOT_FOUND');
-  const { title, titleSource, pinnedAt, projectId, directoryVersion } = item;
-  return { ...runtime, title, titleSource, pinnedAt, projectId, directoryVersion };
+  const { title, titleSource, pinnedAt, projectId, agentCollaboration, directoryVersion } = item;
+  return {
+    ...runtime,
+    title,
+    titleSource,
+    pinnedAt,
+    projectId,
+    agentCollaboration,
+    directoryVersion
+  };
 }
 
 export async function presentConversationResponse(

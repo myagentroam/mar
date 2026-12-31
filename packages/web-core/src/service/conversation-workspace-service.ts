@@ -918,6 +918,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     input: {
       readonly title?: string;
       readonly pinned?: boolean;
+      readonly agentCollaboration?: boolean;
       readonly projectId?: string | null;
     },
     targetNodeId = selectedNodeId.value,
@@ -931,6 +932,9 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
       method: 'PATCH',
       body: JSON.stringify({
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.agentCollaboration === undefined
+          ? {}
+          : { agentCollaboration: input.agentCollaboration }),
         ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
         ...(input.projectId === undefined ? {} : { projectId: input.projectId })
       })

@@ -707,10 +707,10 @@ describe('Node hosted conversation watch', () => {
         expect(f.hosted).toHaveBeenCalledTimes(workWake || mode === 'scheduled' ? 0 : 1);
         const profile = f.processExecutorFactory.mock.calls
           .at(-1)![0]
-          .mountedCommands?.find(({ command }) => command.name === 'marpa');
+          .mountedCommands?.find(({ command }) => command.name === 'marctl');
         if (workWake)
           expect(f.runtime.startRun.mock.calls[0]?.[0]).toMatchObject({
-            marpa: true,
+            marctl: true,
             automationTool: expect.any(Function)
           });
         if (mode === 'ordinary') expect(profile).toBeUndefined();
@@ -718,7 +718,7 @@ describe('Node hosted conversation watch', () => {
           const call = (args: string[]) =>
             promisify(execFile)(profile!.command.source, args, {
               cwd: profile!.mount.source,
-              env: { ...process.env, MARPA_SOCKET: 'relay.sock' }
+              env: { ...process.env, MARCTL_SOCKET: 'relay.sock' }
             });
           const { stdout } = await call(['nodes']);
           expect(JSON.parse(stdout)).toEqual({
