@@ -13,6 +13,92 @@ import type {
 } from '../../src/session-run-contracts.js';
 
 describe('Workspace-bound marctl agents', () => {
+  it('routes both transports to the same scoped task service without inheriting the current session', async () => {
+    const { relay, app, headers, automation, requestNode } = await fixture(true, false, {
+      executionSource: 'parent'
+    });
+    const target = { nodeId: 'other', workspaceId: 'target' };
+    const user = { userId: 7, sessionHash: 'a'.repeat(43) };
+    const origin = {
+      sourceNode: 'host',
+      conversationId: 'chat',
+      userId: 7,
+      messageId: 'm',
+      revision: 1
+    };
+    for (const body of [
+      { action: 'schedule.list' },
+      { action: 'schedule.get', taskId: 'task-b' },
+      { action: 'schedule.runs', taskId: 'task-b', occurrencePage: 1 },
+      { action: 'schedule.update', taskId: 'task-b', expectedRevision: 2, patch: { name: 'name' } },
+      {
+        action: 'schedule.create',
+        name: 'name',
+        objective: 'task',
+        triggers: scheduleTriggers,
+        target: { kind: 'newSession', runner: 'codex', model: { kind: 'default' } }
+      }
+    ]) {
+      const result = await app.inject({
+        method: 'POST',
+        url: '/api/marctl/sessions',
+        headers,
+        payload: { ...body, workspaceTarget: target }
+      });
+      expect(result.statusCode, result.body).toBe(200);
+      expect(await relay(user, target, body, origin)).toEqual(result.json());
+      expect(automation.mock.calls.at(-1)?.slice(0, 2)).toEqual(
+        automation.mock.calls.at(-2)?.slice(0, 2)
+      );
+      expect(automation.mock.calls.at(-1)?.[0]).toEqual({ ...target, userId: 7 });
+    }
+    await expect(
+      relay(user, { ...target, workspaceId: 'hidden' }, { action: 'show', sessionId: 's' }, origin)
+    ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    expect(requestNode.mock.calls.every((c) => c[1] === 'session.cli.context')).toBe(true);
+  });
+  it('takes receipt identity from the authenticated execution and denies source overrides', async () => {
+    const { app, headers, collaboration } = await fixture(true, false, {
+      executionSource: 'source'
+    });
+    const command = {
+      action: 'subscribe',
+      nodeId: 'other',
+      workspaceId: 'target',
+      sessionId: 's',
+      turnId: 't'
+    };
+    const post = (payload: unknown) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/marctl/sessions',
+        headers,
+        payload: payload as Record<string, unknown>
+      });
+    expect((await post({ action: 'collaboration', command })).statusCode).toBe(200);
+    expect(collaboration).toHaveBeenCalledWith(
+      { userId: 7, nodeId: 'node', workspaceId: 'workspace', sessionId: 'source' },
+      command
+    );
+    expect(
+      (
+        await post({
+          action: 'collaboration',
+          command: { ...command, origin: { conversationId: 'other' } }
+        })
+      ).statusCode
+    ).toBe(400);
+    expect(
+      (
+        await post({
+          action: 'network',
+          workspaceTarget: { nodeId: 'node', workspaceId: 'workspace' },
+          command: { operation: 'stop', input: { agentId: 's' } }
+        })
+      ).statusCode
+    ).toBe(403);
+    expect(collaboration).toHaveBeenCalledOnce();
+  });
   it('checks the live source before switching scope; never forwards its execution identity', async () => {
     const { app, headers, requestNode } = await fixture(true, false, { executionSource: 'source' });
     const command = () =>

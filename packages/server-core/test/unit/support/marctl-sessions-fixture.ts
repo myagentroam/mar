@@ -132,7 +132,9 @@ export async function fixture(
   );
   const app = Fastify();
   apps.push(app);
-  registerMarctlSessionRoutes({
+  const collaboration = vi.fn(async (_source: unknown, _command: unknown) => ({ bound: true }));
+  const relay = registerMarctlSessionRoutes({
+    collaboration,
     app,
     credentials,
     publicOrigin: 'https://server.test',
@@ -156,6 +158,8 @@ export async function fixture(
   const headers = { authorization: `Bearer ${token}` };
   return {
     app,
+    relay,
+    collaboration,
     credentials,
     headers,
     scope,

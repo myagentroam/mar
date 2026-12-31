@@ -6,28 +6,43 @@ import { sessionTarget } from './session-target.mjs';
 const messageOptions = ['message', 'message-file'];
 const dispatchOptions = [...messageOptions, 'client-message-id', 'request-id'];
 export const workTarget = ['node', 'workspace'];
-// Common session operations own their options here. Workspace-only controls require
-// a local caller; the hosted relay adds exact receipt and one-shot follow-up selectors.
-const sessionOperations = {
-  list: ['scope', 'query', 'limit'],
-  view: [],
-  start: ['runner', 'model-id', 'effort', 'title', ...dispatchOptions],
-  send: [...dispatchOptions, 'steer', 'queue'],
-  stop: [],
-  wait: ['timeout', 'wait-for', 'mode'],
+const commands = {
+  list: ['scope', 'query', 'limit', 'cursor', 'all'],
+  view: ['questions'],
+  stop: ['run'],
   'goal.get': [],
   'goal.set': messageOptions,
   'goal.clear': [],
   'approval.decide': ['run', 'approval', 'decision'],
-  history: ['cursor', 'message-ref']
-};
-const commands = {
-  ...sessionOperations,
+  'approval.show': ['run', 'approval'],
+  'question.answer': ['run', 'question', ...messageOptions],
   current: [],
   graph: ['limit'],
   show: [],
-  history: [...sessionOperations.history, 'limit', 'segment-id', 'item-id', 'query'],
-  start: [...sessionOperations.start, 'relation', 'parent', 'goal', 'clear-goal'],
+  history: [
+    'cursor',
+    'message-ref',
+    'page',
+    'turn',
+    'input',
+    'limit',
+    'segment-id',
+    'item-id',
+    'query'
+  ],
+  start: [
+    'runner',
+    'model-id',
+    'effort',
+    'title',
+    ...dispatchOptions,
+    'wake',
+    'reason',
+    'relation',
+    'parent',
+    'goal',
+    'clear-goal'
+  ],
   config: ['model-id', 'effort'],
   rename: ['title'],
   'prompt.get': [],
@@ -54,37 +69,26 @@ const commands = {
     'message-file',
     'expected-revision'
   ],
-  send: [...sessionOperations.send, 'goal', 'clear-goal', 'approval', 'decision'],
-  wait: [...sessionOperations.wait, 'agent', 'run', 'until']
+  send: [
+    ...dispatchOptions,
+    'steer',
+    'queue',
+    'wake',
+    'reason',
+    'goal',
+    'clear-goal',
+    'approval',
+    'decision'
+  ],
+  wait: ['timeout', 'wait-for', 'mode', 'agent', 'run', 'until']
 };
-const relayExtensions = {
-  list: ['cursor', 'all'],
-  view: ['questions'],
-  start: ['reason', 'wake'],
-  send: ['reason', 'wake'],
-  stop: ['run'],
-  history: ['page', 'turn', 'input'],
-  search: ['query', 'all'],
-  'approval.show': ['run', 'approval'],
-  'question.answer': ['run', 'question', ...messageOptions]
-};
-
-// Shared command path and positional parsing. The relay has no implicit Workspace or Session.
-export function sessionArguments(input, invalid, hosted = false) {
+function sessionArguments(input, invalid) {
   let action = input.shift();
   if (!action || action.includes('.')) throw invalid();
   if (action === 'automation') action = 'schedule';
   if (['goal', 'schedule', 'prompt', 'approval', 'question'].includes(action))
     action += '.' + input.shift();
-  const common = Object.hasOwn(sessionOperations, action);
-  if (
-    hosted ? !common && !Object.hasOwn(relayExtensions, action) : !Object.hasOwn(commands, action)
-  )
-    throw hosted
-      ? invalid(
-          'This action requires a Workspace context or is unavailable. Use marctl agents --help for explicit targets.'
-        )
-      : invalid();
+  if (!Object.hasOwn(commands, action)) throw invalid();
   const args = { action };
   const session = sessionTarget[action] !== 'workspace';
   if (session && input[0] && !input[0].startsWith('-')) {
@@ -92,18 +96,10 @@ export function sessionArguments(input, invalid, hosted = false) {
     if (value.length > 512) throw invalid();
     args[action === 'search' ? 'query' : 'sessionId'] = value;
   }
-  if (!hosted && sessionTarget[action] === 'explicit' && !args.sessionId) throw invalid();
-  const options = hosted
-    ? [
-        ...(sessionOperations[action] ?? []),
-        ...(relayExtensions[action] ?? []),
-        ...workTarget,
-        ...(session ? ['session'] : [])
-      ]
-    : common
-      ? [...commands[action], ...workTarget]
-      : commands[action];
-  readOptions(input, args, options, invalid, hosted);
+  const options = [...commands[action], ...workTarget, ...(session ? ['session'] : [])];
+  readOptions(input, args, options, invalid);
+  if (sessionTarget[action] === 'explicit' && !args.sessionId)
+    throw invalid(undefined, 'Supply a Session ID after the action or use --session ID.');
   return { args, options };
 }
 const fieldNames = {
@@ -173,7 +169,10 @@ function parseSearchArgs(argv, invalid) {
   if (values.help) return { command: 'agents', help: true };
   const target = values.node !== undefined || values.workspace !== undefined;
   if (target && (!values.node || !values.workspace || (!values.session && !values.all)))
-    throw invalid();
+    throw invalid(
+      undefined,
+      'Supply --node ID --workspace ID and choose --session ID or --all for search.'
+    );
   const query = historyQuery(positionals[0]);
   const limit = values.limit === undefined ? undefined : positiveInteger(values.limit, 100);
   const optionNames = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
@@ -229,9 +228,22 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
         undefined,
         'Cross-workspace start requires --runner and creates an independent session.'
       );
-    if (action === 'wait' && (args.runId || (!args.agentIds && !args.sessionId))) throw invalid();
-    if (['view', 'history'].includes(action) && !args.sessionId) throw invalid();
-    if (args.scope === 'tree') throw invalid();
+    if (action === 'wait' && (args.runId || (!args.agentIds && !args.sessionId)))
+      throw invalid(
+        undefined,
+        'Use wait SESSION or --agent ID for an explicit Workspace. --run requires a local Run watch.'
+      );
+
+    if (args.scope === 'tree')
+      throw new MarctlError('No current agent tree. Use --scope active or --all.', {
+        code: 'MARCTL_SESSION_INPUT_INVALID'
+      });
+    if (action === 'current' || args.current) throw invalid();
+    if (sessionTarget[action] === 'current' && !args.sessionId)
+      throw invalid(
+        undefined,
+        'An explicit target has no current Session. Supply a positional ID or --session ID.'
+      );
     args.target = { nodeId: args.nodeId, workspaceId: args.workspaceId };
     delete args.nodeId;
     delete args.workspaceId;
@@ -254,6 +266,51 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     )
       throw invalid();
   }
+  if (action === 'list') {
+    if (args.cursor && !args.target) throw invalid();
+    if ((args.all || args.cursor) && args.scope)
+      throw invalid(undefined, 'Choose an active scope or the full directory, not both.');
+    if ((args.all || args.cursor) && args.limit > 20)
+      throw invalid(undefined, 'The directory supports --limit 1-20.');
+  }
+  if (
+    action === 'history' &&
+    args.page &&
+    (args.messageRef || args.itemId || args.segmentId || args.limit)
+  )
+    throw invalid();
+  if (args.wake && action === 'send' && !args.queue)
+    throw new MarctlError('Steer can merge with an active turn. Use --queue --wake.', {
+      code: 'MARCTL_SESSION_INPUT_INVALID'
+    });
+  if (args.wake && (args.goal !== undefined || args.clearGoal || args.approvalId || args.relation))
+    throw invalid(
+      undefined,
+      'Use --wake with an independent message, not a parent, Goal or approval.'
+    );
+  if (args.reason && !args.wake) throw invalid();
+  if (
+    action === 'history' &&
+    (args.turnId || args.clientMessageId) &&
+    [
+      args.turnId,
+      args.clientMessageId,
+      args.cursor,
+      args.limit,
+      args.messageRef,
+      args.segmentId,
+      args.itemId,
+      args.page,
+      args.query
+    ].filter((x) => x !== undefined).length !== 1
+  )
+    throw invalid(
+      undefined,
+      'Use --input ID or --turn ID alone, without pagination or another anchor.'
+    );
+  if (action === 'question.answer' && (!args.runId || !args.requestId)) throw invalid();
+  if (action === 'approval.show' && (!args.runId || !args.approvalId))
+    throw invalid(undefined, 'Use approval show SESSION --run ID --approval ID.');
   if (action === 'send' && args.steer === true && args.queue === true)
     throw invalid('errors.sessionDeliveryRequired');
   if (
@@ -266,7 +323,9 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     throw invalid();
   if (args.message !== undefined && args.messageFile !== undefined) throw invalid();
   if (
-    ['start', 'send', 'goal.set', 'schedule.create', 'prompt.set'].includes(action) &&
+    ['start', 'send', 'goal.set', 'schedule.create', 'prompt.set', 'question.answer'].includes(
+      action
+    ) &&
     args.messageFile === undefined &&
     args.message === undefined &&
     !(
@@ -274,7 +333,9 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       (args.goal !== undefined || args.clearGoal || args.approvalId !== undefined)
     )
   )
-    throw invalid();
+    throw new MarctlError('Provide exactly one message: -m TEXT, --message-file PATH or --stdin.', {
+      code: 'MARCTL_SESSION_INPUT_INVALID'
+    });
   if (
     args.runner !== undefined &&
     !['mar-agent', 'codex', 'claude-code', 'opencode'].includes(args.runner)
@@ -377,7 +438,7 @@ export function readOptions(input, args, options, invalid, explicit = false) {
   while (input.length > 0) {
     const rawFlag = input.shift();
     const flag =
-      explicit && action === 'history' && rawFlag === '--message'
+      action === 'history' && rawFlag === '--message'
         ? '--message-ref'
         : rawFlag === '-m'
           ? '--message'
@@ -388,7 +449,7 @@ export function readOptions(input, args, options, invalid, explicit = false) {
       continue;
     }
     if (
-      explicit &&
+      !(flag === '--page' && action === 'schedule.runs') &&
       [
         '--page',
         '--wake',

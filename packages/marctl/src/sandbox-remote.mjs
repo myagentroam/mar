@@ -1,9 +1,11 @@
 import { MarctlError } from './errors.mjs';
 import { parseScpEndpoint, hasScpPattern } from './scp-endpoint.mjs';
 import { request } from 'node:http';
+import { Readable } from 'node:stream';
 import { EventEmitter } from 'node:events';
 import { resolveNodeId, withCommandSignals } from './command-args.mjs';
 import { runTerminalSession } from './terminal.mjs';
+import { runComputer } from './computer.mjs';
 import { runScp } from './scp.mjs';
 import { createTranslator } from './i18n/index.mjs';
 import { readTerminalRecords, writeTerminalRecord } from '@myagentroam/protocol/terminal-stream';
@@ -41,15 +43,7 @@ class RunEndpoint extends EventEmitter {
 export async function remote(args, call, socketPath) {
   const translate = createTranslator();
   // The conversation sandbox ships the single-file worker only.
-  if (
-    args.recursive ||
-    args.additionalSources ||
-    args.noStdin ||
-    args.connectionTimeoutMs ||
-    args.forward ||
-    args.help ||
-    args.version
-  )
+  if (args.recursive || args.additionalSources || args.forward || args.help || args.version)
     throw new MarctlError(
       'Unsupported sandbox option. Use ssh HOST [COMMAND ...] or scp [-pq] SOURCE DESTINATION for a single file.'
     );
@@ -65,10 +59,15 @@ export async function remote(args, call, socketPath) {
   const endpoints = new Map();
   return withCommandSignals(async (signal) => {
     const client = {
-      createTerminal(target) {
+      async openComputer(nodeId) {
+        return {
+          terminalId: await this.createTerminal({ nodeId, rows: 24, cols: 80 }, '/computer')
+        };
+      },
+      createTerminal(target, path = '/terminal') {
         return new Promise((resolve, reject) => {
           const req = request(
-            { socketPath, path: '/terminal', method: 'POST', signal, agent: false },
+            { socketPath, path, method: 'POST', signal, agent: false },
             async (res) => {
               const id = res.headers['x-terminal-id'];
               if (res.statusCode !== 200 || !id) {
@@ -110,6 +109,16 @@ export async function remote(args, call, socketPath) {
         throw new MarctlError('Node use is not authorized.', { code: 'RESOURCE_ACCESS_DENIED' });
       return id;
     };
+    if (args.command === 'computer')
+      return runComputer({
+        client,
+        nodeId: await resolveHost(args.nodeId),
+        directory: args.directory,
+        stdin: process.stdin,
+        stdout: process.stdout,
+        signal,
+        translate
+      });
     if (args.command === 'scp')
       return runScp({
         ...args,
@@ -122,6 +131,8 @@ export async function remote(args, call, socketPath) {
       client,
       nodeId: await resolveHost(args.nodeId),
       command: args.remoteCommand,
+      connectionTimeoutMs: args.connectionTimeoutMs,
+      stdin: args.noStdin ? Readable.from([]) : process.stdin,
       signal,
       translate
     });

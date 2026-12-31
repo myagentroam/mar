@@ -17,9 +17,17 @@ export async function relayPersonalTerminal(
   const first = await records.next();
   if (first.done) throw new Error('TERMINAL_OPEN_INVALID');
   const target = personalTerminalSchema.parse(JSON.parse(Buffer.from(first.value).toString()));
+  const computer = req.url === '/computer';
+  if (computer && (target.command !== undefined || target.copy !== undefined))
+    throw Error('TERMINAL_OPEN_INVALID');
   const { terminalId, ticket } = z
     .object({ terminalId: z.string().min(1).max(128), ticket: z.string().uuid() })
-    .parse(await invoke({ action: 'terminal', target }, signal));
+    .parse(
+      await invoke(
+        computer ? { action: 'computer', nodeId: target.nodeId } : { action: 'terminal', target },
+        signal
+      )
+    );
   const admission = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   const path = await connectCliNodeRelay(
     { serverUrl, nodeId: target.nodeId, terminalTicket: ticket },

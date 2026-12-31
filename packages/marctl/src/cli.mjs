@@ -11,6 +11,7 @@ import { runScp } from './scp.mjs';
 import { runComputer } from './computer.mjs';
 import { parseArgs, resolveNodeId, matchNode, withCommandSignals } from './command-args.mjs';
 export { parseArgs, resolveNodeId };
+import { workHelp } from './work-args.mjs';
 import { runSessionCommand, sessionExitCode } from './sessions.mjs';
 
 export async function main(
@@ -42,6 +43,8 @@ export async function main(
               program: program === 'marctl' ? `marctl ${args.command}` : program
             })
       );
+      if (!args.command || args.command === 'agents')
+        writeLine(stdout, workHelp(args.command ? ['agents', '--help'] : ['--help']));
       return 0;
     }
     if (args.version) {
@@ -85,7 +88,7 @@ export async function main(
       }
       return 0;
     }
-    if (args.command === 'agents') {
+    if (args.command === 'agents' || (!args.command && args.action)) {
       const execute = (signal) =>
         runSessionCommand({
           args,
@@ -178,7 +181,7 @@ export async function main(
       })
     );
   } catch (error) {
-    if (argv[0] === 'agents') {
+    if (argv[0] === 'agents' || args?.action || error.code === 'MARCTL_SESSION_INPUT_INVALID') {
       const failure = {
         code: error.code ?? 'MARCTL_COMMAND_FAILED',
         message: error instanceof MarctlError ? error.message : translate('errors.commandFailed'),
@@ -197,6 +200,8 @@ export async function main(
       if (args?.json ?? error.json) writeLine(stdout, JSON.stringify({ error: failure }));
       else {
         writeLine(stderr, program + ': ' + failure.message + ' [' + failure.code + ']');
+        if (failure.clientMessageId !== undefined)
+          writeLine(stderr, JSON.stringify({ clientMessageId: failure.clientMessageId }));
         if (failure.details !== undefined) writeLine(stderr, failure.details);
         if (failure.progress !== undefined)
           writeLine(stderr, JSON.stringify({ progress: failure.progress }, null, 2));

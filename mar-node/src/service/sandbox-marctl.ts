@@ -18,7 +18,7 @@ export async function acquireSandboxMarctl(
     const controller = new AbortController();
     res.once('close', () => controller.abort());
     try {
-      if (req.url === '/terminal') {
+      if (req.url === '/terminal' || req.url === '/computer') {
         if (!serverUrl) throw new Error('NODE_RELAY_UNAVAILABLE');
         await relayPersonalTerminal(req, res, serverUrl, invoke, controller.signal);
         return;

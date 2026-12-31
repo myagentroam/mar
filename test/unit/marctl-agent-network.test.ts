@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Pool } from 'mysql2/promise';
 import { describe, expect, it, vi } from 'vitest';
+import { acquireSandboxMarctl } from '../../mar-node/src/service/sandbox-marctl.js';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { NodeDatabase } from '../../mar-node/src/database.js';
 import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
@@ -121,7 +122,15 @@ async function fixture(title?: string) {
     for (const socket of sockets.clients)
       if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'watch.event', event }));
   });
-  registerMarctlSessionRoutes({
+  const schedules = vi.fn(
+    async (scope: { nodeId: string; workspaceId: string }, command: { action: string }) => {
+      if (scope.workspaceId !== other.id || scope.nodeId !== 'node')
+        throw Error('WORKSPACE_ACCESS_DENIED');
+      return { action: command.action, tasks: [] };
+    }
+  );
+  const relay = registerMarctlSessionRoutes({
+    automation: schedules,
     app,
     // A fresh validator must accept credentials issued before the Server restarted.
     credentials: new MarctlUserCredentials(pool, signingKey),
@@ -169,6 +178,9 @@ async function fixture(title?: string) {
       params: { threadId: 'network-thread', turn: { id: turnId, status } }
     });
   return {
+    directory,
+    relay,
+    schedules,
     node,
     database,
     other,
@@ -194,6 +206,69 @@ async function fixture(title?: string) {
 }
 
 describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
+  it('uses one target and returns the same native results over a sandbox socket and HTTP', async () => {
+    const h = await fixture();
+    const cli = await acquireSandboxMarctl(h.directory, async (command) => {
+      if (command.action !== 'session') throw Error('MARCTL_SESSION_INPUT_INVALID');
+      return h.relay(
+        { userId: 7, sessionHash: 'b'.repeat(43) },
+        { nodeId: command.nodeId, workspaceId: command.workspaceId },
+        command.command,
+        { sourceNode: 'host', conversationId: 'chat', messageId: 'm', revision: 2, userId: 7 }
+      );
+    });
+    const target = ['--node', 'node', '--workspace', h.other.id];
+    const run = async (...args: string[]) =>
+      JSON.parse(
+        (
+          await promisify(execFile)(
+            process.execPath,
+            [cli.profile.command.source, 'agents', ...args, '--json'],
+            { timeout: 8000, env: { MARCTL_SOCKET: join(cli.profile.mount.source, 'relay.sock') } }
+          )
+        ).stdout
+      );
+    try {
+      const { agentId } = await run(
+        'start',
+        ...target,
+        '--runner',
+        'codex',
+        '--model-id',
+        'gpt-5.6-terra',
+        '-m',
+        'Review target'
+      );
+      expect(h.node.runtime.getAgentSession(agentId)).toMatchObject({
+        workspaceId: h.other.id,
+        parentSessionId: null
+      });
+      await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
+      expect(await run('schedule', 'list', ...target)).toEqual(
+        await h.command('schedule', 'list', ...target)
+      );
+      expect(h.schedules).toHaveBeenCalledTimes(2);
+      expect(await run('show', agentId, ...target)).toEqual(
+        await h.command('show', agentId, ...target)
+      );
+      expect(await run('list', ...target)).toMatchObject({ sessions: [{ id: agentId }] });
+      expect(await run('wait', agentId, ...target, '--timeout', '0ms')).toMatchObject({
+        waitOutcome: 'snapshot'
+      });
+      expect(await run('send', agentId, ...target, '--queue', '-m', 'next')).toMatchObject({
+        message: { status: 'accepted', result: { delivery: 'QUEUED' } }
+      });
+      expect(await h.command('stop', agentId, ...target)).toMatchObject({
+        cancel: { status: 'accepted' }
+      });
+      await expect(run('list', '--node', 'node', '--workspace', 'other')).rejects.toMatchObject({
+        code: 3
+      });
+    } finally {
+      await cli.close();
+      await h.close();
+    }
+  });
   it('requires an explicit pair and keeps remote start, list, send, wait and stop in the selected workspace', async () => {
     const h = await fixture();
     try {

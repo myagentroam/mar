@@ -878,6 +878,8 @@ describe('MAR Agent hosted conversation runtime', () => {
               if (i === 0 && caller === 'direct' && decision === 'APPROVED') {
                 const context = JSON.stringify(request.messages);
                 expect(context).toContain('marctl agents list --all');
+                expect(context).toContain('marctl computer HOST .');
+                expect(context).toContain('marctl agents schedule list --node N --workspace W');
                 expect(context).toContain(
                   'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID'
                 );

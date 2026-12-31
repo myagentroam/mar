@@ -3,6 +3,40 @@ import { it, vi, expect } from 'vitest';
 import { NODE_SCHEMA_V32 } from '../../src/migrations/v032.js';
 import { WorkSignals } from '../../src/service/work-signals.js';
 
+it('keeps Workspace approval notifications independent from a one-shot completion', async () => {
+  const db = new DatabaseSync(':memory:');
+  db.exec(NODE_SCHEMA_V32);
+  const send = vi.fn().mockResolvedValue(true),
+    signals = new WorkSignals(() => db, send);
+  const target = { workspaceId: 'target', sessionId: 's', clientMessageId: 'm' },
+    expiresAt = Date.now() + 60000;
+  try {
+    signals.delegate(
+      target,
+      {
+        origin: {
+          sourceNode: 'host',
+          sourceWorkspace: 'source',
+          conversationId: 'parent',
+          revision: 1,
+          messageId: 'm',
+          userId: 7
+        },
+        binding: { notifyId: 'watch', expiresAt }
+      },
+      'task'
+    );
+    expect(
+      signals.observe(target, { approvalId: 'approval', runId: 'run', expiresAt }, 'task')
+    ).toBe(false);
+    expect(signals.observe(target, 'terminal', 'task')).toBe(false);
+    await signals.flush();
+    expect(send).toHaveBeenCalledExactlyOnceWith('work.signal', { notifyId: 'watch' });
+  } finally {
+    signals.close();
+    db.close();
+  }
+});
 it('isolates sessions, persists early settlement and retries only the opaque ID on reconnect', async () => {
   const db = new DatabaseSync(':memory:');
   db.exec(NODE_SCHEMA_V32);

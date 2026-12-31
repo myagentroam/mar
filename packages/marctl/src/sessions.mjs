@@ -1,4 +1,5 @@
 import { MarctlError } from './errors.mjs';
+import { collaborationRequest, prepareWorkCommand } from './work-args.mjs';
 import { sessionTarget } from './session-target.mjs';
 import {
   isAgentNetworkAction,
@@ -18,6 +19,8 @@ export function isSessionWrite(action) {
     'prompt.clear',
     'approval.decide',
     'question.answer',
+    'subscribe',
+    'unsubscribe',
     'schedule.create',
     'schedule.update',
     'stop',
@@ -35,6 +38,24 @@ export async function runSessionCommand({
   translate,
   signal
 }) {
+  if ((!args.command && args.action) || collaborationRequest(args)) {
+    const command = await prepareWorkCommand(args, stdin);
+    try {
+      return await client.sessionCommand({ action: 'collaboration', command });
+    } catch (error) {
+      if (command.clientMessageId) error.clientMessageId = command.clientMessageId;
+      if (
+        isSessionWrite(command.action) &&
+        ['MARCTL_REQUEST_TIMEOUT', 'MARCTL_SERVER_UNREACHABLE', 'MARCTL_RESPONSE_INVALID'].includes(
+          error.code
+        )
+      ) {
+        error.code = 'MARCTL_OUTCOME_UNKNOWN';
+        error.message = translate('errors.sessionOutcomeUnknown');
+      }
+      throw error;
+    }
+  }
   args = { ...args, ...(args.images === undefined ? {} : { images: [...args.images] }) };
   if (args.target) {
     // Never carry a local session or parent ID across workspaces. Include selectors only
@@ -133,10 +154,29 @@ export function sessionExitCode(error) {
       'MARCTL_WAIT_UNKNOWN',
       'MESSAGE_INPUT_NOT_CONFIRMED',
       'APPROVAL_DECISION_OUTCOME_UNKNOWN',
+      'SCHEDULE_OUTCOME_UNKNOWN',
       'REMOTE_OPERATION_OUTCOME_UNKNOWN'
     ].includes(error.code)
   )
     return 6;
   if (['MARCTL_WAIT_CANCELLED', 'MARCTL_SEARCH_CANCELLED'].includes(error.code)) return 130;
   return 1;
+}
+
+// The host supplies identity, never a token or a Workspace over the sandbox socket.
+export function runRelaySession({ args, stdin, translate, call, signal }) {
+  const client = {
+    sessionCommand: ({ workspaceTarget, ...body }) => {
+      if (body.action === 'collaboration') return call(body.command);
+      // Approval inspection and one-shot decisions share the Run-owned host guard.
+      if (body.action === 'approval.decide')
+        return call({
+          ...body,
+          ...workspaceTarget,
+          decision: body.decision === 'APPROVED' ? 'approve' : 'reject'
+        });
+      return call({ action: 'session', ...workspaceTarget, command: body });
+    }
+  };
+  return runSessionCommand({ args, client, env: {}, stdin, translate, signal });
 }

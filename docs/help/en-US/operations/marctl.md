@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-31
 ---
 
 # Manage Nodes with marctl
@@ -8,6 +8,32 @@ lastUpdated: 2026-12-26
 `marctl` is a Node CLI available in both the Community and Enterprise editions. It can list Nodes you can access, open a terminal, run a command, copy files, forward a port, or operate a remote desktop. Server authorization controls access, so Nodes do not need to expose an SSH port. `ssh` is a command name, **not the system SSH protocol**.
 
 MAR terminals in **Work**, Agent Runs in a Workspace, and their local MCP subprocesses automatically include these commands in `PATH`. Scripts can check `MAR_NODE_CONTEXT=1` to identify a MAR-launched process and `MAR_USERNAME` for the MAR account username (not a nickname or OS account). Scheduled tasks use the task owner's username. If there is no trusted execution identity, this variable is empty; it is not inherited from the Node service account. These variables provide context only: they do not grant Node access or change hosted-conversation sandboxing.
+
+## Work across Workspaces
+
+In a Workspace, run `marctl agents list` directly. Enable **Agent Collaboration** in a regular Chat; it is available by default for the personal assistant. Chat has no current Workspace. Specify both IDs in Chat or when targeting another Workspace. Start with these read-only commands to verify names, IDs and connectivity. Replace `N`, `W` and `S` with the Node, Workspace and Session IDs.
+
+```sh
+marctl workspaces
+marctl agents list --node N --workspace W
+marctl agents show S --node N --workspace W
+marctl agents schedule list --node N --workspace W
+```
+
+The targeted list defaults to active Sessions. Add `--all` to include idle Sessions and use `--cursor` for another page. To find a Session without knowing its Workspace, use `marctl agents list --all --query TITLE`. Check progress with `marctl overview`, `marctl runs list --attention` or `marctl notifications list --unread`. These queries do not subscribe you to global events.
+
+`schedule` manages the selected Workspace’s tasks, not the current Chat’s automations. Choose an existing or new Session when creating a task. Scheduled runs keep their own restrictions. Starting a Session across Workspaces requires `--runner` and creates an independent Session. Omit the address for operations within your Agent’s own Workspace.
+
+**Sending a message can interrupt ongoing work.** For a separate result, queue the message and request one completion notification in the originating Session. Replace `ID` with a unique input ID and keep it for verification. Ordinary terminals cannot receive callbacks.
+
+```sh
+marctl agents send S --node N --workspace W --queue --wake --client-message-id ID -m "Check the build results"
+marctl agents history S --node N --workspace W --input ID
+```
+
+Acceptance is not completion. Only `bound: true` confirms a watch. For an existing turn, use `marctl subscribe --node N --workspace W --session S --turn T` with its turn ID. Inspect watches with `marctl subscriptions`. Use the subscription ID in `marctl unsubscribe --subscription ID` to cancel only the watch. Synchronous `wait` does not subscribe. If the outcome is uncertain, verify the original input or use `history --turn T` instead of resending. Inspect the exact request with `approval show` before making an explicitly authorized decision. Use `view --questions` to inspect pending questions and `question answer --help` for the answer format.
+
+Workspace access does not grant Node use. Check `canUseNode` in `marctl nodes --json`. Remote desktop access also requires Computer Use on the target. Screenshots downloaded by `marctl computer N .` in Chat stay in the Chat sandbox. Local port forwarding is unavailable there. Copy one file at a time using absolute remote paths.
 
 ## Load Agent guidance on demand
 
@@ -52,7 +78,7 @@ Credentials are signed by the Server. An ordinary Server restart does not invali
 
 ## Work with Sessions in a Workspace
 
-In a Workspace terminal or Agent Run, omit the Session ID for `show/view/config/history/graph/rename/prompt` to use the current Session. An explicit ID takes precedence. Without a current Session, the command fails rather than guessing. `list` queries only the current Workspace.
+In a Workspace terminal or Agent Run, omit the Session ID for `show/view/config/history/graph/rename/prompt` to use the current Session. An explicit ID takes precedence. Without a current Session, the command fails rather than guessing. Without an explicit target or `--all`, `list` queries the current Workspace.
 
 Specify the target Session for `send`, `goal`, `stop`, and `approval decide`. Without `--run`, `wait` can omit the target to wait for the current Session’s direct children. Specify a Session ID to wait for that Session alone. To wait for a particular Run, use `wait <session-id> --run <run-id> --timeout 30s`.
 
@@ -66,11 +92,11 @@ Both `agents start` and `agents config` select a model with `--model-id <id>`, u
 
 Tasks dispatched with `start`, `send`, or `goal set` do not send automatic notifications, avoiding repeated alerts. Status and history remain available. Later user input restores normal notification rules. Explicit, authorized notifications are unaffected.
 
-`sessions` is bound to the current Node and Workspace by MAR authorization. It does not accept `--node`, `--workspace`, or another scope override; knowing a foreign Session ID or cursor does not grant access. A Workspace terminal may have no current Session. Missing trusted Workspace context is an explicit error. Existing `nodes`, `ssh`, and `scp` retain their cross-Node behavior.
+`agents` defaults to the current Node and Workspace. To select another Workspace, provide both `--node` and `--workspace`. Knowing a Session ID, cursor or address does not grant access. If there is no current Session, supply its ID.
 
-Session listing, ID lookup, and `list --query <title-fragment>` search only Sessions registered or cached on the current Node; they do not scan native Agent histories. MAR-created Sessions are registered automatically. Discover external Sessions in **Work** first. These reads do not start or resume work. Results are limited; `truncated` means more matches exist, and pagination is not available. For an invalid ID, `SESSION_NOT_FOUND` details may suggest up to three similar IDs and names from the same Workspace, but will not choose one or retry for you. A failed `wait` JSON error includes the target Session, failure stage, and available diagnostics.
+Session listing, ID lookup, and `list --query <title-fragment>` search only Sessions registered or cached on the selected Node; they do not scan native Agent histories. MAR-created Sessions are registered automatically. Discover external Sessions in **Work** first. These reads do not start or resume work. Results are limited; `truncated` means more matches exist, and the default list does not support pagination. For an invalid ID, `SESSION_NOT_FOUND` details may suggest up to three similar IDs and names from the same Workspace, but will not choose one or retry for you. A failed `wait` JSON error includes the target Session, failure stage, and available diagnostics.
 
-`list` accepts `--scope tree|active`, `--query <title-fragment>`, and `--limit <1..100>`. With a current Session, the default is its collaboration tree, including idle Sessions. A standalone terminal defaults to running or sleeping Sessions; choosing `tree` requires a current Session. Title search ignores surrounding spaces and case and normalizes compatibility characters such as full-width letters. The default limit is 10 (maximum 100); active Sessions appear first, then the rest by recent activity. `truncated` means there are more matches; pagination is not available. `show` returns a compact Session summary: status, model, effort, queued-message count, latest message, up to three recent tools, and pending-approval summaries. Use `history`, `goal`, `schedule`, or `graph` for details. Unknown model or effort values are `null`.
+`list` accepts `--scope tree|active`, `--query <title-fragment>`, and `--limit <1..100>`. With a current Session, the default is its collaboration tree, including idle Sessions. A standalone terminal defaults to running or sleeping Sessions; choosing `tree` requires a current Session. Title search ignores surrounding spaces and case and normalizes compatibility characters such as full-width letters. The default limit is 10 (maximum 100); active Sessions appear first, then the rest by recent activity. `truncated` means there are more matches; the default list does not support pagination. `show` returns a compact Session summary: status, model, effort, queued-message count, latest message, up to three recent tools, and pending-approval summaries. Use `history`, `goal`, `schedule`, or `graph` for details. Unknown model or effort values are `null`.
 
 Session status is `RUNNING`, `IDLE`, or `SLEEPING`. `SLEEPING` means the current task is actually waiting in the foreground. Tool `state` continues to use values such as `IN_PROGRESS` and `COMPLETED`. Recent activity is a summary: up to 100 Unicode characters, tool names up to 128, and the latest message up to 300. `truncated` means content was shortened; use `history` for the full record.
 
@@ -97,7 +123,7 @@ In a workbench Agent reply, use a [`mar-session` reference card](../workbench/co
 
 ## Automations
 
-Use `marctl agents schedule` to manage scheduled tasks in the current authorized regular Workspace. `list` shows all Workspace tasks by default and returns `tasks[]` and `nextCursor`. Use `--current` to list only the current Session's tasks, or `--session <session-id>` to choose a Session. These options cannot be combined; `--current` requires a current Session. Keep the same filter with `--cursor` when reading the next page. `get`, `update`, and `runs` require a task ID (`--task <task-id>`), not a Session ID. `runs` uses `--page` and returns trigger times, outcomes, and available run references—not the task prompt.
+Use `marctl agents schedule` to manage scheduled tasks in the current or explicitly selected authorized Workspace. `list` shows all Workspace tasks by default and returns `tasks[]` and `nextCursor`. Use `--current` to list only the current Session's tasks, or `--session <session-id>` to choose a Session. These options cannot be combined; `--current` requires a current Session. Keep the same filter with `--cursor` when reading the next page. `get`, `update`, and `runs` require a task ID (`--task <task-id>`), not a Session ID. `runs` uses `--page` and returns trigger times, outcomes, and available run references—not the task prompt.
 
 `create` always adds a task and never overwrites an existing one. It targets the current Session by default. Use `--session <session-id>` to select another Session in the same Workspace. To start a new Session for each trigger, use `--new-session --runner <runner>`, choose either `--model-id <id>` or `--default-model`, and optionally set `--effort <value>`. If there is no current Session, specify the target.
 

@@ -83,15 +83,15 @@ ${configurationHelp}
   {program} rename [<id>] --title <name> [--json]
   {program} prompt get|clear [<id>] [--json]
   {program} prompt set [<id>] (-m <text> | --message-file <file|->) [--json]
-  {program} automation list [--current | --session <会话 ID>]
+  {program} schedule list [--current | --session <会话 ID>]
     [--cursor <游标>] [--limit <1..100>] [--json]
-  {program} automation get --task <任务 ID> [--json]
-  {program} automation runs --task <任务 ID> [--page <页码>] [--json]
-  {program} automation create --name <名称> --triggers-file <文件|->
+  {program} schedule get --task <任务 ID> [--json]
+  {program} schedule runs --task <任务 ID> [--page <页码>] [--json]
+  {program} schedule create --name <名称> --triggers-file <文件|->
     (-m <正文> | --message-file <文件|->) [--json]
     [--session <会话 ID> | --new-session --runner <Runner>
       (--model-id <ID> | --default-model) [--effort <值>]]
-  {program} automation update --task <任务 ID>
+  {program} schedule update --task <任务 ID>
     --expected-revision <版本> [--name <名称>] [--triggers-file <文件|->]
     [-m <正文> | --message-file <文件|->] [--json]
   {program} approval decide <id> --run <run-id> --approval <approval-id>

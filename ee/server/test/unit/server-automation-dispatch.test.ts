@@ -2,7 +2,7 @@ import { openCliTerminal } from '@myagentroam/server-core/marctl-routes';
 import { acquireSandboxMarctl } from '../../../../mar-node/src/service/sandbox-marctl.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { writeFile, readFile } from 'node:fs/promises';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
 import { ConversationCollaborationService } from '@myagentroam/server-core/conversation-collaboration-service';
 import { SessionInputService } from '@myagentroam/server-core/session-input-service';
@@ -64,6 +64,13 @@ test(
       const address = sockets.address();
       if (address === null || typeof address === 'string') throw new Error('ADDRESS_INVALID');
       const baseURL = `http://127.0.0.1:${address.port}`;
+      const sourcePath = join(root, 'source');
+      await mkdir(sourcePath);
+      const sourceWorkspace = database.saveWorkspace({
+        path: sourcePath,
+        kind: 'DIRECTORY',
+        gitSummary: null
+      });
       const workspace = database.saveWorkspace({ path: root, kind: 'DIRECTORY', gitSummary: null });
       const bridge = new AutomationDispatchBridge({
         connection: (id) => control!.automationConnection(id),
@@ -392,7 +399,10 @@ test(
         {
           authorizeConversation: async () => true,
           canUseWorkspace: async (user, node, id) =>
-            paAllowed && user === 1 && node === nodeId && id === workspace.id,
+            paAllowed &&
+            user === 1 &&
+            node === nodeId &&
+            [workspace.id, sourceWorkspace.id].includes(id),
           inputs,
           nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
           openTerminal: async (user, target) => {
@@ -424,7 +434,10 @@ test(
                 expiresAt,
                 bound: true
               }),
-              subscriptions: { cancel: async () => true }
+              subscriptions: {
+                cancel: async () => true,
+                stillBound: async (id: string) => id === notifyId
+              }
             }) as never
         }
       );
@@ -683,7 +696,98 @@ test(
       await expect(
         pa.invoke('host', { ...from, command: { action: 'stop', ...session } })
       ).resolves.toMatchObject({ cancel: { status: 'idle' } });
+      // Exercise both sides of a Workspace receipt on a live Node. The SQL test owns lease races.
+      steps = [{ type: 'long-running' }];
+      const sourceTarget = { nodeId, workspaceId: sourceWorkspace.id };
+      const sourceStart = (await pa.invoke('host', {
+        ...from,
+        command: {
+          action: 'start',
+          ...sourceTarget,
+          runner: 'codex',
+          content: 'origin',
+          clientMessageId: randomUUID()
+        }
+      })) as { sessionId: string; runId: string };
+      const workSource = { ...sourceTarget, sessionId: sourceStart.sessionId, userId: 1 };
+      const requestId = randomUUID();
+      notifyId = randomUUID();
+      const origin = {
+        sourceNode: nodeId,
+        sourceWorkspace: workSource.workspaceId,
+        conversationId: workSource.sessionId,
+        userId: 1,
+        revision: 1,
+        messageId: requestId
+      };
+      await expect(
+        pa.invokeWorkspace(workSource, {
+          action: 'send',
+          ...session,
+          clientMessageId: requestId,
+          content: 'remote task',
+          deliveryIntent: 'QUEUE',
+          wake: true
+        })
+      ).resolves.toMatchObject({ bound: true, subscriptionId: notifyId });
+      await expect.poll(() => signals.filter((id) => id === notifyId)).toEqual([notifyId]);
+      const receipt = await pa.readWorkspaceReceipt(origin, {
+        action: 'history',
+        ...session,
+        clientMessageId: requestId
+      });
+      expect(receipt).toMatchObject({ status: 'SUCCEEDED' });
+      await expect(
+        pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt))
+      ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+      await pa.invoke('host', {
+        ...from,
+        command: {
+          action: 'stop',
+          ...sourceTarget,
+          sessionId: workSource.sessionId,
+          runId: sourceStart.runId
+        }
+      });
+      steps = [{ type: 'success' }];
+      await expect
+        .poll(
+          async () =>
+            (
+              (await pa.invokeWorkspace(workSource, {
+                action: 'view',
+                ...sourceTarget,
+                sessionId: workSource.sessionId
+              })) as { session: { runId: string | null } }
+            ).session.runId
+        )
+        .toBeNull();
+      const count = started.length;
+      await expect(pa.deliverWorkspaceReceipt(origin, randomUUID(), 'retired')).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
+      expect(started).toHaveLength(count);
+      await pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
+      await expect.poll(() => started.length).toBe(count + 1);
+      await expect
+        .poll(
+          async () =>
+            (
+              (await pa.invokeWorkspace(workSource, {
+                action: 'history',
+                ...sourceTarget,
+                sessionId: workSource.sessionId,
+                clientMessageId: notifyId
+              })) as { status: string }
+            ).status
+        )
+        .toBe('SUCCEEDED');
+      await pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
+      expect(started).toHaveLength(count + 1);
       paAllowed = false;
+      await expect(pa.deliverWorkspaceReceipt(origin, notifyId, 'stale')).rejects.toThrow(
+        'RESOURCE_ACCESS_DENIED'
+      );
       await expect(
         pa.invoke('host', {
           ...from,

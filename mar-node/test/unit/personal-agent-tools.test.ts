@@ -9,13 +9,18 @@ import { conversationSandboxProfile } from '../../src/hosting/conversation-sandb
 import { acquireSandboxMarctl } from '../../src/service/sandbox-marctl.js';
 import { describe, expect, it, vi } from 'vitest';
 import { createMarctl as createRelay } from '../../src/hosting/marctl.js';
-import { parseWorkArgs, prepareWorkCommand, workHelp } from '@myagentroam/marctl/src/work-args.mjs';
+import { runRelaySession } from '@myagentroam/marctl/src/sessions.mjs';
+import { parseArgs } from '@myagentroam/marctl/src/command-args.mjs';
+import { prepareWorkCommand, workHelp } from '@myagentroam/marctl/src/work-args.mjs';
 import { personalAgentCommandSchema } from '@myagentroam/protocol';
 import { Readable } from 'node:stream';
 
-function parseMarctl(args: string[]) {
+const parseCommand = (args: string[]) => parseArgs(args, undefined, { currentWorkspace: false });
+async function parseMarctl(args: string[]) {
   try {
-    return personalAgentCommandSchema.safeParse(parseWorkArgs(args)).data;
+    return personalAgentCommandSchema.safeParse(
+      await prepareWorkCommand(parseCommand(args), Readable.from([]))
+    ).data;
   } catch {
     return undefined;
   }
@@ -25,9 +30,17 @@ function createMarctl(invoke: Parameters<typeof createRelay>[0]) {
   return async ({ argv, stdin }: { argv: string[]; stdin?: string }, signal: AbortSignal) => {
     const help = workHelp(argv);
     if (help) return help;
-    const args = parseWorkArgs(argv);
+    const args = parseCommand(argv);
     if (stdin !== undefined && args.messageFile !== '-') throw Error('Unexpected input');
-    return relay(await prepareWorkCommand(args, Readable.from([stdin ?? ''])), signal);
+    const stream = Readable.from([stdin ?? '']);
+    if (args.command === 'agents')
+      return runRelaySession({
+        args,
+        stdin: stream,
+        signal,
+        call: async (command) => JSON.parse(await relay(command, signal))
+      });
+    return relay(await prepareWorkCommand(args, stream), signal);
   };
 }
 it('does not allow a sandbox process to call the internal receipt check', async () => {
@@ -43,6 +56,9 @@ it('does not allow a sandbox process to call the internal receipt check', async 
 it('never exposes a terminal grant through the command endpoint', async () => {
   const invoke = vi.fn();
   await expect(
+    createRelay(invoke)({ action: 'computer', nodeId: 'n' }, new AbortController().signal)
+  ).rejects.toThrow();
+  await expect(
     createRelay(invoke)(
       { action: 'terminal', target: { nodeId: 'n', rows: 24, cols: 80, command: 'pwd' } },
       new AbortController().signal
@@ -52,12 +68,12 @@ it('never exposes a terminal grant through the command endpoint', async () => {
 });
 
 describe('Conversation marctl command boundary', () => {
-  it('accepts only a single typed command with no caller-controlled authority', () => {
+  it('accepts only a single typed command with no caller-controlled authority', async () => {
     expect(
-      parseMarctl(['agents', 'view', '--node', 'n', '--workspace', 'w', '--session', 's'])
+      await parseMarctl(['agents', 'view', '--node', 'n', '--workspace', 'w', '--session', 's'])
     ).toEqual({ action: 'view', nodeId: 'n', workspaceId: 'w', sessionId: 's' });
     expect(
-      parseMarctl(['agents', 'list', '--node', 'n', '--workspace', 'w', '--workspace', 'x'])
+      await parseMarctl(['agents', 'list', '--node', 'n', '--workspace', 'w', '--workspace', 'x'])
     ).toBeUndefined();
     for (const args of [
       ['--help', 'nodes'],
@@ -68,42 +84,51 @@ describe('Conversation marctl command boundary', () => {
       ['nodes', ';', 'ls'],
       ['agents', 'approval', 'decide']
     ])
-      expect(parseMarctl(args)).toBeUndefined();
+      expect(await parseMarctl(args)).toBeUndefined();
   });
-  it('keeps snapshot, directory and question selectors disjoint', () => {
+  it('keeps snapshot, directory and question selectors disjoint', async () => {
     const parse = (text: string) => parseMarctl(text.split(' '));
-    expect(parse('overview')).toEqual({ action: 'overview' });
-    expect(parse('runs list --attention --limit 2')).toEqual({
+    expect(await parse('overview')).toEqual({ action: 'overview' });
+    expect(await parse('runs list --attention --limit 2')).toEqual({
       action: 'runs',
       attention: true,
       limit: 2
     });
-    expect(parse('notifications list --unread')).toEqual({ action: 'notifications', unread: true });
-    expect(parse('notifications list --id key')).toEqual({ action: 'notifications', id: 'key' });
-    expect(parse('agents list --node n --workspace w')).toEqual({
+    expect(await parse('notifications list --unread')).toEqual({
+      action: 'notifications',
+      unread: true
+    });
+    expect(await parse('notifications list --id key')).toEqual({
+      action: 'notifications',
+      id: 'key'
+    });
+    expect(await parse('agents list --node n --workspace w')).toEqual({
       action: 'active',
       nodeId: 'n',
       workspaceId: 'w'
     });
-    expect(parse('agents list --node n --workspace w --all')).toEqual({
+    expect(await parse('agents list --node n --workspace w --all')).toEqual({
       action: 'list',
       nodeId: 'n',
       workspaceId: 'w'
     });
-    expect(parse('agents wait s --node n --workspace w --timeout 0ms')).toMatchObject({
+    expect(await parse('agents wait s --node n --workspace w --timeout 0ms')).toMatchObject({
       action: 'wait',
       sessionId: 's',
       timeoutMs: 0
     });
-    expect(parse('agents search term --node n --workspace w')).toBeUndefined();
-    expect(parse('agents search term --node n --workspace w --all')).toMatchObject({
+    expect(await parse('agents search term --node n --workspace w')).toBeUndefined();
+    expect(await parse('agents search term --node n --workspace w --all')).toMatchObject({
       action: 'search',
       query: 'term'
     });
-    expect(parse('agents list --all --query Test')).toEqual({ action: 'recent', query: 'Test' });
-    expect(parse('agents view --node n --workspace w --session s --questions')?.action).toBe(
-      'questions'
-    );
+    expect(await parse('agents list --all --query Test')).toEqual({
+      action: 'recent',
+      query: 'Test'
+    });
+    expect(
+      (await parse('agents view --node n --workspace w --session s --questions'))?.action
+    ).toBe('questions');
     for (const text of [
       'agents recent',
       'agents runs',
@@ -117,7 +142,7 @@ describe('Conversation marctl command boundary', () => {
       'runs',
       'notifications list --unread --unread'
     ])
-      expect(parse(text)).toBeUndefined();
+      expect(await parse(text)).toBeUndefined();
   });
   it('binds a question inspection to the exact request and consumes it before submission', async () => {
     const invoke = vi.fn(async (command: { action: string }) => {
@@ -189,26 +214,29 @@ describe('Conversation marctl command boundary', () => {
         signal
       );
     await expect(answer('wrong')).rejects.toMatchObject({ code: 'USER_INPUT_INVALID' });
-    await expect(answer('linux')).resolves.toBe('{"accepted":true}');
+    await expect(answer('linux')).resolves.toEqual({ accepted: true });
     await expect(answer('linux')).rejects.toThrow(/attempted/);
     expect(invoke).toHaveBeenCalledTimes(3);
   });
-  it('requires one exact history selector', () => {
+  it('requires one exact history selector', async () => {
     const args = ['agents', 'history', '--node', 'n', '--workspace', 'w', '--session', 's'];
-    expect(parseMarctl([...args, '--page', '--cursor', 'before'])).toMatchObject({
+    expect(await parseMarctl([...args, '--page', '--cursor', 'before'])).toMatchObject({
       page: true,
       cursor: 'before'
     });
-    expect(parseMarctl([...args, '--page', '--turn', 't'])).toBeUndefined();
-    expect(parseMarctl([...args, '--turn', 't', '--cursor', 'before'])).toBeUndefined();
-    expect(parseMarctl([...args, '--turn', 't'])).toMatchObject({ action: 'history', turnId: 't' });
-    expect(parseMarctl([...args, '--input', 'b'])).toMatchObject({
+    expect(await parseMarctl([...args, '--page', '--turn', 't'])).toBeUndefined();
+    expect(await parseMarctl([...args, '--turn', 't', '--cursor', 'before'])).toBeUndefined();
+    expect(await parseMarctl([...args, '--turn', 't'])).toMatchObject({
+      action: 'history',
+      turnId: 't'
+    });
+    expect(await parseMarctl([...args, '--input', 'b'])).toMatchObject({
       action: 'history',
       clientMessageId: 'b'
     });
-    expect(parseMarctl([...args, '--input', 'b', '--turn', 't'])).toBeUndefined();
-    expect(parseMarctl([...args, '--message', 'r', '--input', 'b'])).toBeUndefined();
-    expect(parseMarctl(args)).toMatchObject({ page: true });
+    expect(await parseMarctl([...args, '--input', 'b', '--turn', 't'])).toBeUndefined();
+    expect(await parseMarctl([...args, '--message', 'r', '--input', 'b'])).toBeUndefined();
+    expect(await parseMarctl(args)).toMatchObject({ page: true });
   });
   it('does not use the relay for help or invalid input and passes cancellation to reads', async () => {
     const invoke = vi.fn(async () => ({ nodes: [] }));
@@ -230,7 +258,8 @@ it('requires inspecting the same approval and consumes that inspection on uncert
   const invoke = vi
     .fn()
     .mockResolvedValueOnce({ details: { command: 'pwd' } })
-    .mockRejectedValueOnce(new Error('timeout'));
+    .mockRejectedValueOnce(new Error('timeout'))
+    .mockResolvedValueOnce({ details: { command: 'pwd' } });
   const extension = createMarctl(invoke);
   const call = (verb: string, id = 'a') =>
     extension(
@@ -336,30 +365,54 @@ it('dispatches stdin once, defaults to Composer steering and keeps goal commands
   const send = ['agents', 'send', ...target, '--request-id', 'm', '--stdin'];
   await cli({ argv: send, stdin: 'a\nb' }, signal);
   expect(invoke).toHaveBeenLastCalledWith(
-    expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' }),
+    expect.objectContaining({
+      action: 'session',
+      command: {
+        action: 'network',
+        command: {
+          operation: 'send',
+          input: expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' })
+        }
+      }
+    }),
     signal
   );
   await cli({ argv: [...send, '--queue'], stdin: 'a\nb' }, signal);
   expect(invoke).toHaveBeenCalledWith(
     {
-      action: 'send',
+      action: 'session',
       nodeId: 'n',
       workspaceId: 'w',
-      sessionId: 's',
-      clientMessageId: 'm',
-      content: 'a\nb',
-      deliveryIntent: 'QUEUE'
+      command: {
+        action: 'network',
+        command: {
+          operation: 'send',
+          input: { agentId: 's', clientMessageId: 'm', content: 'a\nb', deliveryIntent: 'QUEUE' }
+        }
+      }
     },
     signal
   );
   await cli({ argv: [...send, '--steer'], stdin: 'update' }, signal);
   expect(invoke).toHaveBeenLastCalledWith(
-    expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' }),
+    expect.objectContaining({
+      action: 'session',
+      command: {
+        action: 'network',
+        command: {
+          operation: 'send',
+          input: expect.objectContaining({ deliveryIntent: 'REPLACE_CURRENT' })
+        }
+      }
+    }),
     signal
   );
   await cli({ argv: ['agents', 'goal', 'set', ...target, '--stdin'], stdin: 'task' }, signal);
   expect(invoke).toHaveBeenLastCalledWith(
-    expect.objectContaining({ action: 'goal.set', content: 'task' }),
+    expect.objectContaining({
+      action: 'session',
+      command: { action: 'goal.set', sessionId: 's', content: 'task' }
+    }),
     signal
   );
   for (const argv of [

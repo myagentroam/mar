@@ -92,19 +92,21 @@ export class WorkSignals {
       .all(...args);
     if (!rows.length) return false;
     const origin = rows.find((row) => row.kind === 'origin');
+    const saved = origin ? JSON.parse(String(origin.context)) : undefined;
     if (event === 'terminal') {
       db.prepare(`UPDATE work_signals SET ready=1 WHERE ${where} AND kind='completion'`).run(
         ...args
       );
       if (origin) {
-        if (content !== undefined && JSON.parse(String(origin.context)).digest !== digest(content))
+        if (content !== undefined && saved.digest !== digest(content))
           db.prepare("UPDATE work_signals SET kind='edited',context='{}' WHERE id=?").run(
             String(origin.id)
           );
         else this.remove(String(origin.id));
       }
     } else if (origin) {
-      const saved = JSON.parse(String(origin.context));
+      // Workspace watches request settlement only. Normal approval notifications remain live.
+      if (saved.origin.sourceWorkspace) return false;
       if (content === undefined || digest(content) !== saved.digest) return false;
       this.put(
         target,
@@ -117,7 +119,7 @@ export class WorkSignals {
     }
     this.rescan = true;
     void this.flush();
-    return !!origin;
+    return !!origin && !saved.origin.sourceWorkspace;
   }
   flush(): Promise<void> {
     if (this.closed) return Promise.resolve();

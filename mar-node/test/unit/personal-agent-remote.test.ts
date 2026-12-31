@@ -7,6 +7,7 @@ import { mkdtemp, rm, readFile, writeFile, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocketServer } from 'ws';
+import { encodeByteFrame } from '@myagentroam/protocol/byte-frame';
 import { NodeStreamMux } from '@myagentroam/protocol/node-stream-mux';
 import { encodeNodeRelayHandshake } from '@myagentroam/protocol/node-stream-wire';
 import { acquireSandboxMarctl } from '../../src/service/sandbox-marctl.js';
@@ -40,11 +41,20 @@ it.runIf(process.platform === 'linux')(
       ws.on('close', () => mux.disconnect());
       ws.send(encodeNodeRelayHandshake({ type: 'RELAY_READY' }));
     });
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPp8AAAAASUVORK5CYII=',
+      'base64'
+    );
+    let desktopCalls = 0;
     const cli = await acquireSandboxMarctl(
       root,
       async (command) => {
-        if (command.action === 'send') return command;
-        if (command.action === 'stop') throw new Error('MESSAGE_INPUT_NOT_CONFIRMED');
+        if (command.action === 'session') {
+          const req = command.command.command as { operation: string; input: { agentId: string } };
+          if (req.operation === 'stop') throw Error('MESSAGE_INPUT_NOT_CONFIRMED');
+          return req;
+        }
+
         if (command.action === 'nodes')
           return {
             nodes: [
@@ -55,6 +65,52 @@ it.runIf(process.platform === 'linux')(
             ]
           };
         if (command.action === 'workspaces') return { query: command.query };
+        if (command.action === 'computer') {
+          expect(command.nodeId).toBe('first');
+          desktopCalls++;
+          let output!: (data: Buffer) => void;
+          let exit!: (code: number) => void;
+          const frame = (meta: Record<string, unknown>, data = Buffer.alloc(0)) => {
+            const body = encodeByteFrame(meta, data);
+            const length = Buffer.alloc(4);
+            length.writeUInt32BE(body.length);
+            output(Buffer.concat([length, body]));
+          };
+          const { terminal } = service.openComputer({ __requestUserId: 7, apiVersion: 2 }, () => ({
+            kill: () => true,
+            close: async () => undefined,
+            end: () => exit(0),
+            onData: (fn) => {
+              output = fn;
+            },
+            onExit: (fn) => {
+              exit = fn;
+            },
+            write: (data) => {
+              expect(JSON.parse(Buffer.from(data).toString()).code).toBe(
+                'return await mar.screenshot()'
+              );
+              const report = Buffer.from('{"logs":["ready"]}');
+              frame({
+                type: 'result',
+                status: 'COMPLETED',
+                outcome: 'SUCCEEDED',
+                reportBytes: report.length,
+                imageCount: 1
+              });
+              frame({ type: 'report' }, report);
+              frame({ type: 'image', index: 0, size: png.length });
+              frame({ type: 'png' }, png);
+              frame({ type: 'complete' });
+            }
+          })) as { terminal: { id: string } };
+          const { grant } = (await service.operations()['computer.use.attach']!({
+            __requestUserId: 7,
+            terminalId: terminal.id,
+            closeOnDisconnect: true
+          })) as { grant: string };
+          return { terminalId: terminal.id, ticket: grant };
+        }
         if (command.action !== 'terminal') throw new Error('Unexpected command');
         const { copy, command: script } = command.target;
         const actor = { __requestUserId: 7 };
@@ -108,13 +164,14 @@ it.runIf(process.platform === 'linux')(
       ]) {
         const reply = await run([...send, '--queue', '--json', ...source], Buffer.from(body));
         expect(JSON.parse(reply.stdout.toString())).toEqual({
-          action: 'send',
-          nodeId: 'n',
-          workspaceId: 'w',
-          sessionId: 's',
+          operation: 'send',
           clientMessageId: 'request',
-          deliveryIntent: 'QUEUE',
-          content: body
+          input: {
+            agentId: 's',
+            clientMessageId: 'request',
+            deliveryIntent: 'QUEUE',
+            content: body
+          }
         });
       }
       const unknown = await run([
@@ -131,7 +188,7 @@ it.runIf(process.platform === 'linux')(
       expect(JSON.parse(unknown.stdout.toString()).error.code).toBe('MESSAGE_INPUT_NOT_CONFIRMED');
       const steered = await run([...send.slice(0, -2), '-m', 'update', '--json']);
       expect(JSON.parse(steered.stdout.toString())).toMatchObject({
-        deliveryIntent: 'REPLACE_CURRENT',
+        input: { deliveryIntent: 'REPLACE_CURRENT' },
         clientMessageId: expect.any(String)
       });
       await expect(
@@ -178,6 +235,15 @@ it.runIf(process.platform === 'linux')(
       await expect(run(['scp', '-r', 'local', 'first:/target'])).rejects.toMatchObject({
         stderr: expect.any(Buffer)
       });
+      const desktop = Buffer.from(JSON.stringify({ code: 'return await mar.screenshot()' }) + '\n');
+      await expect(run(['computer', 'hidden', '.'], desktop)).rejects.toMatchObject({ code: 1 });
+      expect(desktopCalls).toBe(0);
+      const result = JSON.parse((await run(['computer', 'Dev', '.'], desktop)).stdout.toString());
+      expect(result.images).toHaveLength(1);
+      expect(result.images[0].startsWith(root + '/')).toBe(true);
+      expect(await readFile(result.images[0])).toEqual(png);
+      expect(result).not.toHaveProperty('ticket');
+      expect(desktopCalls).toBe(1);
       const bytes = randomBytes(320000);
       expect(
         JSON.parse((await run(['workspaces', '--query', '--stdin'])).stdout.toString())

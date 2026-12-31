@@ -1,8 +1,8 @@
 #!/usr/bin/env node
+import manifest from '../package.json' with { type: 'json' };
 import { remote } from './sandbox-remote.mjs';
 import { parseArgs } from './command-args.mjs';
-import { prepareWorkCommand } from './work-args.mjs';
-import { isSessionWrite, sessionExitCode } from './sessions.mjs';
+import { runRelaySession, isSessionWrite, sessionExitCode } from './sessions.mjs';
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 // Every call uses the Agent Run's endpoint; no shell command is interpreted by the relay.
@@ -52,26 +52,63 @@ async function main() {
     process.stdout.write(args.help + '\n');
     return;
   }
-  if (args.command === 'ssh' || args.command === 'scp') {
+  if (args.help) {
+    process.stdout.write(
+      createTranslator()('commandHelp.' + args.command, { program: 'marctl ' + args.command }) +
+        '\n'
+    );
+    return;
+  }
+  if (args.version) {
+    process.stdout.write('marctl ' + manifest.version + '\n');
+    return;
+  }
+  if (args.command === 'computer' || args.command === 'ssh' || args.command === 'scp') {
     process.exitCode = await remote(args, call, socketPath);
     return;
   }
-  const command = await prepareWorkCommand(args, process.stdin);
-  submittedAction = command.action;
-  if (['start', 'send'].includes(command.action)) submittedId = command.clientMessageId;
-  process.stdout.write(await call(command));
+  submittedAction = args.action;
+  const result = await runRelaySession({
+    args,
+    stdin: process.stdin,
+    translate: createTranslator(),
+    call: async (command) => {
+      submittedId = command.clientMessageId ?? command.command?.command?.input?.clientMessageId;
+      return JSON.parse(await call(command));
+    }
+  });
+  process.stdout.write(JSON.stringify(result, null, args.json ? undefined : 2) + '\n');
+}
+function commandFailure(error) {
+  if (error instanceof MarctlError)
+    return {
+      error: error.code ?? 'MARCTL_SESSION_INPUT_INVALID',
+      message: error.message,
+      details: error.details
+    };
+  if (error.response) {
+    try {
+      const failure = JSON.parse(error.response);
+      if (
+        typeof failure?.error === 'string' &&
+        failure.error &&
+        typeof failure.message === 'string'
+      )
+        return failure;
+    } catch {
+      // A malformed rejection is not evidence that a submitted write was refused.
+    }
+  }
+  return {
+    error: 'MARCTL_UNAVAILABLE',
+    message: 'Result not confirmed. Check the target before retrying.'
+  };
 }
 main().catch((error) => {
   process.exitCode = 1;
-  const failure = error.response
-    ? JSON.parse(error.response)
-    : error instanceof MarctlError
-      ? { error: error.code ?? 'MARCTL_SESSION_INPUT_INVALID', message: error.message }
-      : {
-          error: 'MARCTL_UNAVAILABLE',
-          message: 'Result not confirmed. Check the target before retrying.'
-        };
-  if (process.argv[2] === 'agents') {
+  const failure = commandFailure(error);
+  if (process.argv[2] === 'computer' && failure.error === 'OUTCOME_UNKNOWN') process.exitCode = 6;
+  if (!['ssh', 'scp', 'computer'].includes(process.argv[2])) {
     if (submittedId) failure.clientMessageId = submittedId;
     if (
       (failure.error === 'MARCTL_UNAVAILABLE' && isSessionWrite(submittedAction)) ||
@@ -80,7 +117,7 @@ main().catch((error) => {
       failure.error = 'MARCTL_OUTCOME_UNKNOWN';
     process.exitCode = sessionExitCode({ code: failure.error });
   }
-  if (process.argv[2] === 'agents' && (jsonOutput ?? error.json)) {
+  if (jsonOutput ?? error.json) {
     const { error: code, ...details } = failure;
     process.stdout.write(JSON.stringify({ error: { code, ...details } }) + '\n');
   } else process.stderr.write(JSON.stringify(failure) + '\n');

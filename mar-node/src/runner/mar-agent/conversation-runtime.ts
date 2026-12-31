@@ -776,7 +776,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
                   {
                     name: 'marctl',
                     description:
-                      'Use marctl across authorized workspaces to query and dispatch work, manage goals, follow results, handle approvals, run commands and transfer files. Run marctl --help via run_command.',
+                      'Use marctl across authorized workspaces to query and dispatch work, manage goals and schedules, follow results, handle approvals, use terminals, files and Computer Use. Run marctl --help via run_command.',
                     requiredTools: ['run_command'],
                     load: () =>
                       readFile(

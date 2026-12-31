@@ -20,6 +20,8 @@ export const sessionTarget = Object.freeze({
   send: 'explicit',
   stop: 'explicit',
   wait: 'optional',
+  'approval.show': 'explicit',
+  'question.answer': 'explicit',
   'approval.decide': 'explicit',
   'goal.get': 'explicit',
   'goal.set': 'explicit',

@@ -26,8 +26,14 @@ import { personalAgentWork, type WorkInputs } from './personal-agent-work.js';
 import { readPersonalOverview, type OverviewSources } from './personal-agent-overview.js';
 import { listPersonalAgentSessions } from './personal-agent-directory.js';
 import { personalAgentQuestions } from './personal-agent-questions.js';
+
 interface Directory extends WorkDirectory {
+  session?: import('./marctl-session-routes.js').RelaySession;
   overview?: OverviewSources;
+  openComputer?(
+    user: UserNodeAuthorization,
+    nodeId: string
+  ): Promise<{ terminalId: string; ticket: string }>;
   openTerminal(
     user: UserNodeAuthorization,
     target: Extract<PersonalAgentRequest['command'], { action: 'terminal' }>['target']
@@ -93,16 +99,31 @@ export class ConversationCollaborationService {
     return this.directory
       .wake()
       .subscriptions.revalidate(
-        ['pa.completion', 'pa.approval'],
+        ['pa.completion', 'pa.approval', 'session.completion'],
         resources.userId,
-        resources.workspaceId ? resources.nodeId : undefined,
+        undefined,
         async (row) => {
           const { origin, workspaceId } = row.context as {
             origin: WorkOrigin;
             workspaceId: string;
           };
           const userId = origin.userId;
-          if (
+          if (origin.sourceWorkspace) {
+            if (template) return true;
+            if (
+              matchesNodeOperation(resources, {
+                userId,
+                nodeId: origin.sourceNode,
+                workspaceId: origin.sourceWorkspace
+              }) &&
+              !(await this.directory.canUseWorkspace(
+                userId,
+                origin.sourceNode,
+                origin.sourceWorkspace
+              ))
+            )
+              return false;
+          } else if (
             (template || matchesNodeOperation(resources, { userId, nodeId: origin.sourceNode })) &&
             !(await this.sourceAllowed(origin, template))
           )
@@ -132,6 +153,79 @@ export class ConversationCollaborationService {
     if (!(await this.sourceAllowed(originKey))) throw new Error('RESOURCE_ACCESS_DENIED');
     if (source === 'SCHEDULED' && !personalAgentReadOnly(command))
       throw new Error('RESOURCE_ACCESS_DENIED');
+    return this.execute({ ...originKey, messageId: messageId ?? '' }, command);
+  }
+  // Only the authenticated CLI route supplies the source. A terminal cannot receive a wake.
+  invokeWorkspace(
+    source: { nodeId: string; workspaceId: string; sessionId?: string; userId: number },
+    command: PersonalAgentRequest['command']
+  ) {
+    return this.execute(
+      {
+        sourceNode: source.nodeId,
+        sourceWorkspace: source.workspaceId,
+        userId: source.userId,
+        conversationId: source.sessionId ?? '',
+        revision: 1,
+        messageId: 'clientMessageId' in command ? (command.clientMessageId ?? '') : ''
+      },
+      command
+    );
+  }
+  async readWorkspaceReceipt(origin: WorkOrigin, command: PersonalAgentRequest['command']) {
+    if (
+      !origin.sourceWorkspace ||
+      command.action !== 'history' ||
+      !(await this.directory.canUseWorkspace(origin.userId, command.nodeId, command.workspaceId))
+    )
+      throw Error('RESOURCE_ACCESS_DENIED');
+    return this.execute(origin, command);
+  }
+  async deliverWorkspaceReceipt(origin: WorkOrigin, id: string, prompt: string) {
+    const {
+      sourceNode: nodeId,
+      sourceWorkspace: workspaceId,
+      conversationId: sessionId,
+      userId
+    } = origin;
+    if (
+      !workspaceId ||
+      !sessionId ||
+      !(await this.directory.canUseWorkspace(userId, nodeId, workspaceId))
+    )
+      throw Error('RESOURCE_ACCESS_DENIED');
+    const sessionHash = createHash('sha256')
+      .update(JSON.stringify(['work-receipt', userId, nodeId, workspaceId, sessionId]))
+      .digest('base64url');
+    const user = { userId, sessionHash, channel: true };
+    const raw = await this.directory.requestNode(
+      nodeId,
+      'session.get',
+      { workspaceId, sessionId, registeredOnly: true, view: 'marctl' },
+      {
+        ...user,
+        workspaceId,
+        preparedExecution: { dispatchHints: { personalAgentRevision: origin.revision } }
+      }
+    );
+    const { session, workspaceId: actual } = readProjection(personalAgentViewSchema, raw);
+    if (actual !== workspaceId || session.id !== sessionId) throw Error('RESOURCE_ACCESS_DENIED');
+    // Leave busy work on the durable lease. Never steer a user's active turn.
+    if (session.runId || session.queuedCount) throw Error('CONVERSATION_RUN_ACTIVE');
+    await this.directory.inputs.submitMessage(
+      { user, nodeId, workspaceId, sessionId },
+      {
+        content: prompt,
+        clientMessageId: id,
+        deliveryIntent: 'QUEUE',
+        ...(session.runner === 'mar-agent' && session.modelId ? { modelId: session.modelId } : {})
+      },
+      { receiptValid: () => this.directory.wake().subscriptions.stillBound(id) }
+    );
+  }
+  private async execute(origin: WorkOrigin, command: PersonalAgentRequest['command']) {
+    const { userId, sourceNode, conversationId, revision, messageId } = origin;
+    if (command.action === 'receipt.check') throw Error('RESOURCE_ACCESS_DENIED');
     if (
       command.action === 'overview' ||
       command.action === 'runs' ||
@@ -140,10 +234,22 @@ export class ConversationCollaborationService {
       if (!this.directory.overview) throw new Error('CAPABILITY_VERSION_UNSUPPORTED');
       return readPersonalOverview(this.directory.overview, userId, command);
     }
-    const origin = { sourceNode, conversationId, userId, revision, messageId: messageId ?? '' };
+
     const sessionHash = createHash('sha256')
-      .update(JSON.stringify(['personal-agent', userId, sourceNode, conversationId, revision]))
+      .update(
+        JSON.stringify([
+          origin.sourceWorkspace ?? 'personal-agent',
+          userId,
+          sourceNode,
+          conversationId,
+          revision
+        ])
+      )
       .digest('base64url');
+    if (command.action === 'computer') {
+      if (!this.directory.openComputer) throw Error('CAPABILITY_VERSION_UNSUPPORTED');
+      return this.directory.openComputer({ userId, sessionHash }, command.nodeId);
+    }
     if (command.action === 'terminal') {
       return this.directory
         .openTerminal({ userId, sessionHash }, command.target)
@@ -186,6 +292,15 @@ export class ConversationCollaborationService {
       return listWorkResources(this.directory, userId, command);
     }
     const { nodeId, workspaceId } = command;
+    if (command.action === 'session') {
+      if (!this.directory.session) throw Error('CAPABILITY_VERSION_UNSUPPORTED');
+      return this.directory.session(
+        { userId, sessionHash },
+        { nodeId, workspaceId },
+        command.command,
+        origin
+      );
+    }
     // No local parent exists. Use the same Workspace-scoped Agent Network owner as
     // explicit CLI targets. Only the closed command variants below can reach it.
     if (
@@ -333,7 +448,7 @@ export class ConversationCollaborationService {
           personalAgentListSchema,
           await call('session.list', {
             view: 'marctl',
-            limit: 20,
+            limit: command.limit ?? 20,
             query: command.query,
             cursor: command.cursor
           })

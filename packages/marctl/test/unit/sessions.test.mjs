@@ -104,8 +104,8 @@ test('history search follows the standard end-of-options rule', () => {
     assert.equal(args.json, true);
   }
   assert.equal(parseArgs(['agents', 'search', '--', '--json']).json, undefined);
-  assert.equal(parseArgs(['agents', 'search', '--help']).help, true);
-  assert.equal(parseArgs(['agents', 'search', '-h']).help, true);
+  for (const flag of ['--help', '-h'])
+    assert.match(parseArgs(['agents', 'search', flag]).help, /marctl agents search TEXT/u);
   assert.throws(() => parseArgs(['agents', 'search', '--all']));
   assert.throws(() => parseArgs(['agents', 'search', '--']));
   assert.throws(() => parseArgs(['agents', 'search', '--', '--help', '--all']));

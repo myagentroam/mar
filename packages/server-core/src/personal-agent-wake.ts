@@ -33,12 +33,16 @@ type Target = {
 };
 type Read = (host: string, request: PersonalAgentRequest) => Promise<unknown>;
 const sameOrigin = (a: WorkOrigin, b: Omit<WorkOrigin, 'messageId'>) =>
+  a.sourceWorkspace === b.sourceWorkspace &&
   a.userId === b.userId &&
   a.sourceNode === b.sourceNode &&
   a.conversationId === b.conversationId &&
   a.revision === b.revision;
 const identity = (producer: string, t: Target) => [
   t.approvalId ? 'pa.approval' : 'pa.completion',
+  ...(t.origin.sourceWorkspace
+    ? ['workspace', t.origin.sourceNode, t.origin.sourceWorkspace, t.origin.conversationId]
+    : []),
   // PA revisions were account-unique. Preserve in-flight keys; directory epochs are local.
   ...(isDirectoryGrant(t.origin.revision) ? [t.origin.sourceNode, t.origin.conversationId] : []),
   t.origin.revision,
@@ -101,10 +105,15 @@ export class PersonalAgentWake {
     private readonly channels: Pick<InboundChannel, 'submit'>,
     private readonly revision: ConversationContextDependencies['collaborationRevision'],
     private readonly read: Read,
-    private readonly access?: EventAccess
+    private readonly access?: EventAccess,
+    private readonly workspace?: {
+      read(origin: WorkOrigin, command: PersonalAgentRequest['command']): Promise<unknown>;
+      deliver(origin: WorkOrigin, id: string, prompt: string): Promise<void>;
+    }
   ) {
     const receive = (row: Subscription) => this.receive(row);
     this.subscriptions = new WorkSubscriptions(pool, {
+      'session.completion': receive,
       'pa.completion': receive,
       'pa.approval': receive
     });
@@ -114,8 +123,13 @@ export class PersonalAgentWake {
     return this.subscriptions.register({
       userId: origin.userId,
       producer,
-      receiver: 'pa.completion',
-      assertCurrent: (db) => assertGrantCurrent(db, origin),
+      receiver: origin.sourceWorkspace ? 'session.completion' : 'pa.completion',
+      ...(origin.sourceWorkspace
+        ? {}
+        : {
+            assertCurrent: (db: import('mysql2/promise').PoolConnection) =>
+              assertGrantCurrent(db, origin)
+          }),
       identity: identity(producer, target),
       matches: (row) => {
         const saved = context(row);
@@ -142,6 +156,7 @@ export class PersonalAgentWake {
   async approval(producer: string, registration: WorkApprovalRegistration) {
     const { origin, expiresAt, ...address } = registration;
     if (
+      origin.sourceWorkspace ||
       expiresAt <= Date.now() ||
       (await this.revision?.(origin.userId, {
         nodeId: origin.sourceNode,
@@ -171,9 +186,12 @@ export class PersonalAgentWake {
     return { nodeId: row.producer, workspaceId: target.workspaceId };
   }
   private async active(origin: WorkOrigin) {
-    return (await this.subscriptions.list(origin.userId, 'pa.completion')).filter((row) =>
-      sameOrigin(context(row).origin, origin)
-    );
+    return (
+      await this.subscriptions.list(
+        origin.userId,
+        origin.sourceWorkspace ? 'session.completion' : 'pa.completion'
+      )
+    ).filter((row) => sameOrigin(context(row).origin, origin));
   }
   async list(origin: WorkOrigin, workspaces: (node: string) => Promise<readonly { id: string }[]>) {
     const rows = await this.active(origin);
@@ -228,18 +246,19 @@ export class PersonalAgentWake {
         ? { kind: 'approval', ...address, approvalId, runId, messageId: origin.messageId }
         : { kind: 'review', ...(origin.messageId ? { messageId: origin.messageId } : {}) };
     try {
-      const value = await this.read(origin.sourceNode, {
-        ...actor(origin),
-        command:
-          wake.kind === 'review'
-            ? { action: 'history', ...address, clientMessageId }
-            : {
-                action: 'approval.show',
-                ...address,
-                runId: wake.runId,
-                approvalId: wake.approvalId
-              }
-      });
+      const command: PersonalAgentRequest['command'] =
+        wake.kind === 'review'
+          ? { action: 'history', ...address, clientMessageId }
+          : {
+              action: 'approval.show',
+              ...address,
+              runId: wake.runId,
+              approvalId: wake.approvalId
+            };
+      if (origin.sourceWorkspace && !this.workspace) throw Error('CAPABILITY_VERSION_UNSUPPORTED');
+      const value = origin.sourceWorkspace
+        ? await this.workspace!.read(origin, command)
+        : await this.read(origin.sourceNode, { ...actor(origin), command });
       // Use the same provenance tag as Workspace messages. Keep markup in receipts inert.
       const tag = serializeComposerTag('mar_session_origin', {
         sessionId,
@@ -260,6 +279,10 @@ export class PersonalAgentWake {
         receipt: value
       }).replaceAll('<', '\\u003c');
       const prompt = tag + '\n' + receipt;
+      if (origin.sourceWorkspace) {
+        await this.workspace!.deliver(origin, row.id, prompt);
+        return;
+      }
       await this.channels.submit({
         channel: 'WORK_SUBSCRIPTION',
         // A resource revocation may retire this lease while the target reply is in flight.

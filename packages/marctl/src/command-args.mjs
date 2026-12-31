@@ -1,7 +1,7 @@
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 import { parseTcpForward } from './tcp-forward.mjs';
-import { parseWorkArgs, workHelp } from './work-args.mjs';
+import { parseDirectoryArgs, workHelp } from './work-args.mjs';
 import { parseSessionArgs } from './session-args.mjs';
 export async function withCommandSignals(run) {
   const controller = new AbortController();
@@ -31,42 +31,59 @@ export function matchNode(nodes, reference, translate) {
 }
 
 export function parseArgs(argv, translate = createTranslator(), { currentWorkspace = true } = {}) {
-  if (argv[0] !== 'agents') return parseCommand(argv, translate, currentWorkspace);
   try {
     return parseCommand(argv, translate, currentWorkspace);
   } catch (error) {
-    if (error instanceof MarctlError) error.json ??= requestedJson(argv, currentWorkspace);
+    if (
+      error instanceof MarctlError &&
+      (argv[0] === 'agents' || error.code === 'MARCTL_SESSION_INPUT_INVALID')
+    )
+      error.json ??= requestedJson(argv);
     throw error;
   }
 }
 
 // Recover the output flag only when parsing failed before producing options.
-function requestedJson(argv, currentWorkspace) {
+function requestedJson(argv) {
   for (let i = 1; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--') break;
     if (token === '--json') return true;
-    if (
-      token === '-m' ||
-      token === '--message' ||
-      (!currentWorkspace && ['--query', '--cursor'].includes(token))
-    )
-      i++;
+    if (token === '-m' || token === '--message' || ['--query', '--cursor'].includes(token)) i++;
   }
   return false;
 }
 
 function parseCommand(argv, translate, currentWorkspace) {
-  if (argv[0] === 'workspaces') {
-    const help = workHelp(argv);
-    return help ? { command: 'workspaces', help } : parseWorkArgs(argv);
+  const guide = workHelp(argv, currentWorkspace);
+  if (
+    guide &&
+    (!currentWorkspace ||
+      argv.length > 2 ||
+      !['agents', 'nodes', 'ssh', 'scp', 'computer', 'help', '--help', '-h'].includes(argv[0]))
+  )
+    return { help: guide };
+  if (
+    argv[0] !== 'nodes' ||
+    !currentWorkspace ||
+    argv.includes('--query') ||
+    argv.includes('--json')
+  ) {
+    const directory = parseDirectoryArgs(argv);
+    if (directory) return directory;
   }
-  if (!currentWorkspace) {
-    const help = workHelp(argv);
-    if (help) return { help };
-    if (!['ssh', 'scp'].includes(argv[0])) return parseWorkArgs(argv);
+  if (argv[0] === 'agents') {
+    const args = parseSessionArgs(argv.slice(1), translate);
+    if (!currentWorkspace && args.help) return { help: workHelp(['agents', '--help']) };
+    if (!currentWorkspace && !args.target && !(args.action === 'list' && args.all))
+      throw new MarctlError(
+        args.action === 'current'
+          ? 'Current requires a Workspace context.'
+          : 'Supply --node ID and --workspace ID. Find IDs with marctl workspaces --query NAME.',
+        { code: 'MARCTL_SESSION_INPUT_INVALID' }
+      );
+    return args;
   }
-  if (argv[0] === 'agents') return parseSessionArgs(argv.slice(1), translate);
   let command;
   let nodeId;
   const remoteArgs = [];

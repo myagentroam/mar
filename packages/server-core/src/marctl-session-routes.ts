@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   runnerNameSchema,
+  personalAgentCommandSchema,
+  type PersonalAgentCommand,
   scheduledTargetSchema,
   scheduledTaskFields,
   scheduledTaskIdSchema,
@@ -143,6 +145,7 @@ const networkCommand = z.discriminatedUnion('operation', [
 ]);
 const commandSchema = z
   .discriminatedUnion('action', [
+    z.strictObject({ action: z.literal('collaboration'), command: personalAgentCommandSchema }),
     z.object({ action: z.literal('network'), command: networkCommand }).strict(),
     z.object({ action: z.literal('current'), sessionId: id.optional() }).strict(),
     z
@@ -291,6 +294,10 @@ const commandSchema = z
 import { listWorkResources, type WorkDirectory } from './work-directory.js';
 const explicitTarget = z.strictObject({ nodeId: id, workspaceId: id });
 export interface MarctlSessionDependencies {
+  readonly collaboration?: (
+    source: { nodeId: string; workspaceId: string; sessionId?: string; userId: number },
+    command: PersonalAgentCommand
+  ) => Promise<unknown>;
   readonly workDirectory?: WorkDirectory;
   readonly canUseWorkspace?: (
     userId: number,
@@ -312,25 +319,476 @@ export interface MarctlSessionDependencies {
   readonly ownsWorkbenchConnection?: (sessionHash: string, connectionId: string) => boolean;
 }
 
-export function registerMarctlSessionRoutes(
-  input: MarctlSessionDependencies & {
-    readonly app: FastifyInstance;
-    readonly credentials: MarctlUserCredentials;
-    readonly publicOrigin: string | undefined;
-    readonly searchBackendAvailable?: () => boolean;
-    readonly authorizedNode: (user: UserNodeAuthorization, nodeId: string) => Promise<boolean>;
-    readonly requestNode: (
-      nodeId: string,
-      operation: string,
-      data: Record<string, unknown>,
-      user: UserNodeAuthorization,
-      timeoutMs?: number,
-      signal?: AbortSignal
-    ) => Promise<unknown>;
-    readonly secrets: ProcessSecretResolver;
-    readonly onError?: (reply: FastifyReply, error: unknown) => FastifyReply;
+type SessionBody = z.infer<typeof commandSchema>;
+type ManagedBody = Extract<
+  SessionBody,
+  { action: 'show' | 'graph' | 'config' | 'rename' | `prompt.${string}` | `schedule.${string}` }
+>;
+function isManagedCommand(body: SessionBody): body is ManagedBody {
+  return (
+    ['show', 'graph', 'config', 'rename'].includes(body.action) ||
+    body.action.startsWith('prompt.') ||
+    body.action.startsWith('schedule.')
+  );
+}
+// Only the implicit execution path can resolve a source session on this Node.
+async function manageWorkspace(
+  input: Pick<MarctlSessionDependencies, 'automation' | 'marAgentModels'>,
+  scope: { nodeId: string; workspaceId: string },
+  userId: number,
+  body: ManagedBody,
+  call: (operation: string, data: Record<string, unknown>) => Promise<unknown>,
+  sourceId?: string
+) {
+  if (
+    body.action === 'schedule.list' ||
+    body.action === 'schedule.get' ||
+    body.action === 'schedule.runs' ||
+    body.action === 'schedule.create' ||
+    body.action === 'schedule.update'
+  ) {
+    if (input.automation === undefined) throw Error('CAPABILITY_VERSION_UNSUPPORTED');
+    const resolveSession = async (sessionId: string) => {
+      const parsed = z
+        .object({
+          session: z.object({
+            externalSessionId: z.literal(sessionId),
+            workspaceId: z.literal(scope.workspaceId),
+            runner: runnerNameSchema
+          })
+        })
+        .safeParse(await call('session.get', { sessionId }));
+      if (!parsed.success) throw new Error('SESSION_NOT_FOUND');
+      return { id: sessionId, runner: parsed.data.session.runner };
+    };
+    // The command service owns Workspace authorization. This lookup only binds
+    // execution credentials to their live Node Execution, even for Server-owned reads.
+    const sourceSession = sourceId ? await resolveSession(sourceId) : undefined;
+    const command: AutomationCommand =
+      body.action === 'schedule.list'
+        ? { ...body, action: 'list' }
+        : body.action === 'schedule.get'
+          ? { ...body, action: 'get' }
+          : body.action === 'schedule.runs'
+            ? { action: 'runs', taskId: body.taskId, page: body.occurrencePage }
+            : body.action === 'schedule.create'
+              ? { ...body, action: 'create' }
+              : { ...body, action: 'update' };
+    return await input.automation({ ...scope, userId: userId }, command, async (target) => {
+      if (target.kind === 'newSession') {
+        const { kind: _, ...newSession } = target;
+        return { sessionId: null, runner: newSession.runner, newSession };
+      }
+      const current =
+        sourceSession?.id === target.sessionId
+          ? sourceSession
+          : await resolveSession(target.sessionId);
+      return { sessionId: current.id, runner: current.runner, newSession: null };
+    });
   }
-): void {
+  const result = object(
+    await call('session.get', {
+      sessionId: body.sessionId,
+      ...(body.action === 'show' ? { view: 'marctl' } : {})
+    })
+  );
+  if (body.action === 'show') {
+    if (result.view !== 'marctl') throw new Error('NODE_RESPONSE_INVALID');
+    if (result.workspaceId !== scope.workspaceId) throw Error('RESOURCE_ACCESS_DENIED');
+    return { session: object(result.session) };
+  }
+  const session = object(result.session);
+  if (session.workspaceId !== scope.workspaceId || session.id !== body.sessionId)
+    throw Error('RESOURCE_ACCESS_DENIED');
+  const sessionId = body.sessionId;
+  if (
+    body.action === 'prompt.get' ||
+    body.action === 'prompt.set' ||
+    body.action === 'prompt.clear'
+  ) {
+    const capabilities = object(session?.runtime).capabilities;
+    if (!Array.isArray(capabilities) || !capabilities.includes('session.prompt'))
+      throw Error('NODE_OPERATION_UNSUPPORTED');
+    const saved =
+      body.action === 'prompt.get'
+        ? session
+        : object(
+            object(
+              await call('session.metadata.update', {
+                sessionId,
+                sessionPrompt: body.action === 'prompt.clear' ? null : body.content
+              })
+            ).session
+          );
+    return { sessionId, sessionPrompt: saved?.sessionPrompt ?? null };
+  }
+  if (body.action === 'rename')
+    return await call('session.metadata.update', { sessionId, customTitle: body.title });
+  if (body.action === 'config') {
+    const models =
+      session?.runner === 'mar-agent' && body.modelId !== undefined
+        ? ((await input.marAgentModels?.listForUser?.(userId)) ?? [])
+        : undefined;
+    return await call('session.config.update', {
+      sessionId,
+      ...(body.modelId === undefined ? {} : { modelId: body.modelId }),
+      ...(body.effort === undefined ? {} : { effort: body.effort }),
+      ...(models === undefined ? {} : { marAgentModels: models.map(nodeModelSummary) })
+    });
+  }
+  if (body.action === 'graph')
+    return await call('session.graph', { sessionId, limit: body.limit ?? 100 });
+}
+type SessionDependencies = MarctlSessionDependencies & {
+  readonly app: FastifyInstance;
+  readonly credentials: MarctlUserCredentials;
+  readonly publicOrigin: string | undefined;
+  readonly searchBackendAvailable?: () => boolean;
+  readonly authorizedNode: (user: UserNodeAuthorization, nodeId: string) => Promise<boolean>;
+  readonly requestNode: (
+    nodeId: string,
+    operation: string,
+    data: Record<string, unknown>,
+    user: UserNodeAuthorization,
+    timeoutMs?: number,
+    signal?: AbortSignal
+  ) => Promise<unknown>;
+  readonly secrets: ProcessSecretResolver;
+  readonly onError?: (reply: FastifyReply, error: unknown) => FastifyReply;
+};
+class SessionRejection extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly options?: { details: string }
+  ) {
+    super(code);
+  }
+}
+type Scope = { nodeId: string; workspaceId: string };
+type Actor = {
+  user: UserNodeAuthorization;
+  caller: import('./marctl-user-credentials.js').MarctlCredentialSource;
+  scheduled: boolean;
+  channel?: boolean | undefined;
+  explicit: boolean;
+  scope: Scope;
+};
+function nodeCaller(input: SessionDependencies, { user, explicit, scope }: Actor) {
+  return async (
+    operation: string,
+    data: Record<string, unknown> = {},
+    timeoutMs?: number,
+    signal?: AbortSignal,
+    preparedExecution?: PreparedExecution
+  ) => {
+    const nodeData = {
+      ...data,
+      workspaceId: scope.workspaceId,
+      ...([
+        'session.cli.context',
+        'session.get',
+        'session.list',
+        'session.graph',
+        'session.runs',
+        'session.goal.get',
+        'session.turns.list',
+        'workspace.queue.get'
+      ].includes(operation)
+        ? { registeredOnly: true }
+        : {})
+    };
+    const authorization = {
+      ...user,
+      ...(explicit ? { marctlCaller: { type: 'workspace' as const } } : {}),
+      workspaceId: scope.workspaceId,
+      ...(preparedExecution === undefined ? {} : { preparedExecution })
+    };
+    return timeoutMs === undefined
+      ? input.requestNode(scope.nodeId, operation, nodeData, authorization)
+      : signal === undefined
+        ? input.requestNode(scope.nodeId, operation, nodeData, authorization, timeoutMs)
+        : input.requestNode(scope.nodeId, operation, nodeData, authorization, timeoutMs, signal);
+  };
+}
+async function runNetwork(
+  input: SessionDependencies,
+  actor: Actor,
+  body: Extract<SessionBody, { action: 'network' }>,
+  call: ReturnType<typeof nodeCaller>,
+  signal?: AbortSignal,
+  origin?: import('@myagentroam/protocol').WorkOrigin
+) {
+  const { user, explicit, scope, caller, scheduled, channel } = actor;
+  const { operation, input: arguments_ } = body.command;
+  const networkInput: Record<string, unknown> = { ...arguments_ };
+  if (
+    explicit &&
+    operation === 'start' &&
+    (!arguments_.runner || arguments_.parentSessionId || arguments_.relation === 'child')
+  )
+    throw new SessionRejection(400, 'MARCTL_SESSION_INPUT_INVALID');
+  const peerStart = operation === 'start' && arguments_.relation === 'peer';
+  if (operation === 'start') {
+    if (peerStart && arguments_.parentSessionId !== undefined)
+      throw new SessionRejection(400, 'MARCTL_SESSION_INPUT_INVALID', {
+        details: 'A peer session cannot have a parent.'
+      });
+    if (
+      caller.type === 'terminal' &&
+      arguments_.relation === 'child' &&
+      arguments_.parentSessionId === undefined
+    )
+      throw new SessionRejection(400, 'MARCTL_SESSION_INPUT_INVALID', {
+        details: 'A terminal must specify a parent to create a child session.'
+      });
+  }
+  if (peerStart) delete networkInput.relation;
+  const messageInput = operation === 'start' || operation === 'send' ? arguments_ : undefined;
+  const hasMessage = messageInput !== undefined && !!messageInput.content?.trim();
+  if (
+    (operation === 'start' || (operation === 'send' && hasMessage)) &&
+    networkInput.clientMessageId === undefined
+  )
+    networkInput.clientMessageId = randomUUID();
+  const requiresExecutionResources =
+    operation === 'start' ||
+    (operation === 'send' &&
+      (hasMessage || (isObject(arguments_.goal) && 'objective' in arguments_.goal)));
+  const resources: Record<string, unknown> = {};
+  let executionResources: Record<string, unknown> | undefined;
+  if ((explicit || caller.type === 'terminal') && requiresExecutionResources) {
+    const profileContext = await prepareRunnerProfileContext({
+      userId: user.userId,
+      nodeId: scope.nodeId,
+      workspaceId: scope.workspaceId,
+      secrets: input.secrets,
+      ...(input.marAgentModels === undefined ? {} : { models: input.marAgentModels })
+    });
+    Object.assign(resources, profileContext);
+    if (requiresExecutionResources) {
+      let runner: unknown = operation === 'start' ? arguments_.runner : undefined;
+      let model: unknown = operation === 'start' ? arguments_.modelId : undefined;
+      const sessionId = operation === 'send' ? arguments_.agentId : arguments_.parentSessionId;
+      if (sessionId !== undefined) {
+        const session = object(object(await call('session.get', { sessionId })).session);
+        if (session.workspaceId !== scope.workspaceId)
+          throw new SessionRejection(403, 'RESOURCE_ACCESS_DENIED');
+        runner ??= session.runner;
+        if (operation === 'send') model = session.modelId;
+      }
+      if (operation === 'start' && runner === undefined)
+        throw new SessionRejection(400, 'RUNNER_REQUIRED');
+      if (runner === 'mar-agent') {
+        const profiles = object(
+          await call('runner.profiles.list', {
+            ...profileContext,
+            waitForRefresh: true
+          })
+        );
+        if (typeof model !== 'string') {
+          const defaults = Array.isArray(profiles.defaults)
+            ? profiles.defaults.find((value) => isObject(value) && value.runner === runner)
+            : undefined;
+          const profile = Array.isArray(profiles.profiles)
+            ? profiles.profiles.find((value) => isObject(value) && value.runner === runner)
+            : undefined;
+          const models = isObject(profile) && Array.isArray(profile.models) ? profile.models : [];
+          const preferred = models.find((value) => isObject(value) && value.isDefault === true);
+          model =
+            (isObject(defaults) ? defaults.modelId : undefined) ??
+            (isObject(preferred) ? preferred.id : undefined);
+        }
+      }
+      if (runner === 'mar-agent' && typeof model !== 'string')
+        throw new SessionRejection(400, 'MODEL_ID_REQUIRED');
+      if (operation === 'start' && typeof model === 'string') networkInput.modelId = model;
+      Object.assign(
+        resources,
+        await prepareSessionExecutionContext({
+          user: { ...user, scheduled, ...(channel === undefined ? {} : { channel }) },
+          nodeId: scope.nodeId,
+          workspaceId: scope.workspaceId,
+          serverUrl: (await input.marctlServerUrlForNode?.(scope.nodeId)) ?? input.publicOrigin,
+          ...(input.searchBackendAvailable === undefined
+            ? {}
+            : { searchBackendAvailable: input.searchBackendAvailable() }),
+          credentials: input.credentials,
+          instructions: input.personalInstructions,
+          secrets: input.secrets
+        })
+      );
+      if (runner === 'mar-agent' && typeof model === 'string')
+        Object.assign(
+          resources,
+          await runtimeModelPayload({
+            userId: user.userId,
+            nodeId: scope.nodeId,
+            workspaceId: scope.workspaceId,
+            ...(operation === 'send' ? { sessionId: arguments_.agentId } : {}),
+            selectedModelId: model,
+            ...(input.marAgentModels === undefined ? {} : { marAgentModels: input.marAgentModels }),
+            ...(input.marAgentRuntimeModels === undefined
+              ? {}
+              : { marAgentRuntimeModels: input.marAgentRuntimeModels })
+          })
+        );
+    }
+  } else if (
+    !explicit &&
+    caller.type === 'execution' &&
+    requiresExecutionResources &&
+    (operation !== 'start' ||
+      arguments_.parentSessionId === undefined ||
+      arguments_.parentSessionId === caller.sessionId)
+  ) {
+    const sessionId = operation === 'start' ? caller.sessionId : arguments_.agentId;
+    const session = object(object(await call('session.get', { sessionId })).session);
+    if (session.workspaceId !== scope.workspaceId)
+      throw new SessionRejection(403, 'RESOURCE_ACCESS_DENIED');
+    // Provision for the authorized target; Node rechecks identity and Run ownership.
+    const runner = operation === 'start' ? (arguments_.runner ?? session.runner) : session.runner;
+    let model: unknown = operation === 'start' ? arguments_.modelId : session.modelId;
+    if (runner === 'mar-agent') {
+      const profileContext = await prepareRunnerProfileContext({
+        userId: user.userId,
+        nodeId: scope.nodeId,
+        workspaceId: scope.workspaceId,
+        secrets: input.secrets,
+        ...(input.marAgentModels === undefined ? {} : { models: input.marAgentModels })
+      });
+      const profiles = object(
+        await call('runner.profiles.list', { ...profileContext, waitForRefresh: true })
+      );
+      if (typeof model !== 'string') {
+        const defaults = Array.isArray(profiles.defaults)
+          ? profiles.defaults.find((value) => isObject(value) && value.runner === runner)
+          : undefined;
+        const profile = Array.isArray(profiles.profiles)
+          ? profiles.profiles.find((value) => isObject(value) && value.runner === runner)
+          : undefined;
+        const models = isObject(profile) && Array.isArray(profile.models) ? profile.models : [];
+        const preferred = models.find((value) => isObject(value) && value.isDefault === true);
+        model =
+          (isObject(defaults) ? defaults.modelId : undefined) ??
+          (isObject(preferred) ? preferred.id : undefined);
+      }
+    }
+    if (runner === 'mar-agent' && typeof model !== 'string')
+      throw new SessionRejection(400, 'MODEL_ID_REQUIRED');
+    if (runner === 'mar-agent' && typeof model === 'string') {
+      if (operation === 'start') networkInput.modelId = model;
+      executionResources = {
+        ...(await runtimeModelPayload({
+          userId: user.userId,
+          nodeId: scope.nodeId,
+          workspaceId: scope.workspaceId,
+          ...(operation === 'send' ? { sessionId: arguments_.agentId } : {}),
+          selectedModelId: model,
+          ...(input.marAgentModels === undefined ? {} : { marAgentModels: input.marAgentModels }),
+          ...(input.marAgentRuntimeModels === undefined
+            ? {}
+            : { marAgentRuntimeModels: input.marAgentRuntimeModels })
+        })),
+        ...(input.searchBackendAvailable === undefined
+          ? {}
+          : { searchBackendAvailable: input.searchBackendAvailable() })
+      };
+    }
+  }
+  const receipt =
+    operation === 'start'
+      ? { inputMode: 'NEW_SESSION' as const }
+      : operation === 'send'
+        ? {
+            sessionId: arguments_.agentId,
+            inputMode: arguments_.deliveryIntent ?? ('SEND' as const)
+          }
+        : undefined;
+  try {
+    const requestedWait = operation === 'wait' ? (arguments_.waitMs ?? 30_000) : undefined;
+    const effectiveWait =
+      requestedWait === undefined || requestedWait === 0
+        ? requestedWait
+        : Math.max(10_000, requestedWait);
+    const timeoutMs = effectiveWait === undefined ? undefined : effectiveWait + 5_000;
+    const result = await call(
+      'agent.network',
+      { action: peerStart ? 'start-peer' : operation, input: networkInput },
+      timeoutMs,
+      signal,
+      executionResources !== undefined
+        ? preparedSessionResources(executionResources)
+        : (explicit || caller.type === 'terminal') && requiresExecutionResources
+          ? {
+              ...preparedSessionResources(resources),
+              ...(origin && hasMessage ? { dispatchHints: { delegatedWork: { origin } } } : {})
+            }
+          : undefined
+    );
+    if (hasMessage && receipt) {
+      const outer = object(result);
+      const messageResult =
+        operation === 'send' && isObject(outer.message) ? outer.message : undefined;
+      const nested =
+        operation === 'start' && isObject(outer.start)
+          ? outer.start
+          : messageResult && isObject(messageResult.result)
+            ? messageResult.result
+            : {};
+      const accepted = operation === 'start' || messageResult?.status === 'accepted';
+      await recordSharedConversationAudit({
+        audits: input.audits,
+        eventType: accepted
+          ? 'shared_conversation_input_accepted'
+          : 'shared_conversation_input_rejected',
+        actorUserId: user.userId,
+        nodeId: scope.nodeId,
+        workspaceId: scope.workspaceId,
+        clientMessageId: networkInput.clientMessageId as string,
+        ...(accepted
+          ? { userMessage: messageInput.content ?? '', nodeResult: nested }
+          : {
+              errorCode:
+                typeof messageResult?.code === 'string' ? messageResult.code : 'AGENT_SEND_FAILED',
+              result: 'FAILED' as const
+            }),
+        fallbackReceipt: {
+          ...receipt,
+          ...(operation === 'start' && typeof outer.agentId === 'string'
+            ? { sessionId: outer.agentId }
+            : {})
+        }
+      });
+    }
+    return result;
+  } catch (error) {
+    if (hasMessage && receipt) {
+      const errorCode = safeErrorCode(error);
+      await recordSharedConversationAudit({
+        audits: input.audits,
+        eventType: 'shared_conversation_input_rejected',
+        actorUserId: user.userId,
+        nodeId: scope.nodeId,
+        workspaceId: scope.workspaceId,
+        clientMessageId: networkInput.clientMessageId as string,
+        errorCode,
+        result: sharedConversationFailureResult(errorCode),
+        fallbackReceipt: receipt
+      });
+    }
+    throw error;
+  }
+}
+
+/** The relay has no HTTP credentials or implicit selectors. Only validated session operations cross it. */
+export type RelaySession = (
+  user: UserNodeAuthorization,
+  scope: Scope,
+  value: unknown,
+  origin: import('@myagentroam/protocol').WorkOrigin
+) => Promise<unknown>;
+export function registerMarctlSessionRoutes(input: SessionDependencies): RelaySession {
   const sessionInputs = new SessionInputService({
     ...input,
     userCredentials: input.credentials,
@@ -378,7 +836,11 @@ export function registerMarctlSessionRoutes(
         };
         let scope = source;
         const explicit = requestedTarget !== undefined;
-        if (command.data.action === 'workspaces' || explicit) {
+        if (
+          command.data.action === 'workspaces' ||
+          command.data.action === 'collaboration' ||
+          explicit
+        ) {
           if (scheduled || channel) return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
           if (caller.type === 'execution')
             await input.requestNode(
@@ -387,6 +849,54 @@ export function registerMarctlSessionRoutes(
               { workspaceId: source.workspaceId },
               { ...user, workspaceId: source.workspaceId }
             );
+          if (command.data.action === 'collaboration') {
+            if (explicit || !input.collaboration)
+              return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
+            const op = command.data.command;
+            // Internal or legacy input commands are not an alternative entry to Agent Network.
+            if (
+              [
+                'receipt.check',
+                'terminal',
+                'computer',
+                'session',
+                'approval.decide',
+                'goal.set',
+                'goal.clear'
+              ].includes(op.action) ||
+              ((op.action === 'start' || op.action === 'send') && !op.wake)
+            )
+              return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+            if (
+              caller.type === 'execution' &&
+              'workspaceId' in op &&
+              op.nodeId === source.nodeId &&
+              op.workspaceId === source.workspaceId &&
+              ['start', 'send', 'stop', 'question.answer'].includes(op.action)
+            )
+              return sendError(reply, 403, 'MARCTL_AGENT_NETWORK_REQUIRED');
+            if (
+              caller.type !== 'execution' &&
+              (['subscribe', 'subscriptions', 'unsubscribe'].includes(op.action) ||
+                ('wake' in op && op.wake))
+            )
+              return sendError(reply, 403, 'MARCTL_EXECUTION_CREDENTIAL_REQUIRED');
+            if (
+              'workspaceId' in op &&
+              !(await input.canUseWorkspace?.(user.userId, op.nodeId, op.workspaceId))
+            )
+              return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+            return reply.send(
+              await input.collaboration(
+                {
+                  ...source,
+                  userId: user.userId,
+                  ...(caller.type === 'execution' ? { sessionId: caller.sessionId } : {})
+                },
+                op
+              )
+            );
+          }
           if (command.data.action === 'workspaces') {
             if (explicit || !input.workDirectory)
               return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
@@ -397,65 +907,38 @@ export function registerMarctlSessionRoutes(
           const target = explicitTarget.safeParse(requestedTarget);
           if (
             !target.success ||
-            ![
-              'network',
-              'history',
-              'history.window',
-              'search',
-              'goal.get',
-              'goal.clear',
-              'goal.set',
-              'approval.decide'
-            ].includes(command.data.action)
+            (!isManagedCommand(command.data) &&
+              ![
+                'network',
+                'history',
+                'history.window',
+                'search',
+                'goal.get',
+                'goal.clear',
+                'goal.set',
+                'approval.decide'
+              ].includes(command.data.action))
           )
             return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
           // Only the source Node sees the Execution identity. The target checks its own scope.
           scope = target.data;
-          if (!(await input.canUseWorkspace?.(user.userId, scope.nodeId, scope.workspaceId)))
+          if (
+            caller.type === 'execution' &&
+            scope.nodeId === source.nodeId &&
+            scope.workspaceId === source.workspaceId
+          )
+            return sendError(reply, 403, 'MARCTL_AGENT_NETWORK_REQUIRED', {
+              details:
+                'Use the implicit Workspace address to preserve the current execution identity.'
+            });
+          if (
+            !command.data.action.startsWith('schedule.') &&
+            !(await input.canUseWorkspace?.(user.userId, scope.nodeId, scope.workspaceId))
+          )
             return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         }
-        const call = async (
-          operation: string,
-          data: Record<string, unknown> = {},
-          timeoutMs?: number,
-          signal?: AbortSignal,
-          preparedExecution?: PreparedExecution
-        ) => {
-          const nodeData = {
-            ...data,
-            workspaceId: scope.workspaceId,
-            ...([
-              'session.cli.context',
-              'session.get',
-              'session.list',
-              'session.graph',
-              'session.runs',
-              'session.goal.get',
-              'session.turns.list',
-              'workspace.queue.get'
-            ].includes(operation)
-              ? { registeredOnly: true }
-              : {})
-          };
-          const authorization = {
-            ...user,
-            ...(explicit ? { marctlCaller: { type: 'workspace' as const } } : {}),
-            workspaceId: scope.workspaceId,
-            ...(preparedExecution === undefined ? {} : { preparedExecution })
-          };
-          return timeoutMs === undefined
-            ? input.requestNode(scope.nodeId, operation, nodeData, authorization)
-            : signal === undefined
-              ? input.requestNode(scope.nodeId, operation, nodeData, authorization, timeoutMs)
-              : input.requestNode(
-                  scope.nodeId,
-                  operation,
-                  nodeData,
-                  authorization,
-                  timeoutMs,
-                  signal
-                );
-        };
+        const actor = { user, explicit, scope, caller, scheduled, channel };
+        const call = nodeCaller(input, actor);
         const originalBody = command.data;
         // Normalize Goal aliases before preparing resources for the shared network path.
         const body: typeof command.data =
@@ -479,257 +962,34 @@ export function registerMarctlSessionRoutes(
         if (caller.type === 'execution' && ['start', 'send', 'stop'].includes(body.action))
           return sendError(reply, 409, 'MARCTL_AGENT_NETWORK_REQUIRED');
         if (
-          body.action === 'schedule.list' ||
-          body.action === 'schedule.get' ||
-          body.action === 'schedule.runs' ||
-          body.action === 'schedule.create' ||
-          body.action === 'schedule.update'
-        ) {
-          if (input.automation === undefined)
-            return sendError(reply, 409, 'CAPABILITY_VERSION_UNSUPPORTED');
-          const resolveSession = async (sessionId: string) => {
-            const parsed = z
-              .object({
-                session: z.object({
-                  externalSessionId: z.literal(sessionId),
-                  workspaceId: z.literal(scope.workspaceId),
-                  runner: runnerNameSchema
-                })
-              })
-              .safeParse(await call('session.get', { sessionId }));
-            if (!parsed.success) throw new Error('SESSION_NOT_FOUND');
-            return { id: sessionId, runner: parsed.data.session.runner };
-          };
-          // The command service owns Workspace authorization. This lookup only binds
-          // execution credentials to their live Node Execution, even for Server-owned reads.
-          const sourceSession =
-            caller.type === 'execution' ? await resolveSession(caller.sessionId) : undefined;
-          const command: AutomationCommand =
-            body.action === 'schedule.list'
-              ? { ...body, action: 'list' }
-              : body.action === 'schedule.get'
-                ? { ...body, action: 'get' }
-                : body.action === 'schedule.runs'
-                  ? { action: 'runs', taskId: body.taskId, page: body.occurrencePage }
-                  : body.action === 'schedule.create'
-                    ? { ...body, action: 'create' }
-                    : { ...body, action: 'update' };
-          return reply.send(
-            await input.automation({ ...scope, userId: user.userId }, command, async (target) => {
-              if (target.kind === 'newSession') {
-                const { kind: _, ...newSession } = target;
-                return { sessionId: null, runner: newSession.runner, newSession };
-              }
-              const current =
-                sourceSession?.id === target.sessionId
-                  ? sourceSession
-                  : await resolveSession(target.sessionId);
-              return { sessionId: current.id, runner: current.runner, newSession: null };
-            })
-          );
-        }
-        if (!explicit && !(await input.authorizedNode(user, scope.nodeId)))
+          !explicit &&
+          !body.action.startsWith('schedule.') &&
+          !(await input.authorizedNode(user, scope.nodeId))
+        )
           return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
+        if (isManagedCommand(body)) {
+          if (!explicit && !body.action.startsWith('schedule.')) await call('session.cli.context');
+          try {
+            return reply.send(
+              await manageWorkspace(
+                input,
+                scope,
+                user.userId,
+                body,
+                call,
+                !explicit && caller.type === 'execution' ? caller.sessionId : undefined
+              )
+            );
+          } catch (error) {
+            const code = safeErrorCode(error);
+            if (code === 'RESOURCE_ACCESS_DENIED') return sendError(reply, 403, code);
+            if (code === 'CAPABILITY_VERSION_UNSUPPORTED') return sendError(reply, 409, code);
+            throw error;
+          }
+        }
+
         if (body.action === 'network') {
-          const { operation, input: arguments_ } = body.command;
-          const networkInput: Record<string, unknown> = { ...arguments_ };
-          if (
-            explicit &&
-            operation === 'start' &&
-            (!arguments_.runner || arguments_.parentSessionId || arguments_.relation === 'child')
-          )
-            return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID');
-          const peerStart = operation === 'start' && arguments_.relation === 'peer';
-          if (operation === 'start') {
-            if (peerStart && arguments_.parentSessionId !== undefined)
-              return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID', {
-                details: 'A peer session cannot have a parent.'
-              });
-            if (
-              caller.type === 'terminal' &&
-              arguments_.relation === 'child' &&
-              arguments_.parentSessionId === undefined
-            )
-              return sendError(reply, 400, 'MARCTL_SESSION_INPUT_INVALID', {
-                details: 'A terminal must specify a parent to create a child session.'
-              });
-          }
-          if (peerStart) delete networkInput.relation;
-          const messageInput =
-            operation === 'start' || operation === 'send' ? arguments_ : undefined;
-          const hasMessage = messageInput !== undefined && !!messageInput.content?.trim();
-          if (
-            (operation === 'start' || (operation === 'send' && hasMessage)) &&
-            networkInput.clientMessageId === undefined
-          )
-            networkInput.clientMessageId = randomUUID();
-          const requiresExecutionResources =
-            operation === 'start' ||
-            (operation === 'send' &&
-              (hasMessage || (isObject(arguments_.goal) && 'objective' in arguments_.goal)));
-          const resources: Record<string, unknown> = {};
-          let executionResources: Record<string, unknown> | undefined;
-          if ((explicit || caller.type === 'terminal') && requiresExecutionResources) {
-            const profileContext = await prepareRunnerProfileContext({
-              userId: user.userId,
-              nodeId: scope.nodeId,
-              workspaceId: scope.workspaceId,
-              secrets: input.secrets,
-              ...(input.marAgentModels === undefined ? {} : { models: input.marAgentModels })
-            });
-            Object.assign(resources, profileContext);
-            if (requiresExecutionResources) {
-              let runner: unknown = operation === 'start' ? arguments_.runner : undefined;
-              let model: unknown = operation === 'start' ? arguments_.modelId : undefined;
-              const sessionId =
-                operation === 'send' ? arguments_.agentId : arguments_.parentSessionId;
-              if (sessionId !== undefined) {
-                const session = object(object(await call('session.get', { sessionId })).session);
-                if (session.workspaceId !== scope.workspaceId)
-                  return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-                runner ??= session.runner;
-                if (operation === 'send') model = session.modelId;
-              }
-              if (operation === 'start' && runner === undefined)
-                return sendError(reply, 400, 'RUNNER_REQUIRED');
-              if (runner === 'mar-agent') {
-                const profiles = object(
-                  await call('runner.profiles.list', {
-                    ...profileContext,
-                    waitForRefresh: true
-                  })
-                );
-                if (typeof model !== 'string') {
-                  const defaults = Array.isArray(profiles.defaults)
-                    ? profiles.defaults.find((value) => isObject(value) && value.runner === runner)
-                    : undefined;
-                  const profile = Array.isArray(profiles.profiles)
-                    ? profiles.profiles.find((value) => isObject(value) && value.runner === runner)
-                    : undefined;
-                  const models =
-                    isObject(profile) && Array.isArray(profile.models) ? profile.models : [];
-                  const preferred = models.find(
-                    (value) => isObject(value) && value.isDefault === true
-                  );
-                  model =
-                    (isObject(defaults) ? defaults.modelId : undefined) ??
-                    (isObject(preferred) ? preferred.id : undefined);
-                }
-              }
-              if (runner === 'mar-agent' && typeof model !== 'string')
-                return sendError(reply, 400, 'MODEL_ID_REQUIRED');
-              if (operation === 'start' && typeof model === 'string') networkInput.modelId = model;
-              Object.assign(
-                resources,
-                await prepareSessionExecutionContext({
-                  user: { ...user, scheduled, ...(channel === undefined ? {} : { channel }) },
-                  nodeId: scope.nodeId,
-                  workspaceId: scope.workspaceId,
-                  serverUrl:
-                    (await input.marctlServerUrlForNode?.(scope.nodeId)) ?? input.publicOrigin,
-                  ...(input.searchBackendAvailable === undefined
-                    ? {}
-                    : { searchBackendAvailable: input.searchBackendAvailable() }),
-                  credentials: input.credentials,
-                  instructions: input.personalInstructions,
-                  secrets: input.secrets
-                })
-              );
-              if (runner === 'mar-agent' && typeof model === 'string')
-                Object.assign(
-                  resources,
-                  await runtimeModelPayload({
-                    userId: user.userId,
-                    nodeId: scope.nodeId,
-                    workspaceId: scope.workspaceId,
-                    ...(operation === 'send' ? { sessionId: arguments_.agentId } : {}),
-                    selectedModelId: model,
-                    ...(input.marAgentModels === undefined
-                      ? {}
-                      : { marAgentModels: input.marAgentModels }),
-                    ...(input.marAgentRuntimeModels === undefined
-                      ? {}
-                      : { marAgentRuntimeModels: input.marAgentRuntimeModels })
-                  })
-                );
-            }
-          } else if (
-            !explicit &&
-            caller.type === 'execution' &&
-            requiresExecutionResources &&
-            (operation !== 'start' ||
-              arguments_.parentSessionId === undefined ||
-              arguments_.parentSessionId === caller.sessionId)
-          ) {
-            const sessionId = operation === 'start' ? caller.sessionId : arguments_.agentId;
-            const session = object(object(await call('session.get', { sessionId })).session);
-            if (session.workspaceId !== scope.workspaceId)
-              return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-            // Provision for the authorized target; Node rechecks identity and Run ownership.
-            const runner =
-              operation === 'start' ? (arguments_.runner ?? session.runner) : session.runner;
-            let model: unknown = operation === 'start' ? arguments_.modelId : session.modelId;
-            if (runner === 'mar-agent') {
-              const profileContext = await prepareRunnerProfileContext({
-                userId: user.userId,
-                nodeId: scope.nodeId,
-                workspaceId: scope.workspaceId,
-                secrets: input.secrets,
-                ...(input.marAgentModels === undefined ? {} : { models: input.marAgentModels })
-              });
-              const profiles = object(
-                await call('runner.profiles.list', { ...profileContext, waitForRefresh: true })
-              );
-              if (typeof model !== 'string') {
-                const defaults = Array.isArray(profiles.defaults)
-                  ? profiles.defaults.find((value) => isObject(value) && value.runner === runner)
-                  : undefined;
-                const profile = Array.isArray(profiles.profiles)
-                  ? profiles.profiles.find((value) => isObject(value) && value.runner === runner)
-                  : undefined;
-                const models =
-                  isObject(profile) && Array.isArray(profile.models) ? profile.models : [];
-                const preferred = models.find(
-                  (value) => isObject(value) && value.isDefault === true
-                );
-                model =
-                  (isObject(defaults) ? defaults.modelId : undefined) ??
-                  (isObject(preferred) ? preferred.id : undefined);
-              }
-            }
-            if (runner === 'mar-agent' && typeof model !== 'string')
-              return sendError(reply, 400, 'MODEL_ID_REQUIRED');
-            if (runner === 'mar-agent' && typeof model === 'string') {
-              if (operation === 'start') networkInput.modelId = model;
-              executionResources = {
-                ...(await runtimeModelPayload({
-                  userId: user.userId,
-                  nodeId: scope.nodeId,
-                  workspaceId: scope.workspaceId,
-                  ...(operation === 'send' ? { sessionId: arguments_.agentId } : {}),
-                  selectedModelId: model,
-                  ...(input.marAgentModels === undefined
-                    ? {}
-                    : { marAgentModels: input.marAgentModels }),
-                  ...(input.marAgentRuntimeModels === undefined
-                    ? {}
-                    : { marAgentRuntimeModels: input.marAgentRuntimeModels })
-                })),
-                ...(input.searchBackendAvailable === undefined
-                  ? {}
-                  : { searchBackendAvailable: input.searchBackendAvailable() })
-              };
-            }
-          }
-          const receipt =
-            operation === 'start'
-              ? { inputMode: 'NEW_SESSION' as const }
-              : operation === 'send'
-                ? {
-                    sessionId: arguments_.agentId,
-                    inputMode: arguments_.deliveryIntent ?? ('SEND' as const)
-                  }
-                : undefined;
+          const operation = body.command.operation;
           const controller = operation === 'wait' ? new AbortController() : undefined;
           const onDisconnect = () => {
             if (!reply.raw.writableFinished) controller?.abort();
@@ -739,77 +999,7 @@ export function registerMarctlSessionRoutes(
             reply.raw.once('close', onDisconnect);
           }
           try {
-            const requestedWait = operation === 'wait' ? (arguments_.waitMs ?? 30_000) : undefined;
-            const effectiveWait =
-              requestedWait === undefined || requestedWait === 0
-                ? requestedWait
-                : Math.max(10_000, requestedWait);
-            const timeoutMs = effectiveWait === undefined ? undefined : effectiveWait + 5_000;
-            const result = await call(
-              'agent.network',
-              { action: peerStart ? 'start-peer' : operation, input: networkInput },
-              timeoutMs,
-              controller?.signal,
-              executionResources !== undefined
-                ? preparedSessionResources(executionResources)
-                : (explicit || caller.type === 'terminal') && requiresExecutionResources
-                  ? preparedSessionResources(resources)
-                  : undefined
-            );
-            if (hasMessage && receipt) {
-              const outer = object(result);
-              const messageResult =
-                operation === 'send' && isObject(outer.message) ? outer.message : undefined;
-              const nested =
-                operation === 'start' && isObject(outer.start)
-                  ? outer.start
-                  : messageResult && isObject(messageResult.result)
-                    ? messageResult.result
-                    : {};
-              const accepted = operation === 'start' || messageResult?.status === 'accepted';
-              await recordSharedConversationAudit({
-                audits: input.audits,
-                eventType: accepted
-                  ? 'shared_conversation_input_accepted'
-                  : 'shared_conversation_input_rejected',
-                actorUserId: user.userId,
-                nodeId: scope.nodeId,
-                workspaceId: scope.workspaceId,
-                clientMessageId: networkInput.clientMessageId as string,
-                ...(accepted
-                  ? { userMessage: messageInput.content ?? '', nodeResult: nested }
-                  : {
-                      errorCode:
-                        typeof messageResult?.code === 'string'
-                          ? messageResult.code
-                          : 'AGENT_SEND_FAILED',
-                      result: 'FAILED' as const
-                    }),
-                fallbackReceipt: {
-                  ...receipt,
-                  ...(operation === 'start' && typeof outer.agentId === 'string'
-                    ? { sessionId: outer.agentId }
-                    : {})
-                }
-              });
-            }
-            return reply.send(result);
-          } catch (error) {
-            if (hasMessage && receipt) {
-              const errorCode = safeErrorCode(error);
-              await recordSharedConversationAudit({
-                audits: input.audits,
-                eventType: 'shared_conversation_input_rejected',
-                actorUserId: user.userId,
-                nodeId: scope.nodeId,
-                workspaceId: scope.workspaceId,
-                clientMessageId: networkInput.clientMessageId as string,
-                errorCode,
-                result: sharedConversationFailureResult(errorCode),
-                fallbackReceipt: receipt
-              });
-            }
-            throw error;
+            return reply.send(await runNetwork(input, actor, body, call, controller?.signal));
           } finally {
             if (controller) {
               request.raw.removeListener('aborted', onDisconnect);
@@ -856,42 +1046,14 @@ export function registerMarctlSessionRoutes(
         if ('sessionId' in body) {
           const result = object(
             await call('session.get', {
-              sessionId: body.sessionId,
-              ...(body.action === 'show' ? { view: 'marctl' } : {})
+              sessionId: body.sessionId
             })
           );
-          if (body.action === 'show') {
-            if (result.view !== 'marctl') throw new Error('NODE_RESPONSE_INVALID');
-            if (result.workspaceId !== scope.workspaceId)
-              return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
-            return reply.send({ session: object(result.session) });
-          }
           session = object(result.session);
           if (session.workspaceId !== scope.workspaceId)
             return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         }
         const sessionId = session?.id;
-        if (
-          body.action === 'prompt.get' ||
-          body.action === 'prompt.set' ||
-          body.action === 'prompt.clear'
-        ) {
-          const capabilities = object(session?.runtime).capabilities;
-          if (!Array.isArray(capabilities) || !capabilities.includes('session.prompt'))
-            return sendError(reply, 400, 'NODE_OPERATION_UNSUPPORTED');
-          const saved =
-            body.action === 'prompt.get'
-              ? session
-              : object(
-                  object(
-                    await call('session.metadata.update', {
-                      sessionId,
-                      sessionPrompt: body.action === 'prompt.clear' ? null : body.content
-                    })
-                  ).session
-                );
-          return reply.send({ sessionId, sessionPrompt: saved?.sessionPrompt ?? null });
-        }
         if (body.action === 'approval.decide') {
           const capabilities = object(session?.runtime).capabilities;
           if (!Array.isArray(capabilities) || !capabilities.includes('approval.respond'))
@@ -920,26 +1082,6 @@ export function registerMarctlSessionRoutes(
             decision: approval.status
           });
         }
-        if (body.action === 'rename')
-          return reply.send(
-            await call('session.metadata.update', { sessionId, customTitle: body.title })
-          );
-        if (body.action === 'config') {
-          const models =
-            session?.runner === 'mar-agent' && body.modelId !== undefined
-              ? ((await input.marAgentModels?.listForUser?.(user.userId)) ?? [])
-              : undefined;
-          return reply.send(
-            await call('session.config.update', {
-              sessionId,
-              ...(body.modelId === undefined ? {} : { modelId: body.modelId }),
-              ...(body.effort === undefined ? {} : { effort: body.effort }),
-              ...(models === undefined ? {} : { marAgentModels: models.map(nodeModelSummary) })
-            })
-          );
-        }
-        if (body.action === 'graph')
-          return reply.send(await call('session.graph', { sessionId, limit: body.limit ?? 100 }));
         if (body.action === 'history.window') {
           if (typeof sessionId !== 'string') throw new Error('NODE_RESPONSE_INVALID');
           const result = await relayHistoryWindow(body, sessionId, call);
@@ -1128,10 +1270,69 @@ export function registerMarctlSessionRoutes(
           )
         );
       } catch (error) {
+        if (error instanceof SessionRejection)
+          return sendError(reply, error.status, error.code, error.options);
         return (input.onError ?? databaseError)(reply, error);
       }
     }
   );
+  return async (user, scope, value, origin) => {
+    const parsed = commandSchema.safeParse(value);
+    if (!parsed.success) throw Error('MARCTL_SESSION_INPUT_INVALID');
+    const body = parsed.data;
+    if (
+      !body.action.startsWith('schedule.') &&
+      !(await input.canUseWorkspace?.(user.userId, scope.nodeId, scope.workspaceId))
+    )
+      throw Error('RESOURCE_ACCESS_DENIED');
+    const actor: Actor = {
+      user,
+      scope,
+      caller: { type: 'terminal' },
+      explicit: true,
+      channel: true,
+      scheduled: false
+    };
+    const call = nodeCaller(input, actor);
+    if (isManagedCommand(body)) return manageWorkspace(input, scope, user.userId, body, call);
+    if (body.action === 'network') {
+      if (body.command.operation === 'send' && body.command.input.approval)
+        throw Error('RESOURCE_ACCESS_DENIED');
+      return runNetwork(input, actor, body, call, undefined, origin);
+    }
+    if (body.action === 'goal.get') return call('session.goal.get', { sessionId: body.sessionId });
+    if (body.action === 'goal.set' || body.action === 'goal.clear')
+      return runNetwork(
+        input,
+        actor,
+        {
+          action: 'network',
+          command: {
+            operation: 'send',
+            input: {
+              agentId: body.sessionId,
+              goal: body.action === 'goal.set' ? { objective: body.content } : { clear: true }
+            }
+          }
+        },
+        call
+      );
+    if (body.action === 'search')
+      return relayHistorySearch(
+        body,
+        { ...user, caller: { type: 'delegation' }, workspaceId: scope.workspaceId },
+        call
+      );
+    if (body.action === 'history.window') return relayHistoryWindow(body, body.sessionId, call);
+    if (body.action === 'history')
+      return call('session.turns.list', {
+        sessionId: body.sessionId,
+        unit: 'SEGMENT',
+        cursor: body.cursor,
+        limit: body.limit ?? 10
+      });
+    throw Error('MARCTL_SESSION_INPUT_INVALID');
+  };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

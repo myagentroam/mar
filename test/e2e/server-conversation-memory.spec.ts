@@ -876,6 +876,51 @@ test('work signals: durable early event, producer identity, cancellation, and on
     await service.signal('node', binding.notifyId);
     expect(await service.list(1, 'pa.completion')).toHaveLength(1);
     // Two conversations can have the same directory generation and follow the same input.
+    const returned: string[] = [];
+    const workspaceOrigin = { ...origin, sourceWorkspace: 'source' };
+    const worker = new PersonalAgentWake(
+      pool,
+      {} as never,
+      undefined,
+      async () => {
+        throw Error('Unexpected Chat read');
+      },
+      undefined,
+      {
+        read: async (caller, command) => {
+          expect(caller).toEqual(workspaceOrigin);
+          expect(command).toMatchObject({
+            action: 'history',
+            clientMessageId: 'm',
+            sessionId: 's'
+          });
+          return { status: 'SUCCEEDED' };
+        },
+        deliver: async (caller, id, prompt) => {
+          expect(caller).toEqual(workspaceOrigin);
+          expect(prompt).toContain('SUCCEEDED');
+          returned.push(id);
+        }
+      }
+    );
+    const work = { ...session, origin: workspaceOrigin };
+    const workBinding = await worker.register('node', work);
+    await worker.bind(workBinding, 'node', work);
+    await expect(worker.cancel(origin, workBinding.notifyId, detach)).rejects.toThrow(
+      'SUBSCRIPTION_NOT_CANCELLABLE'
+    );
+    await worker.subscriptions.signal('node', workBinding.notifyId);
+    worker.subscriptions.start();
+    try {
+      await expect.poll(() => returned).toEqual([workBinding.notifyId]);
+      await worker.subscriptions.signal('node', workBinding.notifyId);
+      await expect
+        .poll(() => worker.list(workspaceOrigin, async () => [{ id: 'w' }]))
+        .toEqual({ subscriptions: [] });
+    } finally {
+      await worker.subscriptions.close();
+    }
+    expect(returned).toEqual([workBinding.notifyId]);
     const firstChat = { ...origin, conversationId: 'first', revision: 2 ** 52 + 2 };
     const secondChat = { ...firstChat, conversationId: 'second' };
     const own = await wake.register('node', { ...session, origin: firstChat });

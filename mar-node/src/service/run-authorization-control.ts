@@ -221,11 +221,21 @@ export class RunAuthorizationControl {
   ) {
     const { command } = input;
     // History scans and anchored reads have a 30s target deadline, just as in Workspace CLI.
+    const session = command.action === 'session' ? command.command : undefined;
+    const network =
+      session?.action === 'network'
+        ? (session.command as { operation?: string; input?: { waitMs?: number } } | undefined)
+        : undefined;
     const historyRead =
+      session?.action === 'search' ||
+      session?.action === 'history.window' ||
       command.action === 'search' ||
       (command.action === 'history' && command.messageRef !== undefined);
     const writing = command.action === 'approval.decide';
-    const remoteWrite = command.action === 'terminal' || command.action === 'question.answer';
+    const remoteWrite =
+      command.action === 'computer' ||
+      command.action === 'terminal' ||
+      command.action === 'question.answer';
     const missing = writing
       ? unconfirmedDecision
       : personalAgentReadOnly(command) || command.action === 'approval.show'
@@ -269,11 +279,19 @@ export class RunAuthorizationControl {
       },
       signal,
       missing,
-      command.action === 'wait'
-        ? { timeoutMs: (command.timeoutMs ?? 30000) + 15000 }
-        : historyRead
-          ? { timeoutMs: 35_000 }
-          : {}
+      network?.operation === 'wait'
+        ? {
+            timeoutMs:
+              Math.max(
+                10000,
+                z.number().int().min(0).max(300000).safeParse(network.input?.waitMs).data ?? 30000
+              ) + 15000
+          }
+        : command.action === 'wait'
+          ? { timeoutMs: (command.timeoutMs ?? 30000) + 15000 }
+          : historyRead
+            ? { timeoutMs: 35_000 }
+            : {}
     );
   }
 

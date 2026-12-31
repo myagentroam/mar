@@ -15,6 +15,7 @@ export const workSignalBindingSchema = z.object({
 });
 export const workOriginSchema = z.object({
   sourceNode: id,
+  sourceWorkspace: id.optional(),
   conversationId: id,
   revision: wireInteger.positive(),
   messageId: id,
@@ -85,6 +86,12 @@ const marker = z.literal(true).optional();
 /** The host validates a closed set of collaboration operations. No shell, credentials or raw RPC. */
 export const personalAgentCommandSchema = z
   .discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('session'),
+      ...workspace,
+      command: z.record(z.string(), z.unknown())
+    }),
+    z.strictObject({ action: z.literal('computer'), nodeId: id }),
     z.strictObject({ action: z.literal('terminal'), target: personalTerminalSchema }),
     z.strictObject({ action: z.literal('nodes'), query: z.string().min(1).max(256).optional() }),
     z.strictObject({ action: z.literal('overview') }),
@@ -132,6 +139,7 @@ export const personalAgentCommandSchema = z
       action: z.literal('list'),
       ...workspace,
       query: query.optional(),
+      limit,
       cursor: z.string().max(2048).optional()
     }),
     z.strictObject({
@@ -343,6 +351,28 @@ export const personalAgentRequestSchema = z.object({
 });
 export type PersonalAgentCommand = z.infer<typeof personalAgentCommandSchema>;
 export function personalAgentReadOnly(command: PersonalAgentCommand) {
+  if (command.action === 'session') {
+    const body = command.command;
+    if (body.action === 'network') {
+      const operation = (body.command as { operation?: unknown } | null)?.operation;
+      return operation === 'list' || operation === 'view' || operation === 'wait';
+    }
+    return (
+      typeof body.action === 'string' &&
+      [
+        'history',
+        'history.window',
+        'search',
+        'goal.get',
+        'prompt.get',
+        'graph',
+        'show',
+        'schedule.list',
+        'schedule.get',
+        'schedule.runs'
+      ].includes(body.action)
+    );
+  }
   return [
     'receipt.check',
     'nodes',

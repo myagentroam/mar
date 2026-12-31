@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-26
+lastUpdated: 2026-12-31
 ---
 
 # 使用 marctl 管理节点
@@ -8,6 +8,32 @@ lastUpdated: 2026-12-26
 `marctl` 是社区版和企业版都可用的节点命令行工具，可列出有权访问的节点、打开终端、运行单条命令、复制文件、转发端口或操作远程桌面。它通过 Server 授权连接节点，因此无需开放 SSH 端口。`ssh` 是命令名称，**不是系统 SSH 协议**。
 
 在节点上由 MAR 工作台打开的普通终端、工作区 Agent 运行及其本地 MCP 子进程中，`marctl` 命令会自动加入 `PATH`。脚本可用 `MAR_NODE_CONTEXT=1` 判断是否由 MAR 启动，用 `MAR_USERNAME` 读取当前 MAR 账号用户名（不是昵称或系统账号）；自动化任务使用任务所有者的用户名。没有可信执行身份时，该变量为空，不会继承节点服务账号。环境变量只提供上下文信息，不授予节点权限，也不会改变对话的沙箱边界。
+
+## 跨工作区协作
+
+在工作区内可直接运行 `marctl agents list`。普通对话先开启「Agent 协作」，个人助理默认可用。对话没有当前工作区；访问其他工作区时也要同时指定节点和工作区。先运行以下只读命令，确认目标名称、ID 和连接状态。把 `N`、`W` 和 `S` 替换为节点、工作区和会话 ID。
+
+```sh
+marctl workspaces
+marctl agents list --node N --workspace W
+marctl agents show S --node N --workspace W
+marctl agents schedule list --node N --workspace W
+```
+
+`list` 默认显示目标工作区的活跃会话。加 `--all` 可查看空闲会话，用 `--cursor` 翻页。不知道所属工作区时用 `marctl agents list --all --query 标题` 查找。查看整体进展用 `marctl overview`，查看待处理运行或未读通知分别用 `marctl runs list --attention` 和 `marctl notifications list --unread`。主动查询不会订阅全局事件。
+
+`schedule` 管理指定工作区的计划任务，不是当前对话的自动化。创建任务要指定目标会话或新建会话。计划执行仍受原有权限限制。跨工作区启动会话须指定 `--runner`，不继承本地父会话。工作区 Agent 操作本工作区时省略地址。
+
+**默认发送可能打断当前工作。** 若需独立结果，使用以下命令排队并让原会话收到一次结算通知。把 `ID` 换成这次输入的唯一标识，保留它以便回查。普通终端无法接收回执。
+
+```sh
+marctl agents send S --node N --workspace W --queue --wake --client-message-id ID -m "检查构建结果"
+marctl agents history S --node N --workspace W --input ID
+```
+
+接纳不代表完成；`bound: true` 才表示已关注。对已有轮次，用 `marctl subscribe --node N --workspace W --session S --turn T`（`T` 是轮次 ID）。用 `marctl subscriptions` 查看，`marctl unsubscribe --subscription ID` 只取消关注，此处 ID 是订阅 ID。同步 `wait` 不订阅。结果不明时用原输入 ID 或 `history --turn T` 核实，不要重发。审批前先用 `approval show` 确认请求和影响，再根据用户明确授权决定。用 `view --questions` 查看待答问题，`question answer --help` 查看答复格式。
+
+能访问工作区不代表能操作节点。`marctl nodes --json` 中的 `canUseNode` 表示节点使用权。远程桌面还要求目标开启 Computer Use；在对话中执行 `marctl computer N .` 时下载的截图在对话沙箱内。对话不支持本地端口转发，复制文件时使用单个文件和远端绝对路径。
 
 ## Agent 按需加载指南
 
@@ -52,7 +78,7 @@ Server 会在每次请求时检查凭据、账号、登录会话（如适用）�
 
 ## 在工作区中协同处理会话
 
-在工作区终端或 Agent 运行中，可省略 `show/view/config/history/graph/rename/prompt` 的会话 ID，命令会使用当前会话；指定 ID 时以指定会话为准。没有当前会话时命令会报错，不会猜测最近会话。`list` 只查询当前工作区。
+在工作区终端或 Agent 运行中，可省略 `show/view/config/history/graph/rename/prompt` 的会话 ID，命令会使用当前会话；指定 ID 时以指定会话为准。没有当前会话时命令会报错，不会猜测最近会话。未指定目标或 `--all` 时，`list` 查询当前工作区。
 
 `send`、`goal`、`stop` 和 `approval decide` 必须指定目标会话。不带 `--run` 时，`wait` 可省略目标，等待当前会话的直接子会话；只想等某个会话时，写明它的 ID。等待特定运行用 `wait <session-id> --run <run-id> --timeout 30s`。
 
@@ -66,11 +92,11 @@ Server 会在每次请求时检查凭据、账号、登录会话（如适用）�
 
 通过 `start`、`send` 或 `goal set` 派发的协作任务默认不发送自动通知，避免重复提醒；仍可查看状态和历史。之后由用户手动输入时恢复普通通知规则。获授权的显式通知不受影响。
 
-`sessions` 由 MAR 授权绑定当前节点和工作区，不接受 `--node`、`--workspace` 或其他范围覆盖；已知其他范围的会话 ID 或 cursor 不代表获得访问权。工作区终端可能没有当前会话；缺少可信工作区上下文时明确报错。既有 `nodes`、`ssh`、`scp` 的跨节点行为不变。
+`agents` 默认使用当前节点和工作区。指定其他工作区时同时提供 `--node` 与 `--workspace`。会话 ID、游标和地址都不是授权。没有当前会话时，请显式指定会话 ID。
 
-会话列表、ID 查询和 `list --query <名称片段>` 只查当前节点已登记或缓存的会话，不会扫描 Agent 的原生历史。MAR 创建的会话会登记；外部会话需先在工作台中发现。查询不会启动或恢复任务。结果数量有限；超出范围时以 `truncated` 标记，不支持翻页。ID 无效时，`SESSION_NOT_FOUND` 的 `details` 可能提供同一工作区内最多 3 个相近候选，但不会代替你选择或重试。`wait` 失败时，JSON 错误会包含目标会话、运行阶段及可用诊断信息。
+会话列表、ID 查询和 `list --query <名称片段>` 只查目标节点已登记或缓存的会话，不会扫描 Agent 的原生历史。MAR 创建的会话会登记；外部会话需先在工作台中发现。查询不会启动或恢复任务。结果数量有限；超出范围时以 `truncated` 标记，普通列表不支持翻页。ID 无效时，`SESSION_NOT_FOUND` 的 `details` 可能提供同一工作区内最多 3 个相近候选，但不会代替你选择或重试。`wait` 失败时，JSON 错误会包含目标会话、运行阶段及可用诊断信息。
 
-`list` 支持 `--scope tree|active`、`--query <标题片段>` 和 `--limit <1..100>`。有当前会话时默认列出其协作树（包括空闲会话）；独立终端默认只列运行或休眠中的会话，指定 `tree` 则需要当前会话。标题查询不区分大小写，并会规范化全角字母等兼容字符。默认最多 10 项，最多 100 项；活跃会话排在前面，其余按最近活动排序。结果中的 `truncated` 表示还有匹配项未显示；命令不支持翻页。`show` 返回精简会话详情，包括状态、模型、推理强度、排队数量、最新消息、最多 3 个近期工具和待审批摘要；完整历史、目标、计划任务和协作关系分别用 `history`、`goal`、`schedule`、`graph` 查询。未知的模型或推理强度显示为 `null`。
+`list` 支持 `--scope tree|active`、`--query <标题片段>` 和 `--limit <1..100>`。有当前会话时默认列出其协作树（包括空闲会话）；独立终端默认只列运行或休眠中的会话，指定 `tree` 则需要当前会话。标题查询不区分大小写，并会规范化全角字母等兼容字符。默认最多 10 项，最多 100 项；活跃会话排在前面，其余按最近活动排序。结果中的 `truncated` 表示还有匹配项未显示；普通列表不支持翻页。`show` 返回精简会话详情，包括状态、模型、推理强度、排队数量、最新消息、最多 3 个近期工具和待审批摘要；完整历史、目标、计划任务和协作关系分别用 `history`、`goal`、`schedule`、`graph` 查询。未知的模型或推理强度显示为 `null`。
 
 会话状态为 `RUNNING`、`IDLE` 或 `SLEEPING`。`SLEEPING` 表示当前任务确实正在前台等待；工具自身的 `state` 仍使用 `IN_PROGRESS`、`COMPLETED` 等值。近期活动和消息只提供摘要：活动摘要最多 100 个 Unicode 字符，工具名最多 128 个，最新消息最多 300 个；`truncated` 表示内容被截短。需要完整记录时查询 `history`。
 
@@ -97,7 +123,7 @@ marctl agents history '<session-id>' --message-ref '<ref>' --query='Node Connect
 
 ## 自动化
 
-`marctl agents schedule` 在当前获授权的普通工作区中管理自动化任务。`list` 默认列出整个工作区的任务，并返回 `tasks[]` 和 `nextCursor`。用 `--current` 只列当前会话任务，或用 `--session <session-id>` 指定会话；两者不能同时使用，且没有当前会话时不能用 `--current`。用 `--cursor` 继续读取时保留原筛选条件。`get`、`update`、`runs` 必须使用任务 ID（`--task <task-id>`），不能传会话 ID。`runs` 用 `--page` 分页；返回触发时间、结果和可用的运行引用，不返回任务正文。
+`marctl agents schedule` 在当前或明确指定的已授权工作区管理计划任务。`list` 默认列出整个工作区的任务，并返回 `tasks[]` 和 `nextCursor`。用 `--current` 只列当前会话任务，或用 `--session <session-id>` 指定会话；两者不能同时使用，且没有当前会话时不能用 `--current`。用 `--cursor` 继续读取时保留原筛选条件。`get`、`update`、`runs` 必须使用任务 ID（`--task <task-id>`），不能传会话 ID。`runs` 用 `--page` 分页；返回触发时间、结果和可用的运行引用，不返回任务正文。
 
 `create` 总是新建任务，不会覆盖现有任务。默认关联当前会话；用 `--session <session-id>` 指定同一工作区内的会话。若每次触发都要新建会话，使用 `--new-session --runner <runner>`，并在 `--model-id <id>` 或 `--default-model` 中选择一个；`--effort <value>` 可选。没有当前会话时，必须指定目标。
 
@@ -171,7 +197,7 @@ marctl agents goal clear <session-id> --json
 
 `start`、`send` 和 `goal set` 可用 `-m` / `--message` 直接传文本，或用 `--message-file` 读取 UTF-8 文件或 stdin；两种选项不可同时使用。消息中的文件路径必须是目标会话获授权可访问的路径；不会自动从运行 CLI 的电脑上传文件。`goal set` 不接受保留字 `--clear`；要清除目标，请用 `goal clear`。
 
-`start` 在当前工作区创建会话并发送首条消息。可选 Agent 类型为 `mar-agent`、`codex`、`claude-code` 和 `opencode`，具体取决于各 Agent 支持的能力。在 Agent 会话中省略 `--runner` 时沿用当前 Agent 类型；从终端启动时须指定 `--runner` 或 `--parent`，未指定 Agent 类型则继承父会话。省略 `--model-id` 时使用目标 Agent 的默认模型。独立协作会话须使用已授权且启用的对话模型；子会话还要求模型支持 Subagent。创建会话不会更改 Web 输入区保存的默认模型、推理强度或权限。`--message-file -` 从 UTF-8 stdin 读取。请保存命令返回的 Agent ID；标题不能唯一标识会话。
+`start` 默认在当前工作区创建会话并发送首条消息。可选 Agent 类型为 `mar-agent`、`codex`、`claude-code` 和 `opencode`，具体取决于各 Agent 支持的能力。在 Agent 会话中省略 `--runner` 时沿用当前 Agent 类型；从终端启动时须指定 `--runner` 或 `--parent`，未指定 Agent 类型则继承父会话。省略 `--model-id` 时使用目标 Agent 的默认模型。独立协作会话须使用已授权且启用的对话模型；子会话还要求模型支持 Subagent。创建会话不会更改 Web 输入区保存的默认模型、推理强度或权限。`--message-file -` 从 UTF-8 stdin 读取。请保存命令返回的 Agent ID；标题不能唯一标识会话。
 
 在 Agent 会话中运行 `start` 默认创建直接子会话；使用 `--relation peer` 可创建独立会话，它不会自动向发起方报告结果。从终端运行时，提供 `--parent` 即创建子会话，否则创建独立会话。终端使用 `--relation child` 时必须提供 `--parent`；`--relation peer` 不能与 `--parent` 同用。不支持独立会话的旧版节点会明确拒绝请求，不会改为创建子会话。
 

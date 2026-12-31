@@ -838,6 +838,7 @@ export async function composeServerApplication(
     };
     const canUseWorkspace = resources.canUseWorkspace.bind(resources);
     const marctl = registerMarctlRoutes({
+      collaboration: (source, command) => collaboration.invokeWorkspace(source, command),
       workDirectory,
       canUseWorkspace,
       ...searchProjection,
@@ -1060,6 +1061,8 @@ export async function composeServerApplication(
       databaseError
     });
     const collaboration = new ConversationCollaborationService(mysqlPool, {
+      session: marctl.session,
+      openComputer: (user, nodeId) => marctl.openComputer(user, nodeId, 2, true),
       openTerminal: async (user, target) => {
         const { nodeId } = target;
         const terminalId = await openCliTerminal(
@@ -1144,6 +1147,10 @@ export async function composeServerApplication(
                 event.attention?.workspaceId ?? event.workspaceId
               ),
         report: () => app.log.warn('Personal Agent event delivery failed')
+      },
+      {
+        read: (...args) => collaboration.readWorkspaceReceipt(...args),
+        deliver: (...args) => collaboration.deliverWorkspaceReceipt(...args)
       }
     );
     app.addHook('onReady', async () => workWake.subscriptions.start());

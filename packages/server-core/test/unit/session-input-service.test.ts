@@ -56,6 +56,30 @@ function fixture(
 }
 
 describe('SessionInputService execution entry', () => {
+  it('checks the receipt after resource preparation and preserves transient lookup failures', async () => {
+    let bound = true;
+    const f = fixture({
+      intelligentUiEnabled: async () => {
+        bound = false;
+        return true;
+      }
+    });
+    const valid = vi.fn(async () => bound);
+    const send = () =>
+      f.service.submitMessage(
+        { ...f.context, sessionId: 'source' },
+        { content: 'receipt', clientMessageId: 'watch', deliveryIntent: 'QUEUE' },
+        { receiptValid: valid }
+      );
+    await expect(send()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+    valid.mockRejectedValueOnce(new Error('ECONNRESET'));
+    await expect(send()).rejects.toThrow('ECONNRESET');
+    expect(f.requestNode).not.toHaveBeenCalled();
+    valid.mockResolvedValueOnce(true);
+    await expect(send()).resolves.toMatchObject({ accepted: true });
+    expect(f.requestNode).toHaveBeenCalledTimes(1);
+    expect(valid).toHaveBeenCalledTimes(3);
+  });
   it('does not snapshot temporary values in queued session messages', async () => {
     const { service, context, requestNode } = fixture();
     const item = { name: 'TEST_KEY', temporaryId: '878642b7-170f-4b96-85a8-80ed3f7f53d3' };

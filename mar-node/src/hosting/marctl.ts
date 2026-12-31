@@ -17,7 +17,12 @@ export function createMarctl(invoke: Marctl) {
     signal.throwIfAborted();
     const command = personalAgentCommandSchema.safeParse(request).data;
     // Terminal grants are consumed by the host byte bridge only, never returned as JSON.
-    if (!command || command.action === 'terminal' || command.action === 'receipt.check')
+    if (
+      !command ||
+      command.action === 'computer' ||
+      command.action === 'terminal' ||
+      command.action === 'receipt.check'
+    )
       throw new AgentError(
         'MAR_AGENT_TOOL_INPUT_INVALID',
         'Invalid marctl command. Use marctl --help.'

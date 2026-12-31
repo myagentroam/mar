@@ -37,12 +37,11 @@ export async function authorizeMarctlExecutionOperation(input: {
   if (!isPlainRecord(input.caller)) throw new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID');
   if (input.caller.type === 'terminal') return;
   // Target of an explicit, authenticated cross-workspace call. Never a local Execution.
-  if (input.caller.type === 'workspace') {
-    if (executionReadOperations.has(input.operation) || input.operation === 'run.approval.decide')
-      return;
-    throw new Error('MARCTL_AGENT_NETWORK_REQUIRED');
-  }
-  if (input.caller.type !== 'execution' || typeof input.caller.sessionId !== 'string')
+  const explicit = input.caller.type === 'workspace';
+  if (
+    !explicit &&
+    (input.caller.type !== 'execution' || typeof input.caller.sessionId !== 'string')
+  )
     throw new Error('MARCTL_EXECUTION_CREDENTIAL_INVALID');
   if (executionReadOperations.has(input.operation)) return;
   if (!isPlainRecord(input.data) || typeof input.data.workspaceId !== 'string')
@@ -61,14 +60,15 @@ export async function authorizeMarctlExecutionOperation(input: {
       throw new Error('MARCTL_AGENT_NETWORK_REQUIRED');
     sessionId = input.data.sessionId;
   }
-  const source = input.runtime.getAgentSession(input.caller.sessionId);
+  const source = explicit
+    ? undefined
+    : input.runtime.getAgentSession(input.caller.sessionId as string);
   const target =
     input.runtime.getAgentSession(sessionId) ?? (await input.resolveSession(sessionId));
   if (
-    !source ||
     !target ||
-    source.workspaceId !== input.data.workspaceId ||
-    target.workspaceId !== source.workspaceId
+    (!explicit && source?.workspaceId !== input.data.workspaceId) ||
+    target.workspaceId !== input.data.workspaceId
   )
     throw new Error('AGENT_TARGET_NOT_AUTHORIZED');
   assertSessionControlOwner(input.runtime, target.id, input.userId);

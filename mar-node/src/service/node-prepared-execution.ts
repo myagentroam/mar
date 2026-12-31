@@ -188,7 +188,7 @@ export function projectPreparedExecution(
     ...input,
     ...replyGuidance,
     ...modelResources,
-    ...((operation === 'session.start' || operation === 'session.message') &&
+    ...((network || operation === 'session.start' || operation === 'session.message') &&
     prepared?.dispatchHints?.delegatedWork
       ? { __delegatedWork: prepared.dispatchHints.delegatedWork }
       : {}),

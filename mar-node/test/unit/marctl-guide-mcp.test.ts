@@ -72,7 +72,7 @@ it('publishes concise Agent tool descriptions and delivery parameter guidance', 
   expect(list.inputSchema.properties.limit.maximum).toBe(100);
 });
 
-it('publishes paired full MCP and management-only Host guidance without credentials', async () => {
+it('publishes paired full MCP and Workspace Host guidance without credentials', async () => {
   let current = true;
   const guide = new MarctlGuideMcp(() => current);
   const server = await guide.prepare({ userId: 1, workspaceId: 'w', sessionId: 's' });
@@ -94,11 +94,16 @@ it('publishes paired full MCP and management-only Host guidance without credenti
     expect(skill.description).toContain('native agent_* tools');
     expect(await skill.load()).toBe(marctlManagementInstructions);
     expect(await skill.load()).toContain('native agent_* tools');
-    expect(await skill.load()).not.toContain('agents start');
+    // Local lifecycle stays native; CLI lifecycle examples must name both remote selectors.
+    const starts = (await skill.load()).match(/agents start[^.]+/gu);
+    expect(starts).toHaveLength(1);
+    expect(starts?.[0]).toMatch(/^agents start --node N --workspace W --runner /u);
     expect(await skill.load()).toContain('marctl workspaces');
     expect(await skill.load()).toContain('never the local IDs');
     for (const guidance of [await skill.load(), marctlInstructions]) {
       expect(guidance).toContain('marctl agents history <id>');
+      expect(guidance).toContain('--queue --wake');
+      expect(guidance).toContain('history S --node N --workspace W --input ID');
       expect(guidance).toContain('marctl agents search <query> [--session <id> | --all]');
       expect(guidance).toContain('```mar-session\n{"title":"Release checklist"');
       const example = /```mar-session\n([^\n]+)\n```/u.exec(guidance)?.[1];
@@ -110,7 +115,7 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).toContain('for a legacy hit copy both segmentId and itemId instead');
       expect(guidance).toContain('printenv MAR_CTL_NODE_ID MAR_CTL_WORKSPACE_ID');
       expect(guidance).toContain('agents view returns state, Goal and recent activity only');
-      expect(guidance).toContain('automation list [--current | --session <session-id>]');
+      expect(guidance).toContain('schedule list [--current | --session <session-id>]');
       expect(guidance).toContain('no need to look up its ID or list tasks first');
       expect(guidance).toContain(
         'For a new task, use a one-time trigger unless recurrence was requested'
@@ -118,13 +123,11 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).toContain('its next occurrence in the known Node time zone');
       expect(guidance).toContain('ask only for the missing detail');
       expect(guidance).toContain('without a follow-up query');
-      expect(guidance).toContain('check with automation list or get before retrying');
-      expect(guidance).toContain('automation get --task <task-id>');
-      expect(guidance).toContain('automation runs --task <task-id>');
-      expect(guidance).toContain('automation create --name <name> --triggers-file <file|->');
-      expect(guidance).toContain(
-        'automation update --task <task-id> --expected-revision <revision>'
-      );
+      expect(guidance).toContain('check with schedule list or get before retrying');
+      expect(guidance).toContain('schedule get --task <task-id>');
+      expect(guidance).toContain('schedule runs --task <task-id>');
+      expect(guidance).toContain('schedule create --name <name> --triggers-file <file|->');
+      expect(guidance).toContain('schedule update --task <task-id> --expected-revision <revision>');
       expect(guidance).toContain('Daily at 10:00 and 20:00');
       expect(guidance).toContain('Once on a chosen date');
       expect(guidance).toContain('Supplying --triggers-file replaces the time rules');
@@ -136,7 +139,7 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       expect(guidance).not.toContain('--cron');
     }
     expect(await skill.load()).toContain(
-      'If message delivery is uncertain, inspect Session history before retrying.'
+      'If message delivery is uncertain, inspect Session history; do not resend.'
     );
     expect(client.getServerVersion()?.name).toBe('mar_cli');
     const { tools } = await client.listTools();
@@ -168,7 +171,7 @@ it('publishes paired full MCP and management-only Host guidance without credenti
       '--scope tree|active',
       'agents start --title <title>',
       'manual terminal may omit it',
-      'inspect Session history before retrying',
+      'inspect Session history; do not resend',
       'Session IDs and parent relationships do not grant authorization'
     ]) {
       expect(result.content).toEqual([{ type: 'text', text: expect.stringContaining(guidance) }]);

@@ -40,13 +40,16 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
   const content = await skill.load();
   for (const term of [
     '## MAR Workspace management',
-    'Use native agent_* tools for Agent discovery, creation, communication, observation, waiting and stopping.',
+    'In the current Workspace use native agent_* tools for discovery, creation, communication, observation, waiting and stopping.',
+    'run_command with login: false',
+    'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID',
+    'marctl agents history S --node N --workspace W --input ID; never resubmit',
     'Do not switch to marctl when a native operation fails.',
     'Use marctl agents show [<id>] --json to read model and effort',
     'agents rename changes the title',
     'agents prompt get/set/clear manage persistent instructions',
     'Omit the Session ID to use the current Session',
-    'marctl agents automation list [--current | --session <session-id>]',
+    'marctl agents schedule list [--current | --session <session-id>]',
     'marnodes (marctl nodes) lists authorized Nodes',
     'marssh dev',
     'marscp -r',

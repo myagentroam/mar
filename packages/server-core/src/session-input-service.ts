@@ -170,7 +170,7 @@ export class SessionInputService {
   async submitMessage(
     context: SessionInputContext,
     message: SessionMessageInput,
-    origin: SessionExecutionOrigin = {}
+    origin: SessionExecutionOrigin & { readonly receiptValid?: () => Promise<boolean> } = {}
   ): Promise<unknown> {
     const { nodeId, workspaceId, sessionId } = context;
     const { nodeControl } = this.options;
@@ -184,6 +184,9 @@ export class SessionInputService {
         true,
         origin.delegatedWork
       );
+      // The subscription may expire or be revoked while resolving the source and its resources.
+      if (origin.receiptValid && !(await origin.receiptValid()))
+        throw new Error('RESOURCE_ACCESS_DENIED');
       if (prepared.environment?.MAR_CTL_USER_TOKEN && this.options.userCredentials) {
         // Send the usable credential with the input. Do not introduce a Node exchange or
         // assign an Execution ID here; Node binds this dispatch only if the input starts work.

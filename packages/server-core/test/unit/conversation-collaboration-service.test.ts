@@ -36,6 +36,32 @@ function fixture() {
     directory
   };
 }
+it('retains a busy Workspace receipt off the user queue and refuses a moved source', async () => {
+  const { directory, service } = fixture();
+  const origin = {
+    sourceNode: 'host',
+    sourceWorkspace: 'w',
+    conversationId: 's',
+    messageId: 'm',
+    revision: 1,
+    userId: 3
+  };
+  const deliver = () => service.deliverWorkspaceReceipt(origin, 'watch', 'result');
+  await expect(deliver()).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    session: { ...detail, runId: null, queuedCount: 1 },
+    workspaceId: 'w'
+  });
+  await expect(deliver()).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
+  directory.requestNode.mockResolvedValueOnce({
+    view: 'marctl',
+    session: detail,
+    workspaceId: 'wrong'
+  });
+  await expect(deliver()).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(directory.inputs.submitMessage).not.toHaveBeenCalled();
+});
 it('uses the exact receipt target permission, not directory visibility, and preserves lookup errors', async () => {
   const { service, directory } = fixture();
   const receiptTarget = vi.fn().mockResolvedValue({ nodeId: 'node', workspaceId: 'workspace' });
