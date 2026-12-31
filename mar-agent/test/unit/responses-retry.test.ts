@@ -1106,75 +1106,93 @@ describe('Responses retry boundaries', () => {
     }
   );
 
-  it('reconnects early for sustained blank code input without executing the incomplete cell', async () => {
-    const delta = { type: 'response.custom_tool_call_input.delta', item_id: 'cell', delta: ' ' };
-    const server = await startResponsesWebSocketServer([], {
-      responsesByRequest: [
-        [
-          {
-            type: 'response.output_item.added',
-            item: { type: 'custom_tool_call', name: 'run_code', id: 'cell' }
-          },
-          { ...delta, delta: 'const unfinishedCellInput = ' },
-          delta,
-          ...Array(1023).fill(delta)
-        ],
-        completed()
-      ],
-      responseFrameDelaysByRequest: [[...Array(1025).fill(0), 65_000]]
-    });
-    servers.push(server.server);
-    const { home, directory } = await workspace();
-    const agent = await createMarAgent({
-      mode: 'normal',
-      host: new LocalAgentHost({ homeDirectory: home, workspace: directory }),
-      models: [{ ...configuration(server.baseUrl), codeMode: true }]
-    });
-    try {
-      const session = await agent.createSession({
-        workspace: directory,
-        title: 'Blank tool stream'
+  it.each([false, true])(
+    'limits blank code input to three attempts without executing the incomplete cell (final stall: %s)',
+    async (finalStall) => {
+      const delta = { type: 'response.custom_tool_call_input.delta', item_id: 'cell', delta: ' ' };
+      const stalled = [
+        {
+          type: 'response.output_item.added',
+          item: { type: 'custom_tool_call', name: 'run_code', id: 'cell' }
+        },
+        { ...delta, delta: 'const unfinishedCellInput = ' },
+        delta,
+        ...Array(1023).fill(delta)
+      ];
+      const delays = [...Array(1025).fill(0), 65_000];
+      const server = await startResponsesWebSocketServer([], {
+        responsesByRequest: [stalled, stalled, finalStall ? stalled : completed(), completed()],
+        responseFrameDelaysByRequest: [delays, delays, finalStall ? delays : []]
       });
-      vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
-      const result = session.run({ prompt: 'Continue.' }).result();
-      await vi.waitFor(() => expect(server.requests).toHaveLength(1));
-      await vi.advanceTimersByTimeAsync(60_000);
-      await vi.advanceTimersByTimeAsync(45_000);
-      await vi.waitFor(() => expect(server.requests).toHaveLength(2), { timeout: 3000 });
-      expect(await result).toMatchObject({ status: 'completed', finalAnswer: 'Recovered' });
-      expect(waitForModelRetry).toHaveBeenCalledOnce();
-      expect(server.connections()).toBe(2);
-      expect(JSON.stringify(server.requests[1])).not.toContain('unfinishedCellInput');
-      expect(server.requests[1]).toMatchObject({
-        input: [
-          ...(server.requests[0] as { input: unknown[] }).input,
-          { role: 'user', content: '<mar_continue/>' }
-        ]
+      servers.push(server.server);
+      const { home, directory } = await workspace();
+      const agent = await createMarAgent({
+        mode: 'normal',
+        host: new LocalAgentHost({ homeDirectory: home, workspace: directory }),
+        models: [{ ...configuration(server.baseUrl), codeMode: true }]
       });
-      vi.useRealTimers();
-      const store = await JsonlSessionStore.open(home);
       try {
-        const records = await store.read(session.id);
-        expect(records.filter((r) => r.type === 'tool.started')).toHaveLength(0);
-        expect(
-          records.filter((r) => r.type === 'model.attempt' && r.payload.state === 'FAILED')
-        ).toMatchObject([
-          {
-            payload: {
-              reason: 'MODEL_TOOL_INPUT_STALL',
-              retryable: true,
-              willRetry: true,
-              retryReason: 'STREAM'
-            }
-          }
-        ]);
+        const session = await agent.createSession({
+          workspace: directory,
+          title: 'Blank tool stream'
+        });
+        vi.useFakeTimers({ toFake: ['Date', 'performance', 'setTimeout', 'clearTimeout'] });
+        const result = session.run({ prompt: 'Continue.' }).result();
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          await vi.waitFor(() => expect(server.requests).toHaveLength(attempt), { timeout: 3000 });
+          if (attempt === 3 && !finalStall) break;
+          await vi.advanceTimersByTimeAsync(60_000);
+          await vi.advanceTimersByTimeAsync(45_000);
+        }
+        expect(await result).toMatchObject(
+          finalStall
+            ? {
+                status: 'failed',
+                errorCode: 'MAR_AGENT_MODEL_TIMEOUT',
+                errorMessage: expect.stringContaining(
+                  '3 attempts (2 retries). Model kept generating only whitespace for run_code input.'
+                )
+              }
+            : { status: 'completed', finalAnswer: 'Recovered' }
+        );
+        expect(server.requests).toHaveLength(3);
+        expect(waitForModelRetry).toHaveBeenCalledTimes(2);
+        expect(server.connections()).toBe(3);
+        expect(JSON.stringify(server.requests.slice(1))).not.toContain('unfinishedCellInput');
+        for (const attempt of [1, 2]) {
+          expect(server.requests[attempt]).toMatchObject({
+            input: [
+              ...(server.requests[attempt - 1] as { input: unknown[] }).input,
+              { role: 'user', content: '<mar_continue/>' }
+            ]
+          });
+        }
+        vi.useRealTimers();
+        const store = await JsonlSessionStore.open(home);
+        try {
+          const records = await store.read(session.id);
+          expect(records.filter((r) => r.type === 'tool.started')).toHaveLength(0);
+          expect(
+            records.filter((r) => r.type === 'model.attempt' && r.payload.state === 'FAILED')
+          ).toMatchObject(
+            (finalStall ? [1, 2, 3] : [1, 2]).map((attempt) => ({
+              payload: {
+                attempt,
+                reason: 'MODEL_TOOL_INPUT_STALL',
+                retryable: attempt < 3,
+                willRetry: attempt < 3,
+                ...(attempt < 3 ? { retryReason: 'STREAM' } : {})
+              }
+            }))
+          );
+        } finally {
+          await store.close();
+        }
       } finally {
-        await store.close();
+        await agent.dispose();
       }
-    } finally {
-      await agent.dispose();
     }
-  });
+  );
 
   it.each([
     [false, false],

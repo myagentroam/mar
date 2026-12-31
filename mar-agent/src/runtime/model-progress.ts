@@ -13,6 +13,7 @@ const MODEL_VISIBLE_PROGRESS_TIMEOUT_MS = 300_000;
 // A long indent or slow private reasoning alone is not a stalled code call.
 const CODE_BLANK_RUN_MS = 60_000;
 const CODE_BLANK_RUN_DELTAS = 1024;
+const CODE_BLANK_MAX_ATTEMPTS = 3;
 const SAMPLE_INTERVAL_MS = 60_000;
 
 function emptyCounters() {
@@ -52,7 +53,7 @@ class VisibleProgressBudget {
   counters = emptyCounters();
   lastVisibleType?: ModelEvent['type'];
   nextSampleMs = SAMPLE_INTERVAL_MS;
-  recoveryUsed = false;
+  recoveries = 0;
 
   resetWindow() {
     this.remainingMs = MODEL_VISIBLE_PROGRESS_TIMEOUT_MS;
@@ -98,10 +99,16 @@ export async function* observeModelProgress(
   const firstAttempt = (retryState?.attempts ?? 0) + 1;
   const currentAttempt = () => Math.max(firstAttempt, retryState?.attempts ?? 0);
   let visibleFailure: AgentError | undefined;
-  const canRecover = () => !visible.recoveryUsed && currentAttempt() < maxAttempts;
   const visibleTimeout = (blankInput = false) => {
     if (visibleFailure) return visibleFailure;
-    const retry = retryState && canRecover();
+    // Only a confirmed blank run earns a second recovery. Provider pauses can
+    // reset the request counter, so also bound recoveries across the step.
+    const retry =
+      retryState &&
+      currentAttempt() < maxAttempts &&
+      (blankInput
+        ? Math.max(currentAttempt(), visible.recoveries + 1) < CODE_BLANK_MAX_ATTEMPTS
+        : visible.recoveries === 0);
     if (retry) retryState.retryDelayMs = modelRetryDelay(null, currentAttempt() - 1);
     const Timeout = retry ? RecoverableModelError : AgentError;
     visibleFailure = new Timeout(
@@ -169,7 +176,7 @@ export async function* observeModelProgress(
       progress.blanks = 0;
       progress.lastNonBlankMs = now;
     }
-    if (!blank || progress.toolName !== 'run_code' || !canRecover()) {
+    if (!blank || progress.toolName !== 'run_code') {
       blankRun = undefined;
       return;
     }
@@ -304,7 +311,7 @@ export async function* observeModelProgress(
       controller.abort(timeout);
       if (timeout.retryable) {
         // Keep deduplication and the shared attempt count across provider pauses.
-        visible.recoveryUsed = true;
+        visible.recoveries++;
         visible.resetWindow();
       }
       throw timeout;

@@ -1,5 +1,10 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelAdapter, ModelEvent, ModelRequest } from '../../src/model/contracts.js';
+import type {
+  ModelAdapter,
+  ModelEvent,
+  ModelRequest,
+  ModelRetryState
+} from '../../src/model/contracts.js';
 import { SecretValue } from '../../src/index.js';
 import { createModelTurnSession } from '../../src/sdk/model-runtime.js';
 import { recoverModelStream } from '../../src/model/recovery.js';
@@ -206,51 +211,64 @@ it.each([
   }
 );
 
-it('recovers sustained blank code input once, even without diagnostics, within the shared step budget', async () => {
-  vi.useFakeTimers();
-  const state = { attempts: 0 };
-  const parent = new AbortController();
-  const start = () =>
-    collect(
-      observeModelProgress(
-        async function* (signal, activity) {
-          state.attempts++;
-          const call = { toolName: 'run_code' };
-          activity?.({ kind: 'toolInput', call, blank: false });
-          for (let i = 0; i < 1023; i++) activity?.({ kind: 'toolInput', call, blank: true });
-          await pause(60_000, signal);
-          activity?.({ kind: 'toolInput', call, blank: true });
-          yield { type: 'output.delta' };
-          for (let i = 0; i < 4; i++) {
+it.each([
+  { maxAttempts: 1, priorAttempts: 0, resetAttempts: false, expected: 1 },
+  { maxAttempts: 2, priorAttempts: 0, resetAttempts: false, expected: 2 },
+  { maxAttempts: 5, priorAttempts: 0, resetAttempts: false, expected: 3 },
+  { maxAttempts: 5, priorAttempts: 1, resetAttempts: false, expected: 2 },
+  { maxAttempts: 5, priorAttempts: 0, resetAttempts: true, expected: 3 }
+])(
+  'bounds blank code retries (cap $maxAttempts, prior $priorAttempts, pause $resetAttempts)',
+  async ({ maxAttempts, priorAttempts, resetAttempts, expected }) => {
+    vi.useFakeTimers();
+    const state: ModelRetryState = { attempts: priorAttempts, maxAttempts };
+    const parent = new AbortController();
+    const start = () =>
+      collect(
+        observeModelProgress(
+          async function* (signal, activity) {
+            state.attempts++;
+            const call = { toolName: 'run_code' };
+            activity?.({ kind: 'toolInput', call, blank: false });
+            for (let i = 0; i < 1023; i++) activity?.({ kind: 'toolInput', call, blank: true });
             await pause(60_000, signal);
+            activity?.({ kind: 'toolInput', call, blank: true });
             yield { type: 'output.delta' };
-          }
+            for (let i = 0; i < 4; i++) {
+              await pause(60_000, signal);
+              yield { type: 'output.delta' };
+            }
+          },
+          parent.signal,
+          state
+        )
+      );
+    for (let attempt = 1; attempt <= expected; attempt++) {
+      // A provider pause without a tool result resets only the request counter.
+      if (resetAttempts) state.attempts = 0;
+      const run = start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(run.failure()).toMatchObject({
+        code: 'MAR_AGENT_MODEL_TIMEOUT',
+        details: {
+          reason: 'MODEL_TOOL_INPUT_STALL',
+          modelAttempts: resetAttempts ? 1 : priorAttempts + attempt
         },
-        parent.signal,
-        state
-      )
-    );
-  const first = start();
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(first.failure()).toMatchObject({
-    code: 'MAR_AGENT_MODEL_TIMEOUT',
-    details: { reason: 'MODEL_TOOL_INPUT_STALL' },
-    retryable: true
-  });
-  await first.done;
-  expect(state).toHaveProperty('retryDelayMs');
-  expect(first.events).toEqual([]);
-  const retry = start();
-  await vi.advanceTimersByTimeAsync(299_999);
-  expect(retry.failure()).toBeUndefined();
-  await vi.advanceTimersByTimeAsync(1);
-  await retry.done;
-  expect(retry.failure()).toMatchObject({
-    details: { reason: 'MODEL_VISIBLE_PROGRESS_TIMEOUT' },
-    retryable: false
-  });
-  expect(vi.getTimerCount()).toBe(0);
-});
+        retryable: attempt < expected
+      });
+      await run.done;
+      if (attempt < expected) {
+        const baseDelay = state.attempts * 5_000;
+        expect(state.retryDelayMs).toBeGreaterThanOrEqual(baseDelay);
+        expect(state.retryDelayMs).toBeLessThanOrEqual(baseDelay + 3_000);
+        // Runtime consumes each delay before starting the next stream.
+        delete state.retryDelayMs;
+      } else expect(state.retryDelayMs).toBeUndefined();
+      expect(run.events).toEqual([]);
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  }
+);
 
 it.each([
   'short burst',
@@ -261,11 +279,10 @@ it.each([
   'parallel',
   'unknown',
   'other tool',
-  'new attempt',
-  'no retry left'
+  'new attempt'
 ])('does not interrupt a code input stream for %s', async (scenario) => {
   vi.useFakeTimers();
-  const state = { attempts: 0, maxAttempts: scenario === 'no retry left' ? 1 : 3 };
+  const state = { attempts: 0, maxAttempts: 3 };
   const run = collect(
     observeModelProgress(
       async function* (signal, activity) {
