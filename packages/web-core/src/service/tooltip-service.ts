@@ -135,6 +135,27 @@ export class TooltipService {
     };
   }
 
+  // Document listeners see the host, not transitions between two shadow children.
+  // Keep delegation local to the root while sharing the app's timers and renderer.
+  connectShadow(root: ShadowRoot, signal: AbortSignal): void {
+    const options = { capture: true, signal };
+    root.addEventListener('pointerover', this.onPointerOver as EventListener, options);
+    root.addEventListener('pointerout', this.onPointerOut as EventListener, options);
+    root.addEventListener('focusin', this.onFocusIn as EventListener, options);
+    root.addEventListener('focusout', this.onFocusOut as EventListener, options);
+    const clear = () => {
+      if (root.contains(this.pending ?? null) || root.contains(this.active.value?.target ?? null))
+        this.close();
+    };
+    root.addEventListener('scroll', clear, options);
+    signal.addEventListener('abort', clear, { once: true });
+  }
+
+  private focusedTarget(): Element | undefined {
+    const focused = this.document.activeElement;
+    return this.find(focused?.shadowRoot?.activeElement ?? focused);
+  }
+
   private find(target: EventTarget | null): Element | undefined {
     for (
       let element = target instanceof Element ? target : null;
@@ -254,7 +275,7 @@ export class TooltipService {
       if (
         this.keyboardFocus &&
         active &&
-        this.find(this.document.activeElement) === active &&
+        this.focusedTarget() === active &&
         this.available(active)
       ) {
         clearTimeout(this.showTimer);
@@ -279,7 +300,7 @@ export class TooltipService {
     if (target === this.find(event.relatedTarget)) return;
     if (!target || target !== (this.pending ?? this.active.value?.target)) return;
     this.pointerWithin = false;
-    if (this.keyboardFocus && this.find(this.document.activeElement) === target) return;
+    if (this.keyboardFocus && this.focusedTarget() === target) return;
     this.leave(target);
   };
 

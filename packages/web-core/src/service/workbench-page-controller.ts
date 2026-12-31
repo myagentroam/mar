@@ -5,6 +5,7 @@ import { workspaceHtmlSite } from './html-preview-site.js';
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
 import { conversationTitle } from '../util/conversation-title.js';
 import { mountFileTransfers } from './mobile-file-transfer.js';
+import { TOOLTIP_SERVICE_KEY } from './tooltip-service.js';
 import { mountWorkbenchServices } from './workbench-services.js';
 import { installExtensions } from './mini-apps/workbench-extensions.js';
 import { themePreferenceService, notifyPaletteChange } from './theme-preference-service.js';
@@ -47,6 +48,7 @@ import { clearMessages, showMessage } from './message-feedback-service.js';
 import type { WorkspaceTarget } from '../model/workbench.js';
 import {
   computed,
+  inject,
   nextTick,
   onBeforeUnmount,
   provide,
@@ -2652,6 +2654,7 @@ export function createWorkbenchPageController<
   // forms and their raw password/CSRF refs are not service directory entries.
   mountFileTransfers(extensionAccount, mobileViewport, workbenchNotificationService);
   mountWorkbenchServices(extensionAccount, {
+    tooltip: inject(TOOLTIP_SERVICE_KEY, null),
     http: workbenchHttpService,
     navigation: navigationService,
     notifications: workbenchNotificationService,
