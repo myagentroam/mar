@@ -112,8 +112,9 @@ export function createWorkbenchHttpService(
       assertCurrent(generation);
       if (error.code === 'UNAUTHENTICATED') options.onUnauthenticated();
       if (error.code === 'CSRF_INVALID' && !retriedAfterCsrfRenewal && path !== '/api/auth/csrf') {
-        await renewCsrfToken();
+        await waitForRenewal(fetchInit.signal);
         assertCurrent(generation);
+        fetchInit.signal?.throwIfAborted();
         return request<T>(path, init, true, generation);
       }
       throw error;
@@ -133,6 +134,19 @@ export function createWorkbenchHttpService(
     return result;
   }
 
+  // Only release this caller. Other writes may be awaiting the same renewal.
+  async function waitForRenewal(signal?: AbortSignal | null) {
+    if (!signal) return renewCsrfToken();
+    signal.throwIfAborted();
+    const cancelled = Promise.withResolvers<never>();
+    const abort = () => cancelled.reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      return await Promise.race([renewCsrfToken(), cancelled.promise]);
+    } finally {
+      signal.removeEventListener('abort', abort);
+    }
+  }
   async function renewCsrfToken(): Promise<string> {
     if (csrfTokenRenewal !== undefined) return csrfTokenRenewal;
     csrfTokenRenewal = renewCsrfTokenOnce(authentication.signal);

@@ -125,6 +125,41 @@ describe('Web Workbench Request Service', () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it('releases a cancelled write while shared CSRF renewal is still pending', async () => {
+    const renewal = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'CSRF_INVALID' } }, { status: 403 }))
+      .mockImplementationOnce(() => {
+        started.resolve();
+        return renewal.promise;
+      });
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('window', { sessionStorage: { setItem: vi.fn() } });
+    const http = createWorkbenchHttpService({
+      csrfToken: { value: 'expired' } as never,
+      csrfStorageKey: 'csrf',
+      onUnauthenticated: vi.fn()
+    });
+    const controller = new AbortController();
+    const result = http
+      .request('/api/memory', { method: 'POST', signal: controller.signal })
+      .catch((e) => e);
+    await started.promise;
+    const shared = http.renewCsrfToken();
+    controller.abort();
+    const observed = await Promise.race([
+      result,
+      new Promise((resolve) => setTimeout(() => resolve('blocked'), 20))
+    ]);
+    renewal.resolve(Response.json({ csrfToken: 'fresh' }));
+    await expect(shared).resolves.toBe('fresh');
+    await result;
+    expect(observed).toBe(controller.signal.reason);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it('renews CSRF once after expiration and retries the write with the new token', async () => {
     const csrfToken = { value: 'expired' };
     const storage = new Map<string, string>();

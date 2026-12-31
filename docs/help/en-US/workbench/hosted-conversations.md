@@ -178,7 +178,7 @@ Conversations under the same account can use personal memory across projects, en
 
 Open **Settings → Memory**, read the summary, enter a request such as “Forget my previous travel plans,” and select the paper plane. Progress and elapsed time appear below the input. You can select **Stop** before saving. Check the latest summary afterward. Stopping does not undo changes already saved. If the request times out, your input stays in place so you can retry with a narrower request.
 
-Check the updated summary. Rewriting an entry counts as removing the old entry and adding a new one. This changes only the summary, not existing retrieval notes or the original conversations. If the summary changed in the meantime, review it before sending again. If the model is unavailable or access is denied, the summary stays intact. Contact your administrator. If the outcome is uncertain, reopen the page to check before retrying.
+Check the updated summary. Rewriting an entry counts as removing the old entry and adding a new one. This changes only the summary, not existing retrieval notes or the original conversations. If the summary changed in the meantime, review it before sending again. If the model is unavailable or access is denied, the summary stays intact. Contact your administrator. If the outcome is uncertain, the page reloads the summary without resending your edit. Temporary read failures are retried automatically. You can also select **Retry**. Check the latest summary before resending.
 
 Administrators can open **MAR Agent Models → Advanced → Memory processing**, select a model reachable from the server and a reasoning effort, enable memory, and save. Users need access to that model. Disabling memory hides the summary and input field and stops further processing and use in new requests.
 
@@ -237,7 +237,7 @@ If the project was deleted, look under **Chats** for the conversation. If it has
 
 Select **… → Project memory** next to the project. If the summary is hidden, check [personal memory settings](#review-and-update-personal-memory). When enabled, chats use personal memory and the current project’s memory, not other projects’ memories. For example, “I manage Pine, code SL-27” may become personal memory, while Pine’s search design belongs in project memory. Moving a chat changes the context for future requests without moving saved memories or erasing chat history.
 
-Enter a correction below the summary and send it. As with personal memory, you can see progress and elapsed time and select **Stop** before saving. Check the summary after the update finishes or you stop it. If the summary changed or you’re unsure whether the update succeeded, reopen it before resending. Editing a summary doesn’t remove recall notes.
+Enter a correction below the summary and send it. As with personal memory, you can see progress and elapsed time and select **Stop** before saving. Check the summary after the update finishes or you stop it. If the summary changed or the outcome is uncertain, the page reloads the summary. Check it before resending. Editing a summary doesn’t remove recall notes.
 
 ## Titles, pinning, and deletion
 

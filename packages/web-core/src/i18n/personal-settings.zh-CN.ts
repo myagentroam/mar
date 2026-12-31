@@ -32,7 +32,7 @@ export const personalSettingsZhCN = {
     conflict: '摘要已变化，请核对后重新发送。',
     disabled: '记忆服务已停用，摘要未更新。',
     forbidden: '没有记忆整理模型的使用权限，请联系管理员。',
-    error: '暂时无法确认结果，请刷新摘要后重试。',
+    reconciled: '未能确认提交结果，已重新读取摘要。请核对后再决定是否重试。',
     modelTitle: '记忆整理',
     hint: '在服务器上整理新增对话。同一账号的记忆可跨项目、模板和节点使用，模型用量计入对话用户。',
     enabled: '启用对话记忆',

@@ -34,7 +34,7 @@ export const personalSettingsEnUS = {
     conflict: 'The summary changed. Review it and send again.',
     disabled: 'Memory is disabled. The summary was not updated.',
     forbidden: 'Ask your administrator for access to the memory model.',
-    error: 'Could not confirm the result. Refresh the summary before trying again.',
+    reconciled: 'Could not confirm the update. The summary was reloaded. Check it before retrying.',
     modelTitle: 'Memory processing',
     hint: 'Process new conversations on the server. Memory follows the account across projects, templates and nodes. Model usage counts toward the conversation owner.',
     enabled: 'Enable conversation memory',

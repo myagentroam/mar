@@ -782,6 +782,12 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
       if (loseResponse) return r.abort();
     }
     if (r.request().method() === 'POST') {
+      if (attempts === 4) {
+        expect(r.request().postDataJSON()).toEqual({ revision: 2, request: '改为 Rust 示例。' });
+        attempts++;
+        summary = summary.replace('TypeScript', 'Rust');
+        return r.abort();
+      }
       expect(r.request().postDataJSON()).toEqual({
         request: '请记住，我更喜欢 TypeScript 示例。',
         revision: 1
@@ -805,7 +811,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
       summary,
       personalEnabled,
       systemEnabled: saved,
-      revision: attempts === 4 ? 2 : 1
+      revision: attempts === 5 ? 3 : attempts === 4 ? 2 : 1
     });
   });
   await page.route('**/api/oauth-bindings', (r) => json(r, { bindings: [] }));
@@ -897,6 +903,12 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await expect(send).toHaveCSS('width', '36px');
   expect(await preview.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ animations: 'disabled', path: info.outputPath('memory-mobile.png') });
+  await box.fill('改为 Rust 示例。');
+  await send.click();
+  await expect(feedback).toContainText('已重新读取摘要');
+  await expect(preview).toContainText('Rust');
+  await expect(box).toHaveValue('改为 Rust 示例。');
+  expect(attempts).toBe(5);
   // The write succeeded but the client must recover the actual switch state via GET.
   loseResponse = true;
   await toggle.click();
@@ -905,7 +917,7 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await expect(page.getByRole('status').filter({ hasText: '未能确认开关变更' })).toBeVisible();
   loseResponse = false;
   await toggle.click();
-  await expect(page.locator('.memory-body')).toContainText('TypeScript');
+  await expect(page.locator('.memory-body')).toContainText('Rust');
   saved = false;
   await page.setViewportSize({ width: 1340, height: 840 });
   await page.goto('/console?view=settings&settings=account');
