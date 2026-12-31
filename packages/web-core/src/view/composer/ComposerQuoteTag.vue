@@ -142,6 +142,7 @@ const summary = computed(() => composerReferenceLabel(props.reference));
   place-items: center;
   flex: none;
   box-sizing: border-box;
+  font-size: var(--mar-font-size-nano);
   min-width: 1.4em;
   height: 1.4em;
   padding-inline: 0.2em;
