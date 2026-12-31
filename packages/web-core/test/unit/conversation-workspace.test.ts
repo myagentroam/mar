@@ -17,6 +17,42 @@ import {
   createConversationWorkspaceService,
   type ConversationRequest
 } from '../../src/service/conversation-workspace-service.js';
+import { conversationPreviewUrl } from '../../src/service/conversation-file-window.js';
+import { previewTarget } from '../../src/service/preview-link.js';
+
+it.each(['markdown', 'html'] as const)(
+  'uses the persistent conversation site only for rendered %s files',
+  (kind) => {
+    const relativePath = 'reports/a #1.' + (kind === 'markdown' ? 'md' : 'html');
+    const file = {
+      id: 'listed',
+      conversationId: 'chat',
+      category: 'FILE',
+      relativePath,
+      displayName: 'report',
+      mimeType: 'text/plain',
+      size: 10,
+      createdAt: 1,
+      updatedAt: 1
+    } as const;
+    const url = (input: Parameters<typeof conversationPreviewUrl>[1], render?: typeof kind) =>
+      new URL(conversationPreviewUrl('node', input, {}, render), 'https://example.test');
+    expect(url(file).searchParams.get('fileId')).toBe(file.id);
+    const linked = { ...file, logicalPath: 'files/' + relativePath, sitePath: relativePath };
+    for (const source of [file, linked]) {
+      expect(previewTarget(url(source, kind))).toMatchObject({
+        base: '/api/nodes/node/conversations/chat',
+        path: relativePath,
+        html: kind === 'html'
+      });
+    }
+    expect(
+      previewTarget(url({ ...file, logicalPath: '/tmp/' + relativePath }, kind))
+    ).toBeUndefined();
+    expect(previewTarget(url({ ...file, category: 'ATTACHMENT' }, kind))).toBeUndefined();
+  }
+);
+
 const scope = { kind: 'ungrouped' } as const;
 it('isolates title search pagination and discards late pages after replacing the query', async () => {
   let finish!: (page: unknown) => void;

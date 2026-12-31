@@ -27,3 +27,11 @@ export function conversationFileUrl(
     (action === 'stream-ticket' ? '' : '?' + new URLSearchParams({ path: target.path }))
   );
 }
+
+/** Listed files are relative to the persistent root. Logical links may resolve
+ * to temporary mounts, so only Node's sitePath can map those links. */
+export function conversationSitePath(file: ConversationFileProjection): string | undefined {
+  return file.logicalPath === undefined && file.category === 'FILE'
+    ? file.relativePath
+    : file.sitePath;
+}

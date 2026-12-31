@@ -4,7 +4,7 @@ import { markdownHeadingLine } from '@myagentroam/markdown-preview/heading';
 import type { StandaloneFileWindowService } from './standalone-file-window-service.js';
 import type { WorkspaceFilePagePort } from '../model/workspace-file-workbench.js';
 import { isMarkdownFile, shouldReadTextFilePreview } from '../util/file-preview.js';
-import { fileReference } from '../util/conversation-file-reference.js';
+import { conversationSitePath, fileReference } from '../util/conversation-file-reference.js';
 import { createWorkspaceFileTabService } from './workspace-file-tab-service.js';
 import { createWorkspaceFileNavigationHistoryService } from './workspace-file-navigation-history-service.js';
 import {
@@ -23,9 +23,9 @@ export function conversationPreviewUrl(
   location: ConversationFileLocation = {},
   render?: 'html' | 'markdown'
 ) {
-  // Only the Node projection can identify a persistent site; keep temporary mounts on their original path.
+  const sitePath = conversationSitePath(file);
   const reference =
-    render && file.sitePath ? { path: '/workspace/files/' + file.sitePath } : fileReference(file);
+    render && sitePath ? { path: '/workspace/files/' + sitePath } : fileReference(file);
   const query = new URLSearchParams({
     standaloneFile: '1',
     source: 'conversation',

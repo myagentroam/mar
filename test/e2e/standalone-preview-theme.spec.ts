@@ -370,12 +370,15 @@ test('Standalone Hosted image keeps the logical path when switching to the origi
   expect(requests).toEqual(['maxWidth=2560&maxHeight=2560', '']);
 });
 
-for (const html of [false, true])
+for (const category of ['UPLOAD', 'ATTACHMENT', 'FILE'] as const)
   downloadTest(
-    html
-      ? 'Standalone conversation HTML attachment stays in the file window'
-      : 'Standalone Hosted preview and download share a Relay without HTTP file bodies',
+    category === 'FILE'
+      ? 'Standalone conversation HTML from the file list opens the saved site in a browser'
+      : category === 'ATTACHMENT'
+        ? 'Standalone conversation HTML attachment stays in the file window'
+        : 'Standalone Hosted preview and download share a Relay without HTTP file bodies',
     async ({ page }) => {
+      const html = category !== 'UPLOAD';
       await page.addInitScript(() => sessionStorage.setItem('mar.user.csrf-token', 'fixture-csrf'));
       await page.route('**/api/auth/me', (route) =>
         route.fulfill({ json: { authenticated: true, userId: 1 } })
@@ -396,7 +399,7 @@ for (const html of [false, true])
           json: {
             id: 'file',
             conversationId: 'conversation',
-            category: html ? 'ATTACHMENT' : 'UPLOAD',
+            category,
             relativePath: name,
             displayName: name,
             mimeType: html ? 'text/html' : 'text/plain',
@@ -447,15 +450,36 @@ for (const html of [false, true])
       );
       await expect(page.locator('.cm-content')).toContainText('Hosted snapshot z\u00e9ro');
       if (html) {
+        const site = '/api/nodes/node/conversations/conversation/html-preview/note.html';
+        if (category === 'FILE') {
+          await page.context().route('**' + site + '*', (route) =>
+            route.fulfill({
+              contentType: 'text/html',
+              body: '<iframe srcdoc="<h1>Saved site</h1>"></iframe>'
+            })
+          );
+          await page.route('**/conversations/conversation/preview-links', (route) => {
+            expect(route.request().postDataJSON()).toEqual({ path: name });
+            return route.fulfill({ json: { ticket: 'c'.repeat(64) } });
+          });
+        }
         await page
           .getByRole('button', { name: /Run HTML preview|运行 HTML 预览/ })
           .click({ timeout: 3000 });
+        const external = page.getByRole('button', { name: /Open in browser|在浏览器中打开/ });
+        if (category === 'FILE') {
+          const opening = page.context().waitForEvent('page', { timeout: 4000 });
+          await external.click({ timeout: 3000 });
+          const popup = await opening;
+          await expect(popup).toHaveURL(
+            new URL(site + '?__mar_preview=' + 'c'.repeat(64), fixture.url).href
+          );
+          await popup.close();
+        }
         await expect(
           page.frameLocator('.html-preview-frame').frameLocator('iframe').locator('body')
-        ).toContainText('Hosted snapshot', { timeout: 3500 });
-        await expect(
-          page.getByRole('button', { name: /Open in browser|在浏览器中打开/ })
-        ).toHaveCount(0);
+        ).toContainText(category === 'FILE' ? 'Saved site' : 'Hosted snapshot', { timeout: 3500 });
+        if (category === 'ATTACHMENT') await expect(external).toHaveCount(0);
         await page.getByRole('button', { name: /Close preview|关闭预览/ }).click({ timeout: 3000 });
         await expect(page.locator('.cm-content')).toContainText('Hosted snapshot', {
           timeout: 3500
@@ -510,7 +534,7 @@ for (const theme of ['daylight', 'dark', 'custom']) {
       `${fixture.url}standalone-preview.html?markdownPreview=1&nodeId=node&workspaceId=workspace&path=guide.md&theme=${theme}`
     );
     const root = page.locator('.standalone-file-preview');
-    const header = page.locator('.standalone-markdown-header');
+    const paper = page.locator('.markdown-preview-page');
     const loading = page.locator('.file-preview-loading');
     try {
       await expect(loading).toBeVisible();
@@ -522,15 +546,14 @@ for (const theme of ['daylight', 'dark', 'custom']) {
         });
       }
       await expect(root).toHaveCSS('background-color', 'rgb(255, 255, 255)');
-      await expect(header).toHaveCSS('background-color', 'rgb(246, 248, 250)');
-      await expect(header).toHaveCSS('color', 'rgb(87, 96, 106)');
-      await expect(header).toHaveCSS('border-bottom-color', 'rgb(208, 215, 222)');
+      await expect(root).not.toContainText('guide.md');
       await expect(loading).toHaveCSS('background-color', 'rgb(255, 255, 255)');
       await expect(loading).toHaveCSS('color', 'rgb(87, 96, 106)');
     } finally {
       release();
     }
     await expect(page.locator('.markdown-body')).toContainText('Readable text.');
+    await expect(page.getByRole('main')).toHaveCount(1);
     await expect(page.locator('.markdown-body')).toHaveCSS('color', 'rgb(31, 35, 40)');
     await expect(root).toHaveCSS('overflow-y', 'auto');
     await expect(page.locator('.markdown-body')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -540,9 +563,12 @@ for (const theme of ['daylight', 'dark', 'custom']) {
     await expect(codeBlock.locator('code')).toContainText('const preview = true;');
     await expect(codeBlock.locator('code')).toHaveCSS('color', 'rgb(31, 35, 40)');
     await expect(loading).toHaveCount(0);
+    await expect(root).not.toContainText('guide.md');
+    expect((await paper.boundingBox())?.y).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`${theme}-desktop.png`) });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(header).toHaveCSS('background-color', 'rgb(246, 248, 250)');
+    await expect(root).not.toContainText('guide.md');
+    expect((await paper.boundingBox())?.y).toBe(0);
     await page.screenshot({ path: test.info().outputPath(`${theme}-mobile.png`) });
   });
 }
@@ -611,7 +637,7 @@ test('Standalone Markdown prints complete pages without the console viewport cli
   await expect(page.locator('#app')).toHaveCSS('overflow', 'visible');
   await expect(page.locator('#app')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
   await expect(page.locator('.standalone-file-preview')).toHaveCSS('display', 'block');
-  await expect(page.locator('.standalone-markdown-header')).toBeHidden();
+  await expect(page.locator('.standalone-file-preview')).not.toContainText('guide.md');
   const geometry = await page.locator('.markdown-preview-page').evaluate((element) => {
     const style = getComputedStyle(element);
     return {

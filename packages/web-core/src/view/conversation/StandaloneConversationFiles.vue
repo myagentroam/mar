@@ -8,6 +8,7 @@ import { filePreviewErrorMessage } from '../../util/error-presentation.js';
 import FilePreviewState from '../workspace/FilePreviewState.vue';
 import FilePreviewLoading from '../workspace/FilePreviewLoading.vue';
 import HtmlPreviewBrowser from '../workspace/HtmlPreviewBrowser.vue';
+import { conversationSitePath } from '../../util/conversation-file-reference.js';
 import { htmlSiteUrl } from '../../service/html-preview-site.js';
 import ConversationFileWindow from './ConversationFileWindow.vue';
 const props = defineProps<{ http: ScopedHttpService }>();
@@ -17,13 +18,12 @@ const files = createStandaloneConversationFiles(
 );
 const owner = files.owner;
 const active = computed(() => owner.frames.get(owner.tabs.activeTabId.value ?? -1));
-const entry = computed(
-  () => active.value?.file.sitePath ?? active.value?.preview.content.value?.path
-);
+const sitePath = computed(() => active.value && conversationSitePath(active.value.file));
+const entry = computed(() => sitePath.value ?? active.value?.preview.content.value?.path);
 async function load(path: string) {
   const frame = active.value;
   if (!frame) throw new Error('CONVERSATION_FILE_INVALID');
-  if (frame.file.sitePath)
+  if (sitePath.value)
     return {
       url: htmlSiteUrl(
         `/api/nodes/${encodeURIComponent(frame.nodeId)}/conversations/${encodeURIComponent(frame.file.conversationId)}`,

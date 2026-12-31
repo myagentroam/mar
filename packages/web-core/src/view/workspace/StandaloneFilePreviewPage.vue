@@ -49,7 +49,6 @@ import {
   usesRawFilePreview
 } from '../../util/file-preview.js';
 import { isHtmlFile, isMarkdownFile } from '../../util/file-preview.js';
-import { fileSizeLabel } from '../../util/file-presentation.js';
 import {
   workspaceFileTabIdentity,
   workspaceFileTabName,
@@ -880,34 +879,26 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
         @close="closeRenderedPreview"
       />
     </template>
-    <template v-else-if="markdownPreviewMode">
-      <header class="standalone-markdown-header">
-        <code v-tooltip="query.get('path') ?? file?.path ?? ''">{{
-          query.get('path') ?? file?.path
-        }}</code
-        ><small v-if="file?.size !== undefined">{{ fileSizeLabel(file.size ?? 0) }}</small>
-      </header>
-      <div class="standalone-preview-body">
-        <FilePreviewLoading v-if="loading" variant="page" overlay />
-        <main v-else-if="file && isMarkdownFile(file.path)" class="markdown-preview-page">
-          <MarkdownFilePreview
-            @ready="markdownReady"
-            :content="file.content"
-            :path="file.path"
-            :resource-url="workspaceResourceUrl"
-            :resolve-path="conversationMode ? resolveConversationMarkdownPath : undefined"
-            standard-style
-            @open-file="openMarkdown"
-          />
-          <div
-            v-if="preference.watermarkEnabled && preference.watermarkText"
-            class="markdown-watermark"
-            :style="watermarkStyle"
-            aria-hidden="true"
-          />
-        </main>
-      </div>
-    </template>
+    <div v-else-if="markdownPreviewMode" class="standalone-preview-body">
+      <FilePreviewLoading v-if="loading" variant="page" overlay />
+      <article v-else-if="file && isMarkdownFile(file.path)" class="markdown-preview-page">
+        <MarkdownFilePreview
+          @ready="markdownReady"
+          :content="file.content"
+          :path="file.path"
+          :resource-url="workspaceResourceUrl"
+          :resolve-path="conversationMode ? resolveConversationMarkdownPath : undefined"
+          standard-style
+          @open-file="openMarkdown"
+        />
+        <div
+          v-if="preference.watermarkEnabled && preference.watermarkText"
+          class="markdown-watermark"
+          :style="watermarkStyle"
+          aria-hidden="true"
+        />
+      </article>
+    </div>
   </main>
   <WorkspaceFileTabs
     v-else
@@ -1011,29 +1002,6 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
   align-self: stretch;
 }
 
-.standalone-markdown-header {
-  display: flex;
-  width: min(210mm, 100%);
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.6rem 1rem;
-  border-bottom: 1px solid #d0d7de;
-  background: #f6f8fa;
-  color: #57606a;
-  font-size: var(--mar-font-size-meta);
-}
-.standalone-markdown-header code {
-  min-width: 0;
-  overflow: hidden;
-  color: inherit;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.standalone-markdown-header small {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
 .markdown-preview-page {
   position: relative;
   isolation: isolate;
@@ -1085,9 +1053,6 @@ function rawContentUrl(nodeId: string, workspaceId: string, path: string): strin
     overflow: visible;
     padding: 0;
     background: #fff;
-  }
-  .standalone-markdown-header {
-    display: none;
   }
   .markdown-preview-page {
     width: 210mm;
