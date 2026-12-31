@@ -1055,6 +1055,28 @@ test('an explicit context menu refreshes the selection while the previous menu h
   await page.getByRole('menuitem', { name: 'Quote', exact: true }).click();
   expect(await result(page, 'references')).toMatchObject([{ source: 'assistant', text: 'Select' }]);
 });
+test('a quote preview stays open across the hover gap without a click', async ({ page }) => {
+  await selectReply(page);
+  await page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button').click();
+  const preview = page.locator('.quote-tag-preview');
+  await preview.hover();
+  await expect(preview).not.toBeFocused();
+  const region = page.getByRole('region', { name: 'Quote', exact: true });
+  const popup = page.locator('.mar-ui-popover').filter({ has: region });
+  await expect(popup).toHaveCSS('opacity', '1');
+  const anchor = (await preview.boundingBox())!;
+  const panel = (await popup.boundingBox())!;
+  // Move through the actual gap rather than teleporting directly to the action.
+  const gap = anchor.y - (panel.y + panel.height);
+  expect(gap).toBeGreaterThan(0);
+  await page.mouse.move(anchor.x + anchor.width / 2, anchor.y - gap / 2);
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const locate = region.getByRole('button', { name: 'Locate source' });
+  await locate.hover({ timeout: 2000 });
+  await expect(locate).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.mouse.move(1, 1);
+  await expect(region).toBeHidden();
+});
 test('a long draft quote stays compact while preserving its full snapshot', async ({
   page
 }, testInfo) => {

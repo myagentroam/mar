@@ -57,6 +57,7 @@ const summary = computed(() => composerReferenceLabel(props.reference));
       :disabled="!open"
       :trigger="['hover', 'focus']"
       :show-after="0"
+      :hide-after="220"
       placement="top-start"
       popper-class="mar-content-popover"
       :width="420"
@@ -89,7 +90,7 @@ const summary = computed(() => composerReferenceLabel(props.reference));
         @keydown.esc.stop="close"
       >
         <QuoteExcerpt :reference="reference" />
-        <MarButton v-if="target && reference.source !== 'browser'" text @click="locate">{{
+        <MarButton v-if="target && reference.source !== 'browser'" link @click="locate">{{
           translate('composer.locateQuote')
         }}</MarButton>
       </div>
