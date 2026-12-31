@@ -238,6 +238,17 @@ export function retainedTurn(
   return { ...base, turnId: turn.id, clientMessageId, status: turn.status, ...clip(text, 4096) };
 }
 
+/** Public turn selector for a one-shot watch, never a Run or Execution ID. */
+export function activeTurnId(runtime: NodeRuntimeState, sessionId: string) {
+  const run = runtime.activeSessionRun(sessionId);
+  if (!run || isTerminalRunStatus(run.status)) return null;
+  return (
+    runtime
+      .conversationTail(sessionId)
+      .findLast((turn) => turn.runId === run.id && turn.completedAt === null)?.id ?? null
+  );
+}
+
 /** Agent state views omit execution identities; low-level CLI queries keep their own contract. */
 export function agentNetworkSessionView(
   runtime: NodeRuntimeState,

@@ -31,7 +31,9 @@ marctl agents send S --node N --workspace W --queue --wake --client-message-id I
 marctl agents history S --node N --workspace W --input ID
 ```
 
-Acceptance is not completion. Only `bound: true` confirms a watch. For an existing turn, use `marctl subscribe --node N --workspace W --session S --turn T` with its turn ID. Inspect watches with `marctl subscriptions`. Use the subscription ID in `marctl unsubscribe --subscription ID` to cancel only the watch. Synchronous `wait` does not subscribe. If the outcome is uncertain, verify the original input or use `history --turn T` instead of resending. Inspect the exact request with `approval show` before making an explicitly authorized decision. Use `view --questions` to inspect pending questions and `question answer --help` for the answer format.
+Acceptance is not completion. To follow work already in progress, run `marctl agents view S --node N --workspace W`. If the top-level `activeTurnId` is `null`, there is no current turn to watch. Otherwise, replace `T` with that value in `marctl subscribe --node N --workspace W --session S --turn T`. Only `bound: true` confirms a watch. If the turn has already ended, read the returned result or run `marctl agents history S --node N --workspace W --turn T` with the original turn ID, not a newer one.
+
+Inspect watches with `marctl subscriptions`. Use the subscription ID in `marctl unsubscribe --subscription ID` to cancel only the watch. Synchronous `wait` does not subscribe. If the outcome is uncertain, verify the original input or use `history --turn T` instead of resending. Inspect the exact request with `approval show` before making an explicitly authorized decision. Use `view --questions` to inspect pending questions and `question answer --help` for the answer format.
 
 Workspace access does not grant Node use. Check `canUseNode` in `marctl nodes --json`. Remote desktop access also requires Computer Use on the target. Screenshots downloaded by `marctl computer N .` in Chat stay in the Chat sandbox. Local port forwarding is unavailable there. Copy one file at a time using absolute remote paths.
 

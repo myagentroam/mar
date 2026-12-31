@@ -244,6 +244,12 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
         parentSessionId: null
       });
       await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
+      const activeTurnId = h.node.runtime.conversationTail(agentId).at(-1)!.id;
+      for (const invoke of [run, h.command]) {
+        const view = await invoke('view', agentId, ...target);
+        expect(view).toMatchObject({ activeTurnId });
+        expect(view.session).not.toHaveProperty('runId');
+      }
       expect(await run('schedule', 'list', ...target)).toEqual(
         await h.command('schedule', 'list', ...target)
       );
@@ -365,6 +371,7 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
         'CLI command failed: AGENT_IDLE'
       );
       const sent = await h.command('send', h.session.id, '-m', 'Start work');
+      expect(await h.command('view', h.session.id)).not.toHaveProperty('activeTurnId');
       expect(sent.message).toMatchObject({ status: 'accepted', result: { delivery: 'STARTED' } });
       await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
 

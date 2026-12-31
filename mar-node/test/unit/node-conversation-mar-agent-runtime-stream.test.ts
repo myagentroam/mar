@@ -884,6 +884,9 @@ describe('MAR Agent hosted conversation runtime', () => {
                   'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID'
                 );
                 expect(context).toContain(
+                  'activeTurnId` from `marctl agents view S --node N --workspace W'
+                );
+                expect(context).toContain(
                   'marctl agents history S --node N --workspace W --input ID'
                 );
                 expect(context).toContain('--steer');

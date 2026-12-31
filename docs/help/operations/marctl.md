@@ -31,7 +31,9 @@ marctl agents send S --node N --workspace W --queue --wake --client-message-id I
 marctl agents history S --node N --workspace W --input ID
 ```
 
-接纳不代表完成；`bound: true` 才表示已关注。对已有轮次，用 `marctl subscribe --node N --workspace W --session S --turn T`（`T` 是轮次 ID）。用 `marctl subscriptions` 查看，`marctl unsubscribe --subscription ID` 只取消关注，此处 ID 是订阅 ID。同步 `wait` 不订阅。结果不明时用原输入 ID 或 `history --turn T` 核实，不要重发。审批前先用 `approval show` 确认请求和影响，再根据用户明确授权决定。用 `view --questions` 查看待答问题，`question answer --help` 查看答复格式。
+接纳不代表完成。要关注正在执行的任务，先运行 `marctl agents view S --node N --workspace W`。若顶层的 `activeTurnId` 为 `null`，当前没有可关注的轮次。否则用这个值替换 `T`，运行 `marctl subscribe --node N --workspace W --session S --turn T`。只有 `bound: true` 才表示已关注。若订阅时该轮次已经结束，可直接查看返回的结果或用 `marctl agents history S --node N --workspace W --turn T` 核实原轮次，不要改用新轮次的 ID。
+
+用 `marctl subscriptions` 查看，`marctl unsubscribe --subscription ID` 只取消关注，此处 ID 是订阅 ID。同步 `wait` 不订阅。结果不明时用原输入 ID 或 `history --turn T` 核实，不要重发。审批前先用 `approval show` 确认请求和影响，再根据用户明确授权决定。用 `view --questions` 查看待答问题，`question answer --help` 查看答复格式。
 
 能访问工作区不代表能操作节点。`marctl nodes --json` 中的 `canUseNode` 表示节点使用权。远程桌面还要求目标开启 Computer Use；在对话中执行 `marctl computer N .` 时下载的截图在对话沙箱内。对话不支持本地端口转发，复制文件时使用单个文件和远端绝对路径。
 

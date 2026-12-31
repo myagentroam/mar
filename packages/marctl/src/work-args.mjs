@@ -86,6 +86,10 @@ export function workHelp(args, currentWorkspace = false) {
     tips.push(
       'Use --triggers-file - for JSON on stdin, e.g. [{"kind":"daily","time":"09:00"}]. Use -m for the task when stdin carries triggers. New tasks use the target Node time zone.'
     );
+  if (path === 'agents view' || path === 'subscribe')
+    tips.push(
+      'Read activeTurnId from marctl agents view S --node N --workspace W (without --questions). If null, there is no current turn. Otherwise use that turn ID as T in marctl subscribe --node N --workspace W --session S --turn T. Only bound:true confirms a watch.'
+    );
   if (path === 'agents history')
     tips.push(
       'Choose one exact selector (--input, --turn, --message-ref) or page with --cursor and --limit. Never substitute the latest reply for a missing result.'

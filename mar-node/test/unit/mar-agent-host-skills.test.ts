@@ -43,6 +43,7 @@ it('offers scoped CLI guidance only in an authorized Workspace execution', async
     'In the current Workspace use native agent_* tools for discovery, creation, communication, observation, waiting and stopping.',
     'run_command with login: false',
     'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID',
+    'activeTurnId from marctl agents view S --node N --workspace W',
     'marctl agents history S --node N --workspace W --input ID; never resubmit',
     'Do not switch to marctl when a native operation fails.',
     'Use marctl agents show [<id>] --json to read model and effort',

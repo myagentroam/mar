@@ -207,7 +207,8 @@ export function agentNetworkExecutionCommand(input: {
             ? { personalInstructions: data.personalInstructions }
             : {})
         },
-        data.workspaceId
+        data.workspaceId,
+        data.__marctlCaller.type
       );
       try {
         return await invokeAgentNetwork(

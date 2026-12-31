@@ -26,19 +26,23 @@ import { isPlainRecord } from '../../util/records.js';
 import { safeErrorCode } from '../../util/safe-error.js';
 import { SESSION_ADMISSION_SIGNAL } from '../../session/operation-admission.js';
 import { assertSessionControlOwner } from '../../service/run-ownership-policy.js';
-const terminalCalls = new WeakMap<AgentNetworkActor, { readonly workspaceId: string }>();
+const terminalCalls = new WeakMap<
+  AgentNetworkActor,
+  { readonly workspaceId: string; readonly caller: 'workspace' | 'terminal' }
+>();
 
 /** Bind a terminal actor only after the Node request boundary has authenticated its caller. */
 export function actorForAuthenticatedTerminal(
   actor: AgentNetworkActor,
-  workspaceId: string
+  workspaceId: string,
+  caller: 'workspace' | 'terminal' = 'terminal'
 ): AgentNetworkActor {
   const authenticated = Object.freeze({ ...actor });
-  terminalCalls.set(authenticated, { workspaceId });
+  terminalCalls.set(authenticated, { workspaceId, caller });
   return authenticated;
 }
 
-import { agentNetworkSessionView } from '../../service/session-recent-activity.js';
+import { activeTurnId, agentNetworkSessionView } from '../../service/session-recent-activity.js';
 import { listAgentNetworkSessions } from './agent-network-list.js';
 
 interface Bindings {
@@ -481,11 +485,15 @@ export function createNodeAgentNetwork(options: Bindings): AgentNetworkService {
       });
     },
     view: async (actor, input, onResolved) => {
-      const source = terminalCalls.has(actor) ? undefined : await actorSession(actor);
+      const terminal = terminalCalls.get(actor);
+      const source = terminal ? undefined : await actorSession(actor);
       const session = input.agentId === source?.id ? source : await target(actor, input.agentId);
       assertSessionControlOwner(options.runtime, session.id, actor.requestUserId);
       await onResolved?.([session]);
       return {
+        ...(terminal?.caller === 'workspace'
+          ? { activeTurnId: activeTurnId(options.runtime, session.id) }
+          : {}),
         session: agentNetworkSessionView(
           options.runtime,
           session,

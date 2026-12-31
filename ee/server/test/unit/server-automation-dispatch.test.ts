@@ -1,4 +1,6 @@
-import { openCliTerminal } from '@myagentroam/server-core/marctl-routes';
+import Fastify from 'fastify';
+import { MarctlUserCredentials } from '@myagentroam/server-core/marctl-user-credentials';
+import { openCliTerminal, registerMarctlRoutes } from '@myagentroam/server-core/marctl-routes';
 import { acquireSandboxMarctl } from '../../../../mar-node/src/service/sandbox-marctl.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -30,6 +32,8 @@ test(
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'mar-automation-dispatch-')));
     const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    const app = Fastify();
+    let lease: Awaited<ReturnType<typeof acquireSandboxMarctl>> | undefined;
     const database = new NodeDatabase(':memory:', 'node');
     const nodeId = 'node';
     const credential = randomUUID();
@@ -394,53 +398,68 @@ test(
         secrets: { resolve: async () => ({}) },
         publicOrigin: undefined
       });
-      const pa = new ConversationCollaborationService(
-        { execute: async () => [[{ template_id: 'template' }]] } as never,
-        {
-          authorizeConversation: async () => true,
-          canUseWorkspace: async (user, node, id) =>
-            paAllowed &&
-            user === 1 &&
-            node === nodeId &&
-            [workspace.id, sourceWorkspace.id].includes(id),
-          inputs,
-          nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
-          openTerminal: async (user, target) => {
-            const terminalId = await openCliTerminal(
-              {
-                nodeControl: control!,
-                secrets: { resolve: () => ({ TARGET_NAME: 'fixture' }) },
-                userCredentials: { environment: async () => ({}) },
-                publicOrigin: undefined
-              },
-              user,
-              target
-            );
-            return control!.createTerminalTicket({
-              nodeId,
-              terminalId,
-              user,
-              cli: true,
-              delegated: true
-            });
-          },
-          workspaces: async () => [{ id: workspace.id }],
+      const canUseWorkspace = async (user: number, node: string, id: string) =>
+        paAllowed &&
+        user === 1 &&
+        node === nodeId &&
+        [workspace.id, sourceWorkspace.id].includes(id);
+      const pool = { execute: async () => [[{ template_id: 'template' }]] } as never;
+      const { session: relaySession } = registerMarctlRoutes({
+        app,
+        userCredentials: new MarctlUserCredentials(pool, new Uint8Array(32)),
+        publicOrigin: undefined,
+        listNodes: async () => [],
+        canUseNode: async () => false,
+        canUseWorkspace,
+        nodeControl: {
           requestNode: control.requestNode.bind(control),
-          wake: () =>
-            ({
-              register: async () => ({ notifyId, created: true, expiresAt: Date.now() + 60000 }),
-              bind: async ({ notifyId, expiresAt }: { notifyId: string; expiresAt: number }) => ({
-                subscriptionId: notifyId,
-                expiresAt,
-                bound: true
-              }),
-              subscriptions: {
-                cancel: async () => true,
-                stillBound: async (id: string) => id === notifyId
-              }
-            }) as never
-        }
-      );
+          createTerminalTicket: control.createTerminalTicket.bind(control),
+          closeTerminal: control.closeTerminal.bind(control),
+          attachWorkbench: control.attachBrowserWorkbench.bind(control)
+        },
+        secrets: { resolve: async () => ({}) }
+      });
+      const pa = new ConversationCollaborationService(pool, {
+        authorizeConversation: async () => true,
+        session: relaySession,
+        canUseWorkspace,
+        inputs,
+        nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
+        openTerminal: async (user, target) => {
+          const terminalId = await openCliTerminal(
+            {
+              nodeControl: control!,
+              secrets: { resolve: () => ({ TARGET_NAME: 'fixture' }) },
+              userCredentials: { environment: async () => ({}) },
+              publicOrigin: undefined
+            },
+            user,
+            target
+          );
+          return control!.createTerminalTicket({
+            nodeId,
+            terminalId,
+            user,
+            cli: true,
+            delegated: true
+          });
+        },
+        workspaces: async () => [{ id: workspace.id }],
+        requestNode: control.requestNode.bind(control),
+        wake: () =>
+          ({
+            register: async () => ({ notifyId, created: true, expiresAt: Date.now() + 60000 }),
+            bind: async ({ notifyId, expiresAt }: { notifyId: string; expiresAt: number }) => ({
+              subscriptionId: notifyId,
+              expiresAt,
+              bound: true
+            }),
+            subscriptions: {
+              cancel: async () => true,
+              stillBound: async (id: string) => id === notifyId
+            }
+          }) as never
+      });
       const from = { ...source, source: 'MANUAL' as const, messageId: randomUUID() };
       const target = { nodeId, workspaceId: workspace.id };
       const created = (await pa.invoke('host', {
@@ -498,29 +517,26 @@ test(
         (command) => pa.invoke('host', { ...from, command }),
         baseURL
       );
+      lease = cli;
       const runRemote = async (...args: string[]) =>
         promisify(execFile)(process.execPath, [cli.profile.command.source, ...args], {
           cwd: root,
           env: { ...process.env, MARCTL_SOCKET: join(cli.profile.mount.source, 'relay.sock') },
           timeout: 7000
         });
-      try {
-        const reply = await runRemote(
-          'ssh',
-          'Target',
-          process.platform === 'win32' ? 'echo %TARGET_NAME%' : 'echo "$TARGET_NAME"'
-        );
-        expect(reply.stdout.trim()).toBe('fixture');
-        const bytes = Buffer.from([0, 1, 255]);
-        await writeFile(join(root, 'source.dat'), bytes);
-        const remote = nodeId + ':' + join(root, 'result.dat');
-        await runRemote('scp', 'source.dat', remote);
-        expect(await readFile(join(root, 'result.dat'))).toEqual(bytes);
-        await runRemote('scp', remote, 'download.dat');
-        expect(await readFile(join(root, 'download.dat'))).toEqual(bytes);
-      } finally {
-        await cli.close();
-      }
+      const reply = await runRemote(
+        'ssh',
+        'Target',
+        process.platform === 'win32' ? 'echo %TARGET_NAME%' : 'echo "$TARGET_NAME"'
+      );
+      expect(reply.stdout.trim()).toBe('fixture');
+      const bytes = Buffer.from([0, 1, 255]);
+      await writeFile(join(root, 'source.dat'), bytes);
+      const remote = nodeId + ':' + join(root, 'result.dat');
+      await runRemote('scp', 'source.dat', remote);
+      expect(await readFile(join(root, 'result.dat'))).toEqual(bytes);
+      await runRemote('scp', remote, 'download.dat');
+      expect(await readFile(join(root, 'download.dat'))).toEqual(bytes);
       const waitIdle = async () =>
         expect
           .poll(
@@ -534,6 +550,10 @@ test(
           )
           .toMatchObject({ runId: null, queuedCount: 0 });
       await waitIdle();
+      const targetArgs = ['--node', nodeId, '--workspace', workspace.id, '--json'];
+      const viewTarget = async () =>
+        JSON.parse((await runRemote('agents', 'view', session.sessionId, ...targetArgs)).stdout);
+      expect(await viewTarget()).toMatchObject({ activeTurnId: null });
       await expect(
         pa.invoke('host', { ...from, command: { action: 'recent' } })
       ).resolves.toMatchObject({
@@ -545,13 +565,14 @@ test(
         { type: 'approval', id: approvalId, payload: { command: 'pwd' }, timeoutMs: 15000 },
         { type: 'success' }
       ];
+      const watchedMessageId = randomUUID();
       const second = (await pa.invoke('host', {
         ...from,
         command: {
           action: 'send',
           ...session,
           content: 'Review',
-          clientMessageId: randomUUID(),
+          clientMessageId: watchedMessageId,
           deliveryIntent: 'REPLACE_CURRENT'
         }
       })) as { runId: string };
@@ -577,19 +598,31 @@ test(
         sessionId: session.sessionId,
         origin: { messageId: from.messageId }
       });
-      const current = (await pa.invoke('host', {
-        ...from,
-        command: { action: 'view', ...session }
-      })) as { activeTurnId: string };
-      expect(current.activeTurnId).toBeTruthy();
       notifyId = randomUUID();
       const watch = notifyId;
+      const current = await viewTarget();
+      expect(current.activeTurnId).toBeTruthy();
+      expect(current.session).not.toHaveProperty('runId');
       await expect(
-        pa.invoke('host', {
-          ...from,
-          command: { action: 'subscribe', ...session, turnId: current.activeTurnId }
-        })
-      ).resolves.toMatchObject({ bound: true, subscriptionId: watch });
+        pa.invoke('host', { ...from, command: { action: 'view', ...session } })
+      ).resolves.toMatchObject({ activeTurnId: current.activeTurnId });
+      const subscribe = async (turnId: string) =>
+        JSON.parse(
+          (
+            await runRemote(
+              'subscribe',
+              '--session',
+              session.sessionId,
+              '--turn',
+              turnId,
+              ...targetArgs
+            )
+          ).stdout
+        );
+      await expect(subscribe(current.activeTurnId)).resolves.toMatchObject({
+        bound: true,
+        subscriptionId: watch
+      });
       const queued = randomUUID(),
         last = randomUUID();
       notifyId = randomUUID();
@@ -647,6 +680,7 @@ test(
         })
       ).resolves.toMatchObject({ status: 'QUEUED' });
       await waitIdle();
+      expect(await viewTarget()).toMatchObject({ activeTurnId: null });
       expect(signals.filter((id) => id === notifyId)).toHaveLength(1);
       for (const id of [queued, last])
         await expect(
@@ -689,6 +723,17 @@ test(
           deliveryIntent: 'QUEUE'
         }
       })) as { runId: string };
+      // A delayed watch must not follow the Session to its next turn.
+      const next = await viewTarget();
+      expect(next.activeTurnId).toBeTruthy();
+      expect(next.activeTurnId).not.toBe(current.activeTurnId);
+      const previous = await subscribe(current.activeTurnId);
+      expect(previous).toMatchObject({
+        turnId: current.activeTurnId,
+        clientMessageId: watchedMessageId,
+        status: 'SUCCEEDED'
+      });
+      expect(previous).not.toHaveProperty('subscriptionId');
       await expect(
         pa.invoke('host', { ...from, command: { action: 'stop', ...session, runId: long.runId } })
       ).resolves.toMatchObject({ runId: long.runId });
@@ -816,6 +861,8 @@ test(
         if (node === undefined) database.close();
         else await node.stop();
       } finally {
+        await lease?.close();
+        await app.close();
         await control?.close();
         for (const socket of sockets.clients) socket.terminate();
         await new Promise<void>((resolve) => sockets.close(() => resolve()));

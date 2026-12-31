@@ -6,7 +6,11 @@ import type { NodeWorkspace } from '../workspace/contracts.js';
 import type { NodeRuntimeState } from '../runtime-state.js';
 import type { RunnerRegistry } from '../runner/runner-registry.js';
 import type { SessionContextService } from './session-context-service.js';
-import { marctlSessionDetail, retainedTurn } from '../service/session-recent-activity.js';
+import {
+  activeTurnId,
+  marctlSessionDetail,
+  retainedTurn
+} from '../service/session-recent-activity.js';
 import { isPlainRecord } from '../util/records.js';
 import type { RunnerName } from '@myagentroam/protocol';
 import {
@@ -206,14 +210,7 @@ export class SessionQueryService {
       ? {
           view: 'marctl',
           workspaceId: session.workspaceId,
-          ...(!personal
-            ? {}
-            : {
-                activeTurnId:
-                  this.options.runtime
-                    .conversationTail(session.id)
-                    .findLast((t) => t.completedAt === null)?.id ?? null
-              }),
+          ...(personal ? { activeTurnId: activeTurnId(this.options.runtime, session.id) } : {}),
           session: marctlSessionDetail(
             this.options.runtime,
             session,
