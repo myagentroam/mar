@@ -112,18 +112,26 @@ test(
         child.evaluate(() => {
           document.body.insertAdjacentHTML(
             'beforeend',
-            `<main class="remote-desktop-page"><header class="remote-desktop-toolbar"><div class="remote-desktop-input-actions" data-v-toolbar>
-              <button class="mar-ui-button mar-ui-button--default" data-v-button data-v-page><span class="mar-ui-button__label" data-v-button>View</span></button>
+            `<main class="remote-desktop-page"><header class="remote-desktop-toolbar"><span class="remote-desktop-mode"></span><div class="remote-desktop-input-actions" data-v-toolbar>
+              <button class="mar-ui-button mar-ui-button--default" data-v-button data-v-page data-testid="desktop-control"><span class="mar-ui-button__label" data-v-button>Control</span></button>
             </div></header><div class="remote-desktop-target"><canvas tabindex="0"></canvas></div></main>`
           );
+          const button = document.querySelector('[data-testid=desktop-control]');
+          button.onclick = () => {
+            const active = document
+              .querySelector('.remote-desktop-target')
+              .classList.toggle('is-interactive');
+            button.dataset.testid = active ? 'desktop-view' : 'desktop-control';
+            button.firstChild.textContent = active ? 'View' : 'Control';
+          };
         });
-      const toggle = child.getByTestId('desktop-passthrough');
+      const toggle = child.getByTestId('desktop-fullscreen');
+      const control = child.getByTestId('desktop-control');
+      const view = child.getByTestId('desktop-view');
       await renderControl();
-      await expect(toggle).toHaveCount(0);
-      await child
-        .locator('.remote-desktop-target')
-        .evaluate((el) => el.classList.add('is-interactive'));
-      await expect(toggle).toHaveCount(remote ? 1 : 0);
+      await expect(toggle).toHaveCount(remote ? 1 : 0, { timeout: 2000 });
+      await expect(child.getByTestId('desktop-passthrough')).toHaveCount(0);
+      await expect(child.getByTestId('desktop-fullscreen-keys')).toHaveCount(0);
       if (remote) {
         await child.addStyleTag({
           content: `
@@ -137,9 +145,9 @@ test(
             const css = getComputedStyle(el);
             return [css.borderRadius, css.paddingLeft, css.height, css.lineHeight];
           });
-        const reference = await style(child.getByRole('button', { name: 'View', exact: true }));
+        const reference = await style(control);
         await expect.poll(() => style(toggle), { timeout: 1500 }).toEqual(reference);
-        expect(await style(child.getByTestId('desktop-fullscreen-keys'))).toEqual(reference);
+
         const denied = async () => {
           await child.evaluate(() => {
             const button = document.createElement('button');
@@ -164,52 +172,69 @@ test(
           expect(await child.evaluate(() => !!document.fullscreenElement)).toBe(false);
           await child.locator('#deny').evaluate((button) => button.remove());
         };
+        const checkFull = async (value) => {
+          await expect(toggle).toHaveAttribute('aria-pressed', String(value));
+          await expect.poll(() => child.evaluate(() => !!document.fullscreenElement)).toBe(value);
+        };
         await toggle.evaluate((el) => el.click());
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await checkFull(false);
+        await control.evaluate((el) => (el.disabled = true));
         await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await checkFull(true);
+        await expect(control).toBeDisabled();
+        await expect(child.locator('canvas')).not.toBeFocused();
+        await control.evaluate((el) => (el.disabled = false));
+        // The user may already have moved focus elsewhere when the next frame renders.
+        await control.evaluate((el) =>
+          el.addEventListener('click', () => document.querySelector('textarea').focus(), {
+            once: true
+          })
+        );
+        await control.click();
+        await child.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(() => resolve()))
+        );
+        await expect(child.locator('textarea')).toBeFocused({ timeout: 1000 });
+        await view.click();
+        await control.evaluate((el) => el.click());
+        await expect(child.locator('canvas')).not.toBeFocused();
+        await view.click();
+        await control.click();
         await expect(child.locator('canvas')).toBeFocused();
         expect(await style(toggle)).toEqual(reference);
-        await child.evaluate(() => history.pushState(null, '', '#changed'));
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false', { timeout: 1500 });
-        await child.evaluate(() =>
-          history.replaceState(null, '', location.pathname + location.search)
-        );
-        await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
         await child.keyboard.press('Control+Alt+Shift');
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await child.getByTestId('desktop-fullscreen-keys').click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-        expect(await child.evaluate(() => !!document.fullscreenElement)).toBe(true);
+        await expect(control).toBeVisible();
+        await checkFull(true);
         await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await expect.poll(() => child.evaluate(() => !!document.fullscreenElement)).toBe(false);
-        await child.getByTestId('desktop-fullscreen-keys').click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await checkFull(false);
+        await control.click();
+        await expect(child.locator('canvas')).toBeFocused();
+        await toggle.click();
+        await checkFull(true);
+        await expect(child.locator('canvas')).toBeFocused();
         await child.evaluate(() => document.exitFullscreen());
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await checkFull(false);
+        await expect(view).toBeVisible();
         await child.locator('textarea').focus();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await child.getByTestId('desktop-fullscreen-keys').click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await expect(child.locator('textarea')).toBeFocused();
+        await child.locator('canvas').click();
+        await expect(child.locator('canvas')).toBeFocused();
+        await toggle.click();
+        await checkFull(true);
+        await view.click();
+        await checkFull(true);
+        await control.click();
         await child.evaluate(() => history.pushState(null, '', '?other=1'));
         await expect(toggle).toHaveCount(0);
         await expect.poll(() => child.evaluate(() => !!document.fullscreenElement)).toBe(false);
         await child.evaluate(() => history.back());
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        await checkFull(false);
+        await expect(control).toBeVisible();
+        await control.click();
         await child.locator('canvas').evaluate((canvas) => canvas.replaceWith(canvas.cloneNode()));
-        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-        await toggle.click();
-        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-        await child
-          .locator('.remote-desktop-target')
-          .evaluate((el) => el.classList.remove('is-interactive'));
-        await expect(toggle).toHaveCount(0);
+        await expect(child.locator('canvas')).not.toBeFocused();
+        await view.click();
+        await checkFull(false);
         await denied();
       }
       if (query === file && name === 'mar-file-preview') {

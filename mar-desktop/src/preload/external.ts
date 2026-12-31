@@ -14,7 +14,7 @@ if (process.isMainFrame) {
       () =>
         installRemoteKeyboard(
           () => clipboardPage(server, location.href) === 'remote',
-          (active, full) => ipcRenderer.invoke('desktop:remote-keyboard', active, full),
+          (action) => ipcRenderer.invoke('desktop:remote-keyboard', action),
           (listener) => ipcRenderer.on('desktop:remote-navigation', listener)
         ),
       { once: true }

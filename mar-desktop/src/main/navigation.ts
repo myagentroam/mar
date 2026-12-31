@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { dialog, shell, type Session, type BrowserWindow, type WebContents } from 'electron';
+import { dialog, shell, type Session, BrowserWindow, type WebContents } from 'electron';
 import {
   clipboardPage,
   browserDocument,
@@ -51,10 +51,11 @@ export function showAfterPaint(win: BrowserWindow, web: WebContents) {
 type ClipboardRole = NonNullable<ReturnType<typeof clipboardPage>>;
 const consoleWindows = new WeakMap<WebContents, ClipboardRole>();
 // Grants are scoped to the remote document, not the persistent server partition.
-const keyboardDocuments = new WeakMap<WebContents, { url: string; fullscreen: boolean }>();
+const fullscreenRequests = new WeakMap<WebContents, string>();
+const keyboardDocuments = new WeakMap<WebContents, string>();
 export function remoteKeyboardActive(web: WebContents) {
   const grant = keyboardDocuments.get(web);
-  return !!grant && grant.url === web.getURL() && web.isFocused();
+  return !!grant && grant === web.getURL() && web.isFocused();
 }
 const fileWindow = (name: string) => /^mar-(?:chat-)?file-preview(?:$|:)/.test(name);
 
@@ -175,6 +176,7 @@ export function guardNavigation(
     const remote = win.webContents;
     if (consoleWindows.get(remote) === 'remote') {
       const revoke = () => {
+        fullscreenRequests.delete(remote);
         if (keyboardDocuments.delete(remote)) keyboardChanged?.(false);
       };
       win.once('closed', revoke);
@@ -188,21 +190,31 @@ export function guardNavigation(
         remote.send('desktop:remote-navigation');
       });
       remote.on('render-process-gone', revoke);
-      remote.ipc.handle('desktop:remote-keyboard', (event, active, fullscreen) => {
+      remote.ipc.handle('desktop:remote-keyboard', (event, action) => {
         const frame = event.senderFrame;
         if (!frame || frame !== remote.mainFrame) return false;
-        revoke();
-        if (active === false) return true;
+        if (action === 'cancel-fullscreen') {
+          fullscreenRequests.delete(remote);
+          return true;
+        }
+        if (action === 'release') {
+          if (keyboardDocuments.delete(remote)) keyboardChanged?.(false);
+          return true;
+        }
         if (
-          active !== true ||
           !win.isFocused() ||
           !remote.isFocused() ||
           frame.url !== remote.getURL() ||
           clipboardPage(address, frame.url) !== 'remote'
         )
           return false;
-        keyboardDocuments.set(remote, { url: frame.url, fullscreen: fullscreen === true });
-        keyboardChanged?.(true);
+        if (action === 'fullscreen') {
+          fullscreenRequests.set(remote, frame.url);
+          return true;
+        }
+        if (action !== 'control') return false;
+        if (!keyboardDocuments.has(remote)) keyboardChanged?.(true);
+        keyboardDocuments.set(remote, frame.url);
         return true;
       });
     }
@@ -247,17 +259,17 @@ export function permissions(
       clipboardPage(address, details.requestingUrl) === role
     );
   }
-  function keyboardAllowed(
-    wc: WebContents | null,
+  // A full-screen gesture never grants keyboard access to a view-only session.
+  function remoteAllowed(
+    wc: WebContents,
+    permission: 'fullscreen' | 'keyboardLock',
     details: { isMainFrame: boolean; requestingUrl?: string }
   ) {
-    return (
-      !!wc &&
-      keyboardDocuments.get(wc)?.fullscreen === true &&
-      clipboardAllowed(wc, details) &&
-      details.requestingUrl === wc.getURL() &&
-      remoteKeyboardActive(wc)
-    );
+    if (!clipboardAllowed(wc, details) || details.requestingUrl !== wc.getURL() || !wc.isFocused())
+      return false;
+    return permission === 'fullscreen'
+      ? fullscreenRequests.get(wc) === wc.getURL()
+      : remoteKeyboardActive(wc) && !!BrowserWindow.fromWebContents(wc)?.isFullScreen();
   }
   session.setPermissionCheckHandler((wc, permission, origin, details) => {
     if (
@@ -268,7 +280,7 @@ export function permissions(
       return (
         URL.canParse(origin) &&
         new URL(origin).origin === server.origin &&
-        keyboardAllowed(wc, details)
+        remoteAllowed(wc, permission, details)
       );
     if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
       return (
@@ -293,8 +305,11 @@ export function permissions(
     if (
       (permission === 'fullscreen' || permission === 'keyboardLock') &&
       consoleWindows.get(wc) === 'remote'
-    )
-      return reply(keyboardAllowed(wc, details));
+    ) {
+      const granted = remoteAllowed(wc, permission, details);
+      if (permission === 'fullscreen') fullscreenRequests.delete(wc);
+      return reply(granted);
+    }
     if (permission === 'clipboard-read' || permission === 'clipboard-sanitized-write')
       return reply(clipboardAllowed(wc, details));
     if (

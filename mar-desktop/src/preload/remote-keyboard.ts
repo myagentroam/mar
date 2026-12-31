@@ -1,26 +1,15 @@
 import { styleLike } from './scoped-style.ts';
 
 const labels = {
-  'zh-CN': {
-    start: '键盘直通',
-    full: '全屏直通',
-    stop: '退出直通',
-    exit: 'Ctrl+Alt+Shift 退出',
-    failed: '直通不可用，请使用特殊按键。'
-  },
-  'en-US': {
-    start: 'Keyboard passthrough',
-    full: 'Full-screen passthrough',
-    stop: 'Stop passthrough',
-    exit: 'Ctrl+Alt+Shift to exit',
-    failed: 'Passthrough unavailable. Use Special keys.'
-  }
+  'zh-CN': { enter: '全屏', exit: '退出全屏', failed: '无法进入全屏' },
+  'en-US': { enter: 'Full screen', exit: 'Exit full screen', failed: 'Full screen unavailable' }
 };
 
-// Only the isolated preload owns the switches. Physical key events still belong to noVNC.
+// The Console owns VIEW/CONTROL. Only a trusted control gesture may start routing;
+// full screen is a separate display choice and never changes the input mode.
 export function installRemoteKeyboard(
   allowed: () => boolean,
-  setActive: (active: boolean, full: boolean) => Promise<boolean>,
+  request: (action: 'control' | 'release' | 'fullscreen' | 'cancel-fullscreen') => Promise<boolean>,
   onNavigation: (listener: () => void) => void
 ) {
   const keyboard = (
@@ -29,157 +18,205 @@ export function installRemoteKeyboard(
   const group = document.createElement('div');
   group.className = 'remote-desktop-input-actions';
   group.dataset.marKeyboard = '';
-  group.style.cssText =
-    'flex-wrap:wrap;font-size:var(--mar-font-size-detail);color:var(--mar-text-secondary)';
-  const button = (id: string) => {
-    const el = document.createElement('button');
-    el.type = 'button';
-    el.className = 'mar-ui-button mar-ui-button--default';
-    el.dataset.testid = id;
-    el.style.marginLeft = '0';
-    const label = document.createElement('span');
-    label.className = 'mar-ui-button__label';
-    el.append(label);
-    group.append(el);
-    return { el, label };
-  };
-  const toggle = button('desktop-passthrough');
-  const full = button('desktop-fullscreen-keys');
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'mar-ui-button mar-ui-button--default';
+  button.dataset.testid = 'desktop-fullscreen';
+  const label = document.createElement('span');
+  label.className = 'mar-ui-button__label';
+  button.append(label);
   const status = document.createElement('span');
   status.setAttribute('role', 'status');
-  group.append(status);
-  let session:
-    { canvas: HTMLCanvasElement; full: boolean; ready: boolean; timer: number } | undefined;
+  group.append(button, status);
+  const page = () => document.querySelector('.remote-desktop-page');
+  const full = () => document.fullscreenElement === document.documentElement;
+  let canvas: HTMLCanvasElement | undefined;
+  let pending = 0;
   let failed = false;
   function draw() {
     const words = document.documentElement.lang.startsWith('zh')
       ? labels['zh-CN']
       : labels['en-US'];
-    const text = (el: HTMLElement, value: string) => {
-      if (el.textContent !== value) el.textContent = value;
-    };
-    text(toggle.label, session ? words.stop : words.start);
-    text(full.label, words.full);
-    toggle.el.setAttribute('aria-pressed', String(!!session?.ready));
-    full.el.style.display = session || !keyboard?.lock || !document.fullscreenEnabled ? 'none' : '';
-    text(status, session ? words.exit : failed ? words.failed : '');
-    status.hidden = !status.textContent;
+    const text = full() ? words.exit : words.enter;
+    if (label.textContent !== text) label.textContent = text;
+    button.setAttribute('aria-pressed', String(full()));
+    const message = failed ? words.failed : '';
+    if (status.textContent !== message) status.textContent = message;
+    status.hidden = !failed;
   }
-  function stop(error = false) {
-    const old = session;
-    if (!old) return;
-    session = undefined;
-    clearTimeout(old.timer);
-    failed = error;
-    old.canvas.removeEventListener('blur', onBlur);
-    void setActive(false, false).catch(() => {});
-    if (old.full) {
-      keyboard?.unlock();
-      if (document.fullscreenElement === document.documentElement)
-        void document.exitFullscreen().catch(() => {});
+  let focusRequest = 0;
+  let routingRevision = 0;
+  let granted = false;
+  function updateLock() {
+    if (!keyboard?.lock) return;
+    if (!granted || !full()) {
+      keyboard.unlock();
+      return;
     }
-    // Focus loss also drains any keys held by the current RFB client.
-    if (document.activeElement === old.canvas) old.canvas.blur();
-    draw();
+    // A delayed lock completion must not leave a view-only window capturing keys.
+    void keyboard
+      .lock()
+      .then(() => {
+        if (!granted || !full()) keyboard.unlock();
+      })
+      .catch(() => {});
   }
-  function onBlur() {
-    stop();
+  function release() {
+    cancelAnimationFrame(focusRequest);
+    focusRequest = 0;
+    if (!canvas) return;
+    canvas.removeEventListener('blur', release);
+    canvas = undefined;
+    routingRevision++;
+    granted = false;
+    updateLock();
+    void request('release').catch(() => {});
   }
-  function control() {
-    if (!allowed() || document.hidden) return;
-    const page = document.querySelector('.remote-desktop-page');
-    const actions = page?.querySelector(
-      '.remote-desktop-toolbar .remote-desktop-input-actions:not([data-mar-keyboard])'
-    );
-    const canvas = page?.querySelector<HTMLCanvasElement>(
-      '.remote-desktop-target.is-interactive canvas'
-    );
-    if (canvas && actions?.parentElement && actions.querySelector('button:not(:disabled)'))
-      return { actions, canvas };
+  function viewOnly() {
+    release();
+    page()?.querySelector<HTMLButtonElement>('[data-testid="desktop-view"]')?.click();
+  }
+  function route(target: HTMLCanvasElement) {
+    if (
+      !allowed() ||
+      document.hidden ||
+      !document.hasFocus() ||
+      !target.closest('.remote-desktop-target.is-interactive')
+    )
+      return;
+    target.focus({ preventScroll: true });
+    if (target !== document.activeElement || target === canvas) return;
+    release();
+    const revision = ++routingRevision;
+    canvas = target;
+    target.addEventListener('blur', release);
+    void request('control')
+      .then((accepted) => {
+        if (revision !== routingRevision) return;
+        if (!accepted) {
+          release();
+          return;
+        }
+        granted = true;
+        updateLock();
+      })
+      .catch(() => {
+        if (revision === routingRevision) release();
+      });
+  }
+  function cancelPending() {
+    if (!pending) return;
+    clearTimeout(pending);
+    pending = 0;
+    void request('cancel-fullscreen').catch(() => {});
+  }
+  function reset() {
+    cancelPending();
+    viewOnly();
+    failed = false;
+    if (full()) void document.exitFullscreen().catch(() => {});
   }
   function sync() {
-    const current = control();
-    if (session && current?.canvas !== session.canvas) stop();
-    if (!current) {
+    const root = allowed() ? page() : null;
+    const actions = root?.querySelector(
+      '.remote-desktop-toolbar .remote-desktop-input-actions:not([data-mar-keyboard])'
+    );
+    const target = root?.querySelector<HTMLCanvasElement>('.remote-desktop-target canvas');
+    if (canvas && (canvas !== target || !canvas.closest('.is-interactive'))) release();
+    if (!actions || !target || !root?.querySelector('.remote-desktop-mode')) {
+      if (group.isConnected || pending || full()) reset();
       group.remove();
-      failed = false;
       return;
     }
-    if (group.nextElementSibling !== current.actions) {
-      // Match the loaded Console version without copying button state or event handlers.
-      styleLike(group, current.actions);
-      const template = current.actions.querySelector('button.mar-ui-button--default');
-      const label = template?.querySelector('.mar-ui-button__label') ?? null;
-      for (const action of [toggle, full]) {
-        styleLike(action.el, template);
-        styleLike(action.label, label);
-      }
-      current.actions.before(group);
+    if (group.nextElementSibling !== actions) {
+      const template = actions.querySelector('button.mar-ui-button--default');
+      styleLike(group, actions);
+      styleLike(button, template);
+      styleLike(label, template?.querySelector('.mar-ui-button__label') ?? null);
+      actions.before(group);
     }
     draw();
   }
-  async function start(event: MouseEvent, fullscreen: boolean) {
-    if (!event.isTrusted || !document.hasFocus()) return;
-    if (session) {
-      stop();
+  // Vue updates the interactive canvas after its click handler has run.
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (!event.isTrusted || !(event.target instanceof Element) || !allowed()) return;
+      const trigger = event.target.closest(
+        '[data-testid="desktop-control"],[data-testid="desktop-control-prompt"]'
+      );
+      if (!trigger || !page()?.contains(trigger)) return;
+      const target = page()?.querySelector<HTMLCanvasElement>('.remote-desktop-target canvas');
+      if (!target) return;
+      cancelAnimationFrame(focusRequest);
+      focusRequest = requestAnimationFrame(() => {
+        focusRequest = 0;
+        // Vue can remove the trigger. Never steal a newer local input focus.
+        const focus = document.activeElement;
+        if (
+          target.isConnected &&
+          (focus === trigger || focus === document.body || focus === target)
+        )
+          route(target);
+      });
+    },
+    true
+  );
+  window.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (
+        event.isTrusted &&
+        event.target instanceof HTMLCanvasElement &&
+        page()?.contains(event.target)
+      )
+        route(event.target);
+    },
+    true
+  );
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', async (event) => {
+    if (!event.isTrusted || !allowed() || !document.hasFocus() || pending) return;
+    if (full()) {
+      await document.exitFullscreen().catch(() => {});
       return;
     }
-    const canvas = control()?.canvas;
-    if (!canvas || !group.isConnected || document.fullscreenElement) return;
-    canvas.focus({ preventScroll: true });
-    if (document.activeElement !== canvas) return;
-    const attempt = {
-      canvas,
-      full: fullscreen,
-      ready: false,
-      timer: window.setTimeout(() => stop(true), 5000)
-    };
-    session = attempt;
-    canvas.addEventListener('blur', onBlur);
-    draw();
+    const token = window.setTimeout(() => {
+      cancelPending();
+      failed = true;
+      draw();
+    }, 5000);
+    pending = token;
     try {
-      const granted = await setActive(true, fullscreen);
-      if (session !== attempt) return;
-      if (!granted) {
-        stop(true);
+      const granted = await request('fullscreen');
+      if (pending !== token) return;
+      if (!granted) throw Error('Unavailable');
+      await document.documentElement.requestFullscreen();
+      if (pending !== token) {
+        if (!pending && full()) await document.exitFullscreen();
         return;
       }
-      if (fullscreen) {
-        if (!keyboard?.lock) {
-          stop(true);
-          return;
-        }
-        await document.documentElement.requestFullscreen();
-        if (session !== attempt) {
-          if (!session?.full && document.fullscreenElement) await document.exitFullscreen();
-          return;
-        }
-        await keyboard.lock();
-        if (session !== attempt) {
-          if (!session?.full) keyboard.unlock();
-          return;
-        }
-        if (!document.fullscreenElement) {
-          stop(true);
-          return;
-        }
-      }
-      clearTimeout(attempt.timer);
-      attempt.ready = true;
-      draw();
+      failed = false;
     } catch {
-      if (session === attempt) stop(true);
+      if (pending === token) failed = true;
+    } finally {
+      if (pending === token) {
+        cancelPending();
+        draw();
+      }
     }
-  }
-  toggle.el.addEventListener('mousedown', (event) => event.preventDefault());
-  toggle.el.addEventListener('click', (event) => void start(event, false));
-  full.el.addEventListener('click', (event) => void start(event, true));
+  });
+  document.addEventListener('fullscreenchange', () => {
+    updateLock();
+    draw();
+  });
   window.addEventListener(
     'keydown',
     (event) => {
       if (
-        session &&
         event.isTrusted &&
+        allowed() &&
+        page()?.querySelector('.remote-desktop-target.is-interactive') &&
         event.ctrlKey &&
         event.altKey &&
         event.shiftKey &&
@@ -187,26 +224,28 @@ export function installRemoteKeyboard(
       ) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        stop();
+        viewOnly();
       }
     },
     true
   );
-  window.addEventListener('blur', onBlur);
-  window.addEventListener('pagehide', onBlur);
-  // A same-document navigation revokes the host grant without unloading the preload.
+  window.addEventListener('blur', () => {
+    cancelPending();
+    release();
+  });
+  window.addEventListener('pagehide', reset);
   onNavigation(() => {
-    stop();
+    reset();
     sync();
   });
-  document.addEventListener('fullscreenchange', () => {
-    if (session?.full && !document.fullscreenElement) stop();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) reset();
+    else sync();
   });
-  document.addEventListener('visibilitychange', sync);
   new MutationObserver(sync).observe(document.documentElement, {
     subtree: true,
     childList: true,
-    attributeFilter: ['lang', 'class', 'disabled']
+    attributeFilter: ['lang', 'class']
   });
   sync();
 }

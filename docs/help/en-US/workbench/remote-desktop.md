@@ -1,6 +1,6 @@
 ---
 title: View a Node Remote Desktop
-lastUpdated: 2026-12-29
+lastUpdated: 2026-12-31
 ---
 
 # View a Node Remote Desktop
@@ -41,9 +41,9 @@ Select **Control desktop**, focus the target window on the remote desktop, then 
 
 ## Keyboard passthrough in MAR Desktop
 
-While controlling the desktop, select **Keyboard passthrough** to focus the picture and send Alt to the remote desktop instead of opening the local app menu. If available, **Full-screen passthrough** also requests full screen and keyboard lock. Windows can still handle shortcuts such as **Alt+Tab** and **Win+R** locally. Use **Special keys** for these shortcuts or if passthrough is unavailable.
+Select **Control desktop** to send mouse and keyboard input together. If you move focus to the toolbar, click the remote picture to resume keyboard input. Select **View only** or press **Ctrl+Alt+Shift** to release control without leaving full screen.
 
-Select **Stop passthrough** or press **Ctrl+Alt+Shift** to exit. Leaving full screen, moving focus away from the picture, or stopping control also ends passthrough. If you switch windows, select **Control desktop** again before enabling passthrough.
+Use **Full screen** or **Exit full screen** in either mode. Neither changes who controls the desktop. In full screen, MAR Desktop tries to capture more shortcuts while you control the desktop. Windows may still handle **Alt+Tab** or **Win+R** locally. Use **Special keys** to send these shortcuts.
 
 ## Troubleshooting
 
