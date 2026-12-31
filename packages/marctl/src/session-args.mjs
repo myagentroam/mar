@@ -1,87 +1,18 @@
+import {
+  clientMessageIdSchema,
+  workReasonSchema,
+  runnerNameSchema,
+  workListFields,
+  workWaitFields,
+  workStartFields,
+  workWaitMsSchema,
+  workModelNameSchema
+} from '@myagentroam/protocol/work-input';
 import { parseArgs } from 'node:util';
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
-import { sessionTarget } from './session-target.mjs';
+import { commands, workTarget } from './session-commands.mjs';
 
-const messageOptions = ['message', 'message-file'];
-const dispatchOptions = [...messageOptions, 'client-message-id', 'request-id'];
-export const workTarget = ['node', 'workspace'];
-const commands = {
-  list: ['scope', 'query', 'limit', 'cursor', 'all'],
-  view: ['questions'],
-  stop: ['run'],
-  'goal.get': [],
-  'goal.set': messageOptions,
-  'goal.clear': [],
-  'approval.decide': ['run', 'approval', 'decision'],
-  'approval.show': ['run', 'approval'],
-  'question.answer': ['run', 'question', ...messageOptions],
-  current: [],
-  graph: ['limit'],
-  show: [],
-  history: [
-    'cursor',
-    'message-ref',
-    'page',
-    'turn',
-    'input',
-    'limit',
-    'segment-id',
-    'item-id',
-    'query'
-  ],
-  start: [
-    'runner',
-    'model-id',
-    'effort',
-    'title',
-    ...dispatchOptions,
-    'wake',
-    'reason',
-    'relation',
-    'parent',
-    'goal',
-    'clear-goal'
-  ],
-  config: ['model-id', 'effort'],
-  rename: ['title'],
-  'prompt.get': [],
-  'prompt.set': ['message', 'message-file'],
-  'prompt.clear': [],
-  'schedule.list': ['cursor', 'limit', 'session'],
-  'schedule.get': ['task'],
-  'schedule.runs': ['task', 'page'],
-  'schedule.create': [
-    'name',
-    'triggers-file',
-    'session',
-    'runner',
-    'model-id',
-    'effort',
-    'message',
-    'message-file'
-  ],
-  'schedule.update': [
-    'task',
-    'name',
-    'triggers-file',
-    'message',
-    'message-file',
-    'expected-revision'
-  ],
-  send: [
-    ...dispatchOptions,
-    'steer',
-    'queue',
-    'wake',
-    'reason',
-    'goal',
-    'clear-goal',
-    'approval',
-    'decision'
-  ],
-  wait: ['timeout', 'wait-for', 'mode', 'agent', 'run', 'until']
-};
 function sessionArguments(input, invalid) {
   let action = input.shift();
   if (!action || action.includes('.')) throw invalid();
@@ -90,15 +21,15 @@ function sessionArguments(input, invalid) {
     action += '.' + input.shift();
   if (!Object.hasOwn(commands, action)) throw invalid();
   const args = { action };
-  const session = sessionTarget[action] !== 'workspace';
+  const session = commands[action].target !== 'workspace';
   if (session && input[0] && !input[0].startsWith('-')) {
     const value = input.shift();
     if (value.length > 512) throw invalid();
     args[action === 'search' ? 'query' : 'sessionId'] = value;
   }
-  const options = [...commands[action], ...workTarget, ...(session ? ['session'] : [])];
+  const options = [...commands[action].options, ...workTarget, ...(session ? ['session'] : [])];
   readOptions(input, args, options, invalid);
-  if (sessionTarget[action] === 'explicit' && !args.sessionId)
+  if (commands[action].target === 'explicit' && !args.sessionId)
     throw invalid(undefined, 'Supply a Session ID after the action or use --session ID.');
   return { args, options };
 }
@@ -219,6 +150,11 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     return { command: 'agents', help: true };
   const { args } = sessionArguments([...argv], invalid);
   args.command = 'agents';
+  if (
+    args.clientMessageId !== undefined &&
+    !clientMessageIdSchema.safeParse(args.clientMessageId).success
+  )
+    throw invalid(undefined, 'Provide a valid nonblank client message ID.');
   const { action } = args;
   if (args.nodeId !== undefined || args.workspaceId !== undefined) {
     if (!args.nodeId || !args.workspaceId)
@@ -239,7 +175,7 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
         code: 'MARCTL_SESSION_INPUT_INVALID'
       });
     if (action === 'current' || args.current) throw invalid();
-    if (sessionTarget[action] === 'current' && !args.sessionId)
+    if (commands[action].target === 'current' && !args.sessionId)
       throw invalid(
         undefined,
         'An explicit target has no current Session. Supply a positional ID or --session ID.'
@@ -336,10 +272,7 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
     throw new MarctlError('Provide exactly one message: -m TEXT, --message-file PATH or --stdin.', {
       code: 'MARCTL_SESSION_INPUT_INVALID'
     });
-  if (
-    args.runner !== undefined &&
-    !['mar-agent', 'codex', 'claude-code', 'opencode'].includes(args.runner)
-  )
+  if (args.runner !== undefined && !runnerNameSchema.safeParse(args.runner).success)
     throw invalid();
   if (action === 'wait' && args.sessionId && args.agentIds?.length) throw invalid();
   if (
@@ -361,9 +294,9 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       args.waitFor !== undefined)
   )
     throw invalid();
-  if (args.waitFor !== undefined && !['message', 'completion'].includes(args.waitFor))
+  if (args.waitFor !== undefined && !workWaitFields.waitFor.safeParse(args.waitFor).success)
     throw invalid();
-  if (args.mode !== undefined && !['any', 'all'].includes(args.mode)) throw invalid();
+  if (args.mode !== undefined && !workWaitFields.mode.safeParse(args.mode).success) throw invalid();
   if (args.scope !== undefined && !['tree', 'active'].includes(args.scope)) throw invalid();
   if (
     action === 'approval.decide' &&
@@ -374,16 +307,22 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
       'Approval decisions require --run, --approval and --decision approve|reject.'
     );
   if (action === 'rename' && args.title !== undefined) args.title = args.title.trim();
-  if (args.title !== undefined && args.title.length > 160) throw invalid();
+  if (args.title !== undefined && !workStartFields.title.safeParse(args.title).success)
+    throw invalid();
   const scheduleTarget = action === 'schedule.create';
   if (
     args.modelId !== undefined &&
-    (!args.modelId.trim() || args.modelId.length > (scheduleTarget ? 256 : 120))
+    (!args.modelId.trim() ||
+      (scheduleTarget
+        ? args.modelId.length > 256
+        : !workModelNameSchema.safeParse(args.modelId).success))
   )
     throw invalid();
   if (
     args.effort !== undefined &&
-    (scheduleTarget ? !args.effort.trim() || args.effort.length > 32 : args.effort.length > 120)
+    (scheduleTarget
+      ? !args.effort.trim() || args.effort.length > 32
+      : !workStartFields.effort.safeParse(args.effort).success)
   )
     throw invalid();
   if (action === 'config' && args.modelId === undefined && args.effort === undefined)
@@ -422,7 +361,12 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
         args.messageFile === undefined))
   )
     throw invalid();
-  if (action === 'list' && args.query !== undefined && args.query.length > 160) throw invalid();
+  if (
+    action === 'list' &&
+    args.query !== undefined &&
+    !workListFields.query.safeParse(args.query).success
+  )
+    throw invalid();
   if (args.parentSessionId !== undefined && args.parentSessionId.length > 512) throw invalid();
   if (
     (args.relation !== undefined && !['child', 'peer'].includes(args.relation)) ||
@@ -522,10 +466,15 @@ export function readOptions(input, args, options, invalid, explicit = false) {
     } else if (action === 'history' && name === 'query') {
       args.query = historyQuery(value);
       if (args.query === undefined) throw invalid();
+    } else if (name === 'reason') {
+      const reason = workReasonSchema.safeParse(value);
+      if (!reason.success) throw invalid();
+      args[key] = reason.data;
     } else if (name === 'timeout') {
       const match = /^(0|[1-9][0-9]*)(ms|s|m)$/u.exec(value);
       const ms = match === null ? 0 : Number(match[1]) * { ms: 1, s: 1000, m: 60000 }[match[2]];
-      if (match === null || !Number.isSafeInteger(ms) || ms > 300000) throw invalid();
+      if (match === null || !Number.isSafeInteger(ms) || !workWaitMsSchema.safeParse(ms).success)
+        throw invalid();
       args[key] = ms;
     } else args[key] = value;
   }

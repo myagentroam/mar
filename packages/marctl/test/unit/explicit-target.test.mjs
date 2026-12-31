@@ -256,6 +256,11 @@ test('hosted writes retain the message ID on invalid relay responses without rep
       ? `\\\\.\\pipe\\marctl-${crypto.randomUUID()}`
       : join(dir, 'r.sock');
   const cases = [
+    [
+      JSON.stringify({ agentId: 'S', message: { status: 'unknown', code: 'AGENT_SEND_FAILED' } }),
+      6,
+      null
+    ],
     [null, 6, 'MARCTL_OUTCOME_UNKNOWN'],
     ['bad response', 6, 'MARCTL_OUTCOME_UNKNOWN'],
     ['{}', 6, 'MARCTL_OUTCOME_UNKNOWN'],
@@ -268,9 +273,9 @@ test('hosted writes retain the message ID on invalid relay responses without rep
   let calls = 0;
   const server = createServer((req, res) => {
     req.resume();
-    const body = cases[calls++]?.[0];
+    const [body, , code] = cases[calls++];
     if (body === null) res.destroy();
-    else res.writeHead(400).end(body);
+    else res.writeHead(code === null ? 200 : 400).end(body);
   });
   t.after(async () => {
     server.close();
@@ -302,10 +307,101 @@ test('hosted writes retain the message ID on invalid relay responses without rep
     const [exit] = await once(child, 'close');
     assert.equal(exit, status, diagnostic);
     assert.equal(diagnostic, '');
+    if (code === null) {
+      assert.deepEqual(JSON.parse(output), {
+        agentId: 'S',
+        message: { status: 'unknown', code: 'AGENT_SEND_FAILED' },
+        clientMessageId: 'known'
+      });
+      continue;
+    }
     const { error } = JSON.parse(output);
     assert.equal(error.code, code);
     assert.equal(error.clientMessageId, 'known');
     assert.equal(output.includes('bad response'), false);
   }
   assert.equal(calls, cases.length);
+});
+
+test('the same opaque input key survives dispatch, wake and exact history', async () => {
+  for (const size of [128, 161, 512, 513]) {
+    const id = 'k'.repeat(size);
+    for (const current of [true, false])
+      for (const args of [
+        ['start', '--runner', 'codex', '--client-message-id', id, '-m', 'task'],
+        ['start', '--runner', 'codex', '--wake', '--client-message-id', id, '-m', 'task'],
+        ['send', 's', '--queue', '--request-id', id, '-m', 'task'],
+        ['send', 's', '--queue', '--wake', '--client-message-id', id, '-m', 'task'],
+        ['history', 's', '--input', id]
+      ]) {
+        const argv = ['agents', ...args, ...target];
+        if (size > 512)
+          assert.throws(() => parseArgs(argv, undefined, { currentWorkspace: current }), {
+            code: 'MARCTL_SESSION_INPUT_INVALID'
+          });
+        else {
+          const { command } = await wire(argv, current);
+          assert.equal((command.input ?? command).clientMessageId, id);
+        }
+      }
+  }
+});
+
+test('unknown network writes retain completed steps and exit uncertain without replay', async () => {
+  const { main } = await import('../../src/cli.mjs');
+  for (const [action, field, status, expected] of [
+    ['send', 'message', 'unknown', 6],
+    ['stop', 'cancel', 'unknown', 6],
+    ['send', 'message', 'accepted', 0]
+  ]) {
+    const receipt = { agentId: 'S', goal: { status: 'cleared' }, [field]: { status } };
+    let output = '',
+      calls = 0;
+    const exit = await main(
+      [
+        'agents',
+        action,
+        'S',
+        ...target,
+        ...(action === 'send' ? ['--client-message-id', 'known', '-m', 'task'] : []),
+        '--json'
+      ],
+      {
+        stdout: {
+          write(text) {
+            output += text;
+          }
+        },
+        client: {
+          sessionCommand: async () => {
+            calls++;
+            return receipt;
+          }
+        }
+      }
+    );
+    assert.equal(exit, expected);
+    assert.equal(calls, 1);
+    assert.deepEqual(JSON.parse(output), {
+      ...receipt,
+      ...(action === 'send' ? { clientMessageId: 'known' } : {})
+    });
+  }
+});
+
+test('watch reasons use the same trimmed boundary for subscriptions and dispatch', () => {
+  for (const argv of [
+    ['subscribe', '--session', 'S', '--turn', 'T'],
+    ['agents', 'start', '--runner', 'codex', '--wake', '-m', 'task'],
+    ['agents', 'send', 'S', '--queue', '--wake', '-m', 'task']
+  ]) {
+    for (const currentWorkspace of [true, false]) {
+      const parse = (reason) =>
+        parseArgs([...argv, ...target, '--reason', reason], undefined, { currentWorkspace });
+      const reason = 'x'.repeat(512);
+      assert.equal(parse(' ' + reason + ' ').reason, reason);
+      for (const invalid of ['  ', reason + 'x'])
+        assert.throws(() => parse(invalid), { code: 'MARCTL_SESSION_INPUT_INVALID' });
+    }
+  }
 });

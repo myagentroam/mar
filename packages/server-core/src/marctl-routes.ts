@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
-import { openCliTerminal } from './cli-terminal.js';
-export { openCliTerminal };
+import { openCliTerminal, createNodeAccess, type TerminalTicketIssuer } from './cli-terminal.js';
+export { openCliTerminal, createNodeAccess };
 import { terminalCopySchema } from '@myagentroam/protocol';
 import { isAllowedOrigin } from './auth.js';
 import { sendError } from './http-errors.js';
@@ -25,51 +25,34 @@ interface OperationalNode {
   readonly lastHeartbeatAt: number | null;
 }
 
-export function registerMarctlRoutes(
-  input: MarctlSessionDependencies & {
-    readonly app: FastifyInstance;
-    readonly userCredentials: MarctlUserCredentials;
-    readonly publicOrigin: string | undefined;
-    readonly searchBackendAvailable?: () => boolean;
-    readonly listNodes: () => Promise<readonly OperationalNode[]>;
-    readonly canUseNode: (userId: number, nodeId: string) => Promise<boolean>;
-    readonly secrets: {
-      resolve(
-        userId: number,
-        nodeId: string
-      ): Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
-    };
-    readonly nodeControl: {
-      requestNode(
-        nodeId: string,
-        operation: string,
-        data: unknown,
-        user: UserNodeAuthorization,
-        timeoutMs?: number,
-        signal?: AbortSignal
-      ): Promise<unknown>;
-      createTerminalTicket(input: {
-        readonly nodeId: string;
-        readonly terminalId: string;
-        readonly user: UserNodeAuthorization;
-        readonly afterSequence?: number;
-        readonly computer?: boolean;
-        readonly delegated?: boolean;
-        readonly cli?: boolean;
-      }): { readonly ticket: string };
-      closeTerminal(nodeId: string, terminalId: string): void;
-      attachWorkbench(socket: WebSocket, user: UserNodeAuthorization): void;
-    };
-    readonly onError?: (reply: FastifyReply, error: unknown) => FastifyReply;
-  }
-): {
-  session: import('./marctl-session-routes.js').RelaySession;
-  openComputer(
-    user: UserNodeAuthorization,
-    nodeId: string,
-    apiVersion: 2 | undefined,
-    delegated: boolean
-  ): Promise<{ terminalId: string; ticket: string }>;
+type RouteOptions = MarctlSessionDependencies & {
+  readonly app: FastifyInstance;
+  readonly userCredentials: MarctlUserCredentials;
+  readonly publicOrigin: string | undefined;
+  readonly searchBackendAvailable?: () => boolean;
+  readonly listNodes: () => Promise<readonly OperationalNode[]>;
+  readonly canUseNode: (userId: number, nodeId: string) => Promise<boolean>;
+  readonly secrets: {
+    resolve(
+      userId: number,
+      nodeId: string
+    ): Readonly<Record<string, string>> | Promise<Readonly<Record<string, string>>>;
+  };
+  readonly nodeControl: TerminalTicketIssuer & {
+    requestNode(
+      nodeId: string,
+      operation: string,
+      data: unknown,
+      user: UserNodeAuthorization,
+      timeoutMs?: number,
+      signal?: AbortSignal
+    ): Promise<unknown>;
+    closeTerminal(nodeId: string, terminalId: string): void;
+    attachWorkbench(socket: WebSocket, user: UserNodeAuthorization): void;
+  };
+  readonly onError?: (reply: FastifyReply, error: unknown) => FastifyReply;
+};
+export function registerMarctlRoutes(input: RouteOptions): {
   attachLive(socket: WebSocket, request: FastifyRequest): void;
 } {
   const { app, userCredentials, nodeControl, publicOrigin } = input;
@@ -85,55 +68,7 @@ export function registerMarctlRoutes(
     if (user === undefined) sendError(reply, 401, 'UNAUTHENTICATED');
     return user;
   };
-  const authorizedNode = async (user: UserNodeAuthorization, nodeId: string) =>
-    (await input.canUseNode(user.userId, nodeId)) &&
-    (await input.listNodes()).some((node) => node.id === nodeId && !node.disabled);
-
-  async function openComputer(
-    user: UserNodeAuthorization,
-    nodeId: string,
-    apiVersion: 2 | undefined,
-    delegated: boolean
-  ) {
-    let terminalId: string | undefined;
-    try {
-      if (!(await authorizedNode(user, nodeId))) throw new Error('RESOURCE_ACCESS_DENIED');
-      const opened = await nodeControl.requestNode(
-        nodeId,
-        'computer.use.open',
-        apiVersion === undefined ? {} : { apiVersion },
-        user
-      );
-      const terminal = (opened as { terminal?: { id?: unknown } } | null)?.terminal;
-      if (typeof terminal?.id !== 'string') throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
-      // v2 clients must not send v2 actions to a v1 (PyAutoGUI) Node. Their
-      // frames cannot be polyfilled, so refuse before a ticket is issued.
-      const openedVersion = (opened as { apiVersion?: unknown } | null)?.apiVersion;
-      if (apiVersion === 2 && openedVersion !== 2) {
-        await nodeControl
-          .requestNode(nodeId, 'terminal.close', { terminalId: terminal.id }, user)
-          .catch(() => undefined);
-        terminalId = undefined;
-        throw new Error('COMPUTER_USE_NODE_VERSION_UNSUPPORTED');
-      }
-      terminalId = terminal.id;
-      const { ticket } = nodeControl.createTerminalTicket({
-        nodeId,
-        terminalId,
-        user,
-        computer: true,
-        cli: true,
-        ...(delegated ? { delegated: true } : {})
-      });
-      return { terminalId, ticket };
-    } catch (error) {
-      if (terminalId !== undefined && user !== undefined && typeof nodeId === 'string')
-        await nodeControl
-          .requestNode(nodeId, 'terminal.close', { terminalId }, user)
-          .catch(() => undefined);
-      throw error;
-    }
-  }
+  const { authorizedNode, openComputer } = createNodeAccess(input);
   // A separate route makes unsupported Servers fail instead of opening an interactive shell.
   app.post<{ Body: { nodeId?: unknown; copy?: unknown } }>(
     '/api/marctl/terminals/copy',
@@ -187,7 +122,7 @@ export function registerMarctlRoutes(
     }
   );
 
-  const session = registerMarctlSessionRoutes({
+  registerMarctlSessionRoutes({
     ...input,
     credentials: userCredentials,
     authorizedNode,
@@ -340,8 +275,6 @@ export function registerMarctlRoutes(
     }
   );
   return {
-    openComputer,
-    session,
     attachLive(socket, request) {
       if (!validOrigin(request)) {
         socket.close(1008, 'ORIGIN_NOT_ALLOWED');

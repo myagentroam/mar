@@ -1,3 +1,4 @@
+import { workContentLimit } from '@myagentroam/protocol/work-input';
 import { randomUUID } from 'node:crypto';
 import { messageContent } from './session-input.mjs';
 import { MarctlError } from './errors.mjs';
@@ -6,8 +7,6 @@ import { MarctlError } from './errors.mjs';
 // targeted execution if necessary. Delivery fallback is owned by the target Node.
 export const messageId = (args) => args.clientMessageId ?? randomUUID();
 export const deliveryIntent = (args) => (args.queue ? 'QUEUE' : 'REPLACE_CURRENT');
-const networkActions = new Set(['start', 'send', 'wait', 'stop', 'list', 'view']);
-
 /** Adapt CLI syntax to the same Node Agent Network command used by native tools. */
 export async function prepareAgentNetworkRequest({ args, stdin, translate, sessionId }) {
   const input = {};
@@ -33,7 +32,7 @@ export async function prepareAgentNetworkRequest({ args, stdin, translate, sessi
     if (args.timeoutMs !== undefined) input.waitMs = args.timeoutMs;
   }
   if (args.message !== undefined || args.messageFile !== undefined)
-    input.content = await messageContent(args, stdin, 100000, translate);
+    input.content = await messageContent(args, stdin, workContentLimit, translate);
   if (args.goal !== undefined) input.goal = { objective: args.goal.trim() };
   if (args.clearGoal) input.goal = { clear: true };
   if (args.action === 'send' && args.approvalId !== undefined)
@@ -42,10 +41,6 @@ export async function prepareAgentNetworkRequest({ args, stdin, translate, sessi
   if (args.action === 'send' && input.content !== undefined)
     input.deliveryIntent = deliveryIntent(args);
   return { action: 'network', command: { operation: args.action, input } };
-}
-
-export function isAgentNetworkAction(action) {
-  return networkActions.has(action);
 }
 
 // Adapt task commands without reimplementing the schedule trigger schema or Node's rules.
@@ -129,10 +124,6 @@ export async function prepareSessionRequest({ args, env, stdin, translate, sessi
     if (args[name] !== undefined) body[name] = args[name];
   if (targeted) body.sessionId = sessionId;
   if (args.action === 'current' && env.MAR_CTL_SESSION_ID) body.sessionId = env.MAR_CTL_SESSION_ID;
-  if (args.action === 'start' && env.MAR_CTL_SESSION_ID)
-    body.parentSessionId = env.MAR_CTL_SESSION_ID;
-  if (['start', 'send'].includes(args.action) && env.MAR_CTL_SESSION_ID)
-    body.sourceSessionId = env.MAR_CTL_SESSION_ID;
   if (args.messageFile !== undefined || args.message !== undefined)
     body.content = await messageContent(
       args,
@@ -143,7 +134,5 @@ export async function prepareSessionRequest({ args, env, stdin, translate, sessi
     );
   if (args.action === 'approval.decide')
     body.decision = args.decision === 'approve' ? 'APPROVED' : 'REJECTED';
-  if (args.action === 'start' || args.action === 'send') body.clientMessageId = messageId(args);
-  if (args.action === 'send') body.deliveryIntent = deliveryIntent(args);
   return Object.freeze(body);
 }

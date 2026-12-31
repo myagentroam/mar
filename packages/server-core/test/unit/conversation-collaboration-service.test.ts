@@ -1,3 +1,4 @@
+import { WorkspaceOperations } from '../../src/workspace-operations.js';
 import { it, expect, vi } from 'vitest';
 import { NodeRequestError } from '../../src/node-request-error.js';
 import { ConversationCollaborationService } from '../../src/conversation-collaboration-service.js';
@@ -18,10 +19,8 @@ function fixture() {
   const directory = {
     wake: vi.fn(),
     inputs: {
-      startSession: vi.fn(),
       submitMessage: vi.fn(),
-      executeCommand: vi.fn(),
-      profileContext: vi.fn()
+      executeCommand: vi.fn()
     },
     openTerminal: vi.fn(),
     nodes: vi.fn(async () => [{ id: 'node', name: 'Home', connected: true, canUseNode: true }]),
@@ -30,14 +29,45 @@ function fixture() {
     canUseWorkspace: vi.fn(async () => true),
     requestNode: vi.fn().mockResolvedValue({ view: 'marctl', session: detail, workspaceId: 'w' })
   };
+  const network = vi.fn();
+  const requestNode = vi.fn(
+    async (
+      ...args: Parameters<
+        import('../../src/workspace-session.js').SessionDependencies['requestNode']
+      >
+    ) => {
+      const [, op, data] = args;
+      if (op === 'agent.network') return network(...args);
+      if (op === 'session.get')
+        return { session: { ...detail, runner: 'codex', id: data.sessionId, workspaceId: 'w' } };
+      return directory.requestNode(...args);
+    }
+  );
+  const work = new WorkspaceOperations({
+    ...directory,
+    sessions: {
+      credentials: { environment: async () => ({}) } as never,
+      secrets: { resolve: async () => ({}) },
+      publicOrigin: undefined,
+      requestNode,
+      canUseWorkspace: directory.canUseWorkspace
+    }
+  });
   return {
-    service: new ConversationCollaborationService({ execute } as never, directory),
+    network,
+    requestNode,
+    work,
+    service: new ConversationCollaborationService(
+      { execute } as never,
+      directory.authorizeConversation,
+      work
+    ),
     execute,
     directory
   };
 }
 it('retains a busy Workspace receipt off the user queue and refuses a moved source', async () => {
-  const { directory, service } = fixture();
+  const { directory, work } = fixture();
   const origin = {
     sourceNode: 'host',
     sourceWorkspace: 'w',
@@ -46,7 +76,7 @@ it('retains a busy Workspace receipt off the user queue and refuses a moved sour
     revision: 1,
     userId: 3
   };
-  const deliver = () => service.deliverWorkspaceReceipt(origin, 'watch', 'result');
+  const deliver = () => work.deliverWorkspaceReceipt(origin, 'watch', 'result');
   await expect(deliver()).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
   directory.requestNode.mockResolvedValueOnce({
     view: 'marctl',
@@ -504,7 +534,7 @@ it('keeps controls scoped to manual calls and the selected Run; strips private g
 });
 
 it('uses the trusted work channel and never replays a missing start receipt or dispatches to a mismatched workspace', async () => {
-  const { directory, service } = fixture();
+  const { directory, service, network } = fixture();
   const request = {
     ...source,
     messageId: 'original',
@@ -532,7 +562,7 @@ it('uses the trusted work channel and never replays a missing start receipt or d
   directory.requestNode.mockResolvedValueOnce({ workspace }).mockResolvedValueOnce({
     profiles: [{ runner: 'mar-agent', models: [{ id: 'default', isDefault: true }] }]
   });
-  directory.inputs.startSession.mockRejectedValueOnce(
+  network.mockRejectedValueOnce(
     new NodeRequestError(
       { error: 'NODE_REQUEST_TIMEOUT', message: 'No receipt.' },
       'relay',
@@ -544,12 +574,23 @@ it('uses the trusted work channel and never replays a missing start receipt or d
     upstreamRequestId: 'relay',
     publicDetails: 'No receipt.'
   });
-  expect(directory.inputs.startSession).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ user: expect.objectContaining({ userId: 3, channel: true }) }),
-    expect.objectContaining({ cwd: '/project', modelId: 'default', clientMessageId: 'key' }),
+  expect(network).toHaveBeenCalledExactlyOnceWith(
+    'n',
+    'agent.network',
     expect.objectContaining({
-      delegatedWork: expect.objectContaining({
-        origin: expect.objectContaining({ sourceNode: 'host', messageId: 'original' })
+      workspaceId: 'w',
+      action: 'start',
+      input: expect.objectContaining({ modelId: 'default', clientMessageId: 'key' })
+    }),
+    expect.objectContaining({
+      userId: 3,
+      marctlCaller: { type: 'workspace' },
+      preparedExecution: expect.objectContaining({
+        dispatchHints: expect.objectContaining({
+          delegatedWork: expect.objectContaining({
+            origin: expect.objectContaining({ sourceNode: 'host', messageId: 'original' })
+          })
+        })
       })
     })
   );
@@ -626,12 +667,17 @@ it('distinguishes uncertain remote writes from explicit failures without replay'
 });
 
 it('uses only the scoped session view for send and never exposes the active run as the queued input', async () => {
-  const { service, directory } = fixture();
-  directory.inputs.submitMessage.mockResolvedValue({
-    session: { id: 's', workspaceId: 'w' },
-    run: { id: 'active' },
-    delivery: 'QUEUED',
-    queueItemId: 'queued'
+  const { service, requestNode, network } = fixture();
+  network.mockResolvedValue({
+    agentId: 's',
+    message: {
+      status: 'accepted',
+      result: {
+        run: { id: 'active' },
+        delivery: 'QUEUED',
+        queueItemId: 'queued'
+      }
+    }
   });
   const command = {
     action: 'send' as const,
@@ -649,12 +695,12 @@ it('uses only the scoped session view for send and never exposes the active run 
     delivery: 'QUEUED',
     queueItemId: 'queued'
   });
-  expect(directory.requestNode.mock.calls.map((call) => call[1])).toEqual(['session.get']);
-  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+  expect(requestNode.mock.calls.map((call) => call[1])).toEqual(['session.get', 'agent.network']);
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it('does not reserve a wake or report an ambiguous submission when runner discovery fails', async () => {
-  const { service, directory } = fixture();
+  const { service, directory, network } = fixture();
   const register = vi
     .fn()
     .mockResolvedValue({ created: true, notifyId: 'id', expiresAt: Date.now() + 10000 });
@@ -682,11 +728,11 @@ it('does not reserve a wake or report an ambiguous submission when runner discov
     })
   ).rejects.toBe(error);
   expect(register).not.toHaveBeenCalled();
-  expect(directory.inputs.startSession).not.toHaveBeenCalled();
+  expect(network).not.toHaveBeenCalled();
 });
 
 it('returns a current watch receipt only after binding and never redispatches a duplicate', async () => {
-  const { service, directory } = fixture();
+  const { service, directory, network } = fixture();
   const expiresAt = Date.now() + 60000;
   const binding = { notifyId: 'subscription', expiresAt };
   const bind = vi
@@ -698,10 +744,15 @@ it('returns a current watch receipt only after binding and never redispatches a 
     .mockResolvedValueOnce({ ...binding, created: false, bound: false, settled: false })
     .mockResolvedValueOnce({ ...binding, created: false, bound: true, settled: true });
   directory.wake.mockReturnValue({ register, bind });
-  directory.inputs.submitMessage.mockResolvedValue({
-    session: { id: 's', workspaceId: 'w' },
-    queueItemId: 'queued',
-    delivery: 'QUEUED'
+  network.mockResolvedValue({
+    agentId: 's',
+    message: {
+      status: 'accepted',
+      result: {
+        queueItemId: 'queued',
+        delivery: 'QUEUED'
+      }
+    }
   });
   const send = () =>
     service.invoke('host', {
@@ -728,7 +779,7 @@ it('returns a current watch receipt only after binding and never redispatches a 
     duplicate: true
   });
   expect(bind).toHaveBeenCalledOnce();
-  expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+  expect(network).toHaveBeenCalledOnce();
 });
 it('does not report a consumed subscription as active when a turn settles between lookup and registration', async () => {
   const { service, directory } = fixture();
@@ -821,7 +872,7 @@ it.each([
 it.each(['MANUAL', 'APPROVAL'] as const)(
   'uses ordinary dispatch and follow-up watches after %s',
   async (kind) => {
-    const { service, directory } = fixture();
+    const { service, directory, network } = fixture();
     const target = { nodeId: 'n', workspaceId: 'w', sessionId: 's' };
     const actor = {
       ...source,
@@ -857,10 +908,15 @@ it.each(['MANUAL', 'APPROVAL'] as const)(
       register,
       bind: async () => ({ subscriptionId: 'next', bound: true })
     });
-    directory.inputs.submitMessage.mockResolvedValue({
-      session: { id: 's', workspaceId: 'w' },
-      delivery: 'QUEUED',
-      queueItemId: 'q'
+    network.mockResolvedValue({
+      agentId: 's',
+      message: {
+        status: 'accepted',
+        result: {
+          delivery: 'QUEUED',
+          queueItemId: 'q'
+        }
+      }
     });
     await expect(service.invoke('host', { ...actor, command })).resolves.toMatchObject({
       bound: true,
@@ -874,6 +930,117 @@ it.each(['MANUAL', 'APPROVAL'] as const)(
         clientMessageId: 'fix'
       })
     );
-    expect(directory.inputs.submitMessage).toHaveBeenCalledOnce();
+    expect(network).toHaveBeenCalledOnce();
+  }
+);
+
+it.each(['start', 'send'] as const)(
+  'prepares the same %s for explicit sessions and receipt dispatch',
+  async (action) => {
+    const { directory, service, network } = fixture();
+    const target = { nodeId: 'n', workspaceId: 'w' };
+    const clientMessageId = 'i'.repeat(512);
+    const from = { ...source, messageId: 'manual' };
+    const message = { content: 'same', clientMessageId };
+    const bind = vi.fn(async () => ({ bound: true }));
+    const register = vi.fn(async () => ({ created: true, notifyId: 'watch', expiresAt: 10000 }));
+    directory.wake.mockReturnValue({ register, bind });
+    const fields =
+      action === 'start'
+        ? { runner: 'mar-agent' as const, title: 'test' }
+        : { deliveryIntent: 'QUEUE' as const };
+    if (action === 'start')
+      for (let i = 0; i < 2; i++)
+        directory.requestNode
+          .mockResolvedValueOnce({ workspace: { id: 'w', path: '/w' } })
+          .mockResolvedValueOnce({
+            profiles: [{ runner: 'mar-agent', models: [{ id: 'fallback', isDefault: true }] }],
+            defaults: [{ runner: 'mar-agent', modelId: 'selected' }]
+          });
+    const result = { delivery: 'STARTED', run: { id: 'r' } };
+    network.mockResolvedValue({
+      agentId: 's',
+      ...(action === 'start'
+        ? { start: { ...result, clientMessageId } }
+        : { message: { status: 'accepted', result } })
+    });
+    const input = { ...fields, ...message, ...(action === 'send' ? { agentId: 's' } : {}) };
+    await service.invoke('host', {
+      ...from,
+      command: {
+        action: 'session',
+        ...target,
+        command: { action: 'network', command: { operation: action, input } }
+      }
+    });
+    expect(register).not.toHaveBeenCalled();
+    await expect(
+      service.invoke('host', {
+        ...from,
+        command:
+          action === 'start'
+            ? { ...target, ...message, action, runner: 'mar-agent', title: 'test', wake: true }
+            : { ...target, ...message, action, sessionId: 's', deliveryIntent: 'QUEUE', wake: true }
+      })
+    ).resolves.toMatchObject({ clientMessageId, bound: true });
+    expect(network).toHaveBeenCalledTimes(2);
+    const [ordinary, watched] = network.mock.calls;
+    const expected = structuredClone(ordinary!);
+    if (action === 'start') expect(expected[2].input.modelId).toBe('selected');
+    expected[3].preparedExecution.dispatchHints.delegatedWork.binding = {
+      notifyId: 'watch',
+      expiresAt: 10000
+    };
+    expect(watched).toEqual(expected);
+    expect(directory.canUseWorkspace).toHaveBeenCalledTimes(2);
+    expect(register.mock.invocationCallOrder[0]).toBeLessThan(network.mock.invocationCallOrder[1]!);
+    expect(bind.mock.invocationCallOrder[0]).toBeGreaterThan(network.mock.invocationCallOrder[1]!);
+  }
+);
+
+it.each(['rejected', 'unknown', 'mismatch'] as const)(
+  'never retries a %s send receipt',
+  async (kind) => {
+    const { directory, service, network } = fixture();
+    const cancel = vi.fn(),
+      bind = vi.fn();
+    directory.wake.mockReturnValue({
+      register: async () => ({ created: true, notifyId: 'watch', expiresAt: 10000 }),
+      bind,
+      subscriptions: { cancel }
+    });
+    if (kind === 'rejected')
+      network.mockRejectedValue(
+        new NodeRequestError({ error: 'RESOURCE_ACCESS_DENIED', message: 'Denied' }, 'id', 'node')
+      );
+    else
+      network.mockResolvedValue({
+        agentId: 'other',
+        message:
+          kind === 'unknown'
+            ? { status: 'unknown' }
+            : { status: 'accepted', result: { delivery: 'STARTED' } }
+      });
+    await expect(
+      service.invoke('host', {
+        ...source,
+        messageId: 'src',
+        command: {
+          action: 'send',
+          nodeId: 'n',
+          workspaceId: 'w',
+          sessionId: 's',
+          deliveryIntent: 'QUEUE',
+          clientMessageId: 'key',
+          content: 'task',
+          wake: true
+        }
+      })
+    ).rejects.toThrow(
+      kind === 'rejected' ? 'RESOURCE_ACCESS_DENIED' : 'MESSAGE_INPUT_NOT_CONFIRMED'
+    );
+    expect(network).toHaveBeenCalledOnce();
+    expect(bind).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledTimes(kind === 'rejected' ? 1 : 0);
   }
 );

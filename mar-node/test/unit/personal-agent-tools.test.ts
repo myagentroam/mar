@@ -18,9 +18,21 @@ import { Readable } from 'node:stream';
 const parseCommand = (args: string[]) => parseArgs(args, undefined, { currentWorkspace: false });
 async function parseMarctl(args: string[]) {
   try {
-    return personalAgentCommandSchema.safeParse(
-      await prepareWorkCommand(parseCommand(args), Readable.from([]))
-    ).data;
+    const parsed = parseCommand(args);
+    if (parsed.help) return;
+    const stdin = Readable.from([]);
+    if (parsed.command !== 'agents')
+      return personalAgentCommandSchema.safeParse(await prepareWorkCommand(parsed, stdin)).data;
+    let request: unknown;
+    await runRelaySession({
+      args: parsed,
+      stdin,
+      call: async (command) => {
+        request = command;
+        return { matches: [], partial: false, scan: { offset: 0, done: true } };
+      }
+    });
+    return personalAgentCommandSchema.safeParse(request).data;
   } catch {
     return undefined;
   }
@@ -71,7 +83,12 @@ describe('Conversation marctl command boundary', () => {
   it('accepts only a single typed command with no caller-controlled authority', async () => {
     expect(
       await parseMarctl(['agents', 'view', '--node', 'n', '--workspace', 'w', '--session', 's'])
-    ).toEqual({ action: 'view', nodeId: 'n', workspaceId: 'w', sessionId: 's' });
+    ).toEqual({
+      action: 'session',
+      nodeId: 'n',
+      workspaceId: 'w',
+      command: { action: 'network', command: { operation: 'view', input: { agentId: 's' } } }
+    });
     expect(
       await parseMarctl(['agents', 'list', '--node', 'n', '--workspace', 'w', '--workspace', 'x'])
     ).toBeUndefined();
@@ -103,7 +120,8 @@ describe('Conversation marctl command boundary', () => {
       id: 'key'
     });
     expect(await parse('agents list --node n --workspace w')).toEqual({
-      action: 'active',
+      action: 'session',
+      command: { action: 'network', command: { operation: 'list', input: {} } },
       nodeId: 'n',
       workspaceId: 'w'
     });
@@ -113,14 +131,16 @@ describe('Conversation marctl command boundary', () => {
       workspaceId: 'w'
     });
     expect(await parse('agents wait s --node n --workspace w --timeout 0ms')).toMatchObject({
-      action: 'wait',
-      sessionId: 's',
-      timeoutMs: 0
+      action: 'session',
+      command: {
+        action: 'network',
+        command: { operation: 'wait', input: { agentIds: ['s'], waitMs: 0 } }
+      }
     });
     expect(await parse('agents search term --node n --workspace w')).toBeUndefined();
     expect(await parse('agents search term --node n --workspace w --all')).toMatchObject({
-      action: 'search',
-      query: 'term'
+      action: 'session',
+      command: { action: 'search', query: 'term' }
     });
     expect(await parse('agents list --all --query Test')).toEqual({
       action: 'recent',
@@ -236,7 +256,10 @@ describe('Conversation marctl command boundary', () => {
     });
     expect(await parseMarctl([...args, '--input', 'b', '--turn', 't'])).toBeUndefined();
     expect(await parseMarctl([...args, '--message', 'r', '--input', 'b'])).toBeUndefined();
-    expect(await parseMarctl(args)).toMatchObject({ page: true });
+    expect(await parseMarctl(args)).toMatchObject({
+      action: 'session',
+      command: { action: 'history', sessionId: 's' }
+    });
   });
   it('does not use the relay for help or invalid input and passes cancellation to reads', async () => {
     const invoke = vi.fn(async () => ({ nodes: [] }));

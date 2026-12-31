@@ -1,3 +1,4 @@
+import { executeWorkspaceSession } from '../../../src/workspace-session-commands.js';
 import Fastify from 'fastify';
 import type { Pool } from 'mysql2/promise';
 import { afterEach, vi } from 'vitest';
@@ -133,7 +134,7 @@ export async function fixture(
   const app = Fastify();
   apps.push(app);
   const collaboration = vi.fn(async (_source: unknown, _command: unknown) => ({ bound: true }));
-  const relay = registerMarctlSessionRoutes({
+  const routeOptions: Parameters<typeof registerMarctlSessionRoutes>[0] = {
     collaboration,
     app,
     credentials,
@@ -154,7 +155,9 @@ export async function fixture(
       ? {}
       : { searchBackendAvailable: options.searchBackendAvailable }),
     ownsWorkbenchConnection
-  });
+  };
+  registerMarctlSessionRoutes(routeOptions);
+  const relay = executeWorkspaceSession.bind(undefined, routeOptions);
   const headers = { authorization: `Bearer ${token}` };
   return {
     app,

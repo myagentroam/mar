@@ -1,3 +1,4 @@
+import { clientMessageIdSchema } from '@myagentroam/protocol/work-input';
 import { randomUUID } from 'node:crypto';
 import { AgentError } from '@myagentroam/agent';
 import type { NodeAgentSession } from '../../session/contracts.js';
@@ -185,7 +186,7 @@ export class AgentNetworkService {
       !validOptionalString(input.title) ||
       (input.relation !== undefined && input.relation !== 'child' && input.relation !== 'peer') ||
       !validOptionalString(input.parentSessionId) ||
-      !validOptionalString(input.clientMessageId)
+      !clientMessageIdSchema.optional().safeParse(input.clientMessageId).success
     )
       throw new AgentError('AGENT_START_INVALID', 'The agent start input is invalid.');
     if (input.relation === 'peer' && input.parentSessionId !== undefined)
@@ -238,7 +239,7 @@ export class AgentNetworkService {
       (!content.trim() && goal.kind === 'unchanged' && input.approval === undefined) ||
       'attachments' in input ||
       'attachmentIds' in input ||
-      !validOptionalString(input.clientMessageId) ||
+      !clientMessageIdSchema.optional().safeParse(input.clientMessageId).success ||
       (input.approval !== undefined &&
         (!isPlainRecord(input.approval) ||
           Object.keys(input.approval).some((key) => key !== 'approvalId' && key !== 'decision') ||

@@ -2,7 +2,12 @@
 import manifest from '../package.json' with { type: 'json' };
 import { remote } from './sandbox-remote.mjs';
 import { parseArgs } from './command-args.mjs';
-import { runRelaySession, isSessionWrite, sessionExitCode } from './sessions.mjs';
+import {
+  runRelaySession,
+  isSessionWrite,
+  sessionExitCode,
+  sessionResultExitCode
+} from './sessions.mjs';
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
 // Every call uses the Agent Run's endpoint; no shell command is interpreted by the relay.
@@ -77,6 +82,7 @@ async function main() {
       return JSON.parse(await call(command));
     }
   });
+  process.exitCode = sessionResultExitCode(args.action, result);
   process.stdout.write(JSON.stringify(result, null, args.json ? undefined : 2) + '\n');
 }
 function commandFailure(error) {

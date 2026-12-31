@@ -1,14 +1,22 @@
+import {
+  clientMessageIdSchema,
+  workReasonSchema,
+  runnerNameSchema,
+  networkCommandSchema,
+  workStartFields,
+  workContentSchema,
+  workWaitMsSchema,
+  workWaitFields,
+  workListFields,
+  workDeliverySchema
+} from './work-input.js';
 import { wireInteger, offsetTimestamp } from './wire-values.js';
 import { terminalCopySchema } from './terminal-copy.js';
 import { z } from 'zod';
 
 const id = z.string().min(1).max(160);
 const query = z.string().trim().min(1).max(256);
-const content = z
-  .string()
-  .min(1)
-  .max(100_000)
-  .refine((text) => text.trim().length > 0);
+const content = workContentSchema.refine((text) => text.trim().length > 0);
 export const workSignalBindingSchema = z.object({
   notifyId: z.guid(),
   expiresAt: wireInteger.positive()
@@ -18,7 +26,7 @@ export const workOriginSchema = z.object({
   sourceWorkspace: id.optional(),
   conversationId: id,
   revision: wireInteger.positive(),
-  messageId: id,
+  messageId: clientMessageIdSchema,
   userId: wireInteger.positive()
 });
 export const delegatedWorkSchema = z.object({
@@ -29,7 +37,7 @@ export const workApprovalRegistrationSchema = z.object({
   origin: workOriginSchema,
   workspaceId: id,
   sessionId: id,
-  clientMessageId: id,
+  clientMessageId: clientMessageIdSchema,
   runId: id,
   approvalId: id,
   expiresAt: wireInteger.positive()
@@ -59,10 +67,10 @@ export type WorkOrigin = z.infer<typeof workOriginSchema>;
 export type WorkApprovalRegistration = z.infer<typeof workApprovalRegistrationSchema>;
 export type DelegatedWork = z.infer<typeof delegatedWorkSchema>;
 const dispatch = {
-  clientMessageId: id,
+  clientMessageId: clientMessageIdSchema,
   content,
   wake: z.literal(true).optional(),
-  reason: z.string().trim().min(1).max(512).optional()
+  reason: workReasonSchema.optional()
 };
 const workspace = { nodeId: id, workspaceId: id };
 const dimension = z.number().int().min(1).max(1000);
@@ -89,7 +97,12 @@ export const personalAgentCommandSchema = z
     z.strictObject({
       action: z.literal('session'),
       ...workspace,
-      command: z.record(z.string(), z.unknown())
+      command: z
+        .record(z.string(), z.unknown())
+        .refine(
+          (body) =>
+            body.action !== 'network' || networkCommandSchema.safeParse(body.command).success
+        )
     }),
     z.strictObject({ action: z.literal('computer'), nodeId: id }),
     z.strictObject({ action: z.literal('terminal'), target: personalTerminalSchema }),
@@ -146,32 +159,28 @@ export const personalAgentCommandSchema = z
       action: z.literal('start'),
       ...workspace,
       ...dispatch,
-      modelId: z.string().trim().min(1).max(120).optional(),
-      title: z.string().trim().min(1).max(160).optional(),
-      effort: z.string().max(120).optional(),
-      runner: z.enum(['mar-agent', 'codex', 'claude-code', 'opencode'])
+      ...workStartFields,
+      runner: runnerNameSchema
     }),
     z.strictObject({
       action: z.literal('send'),
       ...session,
       ...dispatch,
       // SEND remains readable for older hosted Node clients. New callers use Composer intent.
-      deliveryIntent: z.enum(['SEND', 'QUEUE', 'REPLACE_CURRENT'])
+      deliveryIntent: workDeliverySchema
     }),
     z.strictObject({ action: z.literal('stop'), ...session, runId: id.optional() }),
     z.strictObject({
       action: z.literal('active'),
       ...workspace,
       scope: z.literal('active').optional(),
-      query: z.string().max(160).optional(),
-      limit: z.number().int().min(1).max(100).optional()
+      ...workListFields
     }),
     z.strictObject({
       action: z.literal('wait'),
       ...session,
-      timeoutMs: z.number().int().min(0).max(300000).optional(),
-      mode: z.enum(['all', 'any']).optional(),
-      waitFor: z.enum(['message', 'completion']).optional()
+      timeoutMs: workWaitMsSchema.optional(),
+      ...workWaitFields
     }),
     z.strictObject({ action: z.literal('goal.get'), ...session }),
     z.strictObject({
@@ -202,7 +211,7 @@ export const personalAgentCommandSchema = z
       cursor: z.string().min(1).max(4096).optional(),
       messageRef: z.string().min(1).max(2048).optional(),
       turnId: id.optional(),
-      clientMessageId: id.optional()
+      clientMessageId: clientMessageIdSchema.optional()
     })
   ])
   .refine(
@@ -320,9 +329,9 @@ export const personalAgentTurnSchema = z.union([
     ...turnAddress,
     status: z.literal('UNKNOWN'),
     turnId: id.optional(),
-    clientMessageId: id.optional()
+    clientMessageId: clientMessageIdSchema.optional()
   }),
-  z.object({ ...turnAddress, status: z.literal('QUEUED'), clientMessageId: id }),
+  z.object({ ...turnAddress, status: z.literal('QUEUED'), clientMessageId: clientMessageIdSchema }),
   z.object({
     ...turnAddress,
     status: z.enum([
@@ -335,7 +344,7 @@ export const personalAgentTurnSchema = z.union([
       'LOST'
     ]),
     turnId: id,
-    clientMessageId: id.optional(),
+    clientMessageId: clientMessageIdSchema.optional(),
     edited: z.literal(true).optional(),
     text: z.string().max(8192),
     truncated: z.boolean()

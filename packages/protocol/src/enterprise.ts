@@ -1,3 +1,4 @@
+import { clientMessageIdSchema } from './work-input.js';
 import { wireInteger, wireUrl } from './wire-values.js';
 import { z } from 'zod';
 
@@ -182,7 +183,7 @@ export const auditEventSchema = z
     workspaceId: z.string().max(128).nullable().optional(),
     agentSessionId: z.string().max(128).nullable().optional(),
     runId: z.string().max(128).nullable().optional(),
-    clientMessageId: z.string().max(128).nullable().optional(),
+    clientMessageId: clientMessageIdSchema.nullable().optional(),
     queueItemId: z.string().max(128).nullable().optional(),
     inputMode: auditConversationInputModeSchema.nullable().optional(),
     hasConversationPayload: z.boolean().optional(),

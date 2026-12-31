@@ -1,3 +1,5 @@
+import { clientMessageIdSchema, runnerNameSchema } from './work-input.js';
+export * from './work-input.js';
 import { wireInteger, utcTimestamp, wireUrl } from './wire-values.js';
 import { miniAppPaletteSchema } from './mini-apps.js';
 import { miniAppsApiVersion } from './mini-app-commands.js';
@@ -541,7 +543,7 @@ export const gitSummarySchema = z.object({
 export type GitSummary = z.infer<typeof gitSummarySchema>;
 
 /** Runner names are deliberately closed in the first implementation. */
-export const runnerNameSchema = z.enum(['codex', 'claude-code', 'opencode', 'mar-agent']);
+
 export type RunnerName = z.infer<typeof runnerNameSchema>;
 export const workspaceSessionCleanupResultSchema = z
   .object({
@@ -1886,7 +1888,7 @@ export const workspaceQueueItemSchema = z.object({
   sessionId: z.string().min(1).max(128),
   workspaceId: z.string().min(1).max(128),
   runner: runnerNameSchema,
-  clientMessageId: z.string().min(1).max(128),
+  clientMessageId: clientMessageIdSchema,
   sessionTitle: z.string().max(160),
   content: z.string().min(1).max(20_000),
   createdAt: wireInteger.nonnegative()
@@ -2407,7 +2409,7 @@ const assistantMessageItemSchema = conversationItemBaseSchema.extend({
 const userMessageItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('user_message'),
   payload: z.object({
-    clientMessageId: z.string().min(1).max(128).nullable(),
+    clientMessageId: clientMessageIdSchema.nullable(),
     text: z.string(),
     contexts: z.array(contextReferenceSchema).max(64).default([]),
     attachments: z.array(conversationImageAttachmentSchema).max(32).optional(),

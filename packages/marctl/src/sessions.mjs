@@ -1,32 +1,12 @@
 import { MarctlError } from './errors.mjs';
-import { collaborationRequest, prepareWorkCommand } from './work-args.mjs';
-import { sessionTarget } from './session-target.mjs';
-import {
-  isAgentNetworkAction,
-  prepareAgentNetworkRequest,
-  prepareSessionRequest
-} from './session-prepare.mjs';
+import { watchCommand, prepareWorkCommand } from './work-args.mjs';
+import { commands } from './session-commands.mjs';
+import { prepareAgentNetworkRequest, prepareSessionRequest } from './session-prepare.mjs';
 import { waitForSessionRun } from './session-wait.mjs';
 import { searchSessionHistory } from './session-search.mjs';
 
 export function isSessionWrite(action) {
-  return [
-    'start',
-    'send',
-    'config',
-    'rename',
-    'prompt.set',
-    'prompt.clear',
-    'approval.decide',
-    'question.answer',
-    'subscribe',
-    'unsubscribe',
-    'schedule.create',
-    'schedule.update',
-    'stop',
-    'goal.set',
-    'goal.clear'
-  ].includes(action);
+  return commands[action]?.write === true || action === 'subscribe' || action === 'unsubscribe';
 }
 
 export async function runSessionCommand({
@@ -38,26 +18,11 @@ export async function runSessionCommand({
   translate,
   signal
 }) {
-  if ((!args.command && args.action) || collaborationRequest(args)) {
-    const command = await prepareWorkCommand(args, stdin);
-    try {
-      return await client.sessionCommand({ action: 'collaboration', command });
-    } catch (error) {
-      if (command.clientMessageId) error.clientMessageId = command.clientMessageId;
-      if (
-        isSessionWrite(command.action) &&
-        ['MARCTL_REQUEST_TIMEOUT', 'MARCTL_SERVER_UNREACHABLE', 'MARCTL_RESPONSE_INVALID'].includes(
-          error.code
-        )
-      ) {
-        error.code = 'MARCTL_OUTCOME_UNKNOWN';
-        error.message = translate('errors.sessionOutcomeUnknown');
-      }
-      throw error;
-    }
-  }
+  const special = await prepareWorkCommand(args, stdin);
+  if (special)
+    return submit({ action: 'collaboration', command: special }, special.clientMessageId);
   args = { ...args, ...(args.images === undefined ? {} : { images: [...args.images] }) };
-  if (args.target) {
+  if (args.target && !args.wake) {
     // Never carry a local session or parent ID across workspaces. Include selectors only
     // in the signed-context request; the Server verifies both ends before dispatch.
     env = {};
@@ -69,11 +34,11 @@ export async function runSessionCommand({
   }
   if (args.action === 'search')
     return searchSessionHistory({ args, client, env, translate, signal });
-  const targeted = sessionTarget[args.action] !== 'workspace';
+  const targeted = commands[args.action].target !== 'workspace';
   const sessionId =
     args.sessionId ??
-    (sessionTarget[args.action] === 'current' ? env.MAR_CTL_SESSION_ID : undefined);
-  if (targeted && !sessionId && sessionTarget[args.action] !== 'optional')
+    (commands[args.action].target === 'current' ? env.MAR_CTL_SESSION_ID : undefined);
+  if (targeted && !sessionId && commands[args.action].target !== 'optional')
     throw new MarctlError(translate('errors.sessionContextRequired'), {
       code: 'MARCTL_SESSION_CONTEXT_REQUIRED'
     });
@@ -88,43 +53,56 @@ export async function runSessionCommand({
       translate,
       signal
     });
-  const network = isAgentNetworkAction(args.action);
+  const network = commands[args.action].network;
   const body = network
     ? await prepareAgentNetworkRequest({ args, stdin, translate, sessionId })
     : await prepareSessionRequest({ args, env, stdin, translate, sessionId, targeted });
-  const clientMessageId = network ? body.command.input.clientMessageId : body.clientMessageId;
-  try {
-    const requestedWait = args.timeoutMs ?? 30000;
-    const effectiveWait = requestedWait === 0 ? 0 : Math.max(10000, requestedWait);
-    const result = await client.sessionCommand(
-      body,
-      args.action === 'wait'
-        ? { timeoutMs: effectiveWait + 10000, signal }
-        : body.action === 'history.window'
-          ? { timeoutMs: 35_000 }
-          : undefined
-    );
-    return {
-      ...result,
-      ...(typeof result?.session?.id === 'string' ? { sessionId: result.session.id } : {}),
-      ...(typeof result?.run?.id === 'string' ? { runId: result.run.id } : {}),
-      ...(clientMessageId === undefined ? {} : { clientMessageId })
-    };
-  } catch (error) {
-    if (clientMessageId !== undefined) error.clientMessageId = clientMessageId;
-    if (
-      isSessionWrite(args.action) &&
-      ['MARCTL_REQUEST_TIMEOUT', 'MARCTL_SERVER_UNREACHABLE', 'MARCTL_RESPONSE_INVALID'].includes(
-        error.code
-      )
-    ) {
-      error.code = 'MARCTL_OUTCOME_UNKNOWN';
-      error.message = translate('errors.sessionOutcomeUnknown');
+  const id = network ? body.command.input.clientMessageId : body.clientMessageId;
+  return submit(
+    args.wake ? { action: 'collaboration', command: watchCommand(args, body.command.input) } : body,
+    id
+  );
+
+  async function submit(body, clientMessageId) {
+    try {
+      const requestedWait = args.timeoutMs ?? 30000;
+      const effectiveWait = requestedWait === 0 ? 0 : Math.max(10000, requestedWait);
+      const result = await client.sessionCommand(
+        body,
+        args.action === 'wait'
+          ? { timeoutMs: effectiveWait + 10000, signal }
+          : body.action === 'history.window'
+            ? { timeoutMs: 35_000 }
+            : undefined
+      );
+      if (body.action === 'collaboration') return result;
+      return {
+        ...result,
+        ...(typeof result?.session?.id === 'string' ? { sessionId: result.session.id } : {}),
+        ...(typeof result?.run?.id === 'string' ? { runId: result.run.id } : {}),
+        ...(clientMessageId === undefined ? {} : { clientMessageId })
+      };
+    } catch (error) {
+      if (clientMessageId !== undefined) error.clientMessageId = clientMessageId;
+      if (
+        isSessionWrite(args.action) &&
+        ['MARCTL_REQUEST_TIMEOUT', 'MARCTL_SERVER_UNREACHABLE', 'MARCTL_RESPONSE_INVALID'].includes(
+          error.code
+        )
+      ) {
+        error.code = 'MARCTL_OUTCOME_UNKNOWN';
+        error.message = translate('errors.sessionOutcomeUnknown');
+      }
+      throw error;
     }
-    throw error;
   }
 }
-
+// Keep completed steps in stdout even when another step lost its acknowledgement.
+export function sessionResultExitCode(action, result) {
+  if (action === 'send' && result?.message?.status === 'unknown') return 6;
+  if (action === 'stop' && result?.cancel?.status === 'unknown') return 6;
+  return 0;
+}
 export function sessionExitCode(error) {
   // The hosted relay carries the public error code but no HTTP status.
   if (

@@ -79,6 +79,37 @@ test('Intelligent UI defaults to enabled on MySQL installation and persists per 
   }
 });
 
+test('marctl input audit migration preserves short keys and reopens with full dispatch keys', async () => {
+  const runId = process.env['MAR_TEST_RUN_ID'];
+  if (!runId) throw Error('MAR_TEST_RUN_ID_REQUIRED');
+  const target = resolvePlaywrightTestDatabase(`${runId}-audit-input`);
+  await createPlaywrightTestDatabase(target);
+  const pool = createMysqlPool({ url: target.databaseUrl });
+  try {
+    await pool.execute(CORE_MYSQL_SCHEMA_V64.audit_events!);
+    const sql =
+      "INSERT INTO audit_events(id,event_type,occurred_at,result,authentication_method,client_message_id) VALUES (?,'test',1,'SUCCESS','SYSTEM',?)";
+    await pool.execute(sql, ['a', 'old']);
+    const migration = CORE_MYSQL_MIGRATIONS.find((entry) => entry.version === 86)!;
+    const connection = await pool.getConnection();
+    try {
+      await migration.up(connection);
+      const key = 'x'.repeat(512);
+      await connection.execute(sql, ['b', key]);
+      await migration.up(connection);
+      const [rows] = await connection.query(
+        'SELECT client_message_id FROM audit_events ORDER BY id'
+      );
+      expect(rows).toEqual([{ client_message_id: 'old' }, { client_message_id: key }]);
+    } finally {
+      connection.release();
+    }
+  } finally {
+    await pool.end();
+    await dropPlaywrightTestDatabase(target);
+  }
+});
+
 test('Internal marctl preserves baseline admin credentials and rejects external credentials', async () => {
   const runId = process.env['MAR_TEST_RUN_ID'];
   if (!runId) throw new Error('MAR_TEST_RUN_ID_REQUIRED');

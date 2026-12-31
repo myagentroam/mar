@@ -1,3 +1,4 @@
+import { networkUsage, settingsUsage, historyUsage } from './agent-usage.mjs';
 const configurationHelp = `授权：
   仅 MAR 打开的终端和普通 Workspace Agent Run 可访问节点，定时任务使用任务 owner 的权限。
   MAR 自动提供短期用户凭证；不支持外部终端或持久管理员密钥。`;
@@ -62,27 +63,10 @@ ${configurationHelp}
     agents: `{program} — 协调当前 MAR 工作区中的 Agent
 
 用法：
-  {program} start [-m <text> | --message-file <file|->]
-    [--runner <runner>] [--parent <id>] [--model-id <id>] [--effort <value>]
-    [--relation child|peer]
-    [--title <name>] [--goal <objective> | --clear-goal]
-    [--client-message-id <id>] [--json]
-  {program} send <id> [-m <text> | --message-file <file|->]
-    [--steer | --queue] [--goal <objective> | --clear-goal]
-    [--approval <id> --decision <approve|reject>]
-    [--client-message-id <id>] [--json]
-  {program} wait [<id>] [--agent <id> ...] [--mode any|all]
-    [--wait-for message|completion] [--timeout <duration>] [--json]
-  {program} stop <id> [--json]
-  {program} list [--scope tree|active] [--query <title>]
-    [--limit <1..100>] [--json]
-  {program} view [<id>] [--json]
+${networkUsage}
 
 管理：
-  {program} config [<id>] [--model-id <id>] [--effort <value>] [--json]
-  {program} rename [<id>] --title <name> [--json]
-  {program} prompt get|clear [<id>] [--json]
-  {program} prompt set [<id>] (-m <text> | --message-file <file|->) [--json]
+${settingsUsage}
   {program} schedule list [--current | --session <会话 ID>]
     [--cursor <游标>] [--limit <1..100>] [--json]
   {program} schedule get --task <任务 ID> [--json]
@@ -94,17 +78,7 @@ ${configurationHelp}
   {program} schedule update --task <任务 ID>
     --expected-revision <版本> [--name <名称>] [--triggers-file <文件|->]
     [-m <正文> | --message-file <文件|->] [--json]
-  {program} approval decide <id> --run <run-id> --approval <approval-id>
-    --decision <approve|reject> [--json]
-  {program} wait <id> --run <run-id> [--until approval] --timeout <duration>
-  {program} goal get|clear <id> [--json]
-  {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
-  {program} current | show [<id>] | graph [<id>]
-  {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
-    [--] <query>
-  {program} history [<id>]
-    (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
+${historyUsage}
     [--query=<关键词>]
 
 输入与结果：

@@ -1,3 +1,4 @@
+import { NodeRequestError } from '../../src/node-request-error.js';
 import { scheduleTriggers, scheduleResults, fixture } from './support/marctl-sessions-fixture.js';
 import { runtimeModel } from './support/runtime-model.js';
 import { execFile } from 'node:child_process';
@@ -97,6 +98,24 @@ describe('Workspace-bound marctl agents', () => {
         })
       ).statusCode
     ).toBe(403);
+    for (const fields of [
+      { action: 'start', runner: 'codex' },
+      { action: 'send', sessionId: 's', deliveryIntent: 'QUEUE' }
+    ]) {
+      const result = await post({
+        action: 'collaboration',
+        command: {
+          ...fields,
+          workspaceId: 'workspace',
+          nodeId: 'node',
+          content: 'task',
+          clientMessageId: 'id',
+          wake: true
+        }
+      });
+      expect(result.statusCode).toBe(403);
+      expect(result.json()).toMatchObject({ error: { code: 'MARCTL_AGENT_NETWORK_REQUIRED' } });
+    }
     expect(collaboration).toHaveBeenCalledOnce();
   });
   it('checks the live source before switching scope; never forwards its execution identity', async () => {
@@ -1331,3 +1350,37 @@ describe('Workspace-bound marctl agents', () => {
     ).toBe(false);
   });
 });
+
+it.each(['session.get', 'agent.network'])(
+  'distinguishes transport loss at %s from a confirmed refusal',
+  async (stage) => {
+    const f = await fixture(true, false, { executionSource: 'parent' });
+    const original = f.requestNode.getMockImplementation()!;
+    f.requestNode.mockImplementation(async (...args) => {
+      if (args[1] === stage)
+        throw new NodeRequestError(
+          { error: 'NODE_REQUEST_TIMEOUT', message: 'Timed out.' },
+          'upstream-id'
+        );
+      return original(...args);
+    });
+    const response = await f.app.inject({
+      method: 'POST',
+      url: '/api/marctl/sessions',
+      headers: f.headers,
+      payload: {
+        action: 'network',
+        command: {
+          operation: 'send',
+          input: { agentId: 's', content: 'task', clientMessageId: 'key' }
+        }
+      }
+    });
+    expect(response.json().error.code).toBe(
+      stage === 'session.get' ? 'NODE_REQUEST_TIMEOUT' : 'MESSAGE_INPUT_NOT_CONFIRMED'
+    );
+    expect(f.requestNode.mock.calls.filter(([, op]) => op === 'agent.network')).toHaveLength(
+      stage === 'session.get' ? 0 : 1
+    );
+  }
+);

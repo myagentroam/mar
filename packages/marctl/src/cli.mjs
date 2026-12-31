@@ -12,7 +12,7 @@ import { runComputer } from './computer.mjs';
 import { parseArgs, resolveNodeId, matchNode, withCommandSignals } from './command-args.mjs';
 export { parseArgs, resolveNodeId };
 import { workHelp } from './work-args.mjs';
-import { runSessionCommand, sessionExitCode } from './sessions.mjs';
+import { runSessionCommand, sessionExitCode, sessionResultExitCode } from './sessions.mjs';
 
 export async function main(
   argv = process.argv.slice(2),
@@ -103,7 +103,7 @@ export async function main(
         ? await withCommandSignals(execute)
         : await execute();
       writeLine(stdout, JSON.stringify(result, null, args.json ? undefined : 2));
-      return 0;
+      return sessionResultExitCode(args.action, result);
     }
     if (args.command === 'scp') {
       // Resolve the entire batch from one consistent view, including offline names.

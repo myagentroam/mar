@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type {
   ConversationItem,
   ConversationSegment,
@@ -25,6 +26,15 @@ function conversationSegmentPrefix(turn: NodeConversationTurn): string {
   return typeof clientMessageId === 'string' && clientMessageId.length > 0
     ? `message:${clientMessageId}`
     : turn.id;
+}
+
+// Preserve every previously valid address. A long input key must not overflow the
+// segment wire limit, and snapshot and realtime events must still share one address.
+function segmentAddress(prefix: string, index: number) {
+  const address = `${prefix}:segment:${index}`;
+  return address.length <= 256
+    ? address
+    : `long-message:${createHash('sha256').update(prefix, 'utf16le').digest('hex')}:segment:${index}`;
 }
 
 interface SegmentCursor {
@@ -62,7 +72,7 @@ export function conversationSegments(turn: NodeConversationTurn): ConversationSe
   }
   if (groups.length === 0) groups.push([]);
   return groups.map((items, index) => {
-    const id = `${prefix}:segment:${index}`;
+    const id = segmentAddress(prefix, index);
     const latest = index === groups.length - 1;
     // A maintenance row beside real work carries its own timestamps, not the Segment boundary.
     const first = items.find((item) => item.kind !== 'context_compaction') ?? items[0];
@@ -102,7 +112,7 @@ export function conversationSegmentIdentityForItem(
   for (const position of segmentItemPositions(turn)) {
     ({ index, previousKind } = position);
     if (position.item.id === itemId || position.item.id === runtimeItemId)
-      return { id: `${prefix}:segment:${index}`, index };
+      return { id: segmentAddress(prefix, index), index };
   }
   if (
     previousKind === 'assistant_message' &&
@@ -110,7 +120,7 @@ export function conversationSegmentIdentityForItem(
     itemKind !== 'context_compaction'
   )
     index++;
-  return { id: `${prefix}:segment:${index}`, index };
+  return { id: segmentAddress(prefix, index), index };
 }
 
 export class ConversationSegmentService {

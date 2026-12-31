@@ -1,3 +1,4 @@
+import { networkUsage, settingsUsage, historyUsage } from './agent-usage.mjs';
 const configurationHelp = `Authorization:
   Node access is available only in MAR-launched terminals and Workspace Agent Runs;
   scheduled runs use the task owner. MAR supplies short-lived user credentials.
@@ -65,27 +66,10 @@ Notes:
     agents: `{program} — Coordinate Agents in the current MAR Workspace
 
 Usage:
-  {program} start [-m <text> | --message-file <file|->]
-    [--runner <runner>] [--parent <id>] [--model-id <id>] [--effort <value>]
-    [--relation child|peer]
-    [--title <name>] [--goal <objective> | --clear-goal]
-    [--client-message-id <id>] [--json]
-  {program} send <id> [-m <text> | --message-file <file|->]
-    [--steer | --queue] [--goal <objective> | --clear-goal]
-    [--approval <id> --decision <approve|reject>]
-    [--client-message-id <id>] [--json]
-  {program} wait [<id>] [--agent <id> ...] [--mode any|all]
-    [--wait-for message|completion] [--timeout <duration>] [--json]
-  {program} stop <id> [--json]
-  {program} list [--scope tree|active] [--query <title>]
-    [--limit <1..100>] [--json]
-  {program} view [<id>] [--json]
+${networkUsage}
 
 Management:
-  {program} config [<id>] [--model-id <id>] [--effort <value>] [--json]
-  {program} rename [<id>] --title <name> [--json]
-  {program} prompt get|clear [<id>] [--json]
-  {program} prompt set [<id>] (-m <text> | --message-file <file|->) [--json]
+${settingsUsage}
   {program} schedule list [--current | --session <session-id>]
     [--cursor <cursor>] [--limit <1..100>] [--json]
   {program} schedule get --task <task-id> [--json]
@@ -97,17 +81,7 @@ Management:
   {program} schedule update --task <task-id>
     --expected-revision <revision> [--name <name>] [--triggers-file <file|->]
     [-m <text> | --message-file <file|->] [--json]
-  {program} approval decide <id> --run <run-id> --approval <approval-id>
-    --decision <approve|reject> [--json]
-  {program} wait <id> --run <run-id> [--until approval] --timeout <duration>
-  {program} goal get|clear <id> [--json]
-  {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
-  {program} current | show [<id>] | graph [<id>]
-  {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
-    [--] <query>
-  {program} history [<id>]
-    (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]
+${historyUsage}
     [--query=<query>]
 
 Input and results:

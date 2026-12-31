@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { WorkbenchOperatorControl } from './service/workbench-operator.js';
 import { invokeMarapp } from './service/marapp-relay.js';
 import { MemoryRecallChannel } from './runner/mar-agent/memory-tools.js';
@@ -1541,7 +1542,11 @@ export class NodeConnector {
           this.executeNodeOperation(operation, data)
         ),
       interceptedSessionId: (clientMessageId) =>
-        this.fakeRunner === undefined ? undefined : `fake:${clientMessageId}`
+        this.fakeRunner === undefined
+          ? undefined
+          : clientMessageId.length <= 123
+            ? `fake:${clientMessageId}`
+            : `fake-long:${createHash('sha256').update(clientMessageId).digest('hex')}`
     });
     this.externalSessionResumeService = new ExternalSessionResumeService({
       resolveExecutionDirectory,

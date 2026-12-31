@@ -92,7 +92,11 @@ import { SessionInputService } from '@myagentroam/server-core/session-input-serv
 import { InboundChannel } from '@myagentroam/server-core/inbound-channel';
 import { registerSessionShareRoutes } from '@myagentroam/server-core/session-share-routes';
 import { MarctlUserCredentials } from '@myagentroam/server-core/marctl-user-credentials';
-import { registerMarctlRoutes, openCliTerminal } from '@myagentroam/server-core/marctl-routes';
+import {
+  registerMarctlRoutes,
+  createNodeAccess,
+  openCliTerminal
+} from '@myagentroam/server-core/marctl-routes';
 import { registerMcpRoutes } from '../route/mcp-routes.js';
 import { registerQuickPromptRoutes } from '../route/quick-prompt-routes.js';
 import { QuickPromptService } from '../service/quick-prompt-service.js';
@@ -125,6 +129,7 @@ import {
   registerConversationRoutes
 } from '../route/conversation-routes.js';
 import { PersonalAgentWake } from '@myagentroam/server-core/personal-agent-wake';
+import { WorkspaceOperations } from '@myagentroam/server-core/workspace-operations';
 import { ConversationCollaborationService } from '@myagentroam/server-core/conversation-collaboration-service';
 import { ConversationDirectoryService } from '@myagentroam/server-core/conversation-directory-service';
 import { ConversationActivityService } from '../service/conversation-activity-service.js';
@@ -837,32 +842,95 @@ export async function composeServerApplication(
         )
     };
     const canUseWorkspace = resources.canUseWorkspace.bind(resources);
-    const marctl = registerMarctlRoutes({
-      collaboration: (source, command) => collaboration.invokeWorkspace(source, command),
-      workDirectory,
-      canUseWorkspace,
+    const inputs = new SessionInputService({
+      intelligentUiEnabled,
       ...searchProjection,
-      app,
-      userCredentials,
-      automation: (...args) => automationCommands.execute(...args),
+      nodeControl,
+      secrets: environmentSecrets,
       publicOrigin,
       marctlServerUrlForNode,
-      listNodes: () => nodeControl.listNodes(),
-      canUseNode: (userId, nodeId) => resources.canUseNode(userId, nodeId),
+      userCredentials,
+      personalInstructions,
+      marAgentModels,
+      marAgentRuntimeModels,
+      audits
+    });
+    const workspaceOptions = {
+      canUseWorkspace,
+      ...searchProjection,
+      publicOrigin,
+      marctlServerUrlForNode,
       secrets: environmentSecrets,
       personalInstructions,
       marAgentModels,
       marAgentRuntimeModels,
       audits,
-      ownsWorkbenchConnection: (sessionHash, connectionId) =>
-        nodeControl.ownsWorkbenchConnection(sessionHash, connectionId),
-      nodeControl: {
-        requestNode: (...args) => nodeControl.requestNode(...args),
-        createTerminalTicket: (input) => nodeControl.createTerminalTicket(input),
-        closeTerminal: (nodeId, terminalId) => nodeControl.closeTerminal(nodeId, terminalId),
-        attachWorkbench: (socket, user) => nodeControl.attachBrowserWorkbench(socket, user)
+      automation: automationCommands.execute.bind(automationCommands)
+    };
+    const nodeAccess = {
+      listNodes: () => nodeControl.listNodes(),
+      canUseNode: resources.canUseNode.bind(resources),
+      nodeControl
+    };
+    const { openComputer } = createNodeAccess(nodeAccess);
+    const work = new WorkspaceOperations({
+      sessions: {
+        ...workspaceOptions,
+        credentials: userCredentials,
+        requestNode: nodeControl.requestNode.bind(nodeControl)
       },
-      onError: databaseError
+      openComputer: (user, nodeId) => openComputer(user, nodeId, 2, true),
+      openTerminal: async (user, target) => {
+        const { nodeId } = target;
+        const terminalId = await openCliTerminal(
+          {
+            nodeControl,
+            secrets: environmentSecrets,
+            userCredentials,
+            // A PA terminal inherits target secrets and Git identity, not a standalone CLI login.
+            publicOrigin: undefined
+          },
+          user,
+          target
+        );
+        return nodeControl.createTerminalTicket({
+          nodeId,
+          terminalId,
+          user,
+          cli: true,
+          delegated: true
+        });
+      },
+      overview: {
+        runs: (userId) => recentRuns.list(userId),
+        notifications: (userId) => notifications.list(userId)
+      },
+      wake: () => workWake,
+      inputs,
+      canUseWorkspace,
+      requestNode: (...args) => nodeControl.requestNode(...args),
+      ...workDirectory
+    });
+    const collaboration = new ConversationCollaborationService(
+      mysqlPool,
+      checkConversationAccess,
+      work
+    );
+    const marctl = registerMarctlRoutes({
+      ...workspaceOptions,
+      ...nodeAccess,
+      workDirectory,
+      app,
+      userCredentials,
+      ownsWorkbenchConnection: nodeControl.ownsWorkbenchConnection.bind(nodeControl),
+      nodeControl: {
+        requestNode: nodeControl.requestNode.bind(nodeControl),
+        createTerminalTicket: nodeControl.createTerminalTicket.bind(nodeControl),
+        closeTerminal: nodeControl.closeTerminal.bind(nodeControl),
+        attachWorkbench: nodeControl.attachBrowserWorkbench.bind(nodeControl)
+      },
+      onError: databaseError,
+      collaboration: work.invokeWorkspace.bind(work)
     });
     const searchTarget = {
       endpoint: webSearchEndpoint,
@@ -933,19 +1001,6 @@ export async function composeServerApplication(
           target.workspaceId
         ),
       invalidate: (shareId, code) => nodeControl.invalidateSessionShare(shareId, code)
-    });
-    const inputs = new SessionInputService({
-      intelligentUiEnabled,
-      ...searchProjection,
-      nodeControl,
-      secrets: environmentSecrets,
-      publicOrigin,
-      marctlServerUrlForNode,
-      userCredentials,
-      personalInstructions,
-      marAgentModels,
-      marAgentRuntimeModels,
-      audits
     });
     const operator = registerWorkbenchOperator(app, {
       routeKey: runtimeCredentialHmacKey,
@@ -1060,42 +1115,6 @@ export async function composeServerApplication(
       publicOrigin,
       databaseError
     });
-    const collaboration = new ConversationCollaborationService(mysqlPool, {
-      session: marctl.session,
-      openComputer: (user, nodeId) => marctl.openComputer(user, nodeId, 2, true),
-      openTerminal: async (user, target) => {
-        const { nodeId } = target;
-        const terminalId = await openCliTerminal(
-          {
-            nodeControl,
-            secrets: environmentSecrets,
-            userCredentials,
-            // A PA terminal inherits target secrets and Git identity, not a standalone CLI login.
-            publicOrigin: undefined
-          },
-          user,
-          target
-        );
-        return nodeControl.createTerminalTicket({
-          nodeId,
-          terminalId,
-          user,
-          cli: true,
-          delegated: true
-        });
-      },
-      overview: {
-        runs: (userId) => recentRuns.list(userId),
-        notifications: (userId) => notifications.list(userId)
-      },
-      wake: () => workWake,
-      inputs,
-      // A failed lookup must not permanently retire a subscription.
-      authorizeConversation: checkConversationAccess,
-      canUseWorkspace,
-      requestNode: (...args) => nodeControl.requestNode(...args),
-      ...workDirectory
-    });
     const conversationRuntime = {
       directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
       collaborationRevision: collaboration.revision.bind(collaboration),
@@ -1149,8 +1168,8 @@ export async function composeServerApplication(
         report: () => app.log.warn('Personal Agent event delivery failed')
       },
       {
-        read: (...args) => collaboration.readWorkspaceReceipt(...args),
-        deliver: (...args) => collaboration.deliverWorkspaceReceipt(...args)
+        read: (...args) => work.readWorkspaceReceipt(...args),
+        deliver: (...args) => work.deliverWorkspaceReceipt(...args)
       }
     );
     app.addHook('onReady', async () => workWake.subscriptions.start());

@@ -1,6 +1,6 @@
-import Fastify from 'fastify';
+import { WorkspaceOperations } from '@myagentroam/server-core/workspace-operations';
 import { MarctlUserCredentials } from '@myagentroam/server-core/marctl-user-credentials';
-import { openCliTerminal, registerMarctlRoutes } from '@myagentroam/server-core/marctl-routes';
+import { openCliTerminal } from '@myagentroam/server-core/marctl-routes';
 import { acquireSandboxMarctl } from '../../../../mar-node/src/service/sandbox-marctl.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -32,7 +32,7 @@ test(
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'mar-automation-dispatch-')));
     const sockets = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-    const app = Fastify();
+
     let lease: Awaited<ReturnType<typeof acquireSandboxMarctl>> | undefined;
     const database = new NodeDatabase(':memory:', 'node');
     const nodeId = 'node';
@@ -392,7 +392,7 @@ test(
       await expect.poll(() => started.length).toBe(1);
       paAllowed = true;
       let notifyId = randomUUID();
-      const clientMessageId = randomUUID();
+      const clientMessageId = 'start-'.padEnd(512, 'k');
       const inputs = new SessionInputService({
         nodeControl: control,
         secrets: { resolve: async () => ({}) },
@@ -403,25 +403,17 @@ test(
         user === 1 &&
         node === nodeId &&
         [workspace.id, sourceWorkspace.id].includes(id);
-      const pool = { execute: async () => [[{ template_id: 'template' }]] } as never;
-      const { session: relaySession } = registerMarctlRoutes({
-        app,
-        userCredentials: new MarctlUserCredentials(pool, new Uint8Array(32)),
-        publicOrigin: undefined,
-        listNodes: async () => [],
-        canUseNode: async () => false,
-        canUseWorkspace,
-        nodeControl: {
+      const pool = {
+        execute: async () => [[{ template_id: 'template', username: 'fixture' }]]
+      } as never;
+      const work = new WorkspaceOperations({
+        sessions: {
+          credentials: new MarctlUserCredentials(pool, new Uint8Array(32)),
+          publicOrigin: undefined,
+          canUseWorkspace,
           requestNode: control.requestNode.bind(control),
-          createTerminalTicket: control.createTerminalTicket.bind(control),
-          closeTerminal: control.closeTerminal.bind(control),
-          attachWorkbench: control.attachBrowserWorkbench.bind(control)
+          secrets: { resolve: async () => ({}) }
         },
-        secrets: { resolve: async () => ({}) }
-      });
-      const pa = new ConversationCollaborationService(pool, {
-        authorizeConversation: async () => true,
-        session: relaySession,
         canUseWorkspace,
         inputs,
         nodes: async () => [{ id: nodeId, name: 'Target', connected: true, canUseNode: true }],
@@ -460,6 +452,7 @@ test(
             }
           }) as never
       });
+      const pa = new ConversationCollaborationService(pool, async () => true, work);
       const from = { ...source, source: 'MANUAL' as const, messageId: randomUUID() };
       const target = { nodeId, workspaceId: workspace.id };
       const created = (await pa.invoke('host', {
@@ -755,7 +748,7 @@ test(
         }
       })) as { sessionId: string; runId: string };
       const workSource = { ...sourceTarget, sessionId: sourceStart.sessionId, userId: 1 };
-      const requestId = randomUUID();
+      const requestId = 'work-'.padEnd(512, 'r');
       notifyId = randomUUID();
       const origin = {
         sourceNode: nodeId,
@@ -766,7 +759,7 @@ test(
         messageId: requestId
       };
       await expect(
-        pa.invokeWorkspace(workSource, {
+        work.invokeWorkspace(workSource, {
           action: 'send',
           ...session,
           clientMessageId: requestId,
@@ -776,14 +769,14 @@ test(
         })
       ).resolves.toMatchObject({ bound: true, subscriptionId: notifyId });
       await expect.poll(() => signals.filter((id) => id === notifyId)).toEqual([notifyId]);
-      const receipt = await pa.readWorkspaceReceipt(origin, {
+      const receipt = await work.readWorkspaceReceipt(origin, {
         action: 'history',
         ...session,
         clientMessageId: requestId
       });
       expect(receipt).toMatchObject({ status: 'SUCCEEDED' });
       await expect(
-        pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt))
+        work.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt))
       ).rejects.toThrow('CONVERSATION_RUN_ACTIVE');
       await pa.invoke('host', {
         ...from,
@@ -799,7 +792,7 @@ test(
         .poll(
           async () =>
             (
-              (await pa.invokeWorkspace(workSource, {
+              (await work.invokeWorkspace(workSource, {
                 action: 'view',
                 ...sourceTarget,
                 sessionId: workSource.sessionId
@@ -808,17 +801,17 @@ test(
         )
         .toBeNull();
       const count = started.length;
-      await expect(pa.deliverWorkspaceReceipt(origin, randomUUID(), 'retired')).rejects.toThrow(
+      await expect(work.deliverWorkspaceReceipt(origin, randomUUID(), 'retired')).rejects.toThrow(
         'RESOURCE_ACCESS_DENIED'
       );
       expect(started).toHaveLength(count);
-      await pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
+      await work.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
       await expect.poll(() => started.length).toBe(count + 1);
       await expect
         .poll(
           async () =>
             (
-              (await pa.invokeWorkspace(workSource, {
+              (await work.invokeWorkspace(workSource, {
                 action: 'history',
                 ...sourceTarget,
                 sessionId: workSource.sessionId,
@@ -827,10 +820,10 @@ test(
             ).status
         )
         .toBe('SUCCEEDED');
-      await pa.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
+      await work.deliverWorkspaceReceipt(origin, notifyId, JSON.stringify(receipt));
       expect(started).toHaveLength(count + 1);
       paAllowed = false;
-      await expect(pa.deliverWorkspaceReceipt(origin, notifyId, 'stale')).rejects.toThrow(
+      await expect(work.deliverWorkspaceReceipt(origin, notifyId, 'stale')).rejects.toThrow(
         'RESOURCE_ACCESS_DENIED'
       );
       await expect(
@@ -862,7 +855,7 @@ test(
         else await node.stop();
       } finally {
         await lease?.close();
-        await app.close();
+
         await control?.close();
         for (const socket of sockets.clients) socket.terminate();
         await new Promise<void>((resolve) => sockets.close(() => resolve()));

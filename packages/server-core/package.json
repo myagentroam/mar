@@ -695,6 +695,11 @@
       "types": "./dist/personal-agent-wake.d.ts",
       "import": "./dist/personal-agent-wake.js"
     },
+    "./workspace-operations": {
+      "development": "./src/workspace-operations.ts",
+      "types": "./dist/workspace-operations.d.ts",
+      "import": "./dist/workspace-operations.js"
+    },
     "./conversation-collaboration-service": {
       "development": "./src/conversation-collaboration-service.ts",
       "types": "./dist/conversation-collaboration-service.d.ts",

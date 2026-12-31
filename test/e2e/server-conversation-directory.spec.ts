@@ -1,3 +1,4 @@
+import { WorkspaceOperations } from '../../packages/server-core/src/workspace-operations.js';
 import { PersonalAgentWake } from '../../packages/server-core/src/personal-agent-wake.js';
 import { ConversationCollaborationService } from '../../packages/server-core/src/conversation-collaboration-service.js';
 import { randomUUID } from 'node:crypto';
@@ -144,27 +145,31 @@ test('Collaboration is scoped to a directory entry and cannot survive revocation
     );
     let authorized = true;
     let workspaceAllowed = true;
-    const service: ConversationCollaborationService = new ConversationCollaborationService(pool, {
-      requestNode: async (
-        _node: string,
-        _operation: string,
-        data: { clientMessageId: string }
-      ) => ({
-        view: 'turn',
-        workspaceId: 'w',
-        sessionId: 's',
-        turnId: 'turn',
-        status: 'SUCCEEDED',
-        clientMessageId: data.clientMessageId,
-        text: 'verified',
-        truncated: false
-      }),
-      workspaces: async () => [{ id: 'w' }],
-      authorizeConversation: async () => authorized,
-      canUseWorkspace: async () => workspaceAllowed,
-      nodes: async () => [],
-      wake: () => wake
-    } as never);
+    const service: ConversationCollaborationService = new ConversationCollaborationService(
+      pool,
+      async () => authorized,
+      new WorkspaceOperations({
+        requestNode: async (
+          _node: string,
+          _operation: string,
+          data: { clientMessageId: string }
+        ) => ({
+          view: 'turn',
+          workspaceId: 'w',
+          sessionId: 's',
+          turnId: 'turn',
+          status: 'SUCCEEDED',
+          clientMessageId: data.clientMessageId,
+          text: 'verified',
+          truncated: false
+        }),
+        workspaces: async () => [{ id: 'w' }],
+
+        canUseWorkspace: async () => workspaceAllowed,
+        nodes: async () => [],
+        wake: () => wake
+      } as never)
+    );
     const revision = () => service.revision(71, target);
     const invoke = (revision: number) =>
       service.invoke('n', {

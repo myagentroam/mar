@@ -53,3 +53,72 @@ export async function openCliTerminal(
     throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
   return terminalId;
 }
+
+export interface TerminalTicketIssuer {
+  createTerminalTicket(input: {
+    readonly nodeId: string;
+    readonly terminalId: string;
+    readonly user: UserNodeAuthorization;
+    readonly afterSequence?: number;
+    readonly computer?: boolean;
+    readonly delegated?: boolean;
+    readonly cli?: boolean;
+  }): { readonly ticket: string };
+}
+export function createNodeAccess(input: {
+  nodeControl: CliTerminalDependencies['nodeControl'] & TerminalTicketIssuer;
+  listNodes: () => Promise<readonly { id: string; disabled: boolean }[]>;
+  canUseNode: (userId: number, nodeId: string) => Promise<boolean>;
+}) {
+  const { nodeControl } = input;
+  const authorizedNode = async (user: UserNodeAuthorization, nodeId: string) =>
+    (await input.canUseNode(user.userId, nodeId)) &&
+    (await input.listNodes()).some((node) => node.id === nodeId && !node.disabled);
+
+  async function openComputer(
+    user: UserNodeAuthorization,
+    nodeId: string,
+    apiVersion: 2 | undefined,
+    delegated: boolean
+  ) {
+    let terminalId: string | undefined;
+    try {
+      if (!(await authorizedNode(user, nodeId))) throw new Error('RESOURCE_ACCESS_DENIED');
+      const opened = await nodeControl.requestNode(
+        nodeId,
+        'computer.use.open',
+        apiVersion === undefined ? {} : { apiVersion },
+        user
+      );
+      const terminal = (opened as { terminal?: { id?: unknown } } | null)?.terminal;
+      if (typeof terminal?.id !== 'string') throw new Error('TERMINAL_OPEN_RESPONSE_INVALID');
+      // v2 clients must not send v2 actions to a v1 (PyAutoGUI) Node. Their
+      // frames cannot be polyfilled, so refuse before a ticket is issued.
+      const openedVersion = (opened as { apiVersion?: unknown } | null)?.apiVersion;
+      if (apiVersion === 2 && openedVersion !== 2) {
+        await nodeControl
+          .requestNode(nodeId, 'terminal.close', { terminalId: terminal.id }, user)
+          .catch(() => undefined);
+        terminalId = undefined;
+        throw new Error('COMPUTER_USE_NODE_VERSION_UNSUPPORTED');
+      }
+      terminalId = terminal.id;
+      const { ticket } = nodeControl.createTerminalTicket({
+        nodeId,
+        terminalId,
+        user,
+        computer: true,
+        cli: true,
+        ...(delegated ? { delegated: true } : {})
+      });
+      return { terminalId, ticket };
+    } catch (error) {
+      if (terminalId !== undefined && user !== undefined && typeof nodeId === 'string')
+        await nodeControl
+          .requestNode(nodeId, 'terminal.close', { terminalId }, user)
+          .catch(() => undefined);
+      throw error;
+    }
+  }
+  return { authorizedNode, openComputer };
+}

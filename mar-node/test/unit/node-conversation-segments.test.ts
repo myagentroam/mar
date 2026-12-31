@@ -5,7 +5,7 @@ vi.mock('ws', async (importOriginal) => {
 });
 import { connectTestSocket, disconnectTestSocket } from './support/control-socket.js';
 import { describe, expect, it, vi } from 'vitest';
-import { serializeComposerTag } from '@myagentroam/protocol';
+import { conversationSegmentSchema, serializeComposerTag } from '@myagentroam/protocol';
 import {
   ConversationSegmentService,
   conversationSegmentIdentityForItem,
@@ -59,6 +59,26 @@ function turn(id: string, kinds: readonly string[]) {
 }
 
 describe('Node Conversation Segment', () => {
+  it('keeps long input keys intact without overflowing or aliasing segment addresses', () => {
+    const ids = new Set<string>();
+    for (const key of ['k'.repeat(238), 'k'.repeat(511) + 'a', 'k'.repeat(511) + 'b']) {
+      const value = turn('turn-1', ['user_message']);
+      value.items[0]!.payload.clientMessageId = key;
+      const source = value as NodeConversationTurn;
+      const segment = conversationSegmentSchema.parse(conversationSegments(source)[0]);
+      if (key.length === 238) expect(segment.id).toBe(`message:${key}:segment:0`);
+      expect(segment.items[0]?.payload).toMatchObject({ clientMessageId: key });
+      expect(conversationSegmentIdentityForItem(source, value.items[0]!.id).id).toBe(segment.id);
+      expect(
+        conversationSegmentIdentityForItem(
+          { ...source, pendingInitialInput: key },
+          value.items[0]!.id
+        ).id
+      ).toBe(segment.id);
+      ids.add(segment.id);
+    }
+    expect(ids.size).toBe(3);
+  });
   it('keeps observed snapshots bounded while earlier user inputs and Rewind boundaries remain paginated', async () => {
     let active = true;
     const session = {

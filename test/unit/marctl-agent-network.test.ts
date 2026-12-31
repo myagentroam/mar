@@ -1,3 +1,4 @@
+import { executeWorkspaceSession } from '../../packages/server-core/src/workspace-session-commands.js';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -129,7 +130,7 @@ async function fixture(title?: string) {
       return { action: command.action, tasks: [] };
     }
   );
-  const relay = registerMarctlSessionRoutes({
+  const routeOptions: Parameters<typeof registerMarctlSessionRoutes>[0] = {
     automation: schedules,
     app,
     // A fresh validator must accept credentials issued before the Server restarted.
@@ -149,7 +150,9 @@ async function fixture(title?: string) {
         __marctlCaller: user.marctlCaller
       }),
     secrets: { resolve: async () => ({}) }
-  });
+  };
+  registerMarctlSessionRoutes(routeOptions);
+  const relay = executeWorkspaceSession.bind(undefined, routeOptions);
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
   const command = async (...args: string[]) => {
     const result = await promisify(execFile)(

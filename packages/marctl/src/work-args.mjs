@@ -1,5 +1,5 @@
-import { prepareAgentNetworkRequest } from './session-prepare.mjs';
-import { readOptions, workTarget as address } from './session-args.mjs';
+import { readOptions } from './session-args.mjs';
+import { workTarget as address } from './session-commands.mjs';
 import { messageContent } from './session-input.mjs';
 import { MarctlError } from './errors.mjs';
 import { createTranslator } from './i18n/index.mjs';
@@ -179,9 +179,22 @@ export function parseDirectoryArgs(argv) {
     return args;
   }
 }
-// A session with an explicit address needs no ambient Workspace or Session.
-export function collaborationRequest(args) {
-  return (
+// A watch adds a binding to the same Network input, encoded for deployed relays.
+export function watchCommand(args, { agentId, ...input }) {
+  return {
+    action: args.action,
+    ...args.target,
+    ...input,
+    ...(agentId ? { sessionId: agentId } : {}),
+    wake: true,
+    ...(args.reason ? { reason: args.reason } : {})
+  };
+}
+export async function prepareWorkCommand(parsed, stdin) {
+  const { target, command: domain, json, ...args } = parsed;
+  const { action } = args;
+  if (!domain) return args;
+  if (!(
     args.wake ||
     args.questions ||
     args.turnId ||
@@ -189,68 +202,35 @@ export function collaborationRequest(args) {
     (args.action === 'list' && (args.all || args.cursor)) ||
     ['approval.show', 'question.answer'].includes(args.action) ||
     (args.action === 'stop' && args.runId)
-  );
-}
-export async function prepareWorkCommand(parsed, stdin) {
-  const { target, command: domain, json, ...args } = parsed;
-  const { action } = args;
-  if (!domain) return args;
+  ))
+    return;
   if (!target && !(action === 'list' && args.all))
     throw invalid(
       'Supply both --node ID and --workspace ID. Find IDs with marctl workspaces --query NAME.'
     );
-  if (args.wake) {
-    const {
-      command: { input }
-    } = await prepareAgentNetworkRequest({
-      args,
-      stdin,
-      sessionId: args.sessionId,
-      translate: createTranslator()
-    });
-    const { agentId, ...body } = input;
-    return {
-      action,
-      ...target,
-      ...body,
-      ...(agentId ? { sessionId: agentId } : {}),
-      wake: true,
-      ...(args.reason ? { reason: args.reason } : {})
-    };
-  }
-  Object.assign(args, target);
+  if (args.wake) return;
   if (action === 'list') {
-    if (args.all && !args.nodeId && !args.workspaceId) args.action = 'recent';
-    else if (!args.all && !args.cursor) args.action = 'active';
     delete args.all;
+    if (!target) args.action = 'recent';
   }
-  if (action === 'search') {
-    if (!args.query || Boolean(args.sessionId) === Boolean(args.all))
-      throw invalid('Provide search TEXT and select either --session ID or --all.');
-    delete args.all;
-  }
-  if (action === 'history' && !args.messageRef && !args.clientMessageId && !args.turnId)
-    args.page = true;
   if (args.questions) {
     delete args.questions;
     args.action = 'questions';
   }
   const { message, messageFile, ...command } = args;
-
-  if (message !== undefined || messageFile !== undefined) {
+  if (action === 'question.answer') {
     const content = await messageContent(
       { message, messageFile },
       stdin,
       100000,
       createTranslator()
     );
-    if (command.action === 'question.answer') {
-      try {
-        command.answers = JSON.parse(content);
-      } catch {
-        throw invalid('Expected JSON answers, for example {"question-id":["answer"]}.');
-      }
-    } else command.content = content;
+    try {
+      command.answers = JSON.parse(content);
+    } catch {
+      throw invalid('Expected JSON answers, for example {"question-id":["answer"]}.');
+    }
   }
+  Object.assign(command, target);
   return command;
 }

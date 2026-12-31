@@ -237,6 +237,12 @@ const templatesWithoutNameIndex = baseline.conversation_templates.replace(
 function coreSchemaAt(version: number): MysqlSchema {
   const schema: MysqlSchema = {
     ...CORE_MYSQL_SCHEMA_V64,
+    ...(version >= 86 && {
+      audit_events: baseline.audit_events.replace(
+        '`client_message_id` varchar(128)',
+        '`client_message_id` varchar(512)'
+      )
+    }),
     ...(version >= 85 && {
       conversation_directory: baseline.conversation_directory.replace(
         '  PRIMARY KEY',
@@ -315,7 +321,9 @@ const addCreation =
 const fenceStore = 'RENAME TABLE mini_app_data TO mini_app_records';
 const collaborationColumn = '`collaboration_revision` bigint unsigned DEFAULT NULL';
 const addCollaboration = 'ALTER TABLE conversation_directory ADD COLUMN ' + collaborationColumn;
-export const CORE_MYSQL_SCHEMA = coreSchemaAt(85);
+const widenAuditInput =
+  'ALTER TABLE audit_events MODIFY COLUMN client_message_id varchar(512) DEFAULT NULL';
+export const CORE_MYSQL_SCHEMA = coreSchemaAt(86);
 export async function validateCoreMysqlReferences(
   connection: Pick<MysqlMigrationConnection, 'query'>
 ): Promise<void> {
@@ -682,6 +690,21 @@ export const CORE_MYSQL_MIGRATIONS = [
       await validateMysqlSchema(connection, {
         conversation_directory: CORE_MYSQL_SCHEMA.conversation_directory!
       });
+    }
+  },
+  {
+    version: 86,
+    name: 'core_audit_input_identity',
+    checksum: createHash('sha256').update(widenAuditInput).digest('hex'),
+    async up(connection: MysqlMigrationConnection) {
+      const [rows] = await connection.query(
+        "SELECT CHARACTER_MAXIMUM_LENGTH AS width FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='audit_events' AND COLUMN_NAME='client_message_id'"
+      );
+      if (Array.isArray(rows) && rows.length === 1 && Number(rows[0].width) === 128) {
+        await validateMysqlSchema(connection, { audit_events: baseline.audit_events });
+        await connection.query(widenAuditInput);
+      }
+      await validateMysqlSchema(connection, { audit_events: CORE_MYSQL_SCHEMA.audit_events! });
     }
   }
 ] as const;

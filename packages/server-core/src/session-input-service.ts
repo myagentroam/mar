@@ -1,4 +1,3 @@
-import { prepareRunnerProfileContext } from './runner-profile-context.js';
 import { randomUUID } from 'node:crypto';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import type {
@@ -112,16 +111,6 @@ function rethrowInputReceiptFailure(error: unknown): never {
 /** Shared execution entry; the broker owns relay/authorization, Node owns input admission. */
 export class SessionInputService {
   constructor(private readonly options: Options) {}
-
-  profileContext({ nodeId, workspaceId, user }: SessionExecutionContext) {
-    return prepareRunnerProfileContext({
-      userId: user.userId,
-      nodeId,
-      workspaceId,
-      secrets: this.options.secrets,
-      ...(this.options.marAgentModels ? { models: this.options.marAgentModels } : {})
-    });
-  }
 
   async startSession(
     context: SessionExecutionContext,

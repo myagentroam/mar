@@ -66,3 +66,59 @@ describe('Personal Agent binding preference protocol', () => {
     ).toEqual({ ...target, autoHandle: true, autoRevision: 2 });
   });
 });
+
+it('keeps dispatch and exact lookup identifiers intact through a workspace receipt', async () => {
+  const { personalAgentTurnSchema, workOriginSchema, workspaceQueueItemSchema } =
+    await import('../../src/index.js');
+  for (const size of [128, 160, 161, 512, 513]) {
+    const clientMessageId = 'a'.repeat(size);
+    const ref = { workspaceId: 'w', sessionId: 's', clientMessageId };
+    for (const parsed of [
+      personalAgentCommandSchema.safeParse({
+        ...ref,
+        nodeId: 'n',
+        action: 'send',
+        deliveryIntent: 'QUEUE',
+        content: 'x',
+        wake: true
+      }),
+      personalAgentCommandSchema.safeParse({ ...ref, nodeId: 'n', action: 'history' }),
+      personalAgentTurnSchema.safeParse({ ...ref, view: 'turn', status: 'QUEUED', extra: true }),
+      workspaceQueueItemSchema.safeParse({
+        ...ref,
+        queueItemId: 'q',
+        runner: 'codex',
+        sessionTitle: 't',
+        content: 'x',
+        createdAt: 1,
+        extra: true
+      }),
+      workOriginSchema.safeParse({
+        sourceNode: 'n',
+        sourceWorkspace: 'w',
+        userId: 1,
+        revision: 1,
+        conversationId: 's',
+        messageId: clientMessageId,
+        extra: true
+      })
+    ]) {
+      expect(parsed.success).toBe(size <= 512);
+      if (parsed.success) expect(parsed.data).not.toHaveProperty('extra');
+    }
+  }
+});
+
+it('validates nested Network inputs at the host boundary before any relay', () => {
+  const host = (input: Record<string, unknown>) =>
+    personalAgentCommandSchema.safeParse({
+      action: 'session',
+      nodeId: 'n',
+      workspaceId: 'w',
+      command: { action: 'network', command: { operation: 'send', input } }
+    });
+  const valid = { agentId: 's', content: 'task', clientMessageId: 'x'.repeat(512) };
+  expect(host(valid).success).toBe(true);
+  expect(host({ ...valid, clientMessageId: 'x'.repeat(513) }).success).toBe(false);
+  expect(host({ ...valid, origin: { sourceWorkspace: 'w' } }).success).toBe(false);
+});

@@ -17,6 +17,11 @@
     "access": "public"
   },
   "exports": {
+    "./work-input": {
+      "development": "./src/work-input.ts",
+      "types": "./dist/work-input.d.ts",
+      "import": "./dist/work-input.js"
+    },
     "./direct-file-ticket": {
       "development": "./src/direct-file-ticket.ts",
       "types": "./dist/direct-file-ticket.d.ts",
