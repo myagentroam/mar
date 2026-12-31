@@ -1069,7 +1069,12 @@ test('a long draft quote stays compact while preserving its full snapshot', asyn
   await selectReply(page);
   await page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button').click();
   const tag = page.locator('.composer-quote-tag');
-  const summary = await tag.locator('.quote-tag-preview span').textContent();
+  const number = tag.locator('.quote-tag-number');
+  await expect(number).toHaveText('1');
+  await expect(number).toHaveCSS('font-weight', '400');
+  const badge = (await number.boundingBox())!;
+  expect(badge.width).toBeCloseTo(badge.height, 1);
+  const summary = await tag.locator('.quote-tag-summary').textContent();
   expect(Array.from(summary!)).toHaveLength(32);
   expect(summary).toBe(`${Array.from(text).slice(0, 31).join('')}…`);
   const rootFontSize = await page.evaluate(() =>
@@ -1100,9 +1105,17 @@ for (const theme of ['daylight', 'dark']) {
     await page.getByRole('group', { name: 'Quote', exact: true }).getByRole('button').click();
     const tag = page.locator('.composer-quote-tag');
     const remove = tag.locator('.quote-tag-remove');
+    const preview = tag.locator('.quote-tag-preview');
+    await page.mouse.move(1, 1);
+    const resting = await tag.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await preview.hover();
+    await expect(tag).not.toHaveCSS('background-color', resting);
+    const hovered = await tag.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await expect(preview).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     const brand = await tag.evaluate((element) => getComputedStyle(element).color);
     await expect(remove).toHaveCSS('color', brand);
     await remove.hover();
+    await expect(tag).toHaveCSS('background-color', hovered);
     await expect(remove).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(remove).toHaveCSS('color', brand);
     await remove.focus();
@@ -1111,6 +1124,7 @@ for (const theme of ['daylight', 'dark']) {
     await expect(remove).toBeFocused();
     await expect(remove).toHaveCSS('outline-width', '2px');
     await page.mouse.move(1, 1);
+    await expect(tag).toHaveCSS('background-color', resting);
     await expect(remove).toHaveCSS('color', brand);
     await remove.hover();
     await page.mouse.down();
@@ -1318,7 +1332,13 @@ test('reply notes survive editing and follow the snapshot into history', async (
   await field.press('Enter');
   const pin = page.locator('.quote-pin');
   await expect(pin).toBeVisible();
-  await page.locator('.quote-tag-preview').click();
+  const preview = page.locator('.quote-tag-preview');
+  await expect(preview).toBeVisible();
+  await expect(preview.locator('[data-mar-icon="edit"]')).toHaveCount(0);
+  await preview.click();
+  await expect(page.locator('.quote-tag-content .quote-excerpt-note')).toContainText(
+    'Check the conclusion.'
+  );
   await page.getByRole('button', { name: 'Locate source' }).click();
   await expect(field).toHaveValue('Check the conclusion.\nA');
   await expect(field).toBeFocused();

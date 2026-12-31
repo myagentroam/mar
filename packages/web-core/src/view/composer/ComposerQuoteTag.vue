@@ -73,9 +73,11 @@ const summary = computed(() => composerReferenceLabel(props.reference));
           @click="open = true"
           @keydown.esc.stop="close"
         >
-          <MarIcon name="quote" /><b v-if="number && reference.source !== 'browser'">{{ number }}</b
-          ><span>{{ summary }}</span
-          ><MarIcon v-if="'note' in reference && reference.note" name="edit" />
+          <MarIcon name="quote" />
+          <span v-if="number && reference.source !== 'browser'" class="quote-tag-number">{{
+            number
+          }}</span>
+          <span class="quote-tag-summary">{{ summary }}</span>
         </button>
       </template>
       <div
@@ -134,7 +136,20 @@ const summary = computed(() => composerReferenceLabel(props.reference));
   font: inherit;
   cursor: pointer;
 }
-.quote-tag-preview span {
+.quote-tag-number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 1.4em;
+  height: 1.4em;
+  padding-inline: 0.2em;
+  border: 1px solid var(--mar-border-strong);
+  border-radius: 999px;
+  color: var(--mar-text-secondary);
+  line-height: 1;
+}
+.quote-tag-summary {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -149,7 +164,7 @@ const summary = computed(() => composerReferenceLabel(props.reference));
   padding-inline: 0.25rem;
   margin-right: 0.2rem;
 }
-.quote-tag-preview:hover {
+.composer-quote-tag:hover {
   background: var(--mar-fill-row-hover);
 }
 .quote-tag-content {
