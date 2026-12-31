@@ -902,8 +902,7 @@ onMounted(() => {
   position: absolute;
   box-sizing: border-box;
   inset-inline: 0;
-  block-size: 2px;
-  border-top: 2px solid var(--mar-drop-indicator);
+  border-top: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
   pointer-events: none;
 }
 

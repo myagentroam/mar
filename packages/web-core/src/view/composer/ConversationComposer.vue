@@ -721,8 +721,8 @@ const quoteNumbers = computed(() => {
 }
 
 .composer-shell.composer-drop-target {
-  outline: 2px dashed var(--mar-drop-indicator);
-  outline-offset: -3px;
+  outline: var(--mar-drop-import-width) dashed var(--mar-drop-indicator);
+  outline-offset: calc(-1px - var(--mar-drop-import-width));
   background: var(--mar-fill-selection);
 }
 

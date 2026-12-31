@@ -857,9 +857,19 @@ for (const theme of ['daylight', 'dark']) {
     const upload = page.locator('.files-drop-target');
     await expect(upload).toBeVisible();
     await expect(upload).toBeEnabled();
-    const restingBorder = await upload.evaluate(
-      (element) => getComputedStyle(element).borderTopColor
-    );
+    const restingBox = await upload.boundingBox();
+    const uploadBorder = () =>
+      upload.evaluate((element) => {
+        const marker = getComputedStyle(element, '::after');
+        return [
+          marker.borderTopWidth,
+          marker.borderTopStyle,
+          marker.borderTopColor,
+          marker.pointerEvents
+        ];
+      });
+    const restingBorder = await uploadBorder();
+    expect(restingBorder.slice(0, 2)).toEqual(['1px', 'dashed']);
     const draggedFiles = await page.evaluateHandle(() => {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(new File(['attachment'], 'notes.txt'));
@@ -871,20 +881,24 @@ for (const theme of ['daylight', 'dark']) {
       return dataTransfer;
     });
     await upload.dispatchEvent('dragenter', { dataTransfer: draggedText });
-    await expect(upload).toHaveCSS('border-top-color', restingBorder);
+    await expect.poll(uploadBorder).toEqual(restingBorder);
     await upload.dispatchEvent('dragenter', { dataTransfer: draggedFiles });
-    await expect(upload).toHaveCSS('border-top-style', 'dashed');
-    await expect(upload).toHaveCSS(
-      'border-top-color',
-      theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)'
-    );
+    await expect
+      .poll(uploadBorder)
+      .toEqual([
+        '2px',
+        'dashed',
+        theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)',
+        'none'
+      ]);
+    expect(await upload.boundingBox()).toEqual(restingBox);
     await upload.dispatchEvent('dragleave', {
       dataTransfer: draggedFiles,
       relatedTarget: await upload.locator('span').elementHandle()
     });
     await expect(upload).toHaveClass(/\bactive\b/u);
     await upload.dispatchEvent('dragleave', { dataTransfer: draggedFiles });
-    await expect(upload).toHaveCSS('border-top-color', restingBorder);
+    await expect.poll(uploadBorder).toEqual(restingBorder);
     await Promise.all([draggedFiles.dispose(), draggedText.dispose()]);
     const uploadTextColor = await upload
       .locator('span')
@@ -1224,7 +1238,7 @@ for (const theme of ['daylight', 'dark']) {
         const line = getComputedStyle(el, '::after');
         return [line.height, line.width, line.pointerEvents];
       })
-    ).toEqual(['2px', box.width + 'px', 'none']);
+    ).toEqual(['1px', box.width + 'px', 'none']);
     await history.screenshot({ path: testInfo.outputPath('project-insert-' + theme + '.png') });
     await page.mouse.up();
     await expect(group.first()).toContainText('Beta');

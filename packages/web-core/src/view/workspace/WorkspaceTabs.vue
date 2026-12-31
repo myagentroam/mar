@@ -871,16 +871,16 @@ function activate(tab: WorkbenchTab): void {
   content: '';
   position: absolute;
   /* Both edges of a shared gap must paint the same pixel. */
-  inset: 0 calc((var(--workspace-tab-gap) + 1px) / -2);
+  inset: 0 calc((var(--workspace-tab-gap) + var(--mar-drop-indicator-width)) / -2);
   pointer-events: none;
 }
 
 .workspace-tab[data-drop-edge='before']::after {
-  border-left: 1px solid var(--mar-drop-indicator);
+  border-left: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
 }
 
 .workspace-tab[data-drop-edge='after']::after {
-  border-right: 1px solid var(--mar-drop-indicator);
+  border-right: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
 }
 
 .workspace-tab.highlighted,

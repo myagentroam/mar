@@ -1182,11 +1182,11 @@ function submitSessionSearch(): void {
 }
 
 .session-list li.drag-over-pinned:not(.drag-over-pinned-after)::after {
-  border-top: 1px solid var(--mar-drop-indicator);
+  border-top: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
 }
 
 .session-list li.drag-over-pinned-after::after {
-  border-bottom: 1px solid var(--mar-drop-indicator);
+  border-bottom: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
 }
 
 @media (max-width: 767px) {

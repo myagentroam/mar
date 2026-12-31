@@ -3255,6 +3255,7 @@ p.history-empty-text {
 }
 
 .files-drop-target {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -3262,19 +3263,29 @@ p.history-empty-text {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  border: 1px dashed var(--mar-border-medium);
+  border: 0;
   border-radius: 8px;
   background: transparent;
-  padding: 6px 12px;
+  padding: 7px 13px;
   color: var(--mar-text-secondary);
   font-size: var(--mar-font-size-meta);
   line-height: 1.5;
   text-align: center;
   cursor: pointer;
   transition:
-    border-color 120ms ease,
     background-color 120ms ease,
     color 120ms ease;
+}
+
+/* Fractional zoom rounds borders independently of padding. Keep both strokes out of layout. */
+.files-drop-target::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px dashed var(--mar-border-medium);
+  border-radius: inherit;
+  pointer-events: none;
+  transition: border-color 120ms ease;
 }
 
 .files-drop-target > span {
@@ -3286,13 +3297,20 @@ p.history-empty-text {
 }
 
 .files-drop-target:hover:not(:disabled):not(.active) {
-  border-color: var(--mar-border-strong);
   background: var(--mar-action-hover-overlay);
   color: var(--mar-text-primary);
 }
 
-.files-drop-target.active {
+.files-drop-target:hover:not(:disabled):not(.active)::after {
+  border-color: var(--mar-border-strong);
+}
+
+.files-drop-target.active::after {
+  border-width: var(--mar-drop-import-width);
   border-color: var(--mar-drop-indicator);
+}
+
+.files-drop-target.active {
   background: var(--mar-fill-soft);
   color: var(--mar-text-primary);
 }

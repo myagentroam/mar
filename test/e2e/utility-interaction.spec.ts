@@ -482,9 +482,9 @@ for (const theme of ['light', 'dark', 'custom']) {
       });
       expect(line.content).not.toBe('none');
       expect(line.width).toBeCloseTo((await row.boundingBox())!.width, 0);
-      expect(line.height).toBe('2px');
+      expect(line.height).toBe('1px');
       expect(line.color).toBe(colors.drop);
-      expect(line.top).toBeCloseTo(edge === 'before' ? 0 : line.rowHeight - 2, 0);
+      expect(line.top).toBeCloseTo(edge === 'before' ? 0 : line.rowHeight - 1, 0);
     }
 
     await drag(2, 'dragstart');

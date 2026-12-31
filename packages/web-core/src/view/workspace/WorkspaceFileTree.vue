@@ -1000,8 +1000,8 @@ defineExpose({ reveal });
 }
 
 .workspace-file-tree.is-root-drop-target {
-  outline: 2px dashed var(--mar-drop-indicator);
-  outline-offset: -3px;
+  outline: var(--mar-drop-import-width) dashed var(--mar-drop-indicator);
+  outline-offset: calc(-1px - var(--mar-drop-import-width));
   background: var(--mar-fill-soft);
 }
 
@@ -1094,15 +1094,15 @@ defineExpose({ reveal });
 .file-tree-row-shell.drop-target,
 .tree-segment.drop-target {
   background-color: var(--mar-fill-soft);
-  outline: 1px solid var(--mar-drop-indicator);
-  outline-offset: -1px;
+  outline: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
+  outline-offset: calc(-1 * var(--mar-drop-indicator-width));
 }
 
 .file-tree-row-shell.is-upload-drop-target,
 .tree-segment.is-upload-drop-target {
   outline-style: dashed;
-  outline-width: 2px;
-  outline-offset: -2px;
+  outline-width: var(--mar-drop-import-width);
+  outline-offset: calc(-1 * var(--mar-drop-import-width));
 }
 
 .file-tree-row:disabled {

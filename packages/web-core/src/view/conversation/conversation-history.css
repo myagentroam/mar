@@ -125,8 +125,8 @@
   }
 }
 .conversation-directory-heading.is-drop-target {
-  outline: 1px solid var(--mar-drop-indicator);
-  outline-offset: -1px;
+  outline: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
+  outline-offset: calc(-1 * var(--mar-drop-indicator-width));
   border-radius: var(--mar-radius-selection);
 }
 .conversation-move-target {
@@ -146,11 +146,11 @@
   position: relative;
 }
 .history-list :is(.pin-before, .pin-after)::after {
+  box-sizing: border-box;
   content: '';
   position: absolute;
   inset-inline: 0;
-  block-size: 2px;
-  background: var(--mar-drop-indicator);
+  border-top: var(--mar-drop-indicator-width) solid var(--mar-drop-indicator);
   pointer-events: none;
 }
 .history-list .pin-before::after {
