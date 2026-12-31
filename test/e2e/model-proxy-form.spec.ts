@@ -1,5 +1,6 @@
 import { test, expect, type Route } from '@playwright/test';
 import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import { credential } from './support/web-codex-credentials-fixture.js';
 
 let fixture: Awaited<ReturnType<typeof startCustomThemeFixture>>;
 const inlineModel = {
@@ -30,6 +31,47 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await fixture?.close();
 });
+
+for (const [label, networkProxy, socks5Url] of [
+  ['PROXY', { id: 'proxy-1', status: 'AVAILABLE', name: 'PROXY' }, null],
+  ['代理已禁用。', { id: 'proxy-1', status: 'DISABLED' }, null],
+  ['不使用代理', undefined, null],
+  ['socks5://proxy.invalid:1080', undefined, 'socks5://proxy.invalid:1080']
+] as const) {
+  const scenario = networkProxy?.status ?? (socks5Url ? 'inline proxy' : 'no proxy');
+  test(`OAuth credential details use consistent typography for ${scenario}`, async ({ page }) => {
+    const item = socks5Url
+      ? credential({
+          proxy: { configured: true, host: 'proxy.invalid', port: 1080, hasUsername: false }
+        })
+      : credential();
+    await page.route('**/api/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const json = path.endsWith('/models')
+        ? { models: [] }
+        : path.endsWith(`/${item.id}`)
+          ? { details: { credential: item, networkProxy, socks5Url } }
+          : { credentials: [item] };
+      return route.fulfill({ json });
+    });
+    await page.goto(`${fixture.url}model-proxy.html?locale=zh-CN&theme=dark`);
+    await page.getByText('OAuth 凭据', { exact: true }).first().click();
+    await page.getByText(item.name, { exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const proxy = dialog.getByText(label, { exact: true });
+    await expect(proxy).toBeVisible();
+    const body = await dialog.getByText(item.name, { exact: true }).evaluate((el) => {
+      const { fontFamily, fontSize } = getComputedStyle(el);
+      return { fontFamily, fontSize };
+    });
+    const id = dialog.getByText(item.id, { exact: true });
+    await expect(id).toHaveCSS('font-size', body.fontSize);
+    const mono = await id.evaluate((el) => getComputedStyle(el).fontFamily);
+    expect(mono).not.toBe(body.fontFamily);
+    await expect(proxy).toHaveCSS('font-family', socks5Url ? mono : body.fontFamily);
+    await expect(proxy).toHaveCSS('font-size', body.fontSize);
+  });
+}
 
 for (const locale of ['zh-CN', 'en-US'] as const) {
   for (const mobile of [false, true]) {

@@ -26,7 +26,7 @@ declare global {
     auditDetailFixture: {
       count: () => number;
       listRanges: () => typeof listRanges;
-      settle: (index: number, success: boolean) => Promise<void>;
+      settle: (index: number, success: boolean, errorCode?: string) => Promise<void>;
       unmount: () => Promise<void>;
     };
   }
@@ -36,11 +36,12 @@ declare global {
 window.auditDetailFixture = {
   count: () => pending.length,
   listRanges: () => listRanges,
-  async settle(index, success) {
+  async settle(index, success, errorCode) {
     const gate = pending[index]!;
     if (success) {
       gate.resolve({
         ...events.find((event) => event.id === gate.id),
+        ...(errorCode ? { result: 'DENIED', errorCode } : {}),
         metadata: { workspaceName: `FixtureWorkspace${'LongIdentifier'.repeat(6)}` },
         conversationPayload: {
           conversationTitle: gate.id,

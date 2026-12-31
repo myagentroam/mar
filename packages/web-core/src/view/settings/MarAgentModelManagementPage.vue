@@ -2588,16 +2588,15 @@ onBeforeUnmount(() => {
             formatTimestamp(selectedCredentialDetails.credential.lastCheckedAt)
           }}</MarDescriptionsItem>
           <MarDescriptionsItem :label="translate('marAgentModels.codexProxy')">
-            <code class="credential-proxy-url">{{
-              selectedCredentialDetails.networkProxy
-                ? selectedCredentialDetails.networkProxy.status === 'AVAILABLE'
-                  ? selectedCredentialDetails.networkProxy.name
-                  : translate(
-                      'errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status
-                    )
-                : (selectedCredentialDetails.socks5Url ??
-                  translate('networkProxyManagement.noProxy'))
+            <template v-if="selectedCredentialDetails.networkProxy">{{
+              selectedCredentialDetails.networkProxy.status === 'AVAILABLE'
+                ? selectedCredentialDetails.networkProxy.name
+                : translate('errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status)
+            }}</template>
+            <code v-else-if="selectedCredentialDetails.socks5Url">{{
+              selectedCredentialDetails.socks5Url
             }}</code>
+            <template v-else>{{ translate('networkProxyManagement.noProxy') }}</template>
           </MarDescriptionsItem>
         </MarDescriptions>
         <section
@@ -2973,9 +2972,6 @@ onBeforeUnmount(() => {
 }
 .credential-detail-actions :deep(.mar-ui-button + .mar-ui-button) {
   margin-inline-start: 0;
-}
-.credential-proxy-url {
-  overflow-wrap: anywhere;
 }
 .credential-usage {
   margin-top: 16px;

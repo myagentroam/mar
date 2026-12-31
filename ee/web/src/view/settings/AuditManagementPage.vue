@@ -319,9 +319,6 @@ function detailValue(event: AuditEvent, key: string): unknown {
     return inputModeLabels.value[value] ?? value;
   return value ?? undefined;
 }
-function errorLabel(code: string | null): string {
-  return code === null ? '' : (errorLabels.value[code] ?? code);
-}
 function resultLabel(result: AuditEvent['result']): string {
   return resultLabels.value[result];
 }
@@ -499,7 +496,10 @@ onBeforeUnmount(closeDetail);
           }}</MarTag>
           <template v-if="selected.result !== 'SUCCESS' && selected.errorCode">
             · {{ translate('generated.auditManagementPage.errorCode') }}:
-            <code>{{ errorLabel(selected.errorCode) }}</code>
+            <template v-if="errorLabels[selected.errorCode]">{{
+              errorLabels[selected.errorCode]
+            }}</template>
+            <code v-else>{{ selected.errorCode }}</code>
           </template>
         </MarDescriptionsItem>
         <MarDescriptionsItem

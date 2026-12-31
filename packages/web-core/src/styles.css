@@ -121,6 +121,10 @@ code {
   word-break: break-all;
 }
 
+.mar-ui-descriptions__content > code {
+  font-size: inherit;
+}
+
 label {
   display: grid;
   gap: 0.3rem;

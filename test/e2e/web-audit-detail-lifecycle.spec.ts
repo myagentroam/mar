@@ -164,6 +164,32 @@ for (const [width, theme] of [
   });
 }
 
+for (const [code, text] of [
+  ['RBAC_DENIED', 'Insufficient Permissions'],
+  ['UNKNOWN_DENIAL', 'UNKNOWN_DENIAL']
+] as const) {
+  test(`Audit detail distinguishes translated labels from raw codes: ${code}`, async ({
+    page,
+    auditUrl
+  }) => {
+    await page.goto(auditUrl);
+    await page.locator('.mar-ui-table__row').first().click();
+    await expect.poll(() => page.evaluate(() => window.auditDetailFixture.count())).toBe(1);
+    await page.evaluate((value) => window.auditDetailFixture.settle(0, true, value), code);
+    const dialog = page.getByRole('dialog');
+    const value = dialog.getByText(text);
+    await expect(value).toBeVisible();
+    const bodySize = await dialog
+      .locator('dd')
+      .first()
+      .evaluate((el) => getComputedStyle(el).fontSize);
+    await expect(value).toHaveCSS('font-size', bodySize);
+    await expect(dialog.locator('code').filter({ hasText: text })).toHaveCount(
+      code === text ? 1 : 0
+    );
+  });
+}
+
 test('Audit detail keeps the current target and loading across out-of-order completions', async ({
   page,
   auditUrl

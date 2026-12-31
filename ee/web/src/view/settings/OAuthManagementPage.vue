@@ -756,7 +756,6 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 code {
-  font-size: var(--mar-font-size-meta);
   color: var(--mar-text-secondary);
 }
 .oauth-form {
