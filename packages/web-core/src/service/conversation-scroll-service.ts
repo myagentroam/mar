@@ -1,4 +1,4 @@
-import { nextTick, ref, type Ref, watch } from 'vue';
+import { nextTick, queuePostFlushCb, ref, type Ref, watch } from 'vue';
 import type {
   ConversationHistoryAnchor,
   ConversationHistoryPosition,
@@ -96,8 +96,39 @@ export function createConversationScrollService(
   if (turns)
     watch(turns, (next, previous) => {
       const current = element.value;
-      if (current && previous.length && next[0]?.sessionId === previous[0]?.sessionId)
-        continueFollowing(current);
+      if (!current || !previous.length || next[0]?.sessionId !== previous[0]?.sessionId) return;
+      if (
+        continueFollowing(current) ||
+        latestJump ||
+        historyReading ||
+        hasWindowedTimeline(current)
+      )
+        return;
+      // A short timeline can still span many screens. Preserve the message
+      // across same-session patches, even if its Markdown nodes are replaced
+      // and the browser clamps the old scroll position to the new bottom.
+      const position = captureHistoryPosition();
+      if (!position?.entry) return;
+      // Finish in this render flush, before mutation observers and later input
+      // can move the viewport independently of the patch.
+      queuePostFlushCb(() => {
+        if (
+          element.value !== current ||
+          turns.value !== next ||
+          following.value ||
+          latestJump ||
+          historyReading
+        )
+          return;
+        if (current.scrollTop !== position.scrollTop && !hasLayoutChange(current)) return;
+        const offset = entryDisplacement(current, position);
+        if (offset !== undefined && Math.abs(offset) >= 0.5) {
+          current.scrollTop += offset;
+          lastScrollTop = current.scrollTop;
+          updateLayout(current);
+          captureReadingAnchor(current);
+        }
+      });
     });
 
   function setElement(next: HTMLElement | undefined): void {
@@ -511,18 +542,21 @@ export function createConversationScrollService(
     };
   }
 
+  function entryDisplacement(current: HTMLElement, position: ConversationHistoryPosition) {
+    const entry = position.entry;
+    const item = entry && current.querySelector(`[data-entry-key="${CSS.escape(entry.key)}"]`);
+    if (!entry || !item) return;
+    return scrollDisplacement(
+      current,
+      item.getBoundingClientRect().top - current.getBoundingClientRect().top - entry.offset
+    );
+  }
+
   function restoreHistoryPosition(position: ConversationHistoryPosition): void {
     const current = element.value;
     if (current === undefined) return;
-    const entry = position.entry;
-    const item = entry && current.querySelector(`[data-entry-key="${CSS.escape(entry.key)}"]`);
-    current.scrollTop =
-      item && entry
-        ? current.scrollTop +
-          item.getBoundingClientRect().top -
-          current.getBoundingClientRect().top -
-          entry.offset
-        : position.scrollTop;
+    const delta = entryDisplacement(current, position);
+    current.scrollTop = delta === undefined ? position.scrollTop : current.scrollTop + delta;
     lastScrollTop = current.scrollTop;
     updateLayout(current);
     captureReadingAnchor(current);

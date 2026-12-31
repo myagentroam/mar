@@ -1531,7 +1531,9 @@ for (const [edit, distance] of [
         if (edit === 'unrelated removal') last.parentElement!.append(marker);
         else if (edit !== 'insertion') last.append(marker);
         await Promise.resolve();
-        const before = el.scrollTop;
+        // Mounting a new prefix can rebase the native rail. Measure the text
+        // the reader sees, not the thumb's position on that changing rail.
+        const before = last.getBoundingClientRect().top;
         el.scrollTop -= distance;
         marker.remove();
         last.append(
@@ -1541,7 +1543,7 @@ for (const [edit, distance] of [
         );
         await new Promise(requestAnimationFrame);
         await new Promise(requestAnimationFrame);
-        const moved = before - el.scrollTop;
+        const moved = last.getBoundingClientRect().top - before;
         if (distance === 1) el.scrollTop -= 119;
         return moved;
       },
@@ -1560,8 +1562,14 @@ for (const step of [80, 1900, 2600, 4000, 6500, 6900, 10000]) {
       el.style.overflowAnchor = 'none';
     });
     const tall = region.locator('[data-entry-key$=":reply-1"]');
+    // Visit the tall row to measure it; the initial tail need not mount it.
+    await region.evaluate((el) => {
+      el.scrollTop = 0;
+    });
     await expect(tall).toHaveCount(1);
-    await page.mouse.wheel(0, -100);
+    await region.evaluate((el) => {
+      el.scrollTop = el.scrollHeight - el.clientHeight - 100;
+    });
     await expect(tall).toHaveCount(0);
     // The tall reply reflows while detached. A fast scroll can put the viewport
     // center in its spacer, with only the next reply visible at the lower edge.
@@ -1606,7 +1614,10 @@ test('Idle hosted timeline keeps rapid wheel travel and lets the reader reverse 
   const region = await openIdleVirtualChat(page);
   const gap = () => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
   await expect.poll(gap).toBeLessThanOrEqual(1);
-  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -1400);
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.wheel(0, -1400);
+    await region.evaluate(() => new Promise(requestAnimationFrame));
+  }
   await expect.poll(gap).toBeGreaterThan(5000);
   await expect(region.locator('[data-entry-key$=":reply-1"]')).toBeInViewport();
   await page.mouse.wheel(0, 1800);

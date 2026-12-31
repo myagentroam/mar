@@ -498,8 +498,8 @@ export function createConversationRenderWindow(options: {
     windowed.value = true;
     index = next;
     // A streaming patch can precede scroll delivery or observe a displaced
-    // stationary reader. Use the same compensation as a scroll-driven render,
-    // but never compete with a prepend or an explicit restore.
+    // stationary reader. A shrinking prefix can also clamp the old offset to
+    // the tail. Only a growing prefix is owned by the prepend handler.
     const compensate =
       !following &&
       !dragging &&
@@ -507,7 +507,7 @@ export function createConversationRenderWindow(options: {
       restore === undefined &&
       row !== undefined &&
       position !== undefined &&
-      next.rows[position]!.top === row.top;
+      next.rows[position]!.top <= row.top;
     render(
       restore === undefined ? top : next.rows[restore]!.top,
       true,

@@ -1008,23 +1008,55 @@ test('Hosted timeline keeps following a growing tail across mobile history pruni
   await expect(region.getByText('Latest tail.', { exact: true })).toBeInViewport();
   await expect(page.locator('.conversation-timeline-scroll .conversation-latest')).toHaveCount(0);
 });
-for (const prune of [false, true]) {
-  test(`Hosted timeline keeps the reader on stream completion${prune ? ' with history pruning' : ''}`, async ({
+for (const history of [
+  'none',
+  'short',
+  'long',
+  'virtual',
+  'retained',
+  'same-turn',
+  'replacement',
+  'gesture'
+] as const) {
+  const sameTurn = history === 'same-turn' || history === 'replacement';
+  const gesture = history === 'gesture';
+  const prune = history !== 'none' && history !== 'replacement' && !gesture;
+  test(`Hosted timeline keeps the reader on stream completion${gesture ? ' during upward travel' : history === 'none' ? '' : ' with ' + history + ' history'}`, async ({
     page
   }) => {
     const older = conversationHistoryTurn('session-1', 'Previous turn removed at settlement');
+    const count = {
+      none: 0,
+      short: 0,
+      long: 1,
+      virtual: 100,
+      retained: 200,
+      'same-turn': 0,
+      replacement: 0,
+      gesture: 0
+    }[history];
+    const previous = {
+      ...older,
+      id: 'previous',
+      userItemId: 'earlier',
+      items: [
+        { ...older.items[0]!, id: 'earlier', turnId: 'previous' },
+        ...Array.from({ length: count }, (_, i) => ({
+          ...older.items[0]!,
+          id: 'previous-' + i,
+          turnId: 'previous',
+          kind: 'assistant_message' as const,
+          payload: {
+            text: history === 'long' ? 'Earlier reply.\n\n'.repeat(80) : 'Earlier reply ' + i,
+            format: 'markdown' as const,
+            model: null
+          }
+        }))
+      ]
+    };
     const f = await openHostedSend(page, {
       historyVersion: 'initial',
-      historyTurns: prune
-        ? [
-            {
-              ...older,
-              id: 'previous',
-              userItemId: 'earlier',
-              items: [{ ...older.items[0]!, id: 'earlier', turnId: 'previous' }]
-            }
-          ]
-        : []
+      historyTurns: prune && !sameTurn ? [previous] : []
     });
     await f.input.fill(f.prompt);
     await f.send.click();
@@ -1039,7 +1071,7 @@ for (const prune of [false, true]) {
       model: null,
       phase: 'final_answer' as const
     });
-    const stream = (status: string, sequence: number, content: string) =>
+    const stream = (status: string, sequence: number, content: string, itemId = 'final-1') =>
       f.emit({
         kind: 'runtime',
         runtimeEvent: {
@@ -1049,11 +1081,13 @@ for (const prune of [false, true]) {
           sequence,
           createdAt: Date.now(),
           payload: {
-            item: { itemId: 'final-1', kind: 'assistant_message', status, payload: final(content) }
+            item: { itemId, kind: 'assistant_message', status, payload: final(content) }
           }
         }
       });
-    await stream('IN_PROGRESS', 2, text);
+    let sequence = 1;
+    if (sameTurn) await stream('COMPLETED', ++sequence, 'Earlier reply.\n\n'.repeat(80), 'earlier');
+    await stream('IN_PROGRESS', ++sequence, text);
     const region = page.locator('.conversation-timeline-scroll .conversation-scroll');
     const latest = page.locator('.conversation-timeline-scroll .conversation-latest');
     await expect(region.getByText('Reading line 109.', { exact: true })).toBeInViewport();
@@ -1088,20 +1122,48 @@ for (const prune of [false, true]) {
         kind: 'DELTA',
         executionId: f.run.id,
         turnId: turn.id,
-        sequence: 3,
+        sequence: ++sequence,
         createdAt: Date.now(),
         payload: { itemId: 'final-1', text: '\n\nContinuing.' }
       }
     });
     await expect(region.getByText('Continuing.', { exact: true })).toHaveCount(1);
-    await stream('COMPLETED', 4, text + '\n\nDone.');
+    const expectedTop = top + (gesture ? 80 : 0);
+    if (gesture) {
+      await region.evaluate((el) => {
+        // Native travel can arrive after the patch but before Vue's nextTick correction.
+        const observer = new MutationObserver(() => {
+          if (!el.textContent?.includes('Done.')) return;
+          observer.disconnect();
+          el.scrollTop -= 80;
+        });
+        observer.observe(el, { subtree: true, childList: true, characterData: true });
+      });
+    }
+    await stream('COMPLETED', ++sequence, text + (gesture ? '\n\nMore text.' : '') + '\n\nDone.');
+    await expect(region.getByText('Done.', { exact: true })).toHaveCount(1);
+    expect(await lineTop()).toBeCloseTo(expectedTop, 0);
     await f.emitRun('SUCCEEDED');
+    expect(await lineTop()).toBeCloseTo(expectedTop, 0);
     await f.settle(
       [
+        ...(history === 'retained'
+          ? [{ ...previous, items: [previous.items[0]!, ...previous.items.slice(-100)] }]
+          : []),
         {
           ...turn,
           items: [
             ...turn.items,
+            ...(history === 'replacement'
+              ? [
+                  {
+                    ...turn.items[0]!,
+                    id: 'earlier',
+                    kind: 'assistant_message' as const,
+                    payload: final('Shorter reply.')
+                  }
+                ]
+              : []),
             {
               ...turn.items[0]!,
               id: 'final-1',
@@ -1114,9 +1176,14 @@ for (const prune of [false, true]) {
       prune ? { historyVersion: 'after-prune', pruned: true } : {}
     );
     await expect(region.getByText('Settled.', { exact: true })).toHaveCount(1);
-    if (prune) await expect(region.getByText('Previous turn removed at settlement')).toHaveCount(0);
+    if (history === 'retained') await expect(region.locator('[data-windowed]')).toHaveCount(1);
+    else if (prune)
+      await expect(region.getByText('Previous turn removed at settlement')).toHaveCount(0);
     await expect(latest).toBeVisible();
-    await expect.poll(lineTop).toBeCloseTo(top, 0);
+    await expect
+      .poll(() => region.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop))
+      .toBeGreaterThan(800);
+    await expect.poll(lineTop).toBeCloseTo(expectedTop, 0);
     await latest.click();
     await expect(region.getByText('Settled.', { exact: true })).toBeInViewport();
   });
