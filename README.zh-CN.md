@@ -31,10 +31,10 @@
 [开始使用](#开始使用) · [了解 Agent 协作](#agent-network) · [认识 MAR Agent](#mar-agent)
 
 <p align="center">
-  <img src="docs/assets/mio.png" width="160" alt="MyAgentRoam 吉祥物 Mio 向你介绍工作台" />
+  <img src="docs/assets/mar-bot-wave.png" width="148" height="148" alt="MAR Bot 像素机器人挥手" />
 </p>
 
-![MyAgentRoam 工作台：连续对话、执行过程、任务清单与项目 Git 变更](docs/assets/workbench-hero.zh-CN.png)
+![MyAgentRoam 工作台：连续对话、执行过程、文件变更与项目 Git 状态](docs/assets/workbench-hero.zh-CN.png)
 
 _产品截图来自真实 Web 界面，使用合成演示数据；不是客户会话、真实任务完成记录或性能证据。_
 
@@ -61,7 +61,7 @@ Agent 是主要执行者。浏览器是你**定义目标、调整执行方向、
 <details>
 <summary>查看手机上的会话与执行进展</summary>
 
-<img src="docs/assets/workbench-mobile.zh-CN.png" width="390" alt="手机工作台：会话进展、任务清单、上下文用量与输入区" />
+<img src="docs/assets/workbench-mobile.zh-CN.png" width="390" alt="手机工作台：会话进展、文件变更、上下文用量与输入区" />
 
 </details>
 
@@ -82,24 +82,39 @@ _角色由用户组织，围绕工作区协作；Agent Network 不是另一套�
 
 产品中的 MAR Agent 使用原生 **`agent_*` 协作工具**创建、通信、查看、等待和停止获授权的会话；协作关系最多三层（根、子、孙）。其他 Agent 可通过 **marctl** 协同，模型、标题、持久指令和定时任务等管理也按需使用 marctl。会话关系不扩大权限，也不意味着自动任务归属或工作流引擎。[Agent 协作](docs/help/runners/mar-agent.md#子-agent-高级控制) · [marctl 会话管理](docs/help/operations/marctl.md#协同工作区会话)。
 
+<details>
+<summary>查看协作网络与会话关系</summary>
+
+![协作画布上的协调会话和四个子会话](docs/assets/session-tree.zh-CN.png)
+
+</details>
+
+## 对话、记忆和 Mini Apps
+
+不用先进入代码工作区：从获授权的环境开始托管对话，按项目整理历史，在旁边打开相关文件。启用记忆后，可分别查看和修正个人摘要与项目摘要；对话只使用当前项目的项目记忆，不会混用其他项目的记忆。
+
+在受支持的环境中，节点浏览器可与对话并排打开。启用 Browser Use 后，Agent 可以与你查看同一页面。也可以让 Agent 在支持的对话中创建 Mini App，先预览再发布；按应用提供的入口在工作台小组件或独立页面中打开。
+
+[托管对话与记忆](docs/help/workbench/hosted-conversations.md) · [节点浏览器](docs/help/workbench/hosted-conversations.md#chat-browser) · [MAR Mini Apps](docs/help/workbench/mini-apps.md)
+
 <a id="mar-agent"></a>
 
 ## MAR Agent：既能用于工作台，也能独立使用
 
-**Context GC · Steer · Code Mode · 子 Agent · Auto · Skill / MCP**
+**RWC + GC · Steer · Code Mode · 子 Agent · Auto · Skill / MCP**
 
-MAR Agent 提供增量 Context GC、会话续接、规划、Skill、MCP 与工具编排。在工作台中使用 Agent Network 协作，也可独立使用 SDK 与 CLI，并按需启用子 Agent 扩展。
+MAR Agent 提供会话续接、规划、Skill、MCP 与工具编排。在工作台中使用 Agent Network 协作，也可独立使用 SDK 与 CLI，并按需启用子 Agent 扩展。
 
 SDK、CLI 与工作台使用同一个 MAR Agent 内核。[配置 MAR Agent](docs/help/runners/mar-agent.md)。
 
 **Auto 模式**由主模型自行判断工具操作，以尽量低的执行开销减少非预期操作。它不是沙箱，也不是独立安全边界；既有 Host 和操作系统限制仍然适用。
 
-> **一个长会话案例：约 50 小时 · 6,364 次请求 · 75 次整理。** 在这次脱敏 ERP 开发会话中，Context GC 预计使累计上下文输入减少 **20.41%**。这是单案例的观测估算，不是容量、成本节省或质量保证。[核算方法与限制](CONTEXT_GC_CASE_STUDY.md)。
+### RWC + GC：管理长任务的上下文
 
-### Context GC 与上下文管理
+- **Context GC（上下文回收）**：将模型的「上下文回收」设为「自动」后，可增量回收符合条件的工具输入和输出。MAR Agent 在准备滚动摘要前还会再检查一次；如果本次检查完成了回收，会重新判断上下文用量。
+- **RWC（滚动上下文压缩）**：需要压缩时，MAR Agent 将较早历史整合进一份滚动摘要，容量允许时优先原样保留近期完整的模型轮次及工具结果。摘要可提前在后台准备，但接近上限时，下一次请求可能需要等待。关闭常规 GC 不影响自动 Compact，也仍可手动执行 Compact。
 
-- **Context GC：** 增量回收符合条件的历史上下文，减少长任务每次请求重复携带旧细节。
-- **上下文可见：** 查看已报告的上下文用量、GC 次数与回收统计、整理状态及计划，需要时手动 Compact。后台整理期间任务可继续；这些机制不承诺无限、无损的记忆或固定成本节省。
+两者都不会删除原有对话历史，也不意味着无限或无损记忆。
 
 ### 持续推进，也让过程可审阅
 
@@ -143,6 +158,8 @@ SDK、CLI 与工作台使用同一个 MAR Agent 内核。[配置 MAR Agent](docs
 
 支持此能力的 MAR Agent Node 会保存 `apply_patch` 每次操作的只读 Diff，显示文件及增删行数；后续修改不会改变已经记录的操作结果。这不是整个任务的净变更，也不覆盖任意 Shell 写入。需要检查当前项目状态时，继续使用 Git 变更与历史。
 
+从回复、文件或 Diff 选中原文，可附上批注一起发给 Agent。引用保存的是当时的片段；源文件后续改动不会改写已保存的引用。[引用所选片段](docs/help/workbench/file-reference-and-attachment.md#引用选中的片段)
+
 <details>
 <summary>查看文件修改审阅</summary>
 
@@ -150,9 +167,16 @@ SDK、CLI 与工作台使用同一个 MAR Agent 内核。[配置 MAR Agent](docs
 
 </details>
 
+<details>
+<summary>查看选段与批注</summary>
+
+![在 Diff 中选段并附上核对事务边界的批注](docs/assets/workbench-review-quote.zh-CN.png)
+
+</details>
+
 ### 在对话旁查看交付产物
 
-文件窗口支持代码与文本、图片、PDF、现代 Office 文档及常见音视频；文本可按 Node 能力编辑、查找和跳转符号。工作区 HTML 可在辅助工作面的浏览器中预览已保存版本，源码草稿仍保留。HTML 可执行脚本，只预览信任的内容；它不是隔离的通用浏览器，也不是完整 IDE。[文件与预览](docs/help/workbench/files.md) · [本次修改](docs/help/workbench/conversation.md#查看本次文件修改)。
+文件窗口支持代码与文本、图片、PDF、现代 Office 文档及常见音视频；文本可按 Node 能力编辑、查找和跳转符号。工作区 HTML 可在辅助工作面预览已保存版本，源码草稿仍保留。HTML 可执行脚本，只预览信任的内容；它不是隔离的通用浏览器，也不是完整 IDE。[文件与预览](docs/help/workbench/files.md) · [本次修改](docs/help/workbench/conversation.md#查看本次文件修改)。
 
 <details>
 <summary>查看 HTML 产物预览</summary>

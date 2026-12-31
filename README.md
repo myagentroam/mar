@@ -31,10 +31,10 @@ If a local CLI already covers your workflow, MAR is optional. It is for when you
 [Get started](#get-started) · [Explore Agent collaboration](#agent-network) · [Meet MAR Agent](#mar-agent)
 
 <p align="center">
-  <img src="docs/assets/mio.png" width="160" alt="Mio, the MyAgentRoam mascot, welcoming you" />
+  <img src="docs/assets/mar-bot-wave.png" width="148" height="148" alt="MAR Bot, a pixel robot waving" />
 </p>
 
-![MyAgentRoam workbench: continuous conversation, execution details, a task list, and project Git changes](docs/assets/workbench-hero.en-US.png)
+![MyAgentRoam workbench: continuous conversation, execution details, recorded file changes, and project Git status](docs/assets/workbench-hero.en-US.png)
 
 _Product screenshots show the real Web interface with synthetic demo data, not customer sessions, actual task completion records, or performance evidence._
 
@@ -61,7 +61,7 @@ Closing the browser or putting it in the background does not automatically stop 
 <details>
 <summary>See the conversation and progress on mobile</summary>
 
-<img src="docs/assets/workbench-mobile.en-US.png" width="390" alt="Mobile workbench: session progress, task list, context usage, and Composer" />
+<img src="docs/assets/workbench-mobile.en-US.png" width="390" alt="Mobile workbench: session progress, recorded file changes, context usage, and Composer" />
 
 </details>
 
@@ -82,24 +82,39 @@ _User-defined session roles coordinate work; Agent Network is not a separate orc
 
 In the product, MAR Agent uses native **`agent_*` collaboration tools** to create, message, inspect, wait for, and stop authorized sessions. Relationships support up to three levels: root, child, and grandchild. Other Agents can coordinate through **marctl**, which also provides on-demand management of models, titles, persistent instructions, and schedules. Session relationships do not expand authorization or imply automatic task ownership or a workflow engine. [Agent collaboration](docs/help/en-US/runners/mar-agent.md#advanced-subagent-control) · [marctl session management](docs/help/en-US/operations/marctl.md#coordinate-workspace-sessions).
 
+<details>
+<summary>See session relationships in the collaboration network</summary>
+
+![Coordinator and four child sessions on the collaboration canvas](docs/assets/session-tree.en-US.png)
+
+</details>
+
+## Chat, memory, and Mini Apps
+
+Start a hosted chat from an authorized environment without opening a coding Workspace. Group chats by project and open related files beside the conversation. When memory is enabled, review and correct personal and project summaries separately. A chat only uses project memory from its current project.
+
+In supported environments, open the Node Browser alongside a conversation. With Browser Use enabled, the Agent can work from the same page as you. In a supported chat, you can also ask the Agent to create a Mini App, preview it before publishing, and open it as a widget or standalone page when the app provides that entry.
+
+[Hosted Chat and memory](docs/help/en-US/workbench/hosted-conversations.md) · [Node Browser](docs/help/en-US/workbench/hosted-conversations.md#chat-browser) · [MAR Mini Apps](docs/help/en-US/workbench/mini-apps.md)
+
 <a id="mar-agent"></a>
 
 ## MAR Agent, inside the workbench or on its own
 
-**Context GC · Steer · Code Mode · Subagents · Auto · Skills / MCP**
+**RWC + GC · Steer · Code Mode · Subagents · Auto · Skills / MCP**
 
-MAR Agent provides incremental Context GC, session continuation, planning, Skills, MCP, and tool orchestration. Use Agent Network in the workbench, or use the SDK and CLI independently with an optional subagent extension.
+MAR Agent provides session continuation, planning, Skills, MCP, and tool orchestration. Use Agent Network in the workbench, or use the SDK and CLI independently with an optional subagent extension.
 
 The SDK, CLI, and workbench share the same MAR Agent core. [Configure MAR Agent](docs/help/en-US/runners/mar-agent.md).
 
 **Auto mode** uses the main model's self-classification of tool actions to reduce unintended actions with minimal execution overhead. It is not a sandbox or an independent security boundary; existing Host and operating-system restrictions still apply.
 
-> **A long-session case study:** approximately **50 hours · 6,364 requests · 75 compactions**. Context GC was estimated to reduce cumulative context input by **20.41%** in this anonymized ERP development session. This is a case-specific observational estimate, not a guarantee of capacity, cost savings, or quality. [Method and limitations](CONTEXT_GC_CASE_STUDY.md).
+### RWC + GC: Manage context through long tasks
 
-### Context GC and context management
+- **Context GC:** Set Context GC to Automatic for a model to reclaim eligible tool inputs and outputs incrementally. MAR Agent checks GC again before preparing a rolling summary and reassesses usage if that check reclaims context.
+- **RWC:** When compaction is needed, MAR Agent folds older history into one rolling summary and prioritizes keeping recent complete model turns and tool results intact when capacity allows. The summary can be prepared in the background, but the next request may wait near the limit. Automatic Compact also works when routine GC is off, and you can still run Compact manually.
 
-- **Context GC:** reclaim eligible historical context incrementally so long-running work does not carry every old detail into every model request.
-- **Visible context:** inspect reported context usage, GC counts and reclaimed-token statistics, compaction status, and plans, with a manual Compact entry when needed. Work can continue during background compaction; these mechanisms do not promise unlimited, lossless memory or fixed cost savings.
+Neither mechanism deletes the original conversation history or provides unlimited, lossless memory.
 
 ### Keep momentum. Keep the work reviewable.
 
@@ -143,6 +158,8 @@ Choose an authorized Node and Workspace, create or resume an Agent session, and 
 
 Supporting MAR Agent Nodes preserve a read-only diff for each `apply_patch` operation, including files and added/removed line counts. Later edits do not change that recorded result. This is not the task's net change and does not cover arbitrary shell writes. Use Git changes and history to inspect the current project state.
 
+Quote a passage from a reply, file, or diff and attach a note to direct the Agent to the exact issue. A quote is a snapshot; later source edits do not change it. [Quote a selected excerpt](docs/help/en-US/workbench/file-reference-and-attachment.md#quote-a-selected-excerpt)
+
 <details>
 <summary>See a file change under review</summary>
 
@@ -150,9 +167,16 @@ Supporting MAR Agent Nodes preserve a read-only diff for each `apply_patch` oper
 
 </details>
 
+<details>
+<summary>See an excerpt with a review note</summary>
+
+![A marked diff line with a note to check the transaction boundary](docs/assets/workbench-review-quote.en-US.png)
+
+</details>
+
 ### Inspect deliverables beside the conversation
 
-The file window supports code and text, images, PDFs, modern Office documents, and common audio/video formats. Text editing, find, and symbol navigation follow Node capabilities. Preview saved Workspace HTML in the auxiliary browser while retaining source drafts. HTML can run scripts: preview only trusted content. This is not an isolated general-purpose browser or a full IDE. [Files and previews](docs/help/en-US/workbench/files.md) · [Per-operation changes](docs/help/en-US/workbench/conversation.md#inspect-this-file-change).
+The file window supports code and text, images, PDFs, modern Office documents, and common audio/video formats. Text editing, find, and symbol navigation follow Node capabilities. Preview saved Workspace HTML in the auxiliary surface while retaining source drafts. HTML can run scripts: preview only trusted content. This is not an isolated general-purpose browser or a full IDE. [Files and previews](docs/help/en-US/workbench/files.md) · [Per-operation changes](docs/help/en-US/workbench/conversation.md#inspect-this-file-change).
 
 <details>
 <summary>See an HTML deliverable preview</summary>
