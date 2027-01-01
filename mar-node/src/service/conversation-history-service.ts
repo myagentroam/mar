@@ -615,11 +615,14 @@ export class ConversationHistoryService {
       // A Runner can record the same Turn before Node timestamps its first Item.
       // A clock boundary alone would admit that copy as older history.
       const turns = history.turns.filter((turn) => {
-        const live = runtimeTurns.find((candidate) => sameConversationTurn(turn, candidate));
-        // The initial Watch hydration merges with the live window. Pass along SDK proof
-        // for its unconfirmed Turns, but never add those overlaps to older history pages.
-        if (live !== undefined)
-          return input.cursor === undefined && confirmedUserInput(turn, live) !== undefined;
+        const index = runtimeTurns.findIndex((candidate) => sameConversationTurn(turn, candidate));
+        // Only initial hydration merges overlaps into the live window. Older pages
+        // must never repeat a live Turn, even when it has persisted images.
+        if (index >= 0) {
+          if (input.cursor !== undefined) return false;
+          if (confirmedUserInput(turn, runtimeTurns[index]!) !== undefined) return true;
+          return index >= runtimeTurns.length - limit && turn.items.some(imageBinding);
+        }
         // A staged input can leave the Runtime window empty; no timestamp bounds that history.
         return beforeAt === 0 || latestTurnActivityAt(turn) < beforeAt;
       });
@@ -887,11 +890,39 @@ function confirmedUserInput(historical: NodeConversationTurn, live: NodeConversa
     : undefined;
 }
 
+function imageBinding(item: NodeConversationTurn['items'][number]) {
+  if (item.kind !== 'user_message' || !isPlainRecord(item.payload)) return;
+  const { clientMessageId, attachments, attachmentFileIndexes } = item.payload;
+  if (typeof clientMessageId === 'string' && Array.isArray(attachmentFileIndexes))
+    return { clientMessageId, images: { attachments, attachmentFileIndexes } };
+}
+
 /** Once history proves the input exists, an unconfirmed Runtime projection cannot hide it. */
 function retainConfirmedUserInput(
   historical: NodeConversationTurn,
   live: NodeConversationTurn
 ): NodeConversationTurn {
+  // A live Turn owns the message body and item IDs, but not the persisted image
+  // sources. Steered inputs share the Turn, so carry bindings by message ID.
+  const bindings = new Map<string, { attachments: unknown; attachmentFileIndexes: unknown }>();
+  for (const item of historical.items) {
+    const binding = imageBinding(item);
+    if (binding) bindings.set(binding.clientMessageId, binding.images);
+  }
+  if (bindings.size)
+    live = {
+      ...live,
+      items: live.items.map((item) => {
+        if (
+          item.kind !== 'user_message' ||
+          !isPlainRecord(item.payload) ||
+          typeof item.payload.clientMessageId !== 'string'
+        )
+          return item;
+        const binding = bindings.get(item.payload.clientMessageId);
+        return binding ? { ...item, payload: { ...item.payload, ...binding } } : item;
+      })
+    };
   const committed = confirmedUserInput(historical, live);
   if (committed === undefined) return live;
   const { pendingInitialInput: _pending, ...confirmed } = live;
@@ -1011,6 +1042,7 @@ function mergeRuntimeUserMetadata(
       return attachment;
     const runtimeAttachment = runtimeImages[runtimeImageIndex++];
     if (
+      attachment.imageRef !== undefined ||
       runtimeAttachment === undefined ||
       runtimeAttachment.name !== attachment.name ||
       runtimeAttachment.mime !== attachment.mime ||

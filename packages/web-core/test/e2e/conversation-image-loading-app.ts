@@ -1,3 +1,5 @@
+import { serializeComposerTag } from '@myagentroam/protocol';
+import ConversationUserMessage from '../../src/view/conversation/ConversationUserMessage.vue';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import en from '@myagentroam/mar-ui/locale/en';
 import zhCn from '@myagentroam/mar-ui/locale/zh-cn';
@@ -38,9 +40,46 @@ function show(url: string): void {
   } else images.open({ name, previewUrl: url });
 }
 
+const committed = ref(false);
+const userMessage = {
+  text: serializeComposerTag('mar_attachments', {
+    files: [
+      { name: 'notes.txt', mime: 'text/plain', path: 'mar-attachment://conversation/notes' },
+      { name: 'shot.png', mime: 'image/png', path: 'mar-attachment://conversation/shot' }
+    ]
+  }),
+  attachments: [
+    {
+      name: 'shot.png',
+      mime: 'image/png',
+      runId: 'native-history:session',
+      imageRef: 'reader:snapshot'
+    }
+  ],
+  attachmentFileIndexes: [1]
+};
 createApp({
   render: () =>
     h('main', { style: 'padding: 16px' }, [
+      query.has('history') &&
+        h('button', { onClick: () => (committed.value = true) }, 'Apply history'),
+      query.has('history') &&
+        h(ConversationUserMessage, {
+          payload: userMessage,
+          copied: false,
+          loading: false,
+          images: committed.value ? images.attachments(null, userMessage) : [],
+          imageResourceUrl: () => source('temporary'),
+          onOpenFile: (
+            path: string,
+            _line: number | undefined,
+            _column: number | undefined,
+            external: boolean
+          ) => {
+            if (external) document.body.dataset.external = path;
+          },
+          onOpenImage: images.open
+        }),
       h(ConversationImageThumbnail, {
         source: attachmentSource.value,
         name: 'First image',

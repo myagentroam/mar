@@ -1,6 +1,6 @@
 ---
 title: References, Folders, and Attachments
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # References, Folders, and Attachments
@@ -47,7 +47,9 @@ These time limits apply to attachments in regular Workspaces in **Work**. In [Ch
 
 Sent attachments remain available while the Session is preparing, queued, or executing work, then for 30 minutes after it becomes idle. Completed uploads that have not been sent expire after one hour. Removing an attachment deletes its temporary upload early. Viewing history, switching Sessions, or opening a preview does not extend retention.
 
-In a regular Workspace, selecting a sent attachment opens a preview and checks whether the file is still available. If not, follow the prompt to retry. The message entry remains after expiry, but upload the file again to use it. Normal Node shutdown also removes temporary attachments, so old preview links may not work after a restart. If an unfinished or queued message includes an empty file, an attachment over 5 MiB, or more than 10 MiB of attachments in total, MAR Agent cannot preserve all attachments and will not resume that session automatically after restart. Check the history and results before uploading again.
+In **Work** and **Chat**, if MAR Agent saved an image with the session and can match it to the attachment, you can still view the image after the temporary file expires. Select the thumbnail in the original message to see the image as sent. This does not restore the temporary file. Upload it again if the preview is unavailable or you need to attach it to another message.
+
+In a regular Workspace, selecting any other sent attachment opens a preview and checks whether the file is still available. If not, follow the prompt to retry. The message entry remains after expiry, but upload the file again to use it. Normal Node shutdown also removes temporary attachments, so old preview links may not work after a restart. If an unfinished or queued message includes an empty file, an attachment over 5 MiB, or more than 10 MiB of attachments in total, MAR Agent cannot preserve all attachments and will not resume that session automatically after restart. Check the history and results before uploading again.
 
 Attachments are stored under `temp-files/` in the Node private data directory. They do not create a `.mar` directory in the Workspace or change Git ignore rules. Attachments can be previewed and downloaded while retained, but cannot be edited as Workspace files.
 

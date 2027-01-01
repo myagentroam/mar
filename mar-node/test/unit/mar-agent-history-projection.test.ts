@@ -1,3 +1,4 @@
+import { serializeComposerTag, conversationItemSchema } from '@myagentroam/protocol';
 import type { AgentEvent, AgentSessionHistoryEntry } from '@myagentroam/agent';
 import { describe, expect, it } from 'vitest';
 import { projectMarAgentHistory } from '../../src/runner/mar-agent/history-projection.js';
@@ -12,6 +13,56 @@ const session = {
 } as NodeAgentSession;
 
 describe('MAR Agent history projection', () => {
+  it('binds only unambiguous registered images to their original file positions', () => {
+    const names = ['same.png', 'notes.txt', 'same.png', 'large.png', 'last.png'];
+    const text = serializeComposerTag('mar_attachments', {
+      files: names.map((name, index) => ({
+        name,
+        mime: index === 1 ? 'text/plain' : 'image/png',
+        path: 'mar-attachment://conversation/file' + index
+      }))
+    });
+    function project(inputs: string[]) {
+      const images = inputs.map((name) => ({
+        name,
+        mimeType: 'image/png',
+        byteSize: 3,
+        readable: true
+      }));
+      const turn = projectMarAgentHistory(
+        session,
+        [
+          {
+            kind: 'user',
+            sequence: 1,
+            timestamp: '2026-08-31T00:00:00.000Z',
+            sessionId: 'session',
+            executionId: 'exec',
+            turnId: 'turn',
+            text,
+            images
+          }
+        ],
+        {
+          registerInputImages: () =>
+            images.map(({ name }, i) => ({
+              name,
+              mime: 'image/png',
+              runId: 'native-history:session',
+              imageRef: 'reader:' + i
+            }))
+        }
+      )[0]!;
+      return conversationItemSchema.parse(turn.items[0]).payload;
+    }
+    expect(project(['same.png', 'same.png', 'last.png'])).toMatchObject({
+      text,
+      attachmentFileIndexes: [0, 2, 4]
+    });
+    expect(project(['same.png', 'last.png'])).toMatchObject({ attachmentFileIndexes: [null, 4] });
+    expect(project(['missing.png'])).not.toHaveProperty('attachmentFileIndexes');
+  });
+
   it('replays a marked Thought title and never a legacy summary', () => {
     const title = '确认单写入者约束';
     const legacy = {

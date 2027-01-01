@@ -10,7 +10,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../../../mar-agent/src/index.js';
 import { AgentError } from '../../../mar-agent/src/index.js';
 import type { ExtensionSource } from '@myagentroam/agent/extensions';
-import { conversationTurnSchema } from '../../../packages/protocol/src/index.js';
+import {
+  conversationTurnSchema,
+  serializeComposerTag
+} from '../../../packages/protocol/src/index.js';
 import {
   MarAgentConversationRuntime,
   type HostedLocalAgentHostInput
@@ -486,6 +489,15 @@ describe('MAR Agent hosted conversation runtime', () => {
       byteSize: 3,
       dataBase64: 'AQID'
     }));
+    const text =
+      'Question\n' +
+      serializeComposerTag('mar_attachments', {
+        files: ['legacy.png', 'diagram.png'].map((name, index) => ({
+          name,
+          mime: 'image/png',
+          path: `mar-attachment://conversation/file${index}`
+        }))
+      });
     const history = vi.fn(async () => ({
       entries: [
         {
@@ -495,7 +507,7 @@ describe('MAR Agent hosted conversation runtime', () => {
           sessionId: 'session-1',
           executionId: 'execution-1',
           turnId: 'turn-1',
-          text: 'Question',
+          text,
           images: [
             {
               name: 'legacy.png',
@@ -578,7 +590,8 @@ describe('MAR Agent hosted conversation runtime', () => {
               kind: 'user_message',
               payload: {
                 clientMessageId: null,
-                text: 'Question',
+                text,
+                attachmentFileIndexes: [null, 1],
                 contexts: [],
                 delivery: 'ACCEPTED',
                 attachments: [

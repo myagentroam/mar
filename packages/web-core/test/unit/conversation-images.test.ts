@@ -303,6 +303,7 @@ describe('Web Conversation Image State', () => {
         text: '',
         contexts: [],
         delivery: 'ACCEPTED',
+        attachmentFileIndexes: [2, null],
         attachments: [
           {
             name: 'image.png',
@@ -318,6 +319,7 @@ describe('Web Conversation Image State', () => {
     expect(state.attachments(item.runId, item.payload)).toEqual([
       {
         name: 'image.png',
+        fileIndex: 2,
         previewUrl:
           '/api/agent-runs/native-history%3Asession/images/reader%3Asession%253A1%253A0?nodeId=node-1'
       },

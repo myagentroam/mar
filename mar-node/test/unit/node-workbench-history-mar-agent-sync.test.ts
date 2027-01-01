@@ -4,6 +4,7 @@ import type { NodeConversationTurn } from '../../src/runtime-model.js';
 import type { ConversationHistoryPage } from '../../src/session/runner-native-session-parsers.js';
 import {
   ConversationHistoryService,
+  composeConversationRuntimePage,
   convergeConversationWatchPage
 } from '../../src/service/conversation-history-service.js';
 import { NativeSessionWatchService } from '../../src/service/native-session-watch-service.js';
@@ -147,6 +148,61 @@ function fixture(
     }
   };
 }
+
+it('keeps committed image bindings on matching live inputs across idle and running windows', async () => {
+  const local = turn('local', 10, 'shared');
+  const native = turn('native', 11, 'shared');
+  const binding = {
+    attachments: [
+      {
+        name: 'shot.png',
+        mime: 'image/png',
+        runId: 'native-history:session',
+        imageRef: 'reader:snapshot'
+      }
+    ],
+    attachmentFileIndexes: [1]
+  };
+  const history = {
+    ...native,
+    items: [
+      { ...native.items[0]!, payload: { clientMessageId: 'shared', text: 'native', ...binding } }
+    ]
+  };
+  const { service, setActive } = fixture([local], [history]);
+  const idle = await service.read(session, {});
+  const running = composeConversationRuntimePage(idle, {
+    ...idle,
+    source: 'runtime',
+    turns: [local]
+  });
+  setActive(true);
+  const observation = new ConversationObservation(session, {
+    hasActiveRun: () => true,
+    readPage: (value, limit) => service.read(value, { limit }),
+    readHistoryPage: (value, limit) => service.readHistoryPage(value, { limit }),
+    refreshActivity: async () => undefined
+  });
+  try {
+    const initial = await observation.initial();
+    expect(initial?.page.turns).toEqual([local]);
+    const hydrated = await observation.hydrate();
+    for (const page of [idle, running, hydrated!.page]) {
+      expect(page.turns).toHaveLength(1);
+      expect(page.turns[0]?.items[0]).toMatchObject({
+        id: 'local:user',
+        payload: { clientMessageId: 'shared', text: 'local', ...binding }
+      });
+    }
+    const older = await service.read(session, { cursor: initial!.page.nextCursor! });
+    expect(older.turns).toEqual([]);
+  } finally {
+    observation.close();
+  }
+  const narrow = fixture([local, turn('newer', 20)], [history]);
+  narrow.setActive(true);
+  expect((await narrow.service.readHistoryPage(session, { limit: 1 })).turns).toEqual([]);
+});
 
 describe.each(['read', 'readHistoryPage'] as const)(
   'idle MAR Agent %s synchronization',

@@ -107,6 +107,8 @@ function openPlainUrl(event: MouseEvent, url: string): void {
     </ConversationDetailPreview>
     <MessageAttachmentFiles
       :files="message.files"
+      :images="images"
+      @open-image="emit('openImage', $event)"
       :image-resource-url="props.imageResourceUrl"
       @open-file="
         (path, line, column, external, attachment) =>

@@ -162,6 +162,39 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => finishTransfer());
 
+test('a bound user image switches from temporary file to history for thumbnail, preview and original', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html?history`);
+  await page.evaluate(() => {
+    (window as unknown as { imageDecodeState: { block: boolean } }).imageDecodeState.block = false;
+  });
+  const row = page.locator('.conversation-file-attachments');
+  const picture = row.locator('img.conversation-user-image');
+  await expect(picture).toHaveAttribute('src', /temporary.*maxWidth=320/);
+  await page.getByRole('button', { name: 'Apply history' }).click();
+  await expect(row.locator('button')).toHaveCount(2);
+  await expect(row.locator('button').first()).toHaveText('notes.txt');
+  await expect(picture).toHaveAttribute('src', /reader%3Asnapshot.*maxWidth=320/);
+  await expect(picture).toHaveAttribute('data-image-state', 'ready');
+  await picture.click({ modifiers: ['Control'] });
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-external',
+    'mar-attachment://conversation/shot'
+  );
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await picture.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('img')).toHaveJSProperty('naturalWidth', 2560);
+  await dialog.getByRole('button', { name: 'View original' }).click();
+  await expect(dialog.getByRole('img')).toHaveJSProperty('naturalWidth', 3600);
+  expect(
+    requests
+      .filter((url) => url.includes('reader%3Asnapshot'))
+      .map((url) => new URL(url, imageOrigin).searchParams.get('maxWidth'))
+  ).toEqual(['320', '2560', null]);
+});
+
 test('Chat keeps absolute MAR entry and Help links as web navigation', async ({ page }) => {
   await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
   const origin = new URL(page.url()).origin;

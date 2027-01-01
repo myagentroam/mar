@@ -604,6 +604,24 @@ describe('Workbench protocol contracts', () => {
         ]
       }
     };
+    const bound = { ...item.payload, attachmentFileIndexes: [2, null] };
+    expect(
+      conversationItemSchema.parse({ ...item, payload: { ...bound, futureField: true } }).payload
+    ).toEqual(bound);
+    for (const attachmentFileIndexes of [[-1, null], [2], [2, null, 3]]) {
+      expect(
+        conversationItemSchema.safeParse({
+          ...item,
+          payload: { ...bound, attachmentFileIndexes }
+        }).success
+      ).toBe(false);
+    }
+    expect(
+      conversationItemSchema.safeParse({
+        ...item,
+        payload: { ...bound, attachments: undefined }
+      }).success
+    ).toBe(false);
     expect(conversationItemSchema.parse(item).payload).toEqual(item.payload);
     expect(
       conversationItemSchema.safeParse({

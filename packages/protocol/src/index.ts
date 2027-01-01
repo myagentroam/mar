@@ -2409,15 +2409,23 @@ const assistantMessageItemSchema = conversationItemBaseSchema.extend({
 });
 const userMessageItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('user_message'),
-  payload: z.object({
-    clientMessageId: clientMessageIdSchema.nullable(),
-    text: z.string(),
-    contexts: z.array(contextReferenceSchema).max(64).default([]),
-    attachments: z.array(conversationImageAttachmentSchema).max(32).optional(),
-    source: z.literal('SCHEDULED').optional(),
-    rewindBefore: z.string().min(1).max(256).optional(),
-    delivery: z.enum(['PENDING', 'ACCEPTED', 'STEERED', 'QUEUED_NEXT_TURN', 'REJECTED'])
-  })
+  payload: z
+    .object({
+      clientMessageId: clientMessageIdSchema.nullable(),
+      text: z.string(),
+      contexts: z.array(contextReferenceSchema).max(64).default([]),
+      attachments: z.array(conversationImageAttachmentSchema).max(32).optional(),
+      // Parallel to attachments; null keeps the original file presentation unbound.
+      attachmentFileIndexes: z.array(wireInteger.nonnegative().nullable()).max(32).optional(),
+      source: z.literal('SCHEDULED').optional(),
+      rewindBefore: z.string().min(1).max(256).optional(),
+      delivery: z.enum(['PENDING', 'ACCEPTED', 'STEERED', 'QUEUED_NEXT_TURN', 'REJECTED'])
+    })
+    .refine(
+      ({ attachments, attachmentFileIndexes }) =>
+        attachmentFileIndexes === undefined || attachmentFileIndexes.length === attachments?.length,
+      { path: ['attachmentFileIndexes'], message: 'Expected one file index per image attachment' }
+    )
 });
 const planItemSchema = conversationItemBaseSchema.extend({
   kind: z.literal('plan'),

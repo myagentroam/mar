@@ -3,7 +3,7 @@ import type {
   ExecutionResult,
   AgentSessionHistoryEntry
 } from '@myagentroam/agent';
-import { composerVisibleText } from '@myagentroam/protocol';
+import { composerVisibleText, parseComposerTags } from '@myagentroam/protocol';
 import type { NodeAgentSession } from '../../session/contracts.js';
 import type { NodeConversationItem, NodeConversationTurn } from '../../runtime-model.js';
 import {
@@ -53,6 +53,52 @@ export function projectMarAgentHistoryMatch({
     timestamp,
     text: kind === 'user' ? composerVisibleText(publicGoalHistoryText(text)) : text
   };
+}
+
+/** Both hosts submit an ordered subset of the tagged files to vision. Only bind a
+ * position when the earliest and latest possible alignments agree: an oversized
+ * same-name file may have been skipped. Unreadable entries still occupy a slot. */
+function projectInputImages(
+  entry: Extract<AgentSessionHistoryEntry, { kind: 'user' }>,
+  text: string,
+  register: MarAgentHistoryProjectionOptions['registerInputImages']
+) {
+  const images = entry.images;
+  if (!images?.length) return {};
+  const registered = register?.(entry) ?? [];
+  const attachments = images.map(
+    (image, index) =>
+      registered[index] ?? {
+        name: image.name,
+        mime: image.mimeType,
+        byteSize: image.byteSize
+      }
+  );
+  const files = parseComposerTags(text).flatMap((part) =>
+    part.kind === 'mar_attachments' ? part.payload.files : []
+  );
+  if (!files.length) return { attachments };
+  const matches = (fileIndex: number, imageIndex: number) => {
+    const file = files[fileIndex]!;
+    const image = images[imageIndex]!;
+    return file.name === image.name && file.mime === image.mimeType;
+  };
+  const positions: (number | null)[] = [];
+  let next = 0;
+  for (let i = 0; i < images.length; i++) {
+    while (next < files.length && !matches(next, i)) next++;
+    if (next === files.length) return { attachments };
+    positions.push(next++);
+  }
+  let last = files.length - 1;
+  for (let i = images.length - 1; i >= 0; i--) {
+    while (!matches(last, i)) last--;
+    if (last !== positions[i] || !registered[i]?.imageRef) positions[i] = null;
+    last--;
+  }
+  return positions.some((index) => index !== null)
+    ? { attachments, attachmentFileIndexes: positions }
+    : { attachments };
 }
 
 /** Folds SDK history for both ordinary and Hosted conversations into one request-local snapshot. */
@@ -110,9 +156,7 @@ export function projectMarAgentHistory(
       // SDK mailbox messages are persisted as additional turn.user records in the same Turn.
       // The first input keeps its existing identity; later inputs use their storage sequence.
       const id = marAgentHistoryUserItemId(entry.turnId, entry, turn.userItemId === null);
-      const images = entry.images;
-      const registeredImages =
-        images === undefined ? [] : (options.registerInputImages?.(entry) ?? []);
+      const text = publicGoalHistoryText(entry.text);
       replace(
         turn,
         historyItem(
@@ -123,21 +167,10 @@ export function projectMarAgentHistory(
           'COMPLETED',
           {
             clientMessageId: entry.clientMessageId ?? null,
-            text: publicGoalHistoryText(entry.text),
+            text,
             contexts: [],
             delivery: 'ACCEPTED',
-            ...(images?.length
-              ? {
-                  attachments: images.map(
-                    (image, imageIndex) =>
-                      registeredImages[imageIndex] ?? {
-                        name: image.name,
-                        mime: image.mimeType,
-                        byteSize: image.byteSize
-                      }
-                  )
-                }
-              : {})
+            ...projectInputImages(entry, text, options.registerInputImages)
           },
           at,
           undefined,

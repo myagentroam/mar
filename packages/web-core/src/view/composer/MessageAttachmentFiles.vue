@@ -1,13 +1,23 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import type { ConversationImageAttachment } from '../../service/conversation-image-service.js';
 import type { ComposerAttachmentFile } from '@myagentroam/protocol';
 import FileTypeIcon from '../workspace/FileTypeIcon.vue';
 import ConversationImageThumbnail from '../conversation/ConversationImageThumbnail.vue';
 import { translate } from '../../service/locale-preference-service.js';
-defineProps<{
+const props = defineProps<{
+  images?: readonly ConversationImageAttachment[];
   files: readonly ComposerAttachmentFile[];
   imageResourceUrl?: ((path: string) => string) | undefined;
 }>();
+const rows = computed(() =>
+  props.files.map((file, index) => ({
+    file,
+    image: props.images?.find((image) => image.fileIndex === index && image.previewUrl)
+  }))
+);
 const emit = defineEmits<{
+  openImage: [attachment: ConversationImageAttachment];
   openFile: [
     path: string,
     line: number | undefined,
@@ -16,6 +26,15 @@ const emit = defineEmits<{
     attachment: ComposerAttachmentFile
   ];
 }>();
+function openAttachment(
+  event: MouseEvent,
+  file: ComposerAttachmentFile,
+  image?: ConversationImageAttachment
+) {
+  const external = event.ctrlKey || event.metaKey;
+  if (image && !external) emit('openImage', image);
+  else emit('openFile', file.path, undefined, undefined, external, file);
+}
 </script>
 
 <template>
@@ -24,11 +43,11 @@ const emit = defineEmits<{
     class="conversation-file-attachments"
     :aria-label="translate('generated.conversationTimeline.attachments')"
   >
-    <template v-for="file in files" :key="file.path">
+    <template v-for="{ file, image } in rows" :key="file.path">
       <ConversationImageThumbnail
         v-if="file.mime.startsWith('image/')"
         class="conversation-file-attachment"
-        :source="imageResourceUrl?.(file.path) ?? ''"
+        :source="image?.previewUrl ?? imageResourceUrl?.(file.path) ?? ''"
         :direct="file.mime === 'image/gif'"
         :name="translate('generated.conversationTimeline.imageAttachment')"
         :aria-label="
@@ -36,9 +55,7 @@ const emit = defineEmits<{
             value0: translate('generated.conversationTimeline.imageAttachment')
           })
         "
-        @click="
-          emit('openFile', file.path, undefined, undefined, $event.ctrlKey || $event.metaKey, file)
-        "
+        @click="openAttachment($event, file, image)"
       />
       <button
         v-tooltip="file.path.startsWith('mar-attachment://') ? file.name : file.path"
@@ -46,9 +63,7 @@ const emit = defineEmits<{
         type="button"
         class="conversation-file-attachment conversation-file-chip"
         :aria-label="translate('generated.conversationTimeline.previewFile', { value0: file.name })"
-        @click="
-          emit('openFile', file.path, undefined, undefined, $event.ctrlKey || $event.metaKey, file)
-        "
+        @click="openAttachment($event, file)"
       >
         <FileTypeIcon :name="file.name" /><span class="conversation-file-name">{{
           file.name

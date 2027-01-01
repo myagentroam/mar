@@ -6,6 +6,7 @@ import type { ConversationTurn } from '../model/workbench.js';
 import { translate } from './locale-preference-service.js';
 
 export interface ConversationImageAttachment {
+  readonly fileIndex?: number;
   readonly name: string;
   readonly previewUrl: string | undefined;
   readonly direct?: boolean | undefined;
@@ -194,10 +195,13 @@ export function createConversationImageService(
     runId: string | null,
     payload: unknown
   ): readonly ConversationImageAttachment[] {
-    const values = conversationPayload(payload)?.attachments;
+    const message = conversationPayload(payload);
+    const values = message?.attachments;
+    const fileIndexes = message?.attachmentFileIndexes;
     if (!Array.isArray(values)) return [];
     let inferredImageIndex = 0;
-    return values.flatMap((attachment) => {
+    return values.flatMap((attachment, index) => {
+      const fileIndex = Array.isArray(fileIndexes) ? fileIndexes[index] : undefined;
       const value = conversationPayload(attachment);
       if (value === undefined) return [];
       const mime = stringField(value, 'mime');
@@ -210,6 +214,7 @@ export function createConversationImageService(
       return [
         {
           name,
+          ...(typeof fileIndex === 'number' ? { fileIndex } : {}),
           previewUrl: source === undefined || unavailable.value[source] ? undefined : source,
           ...(mime === 'image/gif' ? { direct: true } : {})
         }

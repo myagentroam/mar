@@ -1,3 +1,4 @@
+import { serializeComposerTag } from '@myagentroam/protocol';
 import { codeModeEvents } from './support/mar-agent-runner-fixture.js';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -341,6 +342,15 @@ describe('MAR Agent Node Runner', () => {
     const home = await mkdtemp(join(tmpdir(), 'mar-agent-runner-input-image-home-'));
     const attachments = new RunAttachmentService(() => []);
     try {
+      const prompt =
+        'inspect\n' +
+        serializeComposerTag('mar_attachments', {
+          files: ['legacy.png', 'diagram.png'].map((name, index) => ({
+            name,
+            mime: 'image/png',
+            path: `mar-attachment://00000000-0000-4000-8000-00000000000${index}/${name}`
+          }))
+        });
       const imageBase64 = Buffer.from('runner-image').toString('base64');
       const store = await JsonlSessionStore.open(home);
       const native = await store.createSession({ title: 'Image', workspace: '/workspace' });
@@ -350,7 +360,7 @@ describe('MAR Agent Node Runner', () => {
       await store.append(native.id, {
         type: 'turn.user',
         payload: {
-          prompt: 'inspect',
+          prompt,
           images: [{ name: 'legacy.png', mimeType: 'image/png', byteSize: 3 }, ...images]
         },
         executionId: 'execution',
@@ -374,7 +384,8 @@ describe('MAR Agent Node Runner', () => {
       const page = await runner.readOfficialConversation(session, {});
 
       expect(page?.turns[0]?.items[0]?.payload).toMatchObject({
-        text: 'inspect',
+        text: prompt,
+        attachmentFileIndexes: [null, 1],
         attachments: [
           {
             name: 'legacy.png',
