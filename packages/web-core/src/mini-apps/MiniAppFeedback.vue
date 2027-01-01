@@ -3,7 +3,7 @@ import {
   mountMobileDialogReturn,
   unmountMobileDialogReturn
 } from '../service/mobile-dialog-return-service.js';
-import { ref } from 'vue';
+import { computed, ref, useId } from 'vue';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarInput } from '@myagentroam/mar-ui/input';
@@ -14,12 +14,19 @@ const props = defineProps<{ kind: string; options: MiniAppFeedbackOptions; sourc
 const emit = defineEmits<{ finish: [value: unknown] }>();
 const locale = useMarUiLocale();
 const visible = ref(true);
+const promptId = `mini-app-prompt-${useId()}`;
+// Destructive prompts require an explicit choice, not implicit form submission.
+const canSubmitPrompt = computed(() => props.kind === 'prompt' && !props.options.destructive);
 const text = ref(props.options.value ?? '');
 let result: unknown = props.kind === 'confirm' ? false : null;
 function choose(value: unknown) {
   if (!visible.value) return;
   result = value;
   visible.value = false;
+}
+function confirmChoice() {
+  if (canSubmitPrompt.value) return;
+  choose(props.kind === 'prompt' ? text.value : props.kind === 'confirm' ? true : 'ok');
 }
 </script>
 <template>
@@ -41,14 +48,15 @@ function choose(value: unknown) {
     @closed="emit('finish', result)"
   >
     <p v-if="options.message">{{ options.message }}</p>
-    <MarInput
-      v-if="kind === 'prompt'"
-      v-model="text"
-      autofocus
-      :aria-label="options.title"
-      :placeholder="options.placeholder ?? ''"
-      v-bind="options.maxLength ? { maxlength: options.maxLength } : {}"
-    />
+    <form v-if="kind === 'prompt'" :id="promptId" @submit.prevent="canSubmitPrompt && choose(text)">
+      <MarInput
+        v-model="text"
+        :autofocus="!options.destructive"
+        :aria-label="options.title"
+        :placeholder="options.placeholder ?? ''"
+        v-bind="options.maxLength ? { maxlength: options.maxLength } : {}"
+      />
+    </form>
     <div v-if="kind === 'actionSheet'" class="mini-app-actions">
       <MarButton
         v-for="action in options.actions"
@@ -77,7 +85,9 @@ function choose(value: unknown) {
       <MarButton
         v-else-if="kind !== 'actionSheet'"
         :type="options.destructive ? 'danger' : 'primary'"
-        @click="choose(kind === 'prompt' ? text : kind === 'confirm' ? true : 'ok')"
+        :native-type="canSubmitPrompt ? 'submit' : 'button'"
+        :form="canSubmitPrompt ? promptId : undefined"
+        @click="confirmChoice"
         >{{ options.confirmText || locale.messageBox.confirm }}</MarButton
       >
     </template>

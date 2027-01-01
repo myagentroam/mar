@@ -14,12 +14,18 @@ export async function checkWidgetFeedback(widget: Locator, dialog: Locator, appN
         value: 'old',
         confirmText: 'Save name'
       });
+      const renamed = await ui.prompt({ title: 'Rename note', value: 'Untitled' });
+      const removed = await ui.prompt({
+        title: 'Remove note',
+        destructive: true,
+        cancelText: 'Keep note'
+      });
       const ok = await ui.confirm({
         title: 'Continue',
         message: 'Do you agree?',
         cancelText: 'Decline'
       });
-      document.body.dataset.feedback = JSON.stringify([action, text, ok]);
+      document.body.dataset.feedback = JSON.stringify([action, text, renamed, removed, ok]);
     })().catch((error) => {
       document.body.dataset.feedback = error.code;
     });
@@ -31,10 +37,20 @@ export async function checkWidgetFeedback(widget: Locator, dialog: Locator, appN
   await expect(dialog).not.toContainText(appName);
   await dialog.getByRole('textbox').fill('');
   await dialog.getByRole('button', { name: 'Save name' }).click();
+  const name = dialog.getByRole('textbox', { name: 'Rename note' });
+  await expect(name).toBeFocused();
+  await name.fill('速记');
+  await name.press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Keep note' })).toBeFocused();
+  const removal = dialog.getByRole('textbox', { name: 'Remove note' });
+  await removal.fill('速记');
+  await removal.press('Enter');
+  await expect(removal).toBeFocused();
+  await removal.press('Escape');
   await expect(dialog).toContainText('Do you agree?');
   await expect(dialog).not.toContainText(appName);
   await dialog.getByRole('button', { name: 'Decline' }).click();
-  await expect(widget).toHaveAttribute('data-feedback', '["edit","",false]');
+  await expect(widget).toHaveAttribute('data-feedback', '["edit","","速记",null,false]');
 }
 
 export async function checkTodoListToast(capture: Page) {
