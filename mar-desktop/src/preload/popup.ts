@@ -1,5 +1,5 @@
 import { ipcRenderer } from 'electron';
-import type { Palette } from '../main/policy.ts';
+import { localColorProperties, type Palette } from '../main/policy.ts';
 import type { Command, ZoomView } from '../main/popup.ts';
 declare const MENU_ICONS: Record<string, string>;
 function icon(name: string) {
@@ -40,15 +40,21 @@ function applyPalette(colors: Palette | undefined, dark: boolean) {
   if (colors) {
     root.style.setProperty('--mar-ui-overlay-surface', colors.panel);
     root.style.setProperty('--mar-ui-text-primary', colors.text);
-    root.style.setProperty('--mar-ui-control-primary-bg', colors.accent);
+    root.style.setProperty('--mar-ui-control-focus', colors.accent);
     root.style.setProperty(
       '--mar-ui-overlay-row-hover',
-      'color-mix(in srgb, var(--mar-ui-text-primary) 9%, transparent)'
+      colors.ui?.['--mar-ui-fill-row-hover'] ??
+        'color-mix(in srgb, var(--mar-ui-text-primary) 9%, transparent)'
     );
     root.style.setProperty(
       '--mar-ui-border-subtle',
       'color-mix(in srgb, var(--mar-ui-text-primary) 12%, transparent)'
     );
+    // Replace legacy fallbacks with the same approved colors used by local dialogs.
+    for (const key of localColorProperties) {
+      const value = colors.ui?.[key];
+      if (value) root.style.setProperty(key, value);
+    }
   }
 }
 ipcRenderer.on('popup:palette', (_, id: number, colors: Palette | undefined, dark: boolean) => {

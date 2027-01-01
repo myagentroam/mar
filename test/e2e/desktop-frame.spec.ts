@@ -40,8 +40,10 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
             document.documentElement.dataset.action = 'downloads';
           },
           overlay: (ready: boolean) => (document.documentElement.dataset.fused = String(ready)),
-          appearance: (value: { page: string } | null) =>
-            (document.documentElement.dataset.pageColor = value?.page ?? '')
+          appearance: (value: { page: string } | null) => {
+            document.documentElement.dataset.pageColor = value?.page ?? '';
+            Object.assign(window, { publishedPalette: value });
+          }
         }
       })
     );
@@ -176,10 +178,28 @@ test('Desktop separates its toolbar from workspace tabs and updates its frame wi
         '--mar-bg-page',
         'color-mix(in srgb, #204060 50%, black)'
       );
+      const root = document.documentElement.style;
+      root.setProperty('--mar-ui-control-primary-bg', '#123ABCFF');
+      root.setProperty('--mar-text-primary', '#EEF0FFFF');
+      root.setProperty('--mar-ui-primary-button-bg', '#ffab91');
+      root.setProperty('--mar-ui-primary-button-fg', '#241008');
+      root.setProperty('--mar-ui-primary-button-hover', '#ffcabb');
+      root.setProperty('--mar-ui-primary-button-active', '#ed9273');
+      root.setProperty('--mar-ui-primary-button-border', 'transparent');
       const src = '/packages/web-core/src/service/theme-preference-service.ts';
       (await import(src)).notifyPaletteChange();
     });
     await expect(page.locator('html')).toHaveAttribute('data-page-color', '#102030');
+    expect(await page.evaluate(() => Reflect.get(window, 'publishedPalette'))).toMatchObject({
+      accent: '#123abc',
+      ui: {
+        '--mar-ui-primary-button-bg': '#ffab91',
+        '--mar-ui-primary-button-fg': '#241008',
+        '--mar-ui-primary-button-hover': '#ffcabb',
+        '--mar-ui-primary-button-active': '#ed9273',
+        '--mar-ui-primary-button-border': '#00000000'
+      }
+    });
     await page.setViewportSize({ width: 490, height: 800 });
     await expect(page.locator('html')).toHaveAttribute('data-fused', 'false');
     await expect(toolbar).toHaveCount(0);

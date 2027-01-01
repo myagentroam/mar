@@ -50,7 +50,9 @@ test('local-only installer follows event-first progress, background and removal 
                   }
                 : undefined
           }),
-          onPalette: () => {},
+          onPalette: (notify) => {
+            window.changePalette = notify;
+          },
           onNodeConfirm: (callback) => {
             window.confirmNode = callback;
           },
@@ -214,6 +216,36 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.getByRole('dialog')).toHaveAccessibleName(
         locale === 'zh-CN' ? '本机节点' : 'Local nodes'
       );
+      if (locale === 'zh-CN') {
+        const original = await install.evaluate((el) => getComputedStyle(el).backgroundColor);
+        await page.evaluate(async () => {
+          const { colors } = await window.localDesktop.init();
+          window.changePalette({
+            ...colors,
+            ui: {
+              '--mar-ui-primary-button-bg': '#ffab91',
+              '--mar-ui-primary-button-fg': '#241008',
+              '--mar-ui-primary-button-hover': '#ffcabb',
+              '--mar-ui-primary-button-active': '#ed9273',
+              '--mar-ui-primary-button-border': '#00000000'
+            }
+          });
+        });
+        await expect(install).toHaveCSS('background-color', 'rgb(255, 171, 145)');
+        await expect(install).toHaveCSS('color', 'rgb(36, 16, 8)');
+        await expect(install).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)');
+        await page.screenshot({ path: dir + '/custom-primary.png' });
+        await install.hover();
+        await expect(install).toHaveCSS('background-color', 'rgb(255, 202, 187)');
+        await page.mouse.down();
+        await expect(install).toHaveCSS('background-color', 'rgb(237, 146, 115)');
+        await page.mouse.move(0, 0);
+        await page.mouse.up();
+        await page.evaluate(async () =>
+          window.changePalette((await window.localDesktop.init()).colors)
+        );
+        await expect(install).toHaveCSS('background-color', original);
+      }
       await install.hover();
       const hover = await install.evaluate((el) => {
         const tokenColor = (name) => {

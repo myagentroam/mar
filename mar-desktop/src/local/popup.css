@@ -47,7 +47,7 @@ button:focus-visible {
   background: var(--mar-ui-overlay-row-hover);
 }
 button:focus-visible {
-  outline: 1px solid var(--mar-ui-control-primary-bg);
+  outline: 1px solid var(--mar-ui-control-focus);
   outline-offset: -1px;
 }
 button:disabled {

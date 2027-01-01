@@ -623,6 +623,18 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
                 chrome: '#334455',
                 text: '#ffffff',
                 accent: '#dddddd',
+                ui: {
+                  '--mar-ui-primary-button-bg': '#ffab91',
+                  '--mar-ui-primary-button-fg': '#241008',
+                  '--mar-ui-primary-button-hover': '#ffcabb',
+                  '--mar-ui-primary-button-active': '#ed9273',
+                  '--mar-ui-primary-button-border': '#00000000',
+                  '--mar-ui-shadow-soft': '#10203033',
+                  '--mar-ui-shadow-medium': '#30102066',
+                  '--mar-ui-overlay-border': '#efba98',
+                  '--mar-ui-overlay-scrim': '#22112266',
+                  '--mar-ui-control-focus': '#ffceaa'
+                },
                 dark
               }
             : {
@@ -645,6 +657,9 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await recolor(popup, false);
   await expect(captionMenu).toHaveCSS('color', 'rgb(22, 22, 22)');
   await recolor(popup, true);
+  await expect(popup.locator('html')).toHaveCSS('--mar-ui-control-focus', '#ffceaa');
+  await expect(popup.getByRole('menu')).toHaveCSS('border-top-color', 'rgb(239, 186, 152)');
+  await expect(popup.getByRole('menu')).toHaveCSS('box-shadow', /rgba\(48, 16, 32, 0\.4\)/);
   await expect(captionMenu).toHaveCSS('color', 'rgb(255, 255, 255)');
   const systemTheme = (source) =>
     client.evaluate(({ nativeTheme }, source) => {
@@ -654,6 +669,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expect(popup.getByRole('menu')).toHaveCSS('background-color', 'rgb(35, 52, 69)');
   await page.evaluate(() => window.marDesktop.appearance(null));
   await expect(popup.locator('html')).toHaveAttribute('data-theme', '');
+  await expect(popup.getByRole('menu')).not.toHaveCSS('border-top-color', 'rgb(239, 186, 152)');
   await systemTheme('dark');
   await expect(popup.locator('html')).toHaveAttribute('data-theme', 'dark');
   await systemTheme('system');
@@ -719,6 +735,17 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await checkEntry(manage);
   await recolor(manage, false);
   await recolor(manage, true);
+  await expect
+    .poll(() =>
+      manage
+        .locator('dialog[open]')
+        .evaluate((el) => getComputedStyle(el, '::backdrop').backgroundColor)
+    )
+    .toBe('rgba(34, 17, 34, 0.4)');
+  await expect(manage.locator('.mar-ui-dialog')).toHaveCSS(
+    'box-shadow',
+    /rgba\(16, 32, 48, 0\.2\).*rgba\(48, 16, 32, 0\.4\)/
+  );
   await inWorkbench('#nodes');
   await expect(manage.getByRole('dialog')).toBeVisible();
   await manage
@@ -982,6 +1009,11 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await recolor(expanded, false);
   await checkPrimary();
   await recolor(expanded, true);
+  await expect(expanded.locator('button[type=submit]')).toHaveCSS(
+    'background-color',
+    'rgb(255, 171, 145)'
+  );
+  await expect(expanded.locator('button[type=submit]')).toHaveCSS('color', 'rgb(36, 16, 8)');
   await checkPrimary();
   await expanded.locator('button[type=submit]').hover();
   await checkPrimary();

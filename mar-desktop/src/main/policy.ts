@@ -88,7 +88,44 @@ export function restoreBounds(
     y: Math.max(area.y, Math.min(bounds.y, area.y + area.height - height))
   };
 }
+// Only known color slots may cross from a remote workbench into trusted local pages.
+export const localColorProperties = [
+  'primary-button-bg',
+  'primary-button-fg',
+  'primary-button-hover',
+  'primary-button-active',
+  'primary-button-border',
+  'control-primary-fg',
+  'control-primary-hover',
+  'control-primary-active',
+  'control-focus',
+  'control-color-danger',
+  'control-color-warning',
+  'control-color-success',
+  'color-danger-text',
+  'color-danger-bg',
+  'color-success-text',
+  'color-success-bg',
+  'color-warning-text',
+  'color-warning-bg',
+  'text-secondary',
+  'text-muted',
+  'text-disabled',
+  'fill-soft',
+  'fill-selection',
+  'fill-row-hover',
+  'border-default',
+  'border-subtle',
+  'border-medium',
+  'border-strong',
+  'shadow-soft',
+  'shadow-medium',
+  'overlay-scrim',
+  'overlay-border'
+].map((name) => '--mar-ui-' + name);
+
 export interface Palette {
+  ui?: Record<string, string>;
   page: string;
   chrome: string;
   text: string;
@@ -106,7 +143,16 @@ export function palette(value: unknown): Palette | undefined {
     )
   )
     return;
-  return { page, chrome, text, panel, accent, dark };
+  const result: Palette = { page, chrome, text, panel, accent, dark };
+  const { ui } = value as Palette;
+  if (ui && typeof ui === 'object') {
+    for (const key of localColorProperties) {
+      const color = ui[key];
+      if (typeof color === 'string' && /^#[a-f\d]{6}(?:[a-f\d]{2})?$/i.test(color))
+        (result.ui ??= {})[key] = color;
+    }
+  }
+  return result;
 }
 /** Exceptions belong only to the configured MAR endpoint, never to SSO or external content. */
 export function isMarCertificate(address: string, url: string) {

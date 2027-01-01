@@ -13,7 +13,7 @@ import type { NodeConfirmation } from '../local-node.ts';
 import { nodeLabels } from '../node-labels.ts';
 import { renderNodes, type NodeHost } from './nodes.ts';
 import type { Messages } from '../messages.ts';
-import type { Palette } from '../main/policy.ts';
+import { localColorProperties, type Palette } from '../main/policy.ts';
 import type { Entry } from '../download-entry.ts';
 declare const CLOSE_ICON: string;
 declare const FOLDER_ICON: string;
@@ -63,6 +63,8 @@ const system = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme(colors?: Palette) {
   const root = document.documentElement;
   root.toggleAttribute('data-host-palette', !!colors);
+  // Clear overrides missing from the next palette, including on legacy hosts and disconnect.
+  for (const key of localColorProperties) root.style.setProperty(key, colors?.ui?.[key] ?? '');
   root.dataset.theme = (colors?.dark ?? system.matches) ? 'dark' : '';
   for (const [key, value] of Object.entries({
     'bg-page': colors?.page,

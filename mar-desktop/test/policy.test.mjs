@@ -45,6 +45,18 @@ test('preview, login and foreign documents cannot own frame appearance', () => {
     dark: false
   };
   assert.deepEqual(palette({ ...safe, url: 'x' }), safe);
+  const ui = {
+    '--mar-ui-overlay-scrim': '#22112288',
+    '--mar-ui-primary-button-border': '#00000000',
+    '--mar-ui-control-focus': '#aa7755'
+  };
+  assert.deepEqual(
+    palette({
+      ...safe,
+      ui: { ...ui, '--mar-ui-text-muted': 'url(x)', '--mar-ui-font-size-body': '#123456' }
+    }),
+    { ...safe, ui }
+  );
   assert.equal(palette({ ...safe, chrome: 'url(x)' }), undefined);
 });
 import { browserDocument, isMarCertificate } from '../src/main/policy.ts';

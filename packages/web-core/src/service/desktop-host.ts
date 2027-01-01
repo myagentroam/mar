@@ -1,3 +1,4 @@
+import { UI_THEME_COLORS } from '../model/theme-colors.js';
 import { tryResolvedColorToHex } from '../util/theme-palette.js';
 import type { ConsoleShortcutKey as Key } from './console-keyboard-shortcut-service.js';
 export interface DesktopDownloadStatus {
@@ -51,7 +52,7 @@ interface Host {
   watchNodeResult?: (notify: (success: boolean) => void) => () => void;
   watchDownloads?: (notify: (status: DesktopDownloadStatus) => void) => () => void;
   overlay(ready: boolean): void;
-  appearance(colors: Record<string, string | boolean> | null): void;
+  appearance(colors: Record<string, string | boolean | Record<string, string>> | null): void;
 }
 /** The only optional desktop boundary. A missing or newer bridge leaves the web app intact. */
 export function desktopHost(): Host | undefined {
@@ -117,11 +118,16 @@ export function publishAppearance(host: Host) {
   const probe = document.createElement('span');
   probe.hidden = true;
   document.body.append(probe);
-  const read = (token: string) => {
-    const value = style.getPropertyValue('--mar-' + token).trim();
+  const resolve = (property: string) => {
+    const value = style.getPropertyValue(property).trim();
+    // The native frame requires opaque RGB; #rrggbbff is equivalent to #rrggbb.
+    if (/^#[a-f\d]{6}(?:ff)?$/i.test(value)) return value.slice(0, 7).toLowerCase();
     if (!value || !CSS.supports('color', value)) return;
     probe.style.color = value;
-    const hex = tryResolvedColorToHex(getComputedStyle(probe).color);
+    return tryResolvedColorToHex(getComputedStyle(probe).color);
+  };
+  const read = (token: string) => {
+    const hex = resolve('--mar-' + token);
     return hex?.length === 7 ? hex : undefined;
   };
   const page = read('bg-page'),
@@ -129,6 +135,12 @@ export function publishAppearance(host: Host) {
     text = read('text-primary'),
     panel = read('bg-panel'),
     accent = read('ui-control-primary-bg');
+  // Button fills, foregrounds and states are independent of the generic accent.
+  const ui: Record<string, string> = {};
+  for (const { property } of UI_THEME_COLORS) {
+    const color = resolve(property);
+    if (color) ui[property] = color;
+  }
   probe.remove();
   host.appearance(
     page && text
@@ -138,6 +150,7 @@ export function publishAppearance(host: Host) {
           text,
           panel: panel ?? page,
           accent: accent ?? text,
+          ui,
           dark: root.dataset.theme === 'dark'
         }
       : null
