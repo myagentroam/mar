@@ -1084,7 +1084,8 @@ small {
 }
 .mini-app-tile > :is(a, .extension-entry) {
   --tile-highlight: color-mix(in srgb, var(--mar-fill-selection), var(--mar-text-primary) 6%);
-  padding: var(--tile-inset) 0 0;
+  gap: 4px;
+  padding: var(--tile-inset) 0 6px;
   border-radius: var(--mar-radius-surface);
 }
 .mini-app-tile > :is(a, .extension-entry):focus-visible {
