@@ -195,16 +195,15 @@ watch(detail, (row) => {
             <strong>{{ detail.name }}</strong>
             <div class="meta">
               {{ detail.owner
-              }}<template
-                v-if="
-                  detail.app.published?.version && (detail.hasApp || !detail.app.extensionEnabled)
-                "
-              >
+              }}<template v-if="detail.app.published?.version">
                 · {{ t('miniApps.publishedVersion') }} {{ detail.app.published.version }}</template
               >
             </div>
           </div>
         </div>
+        <MarButton link icon="download" @click="catalog.download(detail.app, 'published')">{{
+          t('miniApps.export')
+        }}</MarButton>
         <div v-if="detail.app.published?.description" class="full-description">
           {{ detail.app.published.description }}
         </div>

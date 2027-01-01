@@ -155,6 +155,14 @@ test('Manual extension updates keep the approved release through refresh and fai
   await row.getByRole('button', { name: '工作台时钟' }).click();
   await expect(update.locator('[data-mar-icon="upload"]')).toBeVisible();
   await expect(details).toContainText('当前扩展 1.0.0');
+  const downloading = page.waitForEvent('download');
+  await details.getByRole('button', { name: '下载 ZIP' }).click();
+  const archive = await downloading;
+  expect(archive.suggestedFilename()).toBe('工作台时钟-1.1.0.zip');
+  expect(prepareMiniAppPackage(await readFile(await archive.path())).manifest.version).toBe(
+    '1.1.0'
+  );
+  await expect(body).toHaveAttribute('data-clock', '1.0.0');
   await update.click();
   await expect(confirm).toBeVisible();
   await confirm.getByRole('button', { name: '取消' }).click();

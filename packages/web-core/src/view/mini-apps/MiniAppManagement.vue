@@ -439,7 +439,7 @@ function canPublish(app: MiniAppSummary) {
               @click="settings = { app: detail.app, draft: false, defaults: true }"
               >{{ t('miniApps.defaults') }}</MarButton
             >
-            <MarButton icon="download" @click="catalog.download(detail.app)">{{
+            <MarButton icon="download" @click="catalog.download(detail.app, 'draft')">{{
               t('miniApps.export')
             }}</MarButton>
             <MarButton

@@ -174,7 +174,7 @@ async function submit(asNew = false) {
         >
         <template v-if="replace && app"
           ><p>{{ t('miniApps.replacePrompt') }}</p>
-          <MarButton icon="download" @click="catalog.download(app)">{{
+          <MarButton icon="download" @click="catalog.download(app, 'draft')">{{
             t('miniApps.export')
           }}</MarButton></template
         >

@@ -256,7 +256,7 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
   const pins = computed(() =>
     launchable.value.filter((a) => a.pinOrder !== null).sort((a, b) => a.pinOrder! - b.pinOrder!)
   );
-  const source = (app: MiniAppSummary) =>
+  const draftSource = (app: MiniAppSummary) =>
     root + '/' + app.appId + '/snapshots/' + app.draftSnapshotId + '/source';
   return {
     bind,
@@ -356,15 +356,25 @@ export function createMiniAppCatalogService(http: Pick<WorkbenchHttpService, 're
     async preview(app: MiniAppSummary, surface?: 'standalone' | 'widget') {
       return requestMiniAppPreview(http, app.appId, app.draftSnapshotId, surface);
     },
-    download(app: MiniAppSummary) {
-      const url = source(app);
-      return downloadResource(['mini-app', url], 'mini-app.zip', {
-        url,
-        accept: 'application/zip'
-      });
+    download(app: MiniAppSummary, scope: 'draft' | 'published') {
+      let url: string;
+      let filename = 'mini-app.zip';
+      if (scope === 'published') {
+        if (!app.published || !app.publishedSnapshotId) return;
+        url = root + '/' + app.appId + '/published/' + app.publishedSnapshotId + '/source';
+        const { name, shortName, version } = app.published;
+        const stem = [name || shortName || app.appId, version]
+          .filter(Boolean)
+          .join('-')
+          .replace(/[\\/:*?"<>|\p{Cc}]/gu, '_');
+        filename = stem + '.zip';
+      } else url = draftSource(app);
+      return downloadResource(['mini-app', url], filename, { url, accept: 'application/zip' });
     },
     async draftFile(app: MiniAppSummary) {
-      const bytes = await http.request<ArrayBuffer>(source(app), { responseType: 'arrayBuffer' });
+      const bytes = await http.request<ArrayBuffer>(draftSource(app), {
+        responseType: 'arrayBuffer'
+      });
       return new File([bytes], (app.draft.name ?? app.appId) + '.zip', { type: 'application/zip' });
     }
   };

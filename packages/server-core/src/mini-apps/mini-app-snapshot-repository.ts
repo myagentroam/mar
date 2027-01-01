@@ -329,15 +329,23 @@ export class MiniAppSnapshotRepository {
   async read(user: number, id: string, selected?: string) {
     return withMysqlTransaction(this.pool, async (db) => {
       const metadata = await this.metadata(db, user, id, selected);
-      const [rows] = await db.execute<RowDataPacket[]>(
-        'SELECT path,content FROM mini_app_files WHERE snapshot_id=? ORDER BY path',
-        [metadata.snapshotId]
-      );
-      return {
-        ...metadata,
-        files: new Map<string, Buffer>(rows.map((r) => [r.path.toString(), r.content]))
-      };
+      return { ...metadata, files: await this.readFiles(db, metadata.snapshotId) };
     });
+  }
+  async readPublished(user: number, id: string, snapshotId: string) {
+    return withMysqlTransaction(this.pool, async (db) => {
+      const row = await this.access.require(db, user, id, 'use');
+      // Bind the download to the displayed release, never a draft or a retained extension.
+      if (row.published_id !== snapshotId) throw Error('APP_SNAPSHOT_NOT_FOUND');
+      return { files: await this.readFiles(db, snapshotId) };
+    });
+  }
+  private async readFiles(db: PoolConnection, snapshotId: string) {
+    const [rows] = await db.execute<RowDataPacket[]>(
+      'SELECT path,content FROM mini_app_files WHERE snapshot_id=? ORDER BY path',
+      [snapshotId]
+    );
+    return new Map<string, Buffer>(rows.map((r) => [r.path.toString(), r.content]));
   }
   async remove(user: number, id: string) {
     return withMysqlTransaction(this.pool, async (db) => {

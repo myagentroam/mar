@@ -424,16 +424,21 @@ export function registerMiniAppRoutes(
         return snapshots.save(actor.userId, id(request), expectedDraftSnapshotId, request.body);
       }
     );
-    app.get(item + '/snapshots/:snapshotId/source', async (request, reply) => {
-      const actor = protectedAdmin(database, request, reply);
-      if (!actor) return;
-      const { snapshotId } = z.object({ snapshotId: uuid }).parse(request.params);
-      const zip = exportMiniAppPackage(await snapshots.read(actor.userId, id(request), snapshotId));
-      return reply
-        .type('application/zip')
-        .header('content-disposition', 'attachment; filename="mini-app.zip"')
-        .send(zip);
-    });
+    for (const scope of ['snapshots', 'published'] as const)
+      app.get(item + '/' + scope + '/:snapshotId/source', async (request, reply) => {
+        const actor = protectedAdmin(database, request, reply);
+        if (!actor) return;
+        const { snapshotId } = z.object({ snapshotId: uuid }).parse(request.params);
+        const pack =
+          scope === 'published'
+            ? await snapshots.readPublished(actor.userId, id(request), snapshotId)
+            : await snapshots.read(actor.userId, id(request), snapshotId);
+        return reply
+          .type('application/zip')
+          .header('cache-control', 'private, no-store')
+          .header('content-disposition', 'attachment; filename="mini-app.zip"')
+          .send(exportMiniAppPackage(pack));
+      });
     for (const action of ['publish', 'unpublish', 'discard'] as const)
       app.post(
         item + (action === 'discard' ? '/discard-draft' : '/' + action),
