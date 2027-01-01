@@ -67,7 +67,9 @@ if (new URL(location.href).searchParams.has('stop-statuses')) {
       sessionGroup: 'MAIN',
       status: 'INTERRUPTED',
       completedAt: now
-    }
+    },
+    // Stopping a parent does not stop the work already delegated to its children.
+    service.recentRuns.value[2]!
   ];
 }
 if (new URL(location.href).searchParams.has('cancelling')) {

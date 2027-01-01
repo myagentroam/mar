@@ -1,6 +1,6 @@
 ---
 title: Work Mode, Nodes, and Workspaces
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # Work Mode, Nodes, and Workspaces
@@ -53,7 +53,9 @@ Use `Ctrl+W` / `Alt+W` to close the active normal tab and `Ctrl+Shift+W` / `Alt+
 
 An offline or disabled Node keeps its registered resources visible but blocks live operations. Existing tabs still activate immediately; reconnect or enable the host before using files, sessions, or terminals.
 
-A green dot next to a Node means it is available. In Workspace tabs, chat tabs, and session lists, a green dot means a task is active, including while stopping; no active tasks means no dot. A green dot on the collaboration network button means another session in the same network is running.
+A green dot next to a Node means it is available. A green dot on a Workspace tab means at least one main session is running or stopping. On a chat tab or session row, the dot refers only to that chat or session. Older Nodes that cannot distinguish child sessions may include them in the Workspace indicator.
+
+Stopping a main session does not automatically stop work already delegated to child sessions. Open **Collaboration Network** to check them even after the Workspace dot disappears. A green dot on the network button means another session in the same network is running. Switching Workspaces does not stop running Agents or close terminals.
 
 On mobile, select **Work** again from the logo menu to open the drawer. Choose **Workspace** for the resource tree or **Chat** for chat history. Use **Admin → Skills and MCP** to install or update tools. Use **Admin → Connectors** for external services and **Admin → MAR Mini Apps** to maintain and publish apps.
 

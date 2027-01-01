@@ -15,7 +15,7 @@ import type {
   RecentRun
 } from '../../service/workbench-notification-service.js';
 import type { WorkspaceUploadTask } from '../../service/workspace-upload-service.js';
-import { activeRecentRunStatus } from '../../util/notification-presentation.js';
+import { activeRecentRunStatus, visibleRecentRun } from '../../util/notification-presentation.js';
 import { translate } from '../../service/locale-preference-service.js';
 import { consoleKeyboardShortcutService } from '../../service/console-keyboard-shortcut-service.js';
 import { activityToggleKeys, shortcutKeyLabel } from '../../service/console-shortcut-keys.js';
@@ -67,7 +67,7 @@ const previewLayer = computed(() =>
 );
 const activeRuns = computed(() =>
   props.service.recentRuns.value.filter(
-    (run) => run.sessionGroup !== 'CHILD' && activeRecentRunStatus(run.status)
+    (run) => visibleRecentRun(run) && activeRecentRunStatus(run.status)
   )
 );
 const entryDescription = computed(() =>

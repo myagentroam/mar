@@ -128,6 +128,46 @@ describe('Web Workbench notification state', () => {
       expect(state.workspaceRunActivity('node-2', 'workspace-2')).toBeUndefined();
     }
   );
+  it('clears Workspace activity after a user stop even when children are still active', async () => {
+    const child = {
+      ...workspaceRun(),
+      sessionGroup: 'CHILD' as const,
+      sessionId: 'child',
+      runId: 'child-run'
+    };
+    const parent = { ...workspaceRun('CANCELLING'), sessionGroup: 'MAIN' as const };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce({ notifications: [], recentRuns: [child, parent] })
+      .mockResolvedValueOnce({
+        notifications: [],
+        recentRuns: [
+          child,
+          {
+            ...parent,
+            status: 'INTERRUPTED',
+            interruptionReason: 'USER_STOP',
+            completedAt: 120,
+            updatedAt: 120
+          }
+        ]
+      })
+      .mockResolvedValueOnce({
+        notifications: [],
+        recentRuns: [{ ...child, status: 'CANCELLING' }]
+      });
+    const state = createWorkbenchNotificationService({ value: 'admin' } as never, { request });
+    try {
+      await state.load();
+      expect(state.workspaceRunActivity('node-1', 'workspace-1')).toBe('running');
+      await state.load();
+      expect(state.workspaceRunActivity('node-1', 'workspace-1')).toBeUndefined();
+      await state.load();
+      expect(state.workspaceRunActivity('node-1', 'workspace-1')).toBeUndefined();
+    } finally {
+      state.dispose();
+    }
+  });
   it('queries Workspace unread state without counting expired, local, read, or hosted entries', async () => {
     const state = createWorkbenchNotificationService({ value: 'admin' } as never);
     const target = notification('target').target as Extract<

@@ -15,7 +15,8 @@ import type { WorkspaceUploadTask } from '../service/workspace-upload-service.js
 import { errorCode } from '../util/api-error.js';
 import {
   activeRecentRunStatus,
-  recentRunTimeReference
+  recentRunTimeReference,
+  visibleRecentRun
 } from '../util/notification-presentation.js';
 import {
   notificationUnreadKind,
@@ -1055,6 +1056,7 @@ export function createWorkbenchNotificationService(
       (run) =>
         run.nodeId === nodeId &&
         run.workspaceId === workspaceId &&
+        visibleRecentRun(run) &&
         activeRecentRunStatus(run.status)
     )
       ? 'running'

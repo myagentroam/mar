@@ -12,7 +12,8 @@ import { translate } from '../../service/locale-preference-service.js';
 import {
   activeRecentRunStatus,
   elapsedDurationLabel,
-  recentRunTimeReference
+  recentRunTimeReference,
+  visibleRecentRun
 } from '../../util/notification-presentation.js';
 import { formatDateTime } from '../../util/time-presentation.js';
 import WorkbenchRecentSessionList from './WorkbenchRecentSessionList.vue';
@@ -33,9 +34,7 @@ const emit = defineEmits<{
   cancelUpload: [task: WorkspaceUploadTask];
   removeUpload: [task: WorkspaceUploadTask];
 }>();
-const visibleRuns = computed(() =>
-  props.service.recentRuns.value.filter((run) => run.sessionGroup !== 'CHILD')
-);
+const visibleRuns = computed(() => props.service.recentRuns.value.filter(visibleRecentRun));
 const activeCount = computed(
   () => visibleRuns.value.filter((run) => activeRecentRunStatus(run.status)).length
 );

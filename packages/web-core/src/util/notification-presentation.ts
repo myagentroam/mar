@@ -1,3 +1,11 @@
+import type { RecentRun } from '@myagentroam/protocol';
+
+// Child runs can outlive their parent. Show them in the collaboration network,
+// not in Recent Runs or its activity markers. Older nodes omit the group.
+export function visibleRecentRun(run: RecentRun): boolean {
+  return run.sessionGroup !== 'CHILD';
+}
+
 export function elapsedDurationLabel(elapsedMs: number): string {
   const totalMinutes = Math.max(0, Math.floor(elapsedMs / 60_000));
   if (totalMinutes === 0) return '<1m';

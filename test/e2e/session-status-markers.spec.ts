@@ -43,6 +43,9 @@ for (const { width, locale, description, count } of [
     await expect(page.locator('.activity-running-count')).toHaveText(count);
 
     await page.goto(`${fixture.url}session-groups.html?locale=${locale}&theme=dark&stop-statuses`);
+    await expect(activity).toBeVisible();
+    await expect(workspace).toBeVisible();
+    await expect(workspace).toHaveAccessibleDescription('');
     await expect(activity.locator('.activity-entry-running')).toHaveCount(0);
     await expect(workspace.locator('.workspace-tab-running')).toHaveCount(0);
   });
