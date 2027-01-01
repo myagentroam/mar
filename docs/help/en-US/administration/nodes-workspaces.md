@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes and Workspaces
-lastUpdated: 2026-12-26
+lastUpdated: 2027-01-01
 ---
 
 # Manage Nodes and Workspaces
@@ -27,6 +27,8 @@ If you manage an organization resource, select **Grant** beside its Node or Work
 **Changing a Node’s organization moves all its Workspaces to that organization, including those owned by suborganizations.** In **Admin → Nodes**, select **Edit**, choose the target organization and save. Verify ownership in **Admin → Workspaces**. Grants outside their authorized scope are revoked and do not return if you move the Node back.
 
 ## Organize Workspaces
+
+If you have access to both personal and organization Nodes, select **Personal Nodes** or **Organization Nodes** to expand or collapse that section. You can reorder Nodes only within their section. Searching expands matching sections. Clearing the search restores their previous state.
 
 For the open Workspace, select **More** next to **Workspace** above the session list. You can view **Workspace details**, **Rename** the Workspace, or **Move to Group**, subject to your permissions. To reorder or remove a Workspace, use **More** beside its name in the resource tree.
 

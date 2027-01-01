@@ -11,6 +11,13 @@ import { MarPanelResizeHandle } from '@myagentroam/mar-ui/panel-resize-handle';
 import WorkbenchNavigation from '../../src/view/workbench/WorkbenchNavigation.vue';
 import WorkbenchSurface from '../../src/view/workbench/WorkbenchSurface.vue';
 import WorkspaceTree from '../../src/view/workspace/WorkspaceTree.vue';
+import InteractiveWorkspaceTree from '../../src/view/workspace/WorkspaceTree.vue?unit-render';
+import {
+  renderComponent as mountTree,
+  flushComponent,
+  trigger,
+  textContent
+} from './support/component-renderer.js';
 import WorkspaceSessionList from '../../src/view/workspace/WorkspaceSessionList.vue';
 import WorkspaceTabs from '../../src/view/workspace/WorkspaceTabs.vue';
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
@@ -558,6 +565,85 @@ describe('Shared workbench shell', () => {
     });
     expect(html).toContain('workbench-tree-toggle');
     expect(html).not.toContain('workspace-tabs-slot');
+  });
+
+  it('reveals a Workspace when ownership arrives late without undoing a later manual collapse', async () => {
+    localePreferenceService().setLocale('en-US');
+    const home = { id: 'HomePC', ownership: { ownerType: 'PERSONAL', ownerUserId: 1 } };
+    const office = {
+      id: 'OfficePC',
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
+    };
+    const target = { nodeId: home.id, workspaceId: 'project' };
+    const nodes = ref<{ id: string; ownership?: object }[]>([home, office]);
+    const reveal = ref<typeof target>();
+    const tree = mountTree({
+      render: () =>
+        h(InteractiveWorkspaceTree, {
+          nodes: nodes.value,
+          expandedNodeIds: [home.id],
+          workspaceTarget: target,
+          revealTarget: reveal.value,
+          draggingWorkspace: undefined,
+          mobileViewport: false,
+          loading: false,
+          nodeLabel: (node: NodeSummary) => node.id,
+          workspaceLabel: () => 'My project',
+          workspaces: (id: string) =>
+            id === home.id ? [{ id: 'project', path: '/project', kind: 'DIRECTORY' }] : []
+        })
+    });
+    const collapse = () =>
+      trigger(
+        tree.findAll('button').find((button) => textContent(button).includes('Personal Nodes'))!,
+        'onClick'
+      );
+    try {
+      await collapse();
+      expect(textContent(tree.root)).not.toContain('My project');
+      nodes.value = [{ id: home.id }, office];
+      reveal.value = target;
+      await flushComponent();
+      expect(textContent(tree.root)).toContain('My project');
+      nodes.value = [home, office];
+      await flushComponent();
+      expect(textContent(tree.root)).toContain('My project');
+      await collapse();
+      nodes.value = [{ ...home }, { ...office }];
+      await flushComponent();
+      expect(textContent(tree.root)).not.toContain('My project');
+    } finally {
+      tree.unmount();
+    }
+  });
+
+  it('separates mixed Node ownership without nesting organizations or guessing missing ownership', async () => {
+    localePreferenceService().setLocale('en-US');
+    const personal = { id: 'HomePC', ownership: { ownerType: 'PERSONAL', ownerUserId: 1 } };
+    const org = (id: number) => ({
+      id: 'OfficePC' + id,
+      ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: id }
+    });
+    const render = (nodes: unknown[]) =>
+      renderComponent(WorkspaceTree, {
+        nodes,
+        workspaceTarget: undefined,
+        draggingWorkspace: undefined,
+        expandedNodeIds: [],
+        mobileViewport: false,
+        loading: false,
+        nodeLabel: (node: NodeSummary) => node.id,
+        workspaceLabel: () => '',
+        workspaces: () => []
+      });
+    const mixed = await render([org(2), personal, org(1)]);
+    expect(mixed).toMatch(/Personal Nodes.*HomePC.*Organization Nodes.*OfficePC2.*OfficePC1/s);
+    expect(mixed.match(/Organization Nodes/g)).toHaveLength(1);
+    expect(await render([personal])).not.toContain('Personal Nodes');
+    expect(await render([org(1), org(2)])).not.toContain('Organization Nodes');
+    const incomplete = await render([personal, { id: 'OtherPC' }, org(1)]);
+    expect(incomplete).toContain('OtherPC');
+    expect(incomplete).not.toMatch(/Personal Nodes|Organization Nodes/);
   });
 
   it.each([false, true])(

@@ -87,6 +87,34 @@ const groupedNodes = computed(() =>
     groups: groupWorkspaceTree(result.workspaces)
   }))
 );
+// Decide from the full directory, not the search results. Incomplete ownership stays flat.
+type NodeOwner = NonNullable<NodeSummary['ownership']>['ownerType'];
+const splitOwners = computed(() => {
+  const owners = new Set(props.nodes.map((node) => node.ownership?.ownerType));
+  return !owners.has(undefined) && owners.size === 2;
+});
+const sections = computed(() => {
+  const rows = groupedNodes.value;
+  if (!splitOwners.value) return [{ owner: undefined, rows }];
+  return (['PERSONAL', 'ORGANIZATION'] as const)
+    .map((owner) => ({
+      owner,
+      rows: rows.filter((row) => row.node.ownership?.ownerType === owner)
+    }))
+    .filter((section) => section.rows.length);
+});
+const collapsedOwners = ref(new Set<NodeOwner>());
+const collapsedSearchOwners = ref(new Set<NodeOwner>());
+watch(filterQuery, () => collapsedSearchOwners.value.clear());
+const currentCollapsed = computed(() =>
+  filterActive.value ? collapsedSearchOwners.value : collapsedOwners.value
+);
+function toggleOwner(owner: NodeOwner): void {
+  const collapsed = currentCollapsed.value;
+  if (collapsed.has(owner)) collapsed.delete(owner);
+  else collapsed.add(owner);
+}
+
 const workspaceSelected = (nodeId: string, workspaceId: string) =>
   props.workspaceTarget?.nodeId === nodeId && props.workspaceTarget.workspaceId === workspaceId;
 const nodeExpanded = (nodeId: string) =>
@@ -186,14 +214,31 @@ function toggleGroup(nodeId: string, groupName: string): void {
     : [...expandedWorkspaceGroupKeys.value, key];
 }
 
-const revealGroupName = computed(() => {
+const activeReveal = computed(() => {
   const target = props.revealTarget;
-  if (
-    target === undefined ||
-    target.nodeId !== props.workspaceTarget?.nodeId ||
-    target.workspaceId !== props.workspaceTarget.workspaceId
-  )
-    return undefined;
+  return target &&
+    target.nodeId === props.workspaceTarget?.nodeId &&
+    target.workspaceId === props.workspaceTarget.workspaceId
+    ? target
+    : undefined;
+});
+// Ownership and Workspace contents arrive independently. Track the owner value, not
+// the Node object, so a routine directory refresh preserves a manual collapse.
+const revealOwner = computed(() => {
+  const target = activeReveal.value;
+  return target && props.nodes.find((node) => node.id === target.nodeId)?.ownership?.ownerType;
+});
+watch(
+  [activeReveal, revealOwner],
+  ([, owner]) => {
+    if (owner) currentCollapsed.value.delete(owner);
+  },
+  { immediate: true }
+);
+
+const revealGroupName = computed(() => {
+  const target = activeReveal.value;
+  if (!target) return undefined;
   const workspace = props
     .workspaces(target.nodeId)
     .find((value) => value.id === target.workspaceId);
@@ -283,7 +328,8 @@ const emit = defineEmits<{
   removeWorkspace: [nodeId: string, workspace: Workspace];
 }>();
 
-function nodeCommand(node: NodeSummary, command: string): void {
+function nodeCommand(rows: typeof groupedNodes.value, index: number, command: string): void {
+  const node = rows[index]!.node;
   if (command === 'details') emit('openNodeDetails', node);
   else if (command === 'desktop' && node.usable && node.capabilities.remoteDesktop?.available) {
     const url = new URL('/console', window.location.origin);
@@ -292,12 +338,22 @@ function nodeCommand(node: NodeSummary, command: string): void {
     window.open(url.href, '_blank', 'noopener');
   } else if (command === 'add') emit('addWorkspace', node.id);
   else if (command === 'refresh') emit('refreshNodeWorkspaces', node.id);
-  else if (!filterActive.value && (command === 'up' || command === 'down'))
-    emit(
-      'moveNode',
-      node.id,
-      props.nodes.findIndex((item) => item.id === node.id) + (command === 'up' ? -1 : 1)
-    );
+  else if (!filterActive.value && (command === 'up' || command === 'down')) {
+    const neighbor = rows[index + (command === 'up' ? -1 : 1)];
+    // The ordering service indexes the original list, even when owners are interleaved.
+    if (neighbor) emit('moveNode', node.id, props.nodes.indexOf(neighbor.node));
+  }
+}
+
+function canMoveNodeTo(sourceId: string | undefined, target: NodeSummary): sourceId is string {
+  return (
+    nodeDragEnabled.value &&
+    sourceId !== undefined &&
+    sourceId !== target.id &&
+    (!splitOwners.value ||
+      props.nodes.find((node) => node.id === sourceId)?.ownership?.ownerType ===
+        target.ownership?.ownerType)
+  );
 }
 
 function startNodeDrag(event: DragEvent, nodeId: string): void {
@@ -325,12 +381,7 @@ function dragOverNode(event: DragEvent, node: NodeSummary): void {
     workspaceNodeDropTargetId.value = node.id;
     return;
   }
-  if (
-    !nodeDragEnabled.value ||
-    draggingNodeId.value === undefined ||
-    draggingNodeId.value === node.id
-  )
-    return;
+  if (!canMoveNodeTo(draggingNodeId.value, node)) return;
   event.preventDefault();
   nodeDropTargetId.value = node.id;
   nodeDropPosition.value = dropPosition(event);
@@ -358,7 +409,7 @@ function dropNode(event: DragEvent, node: NodeSummary): void {
   }
   const sourceId = draggingNodeId.value;
   endNodeDrag();
-  if (!nodeDragEnabled.value || sourceId === undefined || sourceId === node.id) return;
+  if (!canMoveNodeTo(sourceId, node)) return;
   const from = props.nodes.findIndex((item) => item.id === sourceId);
   const to = props.nodes.findIndex((item) => item.id === node.id);
   if (from < 0 || to < 0) return;
@@ -476,316 +527,177 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
       :refreshing="refreshing === true"
       @refresh="emit('refreshWorkspaceTree')"
     />
-    <ul v-if="filteredNodes.length" ref="nodeTreeElement" class="node-tree">
-      <li v-for="(result, nodeIndex) in groupedNodes" :key="result.node.id">
-        <div
-          :class="[
-            'tree-node-row',
-            {
-              dragging: draggingNodeId === result.node.id,
-              'drop-before': nodeDropTargetId === result.node.id && nodeDropPosition === 'before',
-              'drop-after': nodeDropTargetId === result.node.id && nodeDropPosition === 'after',
-              'drop-target': workspaceNodeDropTargetId === result.node.id,
-              'actions-visible': nodeActionsVisible(result.node.id)
-            }
-          ]"
-          @mouseenter="hoveredNodeId = result.node.id"
-          @mouseleave="hoveredNodeId = undefined"
-          @focusin="focusedNodeId = result.node.id"
-          @focusout="clearFocus($event, () => (focusedNodeId = undefined))"
-          @contextmenu="visible !== false && nodeContextMenus.open(result.node.id, $event)"
-          @keydown="visible !== false && nodeContextMenus.open(result.node.id, $event)"
-          @dragover.stop="dragOverNode($event, result.node)"
-          @dragleave="leaveNode($event, result.node.id)"
-          @drop.prevent.stop="dropNode($event, result.node)"
+    <div v-if="filteredNodes.length" ref="nodeTreeElement" class="node-tree-container">
+      <template v-for="{ owner, rows } in sections" :key="owner ?? 'all'">
+        <button
+          v-if="owner"
+          type="button"
+          class="node-section-toggle"
+          :aria-expanded="!currentCollapsed.has(owner)"
+          @click="toggleOwner(owner)"
         >
-          <button
-            v-if="!filterActive"
-            :class="[
-              'node-expand-button mar-icon-action mar-icon-action--inline',
-              { expanded: expandedNodeIds.includes(result.node.id) }
-            ]"
-            v-tooltip="
-              expandedNodeIds.includes(result.node.id)
-                ? translate('generated.workspaceTree.collapseWorkspaces')
-                : translate('generated.workspaceTree.expandWorkspaces')
-            "
-            :aria-expanded="nodeExpanded(result.node.id)"
-            :aria-label="
-              expandedNodeIds.includes(result.node.id)
-                ? translate('generated.workspaceTree.collapseWorkspaces')
-                : translate('generated.workspaceTree.expandWorkspaces')
-            "
-            type="button"
-            @click="toggleTreeNode(result.node.id)"
-          >
-            <MarIcon name="chevron-right" class="tree-chevron" />
-          </button>
-          <span v-else class="node-expand-spacer" aria-hidden="true" />
-          <button
-            v-tooltip="nodeLabel(result.node)"
-            :aria-label="nodeLabel(result.node)"
-            :aria-expanded="nodeExpanded(result.node.id)"
-            class="tree-node"
-            :draggable="nodeDragEnabled"
-            @dragstart.stop="startNodeDrag($event, result.node.id)"
-            @dragend.stop="endNodeDrag"
-            type="button"
-            @click="toggleTreeNode(result.node.id)"
-          >
-            <span class="tree-node-content">
-              <span class="tree-node-icon" aria-hidden="true">
-                <MarIcon name="node" class="tree-type-icon" />
-                <span
-                  :class="[
-                    'state-dot',
-                    'mar-icon-status-badge',
-                    result.node.connected && !result.node.disabled ? 'ready' : 'offline'
-                  ]"
-                />
-              </span>
-              <span>{{ nodeLabel(result.node) }}</span>
-            </span>
-          </button>
-          <MarDropdown
-            v-if="nodeActionsVisible(result.node.id)"
-            :ref="nodeContextMenus.bind(result.node.id)"
-            class="tree-row-menu node-tree-actions"
-            trigger="click"
-            @command="nodeCommand(result.node, $event)"
-            @visible-change="updateNodeMenu(result.node.id, $event)"
-          >
-            <button
-              class="tree-more-button mar-icon-action mar-icon-action--inline"
-              v-tooltip="translate('generated.workspaceTree.nodeActions')"
-              :aria-label="translate('generated.workspaceTree.nodeActions')"
-              type="button"
-              @click.stop
+          <MarIcon name="chevron-right" class="tree-chevron" />
+          {{
+            translate(
+              owner === 'PERSONAL'
+                ? 'generated.workspaceTree.personalNodes'
+                : 'generated.workspaceTree.organizationNodes'
+            )
+          }}
+        </button>
+        <ul
+          v-if="!owner || !currentCollapsed.has(owner)"
+          class="node-tree"
+          :class="{ 'node-section-list': owner }"
+        >
+          <li v-for="(result, nodeIndex) in rows" :key="result.node.id">
+            <div
+              :class="[
+                'tree-node-row',
+                {
+                  dragging: draggingNodeId === result.node.id,
+                  'drop-before':
+                    nodeDropTargetId === result.node.id && nodeDropPosition === 'before',
+                  'drop-after': nodeDropTargetId === result.node.id && nodeDropPosition === 'after',
+                  'drop-target': workspaceNodeDropTargetId === result.node.id,
+                  'actions-visible': nodeActionsVisible(result.node.id)
+                }
+              ]"
+              @mouseenter="hoveredNodeId = result.node.id"
+              @mouseleave="hoveredNodeId = undefined"
+              @focusin="focusedNodeId = result.node.id"
+              @focusout="clearFocus($event, () => (focusedNodeId = undefined))"
+              @contextmenu="visible !== false && nodeContextMenus.open(result.node.id, $event)"
+              @keydown="visible !== false && nodeContextMenus.open(result.node.id, $event)"
+              @dragover.stop="dragOverNode($event, result.node)"
+              @dragleave="leaveNode($event, result.node.id)"
+              @drop.prevent.stop="dropNode($event, result.node)"
             >
-              <MarIcon name="more" />
-            </button>
-            <template #dropdown>
-              <MarDropdownMenu>
-                <MarDropdownItem command="details" :icon="marIcon('view')">{{
-                  translate('generated.workspaceTree.nodeDetails')
-                }}</MarDropdownItem>
-                <MarDropdownItem
-                  v-if="result.node.usable && result.node.capabilities.remoteDesktop"
-                  command="desktop"
-                  :icon="marIcon('desktop')"
-                  :disabled="
-                    !result.node.connected ||
-                    result.node.disabled ||
-                    !result.node.capabilities.remoteDesktop.available
-                  "
-                  >{{ translate('remoteDesktop.title') }}</MarDropdownItem
-                >
-                <MarDropdownItem
-                  command="up"
-                  divided
-                  :icon="marIcon('chevron-up')"
-                  :disabled="filterActive || nodeIndex === 0"
-                  >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
-                >
-                <MarDropdownItem
-                  command="down"
-                  :icon="marIcon('chevron-down')"
-                  :disabled="filterActive || nodeIndex === groupedNodes.length - 1"
-                  >{{ translate('generated.workspaceTree.moveDown') }}</MarDropdownItem
-                >
-                <MarDropdownItem command="refresh" divided :icon="marIcon('refresh')">{{
-                  translate('generated.workspaceTree.refreshWorkspaces')
-                }}</MarDropdownItem>
-                <MarDropdownItem
-                  command="add"
-                  :icon="marIcon('folder-add')"
-                  :disabled="
-                    result.node.disabled ||
-                    !result.node.connected ||
-                    (result.node.workspaceCreatable ?? result.node.manageable) === false
-                  "
-                  >{{ translate('generated.workspaceTree.addWorkspace') }}</MarDropdownItem
-                >
-              </MarDropdownMenu>
-            </template>
-          </MarDropdown>
-        </div>
-        <!-- Reset branch motion when entering or leaving filter mode. -->
-        <Transition
-          :key="filterActive ? 'filtered' : 'browsing'"
-          name="workspace-branch"
-          :css="animateBranches"
-          @enter="enterBranch"
-          @before-leave="leaveBranch"
-          @after-enter="finishBranchMotion"
-          @enter-cancelled="finishBranchMotion"
-          @after-leave="finishBranchMotion"
-        >
-          <ul v-if="nodeExpanded(result.node.id)" class="workspace-branches">
-            <template v-for="group in result.groups" :key="group.groupName ?? '__ungrouped__'">
-              <template v-if="group.groupName === null">
-                <li
-                  v-for="(workspace, workspaceIndex) in group.workspaces"
-                  :key="workspace.id"
-                  :class="{
-                    dragging: draggingWorkspace?.workspaceId === workspace.id,
-                    'drop-target':
-                      workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id) &&
-                      workspaceDropPosition === undefined,
-                    'drop-before':
-                      workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id) &&
-                      workspaceDropPosition === 'before',
-                    'drop-after':
-                      workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id) &&
-                      workspaceDropPosition === 'after',
-                    selected: workspaceSelected(result.node.id, workspace.id)
-                  }"
-                  :draggable="nodeDragEnabled"
-                  @mouseenter="hoveredWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
-                  @mouseleave="hoveredWorkspaceKey = undefined"
-                  @focusin="focusedWorkspaceKey = workspaceKey(result.node.id, workspace.id)"
-                  @focusout="clearFocus($event, () => (focusedWorkspaceKey = undefined))"
-                  @contextmenu="
-                    visible !== false &&
-                    workspaceContextMenus.open(workspaceKey(result.node.id, workspace.id), $event)
-                  "
-                  @keydown="
-                    visible !== false &&
-                    workspaceContextMenus.open(workspaceKey(result.node.id, workspace.id), $event)
-                  "
-                  @dragend.stop="
-                    clearWorkspaceDropTargets();
-                    emit('endWorkspaceDrag');
-                  "
-                  @dragenter.stop="setWorkspaceDropTarget($event, result.node, workspace)"
-                  @dragleave.stop="
-                    leaveWorkspaceDropTarget(
-                      $event,
-                      workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id)
-                    )
-                  "
-                  @dragover.stop="setWorkspaceDropTarget($event, result.node, workspace)"
-                  @drop.prevent.stop="reorderWorkspace($event, result.node, workspace)"
-                  @dragstart.stop="startWorkspaceDrag($event, result.node, workspace)"
-                >
-                  <button
-                    v-tooltip="workspaceLabel(workspace)"
-                    :aria-label="workspaceLabel(workspace)"
-                    :class="{
-                      selected: workspaceSelected(result.node.id, workspace.id)
-                    }"
-                    :aria-current="
-                      workspaceSelected(result.node.id, workspace.id) ? 'true' : undefined
-                    "
-                    class="workspace-branch-button"
-                    type="button"
-                    @click="selectWorkspace(result.node.id, workspace.id)"
-                  >
-                    <span class="workspace-branch-content">
-                      <span>{{ workspaceLabel(workspace) }}</span>
-                    </span>
-                  </button>
-                  <MarDropdown
-                    v-if="workspaceActionsVisible(result.node.id, workspace.id)"
-                    :ref="workspaceContextMenus.bind(workspaceKey(result.node.id, workspace.id))"
-                    class="tree-row-menu workspace-row-actions"
-                    trigger="click"
-                    @command="workspaceCommand(result.node, workspace, $event)"
-                    @visible-change="
-                      updateWorkspaceMenu(workspaceKey(result.node.id, workspace.id), $event)
-                    "
-                  >
-                    <button
-                      class="tree-more-button mar-icon-action mar-icon-action--inline"
-                      v-tooltip="translate('generated.workspaceTree.workspaceActions')"
-                      :aria-label="translate('generated.workspaceTree.workspaceActions')"
-                      type="button"
-                      @click.stop
-                    >
-                      <MarIcon name="more" />
-                    </button>
-                    <template #dropdown>
-                      <MarDropdownMenu>
-                        <WorkspaceMenuItems
-                          :workspace="workspace"
-                          :node="result.node"
-                          :loading="loading"
-                          :order="{
-                            index: workspaceIndex,
-                            count: group.workspaces.length,
-                            filtered: filterActive
-                          }"
-                        />
-                      </MarDropdownMenu>
-                    </template>
-                  </MarDropdown>
-                </li>
-              </template>
-              <li
-                v-else
+              <button
+                v-if="!filterActive"
                 :class="[
-                  'workspace-group',
-                  {
-                    'drop-target':
-                      workspaceGroupDropTargetKey ===
-                      workspaceGroupKey(result.node.id, group.groupName)
-                  }
+                  'node-expand-button mar-icon-action mar-icon-action--inline',
+                  { expanded: expandedNodeIds.includes(result.node.id) }
                 ]"
+                v-tooltip="
+                  expandedNodeIds.includes(result.node.id)
+                    ? translate('generated.workspaceTree.collapseWorkspaces')
+                    : translate('generated.workspaceTree.expandWorkspaces')
+                "
+                :aria-expanded="nodeExpanded(result.node.id)"
+                :aria-label="
+                  expandedNodeIds.includes(result.node.id)
+                    ? translate('generated.workspaceTree.collapseWorkspaces')
+                    : translate('generated.workspaceTree.expandWorkspaces')
+                "
+                type="button"
+                @click="toggleTreeNode(result.node.id)"
+              >
+                <MarIcon name="chevron-right" class="tree-chevron" />
+              </button>
+              <span v-else class="node-expand-spacer" aria-hidden="true" />
+              <button
+                v-tooltip="nodeLabel(result.node)"
+                :aria-label="nodeLabel(result.node)"
+                :aria-expanded="nodeExpanded(result.node.id)"
+                class="tree-node"
+                :draggable="nodeDragEnabled"
+                @dragstart.stop="startNodeDrag($event, result.node.id)"
+                @dragend.stop="endNodeDrag"
+                type="button"
+                @click="toggleTreeNode(result.node.id)"
+              >
+                <span class="tree-node-content">
+                  <span class="tree-node-icon" aria-hidden="true">
+                    <MarIcon name="node" class="tree-type-icon" />
+                    <span
+                      :class="[
+                        'state-dot',
+                        'mar-icon-status-badge',
+                        result.node.connected && !result.node.disabled ? 'ready' : 'offline'
+                      ]"
+                    />
+                  </span>
+                  <span>{{ nodeLabel(result.node) }}</span>
+                </span>
+              </button>
+              <MarDropdown
+                v-if="nodeActionsVisible(result.node.id)"
+                :ref="nodeContextMenus.bind(result.node.id)"
+                class="tree-row-menu node-tree-actions"
+                trigger="click"
+                @command="nodeCommand(rows, nodeIndex, $event)"
+                @visible-change="updateNodeMenu(result.node.id, $event)"
               >
                 <button
-                  v-tooltip="group.groupName"
-                  :class="[
-                    'workspace-group-toggle',
-                    { expanded: groupExpanded(result.node.id, group.groupName) }
-                  ]"
-                  :aria-label="
-                    groupExpanded(result.node.id, group.groupName)
-                      ? translate('generated.workspaceTree.collapseWorkspaceGroup', {
-                          value0: group.groupName
-                        })
-                      : translate('generated.workspaceTree.expandWorkspaceGroup', {
-                          value0: group.groupName
-                        })
-                  "
-                  :aria-expanded="groupExpanded(result.node.id, group.groupName)"
-                  @dragenter.stop="
-                    setWorkspaceGroupDropTarget($event, result.node, group.groupName)
-                  "
-                  @dragleave.stop="
-                    leaveWorkspaceDropTarget(
-                      $event,
-                      workspaceGroupDropTargetKey ===
-                        workspaceGroupKey(result.node.id, group.groupName)
-                    )
-                  "
-                  @dragover.stop="setWorkspaceGroupDropTarget($event, result.node, group.groupName)"
-                  @drop.prevent.stop="moveWorkspaceToGroup(result.node, group.groupName)"
+                  class="tree-more-button mar-icon-action mar-icon-action--inline"
+                  v-tooltip="translate('generated.workspaceTree.nodeActions')"
+                  :aria-label="translate('generated.workspaceTree.nodeActions')"
                   type="button"
-                  @click="toggleGroup(result.node.id, group.groupName)"
+                  @click.stop
                 >
-                  <MarIcon name="chevron-right" class="tree-chevron" />
-                  <MarIcon
-                    name="folder-open"
-                    class="tree-type-icon"
-                    aria-hidden="true"
-                    v-if="groupExpanded(result.node.id, group.groupName)"
-                  />
-                  <MarIcon name="folder" class="tree-type-icon" aria-hidden="true" v-else />
-                  <span>{{ group.groupName }}</span>
+                  <MarIcon name="more" />
                 </button>
-                <Transition
-                  name="workspace-branch"
-                  :css="animateBranches"
-                  @enter="enterBranch"
-                  @before-leave="leaveBranch"
-                  @after-enter="finishBranchMotion"
-                  @enter-cancelled="finishBranchMotion"
-                  @after-leave="finishBranchMotion"
-                >
-                  <ul
-                    v-if="groupExpanded(result.node.id, group.groupName)"
-                    class="workspace-branches workspace-group-branches"
-                  >
+                <template #dropdown>
+                  <MarDropdownMenu>
+                    <MarDropdownItem command="details" :icon="marIcon('view')">{{
+                      translate('generated.workspaceTree.nodeDetails')
+                    }}</MarDropdownItem>
+                    <MarDropdownItem
+                      v-if="result.node.usable && result.node.capabilities.remoteDesktop"
+                      command="desktop"
+                      :icon="marIcon('desktop')"
+                      :disabled="
+                        !result.node.connected ||
+                        result.node.disabled ||
+                        !result.node.capabilities.remoteDesktop.available
+                      "
+                      >{{ translate('remoteDesktop.title') }}</MarDropdownItem
+                    >
+                    <MarDropdownItem
+                      command="up"
+                      divided
+                      :icon="marIcon('chevron-up')"
+                      :disabled="filterActive || nodeIndex === 0"
+                      >{{ translate('generated.workspaceTree.moveUp') }}</MarDropdownItem
+                    >
+                    <MarDropdownItem
+                      command="down"
+                      :icon="marIcon('chevron-down')"
+                      :disabled="filterActive || nodeIndex === rows.length - 1"
+                      >{{ translate('generated.workspaceTree.moveDown') }}</MarDropdownItem
+                    >
+                    <MarDropdownItem command="refresh" divided :icon="marIcon('refresh')">{{
+                      translate('generated.workspaceTree.refreshWorkspaces')
+                    }}</MarDropdownItem>
+                    <MarDropdownItem
+                      command="add"
+                      :icon="marIcon('folder-add')"
+                      :disabled="
+                        result.node.disabled ||
+                        !result.node.connected ||
+                        (result.node.workspaceCreatable ?? result.node.manageable) === false
+                      "
+                      >{{ translate('generated.workspaceTree.addWorkspace') }}</MarDropdownItem
+                    >
+                  </MarDropdownMenu>
+                </template>
+              </MarDropdown>
+            </div>
+            <!-- Reset branch motion when entering or leaving filter mode. -->
+            <Transition
+              :key="filterActive ? 'filtered' : 'browsing'"
+              name="workspace-branch"
+              :css="animateBranches"
+              @enter="enterBranch"
+              @before-leave="leaveBranch"
+              @after-enter="finishBranchMotion"
+              @enter-cancelled="finishBranchMotion"
+              @after-leave="finishBranchMotion"
+            >
+              <ul v-if="nodeExpanded(result.node.id)" class="workspace-branches">
+                <template v-for="group in result.groups" :key="group.groupName ?? '__ungrouped__'">
+                  <template v-if="group.groupName === null">
                     <li
                       v-for="(workspace, workspaceIndex) in group.workspaces"
                       :key="workspace.id"
@@ -890,14 +802,198 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
                         </template>
                       </MarDropdown>
                     </li>
-                  </ul>
-                </Transition>
-              </li>
-            </template>
-          </ul>
-        </Transition>
-      </li>
-    </ul>
+                  </template>
+                  <li
+                    v-else
+                    :class="[
+                      'workspace-group',
+                      {
+                        'drop-target':
+                          workspaceGroupDropTargetKey ===
+                          workspaceGroupKey(result.node.id, group.groupName)
+                      }
+                    ]"
+                  >
+                    <button
+                      v-tooltip="group.groupName"
+                      :class="[
+                        'workspace-group-toggle',
+                        { expanded: groupExpanded(result.node.id, group.groupName) }
+                      ]"
+                      :aria-label="
+                        groupExpanded(result.node.id, group.groupName)
+                          ? translate('generated.workspaceTree.collapseWorkspaceGroup', {
+                              value0: group.groupName
+                            })
+                          : translate('generated.workspaceTree.expandWorkspaceGroup', {
+                              value0: group.groupName
+                            })
+                      "
+                      :aria-expanded="groupExpanded(result.node.id, group.groupName)"
+                      @dragenter.stop="
+                        setWorkspaceGroupDropTarget($event, result.node, group.groupName)
+                      "
+                      @dragleave.stop="
+                        leaveWorkspaceDropTarget(
+                          $event,
+                          workspaceGroupDropTargetKey ===
+                            workspaceGroupKey(result.node.id, group.groupName)
+                        )
+                      "
+                      @dragover.stop="
+                        setWorkspaceGroupDropTarget($event, result.node, group.groupName)
+                      "
+                      @drop.prevent.stop="moveWorkspaceToGroup(result.node, group.groupName)"
+                      type="button"
+                      @click="toggleGroup(result.node.id, group.groupName)"
+                    >
+                      <MarIcon name="chevron-right" class="tree-chevron" />
+                      <MarIcon
+                        name="folder-open"
+                        class="tree-type-icon"
+                        aria-hidden="true"
+                        v-if="groupExpanded(result.node.id, group.groupName)"
+                      />
+                      <MarIcon name="folder" class="tree-type-icon" aria-hidden="true" v-else />
+                      <span>{{ group.groupName }}</span>
+                    </button>
+                    <Transition
+                      name="workspace-branch"
+                      :css="animateBranches"
+                      @enter="enterBranch"
+                      @before-leave="leaveBranch"
+                      @after-enter="finishBranchMotion"
+                      @enter-cancelled="finishBranchMotion"
+                      @after-leave="finishBranchMotion"
+                    >
+                      <ul
+                        v-if="groupExpanded(result.node.id, group.groupName)"
+                        class="workspace-branches workspace-group-branches"
+                      >
+                        <li
+                          v-for="(workspace, workspaceIndex) in group.workspaces"
+                          :key="workspace.id"
+                          :class="{
+                            dragging: draggingWorkspace?.workspaceId === workspace.id,
+                            'drop-target':
+                              workspaceDropTargetKey ===
+                                workspaceKey(result.node.id, workspace.id) &&
+                              workspaceDropPosition === undefined,
+                            'drop-before':
+                              workspaceDropTargetKey ===
+                                workspaceKey(result.node.id, workspace.id) &&
+                              workspaceDropPosition === 'before',
+                            'drop-after':
+                              workspaceDropTargetKey ===
+                                workspaceKey(result.node.id, workspace.id) &&
+                              workspaceDropPosition === 'after',
+                            selected: workspaceSelected(result.node.id, workspace.id)
+                          }"
+                          :draggable="nodeDragEnabled"
+                          @mouseenter="
+                            hoveredWorkspaceKey = workspaceKey(result.node.id, workspace.id)
+                          "
+                          @mouseleave="hoveredWorkspaceKey = undefined"
+                          @focusin="
+                            focusedWorkspaceKey = workspaceKey(result.node.id, workspace.id)
+                          "
+                          @focusout="clearFocus($event, () => (focusedWorkspaceKey = undefined))"
+                          @contextmenu="
+                            visible !== false &&
+                            workspaceContextMenus.open(
+                              workspaceKey(result.node.id, workspace.id),
+                              $event
+                            )
+                          "
+                          @keydown="
+                            visible !== false &&
+                            workspaceContextMenus.open(
+                              workspaceKey(result.node.id, workspace.id),
+                              $event
+                            )
+                          "
+                          @dragend.stop="
+                            clearWorkspaceDropTargets();
+                            emit('endWorkspaceDrag');
+                          "
+                          @dragenter.stop="setWorkspaceDropTarget($event, result.node, workspace)"
+                          @dragleave.stop="
+                            leaveWorkspaceDropTarget(
+                              $event,
+                              workspaceDropTargetKey === workspaceKey(result.node.id, workspace.id)
+                            )
+                          "
+                          @dragover.stop="setWorkspaceDropTarget($event, result.node, workspace)"
+                          @drop.prevent.stop="reorderWorkspace($event, result.node, workspace)"
+                          @dragstart.stop="startWorkspaceDrag($event, result.node, workspace)"
+                        >
+                          <button
+                            v-tooltip="workspaceLabel(workspace)"
+                            :aria-label="workspaceLabel(workspace)"
+                            :class="{
+                              selected: workspaceSelected(result.node.id, workspace.id)
+                            }"
+                            :aria-current="
+                              workspaceSelected(result.node.id, workspace.id) ? 'true' : undefined
+                            "
+                            class="workspace-branch-button"
+                            type="button"
+                            @click="selectWorkspace(result.node.id, workspace.id)"
+                          >
+                            <span class="workspace-branch-content">
+                              <span>{{ workspaceLabel(workspace) }}</span>
+                            </span>
+                          </button>
+                          <MarDropdown
+                            v-if="workspaceActionsVisible(result.node.id, workspace.id)"
+                            :ref="
+                              workspaceContextMenus.bind(workspaceKey(result.node.id, workspace.id))
+                            "
+                            class="tree-row-menu workspace-row-actions"
+                            trigger="click"
+                            @command="workspaceCommand(result.node, workspace, $event)"
+                            @visible-change="
+                              updateWorkspaceMenu(
+                                workspaceKey(result.node.id, workspace.id),
+                                $event
+                              )
+                            "
+                          >
+                            <button
+                              class="tree-more-button mar-icon-action mar-icon-action--inline"
+                              v-tooltip="translate('generated.workspaceTree.workspaceActions')"
+                              :aria-label="translate('generated.workspaceTree.workspaceActions')"
+                              type="button"
+                              @click.stop
+                            >
+                              <MarIcon name="more" />
+                            </button>
+                            <template #dropdown>
+                              <MarDropdownMenu>
+                                <WorkspaceMenuItems
+                                  :workspace="workspace"
+                                  :node="result.node"
+                                  :loading="loading"
+                                  :order="{
+                                    index: workspaceIndex,
+                                    count: group.workspaces.length,
+                                    filtered: filterActive
+                                  }"
+                                />
+                              </MarDropdownMenu>
+                            </template>
+                          </MarDropdown>
+                        </li>
+                      </ul>
+                    </Transition>
+                  </li>
+                </template>
+              </ul>
+            </Transition>
+          </li>
+        </ul>
+      </template>
+    </div>
     <p v-else class="tree-filter-empty directory-search-empty">
       {{ translate('generated.workspaceTree.noMatchingResources') }}
     </p>
@@ -921,6 +1017,45 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   list-style: none;
 }
 
+.node-section-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--mar-radius-selection);
+  background: transparent;
+  color: var(--mar-text-secondary);
+  font: inherit;
+  font-size: var(--mar-font-size-body);
+  font-weight: 500;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.node-section-toggle:not(:first-child) {
+  position: relative;
+  margin-block-start: 16px;
+}
+.node-section-toggle:not(:first-child)::before {
+  content: '';
+  position: absolute;
+  inset: -8px 6px auto;
+  border-block-start: 1px solid var(--mar-workbench-divider);
+}
+.node-section-toggle:hover {
+  background: var(--mar-fill-row-hover);
+}
+.node-section-toggle .tree-chevron {
+  font-size: 12px;
+}
+.node-section-toggle[aria-expanded='true'] .tree-chevron {
+  transform: rotate(90deg);
+}
+.node-tree.node-section-list {
+  padding: 0 0 0 var(--workspace-tree-indent);
+}
 .node-tree {
   --workspace-tree-row-height: 30px;
   --workspace-tree-row-margin: 2px;
