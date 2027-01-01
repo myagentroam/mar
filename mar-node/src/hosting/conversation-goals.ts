@@ -94,19 +94,12 @@ export class ConversationGoals {
     const first = goal.turns === 0;
     // A rejected direct send leaves the draft in the editor. Restore its pending tag too.
     const wasPending = this.pending.delete(id);
-    const prompt = this.runtime.prompt(id, first ? 'start' : 'continue', 'local');
+    const prompt = this.runtime.prompt(id, first ? 'start' : 'continue');
     const current = () => this.revisions.get(id) === revision && revision.turn === turn;
     const get = () => {
       if (!current()) throw new Error('GOAL_CAPABILITY_STALE');
-      const {
-        objective,
-        status,
-        turns,
-        retryRequired,
-        revision: version,
-        id: goalId
-      } = this.runtime.get(id)!;
-      return { id: goalId, revision: version, objective, status, turns, retryRequired };
+      const { id: goalId, revision: version, objective, status, turns } = this.runtime.get(id)!;
+      return { id: goalId, revision: version, objective, status, turns };
     };
     const retryLater = () => {
       revision.retry = setTimeout(() => {
@@ -118,13 +111,13 @@ export class ConversationGoals {
     const turn: HostedGoalTurn = {
       clientMessageId: first ? revision.clientMessageId : randomUUID(),
       first,
-      prompt,
+      prompt: this.runtime.executionPrompt(id, prompt),
       userPrompt: publicGoalHistoryText(prompt),
       tools: {
         get,
-        update: (status) => {
+        update: (status, newBlocker) => {
           get();
-          const updated = this.runtime.update(id, goal.id, goal.revision, status);
+          const updated = this.runtime.update(id, goal.id, goal.revision, status, newBlocker);
           if (updated.status === 'active') return get();
           this.publish(id);
           return { ...get(), elapsedWallMs: this.runtime.elapsedWallMs(updated) };

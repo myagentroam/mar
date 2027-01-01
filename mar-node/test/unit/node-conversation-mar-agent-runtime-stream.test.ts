@@ -559,7 +559,7 @@ describe('MAR Agent hosted conversation runtime', () => {
                 return;
               }
               expect(JSON.stringify(request.messages)).toContain(
-                round === 6 ? 'verified' : 'retryRequired'
+                round === 6 ? 'verified' : 'revision'
               );
               yield { type: 'text.completed', itemId: 'answer-' + round, text: 'Still checking.' };
               yield { type: 'completed', reason: 'completed' };

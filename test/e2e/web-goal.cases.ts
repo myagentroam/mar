@@ -88,9 +88,7 @@ for (const language of ['zh-CN', 'en-US'] as const) {
             objective: 'Implement the requested feature',
             revision: 1,
             status: 'active',
-            turns: 1,
-            retryRequired: false,
-            retryStartedAtTurn: null
+            turns: 1
           }
         };
         await page.route('**/api/agent-sessions/session-1?nodeId=node-1', (route) =>
@@ -98,12 +96,13 @@ for (const language of ['zh-CN', 'en-US'] as const) {
         );
         await page.route('**/api/agent-sessions/session-1/watch', (route) =>
           fulfillMockSessionWatch(page, route, initialSession, {
+            kind: 'session-watch-snapshot',
+            sequence: 1,
             session: currentSession,
             runs: [],
-            turns: [],
-            nextCursor: null,
-            queue: [],
-            pendingQuestions: []
+            queue: { version: 0, paused: false, items: [] },
+            context: null,
+            conversation: { unit: 'SEGMENT', segments: [], nextCursor: null }
           })
         );
         await page.route('**/api/agent-sessions/start', (route) => {

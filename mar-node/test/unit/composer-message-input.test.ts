@@ -271,7 +271,7 @@ describe('Product resource input preparation', () => {
     const publicStart = serializeComposerTag('mar_goal_start', { objective: 'Review the source' });
     expect(publicHistory).toContain(publicStart);
     expect(publicHistory.indexOf(reference)).toBeGreaterThan(publicHistory.indexOf(publicStart));
-    expect(publicHistory).not.toContain('Continue executing this Goal');
+    expect(publicHistory).not.toContain('update_goal');
     expect(
       parseComposerTags(publicHistory)
         .filter((part) => part.kind !== 'text')

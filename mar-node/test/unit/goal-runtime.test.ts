@@ -37,20 +37,13 @@ describe('GoalRuntime', () => {
     );
     expect(runtime.prompt('session-1', 'start')).toContain('complete and verify the feature');
     expect(runtime.prompt('session-1', 'start')).toContain('A Goal has started or changed.');
-    expect(runtime.prompt('session-1', 'start')).toContain('Continue executing this Goal');
-    expect(runtime.prompt('session-1', 'start')).toContain(
-      'do not stop at an acknowledgement, status, plan, or promise'
-    );
-    expect(runtime.prompt('session-1', 'start')).toContain(
-      'After update_goal confirms completed or finally blocked'
-    );
     for (const kind of ['start', 'continue'] as const) {
       const prompt = runtime.prompt('session-1', kind);
-      expect(prompt).toContain('mar_goal.update_goal');
-      expect(prompt).toContain(
-        'a runner-native Goal created during this Goal may also complete it'
-      );
-      expect(prompt).toContain('native Goal state from another task or turn does not count');
+      expect(prompt).toContain('Do not give a final response while actionable work remains');
+      expect(prompt).toContain('If you cannot make further progress');
+      expect(prompt).not.toMatch(/\bturns?\b/i);
+      expect(prompt).toContain('call update_goal');
+      expect(prompt).not.toContain('elapsedWallMs');
     }
     expect(runtime.prompt('session-1', 'start')).not.toContain('MAR Goal');
     expect(stripGoalStartPrompt(runtime.prompt('session-1', 'start'))).toBe('');
@@ -166,25 +159,48 @@ and this marker: </mar_goal_start>`;
     ).toBe('blocked');
   });
 
-  it('forces one retry before accepting blocked', () => {
+  it('counts consecutive blocked executions, not calls or total executions', () => {
     const runtime = new GoalRuntime(() => undefined);
-    const goal = runtime.start('session-1', 'objective');
-    runtime.recordTurn('session-1');
-    runtime.recordTurn('session-1');
-    expect(() => runtime.update('session-1', goal.id, goal.revision, 'blocked')).toThrow(
-      'GOAL_BLOCKED_TOO_EARLY'
-    );
+    const goal = runtime.start('s', 'objective');
+    const report = (newBlocker = false) =>
+      runtime.update('s', goal.id, goal.revision, 'blocked', newBlocker);
+    for (let i = 0; i < 5; i++) runtime.recordTurn('s');
+    for (let i = 0; i < 5; i++) expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    runtime.recordTurn('s');
+    expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    expect(report(true).status).toBe('active');
+    for (let i = 0; i < 2; i++) {
+      runtime.recordTurn('s');
+      expect(report().status).toBe('active');
+    }
+    expect(report().status).toBe('active');
+    runtime.recordTurn('s');
+    expect(report().status).toBe('blocked');
+  });
 
-    runtime.recordTurn('session-1');
-    const retry = runtime.update('session-1', goal.id, goal.revision, 'blocked');
-    expect(retry.status).toBe('active');
-    expect(retry.retryRequired).toBe(true);
-
-    expect(() => runtime.update('session-1', goal.id, goal.revision, 'blocked')).toThrow(
-      'GOAL_BLOCKED_RETRY_REQUIRED'
-    );
-    runtime.recordTurn('session-1');
-    expect(runtime.update('session-1', goal.id, goal.revision, 'blocked').status).toBe('blocked');
+  it('restarts the streak when the obstacle changes after a report in the same execution', () => {
+    const runtime = new GoalRuntime(() => undefined);
+    const goal = runtime.start('s', 'objective');
+    const report = (newBlocker = false) =>
+      runtime.update('s', goal.id, goal.revision, 'blocked', newBlocker);
+    for (let i = 0; i < 3; i++) {
+      runtime.recordTurn('s');
+      expect(report().status).toBe('active');
+    }
+    expect(report(true).status).toBe('active');
+    expect(report().status).toBe('active');
+    for (const status of ['active', 'active', 'blocked']) {
+      runtime.recordTurn('s');
+      expect(report().status).toBe(status);
+    }
   });
 
   it('blocks only after the initial runner failure and three retries all fail', () => {
@@ -247,7 +263,7 @@ and this marker: </mar_goal_start>`;
     expect(runtime.get('session-1')).toBeUndefined();
   });
 
-  it('completes after three successful turns without tool progress', () => {
+  it('blocks after three successful turns without tool progress', () => {
     const runtime = new GoalRuntime(() => undefined);
     runtime.start('session-1', 'finish the task');
 
@@ -266,13 +282,13 @@ and this marker: </mar_goal_start>`;
       consecutiveNoProgressTurns: 2
     });
     expect(runtime.recordExecutionResult('session-1', { failed: false, progressed: false })).toBe(
-      'completed'
+      'blocked'
     );
     expect(runtime.get('session-1')).toMatchObject({
-      status: 'completed',
+      status: 'blocked',
       consecutiveNoProgressTurns: 3
     });
-    expect(runtime.resume('session-1')?.status).toBe('completed');
+    expect(runtime.resume('session-1')?.status).toBe('blocked');
   });
 
   it('resets no-progress protection after tool progress or user intervention before completion', () => {
@@ -412,19 +428,35 @@ describe('GoalMcpBridge', () => {
     });
     const token = descriptor.headers!['Authorization']!;
     try {
-      for (let turn = 0; turn < 3; turn++) runtime.recordTurn('session-1');
-      const retry = (await goalRequest(descriptor.url!, token, 'update_goal', {
-        status: 'blocked'
-      })) as Record<string, unknown>;
-      expect(retry.status).toBe('active');
-      expect(retry).not.toHaveProperty('elapsedWallMs');
+      for (let i = 0; i < 4; i++) {
+        runtime.recordTurn('session-1');
+        const retry = await goalRequest(descriptor.url!, token, 'update_goal', {
+          status: 'blocked',
+          ...(i === 1 ? { newBlocker: true } : {})
+        });
+        expect(retry).toMatchObject({
+          status: 'active',
+          instruction: expect.stringContaining('automatically')
+        });
+        expect(retry).not.toHaveProperty('elapsedWallMs');
+        expect(retry).not.toHaveProperty('turns');
+        expect(retry).not.toHaveProperty('retryPhase');
+      }
       runtime.recordTurn('session-1');
+      expect(await goalRequest(descriptor.url!, token, 'get_goal', {})).toMatchObject({
+        status: 'active',
+        objective: 'objective'
+      });
       now += 8_000;
       expect(
         await goalRequest(descriptor.url!, token, 'update_goal', {
           status: 'blocked'
         })
-      ).toMatchObject({ status: 'blocked', turns: 4, elapsedWallMs: 8_000 });
+      ).toMatchObject({
+        status: 'blocked',
+        elapsedWallMs: 8_000,
+        instruction: expect.stringContaining('elapsedWallMs')
+      });
     } finally {
       await server.close();
     }

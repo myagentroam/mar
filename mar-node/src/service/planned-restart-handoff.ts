@@ -36,26 +36,34 @@ const messageSchema = z
     suppressNotifications: z.boolean().optional()
   })
   .strict();
-const goalSchema = z
+const goalFields = z
   .object({
-    goal: z
-      .object({
-        id: identifier,
-        sessionId: identifier,
-        objective: z.string().min(1).max(20_000),
-        inputTags: z.string().default(''),
-        startedAt: count,
-        revisionStartedAt: count,
-        revision: z.number().int().positive(),
-        status: z.enum(['active', 'completed', 'blocked']),
-        turns: count,
-        retryRequired: z.boolean(),
-        retryStartedAtTurn: count.nullable(),
-        consecutiveNoProgressTurns: count
-      })
-      .strict(),
-    executionFailures: count
+    id: identifier,
+    sessionId: identifier,
+    objective: z.string().min(1).max(20_000),
+    inputTags: z.string().default(''),
+    startedAt: count,
+    revisionStartedAt: count,
+    revision: z.number().int().positive(),
+    status: z.enum(['active', 'completed', 'blocked']),
+    turns: count,
+    consecutiveNoProgressTurns: count
   })
+  .strict();
+const goalStateSchema = goalFields.extend({
+  consecutiveBlockedTurns: count,
+  lastBlockedTurn: count.nullable()
+});
+// Earlier v4 handoffs recorded only an already scheduled mandatory retry.
+const legacyGoalState = goalFields
+  .extend({ retryRequired: z.boolean(), retryStartedAtTurn: count.nullable() })
+  .transform(({ retryRequired, retryStartedAtTurn, ...goal }) => ({
+    ...goal,
+    consecutiveBlockedTurns: retryRequired ? 3 : 0,
+    lastBlockedTurn: retryRequired ? retryStartedAtTurn : null
+  }));
+const goalSchema = z
+  .object({ goal: goalStateSchema.or(legacyGoalState), executionFailures: count })
   .strict();
 const sessionSchema = z
   .object({
@@ -105,7 +113,7 @@ const captureFields = new Set([
   ...Object.keys(sessionSchema.shape),
   ...Object.keys(sessionSchema.shape.session.shape),
   ...Object.keys(goalSchema.shape),
-  ...Object.keys(goalSchema.shape.goal.shape),
+  ...Object.keys(goalStateSchema.shape),
   ...Object.keys(messageSchema.shape),
   ...Object.keys(attachmentSchema.shape)
 ]);

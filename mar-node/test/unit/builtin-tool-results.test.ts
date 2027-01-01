@@ -26,6 +26,17 @@ it('reviews every built-in MCP output family including fixed receipts and dedica
     ].sort()
   );
 });
+it('keeps retry bookkeeping out of Goal tools', () => {
+  const state = { status: 'active', turns: 5, lastBlockedTurn: 4, consecutiveBlockedTurns: 3 };
+  expect(goalModelResult(state)).toEqual({ status: 'active' });
+  for (const status of ['completed', 'blocked']) {
+    expect(goalModelResult({ ...state, status, elapsedWallMs: 345 })).toEqual({
+      status,
+      elapsedWallMs: 345,
+      instruction: expect.any(String)
+    });
+  }
+});
 it('delivers identical approved facts to MCP text and structured callers', () => {
   const goal = { status: 'completed', objective: 'task', elapsedWallMs: 344, internalProbe: 12 };
   const result = mcpResult(goalModelResult(goal));
@@ -33,7 +44,8 @@ it('delivers identical approved facts to MCP text and structured callers', () =>
   expect(JSON.parse(result.content[0]!.text)).toEqual({
     status: 'completed',
     objective: 'task',
-    elapsedWallMs: 344
+    elapsedWallMs: 344,
+    instruction: expect.stringContaining('elapsedWallMs')
   });
   const summary = { name: 'daily', revision: 1, taskId: 'abc', nextRunAt: null, state: 'PAUSED' };
   const data = { ...summary, internalProbe: 42 };

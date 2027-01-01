@@ -185,6 +185,7 @@ export interface ContinuousRunCoordinatorOptions {
   readonly marMcp?: (
     input: PreparedExecutionInput<unknown>
   ) => Promise<ResolvedMcpServer | undefined>;
+  readonly goalExecutionPrompt?: (sessionId: string, input: string) => string;
   readonly goalCurrent?: (input: Pick<PreparedExecutionInput, 'sessionId' | 'goal'>) => boolean;
   readonly revokeExecutionMcps?: (executionId: string) => void;
   readonly goalActive?: (sessionId: string) => boolean;
@@ -1237,7 +1238,11 @@ export class ContinuousRunCoordinator<TAttachment> {
         sessionId: pending.sessionId,
         workspaceId: pending.workspaceId,
         ...pending.executionContext,
-        input: pending.input,
+        input:
+          pending.goal === undefined
+            ? pending.input
+            : (this.options.goalExecutionPrompt?.(pending.sessionId, pending.input) ??
+              pending.input),
         ...(pending.clientMessageId === undefined
           ? {}
           : { clientMessageId: pending.clientMessageId }),

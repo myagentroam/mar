@@ -19,8 +19,8 @@ export interface GoalState {
   readonly revision: number;
   readonly status: GoalStatus;
   readonly turns: number;
-  readonly retryRequired: boolean;
-  readonly retryStartedAtTurn: number | null;
+  readonly consecutiveBlockedTurns: number;
+  readonly lastBlockedTurn: number | null;
   readonly consecutiveNoProgressTurns: number;
 }
 
@@ -30,7 +30,7 @@ export interface GoalExitSummary {
   readonly turns: number;
 }
 
-export type GoalExecutionDisposition = 'continue' | 'blocked' | 'completed';
+export type GoalExecutionDisposition = 'continue' | 'blocked';
 
 export function publicGoalStartText(objective: string): string {
   return serializeComposerTag('mar_goal_start', { objective: objective.trim() });
@@ -112,8 +112,8 @@ export class GoalRuntime {
       revision: continuing ? current.revision + 1 : 1,
       status: 'active',
       turns: 0,
-      retryRequired: false,
-      retryStartedAtTurn: null,
+      consecutiveBlockedTurns: 0,
+      lastBlockedTurn: null,
       consecutiveNoProgressTurns: 0
     };
     this.goals.set(sessionId, goal);
@@ -146,18 +146,18 @@ export class GoalRuntime {
   ): GoalExecutionDisposition {
     const current = this.goals.get(sessionId);
     if (current?.status !== 'active') return 'continue';
-    if (!input.failed && !input.progressed) {
+    if (!input.failed && !input.progressed && current.lastBlockedTurn !== current.turns) {
       this.executionFailures.delete(sessionId);
       const consecutiveNoProgressTurns = current.consecutiveNoProgressTurns + 1;
-      const completed = consecutiveNoProgressTurns >= 3;
+      const blocked = consecutiveNoProgressTurns >= 3;
       const goal = {
         ...current,
         consecutiveNoProgressTurns,
-        ...(completed ? { status: 'completed' as const } : {})
+        ...(blocked ? { status: 'blocked' as const } : {})
       };
       this.goals.set(sessionId, goal);
       this.changed(goal);
-      return completed ? 'completed' : 'continue';
+      return blocked ? 'blocked' : 'continue';
     }
     if (!input.failed) {
       this.executionFailures.delete(sessionId);
@@ -216,23 +216,24 @@ export class GoalRuntime {
     sessionId: string,
     goalId: string,
     revision: number,
-    status: Exclude<GoalStatus, 'active'>
+    status: Exclude<GoalStatus, 'active'>,
+    newBlocker = false
   ): GoalState {
     const current = this.requireCurrent(sessionId, goalId, revision);
     if (status === 'blocked') {
-      if (current.turns < 3) throw new Error('GOAL_BLOCKED_TOO_EARLY');
-      if (!current.retryRequired) {
-        const retry = {
-          ...current,
-          retryRequired: true,
-          retryStartedAtTurn: current.turns
-        };
+      // One report per execution. An intervening execution without a report breaks the streak.
+      if (!newBlocker && current.lastBlockedTurn === current.turns) return current;
+      const consecutiveBlockedTurns =
+        !newBlocker && current.lastBlockedTurn === current.turns - 1
+          ? current.consecutiveBlockedTurns + 1
+          : 1;
+      // Three consecutive reports schedule one more real attempt before a final block.
+      if (consecutiveBlockedTurns <= 3) {
+        const retry = { ...current, consecutiveBlockedTurns, lastBlockedTurn: current.turns };
         this.goals.set(sessionId, retry);
         this.changed(retry);
         return retry;
       }
-      if (current.retryStartedAtTurn === null || current.turns <= current.retryStartedAtTurn)
-        throw new Error('GOAL_BLOCKED_RETRY_REQUIRED');
     }
     const goal = { ...current, status };
     this.goals.set(sessionId, goal);
@@ -247,24 +248,36 @@ export class GoalRuntime {
     return removed;
   }
 
-  prompt(sessionId: string, kind: 'start' | 'continue', tools: 'mcp' | 'local' = 'mcp'): string {
+  prompt(sessionId: string, kind: 'start' | 'continue'): string {
     const goal = this.goals.get(sessionId);
     if (goal?.status !== 'active') throw new Error('GOAL_NOT_ACTIVE');
     const heading =
       kind === 'start' ? 'A Goal has started or changed.' : 'Continue the active Goal.';
-    const owner =
-      tools === 'local'
-        ? `- Use ${NODE_MCP.goal.tools.update} to complete this Goal. Do not claim completion based only on a final message.`
-        : `- This Goal is owned by the Node's ${NODE_MCP.goal.name} MCP server. Prefer ${NODE_MCP.goal.name}.${NODE_MCP.goal.tools.update} to complete it. In Codex, a runner-native Goal created during this Goal may also complete it when Codex reports that native Goal complete; native Goal state from another task or turn does not count. Do not claim completion based only on a final message or an unrelated Goal.`;
+    const update = NODE_MCP.goal.tools.update;
     const instruction = `${heading}
-
-Continue executing this Goal across turns:
-${owner}\n- Work on the objective now. If it is incomplete, use tools to finish a coherent unit or obtain decisive evidence; do not stop at an acknowledgement, status, plan, or promise.\n- Preserve the original scope. Before completion, review the full objective and verify it with real evidence, then call ${NODE_MCP.goal.tools.update} with status=completed when available.\n- Adapt and retry after individual failures. Request blocked only after the same blocker persists for three turns and the required additional retry.\n- Use ${NODE_MCP.goal.tools.get} only when you need to reread the authoritative objective or status.\n- After ${NODE_MCP.goal.tools.update} confirms completed or finally blocked, summarize the completed work, verification evidence, remaining issues, and the tool-reported elapsedWallMs converted from milliseconds into a concise readable duration in your final user-facing response.${tools === 'mcp' ? ' If Codex instead confirms completion with its native Goal, summarize the work without claiming a MAR elapsedWallMs value.' : ''} Name whether the Goal completed or is finally blocked. MAR elapsedWallMs includes waiting and retries through the status update, not tool execution time or the final response. If blocked returns active for the required retry, continue work instead of claiming a final summary.`;
+Keep working toward the Goal. Do not give a final response while actionable work remains.
+When the Goal is complete, call ${update} with status="completed".
+If you cannot make further progress, call ${update} with status="blocked".`;
     const marker = serializeComposerTag(kind === 'start' ? 'mar_goal_start' : 'mar_goal_continue', {
       objective: goal.objective,
       instruction
     });
     return [marker, goal.inputTags].filter(Boolean).join('\n');
+  }
+
+  // Workspace continuations are queued before the current turn can request a retry.
+  // Resolve this at dispatch, before recordTurn, and preserve resource and restart tags.
+  executionPrompt(sessionId: string, input: string): string {
+    const goal = this.goals.get(sessionId);
+    if (goal?.status !== 'active' || goal.lastBlockedTurn !== goal.turns) return input;
+    const first = parseComposerTags(input)[0];
+    if (first?.kind !== 'mar_goal_continue' || !first.payload.instruction) return input;
+    return (
+      serializeComposerTag(first.kind, {
+        ...first.payload,
+        instruction: first.payload.instruction + '\nRetry the blocked work.'
+      }) + input.slice(first.raw.length)
+    );
   }
 
   private requireCurrent(sessionId: string, goalId: string, revision: number): GoalState {

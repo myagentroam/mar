@@ -8,6 +8,7 @@ import { GoalRuntime } from '../../src/service/goal-runtime.js';
 import { openRestartState, sealRestartState } from '../../src/service/restart-execution-state.js';
 import {
   PlannedRestartHandoff,
+  plannedRestartSchema,
   type PlannedRestart,
   type RestartMessage,
   type RestartSession
@@ -295,6 +296,40 @@ describe('PlannedRestartHandoff', () => {
       expect.unreachable('Capture must reject the unready Session');
     } catch (error) {
       expect(error).toMatchObject({ code: 'RESTART_SESSION_NOT_READY' });
+    }
+  });
+
+  it('restores a pending blocked retry from current and earlier v4 handoffs', async () => {
+    const f = fixture();
+    const { id } = f.sessions[0]!;
+    const goal = f.goals.start(id, 'Check the result');
+    for (let i = 0; i < 3; i++) {
+      f.goals.recordTurn(id);
+      f.goals.update(id, goal.id, goal.revision, 'blocked');
+    }
+    const snapshot = handoff(f, await temporaryDirectory(), {
+      goalExecution: () => ({
+        configuration: { modelId: 'model-under-test', effort: 'high', access: 'auto' }
+      })
+    }).capture();
+    const entry = snapshot.sessions[0]!;
+    const { lastBlockedTurn, consecutiveBlockedTurns, ...shared } = entry.goal!.goal;
+    expect([lastBlockedTurn, consecutiveBlockedTurns]).toEqual([3, 3]);
+    for (const saved of [
+      entry.goal!.goal,
+      { ...shared, retryRequired: true, retryStartedAtTurn: 3 }
+    ]) {
+      const parsed = plannedRestartSchema.parse({
+        ...snapshot,
+        sessions: [{ ...entry, goal: { ...entry.goal, goal: saved } }]
+      });
+      const restored = new GoalRuntime(() => undefined);
+      restored.restoreRestartState(parsed.sessions[0]!.goal!);
+      expect(restored.executionPrompt(id, restored.prompt(id, 'continue'))).toContain(
+        'Retry the blocked work'
+      );
+      restored.recordTurn(id);
+      expect(restored.update(id, goal.id, goal.revision, 'blocked').status).toBe('blocked');
     }
   });
 

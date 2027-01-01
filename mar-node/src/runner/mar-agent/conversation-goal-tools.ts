@@ -1,4 +1,4 @@
-import { goalModelResult } from '../../service/builtin-tool-results.js';
+import { goalModelResult, goalToolDescriptions } from '../../service/builtin-tool-results.js';
 import { isPlainRecord } from '../../util/records.js';
 import { AgentError } from '@myagentroam/agent';
 import type { LocalAgentExecutionExtensions } from '@myagentroam/agent/host';
@@ -16,18 +16,21 @@ export function conversationGoalTools(
     tools: [
       {
         name: names.get,
-        description: 'Read the current Goal, status and turn count.',
+        description: goalToolDescriptions.get,
         allowedCallers: ['direct', 'programmatic'],
         parallelSafety: 'safe',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false }
       },
       {
         name: names.update,
-        description: 'Mark the current Goal completed or blocked.',
+        description: goalToolDescriptions.update,
         allowedCallers: ['direct', 'programmatic'],
         inputSchema: {
           type: 'object',
-          properties: { status: { type: 'string', enum: ['completed', 'blocked'] } },
+          properties: {
+            status: { type: 'string', enum: ['completed', 'blocked'] },
+            newBlocker: { type: 'boolean', description: goalToolDescriptions.newBlocker }
+          },
           required: ['status'],
           additionalProperties: false
         }
@@ -38,12 +41,14 @@ export function conversationGoalTools(
       let data: unknown;
       if (call.name === names.get) data = goal.get();
       else {
-        const status = isPlainRecord(call.arguments) ? call.arguments.status : undefined;
+        const { status, newBlocker } = isPlainRecord(call.arguments) ? call.arguments : {};
         if (status !== 'completed' && status !== 'blocked')
           throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid Goal status.');
-        data = goal.update(status);
+        if (newBlocker !== undefined && typeof newBlocker !== 'boolean')
+          throw new AgentError('MAR_AGENT_TOOL_INPUT_INVALID', 'Invalid newBlocker flag.');
+        data = goal.update(status, newBlocker);
       }
-      const visible = goalModelResult(data);
+      const visible = goalModelResult(data, call.name === names.get ? 'get' : 'update');
       return { content: JSON.stringify(visible), data: visible };
     }
   };

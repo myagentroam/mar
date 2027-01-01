@@ -9,7 +9,7 @@ import { NodeDatabase } from '../../src/database.js';
 import type { NodeRuntimeState } from '../../src/runtime-state.js';
 
 describe('Node Workbench Manifest and command control', () => {
-  it('removes a continuation submission that finishes after no-progress completion invalidates it', async () => {
+  it('removes a continuation submission that finishes after no-progress blocking invalidates it', async () => {
     const database = new NodeDatabase(':memory:', 'node-goal-paused-inflight-continuation');
     const workspace = database.saveWorkspace({
       path: await workspacePath('goal-paused-inflight-continuation'),
@@ -95,7 +95,7 @@ describe('Node Workbench Manifest and command control', () => {
       const thirdExecutionId = internals.runtime.currentExecutionId(run.id)!;
       internals.emitRunEvent(thirdExecutionId, 'run.completed', {}, 'SUCCEEDED');
       expect(internals.goalRuntime.get(session.id)).toMatchObject({
-        status: 'completed',
+        status: 'blocked',
         consecutiveNoProgressTurns: 3
       });
 

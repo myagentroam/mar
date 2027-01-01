@@ -22,6 +22,26 @@ function goalFailures(events: WorkbenchEvent[]) {
 }
 
 describe('Node hosted conversation watch', () => {
+  it('marks each pending hosted retry and keeps its prompt out of public history', async () => {
+    const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
+    let round = 0;
+    goals.start('chat', 'first', 'Check', async (turn) => {
+      turn.reserve();
+      round++;
+      expect(turn.prompt.includes('Retry the blocked work')).toBe(round > 1 && round <= 4);
+      expect(turn.userPrompt).not.toContain('Retry the blocked work');
+      if (round <= 3) expect(turn.tools.update('blocked')).toMatchObject({ status: 'active' });
+      if (round === 5)
+        expect(turn.tools.update('completed')).toMatchObject({ status: 'completed' });
+      expect(turn.finish('SUCCEEDED', true)).toBe(round < 5);
+    });
+    try {
+      for (let i = 0; i < 5; i++) await goals.claim('chat')!.run();
+      expect(goals.claim('chat')).toBeUndefined();
+    } finally {
+      goals.close();
+    }
+  });
   it('restores pending intent on direct rejection and never replays a reserved start', async () => {
     const goals = new ConversationGoals(vi.fn(), Date.now, vi.fn());
     goals.begin('chat');

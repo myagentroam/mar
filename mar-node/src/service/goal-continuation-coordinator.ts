@@ -191,7 +191,7 @@ export class GoalContinuationCoordinator {
       failed: status === 'FAILED',
       progressed: status !== 'SUCCEEDED' || progressed
     });
-    if (disposition === 'blocked' || disposition === 'completed') {
+    if (disposition === 'blocked') {
       this.nativeGoalBindings.delete(pending.goal.id);
       this.retireGoalContinuation(pending.sessionId);
       const changed = this.options

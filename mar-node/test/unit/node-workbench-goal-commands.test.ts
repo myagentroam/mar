@@ -898,8 +898,6 @@ describe('Node Workbench Manifest and command control', () => {
               revision: number;
               status: 'active' | 'completed' | 'blocked';
               turns: number;
-              retryRequired: boolean;
-              retryStartedAtTurn: number | null;
             }
           | undefined;
       };
@@ -1152,7 +1150,7 @@ describe('Node Workbench Manifest and command control', () => {
     );
     connector.stop();
   });
-  it.each(['completed', 'removed', 'automatic'] as const)(
+  it.each(['completed', 'removed', 'automatic', 'blocked'] as const)(
     'drains ordinary FIFO only after the Goal exits (%s)',
     async (exit) => {
       const database = new NodeDatabase(':memory:', 'node-goal-message-fifo');
@@ -1192,7 +1190,11 @@ describe('Node Workbench Manifest and command control', () => {
         } as never
       });
       const internals = connector as unknown as {
+        emitConversationItem(id: string, item: unknown): void;
         runtime: {
+          activeSessionRun(id: string): { id: string };
+          currentExecutionId(id: string): string;
+
           createAgentSession(input: Record<string, unknown>): { id: string };
         };
         goalRuntime: {
@@ -1202,7 +1204,12 @@ describe('Node Workbench Manifest and command control', () => {
             revision: number;
             status: string;
           };
-          update(sessionId: string, goalId: string, revision: number, status: 'completed'): unknown;
+          update(
+            sessionId: string,
+            goalId: string,
+            revision: number,
+            status: 'completed' | 'blocked'
+          ): unknown;
         };
       };
       const session = internals.runtime.createAgentSession({
@@ -1231,9 +1238,23 @@ describe('Node Workbench Manifest and command control', () => {
         }
         expect(interrupt).not.toHaveBeenCalled();
         expect(prompts).toHaveLength(1);
+        const reportBlocked = () => {
+          const run = internals.runtime.activeSessionRun(session.id);
+          internals.emitConversationItem(internals.runtime.currentExecutionId(run.id), {
+            itemId: 'block-' + prompts.length,
+            kind: 'tool_call',
+            status: 'COMPLETED',
+            payload: { namespace: 'mar_goal', toolName: 'update_goal' }
+          });
+          expect(
+            internals.goalRuntime.update(session.id, goal.id, goal.revision, 'blocked')
+          ).toMatchObject({ status: 'active' });
+        };
+        if (exit === 'blocked') reportBlocked();
         complete[0]!();
         await vi.waitFor(() => expect(prompts).toHaveLength(2));
         expect(prompts[1]).toContain('<mar_goal_continue>');
+        if (exit === 'blocked') reportBlocked();
         complete[1]!();
         await vi.waitFor(() => expect(prompts).toHaveLength(3));
         expect(prompts[2]).toContain('<mar_goal_continue>');
@@ -1259,14 +1280,29 @@ describe('Node Workbench Manifest and command control', () => {
             commandId: 'goal',
             input: '/goal --clear'
           });
+        else if (exit === 'blocked') {
+          expect(prompts[0]).not.toContain('Retry the blocked work');
+          expect(prompts[2]).toContain('Retry the blocked work');
+          reportBlocked();
+        }
         // Even a terminal Goal must wait for its current Execution's final response.
         expect(prompts).toHaveLength(3);
         complete[2]!();
-        await vi.waitFor(() => expect(prompts).toHaveLength(4));
-        expect(prompts[3]).toBe('Check tests first');
-        complete[3]!();
-        await vi.waitFor(() => expect(prompts).toHaveLength(5));
-        expect(prompts[4]).toBe('Then check the build');
+        let offset = 3;
+        if (exit === 'blocked') {
+          await vi.waitFor(() => expect(prompts).toHaveLength(4));
+          expect(prompts[3]).toContain('Retry the blocked work');
+          expect(
+            internals.goalRuntime.update(session.id, goal.id, goal.revision, 'blocked')
+          ).toMatchObject({ status: 'blocked' });
+          complete[3]!();
+          offset++;
+        }
+        await vi.waitFor(() => expect(prompts).toHaveLength(offset + 1));
+        expect(prompts[offset]).toBe('Check tests first');
+        complete[offset]!();
+        await vi.waitFor(() => expect(prompts).toHaveLength(offset + 2));
+        expect(prompts[offset + 1]).toBe('Then check the build');
         expect(
           await operation(connector, 'workspace.queue.get', {
             workspaceId: workspace.id,
@@ -1288,7 +1324,7 @@ describe('Node Workbench Manifest and command control', () => {
     { namespace: '', toolName: 'mar_goal_get_goal', progressed: false },
     { namespace: '', toolName: 'repo_get_goal', progressed: true }
   ])(
-    'distinguishes Goal bookkeeping from tool progress for $namespace/$toolName and completes after three idle turns',
+    'distinguishes Goal bookkeeping from tool progress for $namespace/$toolName and blocks after three idle turns',
     async ({ namespace, toolName, progressed }) => {
       const database = new NodeDatabase(':memory:', 'node-goal-no-progress');
       const workspace = database.saveWorkspace({
@@ -1412,7 +1448,7 @@ describe('Node Workbench Manifest and command control', () => {
         );
         expect(internals.runtime.sessionQueue(session.id).itemIds).toEqual([]);
         expect(internals.goalRuntime.get(session.id)).toMatchObject({
-          status: 'completed',
+          status: 'blocked',
           consecutiveNoProgressTurns: 3
         });
         expect(internals.commandStates.get(session.id, 'goal')).toBeUndefined();
@@ -1424,7 +1460,7 @@ describe('Node Workbench Manifest and command control', () => {
         });
         await vi.waitFor(() => expect(prompts).toHaveLength(progressed ? 5 : 4));
         expect(prompts.at(-1)).toBe('Start an ordinary task');
-        expect(internals.goalRuntime.get(session.id)?.status).toBe('completed');
+        expect(internals.goalRuntime.get(session.id)?.status).toBe('blocked');
         expect(internals.commandStates.get(session.id, 'goal')).toBeUndefined();
       } finally {
         await connector.stop();

@@ -1397,6 +1397,7 @@ export class NodeConnector {
       },
       mcps: (workspaceId) => this.database?.effectiveMcpInstallations(workspaceId) ?? [],
       retainEnvironment: (environment) => this.gitExecution().retain(environment),
+      goalExecutionPrompt: (id, input) => this.goalRuntime.executionPrompt(id, input),
       goalCurrent: (input) =>
         input.goal === undefined ||
         this.goalCoordinator.goalGenerationCurrent(input.sessionId, input.goal),

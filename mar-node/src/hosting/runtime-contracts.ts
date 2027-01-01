@@ -114,7 +114,7 @@ export interface ConversationRuntimeRollbackInput extends ConversationRuntimeHis
 export interface ConversationRuntimeRunInput extends ConversationInputAttachments {
   readonly goal?: {
     get(): unknown;
-    update(status: 'completed' | 'blocked'): unknown;
+    update(status: 'completed' | 'blocked', newBlocker?: boolean): unknown;
   };
   readonly sourceWorkspacePath?: string;
   /** Synchronous scheduled admission gate, immediately before session.run. */

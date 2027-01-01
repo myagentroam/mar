@@ -1,6 +1,6 @@
 ---
 title: Sending and Queuing Messages
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 <a id="messages-and-composer"></a>
@@ -93,7 +93,7 @@ Enter `/goal` in Composer to start entering a Goal; use `/goal <objective>` to s
 
 ### Start and inspect
 
-After starting, the queue area shows a **Goal** heading and the Goal. Select **View** for the full text, completed turn count, and revision. The conversation shows the full Goal when first started or restarted after an update; automatic continuation shows **Goal continued** without repeating it. Elapsed time is wall-clock time from the first start, including waits and retries. Editing the Goal does not reset it, so elapsed time is not model or tool execution time.
+After starting, the queue area shows a **Goal** heading and the Goal. Select **View** for the full text, number of turns started, and revision. The conversation shows the full Goal when first started or restarted after an update; automatic continuation shows **Goal continued** without repeating it. Elapsed time is wall-clock time from the first start, including waits and retries. Editing the Goal does not reset it, so elapsed time is not model or tool execution time.
 
 ### Steer, update, and exit
 
@@ -107,7 +107,7 @@ After starting, the queue area shows a **Goal** heading and the Goal. Select **V
 
 **A priority message does not guarantee a stop.** After you press `Ctrl+Enter` or select **Steer** on a queued message, the current run and its tools may continue. To interrupt the run, select **Stop run** and confirm that it has ended. This also removes the Goal.
 
-Regular queued messages do not run between Goal continuations or failure retries. After completion, final blocking, or removal, the queue resumes after the current turn closes. After a user stop or unexpected interruption, the Goal does not continue and regular messages remain paused; resuming the queue does not restart the old Goal. Three consecutive normal turns without tool activity also stop continuation; this does not prove the Goal was achieved, so check the result. Only MAR Agent Goals in regular Workspaces can resume through an [orderly shutdown handoff](sessions.md#automatic-continuation-after-orderly-shutdown). Other Agents, conversations, and unexpected shutdowns do not support this recovery. Removing or stopping a Goal does not start an extra Agent run to write a summary.
+Regular queued messages do not run between Goal continuations or failure retries. After completion, final blocking, or removal, the queue resumes after the current turn closes. After a user stop or unexpected interruption, the Goal does not continue and regular messages remain paused; resuming the queue does not restart the old Goal. If three consecutive turns end normally without tool activity, the system marks the Goal as blocked, not completed, and stops automatic continuation. Check the results before deciding whether to set the Goal again. Only MAR Agent Goals in regular Workspaces can resume through an [orderly shutdown handoff](sessions.md#automatic-continuation-after-orderly-shutdown). Other Agents, conversations, and unexpected shutdowns do not support this recovery. Removing or stopping a Goal does not start an extra Agent run to write a summary.
 
 ## Steer on mobile
 
