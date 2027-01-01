@@ -1,6 +1,17 @@
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, readdirSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { createMarkdownRenderer } from 'vitepress';
+
+export function markdownFiles(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = resolve(directory, entry.name);
+    return entry.isDirectory()
+      ? markdownFiles(path)
+      : entry.isFile() && extname(entry.name) === '.md'
+        ? [path]
+        : [];
+  });
+}
 
 // Use the same Markdown renderer as the documentation site, rather than guessing
 // heading slugs or interpreting links inside fenced examples as documentation links.
@@ -9,15 +20,29 @@ export async function inspectHelpMarkdown(helpRoot, sources) {
   const parsed = new Map();
   for (const [file, source] of sources) {
     const ids = new Set();
+    const headings = [];
     const links = [];
     const images = [];
     const tokens = renderer
-      .parse(source, {})
+      // VitePress removes frontmatter before rendering. Preserve its lines for file reads.
+      .parse(
+        source.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, (block) =>
+          block.replace(/[^\n]/gu, '')
+        ),
+        {}
+      )
       .flatMap((token) => [token, ...(token.children ?? [])]);
-    for (const token of tokens) {
+    for (const [index, token] of tokens.entries()) {
       if (token.type === 'heading_open') {
         const id = token.attrGet('id');
         if (id !== null) ids.add(id);
+        if (token.map)
+          headings.push({
+            id,
+            level: Number(token.tag.slice(1)),
+            line: token.map[0] + 1,
+            title: tokens[index + 1].content.replace(/\s*\{#[^}]+\}\s*$/u, '').replace(/\s+/gu, ' ')
+          });
       } else if (token.type === 'html_inline' || token.type === 'html_block') {
         // Public help retains old URLs with plain <a id="..."></a> aliases.
         // Match only an actual alias token, never HTML examples or comments.
@@ -31,7 +56,7 @@ export async function inspectHelpMarkdown(helpRoot, sources) {
         if (src !== null) images.push(src);
       }
     }
-    parsed.set(file, { ids, links, images });
+    parsed.set(file, { ids, links, images, headings });
   }
 
   const errors = [];

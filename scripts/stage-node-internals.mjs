@@ -1,3 +1,4 @@
+import { stageChatHelp } from './stage-chat-help.mjs';
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve, sep } from 'node:path';
 
@@ -36,13 +37,14 @@ await cp(resolve(root, 'packages/marctl/src'), resolve(cli, 'src'), {
 });
 await cp(resolve(root, 'packages/marctl/bin'), resolve(cli, 'bin'), { recursive: true });
 const nodePackage = JSON.parse(await readFile(resolve(root, 'mar-node/package.json'), 'utf8'));
-// Only English product references are shipped to the model.
+// Mini App development remains usable independently of the optional Chat guide.
 const helpRoot = resolve(root, 'docs/help/en-US/workbench');
 for (const entry of [
   'mini-app-development.md',
   ...['ui', 'extension', 'theme', 'workbench', 'api'].map((name) => `mini-apps/${name}.md`)
 ])
   await cp(resolve(helpRoot, entry), resolve(dist, 'mini-app-help', entry));
+await stageChatHelp(resolve(root, 'docs/help'), resolve(dist, 'mar-help'), nodePackage.version);
 await writeFile(
   resolve(cli, 'package.json'),
   `${JSON.stringify({ type: 'module', version: nodePackage.version })}\n`

@@ -575,7 +575,8 @@ export function registerConversationRoutes(input: ConversationRouteDependencies)
         { ...input, directoryBaseline },
         actor,
         request.params,
-        data.modelId
+        data.modelId,
+        { locale: request.headers['x-mar-locale'], origin: request.headers.origin }
       );
       return reply.send(
         await presentConversationResponse(

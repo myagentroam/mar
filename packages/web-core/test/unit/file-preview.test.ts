@@ -412,6 +412,28 @@ describe('Web unified file preview classification', () => {
     ).toBeUndefined();
   });
 
+  it('keeps HTTP links on the web and preserves explicit file locations', () => {
+    const origin = 'https://console.example';
+    for (const href of [
+      origin,
+      origin + '/',
+      origin + '/projects/list',
+      origin + '/docs/workbench/navigation#preferences',
+      origin + '/notes.md',
+      'https://CONSOLE.example:443/files/result'
+    ])
+      expect(workspaceMarkdownLinkTarget(href, '/workspace', origin)).toBeUndefined();
+    expect(workspaceMarkdownLinkTarget(origin + '/docs/notes.md#L25', '/docs', origin)).toEqual({
+      path: 'notes.md',
+      line: 25
+    });
+    expect(workspaceMarkdownLinkTarget('/docs/guide', '/workspace', origin)).toEqual({
+      path: '/docs/guide'
+    });
+    expect(workspaceMarkdownLinkTarget('sandbox:/docs/guide', '/workspace', origin)).toEqual({
+      path: '/docs/guide'
+    });
+  });
   it('keeps escaped file punctuation literal in logical paths', () => {
     const origin = 'https://console.example';
     expect(workspaceMarkdownLinkTarget('/tmp/chart%23a%3Fb%2B%25.png', undefined, origin)).toEqual({

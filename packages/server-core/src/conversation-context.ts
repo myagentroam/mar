@@ -18,6 +18,8 @@ import { prepareGitExecutionContext } from './git-execution-forwarding.js';
 import type { PersonalGitService } from './personal-git-service.js';
 
 export interface ConversationProcessResources {
+  readonly accountLocale?: (userId: number) => Promise<import('./auth-contracts.js').UserLocale>;
+  readonly publicOrigin?: string | undefined;
   readonly composerSecrets?: Pick<import('./composer-secrets.js').ComposerSecrets, 'bindDraft'>;
   readonly directoryBaseline?: import('./conversation-directory-service.js').ConversationDirectoryService['readBaseline'];
   readonly personalEnvironment?: (userId: number) => Promise<Readonly<Record<string, string>>>;
@@ -169,7 +171,8 @@ export async function prepareConversationMessageContext(
   input: ConversationContextDependencies,
   actor: UserNodeAuthorization,
   identifiers: { readonly nodeId: string; readonly conversationId: string },
-  modelId: string | undefined
+  modelId: string | undefined,
+  web?: { locale: string | string[] | undefined; origin: string | undefined }
 ) {
   const { conversation, runtime, template } = await prepareConversationSessionContext(
     input,
@@ -182,13 +185,15 @@ export async function prepareConversationMessageContext(
   );
   if (requested !== undefined && (!requested.enabled || requested.conversationModel === false))
     throw new Error('MAR_AGENT_MODEL_DISABLED');
-  const [environment, git, instructions, intelligentUi, conversationDirectoryBaseline] =
+  const browserLocale = web?.locale === 'zh-CN' || web?.locale === 'en-US' ? web.locale : undefined;
+  const [environment, git, instructions, intelligentUi, conversationDirectoryBaseline, locale] =
     await Promise.all([
       input.personalEnvironment?.(actor.userId),
       input.git && prepareGitExecutionContext(input.git, actor.userId),
       input.conversationInstructions?.(actor.userId),
       input.intelligentUiEnabled?.(actor.userId),
-      input.directoryBaseline?.(actor.userId, identifiers)
+      input.directoryBaseline?.(actor.userId, identifiers),
+      browserLocale ? undefined : input.accountLocale?.(actor.userId).catch(() => undefined)
     ]);
   const preparedExecution = prepareConversationRuntimeResources(
     runtime,
@@ -197,12 +202,17 @@ export async function prepareConversationMessageContext(
   if (environment) preparedExecution.environment = environment;
   if (git?.gitConfiguration) preparedExecution.gitConfiguration = git.gitConfiguration;
   if (instructions) preparedExecution.personalInstructions = instructions;
-  if (intelligentUi !== undefined) {
-    preparedExecution.dispatchHints = {
-      ...preparedExecution.dispatchHints,
-      intelligentUi
-    };
-  }
+  // The interactive origin has already passed writableActor. Never infer it from proxy headers.
+  const url = URL.parse(web?.origin ?? input.publicOrigin ?? '');
+  const origin =
+    url && (url.protocol === 'http:' || url.protocol === 'https:') && url.origin.length <= 2048
+      ? url.origin
+      : undefined;
+  preparedExecution.dispatchHints = {
+    ...preparedExecution.dispatchHints,
+    ...(intelligentUi !== undefined ? { intelligentUi } : {}),
+    conversationWeb: { locale: browserLocale ?? locale ?? 'en-US', ...(origin ? { origin } : {}) }
+  };
   // Bind last: a role change invalidates earlier memory progress, but a cursor created
   // after unbinding must never be paired with the previous assistant's tool grant.
   const { memory, projectContext } =

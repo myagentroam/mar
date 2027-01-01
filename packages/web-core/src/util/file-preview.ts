@@ -142,6 +142,8 @@ export function workspaceMarkdownLinkTarget(
   // A scheme-relative URL is a web link, not a host path (even with a line fragment).
   if (value.startsWith('//')) return undefined;
   const location = workspaceFileTarget(value, workspaceRoot, currentOrigin, 'markdown');
+  // HTTP(S) links stay on the web unless they explicitly locate a line in a local file.
+  if (/^https?:\/\//iu.test(value) && location?.line === undefined) return undefined;
   if (location !== undefined || workspaceRoot === undefined) return location;
   const hash = value.indexOf('#');
   if (hash <= 0) return undefined;

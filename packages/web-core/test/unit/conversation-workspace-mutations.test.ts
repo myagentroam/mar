@@ -253,6 +253,7 @@ describe('Web Conversation Workspace Service', () => {
         path: '/api/nodes/node-1/conversations/conversation-1/messages',
         init: {
           method: 'POST',
+          headers: { 'X-MAR-Locale': 'en-US' },
           body: JSON.stringify({
             clientMessageId: 'message-1',
             prompt: 'Continue.',
@@ -325,6 +326,7 @@ describe('Web Conversation Workspace Service', () => {
         path: '/api/nodes/node-1/conversations/conversation-1/messages',
         init: {
           method: 'POST',
+          headers: { 'X-MAR-Locale': 'en-US' },
           body: JSON.stringify({
             clientMessageId: 'replacement-message-1',
             prompt: 'Replace the active Run.',

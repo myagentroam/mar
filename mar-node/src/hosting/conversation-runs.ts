@@ -1,3 +1,4 @@
+import { conversationHelp } from './conversation-help.js';
 import { ConversationGoals, type HostedGoalTurn } from './conversation-goals.js';
 import type { MiniAppDeliveryHint, ConversationMessageInput } from '@myagentroam/protocol';
 import type {
@@ -390,6 +391,7 @@ export class ConversationRuns {
       readonly processResources?: HostedProcessResources;
       readonly projectContext?: import('@myagentroam/protocol').ProjectContext;
       readonly personalInstructions?: string;
+      readonly conversationWeb?: import('@myagentroam/protocol').ConversationWeb | undefined;
       readonly intelligentUi?: boolean;
       readonly runtimeScopeId?: string;
       readonly connectors?: readonly import('@myagentroam/protocol').PreparedConnector[];
@@ -576,6 +578,7 @@ export class ConversationRuns {
           );
         });
       }
+      const help = await conversationHelp(payload.conversationWeb?.locale);
       // Preparation can yield to deletion; check once after all resources are ready.
       this.assertRuntimeAdmission(conversation.id);
       const { bundled, browserUse } = await prepareConversationBrowser({
@@ -677,7 +680,11 @@ export class ConversationRuns {
         ...(payload.runtimeScopeId === undefined ? {} : { runtimeScopeId: payload.runtimeScopeId }),
         connectors,
         connectorReferences: pins,
-        systemInstruction: systemInstruction(version, generatedImagesLogicalPath),
+        systemInstruction: systemInstruction(
+          version,
+          generatedImagesLogicalPath,
+          payload.conversationWeb?.origin
+        ),
         ...(payload.memory
           ? { memory: payload.memory, memoryRecall: this.options.memoryRecall }
           : {}),
@@ -691,10 +698,12 @@ export class ConversationRuns {
         workspaceDirectory: version.templateDirectory,
         temporaryDirectory: scratch.temporaryDirectory,
         sourceWorkspacePath: version.sourceWorkspacePath,
-        pathMounts: [...pathMounts, ...connectorMounts],
+        pathMounts: [...pathMounts, ...connectorMounts, ...(help ? [help] : [])],
+        ...(help ? { helpDirectory: help.physicalPath } : {}),
         processExecutor: this.options.templates.processExecutor(paths, version, scratch, {
           generatedImagesDirectory,
           generatedImagesLogicalPath,
+          ...(help ? { helpMount: help } : {}),
           ...(connectorMounts.length ? { connectorMounts } : {}),
           ...(packageRuntime ? { packageRuntime } : {}),
           mountedCommands: [git, marctl, marapp, operator].flatMap((lease) =>

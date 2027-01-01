@@ -1,3 +1,4 @@
+import { currentLocale } from './locale-preference-service.js';
 import { miniAppPalette } from './mini-apps/mini-app-theme.js';
 import { htmlSiteUrl } from './html-preview-site.js';
 import { receiveRunPerformance } from './workbench-performance-service.js';
@@ -766,6 +767,7 @@ export function createConversationWorkspaceService(options: ConversationWorkspac
     try {
       const response = await options.request<unknown>(`${conversationBasePath(context)}/messages`, {
         method: 'POST',
+        headers: { 'X-MAR-Locale': currentLocale() },
         body: JSON.stringify({
           clientMessageId: input.clientMessageId,
           prompt: input.prompt,

@@ -12,6 +12,7 @@
   "files": [
     "dist/**/*.js",
     "dist/mini-app-help/**/*.md",
+    "dist/mar-help/**",
     "marapp/marapp",
     "mar-workbench/mar-workbench",
     "mar-workbench/mar-workbench.cmd",
@@ -46,7 +47,7 @@
     "stage:computer-use-runtime": "node ../scripts/stage-computer-use-runtime.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "lint:tool-schemas": "vitest run --config vitest.config.mts test/unit/model-tool-schemas.test.ts",
-    "dev": "node ../scripts/build-marctl.mjs && tsx watch src/main.ts",
+    "dev": "node ../scripts/build-marctl.mjs && node ../scripts/stage-chat-help.mjs && tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test:unit": "node ../scripts/build-marctl.mjs && vitest run --config vitest.config.mts && node --test test/unit/*.test.mjs",
     "test:e2e:real": "vitest run --config vitest.e2e.config.mts",

@@ -39,6 +39,7 @@ export interface ConversationProcessExecutorInput {
     };
   }[];
   readonly packageRuntime?: LinuxSandboxRuntime;
+  readonly helpMount?: WorkspacePathMount;
   readonly connectorMounts?: readonly WorkspacePathMount[];
   readonly temporaryDirectory: string;
   readonly maxMemoryBytes?: number;
@@ -130,6 +131,7 @@ export class ConversationTemplates {
       ConversationProcessExecutorInput,
       | 'generatedImagesDirectory'
       | 'generatedImagesLogicalPath'
+      | 'helpMount'
       | 'connectorMounts'
       | 'packageRuntime'
       | 'mountedCommands'
@@ -310,10 +312,17 @@ export function networkModels(
 
 export function systemInstruction(
   version: TemplateVersionSnapshot,
-  generatedImagesDisplayDirectory?: string
+  generatedImagesDisplayDirectory?: string,
+  webOrigin?: string
 ): string {
   return [
     '# Conversation environment',
+    'MyAgentRoam (MAR) interface mode: Chat.',
+    ...(webOrigin
+      ? [
+          `MAR Server URL for this Web session: ${webOrigin}. Reachability from other machines depends on their network.`
+        ]
+      : []),
     'The environment details below are provided to guide execution. Avoid exposing internal terminology, paths or implementation details in routine replies. When relevant, explain their practical implications in terms the user understands. Provide technical details when requested or necessary.',
     'Local commands run in an isolated OS sandbox. Host mounts control file access. Each command starts a new shell in /workspace by default. The /workspace root and template files are read-only and change only on administrator republication. Use preinstalled tools in place. To modify a template file, copy it to a writable directory and edit the copy.',
     'Choose a writable location by purpose:',

@@ -1,3 +1,4 @@
+import { helpCatalog } from '../../hosting/conversation-help.js';
 import { conversationGoalTools } from './conversation-goal-tools.js';
 import { workbenchDebugSkill } from './workbench-debug-skill.js';
 import { miniAppSkill } from './mini-app-skill.js';
@@ -798,6 +799,9 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
                 runInput.deliver
               )
             ]
+          : []),
+        ...(runInput?.helpDirectory
+          ? [{ skillCatalogs: [helpCatalog(runInput.helpDirectory)] }]
           : []),
         ...(runInput ? [{ skills: [workbenchDebugSkill] }] : []),
         ...(runInput?.marapp ? [{ skills: [miniAppSkill(runInput.marapp.palette)] }] : []),

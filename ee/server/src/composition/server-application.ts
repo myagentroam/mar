@@ -27,6 +27,7 @@ import { composeServerCatalog } from './server-catalog.js';
 import { composeServerAccess } from './server-access.js';
 import { composeServerModels } from './server-models.js';
 import { ServerMaintenance } from './server-maintenance.js';
+import { readMysqlUserLocale } from '@myagentroam/server-core/mysql-authentication';
 import { composeServerNotifications } from './server-notifications.js';
 import { ModelUsageQueryService } from '@myagentroam/server-core/model-usage-query';
 import { ModelUsageGrants } from '@myagentroam/server-core/model-usage-grant';
@@ -1116,6 +1117,8 @@ export async function composeServerApplication(
       databaseError
     });
     const conversationRuntime = {
+      publicOrigin,
+      accountLocale: (userId: number) => readMysqlUserLocale(mysqlPool, userId),
       directoryBaseline: conversationDirectory.readBaseline.bind(conversationDirectory),
       collaborationRevision: collaboration.revision.bind(collaboration),
       prepareMemory: memoryRuntime.prepareContext.bind(memoryRuntime),

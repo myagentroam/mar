@@ -33,6 +33,7 @@ export function projectPreparedExecution(
     __consumedMemoryVersion: _consumedMemoryVersion,
     __conversationDirectoryBaseline: _untrustedBaseline,
     __conversationOwnerProbe: _untrustedProbe,
+    __conversationWeb: _untrustedConversationWeb,
     __intelligentUi: _untrustedIntelligentUi,
     connectors: _untrustedConnectors,
     marAgentConnectors: _untrustedMarAgentConnectors,
@@ -95,6 +96,9 @@ export function projectPreparedExecution(
     return {
       ...input,
       ...replyGuidance,
+      ...(operation === 'conversation.runtime.message' && prepared?.dispatchHints?.conversationWeb
+        ? { __conversationWeb: prepared.dispatchHints.conversationWeb }
+        : {}),
       ...((operation === 'conversation.runtime.message' ||
         operation === 'conversation.runtime.template.switch') &&
       prepared?.dispatchHints?.conversationDirectoryBaseline

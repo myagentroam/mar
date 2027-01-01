@@ -1,17 +1,10 @@
 import { checkMiniAppDocs } from './mini-app-help.mjs';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { extname, resolve, sep } from 'node:path';
-import { inspectHelpMarkdown, missingHelpTargets } from './help-anchors.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { markdownFiles, inspectHelpMarkdown, missingHelpTargets } from './help-anchors.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const helpRoot = resolve(root, 'docs/help');
-
-function markdownFiles(directory) {
-  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const path = resolve(directory, entry.name);
-    return entry.isDirectory() ? markdownFiles(path) : extname(entry.name) === '.md' ? [path] : [];
-  });
-}
 
 const errors = [];
 const documents = markdownFiles(helpRoot);

@@ -1648,6 +1648,7 @@ interface ConversationRequestPayload extends SnapshotContext {
   readonly processResources?: HostedProcessResources;
   readonly projectContext?: import('@myagentroam/protocol').ProjectContext;
   readonly personalInstructions?: string;
+  readonly conversationWeb?: import('@myagentroam/protocol').ConversationWeb | undefined;
   readonly intelligentUi?: boolean;
   readonly browserUseEnabled?: boolean;
   readonly searchBackendAvailable?: boolean;
@@ -1690,6 +1691,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     __personalAgentRevision,
     __consumedMemoryVersion,
     __hostedProcess,
+    __conversationWeb,
     __intelligentUi,
     personalInstructions,
     __workspaceWatchSessionHash,
@@ -1754,6 +1756,7 @@ function conversationRequest(raw: unknown): ConversationRequestPayload {
     ...(__projectContext ? { projectContext: projectContextSchema.parse(__projectContext) } : {}),
     ...(__memory ? { memory: preparedMemorySchema.parse(__memory) } : {}),
     ...(typeof personalInstructions === 'string' ? { personalInstructions } : {}),
+    conversationWeb: __conversationWeb as ConversationRequestPayload['conversationWeb'],
     ...(__intelligentUi === true ? { intelligentUi: true } : {}),
     ...(__browserUseEnabled === true ? { browserUseEnabled: true } : {}),
     ...(__searchBackendAvailable === undefined

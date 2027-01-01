@@ -1,3 +1,9 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { BubblewrapSandboxExecutor } from '@myagentroam/agent/sandbox/linux';
+import { helpCatalog } from '../../src/hosting/conversation-help.js';
+import { projectPreparedExecution } from '../../src/service/node-prepared-execution.js';
 import { existsSync } from 'node:fs';
 import { LINUX_BUBBLEWRAP_SANDBOX_POLICY_VERSION } from '@myagentroam/agent/sandbox/linux';
 import { describe, expect, it } from 'vitest';
@@ -5,6 +11,28 @@ import { probeBubblewrap } from '../../src/service/conversation-hosting-capabili
 import { conversationSandboxProfile } from '../../src/hosting/conversation-sandbox-profile.js';
 
 describe('hosted conversation sandbox profile', () => {
+  it('changes the loaded Skill owner when switching Help editions', () => {
+    const zh = helpCatalog(join('help', 'zh-CN'));
+    const en = helpCatalog(join('help', 'en-US'));
+    expect(zh.source).not.toBe(en.source);
+    expect(zh.source).toContain('zh-CN');
+    expect(zh.source).toBe(helpCatalog(join('other', 'zh-CN')).source);
+  });
+  it('only forwards the trusted Web context to hosted messages', () => {
+    const body = { __conversationWeb: { locale: 'en-US', origin: 'https://other.example' } };
+    const conversationWeb = { locale: 'zh-CN' as const, origin: 'https://mar.example' };
+    const prepared = { dispatchHints: { conversationWeb } };
+    for (const operation of ['session.message', 'conversation.runtime.watch'])
+      expect(projectPreparedExecution(operation, body, prepared, undefined)).not.toHaveProperty(
+        '__conversationWeb'
+      );
+    expect(
+      projectPreparedExecution('conversation.runtime.message', body, prepared, undefined)
+    ).toEqual({ __conversationWeb: conversationWeb });
+    expect(
+      projectPreparedExecution('conversation.runtime.message', body, undefined, undefined)
+    ).toEqual({});
+  });
   it('withholds the shared runtime without admitted connector mounts', () => {
     const packageRuntime = {
       name: 'packages',
@@ -164,3 +192,74 @@ describe('hosted conversation sandbox profile', () => {
     }
   );
 });
+
+it.runIf(process.platform === 'linux' && existsSync('/usr/bin/bwrap'))(
+  'isolates Chat Help across languages and keeps the selected tree read-only',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'mar-help-'));
+    try {
+      const directory = async (name: string) => {
+        const path = join(root, name);
+        await mkdir(path);
+        return path;
+      };
+      const [
+        workspaceDirectory,
+        sandboxHomeDirectory,
+        filesDirectory,
+        scratchDirectory,
+        temporaryDirectory,
+        zh,
+        en
+      ] = await Promise.all([
+        directory('workspace'),
+        directory('home'),
+        directory('sandbox-files'),
+        directory('scratch'),
+        directory('tmp'),
+        directory('zh-CN'),
+        directory('en-US')
+      ]);
+      await mkdir(join(workspaceDirectory, 'files'));
+      await mkdir(join(workspaceDirectory, 'scratch'));
+      const base = {
+        workspaceDirectory,
+        sandboxHomeDirectory,
+        filesDirectory,
+        scratchDirectory,
+        temporaryDirectory,
+        networkMode: 'NONE' as const
+      };
+      const executors = [];
+      for (const [physicalPath, value] of [
+        [zh, 'zh-CN'],
+        [en, 'en-US']
+      ] as const) {
+        await writeFile(join(physicalPath, 'pages.tsv'), value);
+        const profile = conversationSandboxProfile({
+          ...base,
+          helpMount: { physicalPath, logicalPath: '/mar-help', writable: false }
+        });
+        const executor = new BubblewrapSandboxExecutor({ profile });
+        executors.push(executor);
+        const child = await executor.spawn({
+          command:
+            'test "$(cat /mar-help/pages.tsv)" = ' +
+            value +
+            ' && ! (echo x > /mar-help/new) && test ! -d /workspace/mar-help && test ! -d /mar-help/en-US',
+          cwd: workspaceDirectory,
+          shell: '/bin/bash',
+          environment: {},
+          detached: true
+        });
+        child.stdout.resume();
+        child.stderr.resume();
+        child.stdin.end();
+        expect(await new Promise((resolve) => child.once('close', resolve))).toBe(0);
+      }
+      expect(executors[0]!.compatibleWith(executors[1]!)).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);

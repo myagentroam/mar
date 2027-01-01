@@ -31,6 +31,23 @@ export const projectContextSchema = z.object({
   summary: z.string().max(8000).optional()
 });
 export type ProjectContext = z.infer<typeof projectContextSchema>;
+const conversationWebSchema = z.object({
+  locale: z.enum(['zh-CN', 'en-US']),
+  origin: z
+    .string()
+    .max(2048)
+    .refine((value) => {
+      const url = URL.parse(value);
+      return (
+        url !== null &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.origin === value
+      );
+    })
+    .optional()
+});
+export type ConversationWeb = z.infer<typeof conversationWebSchema>;
+
 export const preparedExecutionSchema = z.object({
   connectors: preparedConnectorsSchema.optional(),
   model: preparedModelSchema.optional(),
@@ -57,6 +74,7 @@ export const preparedExecutionSchema = z.object({
       consumedMemoryVersion: wireInteger.nonnegative().optional(),
       conversationDirectoryBaseline: conversationDirectoryBaselineSchema.optional(),
       conversationOwnerProbe: z.boolean().optional(),
+      conversationWeb: conversationWebSchema.optional(),
       intelligentUi: z.boolean().optional()
     })
     .optional()

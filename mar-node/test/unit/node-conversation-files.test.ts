@@ -5,6 +5,7 @@ import {
   createConversation,
   rootFiles
 } from './support/node-conversation-files-fixture.js';
+import * as help from '../../src/hosting/conversation-help.js';
 import { execFileSync } from 'node:child_process';
 import { parseComposerTags, composerVisibleText } from '@myagentroam/protocol';
 import { ConversationWatch } from '../../src/hosting/conversation-watch.js';
@@ -33,6 +34,48 @@ import {
 } from '../support/conversation-upload-stream.js';
 
 describe('Node hosted conversation files', () => {
+  it.each([true, false])(
+    'projects the current Chat environment outside user content, with Help=%s',
+    async (available) => {
+      const fixture = await fileFixture();
+      const conversationId = await createConversation(fixture);
+      const mount = {
+        physicalPath: join(
+          fixture.store.pathsForConversation(7, conversationId).homeDirectory,
+          'help-fixture'
+        ),
+        logicalPath: '/mar-help',
+        writable: false
+      };
+      const resolveHelp = vi
+        .spyOn(help, 'conversationHelp')
+        .mockResolvedValueOnce(available ? mount : undefined);
+      try {
+        await fixture.service.operations()['conversation.runtime.message']!({
+          conversationId,
+          clientMessageId: 'with-environment',
+          prompt: 'Hello',
+          attachmentIds: [],
+          __requestUserId: 7,
+          __marAgentModel: model,
+          __marAgentModels: [model],
+          __conversationWeb: { locale: 'zh-CN', origin: 'https://mar.example:4433' }
+        });
+        const input = fixture.runtime.startRun.mock.calls[0]![0];
+        expect(resolveHelp).toHaveBeenCalledWith('zh-CN');
+        expect(input.systemInstruction).toContain('https://mar.example:4433');
+        expect(input.systemInstruction).toContain('MyAgentRoam (MAR) interface mode: Chat');
+        expect(input.userPrompt).toBe('Hello');
+        expect(input.helpDirectory).toBe(available ? mount.physicalPath : undefined);
+        expect(input.pathMounts.filter((item) => item.logicalPath === '/mar-help')).toEqual(
+          available ? [mount] : []
+        );
+        expect(await rootFiles(fixture.store, conversationId)).toEqual([]);
+      } finally {
+        resolveHelp.mockRestore();
+      }
+    }
+  );
   it('indexes only safe files in this conversation and retires search snapshots independently of directory pages', async () => {
     const fixture = await fileFixture();
     const conversationId = await createConversation(fixture);

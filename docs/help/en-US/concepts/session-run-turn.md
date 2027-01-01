@@ -1,11 +1,11 @@
 ---
 title: Sessions, Runs, and Message Queues
-lastUpdated: 2026-12-15
+lastUpdated: 2027-01-01
 ---
 
 # Sessions, Runs, and Message Queues
 
-In **Work**, stopping a task, closing the browser, and deleting a session have different effects. Ordinary messages queue here, but not in [Chat](../workbench/hosted-conversations.md).
+In **Work**, stopping a task, closing the browser, and deleting a session have different effects. Both Work and [Chat](../workbench/hosted-conversations.md#send-messages-and-attachments) can queue ordinary messages. This page describes the queue in Work.
 
 - A **session** is a persistent conversation that can be reopened later.
 - A **run** lasts from the time an idle session starts working until it returns to idle. It can span several turns.

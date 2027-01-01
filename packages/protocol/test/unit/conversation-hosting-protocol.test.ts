@@ -1565,3 +1565,27 @@ it('strips future project context fields and validates known fields', () => {
   ).toEqual({ projectContext });
   expect(preparedExecutionSchema.safeParse({ projectContext: { name: 123 } }).success).toBe(false);
 });
+
+it('bounds the hosted Web context and discards future hints', () => {
+  for (const locale of ['zh-CN', 'en-US']) {
+    const conversationWeb = { locale, origin: 'https://mar.example:8443' };
+    expect(
+      preparedExecutionSchema.parse({
+        dispatchHints: { conversationWeb: { ...conversationWeb, extra: true }, future: true }
+      })
+    ).toEqual({ dispatchHints: { conversationWeb } });
+  }
+  for (const conversationWeb of [
+    { locale: '../en-US' },
+    ...[
+      'file:///tmp',
+      'https://example.org/path',
+      'https://user@example.org',
+      'https://example.org?query',
+      'null'
+    ].map((origin) => ({ locale: 'en-US', origin }))
+  ])
+    expect(preparedExecutionSchema.safeParse({ dispatchHints: { conversationWeb } }).success).toBe(
+      false
+    );
+});

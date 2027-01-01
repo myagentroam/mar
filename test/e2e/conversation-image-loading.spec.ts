@@ -162,6 +162,39 @@ test.beforeEach(async ({ page }) => {
 
 test.afterEach(() => finishTransfer());
 
+test('Chat keeps absolute MAR entry and Help links as web navigation', async ({ page }) => {
+  await page.goto(`${fixture.url}conversation-image-loading.html?stream`);
+  const origin = new URL(page.url()).origin;
+  const help = origin + '/docs/workbench/hosted-conversations';
+  await page
+    .getByLabel('Reply')
+    .fill(
+      `[MAR](${origin}) [Help](${help}) [Section](${help}#agent-collaboration) [Other](${origin}/projects/list) [Local](/docs/guide) [File](/docs/notes.md) [Source](/workspace/files/result.md)`
+    );
+  for (const [name, url] of [
+    ['MAR', origin],
+    ['Help', help],
+    ['Other', origin + '/projects/list'],
+    ['Section', help + '#agent-collaboration']
+  ] as const) {
+    const link = page.getByRole('link', { name, exact: true });
+    await expect(link).toHaveAttribute('href', url);
+    await expect(link).toHaveAttribute('target', '_blank');
+  }
+  await expect(page.getByText('Local', { exact: true })).toHaveAttribute(
+    'data-workspace-file',
+    '/docs/guide'
+  );
+  await expect(page.getByText('File', { exact: true })).toHaveAttribute(
+    'data-workspace-file',
+    '/docs/notes.md'
+  );
+  await expect(page.getByText('Source', { exact: true })).toHaveAttribute(
+    'data-workspace-file',
+    '/workspace/files/result.md'
+  );
+});
+
 test('message images fade once after loading and keep a stable failure placeholder', async ({
   page
 }) => {

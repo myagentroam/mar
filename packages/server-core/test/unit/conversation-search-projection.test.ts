@@ -82,6 +82,48 @@ describe('hosted execution search projection', () => {
       intelligentUiEnabled
     };
   }
+  it('prefers the sending browser and falls back to account settings for background runs', async () => {
+    const { deps, actor, identifiers } = messageFixture();
+    const accountLocale = vi.fn(async () => 'zh-CN' as const);
+    const interactive = await prepareConversationMessageContext(
+      { ...deps, accountLocale },
+      actor,
+      identifiers,
+      undefined,
+      { locale: 'en-US', origin: 'https://example.org:8443' }
+    );
+    expect(interactive.preparedExecution.dispatchHints?.conversationWeb).toEqual({
+      locale: 'en-US',
+      origin: 'https://example.org:8443'
+    });
+    expect(accountLocale).not.toHaveBeenCalled();
+    const background = await prepareConversationMessageContext(
+      { ...deps, accountLocale, publicOrigin: 'https://mar.example/' },
+      actor,
+      identifiers,
+      undefined
+    );
+    expect(background.preparedExecution.dispatchHints?.conversationWeb).toEqual({
+      locale: 'zh-CN',
+      origin: 'https://mar.example'
+    });
+  });
+  it('does not require a Web address or account locale to run', async () => {
+    const { deps, actor, identifiers } = messageFixture();
+    const context = await prepareConversationMessageContext(
+      {
+        ...deps,
+        accountLocale: async () => {
+          throw new Error('unavailable');
+        }
+      },
+      actor,
+      identifiers,
+      undefined,
+      { locale: 'invalid', origin: undefined }
+    );
+    expect(context.preparedExecution.dispatchHints?.conversationWeb).toEqual({ locale: 'en-US' });
+  });
   it('does not snapshot temporary secrets in hosted message admission', async () => {
     const { deps, actor, identifiers } = messageFixture();
     const context = await prepareConversationMessageContext(deps, actor, identifiers, undefined);
@@ -156,6 +198,7 @@ describe('hosted execution search projection', () => {
       );
       expect(context.preparedExecution.dispatchHints).toEqual({
         searchBackendAvailable: false,
+        conversationWeb: { locale: 'en-US' },
         intelligentUi: enabled
       });
     }

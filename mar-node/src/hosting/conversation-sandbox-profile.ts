@@ -50,7 +50,10 @@ export function conversationSandboxProfile(
   const mountedCommands = input.mountedCommands ?? [];
   for (const { mount } of mountedCommands) mounts.push(mount);
   for (const mount of input.bundled?.mounts ?? []) mounts.push({ ...mount, access: 'READ_ONLY' });
-  for (const mount of input.connectorMounts ?? [])
+  for (const mount of [
+    ...(input.connectorMounts ?? []),
+    ...(input.helpMount ? [input.helpMount] : [])
+  ])
     mounts.push({
       source: mount.physicalPath,
       destination: mount.logicalPath,
