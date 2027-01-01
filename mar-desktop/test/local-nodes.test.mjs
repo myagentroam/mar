@@ -1548,8 +1548,10 @@ foreach ($state in 'Running','Queued') {
   try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Node already starting or running') {throw} }
 }
 if ($changes.Count) {throw 'Interrupted existing task'}
+# The final invocation intentionally threw. Report completion only after every assertion.
+Write-Output 'settings-verified'
 `;
-    execFileSync(
+    const result = execFileSync(
       join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       [
         '-NoProfile',
@@ -1559,5 +1561,6 @@ if ($changes.Count) {throw 'Interrupted existing task'}
       ],
       { windowsHide: true, env: { ...process.env, MAR_SETTINGS_TEST_ROOT: root } }
     );
+    assert.equal(result.toString().trim(), 'settings-verified');
   }
 );
