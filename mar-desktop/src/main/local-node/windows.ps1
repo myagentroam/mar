@@ -118,7 +118,10 @@ exit $p.ExitCode
   }
   $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + (EncodeCommand $launch)
   $mode = if ($admin) { 'RunAs' } else { 'Standard' }
-  $action = New-ScheduledTaskAction -Id $mode -Execute $ps -Argument $arguments -WorkingDirectory $system
+  $action = New-ScheduledTaskAction -Execute $ps -Argument $arguments -WorkingDirectory $system
+  # The Windows PowerShell constructor can return an empty Id even with -Id.
+  # Task status reads this marker to recover the configured elevation mode.
+  $action.Id = $mode
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   $argsMap = @{TaskName=$name;TaskPath='\';Principal=$principal;Action=$action;Settings=$settings;Force=$true}
   if ($auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }
