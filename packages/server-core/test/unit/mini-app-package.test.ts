@@ -112,3 +112,15 @@ describe('Mini App website package', () => {
     expect(() => prepareMiniAppPackage(zip([['a', '']]))).toThrow('APP_PACKAGE_INVALID');
   });
 });
+
+test('preserves labels for arbitrary declared option strings through ZIP normalization', () => {
+  const optionLabels = { ['__proto__']: 'First', constructor: 'Second' };
+  const kind = {
+    type: 'select',
+    options: Object.keys(optionLabels),
+    locales: { 'en-US': { optionLabels } }
+  };
+  const app = from({ settings: { kind } });
+  const copy = prepareMiniAppPackage(exportMiniAppPackage(app));
+  expect(copy.manifest.settings?.kind).toEqual(kind);
+});

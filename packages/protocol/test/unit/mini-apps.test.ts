@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { it, expect } from 'vitest';
 import {
   localizedMiniApp,
+  localizedMiniAppSetting,
+  miniAppOptionLabel,
   miniAppArtifactSchema,
   miniAppCommandSchema,
   conversationMessageInputSchema,
@@ -150,4 +152,93 @@ it('shares one optional semantic version across all entries and delivered snapsh
   }
   for (const version of ['v1.2.3', '01.0.0', '1.0', '1.0.0-01', '1.0.0-beta..2', '1.0.0+'])
     expect(miniAppManifestSchema.safeParse({ ...entries, version }).success).toBe(false);
+});
+
+it('translates setting text and individual options without changing values', () => {
+  const field = {
+    type: 'select',
+    label: 'Area',
+    description: 'Choose an area',
+    options: ['n', 's', 'e', 'constructor'],
+    default: 'n',
+    optionLabels: { n: 'North', s: 'South' },
+    locales: {
+      'en-US': { label: 'Region', optionLabels: { s: 'Southern' } },
+      'zh-CN': { label: '地区', optionLabels: { n: '北方' } }
+    }
+  };
+  const original = miniAppManifestSchema.parse({ settings: { region: field } }).settings!.region!;
+  if (original.type !== 'select') throw Error('Expected a select field');
+  const zh = localizedMiniAppSetting(original, 'zh-CN');
+  expect(zh.options.map((value) => miniAppOptionLabel(zh, value))).toEqual([
+    '北方',
+    'Southern',
+    'e',
+    'constructor'
+  ]);
+  expect(zh).toMatchObject({
+    label: '地区',
+    description: field.description,
+    options: field.options,
+    default: 'n',
+    optionLabels: { n: '北方', s: 'Southern' }
+  });
+  expect(localizedMiniAppSetting(original, 'en-US')).toMatchObject({
+    label: 'Region',
+    optionLabels: { n: 'North', s: 'Southern' }
+  });
+  expect(original).toEqual(field);
+  expect(
+    localizedMiniAppSetting(
+      { type: 'boolean', locales: { 'en-US': { description: 'Enable' } } },
+      'zh-CN'
+    ).description
+  ).toBe('Enable');
+});
+
+it('rejects setting translations that change behavior or label undeclared values', () => {
+  const mode = { type: 'select', options: ['a', 'b'] };
+  for (const translation of [
+    { default: 'a' },
+    { type: 'secret' },
+    { options: ['c'] },
+    { optionLabels: { c: 'Unknown' } },
+    { optionLabels: { a: ' ' } }
+  ]) {
+    expect(
+      miniAppManifestSchema.safeParse({
+        settings: { mode: { ...mode, locales: { 'zh-CN': translation } } }
+      }).success
+    ).toBe(false);
+  }
+  expect(
+    miniAppManifestSchema.safeParse({ settings: { mode: { ...mode, optionLabels: { c: 'C' } } } })
+      .success
+  ).toBe(false);
+  expect(
+    miniAppManifestSchema.safeParse({
+      settings: { mode: { type: 'string', locales: { 'zh-CN': { optionLabels: { a: 'A' } } } } }
+    }).success
+  ).toBe(false);
+});
+
+it('checks distinct visible choices after applying each locale fallback', () => {
+  const parse = (mode: object) =>
+    miniAppManifestSchema.safeParse({
+      settings: { mode: { type: 'select', options: ['a', 'b'], ...mode } }
+    });
+  expect(parse({ optionLabels: { a: 'b' } }).success).toBe(false);
+  expect(
+    parse({
+      locales: {
+        'en-US': { optionLabels: { a: 'North' } },
+        'zh-CN': { optionLabels: { b: 'North' } }
+      }
+    }).success
+  ).toBe(false);
+  expect(
+    parse({ optionLabels: { a: 'b' }, locales: { 'en-US': { optionLabels: { b: 'B' } } } }).success
+  ).toBe(true);
+  expect(parse({ optionLabels: [] }).success).toBe(false);
+  expect(parse({ optionLabels: { ['__proto__']: 'undeclared' } }).success).toBe(false);
 });

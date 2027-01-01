@@ -1,6 +1,6 @@
 ---
 title: 开发 MAR 应用
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # 开发 MAR 应用
@@ -27,9 +27,22 @@ lastUpdated: 2026-12-30
   "locales": { "zh-CN": { "name": "简报" } },
   "app": { "entry": "index.html" },
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
-  "settings": { "region": { "type": "string", "default": "North" } }
+  "settings": {
+    "region": {
+      "type": "select",
+      "label": "Region",
+      "options": ["north", "south"],
+      "default": "north",
+      "optionLabels": { "north": "North", "south": "South" },
+      "locales": {
+        "zh-CN": { "label": "地区", "optionLabels": { "north": "北方", "south": "南方" } }
+      }
+    }
+  }
 }
 ```
+
+在每个配置字段自己的 `locales` 中翻译 `label` 和 `description`。下拉框用 `optionLabels` 为 `options` 中的值指定显示名。缺失的翻译逐项回退到 `en-US`，再用字段原文。选项没有显示名时显示原值。请确保每种语言回退后，同一字段的选项不会重名，否则无法导入。不要翻译 `options` 和 `default`：选择「北方」或「North」保存的都是 `north`。
 
 ## 界面与配色 {#ui}
 

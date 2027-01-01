@@ -1,6 +1,6 @@
 ---
 title: Develop a MAR Mini App
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # Develop a MAR Mini App
@@ -27,9 +27,22 @@ For bilingual apps, put the English `name`, `shortName`, and `description` at th
   "locales": { "zh-CN": { "name": "简报" } },
   "app": { "entry": "index.html" },
   "widget": { "entry": "index.html", "width": 464, "height": 320 },
-  "settings": { "region": { "type": "string", "default": "North" } }
+  "settings": {
+    "region": {
+      "type": "select",
+      "label": "Region",
+      "options": ["north", "south"],
+      "default": "north",
+      "optionLabels": { "north": "North", "south": "South" },
+      "locales": {
+        "zh-CN": { "label": "地区", "optionLabels": { "north": "北方", "south": "南方" } }
+      }
+    }
+  }
 }
 ```
+
+Translate `label` and `description` in each setting’s own `locales`. For `select`, map values from `options` to display names in `optionLabels`. Each missing translation falls back to `en-US`, then the field’s own text. An unlabeled option shows its value. Import fails if two options in the same field have the same display name after fallback in either language. Keep `options` and `default` independent of language: choosing **北方** or **North** stores `north`.
 
 ## Interface and colors {#ui}
 

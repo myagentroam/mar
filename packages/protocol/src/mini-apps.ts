@@ -50,10 +50,31 @@ export const miniAppLimits = {
 const label = z.string().trim().min(1).max(128);
 const path = z.string().min(1).max(miniAppLimits.path);
 const color = z.string().regex(/^#[a-fA-F0-9]{6}$/u);
-const field = {
+const fieldText = {
   label: label.optional(),
-  required: z.boolean().optional(),
   description: z.string().max(1024).optional()
+};
+// A record parser drops "__proto__", which is a valid string option. Validate
+// entries before rebuilding a plain object with own data properties.
+const optionLabels = z
+  .preprocess(
+    (value) =>
+      value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : null,
+    z
+      .array(z.tuple([z.string().min(1).max(128), label]))
+      .max(128)
+      .transform((entries) => Object.fromEntries(entries))
+  )
+  .optional();
+const selectText = { ...fieldText, optionLabels };
+function translations<T extends z.ZodRawShape>(text: T) {
+  const locale = z.strictObject(text).optional();
+  return z.strictObject({ 'zh-CN': locale, 'en-US': locale }).optional();
+}
+const field = {
+  ...fieldText,
+  required: z.boolean().optional(),
+  locales: translations(fieldText)
 };
 const setting = z.discriminatedUnion('type', [
   z.strictObject({ ...field, type: z.literal('string'), default: z.string().max(4096).optional() }),
@@ -63,10 +84,42 @@ const setting = z.discriminatedUnion('type', [
   z.strictObject({
     ...field,
     type: z.literal('select'),
+    optionLabels,
+    locales: translations(selectText),
     options: z.array(label).min(1).max(128),
     default: label.optional()
   })
 ]);
+type MiniAppSetting = z.infer<typeof setting>;
+type SelectSetting = Extract<MiniAppSetting, { type: 'select' }>;
+
+function validSelection(field: SelectSetting) {
+  const values = new Set(field.options);
+  if (
+    values.size !== field.options.length ||
+    (field.default !== undefined && !values.has(field.default))
+  )
+    return false;
+  const maps = [
+    field.optionLabels,
+    field.locales?.['en-US']?.optionLabels,
+    field.locales?.['zh-CN']?.optionLabels
+  ];
+  if (!maps.some(Boolean)) return true;
+  if (maps.some((map) => Object.keys(map ?? {}).some((key) => !values.has(key)))) return false;
+  // A translation can collide with another option's fallback even in a partial dictionary.
+  return ['en-US', 'zh-CN'].every((locale) => {
+    const localized = localizedMiniAppSetting(field, locale);
+    const names = field.options.map((value) => miniAppOptionLabel(localized, value));
+    return new Set(names).size === values.size;
+  });
+}
+
+export function miniAppOptionLabel(field: SelectSetting, value: string): string {
+  const labels = field.optionLabels;
+  return labels && Object.hasOwn(labels, value) ? labels[value]! : value;
+}
+
 const displayFields = {
   name: label.optional(),
   shortName: label.optional(),
@@ -94,12 +147,7 @@ export const miniAppManifestSchema = z
     apiRevision: z.number().int().positive().safe().default(miniAppApiRevision),
     version: miniAppVersionSchema.optional(),
     ...displayFields,
-    locales: z
-      .strictObject({
-        'zh-CN': z.strictObject(displayFields).optional(),
-        'en-US': z.strictObject(displayFields).optional()
-      })
-      .optional(),
+    locales: translations(displayFields),
     entry: path.optional(),
     app: z.strictObject({ entry: path }).optional(),
     extension: z.strictObject({ entry: path }).optional(),
@@ -127,13 +175,10 @@ export const miniAppManifestSchema = z
     const settings = Object.values(value.settings ?? {});
     if (settings.length > 128)
       ctx.addIssue({ code: 'custom', message: 'Invalid MAR Mini App settings' });
-    for (const item of settings)
-      if (
-        item.type === 'select' &&
-        (new Set(item.options).size !== item.options.length ||
-          (item.default !== undefined && !item.options.includes(item.default)))
-      )
+    for (const item of settings) {
+      if (item.type === 'select' && !validSelection(item))
         ctx.addIssue({ code: 'custom', message: 'Invalid MAR Mini App selection' });
+    }
   })
   .transform(({ entry, app, widget, ...rest }) => {
     // Old stored snapshots always have top-level entry. A new explicit widget stands alone.
@@ -170,4 +215,23 @@ export function localizedMiniApp<T extends Pick<MiniAppManifest, 'locales'>>(
     ...app.locales['en-US'],
     ...(/^zh(?:-|$)/i.test(locale) ? app.locales['zh-CN'] : undefined)
   };
+}
+
+/** Localize form text without changing the declared values, defaults or validation. */
+export function localizedMiniAppSetting(field: SelectSetting, locale: string): SelectSetting;
+export function localizedMiniAppSetting(field: MiniAppSetting, locale: string): MiniAppSetting;
+export function localizedMiniAppSetting(field: MiniAppSetting, locale: string): MiniAppSetting {
+  if (!field.locales) return field;
+  const chinese = /^zh(?:-|$)/i.test(locale);
+  if (field.type === 'select') {
+    const en = field.locales['en-US'];
+    const zh = chinese ? field.locales['zh-CN'] : undefined;
+    return {
+      ...field,
+      ...en,
+      ...zh,
+      optionLabels: { ...field.optionLabels, ...en?.optionLabels, ...zh?.optionLabels }
+    };
+  }
+  return { ...field, ...field.locales['en-US'], ...(chinese && field.locales['zh-CN']) };
 }

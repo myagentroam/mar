@@ -16,7 +16,7 @@ import { MarSelect, MarOption } from '@myagentroam/mar-ui/select';
 import { MarRegionStatus } from '@myagentroam/mar-ui/region-status';
 import { MarForm, MarFormItem } from '@myagentroam/mar-ui/form';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
-import { translate as t } from '../../service/locale-preference-service.js';
+import { currentLocale, translate as t } from '../../service/locale-preference-service.js';
 import { errorMessage } from '../../util/error-presentation.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import {
@@ -24,7 +24,11 @@ import {
   type MiniAppSummary
 } from '../../service/mini-apps/mini-app-catalog-service.js';
 import { miniAppsRoot } from '../../service/mini-apps/mini-app-runtime-client.js';
-import type { MiniAppManifest } from '@myagentroam/protocol';
+import {
+  localizedMiniAppSetting,
+  miniAppOptionLabel,
+  type MiniAppManifest
+} from '@myagentroam/protocol';
 const props = defineProps<{ app: MiniAppSummary; draft: boolean; defaults?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 type Setting = NonNullable<MiniAppManifest['settings']>[string];
@@ -146,6 +150,13 @@ const data = shallowRef<Form>(),
   changes = reactive<Record<string, unknown>>({}),
   loading = ref(false),
   failure = shallowRef<unknown>();
+const localizedItems = computed(() => {
+  const locale = currentLocale();
+  return data.value?.items.map((item) => ({
+    ...item,
+    field: localizedMiniAppSetting(item.field, locale)
+  }));
+});
 const empty = computed(
   () =>
     !props.defaults &&
@@ -288,7 +299,7 @@ async function save() {
         }}</small>
       </MarFormItem>
       <MarFormItem
-        v-for="{ key, field, configured, overridden, value } in data.items"
+        v-for="{ key, field, configured, overridden, value } in localizedItems"
         :key="key"
         :label="field.label ?? key"
       >
@@ -306,7 +317,11 @@ async function save() {
           v-else-if="field.type === 'select'"
           :model-value="String(changes[key] ?? value ?? '')"
           @update:model-value="changes[key] = $event"
-          ><MarOption v-for="option in field.options" :key="option" :label="option" :value="option"
+          ><MarOption
+            v-for="option in field.options"
+            :key="option"
+            :label="miniAppOptionLabel(field, option)"
+            :value="option"
         /></MarSelect>
         <MarInput
           v-else

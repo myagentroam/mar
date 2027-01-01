@@ -348,24 +348,41 @@ test('Official extensions load together in the workbench and are skipped on safe
   } finally {
     await mobile.close();
   }
-  await other.close();
   const themeRow = manager.getByRole('listitem').filter({ hasText: 'MAR Theme' });
   await themeRow.getByRole('button', { name: 'MAR Theme', exact: true }).click();
   const info = page.getByRole('dialog', { name: '应用详情' });
   const settings = page.getByRole('dialog', { name: '配置', exact: true });
   const background = page.locator('.console-shell');
   await expect(background).toHaveCSS('background-image', /day[.]webp/);
-  const selectSkin = async (skin: string) => {
+  const labels = { day: '晴空漫游', night: '星夜漫游', newyear: '新年烟花' };
+  const selectSkin = async (skin: keyof typeof labels) => {
     await info.getByRole('button', { name: '配置', exact: true }).click();
     await settings.getByRole('combobox').click();
-    await page.getByRole('option', { name: skin, exact: true }).click();
+    await expect(page.getByRole('option')).toHaveText(Object.values(labels));
+    await page.getByRole('option', { name: labels[skin], exact: true }).click();
   };
   await selectSkin('night');
+  // Change language in another tab while this form has an unsaved selection.
+  await other.evaluate(() => localStorage.setItem('mar.locale.v2', 'en-US'));
+  const english = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await expect(english.getByText('Skin', { exact: true })).toBeVisible();
+  await english.getByRole('combobox').click();
+  await expect(page.getByRole('option')).toHaveText([
+    'Sunny Day',
+    'Starry Night',
+    'New Year Fireworks'
+  ]);
+  await expect(page.getByRole('option', { selected: true })).toHaveText('Starry Night');
+  await page.keyboard.press('Escape');
+  await other.evaluate(() => localStorage.setItem('mar.locale.v2', 'zh-CN'));
+  await expect(settings.getByText('皮肤', { exact: true })).toBeVisible();
+  await expect(settings.getByRole('combobox', { name: '皮肤' })).toHaveText('星夜漫游');
+  await other.close();
   await settings.getByRole('button', { name: '取消', exact: true }).click();
   await expect(settings).toBeHidden();
   await expect(background).toHaveCSS('background-image', /day[.]webp/);
   let interrupted = false;
-  for (const skin of ['night', 'day', 'newyear']) {
+  for (const skin of ['night', 'day', 'newyear'] as const) {
     await selectSkin(skin);
     if (skin === 'newyear') {
       // Fail only the read after save, not the settings form or the write itself.

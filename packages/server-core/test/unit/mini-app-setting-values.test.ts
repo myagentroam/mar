@@ -57,3 +57,23 @@ it('isolates settings by owner, app and purpose across server restarts', () => {
     'TEST_DECRYPTION_FAILED'
   );
 });
+
+it('keeps prior selections when labels change and rejects labels as stored values', () => {
+  const stored = applyMiniAppSettings({}, defs, { kind: 'b' });
+  const updated = miniAppManifestSchema.parse({
+    settings: {
+      kind: {
+        ...defs.kind,
+        optionLabels: { b: 'Book' },
+        locales: { 'zh-CN': { optionLabels: { b: '书' } } }
+      }
+    }
+  }).settings!;
+  expect(readMiniAppSetting(updated, 'kind', stored)).toBe('b');
+  expect(describeMiniAppSettings(updated, stored).items[0]).toMatchObject({
+    field: updated.kind,
+    value: 'b'
+  });
+  for (const kind of ['Book', '书'])
+    expect(() => applyMiniAppSettings(stored, updated, { kind })).toThrow('CONFIG_INVALID');
+});
