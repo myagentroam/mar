@@ -1515,6 +1515,8 @@ $oldAdmin=$false
 $request=@{op='settings';server='server';nodeId='node';runtime='node-v24.24.0-win-x64';settings=@{admin=$true}}
 $task=@{State='Ready'}
 $global:changes=@()
+# Load the task constructors first so module auto-loading cannot replace the registration stub.
+Import-Module ScheduledTasks -ErrorAction Stop
 function Register-ScheduledTask($Action,$Principal,$Trigger) {
   if (!$Trigger -or $Principal.RunLevel -ne 'Limited') {throw 'Bad registration'}
   $text=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Action.Arguments -split ' ')[-1]))
