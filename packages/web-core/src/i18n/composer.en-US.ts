@@ -161,12 +161,12 @@ export const composerEnUS = {
     locateQuote: 'Locate source',
     quoteUnavailable: 'The original selection could not be located.',
     quoteNoteLabel: 'Note',
+    quoteNotePrefix: 'Note:',
     quoteAssistant: 'Reply excerpt',
     quoteBrowser: 'Browser',
     quoteStreaming: 'In-progress excerpt',
     quoteHistory: 'History',
     quoteToolChange: 'This change',
-    quoteWorkingTree: 'Working tree',
     quoteUnsaved: 'Unsaved edits',
     desktopClipboardReadFailed:
       'Cannot read the clipboard. Focus the workbench and try again, or press Ctrl+V to paste text.',

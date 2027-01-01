@@ -1,6 +1,5 @@
 import type { ComposerReference } from '@myagentroam/protocol';
 import { translate } from '../service/locale-preference-service.js';
-import { formatDateTime } from './time-presentation.js';
 
 // Presentation limits never change the saved reference or its serialized snapshot.
 const TAG_CHARACTERS = 32;
@@ -57,24 +56,16 @@ export function composerReferenceDescription(reference: ComposerReference): stri
     );
   }
   if (reference.source === 'assistant') {
-    const timestamp =
-      reference.timestamp && /^\d{4}-\d{2}-\d{2}T/.test(reference.timestamp)
-        ? Date.parse(reference.timestamp)
-        : NaN;
-    const sourceDay = reference.timestamp?.slice(0, 10) ?? '';
-    // Date.parse normalizes nonexistent calendar days, so verify the source day before formatting.
-    const isDate =
-      Number.isFinite(timestamp) && new Date(sourceDay).toISOString().slice(0, 10) === sourceDay;
     return composerReferencePreview(
       [
         translate('composer.quoteAssistant'),
-        isDate ? formatDateTime(timestamp) : reference.timestamp,
         reference.streaming ? translate('composer.quoteStreaming') : undefined
       ]
         .filter(Boolean)
         .join(' · ')
     );
   }
+  const revision = reference.origin === 'HISTORY' ? reference.revision : undefined;
   return composerReferencePreview(
     [
       reference.path,
@@ -82,8 +73,10 @@ export function composerReferenceDescription(reference: ComposerReference): stri
         ? translate('composer.quoteHistory')
         : reference.origin === 'TOOL_CHANGE'
           ? translate('composer.quoteToolChange')
-          : translate('composer.quoteWorkingTree'),
-      reference.revision,
+          : undefined,
+      revision && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(revision)
+        ? revision.slice(0, 8)
+        : revision,
       reference.source === 'file' && reference.unsaved
         ? translate('composer.quoteUnsaved')
         : undefined

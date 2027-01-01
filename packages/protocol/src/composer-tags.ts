@@ -462,6 +462,67 @@ export function parseComposerTags(text: string): readonly ComposerTagPart[] {
   return parts;
 }
 
+// Model-only markup is not a restorable product tag. Keep the original prompt for history.
+export function projectModelQuotes(input: string): string {
+  if (!input.includes('<mar_references')) return input;
+  return parseComposerTags(input)
+    .map((part) => {
+      if (part.kind === 'text') return part.text;
+      if (
+        part.kind !== 'mar_references' ||
+        !part.payload.references.some((ref) => ref.type === 'quote')
+      )
+        return part.raw;
+      const children = part.payload.references.map((ref) => {
+        if (ref.type !== 'quote') return `  <reference${markupAttributes(ref)} />`;
+        return `  <reference${markupAttributes(modelQuoteAttributes(ref))}>${escapeMarkup(ref.text)}</reference>`;
+      });
+      return ['<mar_references>', ...children, '</mar_references>'].join('\n');
+    })
+    .join('');
+}
+
+function modelQuoteAttributes(ref: Extract<ComposerReference, { type: 'quote' }>) {
+  const { source } = ref;
+  if (source === 'assistant')
+    return { source, streaming: ref.streaming || undefined, note: ref.note };
+  if (source === 'browser') {
+    const separator = ' — ';
+    const index = ref.text.indexOf(separator);
+    const caption = index < 0 ? ref.text : ref.text.slice(index + separator.length);
+    return {
+      source,
+      element: ref.element,
+      // An accessible name can identify an icon even when the snapshot only shows a glyph.
+      label: caption === ref.label ? undefined : ref.label,
+      pageTitle: ref.pageTitle,
+      origin: ref.origin,
+      locatorHint: ref.locatorHint
+    };
+  }
+  return {
+    source,
+    path: ref.path,
+    repositoryPath: ref.repositoryPath,
+    worktreePath: ref.worktreePath,
+    origin: ref.origin === 'WORKING_TREE' ? undefined : ref.origin,
+    revision: ref.origin === 'HISTORY' ? ref.revision : undefined,
+    startLine: ref.startLine,
+    endLine: ref.endLine,
+    startColumn: ref.startColumn,
+    endColumn: ref.endColumn,
+    ...(source === 'file'
+      ? { unsaved: ref.unsaved || undefined }
+      : {
+          previousPath: ref.previousPath,
+          side: ref.side,
+          oldStartLine: ref.oldStartLine,
+          oldEndLine: ref.oldEndLine
+        }),
+    note: ref.note
+  };
+}
+
 export function composerVisibleText(text: string): string {
   return parseComposerTags(text)
     .map((part) => {

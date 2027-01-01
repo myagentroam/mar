@@ -37,7 +37,8 @@ const long = computed(() => preview.value.length > 400 || preview.value.split('\
       {{ translate(expanded ? 'composer.collapseQuote' : 'composer.expandQuote') }}
     </MarButton>
     <div v-if="'note' in reference && reference.note" class="quote-excerpt-note">
-      <strong>{{ translate('composer.quoteNoteLabel') }}</strong> {{ reference.note }}
+      <strong>{{ translate('composer.quoteNotePrefix') }}</strong>
+      <span>{{ reference.note }}</span>
     </div>
   </blockquote>
 </template>
@@ -64,24 +65,25 @@ const long = computed(() => preview.value.length > 400 || preview.value.split('\
   block-size: 1lh;
   place-items: center;
 }
+.quote-excerpt-text,
 .quote-excerpt-note {
-  margin-top: 0.5rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--mar-text-primary);
-}
-.quote-excerpt-note strong {
-  color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
-  margin-right: 0.3rem;
-}
-.quote-excerpt-text {
   margin-top: 0.35rem;
   color: var(--mar-text-primary);
   font-size: var(--mar-font-size-body);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.quote-excerpt-note {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+.quote-excerpt-note strong {
+  color: var(--mar-text-secondary);
+  font-weight: 500;
 }
 .quote-excerpt-text.collapsed {
   display: -webkit-box;

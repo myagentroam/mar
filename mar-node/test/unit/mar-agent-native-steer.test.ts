@@ -110,11 +110,15 @@ describe('MAR native steer integration', () => {
     const run = (controller as unknown as { run(input: unknown): Promise<void> }).run.bind(
       controller
     );
+    const quote =
+      '<mar_references><reference type="quote" id="q" source="assistant" label="Reply" messageId="msg">selected</reference></mar_references>';
+    const compact =
+      '<mar_references>\n  <reference source="assistant">selected</reference>\n</mar_references>';
     const running = run({
       runId: 'node-execution',
       sessionId: session.id,
       externalSessionId: session.id,
-      input: 'initial',
+      input: 'initial' + quote,
       cwd: '/workspace',
       model,
       models: [model],
@@ -128,7 +132,7 @@ describe('MAR native steer integration', () => {
       const request: RunnerSteerInput = {
         expectedExecutionId: 'node-execution',
         prompt: entry.text,
-        modelText: 'model guidance: voice.wav',
+        modelText: 'model guidance: voice.wav' + quote,
         clientMessageId: entry.clientMessageId,
         modelId: 'test',
         effort: 'low',
@@ -151,10 +155,13 @@ describe('MAR native steer integration', () => {
         status: 'accepted',
         item: { kind: 'user_message', payload: { text: entry.text } }
       });
+      expect(session.run).toHaveBeenCalledWith(
+        expect.objectContaining({ prompt: 'initial' + quote, modelText: 'initial' + compact })
+      );
       expect(steer).toHaveBeenCalledExactlyOnceWith({
         expectedExecutionId: handle.executionId,
         prompt: entry.text,
-        modelText: 'model guidance: voice.wav',
+        modelText: 'model guidance: voice.wav' + compact,
         clientMessageId: entry.clientMessageId,
         images: []
       });

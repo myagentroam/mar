@@ -304,47 +304,73 @@ describe.each(['zh-CN', 'en-US'] as const)('public Composer components (%s)', (l
     }
   );
 
-  it.each(['Earlier in this conversation', '0', '2025-02-30T00:00:00Z'])(
-    'keeps protocol-valid descriptive quote timestamp %s readable',
-    async (timestamp) => {
-      const html = await render(MessageReferenceTags, {
-        references: [
-          {
-            type: 'quote',
-            id: 'descriptive-time',
-            source: 'assistant',
-            messageId: 'reply',
-            label: 'Reply excerpt',
-            timestamp,
-            text: 'Saved reply excerpt.'
-          }
-        ]
-      });
-      expect(html).toContain(` · ${timestamp}</span>`);
-      expect(html).not.toContain('NaN');
-    }
-  );
+  it.each([
+    'Earlier in this conversation',
+    '0',
+    '2025-02-30T00:00:00Z',
+    '2026-11-11T08:11:57.256Z',
+    '2026-11-11T00:00:00+08:00'
+  ])('keeps reply time %s in the snapshot but out of the excerpt heading', async (timestamp) => {
+    const reference = {
+      type: 'quote' as const,
+      id: 'reply-time',
+      source: 'assistant' as const,
+      messageId: 'reply',
+      label: 'Reply excerpt',
+      timestamp,
+      text: 'Saved reply excerpt.',
+      note: 'Check this.'
+    };
+    const html = await render(MessageReferenceTags, { references: [reference] });
+    expect(html).toContain('>' + translate('composer.quoteAssistant') + '</span>');
+    expect(html).toContain(locale === 'zh-CN' ? '备注：' : 'Note:');
+    expect(composerReferenceDescription(reference)).toBe(translate('composer.quoteAssistant'));
+    expect(reference.timestamp).toBe(timestamp);
+    expect(composerReferenceDescription({ ...reference, streaming: true })).toBe(
+      [translate('composer.quoteAssistant'), translate('composer.quoteStreaming')].join(' · ')
+    );
+  });
 
-  it.each(['2026-11-11T08:11:57.256Z', '2026-11-11T00:00:00+08:00'])(
-    'formats ISO quote timestamp %s as an absolute date',
-    async (timestamp) => {
-      const html = await render(MessageReferenceTags, {
-        references: [
-          {
-            type: 'quote',
-            id: 'absolute-time',
-            source: 'assistant',
-            messageId: 'reply',
-            label: 'Reply excerpt',
-            timestamp,
-            text: 'Saved reply excerpt.'
-          }
-        ]
-      });
-      expect(html).toMatch(/ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}<\/span>/);
-      expect(html).not.toContain(timestamp);
+  it('shows the path and meaningful snapshot state instead of internal revisions', () => {
+    const file = {
+      type: 'quote',
+      id: 'q',
+      label: 'example.ts',
+      source: 'file',
+      path: 'src/example.ts',
+      origin: 'WORKING_TREE',
+      startLine: 1,
+      endLine: 2,
+      text: 'example',
+      revision: 'a'.repeat(64)
+    } as const;
+    expect(composerReferenceDescription(file)).toBe(file.path);
+    expect(composerReferenceDescription({ ...file, unsaved: true })).toBe(
+      file.path + ' · ' + translate('composer.quoteUnsaved')
+    );
+    const diff = { ...file, source: 'diff', side: 'new' } as const;
+    expect(composerReferenceDescription(diff)).toBe(file.path);
+    expect(composerReferenceDescription({ ...diff, origin: 'TOOL_CHANGE' })).toBe(
+      file.path + ' · ' + translate('composer.quoteToolChange')
+    );
+    expect(
+      composerReferenceDescription({
+        ...diff,
+        origin: 'HISTORY',
+        revision: '1234567890abcdef'.repeat(2) + '12345678'
+      })
+    ).toBe(file.path + ' · ' + translate('composer.quoteHistory') + ' · 12345678');
+    for (const [revision, expected] of [
+      ['commit-abc', 'commit-abc'],
+      ['commit-abd', 'commit-abd'],
+      ['a'.repeat(64), 'aaaaaaaa']
+    ] as const) {
+      const history = { ...file, origin: 'HISTORY', revision } as const;
+      expect(composerReferenceDescription(history)).toBe(
+        [file.path, translate('composer.quoteHistory'), expected].join(' · ')
+      );
     }
-  );
+  });
 
   it('summarizes queued attachments while preserving body and queue actions', async () => {
     const attachments = serializeComposerTag('mar_attachments', {

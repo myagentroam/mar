@@ -31,6 +31,7 @@ import type { LocalAgentExecutionMcpBinding } from '@myagentroam/agent/host';
 import type { SessionStore } from '@myagentroam/agent/session-store';
 import {
   marAgentReasoningEffortSchema,
+  projectModelQuotes,
   type MarAgentRuntimeModelConfiguration,
   type NodeEnvelope,
   type PreparedConnector
@@ -820,8 +821,10 @@ export class MarAgentManagedRunController {
       const reasoningEffort = input.effort
         ? marAgentReasoningEffortSchema.parse(input.effort)
         : undefined;
+      const modelText = input.mode === 'compact' ? input.input : projectModelQuotes(input.input);
       const runInput = {
         prompt: input.input,
+        ...(modelText === input.input ? {} : { modelText }),
         ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
         modelId: input.model.id,
         ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
@@ -874,7 +877,7 @@ export class MarAgentManagedRunController {
           const result = await session.steer({
             expectedExecutionId: handle.executionId,
             prompt: request.prompt,
-            modelText: request.modelText,
+            modelText: projectModelQuotes(request.modelText),
             clientMessageId: request.clientMessageId,
             images: request.images
           });
@@ -921,7 +924,7 @@ export class MarAgentManagedRunController {
                 expectedTitle: metadata.title,
                 models: executionModels,
                 currentModelId: input.model.id,
-                prompt: input.input,
+                prompt: modelText,
                 modelSignal,
                 usage
               });

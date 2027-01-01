@@ -120,13 +120,19 @@ describe('MAR Agent hosted conversation runtime', () => {
         })) as never,
         onEvent: () => undefined
       });
+      const quote =
+        '<mar_references><reference type="quote" id="q" source="assistant" label="Reply" messageId="msg">selected</reference></mar_references>';
+      const compact =
+        '<mar_references>\n  <reference source="assistant">selected</reference>\n</mar_references>';
       const handle = await runtime.startRun({
         conversationId: 'conversation-1',
         sessionId: 'session-1',
         clientMessageId: 'message-1',
         userPrompt:
-          'Create a report.\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n</mar_attachments>',
-        prompt: 'Create a report. /workspace/files/clip.mp4',
+          'Create a report.\n' +
+          quote +
+          '\n<mar_attachments>\n  <file name="clip.mp4" mime="video/mp4" path="mar-attachment://conversation/clip" />\n</mar_attachments>',
+        prompt: 'Create a report. /workspace/files/clip.mp4' + quote,
         attachmentIds: ['clip'],
         access: 'auto',
         modelId: 'model-1',
@@ -141,9 +147,15 @@ describe('MAR Agent hosted conversation runtime', () => {
       });
       await started;
       expect(generateTitle.mock.calls[0]![0]).toMatchObject({ prompt: 'Create a report.' });
+      expect(activeSession.run).toHaveBeenCalledWith(
+        expect.objectContaining({
+          prompt: expect.stringContaining(quote),
+          modelText: 'Create a report. /workspace/files/clip.mp4' + compact
+        })
+      );
       const steer = {
-        prompt: 'next',
-        modelText: 'next /workspace/files/clip.mp4',
+        prompt: 'next' + quote,
+        modelText: 'next /workspace/files/clip.mp4' + quote,
         clientMessageId: 'next'
       };
       await expect(
@@ -164,7 +176,10 @@ describe('MAR Agent hosted conversation runtime', () => {
       await handle.steer?.({ ...steer, effort: 'high' });
       expect(activeSession.steer).toHaveBeenCalledOnce();
       expect(activeSession.steer).toHaveBeenCalledWith(
-        expect.objectContaining({ modelText: steer.modelText })
+        expect.objectContaining({
+          prompt: steer.prompt,
+          modelText: 'next /workspace/files/clip.mp4' + compact
+        })
       );
       expect(vi.mocked(activeSession.steer).mock.calls[0]?.[0]).not.toHaveProperty('media');
       expect(handle.cancel()).toBe(true);

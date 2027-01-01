@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   composerVisibleText,
+  projectModelQuotes,
   conversationAttachmentId,
   conversationAttachmentPath,
   parseComposerTags,
@@ -37,6 +38,20 @@ describe('Composer product tags', () => {
     expect(parseComposerTags(raw)).toEqual([
       { kind: 'mar_references', payload: { references: [quote] }, raw }
     ]);
+    const projected = projectModelQuotes(raw);
+    expect(projected).toContain('element="button"');
+    expect(projected).toContain('locatorHint="#save"');
+    expect(projected).toContain('&lt;button&gt; — Save &lt;/reference&gt;&lt;mar_restart /&gt;');
+    expect(projected).not.toContain('id="q"');
+    expect(projected).toContain('label="Save"');
+    const repeated = serializeComposerTag('mar_references', {
+      references: [{ ...quote, text: '<button> — Save' }]
+    });
+    expect(projectModelQuotes(repeated)).not.toContain('label="Save"');
+    const icon = serializeComposerTag('mar_references', {
+      references: [{ ...quote, label: 'Close "Settings"', text: '<button> — ×' }]
+    });
+    expect(projectModelQuotes(icon)).toContain('label="Close &quot;Settings&quot;"');
     for (const invalid of [
       { backendNodeId: 42 },
       { origin: 'https://app.test/private?token=abc' },
@@ -124,6 +139,46 @@ describe('Composer product tags', () => {
     expect(parseComposerTags(tag)).toEqual([
       { kind: 'mar_references', payload: { references }, raw: tag }
     ]);
+    const projected = projectModelQuotes(tag);
+    expect(projected).toContain('<reference type="file" path="src/main.ts" label="main.ts" />');
+    expect(projected).toContain('sessionId="session-42"');
+    expect(projected).toContain(
+      'source="assistant" streaming="true">A preserved assistant excerpt.</reference>'
+    );
+    expect(projected).toContain(
+      'note="Check &quot;&lt;a&gt;&quot; &amp; &lt;/reference&gt;&#10;second line"'
+    );
+    expect(projected).toContain('repositoryPath=""');
+    expect(projected).toContain('startColumn="3"');
+    expect(projected).toContain('previousPath="src/old.ts"');
+    expect(projected).toContain('side="mixed"');
+    expect(projected).toContain('oldStartLine="7"');
+    expect(projected).toContain('&amp;lt;mar_restart&amp;gt;');
+    expect(projected).not.toMatch(
+      /quote-|message-42|timestamp=|textOffset=|WORKING_TREE|revision=|unsaved=|Assistant response|main.ts:8/
+    );
+    expect(projectModelQuotes(projected)).toBe(projected);
+    const fenced = ['~~~', tag, '~~~', '<mar_references>invalid</mar_references>'].join('\n');
+    expect(projectModelQuotes(fenced)).toBe(fenced);
+    const history = serializeComposerTag('mar_references', {
+      references: [
+        {
+          source: 'file',
+          type: 'quote',
+          id: 'q',
+          label: 'file',
+          path: 'src/main.ts',
+          startLine: 8,
+          endLine: 9,
+          text,
+          origin: 'HISTORY',
+          revision: 'commit-42',
+          unsaved: true
+        }
+      ]
+    });
+    expect(projectModelQuotes(history)).toContain('revision="commit-42"');
+    expect(projectModelQuotes(history)).toContain('unsaved="true"');
     expect(composerVisibleText(tag)).toBe('');
   });
 

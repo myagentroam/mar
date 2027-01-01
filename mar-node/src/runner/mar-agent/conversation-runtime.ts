@@ -8,7 +8,7 @@ import {
 } from '../../service/run-performance.js';
 import { matchesSteerConfiguration } from './execution-input.js';
 import { ConversationSandboxes, type ConversationSandbox } from './conversation-sandboxes.js';
-import { composerVisibleText } from '@myagentroam/protocol';
+import { composerVisibleText, projectModelQuotes } from '@myagentroam/protocol';
 import { ConversationApprovals } from './conversation-approvals.js';
 import { conversationAutomationTools } from './conversation-automation-tools.js';
 import { readFile } from 'node:fs/promises';
@@ -436,9 +436,10 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
       // A fence can still win while the SDK opens the session. Never yield after reservation.
       input.signal?.throwIfAborted();
       input.reserveExecution?.();
+      const modelText = projectModelQuotes(input.prompt);
       execution = session.run({
         prompt: input.userPrompt,
-        ...(input.prompt === input.userPrompt ? {} : { modelText: input.prompt }),
+        ...(modelText === input.userPrompt ? {} : { modelText }),
         clientMessageId: input.clientMessageId,
         modelId: input.modelId,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
@@ -460,7 +461,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
 
     const titlePrompt = input.attachmentIds.length
       ? composerVisibleText(input.userPrompt)
-      : input.userPrompt;
+      : projectModelQuotes(input.userPrompt);
     const titleInputCommitted = Promise.withResolvers<boolean>();
     const automaticTitle = titleInputCommitted.promise
       .then(async (committed) => {
@@ -616,7 +617,7 @@ export class MarAgentConversationRuntime implements ConversationRuntime {
         return session.steer({
           expectedExecutionId: execution.executionId,
           prompt: request.prompt,
-          modelText: request.modelText,
+          modelText: projectModelQuotes(request.modelText),
           ...(request.images ? { images: request.images } : {}),
           clientMessageId: request.clientMessageId
         });
