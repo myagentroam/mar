@@ -278,7 +278,7 @@ test('Official extensions load together in the workbench and are skipped on safe
   const { readFile } = await import('node:fs/promises');
   const auth = await owner.headers();
   const api = '/api/experimental/apps';
-  const installed = [];
+  const installed: { base: string; snapshotId: string }[] = [];
   for (const name of ['mar-theme', 'mar-bot']) {
     const response = await page.request.post(api + '?creationId=' + randomUUID(), {
       headers: { ...auth, 'content-type': 'application/zip' },
@@ -349,17 +349,50 @@ test('Official extensions load together in the workbench and are skipped on safe
     await mobile.close();
   }
   await other.close();
+  const themeRow = manager.getByRole('listitem').filter({ hasText: 'MAR Theme' });
+  await themeRow.getByRole('button', { name: 'MAR Theme', exact: true }).click();
+  const info = page.getByRole('dialog', { name: '应用详情' });
+  const settings = page.getByRole('dialog', { name: '配置', exact: true });
+  const background = page.locator('.console-shell');
+  await expect(background).toHaveCSS('background-image', /day[.]webp/);
+  const selectSkin = async (skin: string) => {
+    await info.getByRole('button', { name: '配置', exact: true }).click();
+    await settings.getByRole('combobox').click();
+    await page.getByRole('option', { name: skin, exact: true }).click();
+  };
+  await selectSkin('night');
+  await settings.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(settings).toBeHidden();
+  await expect(background).toHaveCSS('background-image', /day[.]webp/);
+  let interrupted = false;
+  for (const skin of ['night', 'day', 'newyear']) {
+    await selectSkin(skin);
+    if (skin === 'newyear') {
+      // Fail only the read after save, not the settings form or the write itself.
+      await page.route('**' + installed[0]!.base + '/settings', (route) => {
+        if (route.request().method() !== 'GET' || interrupted) return route.continue();
+        interrupted = true;
+        return route.fulfill({ status: 503 });
+      });
+    }
+    await settings.getByRole('button', { name: '保存', exact: true }).click();
+    await expect(background).toHaveCSS('background-image', new RegExp(skin + '[.]webp'));
+    await expect(page.locator('html')).toHaveCSS('color-scheme', skin === 'day' ? 'light' : 'dark');
+    await background.evaluate(async (el) => {
+      const img = new Image();
+      img.src = getComputedStyle(el).backgroundImage.slice(5, -2);
+      await img.decode();
+    });
+  }
+  expect(interrupted).toBe(true);
   await page.goto('/console?view=conversations');
   const shell = page.locator('.console-shell:not(.console-shell--gate)');
   const bot = page.locator('[data-mar-bot]');
-  for (const [mode, image] of [
-    ['dark', 'night'],
-    ['daylight', 'day']
-  ] as const) {
+  for (const mode of ['dark', 'daylight']) {
     await page.evaluate((theme) => localStorage.setItem('mar.theme', theme), mode);
     const response = page.waitForResponse((r) => r.url().includes('/api/me/usage/overview?'));
     await page.reload();
-    await expect(shell).toHaveCSS('background-image', new RegExp(image + '\\.webp'));
+    await expect(shell).toHaveCSS('background-image', /newyear[.]webp/);
     await expect(bot).toHaveCount(1);
     await shell.evaluate(async (el) => {
       const img = new Image();
@@ -367,7 +400,10 @@ test('Official extensions load together in the workbench and are skipped on safe
       await img.decode();
       await document.fonts.ready;
     });
-    await page.screenshot({ path: join(directory!, image + '.png'), animations: 'disabled' });
+    await page.screenshot({
+      path: join(directory!, 'newyear-' + mode + '.png'),
+      animations: 'disabled'
+    });
     await expect(bot.locator('button#pet')).toHaveCount(1);
     await bot.locator('button#pet').click();
     expect((await response).status()).toBe(200);
@@ -375,7 +411,7 @@ test('Official extensions load together in the workbench and are skipped on safe
     await expect(bot.locator('#inbox .stats span')).toHaveCount(6);
     await expect(bot.locator('#inbox .stats span').nth(3)).toHaveText('七天');
     await page.screenshot({
-      path: join(directory!, image + '-bubble.png'),
+      path: join(directory!, 'newyear-' + mode + '-bubble.png'),
       animations: 'disabled'
     });
     await bot.locator('button#pet').press('Escape');
@@ -605,6 +641,7 @@ test('Official extensions load together in the workbench and are skipped on safe
   await page.keyboard.press('Escape');
   await theme.getByRole('switch').click();
   await expect(theme.getByRole('switch')).not.toBeChecked();
+  await expect(background).toHaveCSS('background-image', 'none');
   await expect(theme).toBeVisible();
   await expect(bot).toHaveCount(0);
   for (const { base } of installed)
@@ -932,8 +969,7 @@ test('Workbench debugging grants share a page across navigation and reject concu
           );
           const shell = page.locator('.console-shell');
           const pet = page.locator('[data-mar-bot]');
-          if (name === 'mar-theme')
-            await expect(shell).toHaveCSS('background-image', /night[.]webp/);
+          if (name === 'mar-theme') await expect(shell).toHaveCSS('background-image', /day[.]webp/);
           else await expect(pet).toHaveCount(1);
           const files = new Map(prepareMiniAppPackage(bytes).files);
           const file = name === 'mar-theme' ? 'theme.css' : 'extension.js';

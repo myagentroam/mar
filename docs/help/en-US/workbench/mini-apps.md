@@ -1,6 +1,6 @@
 ---
 title: MAR Mini Apps
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # MAR Mini Apps
@@ -38,10 +38,6 @@ The launcher opens on **Apps**. Switch to **Extensions** to find extensions enab
 Select **… → Enter edit mode** beside the search field, then **…** on an extension icon to change settings, view extension details, or apply an available update. You can also right-click the icon. To disable or re-enable an extension, go to **Settings → My apps**.
 
 Outside edit mode, when an update is available, a badge at the top right of the icon shows the new version. Check the source and version, then select the badge and confirm. You can also update from **My apps**. Canceling or a failed activation keeps the previous selection. If it is no longer available, update or turn off the extension. Withdrawal or loss of access stops it. Standalone pages and widgets still open the latest published version.
-
-A red exclamation mark above **MAR Bot** means you have unread notifications. The blue number shows how many tasks are running. Select the exclamation mark or the robot to see the unread count and notification list. Opening the list does not mark them as read. Select an item to open its destination. Press Esc or click outside to close the list. Disabling speech bubbles hides both indicators. The robot still opens unread notifications, or shows usage when none remain.
-
-**Today** starts at midnight in your browser’s time zone. **7 days** covers the past 168 hours. The usage overview refreshes at most once every 10 minutes within a day. At midnight, the waiting period resets and the panel refreshes automatically if it’s open and visible.
 
 ## Create and update an app
 
