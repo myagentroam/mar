@@ -243,7 +243,7 @@ async function clear(): Promise<void> {
 <template>
   <section
     v-mar-loading:page="loading && !retrying"
-    class="personal-instructions settings-panel mar-settings-page mar-settings-wide"
+    class="personal-instructions settings-panel mar-settings-page"
     :aria-busy="loading"
   >
     <header>

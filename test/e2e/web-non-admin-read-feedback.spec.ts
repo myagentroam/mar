@@ -512,6 +512,12 @@ for (const width of [1280, 390]) {
       await page.getByRole('button', { name: target.label, exact: true }).click();
       const panel = page.locator(target.selector);
       await expect(panel.locator('.mar-ui-loading')).toBeVisible();
+      if (target.section === 'personal-instructions') {
+        const mask = (await panel.locator('.mar-ui-loading').boundingBox())!;
+        const surface = (await panel.boundingBox())!;
+        expect(mask.x).toBeCloseTo(surface.x, 0);
+        expect(mask.width).toBeCloseTo(surface.width, 0);
+      }
       await capture(page, info, `${target.section}-initial-loading`);
       first.resolve();
       const button = panel.getByRole('button', { name: 'Retry', exact: true });

@@ -50,7 +50,7 @@ const browserSettingsHttp = createWorkbenchHttpService({
   onUnauthenticated: () => {}
 });
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  if (path === '/api/memory' && !init?.method)
+  if (path === '/api/memory' && (init?.method ?? 'GET') === 'GET')
     return {
       systemEnabled: true,
       personalEnabled: true,

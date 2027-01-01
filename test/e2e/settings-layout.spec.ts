@@ -281,7 +281,7 @@ for (const theme of ['daylight', 'dark']) {
           await expect(divider).toHaveCSS('border-bottom-width', '1px');
           const body = panel.locator(section.body).first();
           await expect(body).toBeVisible();
-          const wide = ['usage', 'personal-instructions'].includes(section.id);
+          const wide = section.id === 'usage';
           const outerBox = (await content.boundingBox())!;
           const headerBox = (await divider.boundingBox())!;
           if (width >= 768) expect(headerBox.height).toBe(48);
@@ -441,6 +441,14 @@ for (const theme of ['daylight', 'dark']) {
             expect(logout.x + logout.width).toBeCloseTo(bodyBox.x + bodyBox.width, 0);
           }
           if (section.id === 'personal-instructions') {
+            for (const field of [
+              panel.locator('.mar-settings-page-summary'),
+              panel.getByRole('textbox')
+            ]) {
+              const bounds = (await field.boundingBox())!;
+              expect(bounds.x).toBeCloseTo(bodyBox.x, 0);
+              expect(bounds.width).toBeCloseTo(bodyBox.width, 0);
+            }
             await expect(content.getByRole('textbox')).toHaveValue(
               'Keep changes focused. Explain important decisions and verify the result.'
             );

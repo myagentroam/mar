@@ -14,7 +14,7 @@
   padding: 0 var(--settings-inset) 12px;
 }
 
-.mar-settings-page:not(.mar-settings-wide) > :not(header),
+.mar-settings-page:not(.mar-settings-wide) > :not(header, :where(.mar-ui-loading)),
 .mar-settings-page:not(.mar-settings-wide) > header > .mar-settings-page-summary {
   max-inline-size: var(--mar-page-content-max-width);
 }
