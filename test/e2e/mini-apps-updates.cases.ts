@@ -355,10 +355,12 @@ test('Official extensions load together in the workbench and are skipped on safe
   const background = page.locator('.console-shell');
   await expect(background).toHaveCSS('background-image', /day[.]webp/);
   const labels = { day: '晴空漫游', night: '星夜漫游', newyear: '新年烟花' };
-  const selectSkin = async (skin: keyof typeof labels) => {
+  const selectSkin = async (skin: keyof typeof labels, overridden = false) => {
     await info.getByRole('button', { name: '配置', exact: true }).click();
     await settings.getByRole('combobox').click();
-    await expect(page.getByRole('option')).toHaveText(Object.values(labels));
+    await expect(page.getByRole('option')).toHaveText(
+      overridden ? ['使用默认值', ...Object.values(labels)] : Object.values(labels)
+    );
     await page.getByRole('option', { name: labels[skin], exact: true }).click();
   };
   await selectSkin('night');
@@ -383,7 +385,7 @@ test('Official extensions load together in the workbench and are skipped on safe
   await expect(background).toHaveCSS('background-image', /day[.]webp/);
   let interrupted = false;
   for (const skin of ['night', 'day', 'newyear'] as const) {
-    await selectSkin(skin);
+    await selectSkin(skin, skin !== 'night');
     if (skin === 'newyear') {
       // Fail only the read after save, not the settings form or the write itself.
       await page.route('**' + installed[0]!.base + '/settings', (route) => {
@@ -401,6 +403,46 @@ test('Official extensions load together in the workbench and are skipped on safe
       await img.decode();
     });
   }
+  // A removed choice can leave an override without an effective value.
+  await page.route(
+    '**' + installed[0]!.base + '/settings',
+    async (route) => {
+      const response = await route.fetch();
+      const json = await response.json();
+      json.items = [
+        {
+          key: 'skin',
+          overridden: true,
+          configured: false,
+          value: null,
+          field: { type: 'select', label: '皮肤', options: ['使用默认值'] }
+        }
+      ];
+      await route.fulfill({ response, json });
+    },
+    { times: 1 }
+  );
+  await info.getByRole('button', { name: '配置', exact: true }).click();
+  const picker = settings.getByRole('combobox', { name: '皮肤' });
+  await picker.click();
+  await expect(page.getByRole('option', { selected: true })).toHaveCount(0);
+  await expect(page.getByRole('option')).toHaveText(['↺ 使用默认值', '使用默认值']);
+  await page.getByRole('option', { name: '↺ 使用默认值', exact: true }).click();
+  await expect(picker).toHaveText('↺ 使用默认值');
+  await expect(settings.getByRole('button', { name: '保存', exact: true })).toBeEnabled();
+  await settings.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(settings).toBeHidden();
+  await info.getByRole('button', { name: '配置', exact: true }).click();
+  await expect(picker).toHaveText(labels.newyear);
+  await expect(settings.getByText(/清除覆盖|保存后清除/)).toHaveCount(0);
+  await picker.click();
+  await page.getByRole('option', { name: '使用默认值', exact: true }).click();
+  await expect(picker).toHaveText('使用默认值');
+  await settings.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(background).toHaveCSS('background-image', /day[.]webp/);
+  await selectSkin('newyear');
+  await settings.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(background).toHaveCSS('background-image', /newyear[.]webp/);
   expect(interrupted).toBe(true);
   await page.goto('/console?view=conversations');
   const shell = page.locator('.console-shell:not(.console-shell--gate)');

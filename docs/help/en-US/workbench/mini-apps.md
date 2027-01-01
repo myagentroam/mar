@@ -23,6 +23,8 @@ When the versions differ, **My apps** shows the published version under **App** 
 
 In **My apps**, click a row or focus its name and press Enter to open **App details**. Review the published description, change the switches or select **Settings**. If the app is enabled and has a standalone page, select **Open separately** to open it in a new tab.
 
+In **Settings**, choose an option and select **Save** to apply it. To follow the default again, choose **Use default** in the same dropdown and save. **Cancel** keeps your previous selection.
+
 Select **Copy link** to save the app address. You can also right-click the app in the launcher or its pinned icon in the activity rail and select **Copy link**. Recipients must sign in and already have access. To grant access instead, see [Share a link](#share-a-link).
 
 Personal apps are enabled by default when published. Organization managers can change **Enabled by default** under **App details → Organization defaults**. Your choice overrides the organization default and survives updates. In **My apps**, open the row and select **Restore default** in **App details** to follow the organization setting again.

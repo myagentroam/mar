@@ -181,6 +181,7 @@ export const miniAppsEnUS = {
   draftSettings: 'Draft settings',
   configured: 'Configured',
   unset: 'Not set',
+  useDefault: 'Use default',
   reset: 'Clear override',
   cleared: 'Will clear on save',
   cancel: 'Cancel',

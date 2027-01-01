@@ -147,9 +147,17 @@ const path = props.defaults
   ? `${miniAppsRoot}/${props.app.appId}/defaults`
   : `${miniAppsRoot}/${props.app.appId}/settings${props.draft ? '?draft=true' : ''}`;
 const data = shallowRef<Form>(),
-  changes = reactive<Record<string, unknown>>({}),
+  changes = reactive<Record<string, unknown>>(Object.create(null)),
   loading = ref(false),
   failure = shallowRef<unknown>();
+// Select values are strings. Keep reset distinct from both app options and a missing value.
+const useDefault = false;
+function defaultLabel(field: Extract<Setting, { type: 'select' }>) {
+  const labels = new Set(field.options.map((option) => miniAppOptionLabel(field, option)));
+  let label = t('miniApps.useDefault');
+  while (labels.has(label)) label = `↺ ${label}`;
+  return label;
+}
 const localizedItems = computed(() => {
   const locale = currentLocale();
   return data.value?.items.map((item) => ({
@@ -301,6 +309,7 @@ async function save() {
       <MarFormItem
         v-for="{ key, field, configured, overridden, value } in localizedItems"
         :key="key"
+        class="setting"
         :label="field.label ?? key"
       >
         <MarSwitch
@@ -315,9 +324,11 @@ async function save() {
         />
         <MarSelect
           v-else-if="field.type === 'select'"
-          :model-value="String(changes[key] ?? value ?? '')"
-          @update:model-value="changes[key] = $event"
-          ><MarOption
+          :model-value="changes[key] === null ? useDefault : String(changes[key] ?? value ?? '')"
+          @update:model-value="changes[key] = $event === useDefault ? null : $event"
+        >
+          <MarOption v-if="overridden" :value="useDefault" :label="defaultLabel(field)" />
+          <MarOption
             v-for="option in field.options"
             :key="option"
             :label="miniAppOptionLabel(field, option)"
@@ -335,7 +346,7 @@ async function save() {
         }}</small>
         <small v-if="field.description">{{ field.description }}</small>
         <MarButton
-          v-if="overridden"
+          v-if="overridden && field.type !== 'select'"
           text
           :disabled="loading || changes[key] === null"
           @click="changes[key] = null"
@@ -370,9 +381,13 @@ async function save() {
 
 <style scoped>
 .object {
-  font-weight: 500;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-detail);
   overflow-wrap: anywhere;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+}
+.setting:last-child {
+  margin-bottom: 0;
 }
 small {
   display: block;

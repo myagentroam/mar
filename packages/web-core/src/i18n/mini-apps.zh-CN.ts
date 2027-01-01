@@ -170,6 +170,7 @@ export const miniAppsZhCN = {
   draftSettings: '草稿配置',
   configured: '已配置',
   unset: '未配置',
+  useDefault: '使用默认值',
   reset: '清除覆盖',
   cleared: '保存后清除',
   cancel: '取消',
