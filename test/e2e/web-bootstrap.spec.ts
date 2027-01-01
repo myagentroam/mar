@@ -1,3 +1,6 @@
+import { readFile } from 'node:fs/promises';
+import { startCustomThemeFixture } from './support/custom-theme-vite.js';
+import { mockConsoleApi, json } from './support/web-console-api.js';
 // @test-covers mar-web-console/index.html
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
@@ -84,3 +87,186 @@ for (const theme of ['daylight', 'dark']) {
     });
   }
 }
+
+test('cached loading color covers the initial canvas as well as the spinner surface', async ({
+  page
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('mar.extensionAccount', '1');
+    localStorage.setItem(
+      'mar.extensions.1',
+      JSON.stringify([
+        { appId: 'paint', snapshotId: 'published1', entry: 'extension.js', releaseGeneration: 1 }
+      ])
+    );
+    localStorage.setItem('mar.extensionPaint.1', 'dark:#123456:#aaccee');
+  });
+  await page.route('**/*', (route) =>
+    route.request().isNavigationRequest()
+      ? route.fulfill({ path: bootstrapFile, contentType: 'text/html' })
+      : route.abort()
+  );
+  await page.goto(bootstrapUrl);
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(18, 52, 86)', {
+    timeout: 1000
+  });
+  await page.goto(bootstrapUrl + '?extensions=off');
+  await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(26, 26, 26)');
+});
+
+// @test-covers packages/web-core/src/service/mini-apps/extension-host.ts
+// @test-covers packages/web-core/src/App.vue
+test('Workbench waits for script-owned styles and resumes before identity without duplicate activation', async ({
+  page
+}) => {
+  const fixture = await startCustomThemeFixture('test/e2e/support/new-session-group.html');
+  const url = new URL('/console', fixture.url).href;
+  const html = (await readFile(bootstrapFile, 'utf8')).replace(
+    '/src/main.ts',
+    '/packages/web-core/test/e2e/new-session-group-app.ts'
+  );
+  const release = {
+    appId: 'paint',
+    snapshotId: 'published1',
+    entry: 'extension.js',
+    releaseGeneration: 1
+  };
+  const manifest = { name: 'Paint', version: '1.0.0', extension: { entry: release.entry } };
+  let unblock!: () => void;
+  let gate = Promise.resolve();
+  let requests = 0;
+  let confirm: (() => void) | undefined;
+  try {
+    await mockConsoleApi(page, 'MANAGED', ['history.read'], []);
+    await page.route('**/api/auth/me', (route) =>
+      json(route, { authenticated: true, userId: 1, username: 'admin', isAdmin: true })
+    );
+    await page.route('**/console*', (route) =>
+      route.request().isNavigationRequest()
+        ? route.fulfill({ body: html, contentType: 'text/html' })
+        : route.fallback()
+    );
+    await page.addInitScript(
+      (r) => localStorage.setItem('mar.extensions.1', JSON.stringify([r])),
+      release
+    );
+    await page.route('**/api/experimental/apps', (route) =>
+      json(route, {
+        items: [
+          {
+            ...release,
+            organizationId: null,
+            publishedSnapshotId: release.snapshotId,
+            draft: manifest,
+            published: manifest
+          }
+        ]
+      })
+    );
+    await page.route('**/extensions/1/published1/published/extension.js*', (route) =>
+      route.fulfill({
+        contentType: 'text/javascript',
+        body: `export default async function(){
+      await fetch('/paint-settings');
+      const node = document.createElement('style');
+      node.textContent='html.console-ui:root { --mar-ui-bg-page: #123456; --mar-ui-control-primary-bg: #aaccee; }';
+      document.head.append(node);
+      return () => node.remove();
+    }`
+      })
+    );
+    await page.route('**/paint-settings', async (route) => {
+      requests++;
+      await gate;
+      await route.fulfill({ body: 'ok' });
+    });
+    const root = page.locator('html');
+    const splash = page.locator('#mar-bootstrap');
+    await page.goto(url);
+    await expect.poll(() => requests).toBe(1);
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect(splash).toHaveCount(0);
+    gate = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+
+    const identity = new Promise<void>((resolve) => {
+      confirm = resolve;
+    });
+    await page.route('**/api/auth/me', async (route) => {
+      await identity;
+      await route.fallback();
+    });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(() => requests).toBe(2);
+    await expect(root).toHaveAttribute('data-mar-palette', 'pending', { timeout: 1000 });
+    await expect(splash).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await expect(page.locator('.mar-bootstrap__trace')).toHaveCSS('color', 'rgb(170, 204, 238)');
+    await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#123456');
+    confirm!();
+    unblock();
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect(splash).toHaveCount(0);
+    expect(requests).toBe(2);
+    await expect(root).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await page.route('**/api/experimental/apps', (route) => json(route, { items: [] }), {
+      times: 1
+    });
+    await page.reload();
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('mar.extensions.1')))
+      .toBeNull();
+    await expect(root).not.toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    const beforeSafe = requests;
+    await page.goto(url + '?extensions=off');
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect(splash).toHaveCount(0);
+    expect(requests).toBe(beforeSafe);
+    // A failed speculative activation can retry after directory verification, not on identity alone.
+    let attempts = 0;
+    let allowIdentity!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      allowIdentity = resolve;
+    });
+    confirm = allowIdentity;
+    await page.route('**/api/auth/me', async (r) => {
+      await blocked;
+      await r.fallback();
+    });
+    await page.route('**/extensions/1/published1/published/extension.js*', (r) =>
+      r.fulfill({
+        contentType: 'text/javascript',
+        body: `export default function({signal}){
+          window.attempts = (window.attempts ?? 0) + 1;
+          signal.addEventListener('abort',()=>{void fetch('/failed-activation')});
+          throw Error('failed');
+        }`
+      })
+    );
+    await page.route('**/failed-activation', (r) => {
+      attempts++;
+      return r.fulfill({ body: 'failed' });
+    });
+    await page.goto(url);
+    await expect.poll(() => attempts).toBe(1);
+    allowIdentity();
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('mar.extensionPaint.1')))
+      .toBeNull();
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect(splash).toHaveCount(0);
+    await expect(root).not.toHaveCSS('background-color', 'rgb(18, 52, 86)');
+    await expect.poll(() => attempts).toBe(2);
+    expect(await page.evaluate(() => Reflect.get(window, 'attempts'))).toBe(2);
+    await page.route('**/extensions/1/published1/published/extension.js*', (r) => r.abort());
+    await page.goto(url);
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    await expect(splash).toHaveCount(0);
+    await expect(root).not.toHaveCSS('background-color', 'rgb(18, 52, 86)');
+  } finally {
+    confirm?.();
+    unblock?.();
+    await fixture.close();
+  }
+});

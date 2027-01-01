@@ -1,3 +1,5 @@
+import { shallowRef } from 'vue';
+import { createExtensionHost } from '../../src/service/mini-apps/extension-host.js';
 import { apiErrorFromResponse } from '../../src/util/api-error.js';
 import { createExtensionCatalog } from '../../src/service/mini-apps/extension-catalog.js';
 import { vi } from 'vitest';
@@ -143,7 +145,12 @@ it('isolates browser consent and revokes it after an unseen A to B to A release'
     local.bind('one');
     expect(local.enabled(a)).toBe(true);
     const old = local.baseline();
+    // Safe launch can change the selection without a running paint observer.
+    store.set('mar.extensionPaint.one', 'dark:#123456:#aaccee');
+    store.set('mar.extensionPaint.two', 'dark:#332211:#cccccc');
     local.set(a, false);
+    expect(store.has('mar.extensionPaint.one')).toBe(false);
+    expect(store.has('mar.extensionPaint.two')).toBe(true);
     local.sync([a], old);
     expect(refresh).toHaveBeenCalledOnce();
     expect(local.enabled(a)).toBe(false);
@@ -383,4 +390,78 @@ it('restores import destinations after background denial even with no visible ap
   expect(catalog.error.value).toBeUndefined();
   expect(catalog.destinationsReady.value).toBe(true);
   expect(catalog.managed.value).toEqual([7]);
+});
+
+it('reuses only the starting selection and drops resumed entries on revocation, storage changes and account changes', () => {
+  const store = new Map<string, string>();
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null });
+  try {
+    const local = createExtensionCatalog(vi.fn());
+    const target = {
+      appId: 'app',
+      entry: 'theme.js',
+      snapshotId: 'snapshot',
+      releaseGeneration: 2
+    };
+    store.set(
+      'mar.extensions.1',
+      JSON.stringify([target, { ...target, entry: '../bad.js', appId: 'bad' }])
+    );
+    local.bind('1', true);
+    expect(local.targets.value).toEqual([target]);
+    local.bind('1');
+    expect(local.targets.value).toEqual([target]);
+    local.restrict(new Map());
+    expect(local.targets.value).toEqual([]);
+    local.bind('1', true);
+    store.set('mar.extensions.1', JSON.stringify([{ ...target, snapshotId: 'replacement' }]));
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: 'mar.extensions.1' }));
+    expect(local.targets.value).toEqual([]);
+    local.bind('1', true);
+    local.bind('2');
+    expect(local.targets.value).toEqual([]);
+    local.bind('1');
+    expect(local.targets.value).toEqual([]);
+    local.bind('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('retries a late resume failure once for the confirmed release but never after withdrawal', async () => {
+  const links: HTMLLinkElement[] = [];
+  vi.stubGlobal('document', {
+    createElement: () => ({ remove: vi.fn() }),
+    head: { insertBefore: (link: HTMLLinkElement) => links.push(link) }
+  });
+  const catalog = createMiniAppCatalogService({ request: vi.fn() });
+  const host = createExtensionHost(shallowRef({}), vi.fn(), catalog);
+  const release = { appId: 'paint', snapshotId: 'snapshot', entry: 'theme.css' };
+  const resume = new Map([['paint', { ...release, resumeGeneration: 1 }]]);
+  const verified = new Map([['paint', release]]);
+  try {
+    host.align('1', resume);
+    const early = host.instance('paint')!;
+    host.align('1', verified);
+    expect(links).toHaveLength(1);
+    links[0]!.onerror!(new Event('error'));
+    await expect(early.ready).rejects.toThrow('STYLESHEET_LOAD_FAILED');
+    expect(links).toHaveLength(2);
+    expect(links[1]!.href).toMatch(/published\/theme.css$/);
+    links[1]!.onload!(new Event('load'));
+    await host.instance('paint')!.ready;
+    expect(host.status.value.get('paint')).toBe('active');
+    host.clear();
+    host.align('1', resume);
+    const pending = host.instance('paint')!;
+    host.align('1', verified);
+    host.align('1', new Map());
+    await expect(pending.ready).rejects.toMatchObject({ name: 'AbortError' });
+    expect(links).toHaveLength(3);
+    expect(host.instance('paint')).toBeUndefined();
+  } finally {
+    host.clear();
+    vi.unstubAllGlobals();
+  }
 });

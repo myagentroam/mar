@@ -109,16 +109,23 @@ export function registerExtensionRoutes(
   });
   async function authorize(
     actor: Actor,
-    { account, appId, snapshot, instance }: z.infer<typeof identity>
+    { account, appId, snapshot, instance }: z.infer<typeof identity>,
+    resume?: { generation: string; entry: string }
   ) {
     if (account !== String(actor.userId)) return false;
     if (instance === 'published') {
       const row = await ctx.access.require(ctx.pool, actor.userId, appId, 'use');
+      if (!row.published_id) return false;
+      if (row.published_id === snapshot) {
+        if (resume && resume.generation !== String(row.release_generation)) return false;
+        return snapshots.hasExtension(appId, snapshot, resume?.entry);
+      }
+      const retained = await snapshots.retainedExtension(appId, snapshot);
       return (
-        !!row.published_id &&
-        (row.published_id === snapshot
-          ? snapshots.hasExtension(appId, snapshot)
-          : !!(await snapshots.retainedExtension(appId, snapshot)))
+        !!retained &&
+        (!resume ||
+          (resume.generation === String(retained.releaseGeneration) &&
+            resume.entry === retained.entry))
       );
     }
     const t = refs.get(instance);
@@ -168,10 +175,20 @@ export function registerExtensionRoutes(
       const { snapshot, instance } = target;
       const file = htmlPreviewResourcePath(target['*']);
       if (!file || target.account !== String(actor.userId)) return reply.code(404).send();
-      if (!(await authorize(actor, target))) return reply.code(403).send();
+      // A resumed entry doubles as the normal resource request. Never let a cached
+      // response from an earlier login authorize execution in a different one.
+      const { resume } = z.object({ resume: z.string().optional() }).parse(req.query);
+      if (
+        !(await authorize(
+          actor,
+          target,
+          resume === undefined ? undefined : { generation: resume, entry: file }
+        ))
+      )
+        return reply.code(403).send();
       const data = await snapshots.file(snapshot, file);
       if (!data) return reply.code(404).send();
-      if (instance === 'published')
+      if (instance === 'published' && resume === undefined)
         reply.header('cache-control', 'private, max-age=31536000, immutable');
       return reply.type(resourceContentType(file)).send(data);
     }

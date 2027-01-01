@@ -2,7 +2,8 @@ import { onBeforeUnmount, shallowRef, watch, type Ref } from 'vue';
 import { notifyPaletteChange, themePreferenceService } from '../theme-preference-service.js';
 import type { ScopedHttpService } from '../scoped-http-service.js';
 import { createMiniAppCatalogService } from './mini-app-catalog-service.js';
-import { createExtensionHost, useInitialPalette } from './extension-host.js';
+import { createExtensionHost } from './extension-host.js';
+import { useInitialPalette } from './extension-startup.js';
 import { extensionsOff } from './workbench-extensions.js';
 
 /** File windows share verified published styles, never workbench scripts or tab-local previews. */

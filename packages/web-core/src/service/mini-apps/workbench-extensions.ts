@@ -1,3 +1,4 @@
+import { useInitialPalette, rememberExtensionPaint } from './extension-startup.js';
 import type { LocalRelease } from './extension-catalog.js';
 import {
   computed,
@@ -37,7 +38,8 @@ export function installExtensions(
   account: Ref<string>,
   connection: () => string | undefined,
   state: Ref<WorkbenchState>,
-  paletteChanged: () => void
+  paletteChanged: () => void,
+  identityReady?: Ref<boolean>
 ) {
   const host = createExtensionHost(state, paletteChanged, catalog);
   const active = new Map<string, Preview>(),
@@ -45,15 +47,20 @@ export function installExtensions(
   const updates = new Map<string, LocalRelease>();
   const previews = shallowRef<Preview[]>([]);
   const safe = extensionsOff;
+  let scope = '';
   const available = computed(() => !safe && !!account.value && !!connection());
   function publish() {
     previews.value = [...new Map([...active, ...pending]).values()];
   }
   function align() {
-    const scope = account.value;
     if (!scope || safe) return;
     const wanted = new Map<string, ExtensionTarget>(
-      catalog.extensions.targets.value.map((a) => [a.appId, a])
+      catalog.extensions.targets.value.map((a) => [
+        a.appId,
+        catalog.extensions.resumed.value.length
+          ? { ...a, resumeGeneration: a.releaseGeneration }
+          : a
+      ])
     );
     updates.forEach((t, id) => {
       if (
@@ -260,13 +267,52 @@ export function installExtensions(
       }
     }
   }
-  function reset(scope: string) {
+  function reset(next: string) {
+    scope = next;
     remove(() => true, false);
     updates.clear();
     host.clear();
-    catalog.bind(scope);
+    catalog.bind(next);
   }
-  watch(account, reset, { immediate: true, flush: 'sync' });
+  if (identityReady) {
+    // Start the previous browser selection alongside identity restoration. The entry
+    // request itself carries the account and generation; no second catalog or host.
+    if (!safe && !identityReady.value) {
+      try {
+        scope = localStorage.getItem('mar.extensionAccount') ?? '';
+      } catch {
+        /* No continuity hint. */
+      }
+      if (/^[1-9]\d*$/.test(scope)) catalog.extensions.bind(scope, true);
+      else scope = '';
+    }
+    watch(
+      [account, identityReady],
+      ([next, ready]) => {
+        if (!ready) return;
+        if (next && next === scope) catalog.bind(next);
+        else reset(next);
+        if (!safe) {
+          try {
+            if (next) localStorage.setItem('mar.extensionAccount', next);
+            else localStorage.removeItem('mar.extensionAccount');
+          } catch {
+            /* Browsers can disable storage. */
+          }
+        }
+      },
+      { immediate: true, flush: 'sync' }
+    );
+
+    if (!safe)
+      rememberExtensionPaint(
+        account,
+        catalog,
+        host,
+        () => !!previews.value.length || !!updates.size
+      );
+    useInitialPalette(account, catalog, host.status, safe, identityReady, true);
+  } else watch(account, reset, { immediate: true, flush: 'sync' });
   watch(connection, () => remove(() => true), { flush: 'sync' });
   watch(catalog.extensions.targets, align, { immediate: true });
   watch(catalog.apps, (apps) => {

@@ -1,45 +1,20 @@
-import { shallowRef, watch, watchPostEffect, type Ref } from 'vue';
+import { shallowRef, watch, type Ref } from 'vue';
 import { extensionStore } from './mini-app-store-client.js';
 import type { createMiniAppCatalogService } from './mini-app-catalog-service.js';
 import { miniAppsRoot } from './mini-app-runtime-client.js';
-
-/** Initial paint only. Consent never mounts a stylesheet before directory verification. */
-export function useInitialPalette(
-  account: Ref<string>,
-  catalog: ReturnType<typeof createMiniAppCatalogService>,
-  status: ReturnType<typeof createExtensionHost>['status'],
-  disabled: boolean,
-  identityReady?: Ref<boolean>
-) {
-  const root = document.documentElement;
-  if (root.dataset.marPalette !== 'pending') return;
-  const stop = watchPostEffect(() => {
-    if (!account.value && !identityReady?.value) return;
-    if (!disabled && account.value) {
-      const styles = catalog.extensions.selected.value.filter((t) => /\.css$/i.test(t.entry));
-      if (
-        styles.some((t) => {
-          const stage = status.value.get(t.appId);
-          return stage === 'loading' || (!stage && catalog.loading.value);
-        })
-      )
-        return;
-    }
-    root.dataset.marPalette = 'ready';
-    stop();
-  });
-}
 
 export interface ExtensionTarget {
   appId: string;
   snapshotId: string;
   entry: string;
+  resumeGeneration?: number;
   instanceId?: string;
   source?: 'card' | 'agent';
 }
 export type WorkbenchState = Readonly<Record<string, string | number | boolean | null>>;
 interface Instance {
   target: ExtensionTarget;
+  confirmed?: ExtensionTarget;
   stage: 'stylesheet' | 'import' | 'activate';
   abort: AbortController;
   link?: HTMLLinkElement;
@@ -79,24 +54,24 @@ export function createExtensionHost(
     update(id);
     i.abort.abort();
     dispose(i.dispose);
-    if (i.link) {
-      i.link.remove();
-      paletteChanged();
-    }
+    i.link?.remove();
+    if (i.link || i.target.resumeGeneration !== undefined) paletteChanged();
   }
   async function mount(i: Instance, accountScope: string) {
     const { entry, appId, snapshotId, instanceId } = i.target;
     const signal = i.abort.signal;
     const path = entry.split('/').map(encodeURIComponent).join('/');
-    const url = [
-      miniAppsRoot,
-      appId,
-      'extensions',
-      accountScope,
-      snapshotId,
-      instanceId ?? 'published',
-      path
-    ].join('/');
+    const url =
+      [
+        miniAppsRoot,
+        appId,
+        'extensions',
+        accountScope,
+        snapshotId,
+        instanceId ?? 'published',
+        path
+      ].join('/') +
+      (i.target.resumeGeneration === undefined ? '' : '?resume=' + i.target.resumeGeneration);
     if (/\.css$/i.test(entry)) {
       const link = document.createElement('link');
       i.link = link;
@@ -148,37 +123,53 @@ export function createExtensionHost(
       else i.dispose = cleanup;
     }
   }
+  function start(account: string, target: ExtensionTarget) {
+    const id = target.appId;
+    failures.delete(id);
+    const i: Instance = {
+      target,
+      stage: target.entry.toLowerCase().endsWith('.css') ? 'stylesheet' : 'import',
+      abort: new AbortController(),
+      ready: Promise.resolve()
+    };
+    running.set(id, i);
+    update(id, 'loading');
+    i.ready = mount(i, account).then(
+      () => {
+        if (running.get(id) === i) {
+          update(id, 'active');
+          // A resumed script can finish before the account exposes workbench services.
+          if (!i.link && target.resumeGeneration !== undefined) paletteChanged();
+        } else throw new DOMException('Cancelled', 'AbortError');
+      },
+      (e) => {
+        if (running.get(id) === i) {
+          failures.set(id, { target, stage: i.stage });
+          release(i);
+          // The directory can confirm this target before its early request settles.
+          // A replacement or withdrawal has already removed the instance above.
+          if (i.confirmed) start(account, i.confirmed);
+          else update(id, 'failed');
+        }
+        throw e;
+      }
+    );
+    void i.ready.catch(() => {});
+  }
   function align(account: string, targets: Map<string, ExtensionTarget>) {
     for (const [id, i] of running) {
       const next = targets.get(id);
       if (!next || !sameTarget(i.target, next)) release(i);
+      else if (i.target.resumeGeneration !== undefined && next.resumeGeneration === undefined)
+        i.confirmed = next;
     }
     for (const [id, target] of targets) {
       if (running.has(id)) continue;
-      failures.delete(id);
-      const i: Instance = {
-        target,
-        stage: target.entry.toLowerCase().endsWith('.css') ? 'stylesheet' : 'import',
-        abort: new AbortController(),
-        ready: Promise.resolve()
-      };
-      running.set(id, i);
-      update(id, 'loading');
-      i.ready = mount(i, account).then(
-        () => {
-          if (running.get(id) === i) update(id, 'active');
-          else throw new DOMException('Cancelled', 'AbortError');
-        },
-        (e) => {
-          if (running.get(id) === i) {
-            failures.set(id, { target, stage: i.stage });
-            release(i);
-            update(id, 'failed');
-          }
-          throw e;
-        }
-      );
-      void i.ready.catch(() => {});
+      // Identity restoration rebinds the same local selection. Only retry a failed
+      // early mount once the directory has confirmed it, not on each rebind.
+      const failed = failures.get(id)?.target;
+      if (target.resumeGeneration !== undefined && failed && sameTarget(failed, target)) continue;
+      start(account, target);
     }
     for (const id of status.value.keys())
       if (!targets.has(id)) {

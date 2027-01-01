@@ -62,7 +62,8 @@ provide(
 );
 
 function revealApplication(): void {
-  document.getElementById('mar-bootstrap')?.remove();
+  const splash = document.getElementById('mar-bootstrap');
+  if (splash && !splash.hasAttribute('data-await-palette')) splash.remove();
 }
 
 let disconnectFocusIndication: () => void;

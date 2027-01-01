@@ -11,6 +11,7 @@ export function notifyPaletteChange() {
     queued = false;
     paletteRevision.value++;
     if (typeof document === 'undefined') return;
+    if (document.querySelector?.('#mar-bootstrap[data-await-palette]')) return;
     document
       .querySelector?.('meta[name="theme-color"]')
       ?.setAttribute(

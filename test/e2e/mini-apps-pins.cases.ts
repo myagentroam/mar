@@ -1171,7 +1171,7 @@ test('A browser extension remains available when its standalone app is disabled'
     publishedSnapshotId: randomUUID()
   };
   await page.route('**' + root, (route) => route.fulfill({ json: { items: [app] } }));
-  await page.route('**/extensions/**/theme.css', (route) =>
+  await page.route('**/extensions/**/theme.css*', (route) =>
     route.fulfill({ contentType: 'text/css', body: ':root{--mixed-active:yes}' })
   );
   await page.goto(owner.origin + '/console?view=management&management=mini-apps');
@@ -1215,6 +1215,7 @@ test('A browser extension remains available when its standalone app is disabled'
   const mixedTile = launcher.locator('.mini-app-tile').filter({ hasText: 'Mixed' });
   const extensions = launcher.getByRole('radio', { name: '扩展', exact: true });
   await openLauncher();
+  await expect.poll(style).toBe('yes');
   await expect(mixedTile).toHaveCount(0);
   await extensions.check();
   await expect(mixedTile).toHaveText('Mixed');

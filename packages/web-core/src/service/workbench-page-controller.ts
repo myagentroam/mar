@@ -1,5 +1,4 @@
 import { installAppShortcuts } from './mini-apps/app-shortcuts.js';
-import { useInitialPalette } from './mini-apps/extension-host.js';
 import { useStandaloneFileTheme } from './mini-apps/standalone-file-theme.js';
 import { workspaceHtmlSite } from './html-preview-site.js';
 import { installOperator, type OperatorChoice } from './operator/workbench-operator.js';
@@ -2778,10 +2777,9 @@ export function createWorkbenchPageController<
           ? (conversationWorkspace.selectedConversationId.value ?? null)
           : null
     })),
-    notifyPaletteChange
+    notifyPaletteChange,
+    standaloneFileMode.value ? undefined : adminLoaded
   );
-  if (!standaloneFileMode.value)
-    useInitialPalette(extensionAccount, miniApps, extensions.status, extensions.safe, adminLoaded);
   // Visibility scopes only the grant prompt, never the lifetime of page control.
   const operatorMenuChoices = computed<OperatorChoice[]>(() => {
     const list: OperatorChoice[] = [];

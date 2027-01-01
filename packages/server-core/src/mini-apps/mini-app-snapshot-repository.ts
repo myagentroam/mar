@@ -193,8 +193,9 @@ export class MiniAppSnapshotRepository {
   }
   // The live pointer is the current release. Only superseded, uninterrupted extension
   // publications carry a generation; drafts and withdrawn releases never qualify.
-  async hasExtension(appId: string, snapshot: string) {
-    return !!(await readMiniAppManifest(this.pool, appId, snapshot)).extension;
+  async hasExtension(appId: string, snapshot: string, entry?: string) {
+    const extension = (await readMiniAppManifest(this.pool, appId, snapshot)).extension;
+    return !!extension && (entry === undefined || extension.entry === entry);
   }
   async retainedExtension(appId: string, snapshot: string) {
     const [rows] = await this.pool.execute<RowDataPacket[]>(

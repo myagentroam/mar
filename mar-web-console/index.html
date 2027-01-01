@@ -12,8 +12,33 @@
       {
         const root = document.documentElement;
         let scheme = 'dark';
+        let page;
         try {
           if (localStorage.getItem('mar.theme') === 'daylight') scheme = 'daylight';
+          // A color hint paints only the loading surface. Never replay CSS or scripts here.
+          const query = new URLSearchParams(location.search);
+          if (
+            ['/', '/console', '/console/', '/index.html'].includes(location.pathname) &&
+            query.get('extensions') !== 'off' &&
+            !['standaloneFile', 'remoteDesktop', 'fencePreview'].some(
+              (key) => query.get(key) === '1'
+            )
+          ) {
+            const account = localStorage.getItem('mar.extensionAccount');
+            const hint = account && localStorage.getItem('mar.extensionPaint.' + account);
+            if (
+              hint &&
+              localStorage.getItem('mar.extensions.' + account) &&
+              /^(dark|daylight):#[a-f0-9]{6}:#[a-f0-9]{6}$/i.test(hint)
+            ) {
+              const [mode, background, accent] = hint.split(':');
+              if (mode === scheme) {
+                page = background;
+                root.style.setProperty('--mar-start-page', page);
+                root.style.setProperty('--mar-start-accent', accent);
+              }
+            }
+          }
         } catch {
           // Missing, blocked, or invalid storage leaves the built-in defaults in place.
         }
@@ -22,7 +47,7 @@
           root.classList.add('dark');
         }
         document.querySelector('meta[name="theme-color"]').content =
-          scheme === 'daylight' ? '#f8fbff' : '#1a1a1a';
+          page ?? (scheme === 'daylight' ? '#f8fbff' : '#1a1a1a');
       }
     </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -35,14 +60,15 @@
     <style>
       html:not(.console-ui) {
         color-scheme: light;
-        background: #f8fbff;
+        background: var(--mar-start-page, #f8fbff);
       }
 
       html:not(.console-ui)[data-theme='dark'] {
         /* The external palette defaults to light until the console mounts. */
         --mar-bg-page: #1a1a1a;
+        --mar-control-primary-bg: #1789fc;
         color-scheme: dark;
-        background: var(--mar-bg-page);
+        background: var(--mar-start-page, var(--mar-bg-page));
       }
 
       .mar-bootstrap {
@@ -50,7 +76,7 @@
         inset: 0;
         display: grid;
         place-items: center;
-        background: var(--mar-bg-page, #f8fbff);
+        background: var(--mar-start-page, var(--mar-bg-page, #f8fbff));
         opacity: 1;
         z-index: 9999;
       }
@@ -68,7 +94,7 @@
         inset: 0;
         width: 1.25rem;
         height: 1.25rem;
-        color: var(--mar-control-primary-bg, #0057db);
+        color: var(--mar-start-accent, var(--mar-control-primary-bg, #0057db));
         box-sizing: border-box;
         border: 2px solid currentColor;
         border-inline-end-color: transparent;
@@ -80,14 +106,6 @@
         to {
           transform: rotate(360deg);
         }
-      }
-
-      html[data-theme='dark'] .mar-bootstrap {
-        background: var(--mar-bg-page, #1a1a1a);
-      }
-
-      html[data-theme='dark'] .mar-bootstrap__trace {
-        color: var(--mar-control-primary-bg, #1789fc);
       }
 
       @media (prefers-reduced-motion: reduce) {

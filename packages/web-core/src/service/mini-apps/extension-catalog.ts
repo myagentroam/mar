@@ -5,6 +5,7 @@ import type { MiniAppSummary } from './mini-app-catalog-service.js';
 export type LocalRelease = Pick<ExtensionTarget, 'appId' | 'snapshotId' | 'entry'> & {
   releaseGeneration: number;
 };
+export const extensionPaintKey = (account: string) => 'mar.extensionPaint.' + account;
 function matches(t: LocalRelease, a: MiniAppSummary) {
   if (t.appId !== a.appId || !a.published?.extension) return false;
   if (t.snapshotId === a.publishedSnapshotId)
@@ -32,10 +33,22 @@ export function publishedExtension(app: MiniAppSummary): LocalRelease {
 export function createExtensionCatalog(refresh: () => void) {
   const selected = shallowRef<LocalRelease[]>([]);
   const directory = shallowRef<MiniAppSummary[]>([]);
+  const resumed = shallowRef<LocalRelease[]>([]);
   const targets = computed(() =>
-    selected.value.filter((t) => directory.value.some((a) => matches(t, a)))
+    selected.value.filter(
+      (t) =>
+        directory.value.some((a) => matches(t, a)) ||
+        resumed.value.some(
+          (r) =>
+            r.appId === t.appId &&
+            r.snapshotId === t.snapshotId &&
+            r.releaseGeneration === t.releaseGeneration &&
+            r.entry === t.entry
+        )
+    )
   );
-  let key = '';
+  let key = '',
+    paintKey = '';
   function baseline() {
     try {
       return key ? localStorage.getItem(key) : null;
@@ -71,6 +84,12 @@ export function createExtensionCatalog(refresh: () => void) {
     if (!key) throw Error('NO_ACCOUNT');
     if (next.length) localStorage.setItem(key, JSON.stringify(next));
     else localStorage.removeItem(key);
+    // Safe launch has no palette observer to retire the previous selection's colors.
+    try {
+      localStorage.removeItem(paintKey);
+    } catch {
+      /* A missing color hint must not affect the saved selection. */
+    }
   }
   function changed(e: StorageEvent) {
     if (e.key === key || e.key === null) {
@@ -78,11 +97,23 @@ export function createExtensionCatalog(refresh: () => void) {
       refresh();
     }
   }
-  function bind(account: string) {
+  function bind(account: string, resume = false) {
     window.removeEventListener('storage', changed);
     directory.value = [];
-    key = account ? 'mar.extensions.' + account : '';
+    const next = account ? 'mar.extensions.' + account : '';
+    if (key !== next) resumed.value = [];
+    key = next;
+    paintKey = extensionPaintKey(account);
     selected.value = read();
+    // Resumed paths have not yet been compared with the live directory. Keep
+    // them inside the account's published resource route even for damaged storage.
+    if (resume)
+      resumed.value = selected.value.filter(
+        (t) =>
+          /^[a-z0-9-]+$/i.test(t.appId) &&
+          /^[a-z0-9-]+$/i.test(t.snapshotId) &&
+          t.entry.split('/').every((part) => part && part !== '.' && part !== '..')
+      );
     if (key) window.addEventListener('storage', changed);
   }
   function sync(items: MiniAppSummary[], start: string | null) {
@@ -91,6 +122,7 @@ export function createExtensionCatalog(refresh: () => void) {
       refresh();
       return;
     }
+    resumed.value = [];
     directory.value = items;
     const stored = read();
     const next = stored.filter((t) =>
@@ -122,6 +154,7 @@ export function createExtensionCatalog(refresh: () => void) {
   return {
     bind,
     baseline,
+    resumed,
     targets,
     restrict(visible: ReadonlyMap<string, MiniAppSummary>) {
       const revoked = targets.value.filter((target) => {
@@ -131,8 +164,11 @@ export function createExtensionCatalog(refresh: () => void) {
           (next.publishedSnapshotId === target.snapshotId && !matches(target, next))
         );
       });
-      if (revoked.length)
-        directory.value = directory.value.filter((a) => !revoked.some((t) => t.appId === a.appId));
+      if (revoked.length) {
+        const keep = (a: { appId: string }) => !revoked.some((t) => t.appId === a.appId);
+        directory.value = directory.value.filter(keep);
+        resumed.value = resumed.value.filter(keep);
+      }
     },
     selected,
     sync,
