@@ -650,6 +650,42 @@ test('Performance diagnostics copy uses a compact independent hover surface', as
     });
   }
 });
+test('Diagnostic copy delegates once and falls back to a single web report if the host fails', async ({
+  page
+}) => {
+  await page.goto(`${fixture.url}visual-alignment.html?performance=1`);
+  await page.evaluate(() => {
+    const record = (key: string, text: string) => sessionStorage.setItem(key, text);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => record('pageReport', text) }
+    });
+    Object.defineProperty(window, 'marDesktop', {
+      value: {
+        version: 1,
+        platform: 'win32',
+        overlay() {},
+        appearance() {},
+        copyPerformanceReport: async (text: string) => {
+          if (sessionStorage.getItem('hostReport')) throw new Error('unavailable');
+          record('hostReport', text);
+          return true;
+        }
+      }
+    });
+  });
+  await page.locator('.web-performance-indicator').click();
+  const copy = page.locator('.web-performance-panel [data-performance-copy]');
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => !!sessionStorage.getItem('hostReport'))).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('pageReport'))).toBeNull();
+  await copy.press('Enter');
+  await expect.poll(() => page.evaluate(() => !!sessionStorage.getItem('pageReport'))).toBe(true);
+  for (const key of ['hostReport', 'pageReport']) {
+    const data = await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key)!), key);
+    expect(data.snapshot).toBeDefined();
+    expect(data.desktop).toBeUndefined();
+  }
+});
 test('Performance popup stays beside the trigger near the viewport edge', async ({
   page
 }, testInfo) => {

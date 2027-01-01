@@ -88,6 +88,53 @@ describe('Long Task diagnostic indicator', () => {
   });
 });
 
+it.each([
+  ['zh-CN', '1 次 · 最长 137.8 ms', '232 ms · 等待呈现 228.8 ms'],
+  ['en-US', '1 · longest 137.8 ms', '232 ms · 228.8 ms to present']
+] as const)('shows a recent rendering delay in %s', (locale, frame, wait) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(1000);
+  vi.stubGlobal('document', {
+    hidden: false,
+    documentElement: { lang: locale },
+    getElementsByTagName: () => [],
+    querySelectorAll: () => []
+  });
+  localePreferenceService().setLocale(locale);
+  const observer = installPerformanceObserver({
+    supportedEntryTypes: ['event', 'long-animation-frame']
+  });
+  const diagnostics = createWebPerformanceDiagnostics({ now: Date.now });
+  diagnostics.start();
+  diagnostics.setConnectionState('connected');
+  vi.advanceTimersByTime(6000);
+  observer.callbacks.get('long-animation-frame')?.([
+    { startTime: 6501, duration: 137.8 } as PerformanceEntry
+  ]);
+  observer.callbacks.get('event')?.([
+    {
+      startTime: 6500,
+      duration: 232,
+      interactionId: 7,
+      processingStart: 6502.4,
+      processingEnd: 6503.2,
+      name: 'pointerdown'
+    } as unknown as PerformanceEntry
+  ]);
+  diagnostics.refresh();
+  const view = renderComponent(WebPerformanceIndicator, { diagnostics });
+  try {
+    expect(textContent(view.root)).toContain(frame);
+    expect(textContent(view.root)).toContain(wait);
+    expect(textContent(view.root)).toContain(
+      i18n.global.t('performanceDiagnostics.health.warning')
+    );
+  } finally {
+    view.unmount();
+    diagnostics.dispose();
+  }
+});
+
 describe('Live diagnostic content length', () => {
   it.each([
     ['en-US', 115, 'content length 115/s'],

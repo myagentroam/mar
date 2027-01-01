@@ -409,54 +409,7 @@ export const zhCN = {
     available: workbenchPageZhCN.webUpdate.available,
     checkFailed: workbenchPageZhCN.webUpdate.checkFailed
   },
-  performanceDiagnostics: {
-    pingLatency: workbenchShellZhCN.performanceDiagnostics.pingLatency,
-    pingLatencyValue: workbenchShellZhCN.performanceDiagnostics.pingLatencyValue,
-    title: workbenchShellZhCN.performanceDiagnostics.title,
-    connectionLabel: workbenchShellZhCN.performanceDiagnostics.connectionLabel,
-    lastMessage: workbenchShellZhCN.performanceDiagnostics.lastMessage,
-    messageRate: workbenchShellZhCN.performanceDiagnostics.messageRate,
-    categories: workbenchShellZhCN.performanceDiagnostics.categories,
-    activeRunSessions: workbenchShellZhCN.performanceDiagnostics.activeRunSessions,
-    processing: workbenchShellZhCN.performanceDiagnostics.processing,
-    longTasks: workbenchShellZhCN.performanceDiagnostics.longTasks,
-    mainThreadDelay: workbenchShellZhCN.performanceDiagnostics.mainThreadDelay,
-    pageScale: workbenchShellZhCN.performanceDiagnostics.pageScale,
-    jsHeap: workbenchShellZhCN.performanceDiagnostics.jsHeap,
-    noRealtimeMessages: workbenchShellZhCN.performanceDiagnostics.noRealtimeMessages,
-    copy: workbenchShellZhCN.performanceDiagnostics.copy,
-    copySucceeded: workbenchShellZhCN.performanceDiagnostics.copySucceeded,
-    copyFailed: workbenchShellZhCN.performanceDiagnostics.copyFailed,
-    rateValue: workbenchShellZhCN.performanceDiagnostics.rateValue,
-    processingValue: workbenchShellZhCN.performanceDiagnostics.processingValue,
-    longTaskValue: workbenchShellZhCN.performanceDiagnostics.longTaskValue,
-    pageScaleValue: workbenchShellZhCN.performanceDiagnostics.pageScaleValue,
-    heapValue: workbenchShellZhCN.performanceDiagnostics.heapValue,
-    scopeHint: workbenchShellZhCN.performanceDiagnostics.scopeHint,
-    health: {
-      idle: workbenchShellZhCN.performanceDiagnostics.health.idle,
-      healthy: workbenchShellZhCN.performanceDiagnostics.health.healthy,
-      warning: workbenchShellZhCN.performanceDiagnostics.health.warning,
-      critical: workbenchShellZhCN.performanceDiagnostics.health.critical
-    },
-    connection: {
-      connecting: workbenchShellZhCN.performanceDiagnostics.connection.connecting,
-      connected: workbenchShellZhCN.performanceDiagnostics.connection.connected,
-      disconnected: workbenchShellZhCN.performanceDiagnostics.connection.disconnected
-    },
-    category: {
-      run: workbenchShellZhCN.performanceDiagnostics.category.run,
-      conversation: workbenchShellZhCN.performanceDiagnostics.category.conversation,
-      watch: workbenchShellZhCN.performanceDiagnostics.category.watch,
-      notification: workbenchShellZhCN.performanceDiagnostics.category.notification,
-      queue: workbenchShellZhCN.performanceDiagnostics.category.queue,
-      workspace: workbenchShellZhCN.performanceDiagnostics.category.workspace,
-      session: workbenchShellZhCN.performanceDiagnostics.category.session,
-      node: workbenchShellZhCN.performanceDiagnostics.category.node,
-      control: workbenchShellZhCN.performanceDiagnostics.category.control,
-      other: workbenchShellZhCN.performanceDiagnostics.category.other
-    }
-  },
+  performanceDiagnostics: workbenchShellZhCN.performanceDiagnostics,
   settings: {
     about: personalSettingsZhCN.settings.about,
     version: personalSettingsZhCN.settings.version,

@@ -1,5 +1,6 @@
 import { server as desktopServer } from './external.ts';
 import './first-paint.ts';
+import { appendDesktop } from './performance-report.ts';
 import { installNodeAction } from './node-action.ts';
 import type { DownloadStatus } from '../download-entry.ts';
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
@@ -84,8 +85,47 @@ if (process.isMainFrame && server && workbench(server, location.href)) {
     clicks.delete(id);
     click?.();
   });
+  // Accept one synchronous request from the real copy button, including keyboard activation.
+  // The remote page receives a success bit, never a host snapshot or clipboard handle.
+  let copyClick: MouseEvent | undefined;
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (
+        event.isTrusted &&
+        event.target instanceof Element &&
+        event.target.closest('[data-performance-copy]')
+      ) {
+        copyClick = event;
+        setTimeout(() => {
+          copyClick = undefined;
+        }, 0);
+      }
+    },
+    true
+  );
   contextBridge.exposeInMainWorld('marDesktop', {
     version: 1,
+    async copyPerformanceReport(report: string) {
+      if (!copyClick?.eventPhase || typeof report !== 'string' || !workbench(server, location.href))
+        return false;
+      copyClick = undefined;
+      // Snapshot only at copy time, not per frame. Canvas/timer updates are not CSS animations.
+      const running = document
+        .getAnimations()
+        .filter((animation) => animation.playState === 'running');
+      const animationsAtCopy = {
+        running: running.length,
+        loadingRings: running.filter(
+          (animation) =>
+            animation instanceof CSSAnimation && animation.animationName === 'mar-loading-ring-spin'
+        ).length
+      };
+      const data = await ipcRenderer.invoke('desktop:performance');
+      if (!data || !workbench(server, location.href) || !document.hasFocus()) return false;
+      await navigator.clipboard.writeText(appendDesktop(report, { ...data, animationsAtCopy }));
+      return true;
+    },
     ...(process.platform === 'win32'
       ? {
           appShortcuts: {

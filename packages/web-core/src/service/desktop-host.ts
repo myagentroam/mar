@@ -26,6 +26,7 @@ export type AppShortcutRequest =
   | { action: 'record'; owner: string; session: number }
   | { action: 'show' | 'retry'; owner: string; id: string };
 interface Host {
+  copyPerformanceReport?(report: string): Promise<boolean>;
   appShortcuts?: {
     version: 1;
     send(

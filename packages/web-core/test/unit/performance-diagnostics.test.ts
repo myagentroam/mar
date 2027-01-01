@@ -51,6 +51,34 @@ describe('WebPerformanceDiagnosticService', () => {
       }
     );
 
+    it('copies the same long-task window in the summary and detail between ticks', () => {
+      const observer = installPerformanceObserver();
+      const d = createWebPerformanceDiagnostics({ now: Date.now });
+      d.start();
+      try {
+        d.setConnectionState('connected');
+        vi.advanceTimersByTime(6400);
+        observer.callbacks.get('longtask')?.([
+          { name: 'self', startTime: 7100, duration: 120 } as PerformanceEntry
+        ]);
+        const current = d.detail();
+        expect(current.longTasks).toHaveLength(1);
+        expect(current.snapshot).toMatchObject({
+          health: 'warning',
+          longTasks: { count: 1, totalDurationMs: 120 }
+        });
+        vi.advanceTimersByTime(9800);
+        const expired = d.detail();
+        expect(expired.longTasks).toHaveLength(0);
+        expect(expired.snapshot).toMatchObject({
+          health: 'healthy',
+          longTasks: { count: 0, totalDurationMs: 0 }
+        });
+      } finally {
+        d.dispose();
+      }
+    });
+
     it('distinguishes an available empty window from samples and resets availability and samples across restarts', () => {
       const observer = installPerformanceObserver();
       const diagnostics = createWebPerformanceDiagnostics({ now: () => Date.now() });
@@ -169,6 +197,126 @@ describe('WebPerformanceDiagnosticService', () => {
       expired.dispose();
     });
 
+    it('distinguishes repeated, severe and background frame stalls without interactions', () => {
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['long-animation-frame']
+      });
+      const visibility = vi.fn();
+      vi.stubGlobal('document', { ...document, addEventListener: visibility });
+      const d = createWebPerformanceDiagnostics({ now: Date.now });
+      d.start();
+      d.setConnectionState('connected');
+      vi.advanceTimersByTime(6000);
+      const frame = (duration: number) =>
+        observer.callbacks.get('long-animation-frame')?.([
+          {
+            startTime: Date.now(),
+            duration,
+            firstUIEventTimestamp: 0,
+            renderStart: 0,
+            styleDuration: 0,
+            layoutDuration: 3
+          } as unknown as PerformanceEntry
+        ]);
+      frame(60);
+      frame(55);
+      expect(d.detail().snapshot).toMatchObject({
+        health: 'healthy',
+        interactionTimingAvailable: false
+      });
+      frame(65);
+      expect(d.detail().snapshot.health).toBe('warning');
+      frame(500);
+      expect(d.detail().snapshot.health).toBe('critical');
+      expect(d.detail().recentLongAnimationFrames?.[0]).toMatchObject({
+        firstUIEventTimestampMs: 0,
+        renderStartMs: 0,
+        styleDurationMs: 0,
+        layoutDurationMs: 3
+      });
+      vi.advanceTimersByTime(100);
+      visibility.mock.calls[0]![1]();
+      expect(d.detail().snapshot).toMatchObject({
+        health: 'healthy',
+        slowFrames: { count: 0, maxMs: 0 }
+      });
+      frame(100);
+      expect(d.detail().snapshot.health).toBe('warning');
+      d.dispose();
+    });
+
+    it('reports slow presentation without a Long Task and recovers after the window', () => {
+      const observer = installPerformanceObserver({
+        supportedEntryTypes: ['event', 'long-animation-frame', 'longtask']
+      });
+      const diagnostics = createWebPerformanceDiagnostics({ now: Date.now });
+      diagnostics.start();
+      diagnostics.setConnectionState('connected');
+      vi.advanceTimersByTime(8_000);
+      observer.callbacks.get('event')?.([
+        { startTime: 2000, duration: 900, interactionId: 1 },
+        { startTime: 6100, duration: 600, interactionId: 0, name: 'mouseover' },
+        {
+          startTime: 6500,
+          duration: 232,
+          processingStart: 6502.4,
+          processingEnd: 6503.2,
+          interactionId: 42,
+          name: 'pointerdown'
+        }
+      ] as unknown as PerformanceEntry[]);
+      const snapshot = () => diagnostics.detail().snapshot;
+      expect(snapshot().health).toBe('warning');
+      observer.callbacks.get('long-animation-frame')?.(
+        [137.8, 51.3, 79.8, 110.4].map((duration, i) => ({
+          startTime: 6501 + i * 500,
+          duration,
+          renderStart: 6510 + i * 500,
+          styleAndLayoutStart: 6520 + i * 500
+        })) as unknown as PerformanceEntry[]
+      );
+      expect(snapshot()).toMatchObject({
+        health: 'warning',
+        longTasks: { count: 0 },
+        slowFrames: { count: 4, maxMs: 137.8 },
+        worstInteraction: { durationMs: 232 }
+      });
+      expect(snapshot().worstInteraction?.presentationDelayMs).toBeCloseTo(228.8);
+      expect(diagnostics.detail().recentLongAnimationFrames?.[0]).toMatchObject({
+        renderStartMs: 6510,
+        styleAndLayoutStartMs: 6520
+      });
+      vi.advanceTimersByTime(10_001);
+      expect(snapshot()).toMatchObject({ health: 'healthy', slowFrames: { count: 0, maxMs: 0 } });
+      expect(snapshot().worstInteraction).toBeUndefined();
+      diagnostics.dispose();
+    });
+
+    it('keeps a visible delay spike after recovery but excludes warmup and expired samples', () => {
+      const d = createWebPerformanceDiagnostics({ now: Date.now });
+      d.start();
+      d.setConnectionState('connected');
+      const sample = (eventLoopDelayMs: number) =>
+        d.updateBrowserMetrics({
+          eventLoopDelayMs,
+          domNodes: 0,
+          messageCards: 0,
+          longTasks: { count: 0, totalDurationMs: 0 }
+        });
+      sample(300);
+      vi.advanceTimersByTime(6000);
+      sample(112.6);
+      sample(0);
+      expect(d.snapshot.value).toMatchObject({
+        health: 'warning',
+        peakEventLoopDelayMs: 112.6,
+        eventLoopDelayMs: 0
+      });
+      vi.advanceTimersByTime(11000);
+      expect(d.snapshot.value.health).toBe('healthy');
+      d.dispose();
+    });
+
     it('keeps a bounded window of slow frames without persisting ordinary stalls', () => {
       const observer = installPerformanceObserver({
         supportedEntryTypes: ['long-animation-frame']
@@ -190,6 +338,7 @@ describe('WebPerformanceDiagnosticService', () => {
       const detail = diagnostics.detail();
       expect(detail.longAnimationFrames).toHaveLength(0);
       expect(detail.recentLongAnimationFrames).toHaveLength(16);
+      expect(detail.snapshot.slowFrames).toEqual({ count: 20, maxMs: 80 });
       expect(detail.recentLongAnimationFrames?.[0]?.startTimeMs).toBe(6504);
       expect(
         detail.recentLongAnimationFrames?.[0]?.scripts[0]?.forcedStyleAndLayoutDurationMs

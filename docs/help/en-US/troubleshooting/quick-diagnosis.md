@@ -1,6 +1,6 @@
 ---
 title: Troubleshoot by Symptom
-lastUpdated: 2026-12-27
+lastUpdated: 2027-01-01
 ---
 
 <a id="quick-diagnosis"></a>
@@ -28,6 +28,8 @@ Start where the problem appears. If the console opens, check your account and mo
 
 On desktop, click the info icon in the lower-left corner of the Console to open **Performance diagnostics**. On mobile, tap the MyAgentRoam logo in the upper-left corner and select **Performance diagnostics**. The figures describe this browser page, not the load on the entire Server.
 
+- Copy the diagnostic details within 10 seconds of a stall if possible. Check **Long frames** and **Slowest interaction**. A page can miss a visual update even with no long tasks. The time to present estimates the wait from the end of event handling to the next screen update and is already included in the interaction total. The status may return to normal as older samples leave the window.
+- In MAR Desktop, the same copy button can include the last 10 seconds of process CPU usage and main process delays, plus an animation count at copy time. CPU usage of the GPU process is not GPU utilization. Check the report for your graphics card model and driver version before sharing. If `desktop` is missing, you can still use the page data.
 - Many messages with stable processing times and memory usage may simply indicate an active task. Sustained increases in main-thread delay, processing time, or long-task duration suggest the browser is struggling to keep up. **Unavailable** means the metric wasn't collected, not that its value is zero.
 - If page size or memory keeps growing, save edits and check that terminal tasks have finished before closing unused Workspace tabs or reloading. If performance is still poor, copy the diagnostic details and redact sensitive information before sharing them.
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
+import { desktopHost } from '../../service/desktop-host.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { formatDateTime } from '../../util/time-presentation.js';
@@ -40,6 +41,19 @@ const connectionLabel = computed(() =>
 function decimal(value: number): string {
   return new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(value);
 }
+
+const interactionLabel = computed(() => {
+  const { interactionTimingAvailable, worstInteraction } = snapshot.value;
+  if (!interactionTimingAvailable) return t('common.unavailable');
+  if (!worstInteraction) return t('performanceDiagnostics.noSample');
+  const total = decimal(worstInteraction.durationMs);
+  return worstInteraction.presentationDelayMs === undefined
+    ? `${total} ms`
+    : t('performanceDiagnostics.interactionValue', {
+        total,
+        wait: decimal(worstInteraction.presentationDelayMs)
+      });
+});
 
 function contentLengthLabel(value: number): string {
   const units = ['', 'K', 'M', 'G'] as const;
@@ -84,7 +98,11 @@ function lastMessageLabel(): string {
 
 async function copyDiagnostics(): Promise<void> {
   try {
-    await navigator.clipboard.writeText(JSON.stringify(props.diagnostics.detail(), null, 2));
+    const report = JSON.stringify(props.diagnostics.detail(), null, 2);
+    const copy = desktopHost()?.copyPerformanceReport;
+    // Older or unavailable hosts must not prevent copying the page diagnostics.
+    if (!copy || !(await copy(report).catch(() => false)))
+      await navigator.clipboard.writeText(report);
     showMessage(t('performanceDiagnostics.copySucceeded'), 'info');
   } catch {
     showMessage(t('performanceDiagnostics.copyFailed'), 'error');
@@ -100,6 +118,7 @@ async function copyDiagnostics(): Promise<void> {
         <span class="panel-health" :class="`is-${snapshot.health}`">{{ healthLabel }}</span>
         <MarButton
           v-tooltip="t('performanceDiagnostics.copy')"
+          data-performance-copy
           class="mar-icon-action panel-copy"
           text
           icon="copy"
@@ -158,7 +177,27 @@ async function copyDiagnostics(): Promise<void> {
         }}
       </dd>
       <dt>{{ t('performanceDiagnostics.mainThreadDelay') }}</dt>
-      <dd>{{ decimal(snapshot.eventLoopDelayMs) }} ms</dd>
+      <dd>
+        {{
+          t('performanceDiagnostics.delayValue', {
+            current: decimal(snapshot.eventLoopDelayMs),
+            peak: decimal(snapshot.peakEventLoopDelayMs)
+          })
+        }}
+      </dd>
+      <dt>{{ t('performanceDiagnostics.slowFrames') }}</dt>
+      <dd>
+        {{
+          snapshot.slowFrames
+            ? t('performanceDiagnostics.slowFrameValue', {
+                count: snapshot.slowFrames.count,
+                max: decimal(snapshot.slowFrames.maxMs)
+              })
+            : t('common.unavailable')
+        }}
+      </dd>
+      <dt>{{ t('performanceDiagnostics.worstInteraction') }}</dt>
+      <dd>{{ interactionLabel }}</dd>
       <dt>{{ t('performanceDiagnostics.pageScale') }}</dt>
       <dd>
         {{
@@ -212,6 +251,7 @@ async function copyDiagnostics(): Promise<void> {
 .web-performance-panel dl {
   display: grid;
   grid-template-columns: 6.3rem minmax(0, 1fr);
+  column-gap: 0.5rem;
   margin: 0;
 }
 .web-performance-panel dt,

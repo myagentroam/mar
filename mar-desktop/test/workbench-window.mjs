@@ -368,6 +368,51 @@ test(
     await expect.poll(zoom).toBe(100);
     await menu.keyboard.press('Escape');
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
+    // Only the isolated test display's clipboard is used. No hardware data goes to the page.
+    await page.evaluate(() => {
+      const style = document.createElement('style');
+      style.textContent =
+        '@keyframes mar-loading-ring-spin {to{transform:rotate(1turn)}} .ring{display:block;animation:mar-loading-ring-spin 1.2s linear infinite}';
+      const ring = document.createElement('span');
+      ring.className = 'ring';
+      document.head.append(style);
+      document.body.append(ring);
+      const button = document.createElement('button');
+      button.dataset.performanceCopy = '';
+      button.textContent = 'Copy diagnostics';
+      button.onclick = async () => {
+        button.dataset.result = String(
+          await window.marDesktop.copyPerformanceReport(
+            JSON.stringify({
+              snapshot: { health: 'healthy' },
+              recentLongAnimationFrames: [],
+              browser: { performanceTimeOrigin: performance.timeOrigin }
+            })
+          )
+        );
+      };
+      document.body.prepend(button);
+      button.click();
+    });
+    const copy = page.locator('[data-performance-copy]');
+    await expect(copy).toHaveAttribute('data-result', 'false');
+    await copy.click();
+    await expect(copy).toHaveAttribute('data-result', 'true');
+    const report = await app.evaluate(async ({ clipboard }) => {
+      const data = JSON.parse(await clipboard.readText());
+      return {
+        rings: data.desktop.animationsAtCopy.loadingRings,
+        health: data.snapshot.health,
+        count: data.desktop.samples.length,
+        accelerated: typeof data.desktop.graphics.accelerationEnabled,
+        keys: Object.keys(data.desktop.samples[0].cpuPercent)
+      };
+    });
+    expect(report.rings).toBe(1);
+    expect(report.health).toBe('healthy');
+    expect(report.count).toBeGreaterThan(0);
+    expect(report.accelerated).toBe('boolean');
+    expect(report.keys).toEqual(['main', 'renderer', 'gpuProcess']);
     async function openDownloads() {
       const opening = app.context().waitForEvent('page');
       await key('j');

@@ -247,6 +247,8 @@ test('The diagnostics footer leaves the settings button reachable in a short des
   await expect(panel).toContainText('Realtime connection');
   await expect(panel).toContainText('Message throughput');
   await expect(panel).toContainText('Active Run sessions');
+  await expect(panel).toContainText('Long frames (10s)');
+  await expect(panel).toContainText('Slowest interaction (10s)');
   await expect(panel).toContainText('JS heap');
   await expect(panel.getByRole('button', { name: 'Copy detailed diagnostics' })).toBeVisible();
   await settings.click();

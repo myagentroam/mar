@@ -33,6 +33,7 @@ import { downloadHistory } from './download-history.ts';
 import { downloads } from './downloads.ts';
 import { reloadShortcut } from './workbench-controls.ts';
 import { nativeNotifications } from './native-notifications.ts';
+import { monitorWorkbench } from './performance-diagnostics.ts';
 import { createFrame } from './frame.ts';
 
 import { appShortcuts } from './app-shortcuts.ts';
@@ -308,6 +309,7 @@ function start() {
       dismiss: pages.dismissDownloads
     }));
     const { win, web } = frame;
+    monitorWorkbench(win, address);
     const grant = prefs.notifications(key);
     permissions(ses, address, pages.askNotifications, web, grant);
     if (process.platform === 'win32') nativeNotifications(win, address, grant, Notification);

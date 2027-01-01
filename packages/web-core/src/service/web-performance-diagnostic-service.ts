@@ -10,7 +10,14 @@ export interface WebPerformanceContext {
   readonly sessionId?: string;
 }
 
-export interface WebPerformanceSnapshot {
+interface Responsiveness {
+  readonly peakEventLoopDelayMs: number;
+  readonly slowFrames?: { readonly count: number; readonly maxMs: number };
+  readonly interactionTimingAvailable: boolean;
+  readonly worstInteraction?: WebPerformanceInteractionDetail;
+}
+
+export interface WebPerformanceSnapshot extends Responsiveness {
   readonly connectionState: WebPerformanceConnectionState;
   readonly health: WebPerformanceHealth;
   readonly messagesPerSecond: number;
@@ -131,6 +138,13 @@ export interface WebPerformanceLongAnimationFrameDetail {
   readonly occurredAt: string;
   readonly durationMs: number;
   readonly blockingDurationMs: number;
+  readonly styleDurationMs?: number;
+  readonly layoutDurationMs?: number;
+  readonly firstUIEventTimestampMs?: number;
+  readonly renderStartMs?: number;
+  readonly styleAndLayoutStartMs?: number;
+  readonly paintTimeMs?: number;
+  readonly presentationTimeMs?: number;
   readonly context: WebPerformanceContext;
   readonly scripts: readonly {
     readonly functionName: string;
@@ -197,6 +211,8 @@ const emptySnapshot = (): WebPerformanceSnapshot => ({
   processing: { averageMs: 0, p95Ms: 0, maxMs: 0 },
   longTasks: { available: false, count: 0, totalDurationMs: 0 },
   eventLoopDelayMs: 0,
+  peakEventLoopDelayMs: 0,
+  interactionTimingAvailable: false,
   domNodes: 0,
   messageCards: 0
 });
@@ -231,6 +247,8 @@ export function createWebPerformanceDiagnostics(
   const retained = loadRetained();
   const retainedLongTasks = retained.longTasks;
   const retainedAnimationFrames = retained.longAnimationFrames;
+  // Keep only timings for the full window. Script attribution is limited to the latest 16 frames.
+  const slowFrameTimings: { at: number; durationMs: number }[] = [];
   const recentAnimationFrames: WebPerformanceLongAnimationFrameDetail[] = [];
   let browserMetrics: BrowserMetricUpdate = {
     domNodes: 0,
@@ -356,32 +374,81 @@ export function createWebPerformanceDiagnostics(
       browserSamples.shift();
   }
 
-  function health(processingP95Ms: number, at: number): WebPerformanceHealth {
+  function longTaskSummary() {
+    return {
+      count: longTaskSamples.length,
+      totalDurationMs: longTaskSamples.reduce((total, sample) => total + sample.durationMs, 0)
+    };
+  }
+
+  function health(
+    processingP95Ms: number,
+    at: number,
+    timing: Responsiveness,
+    longTaskMs: number
+  ): WebPerformanceHealth {
     if (connectionState !== 'connected') return 'idle';
     if (at < startupGraceUntil) return 'healthy';
+    const frame = timing.slowFrames;
+    const interaction = timing.worstInteraction?.durationMs ?? 0;
     const heapRatio =
       browserMetrics.heap === undefined || browserMetrics.heap.limitBytes <= 0
         ? 0
         : browserMetrics.heap.usedBytes / browserMetrics.heap.limitBytes;
     if (
       processingP95Ms >= 50 ||
-      browserMetrics.longTasks.totalDurationMs >= 500 ||
-      browserMetrics.eventLoopDelayMs >= 200 ||
+      longTaskMs >= 500 ||
+      timing.peakEventLoopDelayMs >= 200 ||
+      (frame?.maxMs ?? 0) >= SEVERE_TASK_MS ||
+      interaction >= SEVERE_TASK_MS ||
       heapRatio >= 0.85
     )
       return 'critical';
     if (
       processingP95Ms >= 16 ||
-      browserMetrics.longTasks.totalDurationMs >= 100 ||
-      browserMetrics.eventLoopDelayMs >= 50 ||
+      longTaskMs >= 100 ||
+      timing.peakEventLoopDelayMs >= 50 ||
+      (frame?.maxMs ?? 0) >= 100 ||
+      (frame?.count ?? 0) >= 3 ||
+      interaction >= 200 ||
       heapRatio >= 0.7
     )
       return 'warning';
     return 'healthy';
   }
 
-  function refresh(): void {
-    const at = now();
+  function responsiveness(at: number): Responsiveness {
+    const since = Math.max(at - FRAME_WINDOW_MS, startupGraceUntil, visibleSince);
+    let peakEventLoopDelayMs = 0;
+    for (const sample of browserSamples) {
+      if (sample.at >= since)
+        peakEventLoopDelayMs = Math.max(peakEventLoopDelayMs, sample.eventLoopDelayMs);
+    }
+    while (slowFrameTimings[0] && slowFrameTimings[0].at < since) slowFrameTimings.shift();
+    let maxMs = 0;
+    for (const frame of slowFrameTimings) maxMs = Math.max(maxMs, frame.durationMs);
+    // Event Timing also includes hover and focus events. A pointer sequence can
+    // contain multiple entries: take the slowest, never sum overlapping waits.
+    let worst: InteractionSample | undefined;
+    for (const event of interactionSamples) {
+      if (
+        event.at >= since &&
+        event.interactionId &&
+        (!worst || event.durationMs > worst.durationMs)
+      )
+        worst = event;
+    }
+    return {
+      peakEventLoopDelayMs,
+      ...(longAnimationFrameObserver
+        ? { slowFrames: { count: slowFrameTimings.length, maxMs } }
+        : {}),
+      interactionTimingAvailable: !!interactionObserver,
+      ...(worst ? { worstInteraction: interactionDetail(worst) } : {})
+    };
+  }
+
+  function refresh(at = now(), suppliedTasks?: BrowserMetricUpdate['longTasks']): void {
     prune(at);
     const recent = frames.filter((frame) => frame.observedAtMs >= at - RATE_WINDOW_MS);
     const durations = frames.map((frame) => frame.durationMs).sort((left, right) => left - right);
@@ -395,9 +462,14 @@ export function createWebPerformanceDiagnostics(
     }
     const p95Index = Math.max(0, Math.ceil(durations.length * 0.95) - 1);
     const p95Ms = durations[p95Index] ?? 0;
+    const timing = responsiveness(at);
+    // A copy can happen after observer delivery but before the next browser tick.
+    const tasks =
+      suppliedTasks ?? (longTasksAvailable ? longTaskSummary() : browserMetrics.longTasks);
     snapshot.value = {
       connectionState,
-      health: health(p95Ms, at),
+      ...timing,
+      health: health(p95Ms, at, timing, tasks.totalDurationMs),
       messagesPerSecond: recent.length,
       peakMessagesPerSecond: Math.max(0, ...buckets.values()),
       contentLengthPerSecond: recent.reduce(
@@ -411,7 +483,7 @@ export function createWebPerformanceDiagnostics(
         p95Ms,
         maxMs: durations.at(-1) ?? 0
       },
-      longTasks: { ...browserMetrics.longTasks, available: longTasksAvailable },
+      longTasks: { ...tasks, available: longTasksAvailable },
       eventLoopDelayMs: browserMetrics.eventLoopDelayMs,
       ...(pingLatencyMs === undefined ? {} : { pingLatencyMs }),
       domNodes: browserMetrics.domNodes,
@@ -490,7 +562,7 @@ export function createWebPerformanceDiagnostics(
   function updateBrowserMetrics(update: BrowserMetricUpdate): void {
     browserMetrics = update;
     browserSamples.push({ ...update, at: now(), context: context() });
-    refresh();
+    refresh(now(), update.longTasks);
   }
 
   function collectBrowserMetrics(delayMs: number): void {
@@ -501,16 +573,13 @@ export function createWebPerformanceDiagnostics(
       domNodes: document.getElementsByTagName('*').length,
       messageCards: document.querySelectorAll('.conversation-item').length,
       eventLoopDelayMs: Math.max(0, delayMs),
-      longTasks: {
-        count: longTaskSamples.length,
-        totalDurationMs: longTaskSamples.reduce((total, sample) => total + sample.durationMs, 0)
-      },
+      longTasks: longTaskSummary(),
       ...(memory === undefined
         ? {}
         : { heap: { usedBytes: memory.usedJSHeapSize, limitBytes: memory.jsHeapSizeLimit } })
     };
     browserSamples.push({ ...browserMetrics, at, context: context() });
-    refresh();
+    refresh(at, browserMetrics.longTasks);
   }
 
   function longTaskAttribution(entry: PerformanceEntry): WebPerformanceLongTaskAttribution[] {
@@ -665,7 +734,7 @@ export function createWebPerformanceDiagnostics(
 
   function detail(): WebPerformanceDiagnosticDetail {
     const at = now();
-    prune(at);
+    refresh(at);
     const longTasks = longTaskSamples.map(longTaskDetail);
     return {
       schemaVersion: 4,
@@ -679,7 +748,7 @@ export function createWebPerformanceDiagnostics(
       ...(longAnimationFrameObserver
         ? {
             recentLongAnimationFrames: recentAnimationFrames.filter(
-              (frame) => frame.startTimeMs >= at - FRAME_WINDOW_MS
+              (frame) => frame.startTimeMs >= Math.max(at - FRAME_WINDOW_MS, visibleSince)
             )
           }
         : {}),
@@ -694,8 +763,16 @@ export function createWebPerformanceDiagnostics(
     };
   }
 
+  // Returning from a throttled background tab is not a foreground stall.
+  let visibleSince = 0;
+  function visibilityChanged(): void {
+    visibleSince = now();
+    expectedTick = visibleSince + RATE_WINDOW_MS;
+  }
+
   function start(): void {
     if (!enabled() || samplingTimer !== undefined) return;
+    document.addEventListener?.('visibilitychange', visibilityChanged);
     startupGraceUntil = now() + STARTUP_GRACE_MS;
     expectedTick = now() + RATE_WINDOW_MS;
     samplingTimer = setInterval(() => {
@@ -737,38 +814,41 @@ export function createWebPerformanceDiagnostics(
         longTaskObserver = undefined;
       }
       try {
-        interactionObserver = new PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) {
-            const record = entry as PerformanceEntry & {
-              readonly processingStart?: number;
-              readonly processingEnd?: number;
-              readonly interactionId?: number;
-            };
-            const target = interactionTarget(entry);
-            interactionSamples.push({
-              at: entry.startTime,
-              name: entry.name,
-              durationMs: entry.duration,
-              ...(typeof record.processingStart === 'number'
-                ? { processingStartMs: record.processingStart }
-                : {}),
-              ...(typeof record.processingEnd === 'number'
-                ? { processingEndMs: record.processingEnd }
-                : {}),
-              ...(typeof record.interactionId === 'number'
-                ? { interactionId: record.interactionId }
-                : {}),
-              ...(target === undefined ? {} : { target }),
-              context: context()
-            });
-          }
-        });
-        interactionObserver.observe({
-          type: 'event',
-          buffered: true,
-          durationThreshold: 16
-        } as PerformanceObserverInit & { readonly durationThreshold: number });
+        if (PerformanceObserver.supportedEntryTypes?.includes('event')) {
+          interactionObserver = new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              const record = entry as PerformanceEntry & {
+                readonly processingStart?: number;
+                readonly processingEnd?: number;
+                readonly interactionId?: number;
+              };
+              const target = interactionTarget(entry);
+              interactionSamples.push({
+                at: entry.startTime,
+                name: entry.name,
+                durationMs: entry.duration,
+                ...(typeof record.processingStart === 'number'
+                  ? { processingStartMs: record.processingStart }
+                  : {}),
+                ...(typeof record.processingEnd === 'number'
+                  ? { processingEndMs: record.processingEnd }
+                  : {}),
+                ...(typeof record.interactionId === 'number'
+                  ? { interactionId: record.interactionId }
+                  : {}),
+                ...(target === undefined ? {} : { target }),
+                context: context()
+              });
+            }
+          });
+          interactionObserver.observe({
+            type: 'event',
+            buffered: true,
+            durationThreshold: 16
+          } as PerformanceObserverInit & { readonly durationThreshold: number });
+        }
       } catch {
+        interactionObserver?.disconnect();
         interactionObserver = undefined;
       }
       try {
@@ -778,17 +858,45 @@ export function createWebPerformanceDiagnostics(
             for (const entry of list.getEntries()) {
               const runtime = entry.startTime >= startupGraceUntil;
               if (!runtime && entry.duration < SEVERE_TASK_MS) continue;
-              const frame = entry as PerformanceEntry & { readonly blockingDuration?: number };
+              const frame = entry as PerformanceEntry & {
+                blockingDuration?: number;
+                styleDuration?: number;
+                layoutDuration?: number;
+                firstUIEventTimestamp?: number;
+                renderStart?: number;
+                styleAndLayoutStart?: number;
+                paintTime?: number;
+                presentationTime?: number;
+              };
               const sample = {
                 startTimeMs: entry.startTime,
                 endTimeMs: entry.startTime + entry.duration,
                 occurredAt: new Date(performance.timeOrigin + entry.startTime).toISOString(),
                 durationMs: entry.duration,
                 blockingDurationMs: frame.blockingDuration ?? 0,
+                // Browser-relative phase boundaries, not estimates of GPU or layout cost.
+                ...(typeof frame.styleDuration === 'number'
+                  ? { styleDurationMs: frame.styleDuration }
+                  : {}),
+                ...(typeof frame.layoutDuration === 'number'
+                  ? { layoutDurationMs: frame.layoutDuration }
+                  : {}),
+                ...(typeof frame.firstUIEventTimestamp === 'number'
+                  ? { firstUIEventTimestampMs: frame.firstUIEventTimestamp }
+                  : {}),
+                ...(typeof frame.renderStart === 'number'
+                  ? { renderStartMs: frame.renderStart }
+                  : {}),
+                ...(typeof frame.styleAndLayoutStart === 'number'
+                  ? { styleAndLayoutStartMs: frame.styleAndLayoutStart }
+                  : {}),
+                ...(frame.paintTime ? { paintTimeMs: frame.paintTime } : {}),
+                ...(frame.presentationTime ? { presentationTimeMs: frame.presentationTime } : {}),
                 context: context(),
                 scripts: animationFrameScripts(entry)
               };
-              if (runtime) {
+              if (runtime && !document.hidden && entry.startTime >= visibleSince) {
+                slowFrameTimings.push({ at: entry.startTime, durationMs: entry.duration });
                 recentAnimationFrames.push(sample);
                 if (recentAnimationFrames.length > RETAINED_TASK_LIMIT)
                   recentAnimationFrames.shift();
@@ -803,6 +911,7 @@ export function createWebPerformanceDiagnostics(
           longAnimationFrameObserver.observe({ type: 'long-animation-frame' });
         }
       } catch {
+        longAnimationFrameObserver?.disconnect();
         longAnimationFrameObserver = undefined;
       }
     }
@@ -810,7 +919,12 @@ export function createWebPerformanceDiagnostics(
   }
 
   function dispose(): void {
-    if (samplingTimer !== undefined) clearInterval(samplingTimer);
+    if (samplingTimer !== undefined) {
+      clearInterval(samplingTimer);
+      document.removeEventListener?.('visibilitychange', visibilityChanged);
+    }
+    visibleSince = 0;
+    slowFrameTimings.length = 0;
     samplingTimer = undefined;
     longTaskObserver?.disconnect();
     longTaskObserver = undefined;
