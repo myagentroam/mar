@@ -1515,11 +1515,12 @@ $oldAdmin=$false
 $request=@{op='settings';server='server';nodeId='node';runtime='node-v24.24.0-win-x64';settings=@{admin=$true}}
 $task=@{State='Ready'}
 $changes=[Collections.Generic.List[string]]::new()
-# Load the task constructors first so module auto-loading cannot replace the registration stub.
+# Resolve registration through a private alias, ahead of the module's exported function.
 Import-Module ScheduledTasks -ErrorAction Stop
-function Register-ScheduledTask($TaskName,$TaskPath,$Action,$Principal,$Trigger,$Settings,[switch]$Force) {
+function RecordRegistration($TaskName,$TaskPath,$Action,$Principal,$Trigger,$Settings,[switch]$Force) {
   if ($TaskName -ne 'mock' -or !$Force) {throw 'Bad task target'}
   if (!$Trigger -or $Principal.RunLevel -ne 'Limited') {throw 'Bad registration'}
+  if (!$Action.Id) {throw "Missing action ID: $($Action.GetType().Name), expected $mode"}
   $text=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Action.Arguments -split ' ')[-1]))
   [void][scriptblock]::Create($text)
   if ($Action.Id -eq 'RunAs') {
@@ -1528,11 +1529,12 @@ function Register-ScheduledTask($TaskName,$TaskPath,$Action,$Principal,$Trigger,
   }
   $changes.Add($Action.Id)
 }
+Set-Alias -Name Register-ScheduledTask -Value RecordRegistration -Scope Local -Option ReadOnly
 function StopInstance { $changes.Add('stop') }
 function StartInstance($elevate) { $changes.Add('start'); if($elevate){ throw 'Denied' } }
 $operation=[scriptblock]::Create($program.Substring($program.IndexOf('switch ($request.op)')))
 if ((& $operation | ConvertFrom-Json).restarted) {throw 'Unexpected restart'}
-if (($changes -join ',') -ne 'RunAs') {throw "Unexpected stopped task operations: [$($changes -join ',')]"}
+if (($changes -join ',') -ne 'RunAs') {throw "Unexpected stopped task operations ($($changes.Count)): [$($changes -join ',')]"}
 $task.State='Running'
 $changes.Clear()
 $request.settings.roots=@('D:\New')
