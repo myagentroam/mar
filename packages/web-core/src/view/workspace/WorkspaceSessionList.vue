@@ -534,7 +534,7 @@ function submitSessionSearch(): void {
     </div>
     <div v-if="searchQuery" class="session-search-status">
       <span>{{ translate('workspaceSessions.searchResults') }}</span>
-      <MarButton text size="small" icon="close" @click="exitSessionSearch">
+      <MarButton text icon="close" @click="exitSessionSearch">
         {{ translate('workspaceSessions.exitSearch') }}
       </MarButton>
     </div>
@@ -949,6 +949,10 @@ function submitSessionSearch(): void {
   margin-bottom: 10px;
 }
 
+.new-session-form:has(+ .session-search-status) {
+  margin-bottom: 4px;
+}
+
 .session-search-status {
   display: flex;
   flex: none;
@@ -957,7 +961,9 @@ function submitSessionSearch(): void {
   gap: 4px;
   margin-bottom: 4px;
   color: var(--mar-text-secondary);
-  font-size: var(--mar-font-size-meta);
+  font-size: var(--mar-font-size-control);
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .session-search .session-search-button:disabled,

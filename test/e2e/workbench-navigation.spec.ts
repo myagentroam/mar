@@ -232,6 +232,24 @@ test('Touch navigation keeps close controls available and long titles bounded', 
     await expect(attention).toBeInViewport({ ratio: 1 });
     await expect(attention.locator('.mar-unread-text')).toHaveText('请留意');
     await page.screenshot({ path: testInfo.outputPath('navigation-mobile.png') });
+    const field = page.locator('.session-search input');
+    await field.fill('keyboard');
+    await field.press('Enter');
+    const label = page.getByText('搜索结果', { exact: true });
+    const exit = page.getByRole('button', { name: '退出搜索' });
+    await expect(exit).toBeVisible();
+    await expect(label).toHaveCSS(
+      'font-size',
+      await exit.evaluate((el) => getComputedStyle(el).fontSize)
+    );
+    const titleBox = (await label.boundingBox())!;
+    const exitBox = (await exit.boundingBox())!;
+    expect(
+      Math.abs(titleBox.y + titleBox.height / 2 - exitBox.y - exitBox.height / 2)
+    ).toBeLessThan(1);
+    await exit.tap();
+    await expect(field).toHaveValue('');
+    await expect(label).toBeHidden();
   } finally {
     await context.close();
   }
