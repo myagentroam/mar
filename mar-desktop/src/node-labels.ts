@@ -10,10 +10,10 @@ export const nodeLabels = {
     save: 'Save changes',
     saved: 'Settings saved',
     restartHint:
-      'Changing folders restarts a running node and interrupts its work. Stopped nodes stay stopped. Removing a folder does not delete files or unregister workspaces.',
+      'Changing folders or administrator privileges restarts a running node and interrupts its work. Stopped nodes stay stopped. Removing a folder does not delete files or unregister workspaces.',
     editFailed:
-      'Could not confirm the change. Go back, refresh the node and check its folders and startup settings before retrying.',
-    level: 'The privilege level is fixed at installation.',
+      'Could not confirm the change. Go back, refresh the node and check its folders, privileges and startup settings before retrying.',
+    standard: 'Run this node without administrator privileges?',
     back: 'Back',
     empty: 'No local nodes yet.',
     unsupported: 'Local installation requires Windows x64.',
@@ -31,7 +31,8 @@ export const nodeLabels = {
     roots: 'Workspace registration roots',
     auto: 'Start when I sign in to Windows',
     admin: 'Run as administrator',
-    adminWarning: 'Terminals and agents may change system files as administrator. Continue?',
+    adminWarning:
+      'Terminals and agents can change system files. Windows may ask for approval on every start, including at sign-in. Continue?',
     duplicate: 'A node already exists for this server. Install another?',
     trust:
       'Only connect to a trusted server. Authorized users can run commands and access files beyond these folders.',
@@ -114,9 +115,9 @@ export const nodeLabels = {
     save: '保存设置',
     saved: '设置已保存',
     restartHint:
-      '更改根目录会重启运行中的节点并中断任务，已停止的节点保持停止。移除目录不会删除文件或取消工作区登记。',
-    editFailed: '无法确认设置是否生效。请返回列表刷新，核对目录和自启动设置后再重试。',
-    level: '运行权限由安装时选择的级别决定。',
+      '更改根目录或运行权限会重启运行中的节点并中断任务，已停止的节点保持停止。移除目录不会删除文件或取消工作区登记。',
+    editFailed: '无法确认设置是否生效。请返回列表刷新，核对目录、运行权限和自启动设置后再重试。',
+    standard: '是否改用普通用户权限运行此节点？',
     back: '返回',
     empty: '暂无本机节点。',
     unsupported: '仅支持在 Windows x64 上安装本机节点。',
@@ -133,7 +134,8 @@ export const nodeLabels = {
     roots: '工作区登记根目录',
     auto: '登录 Windows 后自动启动',
     admin: '以管理员权限运行',
-    adminWarning: '终端和 Agent 将能以管理员权限修改系统文件，是否继续？',
+    adminWarning:
+      '终端和 Agent 可修改系统文件。每次启动（包括登录自启动）都可能需要 Windows 授权。是否继续？',
     duplicate: '此服务器已有本机节点，仍要安装另一个吗？',
     trust: '仅连接可信服务器。获授权的用户可执行命令，并可能访问所选目录以外的文件。',
     current: '当前服务器',

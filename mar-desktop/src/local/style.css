@@ -148,7 +148,7 @@ button {
   outline: 2px solid var(--mar-ui-control-focus);
   outline-offset: 2px;
 }
-.nodes button:focus-visible {
+.nodes button:not(.mar-ui-button):focus-visible {
   outline-offset: -2px;
 }
 
@@ -299,7 +299,6 @@ progress::-webkit-progress-value {
 }
 .nodes header,
 .nodes footer,
-.nodes label:has(input),
 .nodes .node-roots > div {
   display: flex;
   align-items: center;
@@ -324,28 +323,11 @@ progress::-webkit-progress-value {
 .nodes .empty-state {
   text-align: center;
 }
-.nodes input[type='checkbox']:focus-visible {
-  outline: none;
-}
-.nodes label:has(input[type='checkbox']:focus-visible) {
-  outline: 2px solid var(--mar-ui-control-focus);
-  outline-offset: -2px;
-  border-radius: var(--mar-ui-radius-control);
-}
-.nodes label:has(input[type='checkbox']) {
-  width: fit-content;
-  padding: 4px;
-}
-.nodes input[type='checkbox'] {
-  width: 15px;
-  min-height: 15px;
-  height: 15px;
-  margin: 0;
-  accent-color: var(--mar-ui-control-primary-bg);
-}
-.nodes label:has(input) {
+.node-check-field {
   margin-block-start: 1rem;
-  font-weight: 400;
+}
+.node-check-field + .node-check-field {
+  margin-block-start: 8px;
 }
 button:not(.mar-ui-button):disabled {
   opacity: 0.6;
@@ -439,14 +421,14 @@ button:not(.mar-ui-button):disabled {
   color: var(--mar-ui-text-primary);
   font-weight: 600;
 }
-.nodes button {
+.nodes button:not(.mar-ui-button) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
 }
-.nodes svg {
+.nodes .node-glyph {
   flex: none;
   width: 16px;
   height: 16px;
@@ -460,22 +442,6 @@ button:not(.mar-ui-button):disabled {
   min-height: 28px;
   width: 28px;
   flex: none;
-}
-.nodes .mar-text-action {
-  border: 0;
-  padding: 0 4px;
-  min-height: 28px;
-}
-.nodes .secondary:enabled:hover {
-  background: var(--mar-ui-fill-row-hover);
-  border-color: var(--mar-ui-border-medium);
-}
-.nodes .secondary:enabled:active {
-  background: var(--mar-ui-fill-selection);
-}
-.nodes button.warning:hover {
-  border-color: currentColor;
-  background: var(--mar-ui-color-danger-bg);
 }
 .nodes .node-roots > div {
   padding: 2px 0;

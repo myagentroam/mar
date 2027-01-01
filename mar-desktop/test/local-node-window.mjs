@@ -93,7 +93,12 @@ test('local-only installer follows event-first progress, background and removal 
               };
             if (c.kind === 'pick' && state.items.length) return { ...state, directory: 'C:\\Work' };
             if (c.kind === 'pick') return { ...state, directory: 'D:\\Projects' };
-            if (c.kind === 'install' || c.settings?.roots || c.action === 'remove') {
+            if (
+              c.kind === 'install' ||
+              c.settings?.roots ||
+              c.settings?.admin !== undefined ||
+              c.action === 'remove'
+            ) {
               const accepted = await window.confirmNode({
                 title: 'Node operation',
                 detail: state.server + '\nMy PC 2',
@@ -124,7 +129,14 @@ test('local-only installer follows event-first progress, background and removal 
             }
             if (c.kind === 'settings') {
               window.edit = c;
-              Object.assign(state.items[0], c.settings);
+              // IPC returns a new snapshot, not a live reference to the original edit baseline.
+              state.items[0] = { ...state.items[0], ...c.settings };
+              if (window.restartFailed) {
+                window.restartFailed = false;
+                state.items[0].running = false;
+                publish();
+                return structuredClone({ ...state, error: true });
+              }
               return { ...state, saved: true };
             }
             if (c.kind === 'background') window.background = true;
@@ -333,23 +345,28 @@ test('local-only installer follows event-first progress, background and removal 
       expect(await edge()).not.toBe(focused);
       await page.locator('.mar-ui-dialog__footer button').first().hover();
       await page.screenshot({ path: dir + '/' + locale + '-back.png' });
-      await expect(page.locator('form > label:has(input[type=checkbox]):last-child')).toHaveCount(
-        1
-      );
+      const choices = page.locator('#node-settings .mar-ui-checkbox');
+      await expect(choices).toHaveCount(2);
+      await expect(choices.last().locator('input')).toHaveCSS('appearance', 'none');
+      await expect(choices.first().locator('.mar-ui-checkbox__check')).toBeVisible();
+      await expect(choices.first().locator('.mar-ui-checkbox__check')).toHaveCSS('width', '12px', {
+        timeout: 1000
+      });
+      await expect(choices.last().locator('.mar-ui-checkbox__check')).toBeHidden();
       await expect(page.locator('input[type=checkbox]').first()).toBeChecked();
       await expect(page.locator('input[type=checkbox]').last()).not.toBeChecked();
       await page.keyboard.press('Tab');
       const auto = page.locator('input[type=checkbox]').first();
       await expect(auto).toBeFocused();
-      await expect(auto.locator('..')).toHaveCSS('outline-style', 'solid');
-      await page.locator('form > button').click();
+      await expect(auto).toHaveCSS('outline-style', 'solid');
+      await page.getByRole('button', { name: /选择目录|Select folder/ }).click();
       const removeRoot = page.getByRole('button', { name: /^(移除目录|Remove folder)/ });
       await expect(removeRoot).toBeVisible({ timeout: 1200 });
       await expect(removeRoot).toHaveCSS('border-width', '0px');
       await expect(removeRoot.locator('svg')).toHaveAttribute('aria-hidden', 'true');
       await removeRoot.click();
       await expect(page.locator('button[type=submit]')).toBeDisabled();
-      await page.locator('form > button').click();
+      await page.getByRole('button', { name: /选择目录|Select folder/ }).click();
       const actions = page.locator('.mar-ui-dialog__footer button');
       const left = await actions.first().boundingBox(),
         right = await actions.last().boundingBox();
@@ -404,6 +421,9 @@ test('local-only installer follows event-first progress, background and removal 
       await expect(page.getByRole('button', { name: /^(Stop|停止)$/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /重启|Restart/ })).toBeVisible();
       await expect(page.getByRole('button', { name: /日志目录|log folder/ })).toBeVisible();
+      for (const name of [/^(Stop|停止)$/, /重启|Restart/, /日志目录|log folder/]) {
+        await expect(page.getByRole('button', { name })).toHaveClass(/mar-ui-button--/);
+      }
       const backToList = page.getByRole('button', { name: /^(返回|Back)$/ });
       await backToList.click();
       const card = page.locator('.nodes article');
@@ -465,7 +485,7 @@ test('local-only installer follows event-first progress, background and removal 
       expect(repair.x - remove.x - remove.width).toBeCloseTo(edit.x - repair.x - repair.width, 0);
       await editSettings.click({ timeout: 1200 });
       await expect(page.locator('button[type=submit]')).toBeDisabled();
-      await page.locator('form > button').click();
+      await page.getByRole('button', { name: /选择目录|Select folder/ }).click();
       await expect(page.locator('button[type=submit]')).toBeEnabled();
       await page.locator('input[type=checkbox]').first().uncheck();
       await page.screenshot({ path: dir + '/' + locale + '-edit.png' });
@@ -481,7 +501,45 @@ test('local-only installer follows event-first progress, background and removal 
       await page.locator('input[type=checkbox]').first().check();
       await page.locator('button[type=submit]').click();
       expect(await page.evaluate(() => window.edit.settings)).toEqual({ auto: true });
+      const admin = page.getByRole('checkbox', { name: /以管理员权限运行|Run as administrator/ });
+      await editSettings.click();
+      await expect(admin).not.toBeChecked();
+      await choices.last().locator('label').click();
+      await expect(admin).toBeChecked();
+      await expect(choices.first().locator('input')).toBeChecked();
+      await expect(choices.last().locator('.mar-ui-checkbox__check')).toBeVisible();
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: /^(取消|Cancel)$/ }).click();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ auto: true });
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ admin: true });
+      await editSettings.click();
+      await expect(admin).toBeChecked();
+      await admin.uncheck();
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ admin: false });
+      await editSettings.click();
+      await admin.focus();
+      await page.keyboard.press('Space');
+      await expect(admin).toBeChecked();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ admin: false });
+      await page.evaluate(() => {
+        window.restartFailed = true;
+      });
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      await expect(page.getByText(/无法确认设置|Could not confirm the change/)).toBeVisible();
+      await expect(admin).toBeChecked();
+      await expect(page.locator('button[type=submit]')).toBeDisabled({ timeout: 1000 });
+      await admin.uncheck();
+      await expect(page.locator('button[type=submit]')).toBeEnabled();
+      await page.locator('button[type=submit]').click();
+      await confirm.getByRole('button', { name: 'Apply' }).click();
+      expect(await page.evaluate(() => window.edit.settings)).toEqual({ admin: false });
       await page.locator('button.remove-node').click();
+      await expect(page.locator('.nodes .mar-ui-checkbox')).toHaveCount(2);
       await expect(page.locator('input[type=checkbox]:checked')).toHaveCount(0);
       const uninstall = page.locator('.mar-ui-dialog__footer .mar-ui-button--danger');
       const erase = page.locator('input[type=checkbox]').first();

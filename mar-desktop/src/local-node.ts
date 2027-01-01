@@ -32,8 +32,8 @@ export type Stage =
   | 'failed'
   | 'paused';
 export interface Instance extends Selection {
-  /** Unversioned manifests keep their original program and data locations. */
-  layout?: 'programData';
+  /** Only manage instances provisioned in the fixed per-user layout. */
+  layout: 'fixed';
   id: string;
   userId: number;
   username: string;
@@ -61,7 +61,7 @@ export function canRetry(row: Instance) {
 }
 export type Action =
   'start' | 'stop' | 'restart' | 'retry' | 'remove' | 'cancel' | 'logs' | 'data' | 'repair';
-export type Settings = Partial<Pick<Selection, 'roots' | 'auto'>>;
+export type Settings = Partial<Pick<Selection, 'roots' | 'auto' | 'admin'>>;
 export interface NodeConfirmation {
   title: string;
   detail: string;

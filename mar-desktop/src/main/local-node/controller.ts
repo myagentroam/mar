@@ -119,10 +119,23 @@ export function localNodes(
         const row = manager.list().find((r) => r.id === c.id);
         if (!row) throw Error('MISSING_INSTANCE');
         if (
-          c.settings.roots !== undefined &&
+          (c.settings.roots !== undefined || c.settings.admin !== undefined) &&
           !(await ask(
             labels.edit,
-            [row.name, row.server, labels.restartHint, ...c.settings.roots].join('\n'),
+            [
+              row.name,
+              row.server,
+              row.username,
+              c.settings.admin === undefined
+                ? ''
+                : c.settings.admin
+                  ? labels.adminWarning
+                  : labels.standard,
+              labels.restartHint,
+              ...(c.settings.roots ?? [])
+            ]
+              .filter(Boolean)
+              .join('\n'),
             labels.save
           ))
         )

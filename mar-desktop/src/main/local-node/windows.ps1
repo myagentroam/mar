@@ -4,18 +4,9 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
-# Resolve known folders again after elevation. Never accept an installation path from IPC.
-if ($request.managed) {
-  # Standard accounts must be able to create a private root without writing to
-  # any ancestor of the elevated runtime, even on the first install.
-  $common = [Environment]::GetFolderPath('CommonApplicationData')
-  $scope = if ($request.admin) { 'Admin' } else { 'User' }
-  $base = Join-Path $common "MyAgentRoam-$scope-$sid\Nodes"
-} elseif ($request.admin) {
-  $base = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) "MyAgentRoam\Nodes\$sid"
-} else {
-  $base = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'MyAgentRoam\Node'
-}
+# Never accept an installation path from IPC.
+$common = [Environment]::GetFolderPath('CommonApplicationData')
+$base = Join-Path $common "MyAgentRoam-$sid\Nodes"
 if ($request.op -eq 'locations') {
   @{sid=$sid;base=$base} | ConvertTo-Json -Compress
   return
@@ -23,7 +14,7 @@ if ($request.op -eq 'locations') {
 if ($sid -ne $request.sid -or $request.id -notmatch '^[a-f0-9-]{36}$' -or $request.runtime -notmatch '^node-v[0-9.]+-win-x64$') { throw 'Identity mismatch' }
 $id = $request.id
 $name = "MAR Desktop $sid $id"
-if ($request.admin -and $request.op -ne 'status' -and !([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required' }
+
 $dir = Join-Path $base "instances\$id"
 $config = Join-Path $dir 'mar-node.json'
 $runtime = Join-Path $base $request.runtime
@@ -40,6 +31,30 @@ function StopNodeProcess($pattern) {
   }
 }
 function StopInstance {
+  if ($oldAdmin -and $task.State -in 'Running','Queued') {
+    # Only the process-stop operation needs an elevated caller. Never run npm,
+    # edit files or register tasks from an elevated management process.
+    $source = @'
+$ErrorActionPreference = 'Stop'
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if ($sid -ne '{0}') {{ exit 1 }}
+$node = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'MyAgentRoam-{0}\Nodes\{1}\node.exe'
+$config = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'MyAgentRoam-{0}\Nodes\instances\{2}\mar-node.json'
+$entry = Join-Path (Split-Path $config) 'installation\node_modules\@myagentroam\node\dist\main.js'
+$name = 'MAR Desktop {0} {2}'
+$task = Get-ScheduledTask -TaskPath '\' -TaskName $name
+function StopNodeProcess {{ {3} }}
+function StopRunning {{ {4} }}
+StopRunning
+'@ -f $sid,$request.runtime,$id,${function:StopNodeProcess},${function:StopRunning}
+    $command = EncodeCommand $source
+    $child = Start-Process -FilePath $ps -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $command" -Verb RunAs -Wait -PassThru
+    if ($child.ExitCode -ne 0) { throw 'Stop unconfirmed' }
+    return
+  }
+  StopRunning
+}
+function StopRunning {
   if ($task -and $task.State -in 'Running','Queued') {
     Stop-ScheduledTask -InputObject $task
     for ($i=0;$i -lt 50;$i++) {
@@ -48,41 +63,84 @@ function StopInstance {
     }
     if ($i -eq 50) { throw 'Stop unconfirmed' }
   }
-  # WScript can exit without its children. Stop the Supervisor before its worker so it
+  # The launcher can exit without its children. Stop the Supervisor before its worker so it
   # cannot respawn it. Upgrades change the worker entry, not its runtime or config.
   $exe = '^"?' + [regex]::Escape($node) + '"?\s+'
   $binding = ' --config "?' + [regex]::Escape($config) + '"?$'
   StopNodeProcess ($exe + '"?' + [regex]::Escape($entry) + '"? supervise --private-runtime' + $binding)
   StopNodeProcess ($exe + '(?:"[^"]+"|\S+) run' + $binding)
 }
-function SetLaunch {
-  $level = if ($request.admin) {'Highest'} else {'Limited'}
-  $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel $level
-  # Wait for the Supervisor and propagate its exit code to Task Scheduler.
-  $launcher = Join-Path $dir 'supervise.vbs'
-  $script = @'
-Option Explicit
-Dim shell, args, q, command
-Set shell = CreateObject("WScript.Shell")
-Set args = WScript.Arguments
-If args.Count > 3 Then
-  Dim environment
-  Set environment = shell.Environment("Process")
-  environment("PLAYWRIGHT_BROWSERS_PATH") = args(3)
-End If
-q = Chr(34)
-command = q & args(0) & q & " " & q & args(1) & q & " supervise --private-runtime --config " & q & args(2) & q
-WScript.Quit shell.Run(command, 0, True)
-'@
-  [IO.File]::WriteAllText($launcher, $script, [Text.Encoding]::ASCII)
-  $hostPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
-  $launchArgs = '//B //NoLogo "{0}" "{1}" "{2}" "{3}"' -f $launcher,$node,$entry,$config
-  if ($request.managed) { $launchArgs += ' "' + (Join-Path $base 'browsers') + '"' }
-  $action = New-ScheduledTaskAction -Execute $hostPath -Argument $launchArgs -WorkingDirectory $dir
+# The fixed installation belongs to the user. Never persist a Highest task
+# targeting writable code. Ask Windows at launch, including sign-in launches.
+$system = [Environment]::GetFolderPath('System')
+$ps = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+function EncodeCommand([string]$text) {
+  [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
+}
+function SetLaunch([bool]$admin, [bool]$auto) {
+  $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
+  $launch = @'
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+# Reject another account without triggering automatic UAC retries.
+if ($identity.User.Value -ne '{0}') {{ exit 0 }}
+$base = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'MyAgentRoam-{0}\Nodes'
+$dir = Join-Path $base 'instances\{1}'
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $base 'browsers'
+$entry = Join-Path $dir 'installation\node_modules\@myagentroam\node\dist\main.js'
+$config = Join-Path $dir 'mar-node.json'
+$argsLine = '"' + $entry + '" supervise --private-runtime --config "' + $config + '"'
+$process = Start-Process -FilePath (Join-Path $base '{2}\node.exe') -ArgumentList $argsLine -WorkingDirectory $dir -NoNewWindow -PassThru
+# Never acknowledge a wrapper with an unavailable or immediately failing Supervisor.
+if ($process.WaitForExit(500)) {{ exit $process.ExitCode }}
+# A sign-in launch has no waiting Desktop process.
+try {{
+  $ready = [Threading.EventWaitHandle]::OpenExisting('Local\MAR-Launch-{0}-{1}')
+  $ready.Set() | Out-Null
+  $ready.Dispose()
+}} catch [Threading.WaitHandleCannotBeOpenedException] {{}}
+$process.WaitForExit()
+exit $process.ExitCode
+'@ -f $sid,$id,$request.runtime
+  if ($admin) {
+    $child = EncodeCommand $launch
+    $launch = @'
+$ErrorActionPreference = 'Stop'
+try {{
+  $p = Start-Process -FilePath "$PSHOME\powershell.exe" -WorkingDirectory ([Environment]::GetFolderPath('System')) -ArgumentList '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {0}' -Verb RunAs -PassThru
+}} catch {{
+  # A declined prompt must not trigger Task Scheduler's restart policy.
+  exit 0
+}}
+$p.WaitForExit()
+exit $p.ExitCode
+'@ -f $child
+  }
+  $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + (EncodeCommand $launch)
+  $mode = if ($admin) { 'RunAs' } else { 'Standard' }
+  $action = New-ScheduledTaskAction -Id $mode -Execute $ps -Argument $arguments -WorkingDirectory $system
   $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
   $argsMap = @{TaskName=$name;TaskPath='\';Principal=$principal;Action=$action;Settings=$settings;Force=$true}
-  if ($request.auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }
+  if ($auto) { $argsMap.Trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name }
   Register-ScheduledTask @argsMap | Out-Null
+}
+# Task Scheduler reports the launch wrapper as running while UAC is pending.
+# Wait for the same-account child before confirming a manual start or edit.
+function StartInstance([bool]$admin) {
+  $ready = [Threading.EventWaitHandle]::new($false,'AutoReset',"Local\MAR-Launch-$sid-$id")
+  try {
+    Start-ScheduledTask -TaskName $name -TaskPath '\'
+    $timeout = if ($admin) { 120 } else { 15 }
+    $until = [DateTime]::UtcNow.AddSeconds($timeout)
+    do {
+      if ($ready.WaitOne(500)) { return }
+      $state = (Get-ScheduledTask -TaskName $name -TaskPath '\').State
+    } while ($state -in 'Running','Queued' -and [DateTime]::UtcNow -lt $until)
+    if ($state -in 'Running','Queued') { Stop-ScheduledTask -TaskName $name -TaskPath '\' }
+    throw 'Node launch not confirmed'
+  } finally {
+    $ready.Dispose()
+  }
 }
 # Windows PowerShell 5.1 turns redirected stderr (even npm notices) into errors.
 # Scope Continue to the child only. Across UAC only the process exit code survives.
@@ -106,16 +164,14 @@ function InvokeInstaller([int]$step, [string[]]$arguments) {
 function ProtectStorage([string]$path) {
   $admins = 'S-1-5-32-544'
   $system = 'S-1-5-18'
-  $owner = if ($request.admin) { $admins } else { $sid }
   $info = [IO.DirectoryInfo]::new($path)
   if (!$info.Exists) {
     if ($request.op -notin 'install','cache') { return }
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true,$false)
-    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($owner))
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]::new($sid))
     foreach ($principal in $admins,$system,$sid) {
-      $rights = if ($request.admin -and $principal -eq $sid) {'ReadAndExecute'} else {'FullControl'}
-      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($principal),$rights,'ContainerInherit,ObjectInherit','None','Allow'))
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]::new($principal),'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
     }
     $info.Create($acl)
     $info.Refresh()
@@ -123,25 +179,22 @@ function ProtectStorage([string]$path) {
   if (!$info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid node storage' }
   $acl = $info.GetAccessControl()
   $type = [Security.Principal.SecurityIdentifier]
-  if ($acl.GetOwner($type).Value -ne $owner -or !$acl.AreAccessRulesProtected) { throw 'Untrusted node storage' }
-  $readOnly = [Security.AccessControl.FileSystemRights]'ReadAndExecute,Synchronize'
+  if ($acl.GetOwner($type).Value -ne $sid -or !$acl.AreAccessRulesProtected) { throw 'Untrusted node storage' }
   foreach ($rule in $acl.GetAccessRules($true,$true,$type)) {
     if ($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -in $admins,$system) { continue }
-    if ($rule.IdentityReference.Value -ne $sid -or ($request.admin -and ($rule.FileSystemRights -band (-bnot [int]$readOnly)))) { throw 'Unsafe node storage permissions' }
+    if ($rule.IdentityReference.Value -ne $sid) { throw 'Unsafe node storage permissions' }
   }
 }
-if ($request.managed) {
-  ProtectStorage (Split-Path -Parent $base)
-  ProtectStorage $base
-}
+ProtectStorage (Split-Path -Parent $base)
+ProtectStorage $base
 if ($request.op -eq 'cache') { return }
 $task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop | Where-Object TaskName -eq $name
+# Always use the registered task as the authority after an interrupted settings write.
+$oldAdmin = if ($task) { $task.Actions[0].Id -eq 'RunAs' } else { $request.admin }
+$oldAuto = if ($task) { [bool]$task.Triggers } else { $request.auto }
+if ($task -and $request.op -ne 'status' -and $request.admin -ne $oldAdmin) { throw 'Run level changed' }
 function InstallPackage {
   if ($request.version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
-  if (!$request.managed) {
-    if ($request.admin) { ProtectStorage $base }
-    else { New-Item -ItemType Directory -Path $base -Force | Out-Null }
-  }
   New-Item -ItemType Directory -Path $dir -Force | Out-Null
   if (!(Test-Path -LiteralPath $node)) {
     $stage = Join-Path $base ('stage-' + [guid]::NewGuid())
@@ -155,7 +208,7 @@ function InstallPackage {
       Move-Item -LiteralPath (Join-Path $stage $request.runtime) -Destination $runtime
     } finally { Remove-Item -LiteralPath $stage -Force -Recurse }
   }
-  # An interrupted legacy install can have an entrypoint but no registration yet.
+  # An interrupted install can have an entrypoint but no registration yet.
   if (!$request.repair -and (Test-Path -LiteralPath $entry)) {
     $manifest = Join-Path $prefix 'node_modules\@myagentroam\node\package.json'
     if ((Test-Path -LiteralPath $manifest) -and (Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json).version -eq $request.version) { return }
@@ -166,11 +219,9 @@ function InstallPackage {
     Set-Location -LiteralPath $stage
     foreach ($key in @(Get-ChildItem Env: | Where-Object Name -match '^(npm_|node_|playwright_|ffmpeg_|mar_)')) { Remove-Item -LiteralPath "Env:$($key.Name)" }
     $env:Path = "$runtime;$env:SystemRoot\System32;$env:SystemRoot"
-    if ($request.managed) {
-      # Staged package paths are temporary, but other instances still need their browser revisions.
-      $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $base 'browsers'
-      $env:PLAYWRIGHT_SKIP_BROWSER_GC = '1'
-    }
+    # Staged package paths are temporary, but other instances still need their browser revisions.
+    $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $base 'browsers'
+    $env:PLAYWRIGHT_SKIP_BROWSER_GC = '1'
     $env:npm_config_cache = Join-Path $base 'npm-cache'
     $env:npm_config_userconfig = Join-Path $base 'managed.npmrc'
     $env:npm_config_globalconfig = Join-Path $base 'global.npmrc'
@@ -198,18 +249,18 @@ switch ($request.op) {
   'install' { InstallPackage }
   'status' {
     $data = if (Test-Path -LiteralPath $config) { Get-Content -LiteralPath $config -Encoding UTF8 -Raw | ConvertFrom-Json }
-    @{ running=($task.State -eq 'Running');server=$data.serverUrl;nodeId=$data.nodeId;roots=$data.allowedRoots;pending=[bool]$data.registrationToken;auto=if($task){[bool]$task.Triggers}else{$request.auto};missing=(!$task -or !$data -or !(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $node)) } | ConvertTo-Json -Compress
+    @{ running=($task.State -eq 'Running');server=$data.serverUrl;nodeId=$data.nodeId;roots=$data.allowedRoots;pending=[bool]$data.registrationToken;auto=$oldAuto;admin=$oldAdmin;missing=(!$task -or !$data -or !(Test-Path -LiteralPath $entry) -or !(Test-Path -LiteralPath $node)) } | ConvertTo-Json -Compress
   }
   'stop' { StopInstance }
   'settings' {
     $data = ReadInstanceConfig
     if (!$data.nodeId) { throw 'Identity changed' }
     $changeRoots = $null -ne $request.settings.roots -and (ConvertTo-Json -InputObject @($data.allowedRoots) -Compress) -cne (ConvertTo-Json -InputObject @($request.settings.roots) -Compress)
-    $restart = $changeRoots -and $task.State -in 'Running','Queued'
-    $oldAuto = [bool]$task.Triggers
     if (!$task) { throw 'Missing task' }
-    $changeTask = $null -ne $request.settings.auto -and $request.settings.auto -ne $oldAuto
-    if ($changeTask) { $request.auto = $request.settings.auto }
+    $admin = if ($null -ne $request.settings.admin) { $request.settings.admin } else { $oldAdmin }
+    $auto = if ($null -ne $request.settings.auto) { $request.settings.auto } else { $oldAuto }
+    $changeTask = $admin -ne $oldAdmin -or $auto -ne $oldAuto
+    $restart = ($changeRoots -or $admin -ne $oldAdmin) -and $task.State -in 'Running','Queued'
     $backup = "$config.previous"
     $replaced = $false
     if ($restart) { StopInstance }
@@ -223,22 +274,25 @@ switch ($request.op) {
         [IO.File]::Replace("$config.tmp",$config,$backup)
         $replaced = $true
       }
-      if ($changeTask) { SetLaunch }
-      if ($restart) { Start-ScheduledTask -TaskName $name -TaskPath '\' }
+      if ($changeTask) { SetLaunch $admin $auto }
+      if ($restart) { StartInstance $admin }
     } catch {
       if ($replaced) { [IO.File]::Replace($backup,$config,$null) }
-      if ($changeTask) { $request.auto = $oldAuto; SetLaunch }
-      if ($restart) { Start-ScheduledTask -TaskName $name -TaskPath '\' }
+      if ($changeTask) { SetLaunch $oldAdmin $oldAuto }
+      if ($restart) { StartInstance $oldAdmin }
       throw
     } finally {
       Remove-Item -LiteralPath "$config.tmp" -Force -ErrorAction SilentlyContinue
     }
     if ($replaced) { Remove-Item -LiteralPath $backup -Force }
+    @{restarted=$restart} | ConvertTo-Json -Compress
   }
   'start' {
     $previous = ReadInstanceConfig
+    # IgnoreNew does not generate a second readiness event. Never time out and
+    # stop an existing launch in response to a stale Start command.
+    if ($task.State -in 'Running','Queued') { throw 'Node already starting or running' }
     if ($request.setup -and !$previous.nodeId -and !$previous.credential) {
-      if ($task.State -in 'Running','Queued') { throw 'Registration in progress' }
       $json = Get-Content -LiteralPath $request.setup -Encoding UTF8 -Raw | ConvertFrom-Json
       $initial = @{serverUrl=$request.server;allowedRoots=@($request.roots);dataDirectory='data';registrationToken=[string]$json.registrationToken}
       [IO.File]::WriteAllText("$config.tmp",($initial | ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
@@ -246,8 +300,8 @@ switch ($request.op) {
       else { Move-Item -LiteralPath "$config.tmp" -Destination $config }
     }
     if (!(Test-Path -LiteralPath $config) -or !(Test-Path -LiteralPath $entry)) { throw 'Instance not configured' }
-    SetLaunch
-    Start-ScheduledTask -TaskName $name -TaskPath '\'
+    SetLaunch $oldAdmin $oldAuto
+    StartInstance $oldAdmin
   }
   'remove' {
     if ($request.nodeId) { ReadInstanceConfig | Out-Null }

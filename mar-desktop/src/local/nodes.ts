@@ -1,9 +1,10 @@
+import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarCascader } from '@myagentroam/mar-ui/cascader';
 import { marUiLocaleKey, type MarUiLocale } from '@myagentroam/mar-ui/locale';
 import { MarInput } from '@myagentroam/mar-ui/input';
 import { tooltips } from './tooltips.ts';
-import { h, provide, render, shallowRef, type VNode } from 'vue';
-import { MarIcon } from '@myagentroam/mar-ui/icons';
+import { Fragment, h, provide, render, shallowRef, type VNode } from 'vue';
+import { MarIcon, type MarIconName } from '@myagentroam/mar-ui/icons';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import {
   canRetry,
@@ -30,32 +31,56 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
 declare const NODE_ICONS: Record<string, string>;
 function glyph(name: string) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.classList.add('node-glyph');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('aria-hidden', 'true');
   svg.innerHTML = NODE_ICONS[name];
   return svg;
 }
-function button(label: string, press: () => void, style = 'secondary', icon?: string) {
-  const b = el('button', label);
-  b.type = 'button';
-  b.onclick = press;
-  b.className = style;
-  if (icon) b.prepend(glyph(icon));
-  return b;
+function command(label: string, icon: MarIconName, onClick: () => void, link = false) {
+  return h(
+    MarButton,
+    { icon, onClick, link, class: link ? 'mar-text-action' : undefined },
+    () => label
+  );
+}
+function textAction(label: string, icon: MarIconName, onClick: () => void) {
+  const field = el('span');
+  field.className = 'node-action-field';
+  render(command(label, icon, onClick, true), field);
+  return field;
 }
 function iconButton(label: string, icon: string, press: () => void) {
-  const b = button('', press, 'mar-icon-action mar-icon-button', icon);
+  const b = el('button');
+  b.type = 'button';
+  b.onclick = press;
+  b.className = 'mar-icon-action mar-icon-button';
+  b.append(glyph(icon));
   b.setAttribute('aria-label', label);
   tooltips.update(b, label);
   return b;
 }
-function check(label: string, selected = false) {
-  const input = el('input');
-  input.type = 'checkbox';
-  input.checked = selected;
-  const wrapper = el('label');
-  wrapper.append(input, label);
-  return { input, wrapper };
+function check(id: string, label: string, selected = false, change?: () => void, disabled = false) {
+  const checked = shallowRef(selected);
+  const wrapper = el('div');
+  wrapper.className = 'node-check-field';
+  // Each field is a separate Vue root, so supply unique label targets.
+  render(
+    h(() =>
+      h(MarCheckbox, {
+        id: 'node-' + id,
+        label,
+        disabled,
+        modelValue: checked.value,
+        'onUpdate:modelValue': (value: boolean) => {
+          checked.value = value;
+          change?.();
+        }
+      })
+    ),
+    wrapper
+  );
+  return { wrapper, checked };
 }
 function size(n: number) {
   return (n / 1048576).toFixed(1) + ' MB';
@@ -83,9 +108,10 @@ export async function renderNodes(
   status.setAttribute('role', 'status');
   const body = el('div');
   main.replaceChildren(body, status);
-  function controls(...buttons: HTMLElement[]) {
+  function controls(...buttons: VNode[]) {
     const bar = el('footer');
-    bar.append(...buttons);
+    bar.className = 'node-action-field';
+    render(h(Fragment, buttons), bar);
     return bar;
   }
   function go(next: typeof mode, id = '') {
@@ -131,7 +157,7 @@ export async function renderNodes(
       state = s;
       draw();
     } else if (!state && !busy) {
-      const retry = button(t.retry, refresh, 'mar-text-action', 'refresh');
+      const retry = textAction(t.retry, 'refresh', refresh);
       body.replaceChildren(retry);
     }
   }
@@ -197,7 +223,9 @@ export async function renderNodes(
     )) {
       const row = el('article'),
         info = el('div');
-      const name = button(r.name, () => go('details', r.id));
+      const name = el('button', r.name);
+      name.type = 'button';
+      name.onclick = () => go('details', r.id);
       name.className = 'node-name';
       name.dataset.instance = r.id;
       name.setAttribute('aria-label', r.name + ' · ' + t.more);
@@ -236,14 +264,15 @@ export async function renderNodes(
     }
   }
   function settings(row?: Instance) {
+    const instanceId = row?.id;
     const server = state.server;
     const form = el('form');
     form.className = 'mar-ui-form';
     const name = shallowRef(state.machine);
     const owner = shallowRef<string | number>('PERSONAL');
     const directory = owners;
-    const auto = check(t.auto, row?.auto ?? true),
-      admin = check(t.admin);
+    const auto = check('auto', t.auto, row?.auto ?? true, validate),
+      admin = check('admin', t.admin, row?.admin, validate);
     const dirs = new Set<string>(row?.roots),
       paths = el('div');
     paths.className = 'node-roots';
@@ -253,10 +282,10 @@ export async function renderNodes(
       disabled.value =
         !dirs.size ||
         (!!row &&
-          row.auto === auto.input.checked &&
+          row.admin === admin.checked.value &&
+          row.auto === auto.checked.value &&
           JSON.stringify(row.roots) === JSON.stringify([...dirs]));
     }
-    auto.input.onchange = validate;
     function showPaths() {
       paths.replaceChildren();
       for (const path of dirs) {
@@ -271,18 +300,13 @@ export async function renderNodes(
       }
       validate();
     }
-    const pick = button(
-      t.pick,
-      async () => {
-        const value = await send({ kind: 'pick' });
-        if (value?.directory) {
-          dirs.add(value.directory);
-          showPaths();
-        }
-      },
-      'mar-text-action',
-      'plus'
-    );
+    const pick = textAction(t.pick, 'plus', async () => {
+      const value = await send({ kind: 'pick' });
+      if (value?.directory) {
+        dirs.add(value.directory);
+        showPaths();
+      }
+    });
     showPaths();
     if (row) form.append(el('p', [row.name, row.server, row.username].join(' · ')));
     else {
@@ -343,12 +367,10 @@ export async function renderNodes(
         field
       );
     }
-    form.append(el('h2', t.roots), paths, pick, auto.wrapper);
-    if (row)
-      form.append(el('p', (row.admin ? t.admin + ' · ' : '') + t.level), el('p', t.restartHint));
-    else form.append(admin.wrapper);
+    form.append(el('h2', t.roots), paths, pick, auto.wrapper, admin.wrapper);
+    if (row) form.append(el('p', t.restartHint));
     setFooter(() => [
-      h(MarButton, { onClick: row ? () => go('details', row.id) : back }, () => t.back),
+      h(MarButton, { onClick: instanceId ? () => go('details', instanceId) : back }, () => t.back),
       h(
         MarButton,
         { type: 'primary', nativeType: 'submit', form: form.id, disabled: disabled.value },
@@ -367,10 +389,23 @@ export async function renderNodes(
             ...(JSON.stringify(row.roots) !== JSON.stringify([...dirs])
               ? { roots: [...dirs] }
               : {}),
-            ...(row.auto !== auto.input.checked ? { auto: auto.input.checked } : {})
+            ...(row.admin !== admin.checked.value ? { admin: admin.checked.value } : {}),
+            ...(row.auto !== auto.checked.value ? { auto: auto.checked.value } : {})
           }
         });
-        if (!result || result.error) status.textContent = t.editFailed;
+        if (!form.isConnected) return;
+        if (!result || result.error) {
+          // A task change can succeed even if its restart fails. Keep the draft,
+          // but compare the next save against the manager's latest readback.
+          const current = result?.items.find((item) => item.id === instanceId);
+          if (result && current) {
+            state = result;
+            row = current;
+            validate();
+          }
+          status.textContent = t.editFailed;
+          return;
+        }
         if (result?.saved) {
           state = result;
           go('details', row.id);
@@ -387,8 +422,8 @@ export async function renderNodes(
           name: name.value.trim(),
           roots: [...dirs],
           server,
-          admin: admin.input.checked,
-          auto: auto.input.checked
+          admin: admin.checked.value,
+          auto: auto.checked.value
         }
       });
       if (result && !result.error) {
@@ -418,9 +453,14 @@ export async function renderNodes(
       el('p', [mode === 'remove' ? r.name : '', r.server, r.username].filter(Boolean).join(' · '))
     );
     if (mode === 'remove') {
-      const erase = check(t.erase),
-        remote = check(t.remote);
-      remote.input.disabled = state.server !== r.server || !r.nodeId;
+      const erase = check('erase', t.erase),
+        remote = check(
+          'remote',
+          t.remote,
+          false,
+          undefined,
+          state.server !== r.server || !r.nodeId
+        );
       body.append(el('p', t.removeHint), erase.wrapper, remote.wrapper, el('p', t.offline));
       setFooter(() => [
         h(MarButton, { onClick: () => go('details', id) }, () => t.back),
@@ -428,7 +468,7 @@ export async function renderNodes(
           MarButton,
           {
             type: 'danger',
-            onClick: () => act('remove', erase.input.checked, remote.input.checked)
+            onClick: () => act('remove', erase.checked.value, remote.checked.value)
           },
           () => t.remove
         )
@@ -500,29 +540,23 @@ export async function renderNodes(
         body.append(el('p', summary));
       }
       if (r.manageable) {
-        const commands = controls(
-          button(
-            r.running ? t.stop : t.start,
-            () => act(r.running ? 'stop' : 'start'),
-            'secondary',
-            r.running ? 'stop' : 'play'
+        body.append(
+          controls(
+            command(r.running ? t.stop : t.start, r.running ? 'stop' : 'play', () =>
+              act(r.running ? 'stop' : 'start')
+            ),
+            ...(r.running ? [command(t.restart, 'refresh', () => act('restart'))] : []),
+            command(t.logs, 'document', () => act('logs'), true),
+            command(t.data, 'folder', () => act('data'), true)
           )
         );
-        if (r.running)
-          commands.append(button(t.restart, () => act('restart'), 'secondary', 'refresh'));
-        commands.append(
-          button(t.logs, () => act('logs'), 'mar-text-action', 'document'),
-          button(t.data, () => act('data'), 'mar-text-action', 'folder')
+      } else if (r.running) {
+        body.append(
+          controls(
+            h('span', t.running),
+            command(t.stop, 'stop', () => act('stop'))
+          )
         );
-        body.append(commands);
-      } else {
-        if (r.running)
-          body.append(
-            controls(
-              el('span', t.running),
-              button(t.stop, () => act('stop'), 'secondary', 'stop')
-            )
-          );
       }
       if (state.server === r.server && canRetry(r))
         actions.push(h(MarButton, { type: 'primary', onClick: () => act('retry') }, () => t.retry));
@@ -546,7 +580,7 @@ export async function renderNodes(
     for (const entry of r.history) {
       log.append(el('small', installationLog(entry, t, true)));
     }
-    log.append(button(t.copy, () => send({ kind: 'copy', id }), 'mar-text-action', 'copy'));
+    log.append(textAction(t.copy, 'copy', () => send({ kind: 'copy', id })));
     body.append(log);
     setFooter(() => actions);
   }
@@ -558,7 +592,9 @@ export async function renderNodes(
     const focus = body.contains(document.activeElement)
       ? (document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
       : null;
-    for (const field of body.querySelectorAll('.node-name-field, .node-owner-field'))
+    for (const field of body.querySelectorAll(
+      '.node-name-field, .node-owner-field, .node-check-field, .node-action-field'
+    ))
       render(null, field);
     if (mode !== 'install') owners = undefined;
     body.replaceChildren();

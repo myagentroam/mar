@@ -1,6 +1,6 @@
 ---
 title: What Is MyAgentRoam?
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # What Is MyAgentRoam?
@@ -59,7 +59,9 @@ Sign-in and extension approvals are separate from your browser. Enable system no
 
 Installation and repair require server version 0.20.10 or later and a published node package. The package must share the server’s major version and be at least 0.20.10 but no newer than the server.
 
-**Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Approve Windows prompts only for the intended account and server. The node validates its own connection and may reject a certificate accepted by Desktop.
+**Upgrading Desktop?** This version does not import nodes installed in the old locations. Their Windows tasks can still start. Before installing another node, check the old tasks in Task Scheduler and stop or disable them as needed. Back up the node data before adjusting the old installation.
+
+**Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Check the server and use the same Windows account to approve prompts. Windows may ask for approval each time the node starts (including at sign-in) or stops. The node validates its own connection and may reject a certificate accepted by Desktop.
 
 1. Sign in and open **More → Local nodes → Install node**. To manage existing installations without signing in, open **Local nodes** in the startup window before your first connection or after a connection failure.
 2. Check the server and account, name the node and select at least one folder for workspace registration. The node is personal by default. In Enterprise, system and organization administrators can also search for an organization they manage under **Owner**. Choose whether to start it at Windows sign-in and select **Install and connect**. Check the owner before confirming: other authorized users can use this host if you choose an organization. You do not need a system installation of Node.js.
@@ -73,9 +75,11 @@ If installation fails, expand **Installation details** to find the latest failed
 
 **An older node cannot find npm during an upgrade?** You do not need to install npm globally. Save your work, sign in to the original server with the original account, then select the existing node in **Local nodes** and choose **Repair installation**. If repair finds a compatible package and starts installation, running tasks are interrupted; the node registration, settings and data are kept. If package lookup or a repair preflight fails, the current installation is not stopped or changed. You can still start, stop, restart and view logs. Choose **Repair installation** again when a compatible package is available. If installation has started and then fails, choose **Repair installation** to recover. Check the original node’s version and online status in **Management → Nodes**.
 
-In **Local nodes**, select a registered node and choose **Edit settings**. You can change workspace registration folders and startup at sign-in even when offline. Keep at least one folder. Save your work first: changing folders restarts a running node and interrupts its tasks. Stopped nodes stay stopped. Removing a folder does not delete files or unregister workspaces. You cannot change administrator privileges here. After saving, check the settings in the node details.
+In **Local nodes**, select a registered node and choose **Edit settings**. You can change workspace registration folders, startup at sign-in and **Run as administrator** offline. Keep at least one folder. Removing a folder does not delete files or unregister workspaces.
 
-**Local nodes** lists installations made by Desktop for this Windows user across servers. **Running** describes the local process, not connectivity. Exiting Desktop does not stop installed nodes; signing out of Windows ends the interactive session. Save your work before stopping, repairing or uninstalling a node. You can uninstall locally even when the original server is unavailable. This removes the startup task and credentials but keeps project folders. Erasing runtime data and removing the server registration are separate options. The latter requires access to the original server and permission to manage the node. If the result is unclear, check **Management → Nodes** on that server.
+Save your work first. Changing folders or privileges restarts a running node and interrupts its tasks. Stopped nodes stay stopped. Check the server and account, choose **Save changes** and approve the Windows prompt with the same account. Changing privileges keeps the node registration and location. If the result is unclear, refresh the list and reopen **Edit settings** before retrying.
+
+**Local nodes** lists installations made by the new Desktop version for this Windows user across servers. **Running** describes the local process, not connectivity. Exiting Desktop does not stop installed nodes; signing out of Windows ends the interactive session. Save your work before stopping, repairing or uninstalling a node. You can uninstall locally even when the original server is unavailable. This removes the startup task and credentials but keeps project folders. Erasing runtime data and removing the server registration are separate options. The latter requires access to the original server and permission to manage the node. If the result is unclear, check **Management → Nodes** on that server.
 
 ## Installation, interface caching, and updates
 

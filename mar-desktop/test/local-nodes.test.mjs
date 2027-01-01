@@ -31,7 +31,7 @@ async function fixture(t) {
     remove: async () => {},
     published: async (server) => selected([server], server),
     prepare: async () => {},
-    settings: async () => {},
+    settings: async () => ({ restarted: false }),
     task: async (row, op, token) => {
       events.push(op);
       if (op === 'start') {
@@ -63,21 +63,57 @@ test('installation reports each settled result once and never replays it on rest
     [input.server, false]
   ]);
 });
-test('new installs pin the ProgramData layout while unversioned manifests retain their existing paths', async (t) => {
-  const { host, manager } = await fixture(t);
+test('only fixed-path installations are restored, without touching old manifests or tasks', async (t) => {
+  const { host, manager, events } = await fixture(t);
+  const current = await manager.install(input);
+  const old = await manager.install({ ...input, admin: true });
   const legacy = await manager.install(input);
-  const current = await manager.install({ ...input, admin: true });
   await manager.idle();
-  const path = join(host.root, legacy, 'instance.json');
-  const row = JSON.parse(await readFile(path, 'utf8'));
-  assert.equal(row.layout, 'programData');
-  delete row.layout;
-  await writeFile(path, JSON.stringify(row));
-  const reopened = createManager(host);
-  await reopened.restore();
-  assert.equal(reopened.list().find((r) => r.id === legacy).layout, undefined);
-  assert.equal(reopened.list().find((r) => r.id === current).layout, 'programData');
-  assert.equal(reopened.list().length, 2);
+  for (const id of [old, legacy]) {
+    const file = join(host.root, id, 'instance.json');
+    const row = JSON.parse(await readFile(file, 'utf8'));
+    row.layout = id === old ? 'programData' : undefined;
+    await writeFile(file, JSON.stringify(row));
+  }
+  events.length = 0;
+  const next = createManager(host);
+  await next.restore();
+  assert.deepEqual(
+    next.list().map((r) => r.id),
+    [current]
+  );
+  assert.deepEqual(events, ['status']);
+  for (const id of [old, legacy])
+    assert.equal(JSON.parse(await readFile(join(host.root, id, 'instance.json'), 'utf8')).id, id);
+});
+test('run level follows task status, survives restart and never requests a fresh identity', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.context = host.prepare = host.token = async () => assert.fail('local setting only');
+  host.settings = async (row, patch) => {
+    assert.equal(row.id, id);
+    assert.equal(row.admin, !patch.admin);
+    tasks.set(id, { running: true, nodeId: id, admin: patch.admin });
+    return { restarted: true };
+  };
+  await manager.configure(id, { admin: true });
+  const next = createManager(host);
+  await next.restore();
+  assert.equal(next.list()[0].admin, true);
+  await next.configure(id, { admin: false });
+  assert.equal(next.list()[0].admin, false);
+  host.settings = async () => ({ restarted: false });
+  await assert.rejects(next.configure(id, { admin: true }), /SETTINGS_UNCONFIRMED/);
+  await assert.rejects(next.configure(id, { admin: 'true' }), /INVALID_SELECTION/);
+  tasks.set(id, { running: false, nodeId: id, admin: true });
+  await next.refresh();
+  assert.equal(next.list()[0].admin, true);
+  host.settings = async () => {
+    throw Error('UAC_CANCELLED');
+  };
+  await assert.rejects(next.configure(id, { admin: false }), /UAC_CANCELLED/);
+  assert.equal(next.list()[0].admin, true);
 });
 test('discover all local instances independently of active server; remove one without contacting its server', async (t) => {
   const { host, manager, tasks } = await fixture(t);
@@ -717,8 +753,9 @@ test('edit registration roots and login option offline without rebuilding or cha
     assert.equal(r.server, input.server);
     assert.equal(r.admin, false);
     assert.equal(r.nodeId, id);
-    assert.deepEqual(Object.keys(patch).sort(), ['auto', 'roots']);
+    assert.deepEqual(Object.keys(patch).sort(), ['admin', 'auto', 'roots']);
     tasks.set(id, { running: false, nodeId: id, ...patch });
+    return { restarted: false };
   };
   tasks.set(id, { running: false, nodeId: id });
   events.length = 0;
@@ -732,12 +769,34 @@ test('edit registration roots and login option offline without rebuilding or cha
   await next.restore();
   const [r] = next.list();
   assert.equal(r.running, false);
-  assert.equal(r.admin, false);
+  assert.equal(r.admin, true);
   assert.equal(r.auto, false);
   assert.deepEqual(r.roots, ['C:\\Local', 'D:\\Work']);
   assert.ok(!events.includes('start'));
   await assert.rejects(next.configure(id, { roots: [], auto: true }));
   await assert.rejects(next.configure(id, { roots: ['..\\folder'], auto: true }));
+});
+test('a privilege edit cannot report success if the requested restart did not hold', async (t) => {
+  const { manager, host, tasks } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.settings = async () => {
+    tasks.set(id, { nodeId: id, running: false, admin: true });
+    return { restarted: true };
+  };
+  await assert.rejects(manager.configure(id, { admin: true }), /SETTINGS_UNCONFIRMED/);
+  assert.equal(manager.list()[0].running, false);
+  assert.equal(manager.list()[0].admin, true);
+});
+test('start and restart reject a launcher that exited before task readback', async (t) => {
+  const { manager, host } = await fixture(t);
+  const id = await manager.install(input);
+  await manager.idle();
+  host.task = async (_, op) => ({ nodeId: id, running: op === 'start' });
+  for (const op of ['start', 'restart']) {
+    await assert.rejects(manager.action(id, op), /START_UNCONFIRMED/);
+    assert.equal(manager.list()[0].running, false);
+  }
 });
 test('a denied edit leaves local settings unchanged and refresh reads authoritative roots', async (t) => {
   const { host, manager, tasks } = await fixture(t);
@@ -818,6 +877,7 @@ test('editing one option preserves concurrent changes to the other option', asyn
   host.settings = async (_, patch) => {
     edits.push(patch);
     Object.assign(live, patch);
+    return { restarted: !!patch.roots };
   };
   await manager.configure(id, { auto: false });
   assert.deepEqual(manager.list()[0].roots, ['C:\\Changed']);
@@ -869,6 +929,25 @@ test('Windows status before first registration has null config fields', async (t
   await manager.install(input);
   await manager.idle();
   assert.equal(manager.list()[0].stage, 'ready');
+});
+test('cancellation after package writes removes the incomplete instance exactly once', async (t) => {
+  const { host, manager, events } = await fixture(t);
+  const started = Promise.withResolvers();
+  host.prepare = async (_, signal, report, _repair, writing) => {
+    report('package');
+    writing();
+    started.resolve();
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+  };
+  const id = await manager.install({ ...input, admin: true });
+  await started.promise;
+  await manager.action(id, 'cancel');
+  await manager.idle();
+  assert.deepEqual(
+    events.filter((op) => op === 'remove'),
+    ['remove']
+  );
+  assert.equal(manager.list().length, 0);
 });
 test('cancelling an admin version lookup never requests elevated removal', async (t) => {
   const { host, manager, events } = await fixture(t);
@@ -1381,23 +1460,16 @@ test(
     const script = fileURLToPath(new URL('../src/main/local-node/windows.ps1', import.meta.url));
     const source = `$ErrorActionPreference='Stop'
   $adapter = [scriptblock]::Create([IO.File]::ReadAllText($env:MAR_LOCATION_TEST_SCRIPT))
-  $expected = [Environment]::GetFolderPath('ProgramFiles')
-  $local = [Environment]::GetFolderPath('LocalApplicationData')
   $common = [Environment]::GetFolderPath('CommonApplicationData')
   $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
   $env:ProgramFiles='C:\\other'
   $env:LOCALAPPDATA='C:\\elsewhere'
   $env:ProgramData='C:\\otherdata'
-  foreach ($managed in $false,$true) {
-    foreach ($admin in $false,$true) {
-      $request=@{op='locations';admin=$admin;managed=$managed}
-      $paths = (& $adapter) | ConvertFrom-Json
-      $base = if ($managed -and $admin) {Join-Path $common "MyAgentRoam-Admin-$sid\\Nodes"}
-        elseif ($managed) {Join-Path $common "MyAgentRoam-User-$sid\\Nodes"}
-        elseif ($admin) {Join-Path $expected "MyAgentRoam\\Nodes\\$sid"}
-        else {Join-Path $local 'MyAgentRoam\\Node'}
-      if ($paths.sid -ne $sid -or $paths.base -ne $base) {exit 1}
-    }
+  foreach ($admin in $false,$true) {
+    $request=@{op='locations';admin=$admin}
+    $paths = (& $adapter) | ConvertFrom-Json
+    $base = Join-Path $common "MyAgentRoam-$sid\\Nodes"
+    if ($paths.sid -ne $sid -or $paths.base -ne $base) {exit 1}
   }`;
     execFileSync(
       join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
@@ -1408,6 +1480,79 @@ test(
         Buffer.from(source, 'utf16le').toString('base64')
       ],
       { windowsHide: true, env: { ...process.env, MAR_LOCATION_TEST_SCRIPT: script } }
+    );
+  }
+);
+
+test(
+  'Windows settings preserve identity and sign-in, revert rejected elevation and keep stopped instances stopped',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { execFileSync } = await import('node:child_process');
+    const root = await mkdtemp(join(tmpdir(), 'mar-launch-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const source = String.raw`$ErrorActionPreference='Stop'
+$program=[IO.File]::ReadAllText((Resolve-Path 'src/main/local-node/windows.ps1'))
+# Only run the production settings branch against this fixture's private config.
+$tokens=$null
+$errors=$null
+$ast=[Management.Automation.Language.Parser]::ParseInput($program,[ref]$tokens,[ref]$errors)
+if ($errors.Count) {throw $errors[0]}
+foreach ($fn in $ast.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
+  . ([scriptblock]::Create($fn.Extent.Text))
+}
+$dir=$env:MAR_SETTINGS_TEST_ROOT
+$config=Join-Path $dir 'mar-node.json'
+[IO.File]::WriteAllText($config,'{"nodeId":"node","serverUrl":"server","allowedRoots":["C:\\Work"]}')
+$name='mock'
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$sid=$identity.User.Value
+$id=[guid]::NewGuid().ToString()
+$system=[Environment]::GetFolderPath('System')
+$ps=Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
+$oldAuto=$true
+$oldAdmin=$false
+$request=@{op='settings';server='server';nodeId='node';runtime='node-v24.24.0-win-x64';settings=@{admin=$true}}
+$task=@{State='Ready'}
+$global:changes=@()
+function Register-ScheduledTask($Action,$Principal,$Trigger) {
+  if (!$Trigger -or $Principal.RunLevel -ne 'Limited') {throw 'Bad registration'}
+  $text=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Action.Arguments -split ' ')[-1]))
+  [void][scriptblock]::Create($text)
+  if ($Action.Id -eq 'RunAs') {
+    if ($text -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)') {throw 'Missing launch'}
+    [void][scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])))
+  }
+  $global:changes += $Action.Id
+}
+function StopInstance { $global:changes+='stop' }
+function StartInstance($elevate) { $global:changes+='start'; if($elevate){ throw 'Denied' } }
+$operation=[scriptblock]::Create($program.Substring($program.IndexOf('switch ($request.op)')))
+if ((& $operation | ConvertFrom-Json).restarted) {throw 'Unexpected restart'}
+if (($global:changes -join ',') -ne 'RunAs') {throw 'Unexpected start'}
+$task.State='Running'
+$global:changes=@()
+$request.settings.roots=@('D:\New')
+try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Denied') {throw} }
+if (($global:changes -join ',') -ne 'stop,RunAs,start,Standard,start') {throw 'Bad rollback'}
+if ((ReadInstanceConfig).allowedRoots[0] -ne 'C:\Work') {throw 'Bad config rollback'}
+$request.op='start'
+$global:changes=@()
+foreach ($state in 'Running','Queued') {
+  $task.State=$state
+  try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Node already starting or running') {throw} }
+}
+if ($global:changes.Count) {throw 'Interrupted existing task'}
+`;
+    execFileSync(
+      join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-EncodedCommand',
+        Buffer.from(source, 'utf16le').toString('base64')
+      ],
+      { windowsHide: true, env: { ...process.env, MAR_SETTINGS_TEST_ROOT: root } }
     );
   }
 );

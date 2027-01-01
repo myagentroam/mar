@@ -38,9 +38,10 @@ export interface Platform {
     row: Instance,
     signal: AbortSignal,
     report: (stage: Stage, bytes?: number, total?: number, speed?: number) => void,
-    repair: boolean
+    repair: boolean,
+    writing: () => void
   ): Promise<void>;
-  settings(row: Instance, patch: Settings): Promise<void>;
+  settings(row: Instance, patch: Settings): Promise<{ restarted: boolean }>;
   task(
     row: Instance,
     op: Operation,
@@ -51,6 +52,7 @@ export interface Platform {
     nodeId?: string;
     server?: string | null;
     auto?: boolean;
+    admin?: boolean;
     roots?: string[];
     pending?: boolean;
     missing?: boolean;
@@ -127,6 +129,7 @@ export function createManager(host: Platform) {
     r.running = fact.running;
     r.manageable = !!r.nodeId && !fact.missing;
     if (fact.roots) r.roots = fact.roots;
+    if (typeof fact.admin === 'boolean') r.admin = fact.admin;
     if (fact.auto !== undefined) r.auto = fact.auto;
   }
   async function refresh() {
@@ -162,7 +165,7 @@ export function createManager(host: Platform) {
           await readFile(join(folder(d.name), 'instance.json'), 'utf8')
         );
         check(r);
-        if (r.layout !== undefined && r.layout !== 'programData') continue;
+        if (r.layout !== 'fixed') continue;
         if (r.id !== d.name || !validVersion(r.version) || !Array.isArray(r.history)) continue;
         for (const name of await readdir(folder(r.id)))
           if (name.endsWith('.registration')) await rm(join(folder(r.id), name), { force: true });
@@ -192,7 +195,8 @@ export function createManager(host: Platform) {
   function schedule(r: Instance, repair = false, initial?: RegistrationContext) {
     const startingStage = r.stage;
     let repairTouched = false,
-      existingVerified = false;
+      existingVerified = false,
+      writing = false;
     r.canCancel = !repair && r.stage === 'queued';
     const controller = new AbortController();
     jobs.set(r.id, controller);
@@ -308,7 +312,9 @@ export function createManager(host: Platform) {
           if (repair) r.connectionPending = false;
           targetVersion = '@myagentroam/node@' + target;
           step = 'runtime';
-          await host.prepare({ ...r, version: target }, signal, report, repair);
+          await host.prepare({ ...r, version: target }, signal, report, repair, () => {
+            writing = true;
+          });
           r.version = target;
           signal.throwIfAborted();
         }
@@ -341,12 +347,8 @@ export function createManager(host: Platform) {
           error instanceof RegistrationReadOnly ? 'readOnly' : failureDetail(step, error, r.issue);
         if (signal.aborted && r.canCancel) {
           try {
-            // Elevated installs cannot create files until the permission stage.
-            if (
-              ['check', 'runtime', 'verify'].includes(r.stage) ||
-              (r.admin && r.stage === 'package')
-            )
-              await forget(r);
+            // Before the installer starts there is only a manifest, not an instance to remove.
+            if (!writing) await forget(r);
             else await discard(r, true);
             return;
           } catch {
@@ -394,7 +396,7 @@ export function createManager(host: Platform) {
       throw new InstallationAccountChanged();
     if (!validVersion(version)) throw Error('INVALID_VERSION');
     const r: Instance = {
-      layout: 'programData',
+      layout: 'fixed',
       ownerOrganizationId: x.ownerOrganizationId,
       name: x.name.trim(),
       server: x.server,
@@ -416,24 +418,28 @@ export function createManager(host: Platform) {
     schedule(r, false, jobs.size ? undefined : context);
     return r.id;
   }
-  // Settings are local operations. Never merge an IPC object into identity, installation or privilege fields.
+  // Settings are local operations. Never merge an IPC object into identity, installation or ownership fields.
   async function configure(id: string, settings: Settings) {
     const r = rows.get(id);
     if (!r || busy.has(id) || jobs.has(id) || !r.nodeId) throw Error('UNAVAILABLE');
     const patch: Settings = {};
+    if (settings.admin !== undefined) patch.admin = settings.admin;
     if (settings.auto !== undefined) patch.auto = settings.auto;
     if (settings.roots !== undefined) patch.roots = settings.roots;
     check({ ...r, ...patch });
     if (patch.roots) patch.roots = normalized(patch.roots);
-    if (!patch.roots && patch.auto === undefined) throw Error('EMPTY_SETTINGS');
+    if (!patch.roots && patch.auto === undefined && patch.admin === undefined)
+      throw Error('EMPTY_SETTINGS');
     samples.delete(r);
     busy.add(id);
     try {
-      await host.settings(r, patch);
+      const result = await host.settings(r, patch);
       const fact = await inspect(r);
       if (
         fact.missing ||
         !fact.nodeId ||
+        (result.restarted && !fact.running) ||
+        (patch.admin !== undefined && fact.admin !== patch.admin) ||
         (patch.auto !== undefined && fact.auto !== patch.auto) ||
         (patch.roots && JSON.stringify(fact.roots) !== JSON.stringify(patch.roots))
       )
@@ -509,6 +515,8 @@ export function createManager(host: Platform) {
       }
       if (rows.has(id)) {
         await inspect(r);
+        if ((action === 'start' || action === 'restart') && !r.running)
+          throw Error('START_UNCONFIRMED');
         await save(r);
       }
     } catch (error) {
