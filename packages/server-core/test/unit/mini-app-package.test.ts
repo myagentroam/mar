@@ -124,3 +124,15 @@ test('preserves labels for arbitrary declared option strings through ZIP normali
   const copy = prepareMiniAppPackage(exportMiniAppPackage(app));
   expect(copy.manifest.settings?.kind).toEqual(kind);
 });
+
+test('drops extra fields from both the snapshot and its exported manifest', () => {
+  const original = { name: 'Example', settings: { enabled: { type: 'boolean', default: false } } };
+  const expected = from(original);
+  const imported = from({
+    ...original,
+    future: 'omit',
+    settings: { enabled: { ...original.settings.enabled, hint: 'omit' } }
+  });
+  expect(imported).toEqual(expected);
+  expect(prepareMiniAppPackage(exportMiniAppPackage(imported))).toEqual(expected);
+});

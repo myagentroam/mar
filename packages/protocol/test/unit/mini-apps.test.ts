@@ -242,3 +242,40 @@ it('checks distinct visible choices after applying each locale fallback', () => 
   expect(parse({ optionLabels: [] }).success).toBe(false);
   expect(parse({ optionLabels: { ['__proto__']: 'undeclared' } }).success).toBe(false);
 });
+
+it('projects supported manifest fields without forwarding future metadata', () => {
+  const extra = { future: { nested: true } };
+  const mode = { type: 'select', options: ['n'], optionLabels: { n: 'North' } };
+  const manifest = miniAppManifestSchema.parse({
+    ...extra,
+    app: { entry: 'index.html', ...extra },
+    extension: { entry: 'theme.css', ...extra },
+    widget: { entry: 'small.html', ...extra },
+    locales: { 'fr-FR': { name: 'Autre' }, 'zh-CN': { name: '中文', ...extra } },
+    settings: {
+      mode: {
+        ...mode,
+        ...extra,
+        locales: { 'en-US': { label: 'Area', ...extra }, 'fr-FR': { label: 'Zone' } }
+      }
+    }
+  });
+  expect(manifest).toEqual({
+    apiRevision: 1,
+    app: { entry: 'index.html' },
+    extension: { entry: 'theme.css' },
+    widget: { entry: 'small.html' },
+    locales: { 'zh-CN': { name: '中文' } },
+    settings: { mode: { ...mode, locales: { 'en-US': { label: 'Area' } } } }
+  });
+  for (const invalid of [
+    { chat: 'yes' },
+    { app: { entry: 1 } },
+    { settings: { x: { type: 'secret', default: 'not allowed' } } },
+    { settings: { x: { type: 'number', default: 'x' } } },
+    { settings: { x: { type: 'bad' } } },
+    { locales: { 'zh-CN': { app: { entry: 'bad.html' } } } }
+  ]) {
+    expect(miniAppManifestSchema.safeParse({ ...extra, ...invalid }).success).toBe(false);
+  }
+});

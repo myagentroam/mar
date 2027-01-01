@@ -19,6 +19,8 @@ The platform injects `mar.app` into every entry page. Plain HTML works without c
 
 Add `app.json` beside the entry file to declare metadata, settings, and an optional widget. Include every referenced file. Use an SVG or PNG for the optional `icon`. Use a square image with sharp corners for best results. The workbench rounds the corners to fit each placement. To share a single entry, set the widget entry to `index.html` and check `(await mar.app.context.get()).surface` for `widget` or `standalone`.
 
+Import ignores unrecognized fields in `app.json` and omits them from the exported ZIP. Keep the original package if you need those fields. Invalid values for supported fields still prevent import.
+
 For bilingual apps, put the English `name`, `shortName`, and `description` at the top level and translations in `locales`. The workbench uses its current language. Each missing field falls back to `en-US`, then the top-level value.
 
 ```json

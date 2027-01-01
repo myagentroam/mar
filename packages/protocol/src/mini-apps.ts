@@ -50,6 +50,9 @@ export const miniAppLimits = {
 const label = z.string().trim().min(1).max(128);
 const path = z.string().min(1).max(miniAppLimits.path);
 const color = z.string().regex(/^#[a-fA-F0-9]{6}$/u);
+// Manifest metadata is extensible. Strip unknown keys before storage, but reject
+// known fields where accepting them would imply a binding or a behavior change.
+const forbidden = z.never().optional();
 const fieldText = {
   label: label.optional(),
   description: z.string().max(1024).optional()
@@ -68,20 +71,41 @@ const optionLabels = z
   .optional();
 const selectText = { ...fieldText, optionLabels };
 function translations<T extends z.ZodRawShape>(text: T) {
-  const locale = z.strictObject(text).optional();
-  return z.strictObject({ 'zh-CN': locale, 'en-US': locale }).optional();
+  // Reject attempts to change behavior in a translation, not future display metadata.
+  const reserved = [
+    'entry',
+    'app',
+    'widget',
+    'extension',
+    'chat',
+    'chatId',
+    'settings',
+    'type',
+    'default',
+    'required',
+    'options',
+    'optionLabels'
+  ].filter((key) => !Object.hasOwn(text, key));
+  const locale = z
+    .unknown()
+    .refine((value) => !value || !reserved.some((key) => Object.hasOwn(value, key)))
+    .pipe(z.object(text))
+    .optional();
+  return z.object({ 'zh-CN': locale, 'en-US': locale }).optional();
 }
 const field = {
   ...fieldText,
   required: z.boolean().optional(),
+  options: forbidden,
+  optionLabels: forbidden,
   locales: translations(fieldText)
 };
 const setting = z.discriminatedUnion('type', [
-  z.strictObject({ ...field, type: z.literal('string'), default: z.string().max(4096).optional() }),
-  z.strictObject({ ...field, type: z.literal('secret') }),
-  z.strictObject({ ...field, type: z.literal('number'), default: z.number().finite().optional() }),
-  z.strictObject({ ...field, type: z.literal('boolean'), default: z.boolean().optional() }),
-  z.strictObject({
+  z.object({ ...field, type: z.literal('string'), default: z.string().max(4096).optional() }),
+  z.object({ ...field, type: z.literal('secret'), default: forbidden }),
+  z.object({ ...field, type: z.literal('number'), default: z.number().finite().optional() }),
+  z.object({ ...field, type: z.literal('boolean'), default: z.boolean().optional() }),
+  z.object({
     ...field,
     type: z.literal('select'),
     optionLabels,
@@ -143,27 +167,28 @@ export const miniAppVersionSchema = z
         .some((part) => /^0\d+$/u.test(part))
   );
 export const miniAppManifestSchema = z
-  .strictObject({
+  .object({
     apiRevision: z.number().int().positive().safe().default(miniAppApiRevision),
     version: miniAppVersionSchema.optional(),
     ...displayFields,
     locales: translations(displayFields),
     entry: path.optional(),
-    app: z.strictObject({ entry: path }).optional(),
-    extension: z.strictObject({ entry: path }).optional(),
+    app: z.object({ entry: path }).optional(),
+    extension: z.object({ entry: path }).optional(),
     icon: path.optional(),
     iconMode: z.enum(['original', 'template']).optional(),
     maskableIcon: path.optional(),
     themeColor: color.optional(),
     backgroundColor: color.optional(),
     widget: z
-      .strictObject({
+      .object({
         entry: path.optional(),
         width: wireInteger.positive().optional(),
         height: wireInteger.positive().optional()
       })
       .optional(),
     chat: z.boolean().optional(),
+    chatId: forbidden,
     settings: z.record(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_.-]{0,127}$/u), setting).optional()
   })
   .superRefine((value, ctx) => {

@@ -19,6 +19,8 @@ lastUpdated: 2027-01-01
 
 在入口旁放置 `app.json` 声明名称、参数和可选小窗。把引用的文件一起打包，`icon` 可指向 SVG 或 PNG。建议使用直角正方形原图，不要预先裁圆角。工作台会按展示位置应用圆角。两种形态共用页面时，把小窗入口设为 `index.html`，读取 `(await mar.app.context.get()).surface` 区分 `widget` 和 `standalone`。
 
+导入时会忽略 `app.json` 中不识别的字段，重新导出的 ZIP 不保留这些字段。如需保留，请保存原始包。已支持的字段取值无效时，仍会拒绝导入。
+
 双语应用把英文 `name`、`shortName` 和 `description` 写在顶层，在 `locales` 中填写翻译。工作台按当前语言显示，缺少的字段逐项回退到 `en-US`，再使用顶层值。
 
 ```json
