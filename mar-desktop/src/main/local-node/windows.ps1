@@ -280,7 +280,8 @@ switch ($request.op) {
       if ($changeTask) { SetLaunch $admin $auto }
       if ($restart) { StartInstance $admin }
     } catch {
-      if ($replaced) { [IO.File]::Replace($backup,$config,$null) }
+      # Windows PowerShell converts $null to an empty path for string arguments.
+      if ($replaced) { [IO.File]::Replace($backup,$config,[NullString]::Value) }
       if ($changeTask) { SetLaunch $oldAdmin $oldAuto }
       if ($restart) { StartInstance $oldAdmin }
       throw
@@ -299,7 +300,7 @@ switch ($request.op) {
       $json = Get-Content -LiteralPath $request.setup -Encoding UTF8 -Raw | ConvertFrom-Json
       $initial = @{serverUrl=$request.server;allowedRoots=@($request.roots);dataDirectory='data';registrationToken=[string]$json.registrationToken}
       [IO.File]::WriteAllText("$config.tmp",($initial | ConvertTo-Json -Compress),(New-Object Text.UTF8Encoding($false)))
-      if (Test-Path -LiteralPath $config) { [IO.File]::Replace("$config.tmp",$config,$null) }
+      if (Test-Path -LiteralPath $config) { [IO.File]::Replace("$config.tmp",$config,[NullString]::Value) }
       else { Move-Item -LiteralPath "$config.tmp" -Destination $config }
     }
     if (!(Test-Path -LiteralPath $config) -or !(Test-Path -LiteralPath $entry)) { throw 'Instance not configured' }
