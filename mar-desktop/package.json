@@ -1,6 +1,6 @@
 {
   "name": "@myagentroam/desktop",
-  "version": "0.20.14",
+  "version": "0.20.15",
   "type": "module",
   "private": true,
   "productName": "MAR Desktop",
