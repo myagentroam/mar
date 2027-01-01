@@ -11,7 +11,7 @@
   --settings-inset: 16px;
   box-sizing: border-box;
   min-inline-size: 0;
-  padding: 0 var(--settings-inset) 12px;
+  padding: 12px var(--settings-inset);
 }
 
 .mar-settings-page:not(.mar-settings-wide) > :not(header, :where(.mar-ui-loading)),
@@ -32,9 +32,9 @@
   border-block-end: 1px solid var(--mar-border-subtle);
 }
 
-.mar-settings-page > header > .mar-settings-page-summary,
-.settings-content .mar-settings-page > header + p {
-  margin-top: 12px;
+.mar-settings-page > header:first-child > .mar-settings-page-summary,
+.settings-content .mar-settings-page > p:first-child {
+  margin-top: 0;
 }
 
 .mar-settings-grouped-page {

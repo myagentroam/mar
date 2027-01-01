@@ -97,7 +97,7 @@ export const commonMessages = {
     composerReference: composerEnUS.composerReference,
     composerSend: composerEnUS.composerSend,
     workspaceTabs: workbenchShellEnUS.workspaceTabs,
-    settings: { ...fileNavigationEnUS.settings, ...personalSettingsEnUS.settings },
+    settings: personalSettingsEnUS.settings,
     workspaceDisplayFilter: {
       ...fileNavigationEnUS.workspaceDisplayFilter,
       ...workspaceInspectorEnUS.workspaceDisplayFilter
@@ -233,7 +233,7 @@ export const commonMessages = {
     composerReference: composerZhCN.composerReference,
     composerSend: composerZhCN.composerSend,
     workspaceTabs: workbenchShellZhCN.workspaceTabs,
-    settings: { ...fileNavigationZhCN.settings, ...personalSettingsZhCN.settings },
+    settings: personalSettingsZhCN.settings,
     workspaceDisplayFilter: {
       ...fileNavigationZhCN.workspaceDisplayFilter,
       ...workspaceInspectorZhCN.workspaceDisplayFilter

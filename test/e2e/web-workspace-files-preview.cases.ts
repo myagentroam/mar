@@ -619,6 +619,7 @@ test('The file tree renders MAR sprites when a removed icon theme is stored', as
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
 
   const tree = page.getByRole('tree', { name: '文件树' });
   await expect(tree.getByRole('treeitem', { name: /main\.ts/ })).toBeVisible();

@@ -10,9 +10,6 @@ const operator = useOperator();
 </script>
 <template>
   <section class="full settings-panel mar-settings-page">
-    <header class="mar-settings-heading">
-      <h2 class="mar-settings-page-title">{{ t('miniApps.developer') }}</h2>
-    </header>
     <MarTabs v-model="active" class="developer-tabs">
       <MarTabPane name="workbench" :label="t('miniApps.debugTitle')">
         <p v-if="!operator?.saved.value.length">{{ t('miniApps.noTarget') }}</p>

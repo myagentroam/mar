@@ -112,12 +112,9 @@ function save(kind: 'local' | 'web', value: unknown): void {
   <div class="settings-content">
     <section
       class="browser-settings mar-settings-page mar-settings-grouped-page"
-      :aria-labelledby="`${id}-title`"
+      :aria-label="t('browser.settings')"
     >
       <header>
-        <div class="mar-settings-heading">
-          <h1 :id="`${id}-title`" class="mar-settings-page-title">{{ t('browser.settings') }}</h1>
-        </div>
         <p class="mar-settings-page-summary">{{ t('browser.settingsSummary') }}</p>
       </header>
       <section>

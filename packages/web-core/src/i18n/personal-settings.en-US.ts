@@ -274,11 +274,10 @@ export const personalSettingsEnUS = {
       'For Server, Node and optional runtimes, consult the license and notice files in the corresponding distributions. External Agents, SDKs and separately installed tools remain subject to their own terms.',
     appearance: 'Appearance',
     appearanceSummary:
-      'Theme, icon theme, language, and the default file mode are stored only in this browser. The terminal uses the active theme’s terminal colors.',
+      'Theme, language, and the default file mode are stored only in this browser. The terminal uses the active theme’s terminal colors.',
     theme: 'Theme',
     light: 'Light',
     dark: 'Dark',
-    iconTheme: 'Icon theme',
     defaultFileMode: 'Default file mode',
     fileModeEdit: 'Edit',
     fileModeReadOnly: 'Read only'
@@ -329,7 +328,6 @@ export const personalSettingsEnUS = {
   },
   generated: {
     settingsContent: {
-      accountSecurity: 'Account Security',
       currentAccountUpTo5Devices:
         'Current account: {username}. Up to 5 devices can be signed in at once. Changing the password revokes existing sessions.',
       signInSessions: 'Sign-in sessions',
@@ -359,7 +357,6 @@ export const personalSettingsEnUS = {
       confirmNewPassword2: 'Confirm New Password',
       cancel: 'Cancel',
       confirmChange: 'Confirm change',
-      keyboardShortcuts: 'Keyboard Shortcuts',
       theFollowingShortcutsAreAvailableInThe:
         'The following shortcuts are available in the current workbench.'
     }

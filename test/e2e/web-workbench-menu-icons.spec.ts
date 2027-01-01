@@ -342,7 +342,7 @@ for (const mobile of [false, true])
       };
       const back = button('返回来源');
       await expect(back).toHaveCount(0);
-      const appearanceHeader = page.locator('.mar-settings-heading').filter({
+      const appearanceHeader = page.locator('.workbench-header .breadcrumb').filter({
         has: page.getByRole('heading', { name: '外观', exact: true })
       });
       await expect(appearanceHeader).toBeVisible();

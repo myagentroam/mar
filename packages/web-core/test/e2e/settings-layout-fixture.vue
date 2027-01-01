@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // Renders production settings and navigation with isolated data; no shared services or database.
+import { provideSettingsHeaderActions } from '../../src/view/settings/settings-header-actions.js';
 import { computed, onBeforeUnmount, ref } from 'vue';
 import BrowserSettings from '../../src/view/settings/BrowserSettings.vue';
 import SettingsContent from '../../src/view/settings/SettingsContent.vue';
@@ -15,6 +16,7 @@ import type { SettingsSection } from '../../src/model/settings.js';
 import type { WorkbenchView } from '../../src/util/workbench-route.js';
 import type { PersonalUsageOverview, UsageTotals } from '@myagentroam/protocol';
 
+provideSettingsHeaderActions();
 const navigation = createWorkbenchNavigationService<WorkbenchView, SettingsSection, string>({
   initialView: 'settings',
   initialSettingsSection: 'appearance',

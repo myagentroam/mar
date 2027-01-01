@@ -61,7 +61,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   await openPersonalGitSettings(page);
 
   const settings = page.locator('.personal-git-settings');
-  await expect(settings.getByRole('heading', { name: 'Git 配置' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Git 配置' })).toBeVisible();
   await expect(settings.locator('header .mar-settings-page-summary')).toHaveText(
     '仅用于 MyAgentRoam 后续新建的 Agent 执行和 Web 终端；主机终端、IDE 和其他程序不受影响。'
   );
@@ -154,8 +154,10 @@ test('Personal Git settings persist commit identity in the unified Server, redac
     { times: 1 }
   );
   await settings.getByRole('button', { name: '刷新', exact: true }).click();
-  const failedRead = settings.getByText('无法读取 Git 配置', { exact: true });
+  const failedRead = page.getByRole('alert').filter({ hasText: '刷新失败' });
   await expect(failedRead).toBeVisible();
+  await expect(settings.getByText('无法读取 Git 配置', { exact: true })).toHaveCount(0);
+  await failedRead.getByRole('button', { name: '关闭', exact: true }).click();
   await credentialRow.getByRole('button', { name: '编辑', exact: true }).click();
   await expect(editDialog).toBeVisible();
   await expect(editDialog.getByRole('textbox', { name: 'Git 远程地址' })).toHaveValue(remoteUrl);
@@ -333,7 +335,7 @@ test('Personal Git settings persist commit identity in the unified Server, redac
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Git configuration', exact: true }).click();
   await expect(
-    settings.getByRole('heading', { name: 'Git configuration', exact: true })
+    page.getByRole('heading', { level: 1, name: 'Git configuration', exact: true })
   ).toBeVisible();
   await expect(settings.locator('header .mar-settings-page-summary')).toHaveText(
     'Applies only to new Agent executions and Web terminals created by MyAgentRoam; host terminals, IDEs, and other programs are unaffected.'

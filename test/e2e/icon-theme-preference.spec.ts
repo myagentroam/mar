@@ -11,7 +11,7 @@ test.afterAll(async () => {
 });
 
 for (const locale of ['en-US', 'zh-CN'] as const) {
-  test(`appearance offers only MAR File Icons and ignores the old storage key: ${locale}`, async ({
+  test(`appearance uses MAR File Icons without a selector or stored preference: ${locale}`, async ({
     page
   }, testInfo) => {
     const messages = commonMessages[locale];
@@ -29,10 +29,9 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     const select = page.locator('#appearance-icon-theme');
     const preview = page.getByTestId('icon-theme-preview');
     await openAppearance();
-    await expect(select).toContainText(messages.settings.iconThemeMar);
-    await select.click();
-    await expect(page.getByRole('option')).toHaveText([messages.settings.iconThemeMar]);
-    await page.keyboard.press('Escape');
+    await expect(page.locator('#appearance-theme')).toBeVisible();
+    await expect(select).toHaveCount(0);
+    await expect(page.getByText(/图标主题|icon theme/i)).toHaveCount(0);
     const marIcon = preview.locator('.mar-file-icon svg');
     await expect(marIcon).toBeVisible();
     // A visible wrapper is not enough: the bundled external symbol must resolve and draw.
@@ -52,7 +51,7 @@ for (const locale of ['en-US', 'zh-CN'] as const) {
     await page.evaluate(() => localStorage.setItem('mar.icon-theme.v2', 'seti'));
     await page.reload();
     await openAppearance();
-    await expect(select).toContainText(messages.settings.iconThemeMar);
+    await expect(select).toHaveCount(0);
     await expect(marIcon).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('mar.icon-theme.v2'))).toBe('seti');
     expect(pageErrors).toEqual([]);

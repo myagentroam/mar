@@ -104,9 +104,6 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="mar-settings-page" data-testid="personal-model-order">
-    <header class="mar-settings-heading">
-      <h2 class="mar-settings-page-title">{{ t('marAgentModels.personalOrderTab') }}</h2>
-    </header>
     <p class="mar-settings-page-summary">{{ t('marAgentModels.personalOrderHint') }}</p>
     <p v-if="!writable" role="status" class="mar-settings-group-help">
       {{ t('navigation.order.readonly') }}

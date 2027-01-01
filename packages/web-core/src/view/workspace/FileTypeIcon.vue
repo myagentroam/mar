@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { resolveIconTheme, type FileIconKind } from '../../icon-themes/index.js';
-import { iconThemePreferenceService } from '../../service/icon-theme-preference-service.js';
+import { marIconTheme, type FileIconKind } from '../../icon-themes/index.js';
 import { themePreferenceService } from '../../service/theme-preference-service.js';
 
 const props = withDefaults(
@@ -12,13 +11,11 @@ const props = withDefaults(
   { kind: 'FILE' }
 );
 const theme = themePreferenceService().baseTheme;
-const iconTheme = iconThemePreferenceService().theme;
 const icon = computed(() => {
   const light = theme.value !== 'dark';
-  const resolver = resolveIconTheme(iconTheme.value);
   return props.kind === 'DIRECTORY'
-    ? resolver.resolveFolder(light, props.name)
-    : resolver.resolveFile(props.name, light, props.kind);
+    ? marIconTheme.resolveFolder(light, props.name)
+    : marIconTheme.resolveFile(props.name, light, props.kind);
 });
 </script>
 

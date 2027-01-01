@@ -270,11 +270,10 @@ export const personalSettingsZhCN = {
       'Server、Node 与可选运行时的许可和声明请查看对应发行包。外部 Agent、SDK 与单独安装的工具仍适用各自条款。',
     appearance: '外观',
     appearanceSummary:
-      '主题、图标主题、语言和文件默认打开方式只保存在当前浏览器。终端使用当前主题定义的终端配色。',
+      '主题、语言和文件默认打开方式只保存在当前浏览器。终端使用当前主题定义的终端配色。',
     theme: '主题',
     light: '浅色',
     dark: '暗色',
-    iconTheme: '图标主题',
     defaultFileMode: '文件默认打开方式',
     fileModeEdit: '编辑',
     fileModeReadOnly: '只读'
@@ -325,7 +324,6 @@ export const personalSettingsZhCN = {
   },
   generated: {
     settingsContent: {
-      accountSecurity: '账户安全',
       currentAccountUpTo5Devices:
         '当前账号：{username}。最多允许 5 个终端同时登录；密码修改会撤销既有登录状态。',
       signInSessions: '登录会话',
@@ -355,7 +353,6 @@ export const personalSettingsZhCN = {
       confirmNewPassword2: '再次输入新密码',
       cancel: '取消',
       confirmChange: '确认修改',
-      keyboardShortcuts: '快捷键',
       theFollowingShortcutsAreAvailableInThe: '以下快捷键在当前工作台可用。'
     }
   }

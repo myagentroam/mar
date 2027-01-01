@@ -19,9 +19,6 @@ import {
 vi.mock('../../src/service/theme-preference-service.js', () => ({
   themePreferenceService: () => ({ baseTheme: { value: 'dark' } })
 }));
-vi.mock('../../src/service/icon-theme-preference-service.js', () => ({
-  iconThemePreferenceService: () => ({ theme: { value: 'mar' } })
-}));
 
 const text = '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n';
 const diff = {

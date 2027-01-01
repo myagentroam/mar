@@ -166,7 +166,10 @@ for (const viewport of [
           await expect(panel.getByText('No data', { exact: true })).toBeVisible();
         }
         if (entry.name === 'API key management') {
-          const heading = (await panel.getByRole('heading').boundingBox())!;
+          const heading = (await page
+            .getByRole('heading', { level: 1, name: entry.label, exact: true })
+            .boundingBox())!;
+          await expect(panel.getByRole('heading')).toHaveCount(0);
           const summary = (await panel
             .getByText('Manage keys for the MAR API.', { exact: true })
             .boundingBox())!;
@@ -178,8 +181,9 @@ for (const viewport of [
             .boundingBox())!;
           const empty = panel.getByText('No API keys yet', { exact: true });
           await expect(empty).toBeVisible();
-          expect(heading.x).toBeGreaterThan((await panel.boundingBox())!.x);
-          expect(summary.x).toBeCloseTo(heading.x);
+          expect(summary.x - (await panel.boundingBox())!.x).toBeCloseTo(
+            viewport.width < 768 ? 12 : 16
+          );
           expect(summary.y).toBeGreaterThan(heading.y + heading.height);
           expect(refresh.x).toBeCloseTo(summary.x);
           expect(refresh.y).toBeGreaterThan(summary.y + summary.height);

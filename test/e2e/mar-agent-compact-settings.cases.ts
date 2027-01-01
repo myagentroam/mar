@@ -835,10 +835,9 @@ test('Conversation memory settings and model are separate zh-CN', async ({ page 
   await toggle.press('Space');
   await expect(toggle).toBeChecked();
   await expect(heading).toBeVisible();
-  expect((await heading.boundingBox())!.x).toBe((await title.boundingBox())!.x);
-  expect((await page.locator('.memory-request').boundingBox())!.x).toBe(
-    (await title.boundingBox())!.x
-  );
+  const bodyLeft = (await page.locator('.memory-preference').boundingBox())!.x;
+  expect((await heading.boundingBox())!.x).toBe(bodyLeft);
+  expect((await page.locator('.memory-request').boundingBox())!.x).toBe(bodyLeft);
   expect((await toggle.boundingBox())!.y).toBeLessThan((await heading.boundingBox())!.y);
   const expectInputSize = async (size: string) => {
     await expect(box).toHaveCSS('font-size', size);

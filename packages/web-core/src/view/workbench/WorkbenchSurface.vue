@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="ManagementSection extends string, RegistrationContext">
+import { provideSettingsHeaderActions } from '../settings/settings-header-actions.js';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createMobileSurfaceFocusService } from '../../service/mobile-surface-focus-service.js';
 import { shortcutTooltip, workspaceKeys } from '../../service/console-shortcut-keys.js';
@@ -91,6 +92,7 @@ const SettingsContent = defineAsyncComponent({
   delay: 0
 });
 
+provideSettingsHeaderActions();
 const props = defineProps<{
   page: WorkbenchSurfaceView<ManagementSection, RegistrationContext>;
 }>();

@@ -127,7 +127,7 @@ test('Browser cache interval saves beside the input and reports results in Feedb
   await page.goto(`${fixture.url}settings-layout.html?section=browser&locale=zh-CN`);
 
   const settings = page.getByRole('region', { name: '浏览器设置' });
-  await expect(settings.getByRole('heading', { name: '浏览器设置', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '浏览器设置', level: 1 })).toBeVisible();
   const errors = page.locator('.mar-message--error');
   await expect(settings.getByText(/无法加载账号的浏览器设置/)).toBeVisible();
   await expect(errors).toHaveCount(0);
@@ -220,28 +220,26 @@ test('Browser link destinations keep their labels and save independently on mobi
 });
 
 const sections = [
-  { id: 'appearance', body: '.appearance-options', selector: '.full', title: 'h2' },
-  { id: 'account', body: '.admin-sessions', selector: '.full', title: 'h2' },
-  { id: 'api-keys', body: 'ul', selector: '.user-api-keys', title: 'h2' },
-  { id: 'usage', body: '.overview', selector: '.usage-content', title: 'h2' },
-  { id: 'memory', body: '.memory-preference', selector: '.memory-settings', title: 'h1' },
+  { id: 'appearance', body: '.appearance-options', selector: '.full' },
+  { id: 'account', body: '.admin-sessions', selector: '.full' },
+  { id: 'api-keys', body: 'ul', selector: '.user-api-keys' },
+  { id: 'usage', body: '.overview', selector: '.usage-content' },
+  { id: 'memory', body: '.memory-preference', selector: '.memory-settings' },
   {
     id: 'notifications',
     body: '.notification-preference',
-    selector: '.notification-settings',
-    title: 'h1'
+    selector: '.notification-settings'
   },
-  { id: 'quick-prompts', body: 'ul', selector: '.quick-prompts-content', title: 'h2' },
+  { id: 'quick-prompts', body: 'ul', selector: '.quick-prompts-content' },
   {
     id: 'personal-instructions',
     body: '.instruction-scopes',
-    selector: '.personal-instructions',
-    title: 'h2'
+    selector: '.personal-instructions'
   },
-  { id: 'browser', body: ':scope > section', selector: '.browser-settings', title: 'h1' },
-  { id: 'git', body: 'ul', selector: '.personal-git-settings', title: 'h2' },
-  { id: 'shortcuts', body: '.shortcut-group', selector: '.full', title: 'h2' },
-  { id: 'about', body: '.system-brand', selector: '.about-settings', title: 'h2' }
+  { id: 'browser', body: ':scope > section', selector: '.browser-settings' },
+  { id: 'git', body: 'ul', selector: '.personal-git-settings' },
+  { id: 'shortcuts', body: '.shortcut-group', selector: '.full' },
+  { id: 'about', body: '.system-brand', selector: '.about-settings' }
 ] as const;
 
 for (const theme of ['daylight', 'dark']) {
@@ -251,7 +249,7 @@ for (const theme of ['daylight', 'dark']) {
     { width: 390, locale: 'zh-CN' },
     { width: 320, locale: 'en-US' }
   ]) {
-    test(`Personal settings share full-width headings and responsive body widths in ${theme} at ${width}px`, async ({
+    test(`Personal settings share one breadcrumb heading and responsive body widths in ${theme} at ${width}px`, async ({
       page
     }) => {
       test.setTimeout(90_000);
@@ -274,19 +272,19 @@ for (const theme of ['daylight', 'dark']) {
           );
           const content = page.locator('.settings-content');
           const panel = content.locator(section.selector).first();
-          const title = panel.locator(section.title).first();
-          await expect(title).toBeVisible();
+          const header = page.locator('.workbench-header');
+          await expect(header.getByRole('heading', { level: 1 })).toBeVisible();
+          await expect(header).toHaveCSS('border-bottom-width', '1px');
+          await expect(panel.locator('.mar-settings-heading, h1')).toHaveCount(0);
           const inset = width < 768 ? 12 : 16;
-          const divider = panel.locator('.mar-settings-heading');
-          await expect(divider).toHaveCSS('border-bottom-width', '1px');
           const body = panel.locator(section.body).first();
           await expect(body).toBeVisible();
           const wide = section.id === 'usage';
           const outerBox = (await content.boundingBox())!;
-          const headerBox = (await divider.boundingBox())!;
-          if (width >= 768) expect(headerBox.height).toBe(48);
+          const headerBox = (await header.boundingBox())!;
+
           expect(headerBox.x).toBeCloseTo(outerBox.x, 0);
-          expect(headerBox.width).toBeCloseTo(outerBox.width, 0);
+          expect(headerBox.width).toBeCloseTo(await content.evaluate((el) => el.offsetWidth), 0);
           const bodyBox = (await body.boundingBox())!;
           expect(bodyBox.x).toBeCloseTo(outerBox.x + inset, 0);
           const available = outerBox.width - 2 * inset;
@@ -296,17 +294,15 @@ for (const theme of ['daylight', 'dark']) {
             .poll(async () => {
               const outer = (await content.boundingBox())!;
               const inner = (await panel.boundingBox())!;
-              const heading = (await title.boundingBox())!;
               return {
                 left: Math.round(inner.x - outer.x),
                 right: Math.round(outer.x + outer.width - inner.x - inner.width),
-                textInset: Math.round(heading.x - outer.x),
                 overflow: await content.evaluate(
                   (element) => element.scrollWidth > element.clientWidth
                 )
               };
             })
-            .toEqual({ left: 0, right: 0, textInset: inset, overflow: false });
+            .toEqual({ left: 0, right: 0, overflow: false });
 
           if (section.id === 'memory') {
             await expect(panel.getByRole('textbox')).toBeVisible();
@@ -371,6 +367,11 @@ for (const theme of ['daylight', 'dark']) {
             await expect(panel.getByRole('checkbox')).toHaveAccessibleDescription(/MAR Agent/);
           }
           if (section.id === 'usage') {
+            const refresh = header.locator('.settings-header-actions button');
+            await expect(refresh).toBeEnabled();
+            await expect(refresh).toHaveAccessibleName(/刷新|refresh/i);
+            await refresh.click();
+            await expect(refresh).toBeEnabled();
             await expect(panel.locator('.records')).toHaveAttribute('aria-busy', 'false');
             await expect(panel.locator('.management-pagination')).toHaveCount(0);
           }
@@ -383,9 +384,8 @@ for (const theme of ['daylight', 'dark']) {
             await expect(add).toHaveClass(/mar-ui-button--primary/u);
             const left = (await refresh.boundingBox())!;
             const right = (await add.boundingBox())!;
-            const label = (await title.boundingBox())!;
             const summary = (await panel.locator('.mar-settings-page-summary').boundingBox())!;
-            expect(left.x).toBeCloseTo(label.x, 0);
+            expect(left.x).toBeCloseTo(bodyBox.x, 0);
             expect(left.y).toBeGreaterThan(summary.y + summary.height);
             expect(left.y + left.height).toBeLessThan(bodyBox.y);
             for (const button of [refresh, add]) {
@@ -424,10 +424,7 @@ for (const theme of ['daylight', 'dark']) {
             const itemName = git
               ? row.getByRole('button', { name: 'Example Git', exact: true })
               : row.getByText('Release automation', { exact: true });
-            expect((await itemName.boundingBox())!.x).toBeCloseTo(
-              (await title.boundingBox())!.x,
-              0
-            );
+            expect((await itemName.boundingBox())!.x).toBeCloseTo(bodyBox.x, 0);
             const actions = git
               ? [/^(Edit|编辑)$/u, /^(Delete|删除)$/u]
               : [/^(Rotate|轮换)$/u, /^(Revoke|撤销)$/u];
@@ -462,6 +459,21 @@ for (const theme of ['daylight', 'dark']) {
     });
   }
 }
+
+test('Usage refresh follows its page without leaving a stale action in the header', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await page.goto(fixture.url + 'settings-layout.html?section=usage&locale=zh-CN');
+  const action = page.locator('.settings-header-actions button');
+  await expect(action).toBeEnabled();
+  await page.getByRole('button', { name: '外观', exact: true }).click();
+  await expect(page.locator('#appearance-theme')).toBeVisible();
+  await expect(action).toHaveCount(0);
+  await page.getByRole('button', { name: '用量统计', exact: true }).click();
+  await expect(action).toHaveCount(1);
+  await expect(action).toBeEnabled();
+});
 
 test('personal credential rows retain keyboard access to key ordering and Git details', async ({
   page
@@ -596,7 +608,7 @@ for (const theme of ['dark', 'daylight']) {
       `${fixture.url}settings-layout.html?section=notifications&theme=${theme}&locale=zh-CN`
     );
     const content = page.locator('.settings-content');
-    await expect(content.getByRole('heading', { name: '通知偏好', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: '通知偏好', exact: true })).toHaveCount(1);
     const channel = content.getByRole('combobox', { name: '离线接收方式' });
     const status = content.getByRole('status').filter({ hasText: '已保存通知偏好。' });
     const system = content.getByRole('checkbox', { name: '系统通知' });

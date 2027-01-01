@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MarButton } from '@myagentroam/mar-ui/button';
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
+import { settingsHeaderActions } from '../settings/settings-header-actions.js';
 import WorkbenchSidebarToggle from './WorkbenchSidebarToggle.vue';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import type { SettingsSection } from '../../model/settings.js';
@@ -9,6 +10,7 @@ import type { WorkbenchView } from '../../util/workbench-route.js';
 import type { AutomationSection } from '../automation/automation-navigation.js';
 type ManagementSection = string;
 
+const actions = inject(settingsHeaderActions, null);
 const props = defineProps<{
   readonly canReturn?: boolean;
   readonly mobileViewport: boolean;
@@ -84,9 +86,12 @@ const emit = defineEmits<{
           size="0.65rem"
           aria-hidden="true"
         />
-        <component :is="view === 'automations' ? 'h1' : 'strong'">{{ currentLabel }}</component>
+        <component :is="view === 'automations' || view === 'settings' ? 'h1' : 'strong'">{{
+          currentLabel
+        }}</component>
       </template>
     </div>
+    <div v-if="view === 'settings'" ref="actions" class="settings-header-actions" />
   </header>
 </template>
 
@@ -103,6 +108,14 @@ const emit = defineEmits<{
   padding: 0 64px 0 4px;
 }
 
+.settings-header-actions {
+  display: flex;
+  flex: none;
+  margin-inline-start: auto;
+}
+.settings-header-actions:empty {
+  display: none;
+}
 .context-back {
   flex: none;
   margin-inline-end: 0.375rem;

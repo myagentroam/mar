@@ -1016,7 +1016,7 @@ test('Appearance changes UI and file preferences independently of the MAR icon t
   await expect(root).not.toHaveAttribute('data-theme', /.*/);
   await expect(root).not.toHaveClass(/dark/);
 
-  await selectAppearanceOption(page, '图标主题', 'MAR File Icons');
+  await expect(page.getByRole('combobox', { name: '图标主题' })).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('mar.icon-theme.v2'))).toBeNull();
   await expect(root).not.toHaveAttribute('data-theme', /.*/);
   await expect(root).not.toHaveClass(/dark/);
@@ -1030,8 +1030,6 @@ test('Appearance changes UI and file preferences independently of the MAR icon t
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '外观', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: '图标主题', exact: true })).toContainText(
-    'MAR File Icons'
-  );
+  await expect(page.getByRole('combobox', { name: '图标主题', exact: true })).toHaveCount(0);
   await expect(fileMode).toHaveText('编辑');
 });

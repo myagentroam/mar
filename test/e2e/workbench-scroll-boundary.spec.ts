@@ -571,7 +571,7 @@ test('Workbench mobile navigation reaches Settings without horizontal scrolling'
   const breadcrumb = page.locator('.workbench-header .breadcrumb');
   await expect(breadcrumb).toHaveCSS('font-size', '14px');
   await expect(breadcrumb.locator(':scope > span')).toHaveCSS('font-size', '14px');
-  await expect(breadcrumb.locator('strong')).toHaveCSS('font-size', '14px');
+  await expect(breadcrumb.locator('h1')).toHaveCSS('font-size', '14px');
   await expect(page.getByRole('heading', { name: '外观', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
 });

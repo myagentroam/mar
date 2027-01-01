@@ -811,7 +811,7 @@ for (const scheme of ['Light', 'Dark']) {
     await expect(section.locator('a[href^="javascript:"]')).toHaveCount(0);
   });
 }
-test('Appearance choices keep file mode, icon theme and language independent on desktop and touch', async ({
+test('Appearance choices keep file mode and language independent on desktop and touch', async ({
   browser
 }, testInfo) => {
   for (const width of [1280, 390]) {
@@ -842,19 +842,14 @@ test('Appearance choices keep file mode, icon theme and language independent on 
       }
       await expect(modeChoices).toBeHidden();
       await expect(mode).toHaveText('Edit');
-      await icon.click();
-      await expect(
-        page.getByRole('listbox', { name: 'Icon theme' }).getByRole('option')
-      ).toHaveCount(1);
-      await page.getByRole('option', { name: 'MAR File Icons' }).click();
-      await expect(icon).toHaveText('MAR File Icons');
+      await expect(icon).toHaveCount(0);
       expect(await page.evaluate(() => localStorage.getItem('mar.icon-theme.v2'))).toBeNull();
       await language.click();
       const languageChoices = page.getByRole('listbox', { name: 'Language' });
       await expect(languageChoices).toBeVisible();
       await page.screenshot({ path: testInfo.outputPath(`appearance-choices-${width}.png`) });
       await languageChoices.getByRole('option', { name: '简体中文' }).click();
-      await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
+      await expect(page.getByRole('button', { name: '外观', exact: true })).toBeVisible();
       await expect(page.getByRole('combobox', { name: '文件默认打开方式' })).toHaveText('编辑');
       await expect(page.getByRole('combobox', { name: '语言' })).toHaveText('简体中文');
       expect(await page.evaluate(() => localStorage.getItem('mar.locale.v2'))).toBe('zh-CN');

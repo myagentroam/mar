@@ -95,7 +95,6 @@ export { default as WorkspaceFileTree } from './view/workspace/WorkspaceFileTree
 export { default as QuickOpenDialog } from './view/workspace/QuickOpenDialog.vue';
 export * from './service/quick-open-service.js';
 export { default as ComposerReferencePicker } from './view/composer/ComposerReferencePicker.vue';
-export * from './service/icon-theme-preference-service.js';
 export * from './service/workspace-file-tree-service.js';
 export * from './icon-themes/index.js';
 export { default as WorkspaceTextFilePage } from './view/workspace/WorkspaceTextFilePage.vue';

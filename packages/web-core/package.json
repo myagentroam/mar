@@ -114,7 +114,6 @@
     "./QuickOpenDialog.vue": "./src/view/workspace/QuickOpenDialog.vue",
     "./quick-open": "./src/service/quick-open-service.ts",
     "./ComposerReferencePicker.vue": "./src/view/composer/ComposerReferencePicker.vue",
-    "./icon-theme-preference": "./src/service/icon-theme-preference-service.ts",
     "./workspace-file-tree": "./src/service/workspace-file-tree-service.ts",
     "./icon-themes": "./src/icon-themes/index.ts",
     "./file-navigation-messages": "./src/i18n/file-navigation.ts",

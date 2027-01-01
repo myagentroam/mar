@@ -1,63 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { iconThemes, isIconThemeId, resolveIconTheme } from '../../src/icon-themes/index.js';
+import { describe, expect, it } from 'vitest';
+import { marIconTheme as mar } from '../../src/icon-themes/index.js';
 import illustrations from '../../src/icon-themes/mar/illustrations.svg?raw';
 import mapping from '../../src/icon-themes/mar/mapping.json';
-import {
-  createIconThemePreferenceService,
-  ICON_THEME_STORAGE_KEY,
-  parseStoredIconThemePreference
-} from '../../src/service/icon-theme-preference-service.js';
-
-afterEach(() => vi.unstubAllGlobals());
-
-describe('File Icon Theme Preferences', () => {
-  it('Defaults to MAR File Icons without overriding a valid preference', () => {
-    expect(parseStoredIconThemePreference(null)).toBe('mar');
-    expect(parseStoredIconThemePreference('')).toBe('mar');
-    expect(parseStoredIconThemePreference('unknown')).toBe('mar');
-    expect(parseStoredIconThemePreference('constructor')).toBe('mar');
-    expect(parseStoredIconThemePreference('mar')).toBe('mar');
-    expect(parseStoredIconThemePreference('material')).toBe('mar');
-    expect(parseStoredIconThemePreference('seti')).toBe('mar');
-  });
-
-  it('Ignores the previous storage key without migrating or deleting its value', () => {
-    const storage = new Map([['mar.icon-theme', 'material']]);
-    const setItem = vi.fn();
-    const removeItem = vi.fn();
-    vi.stubGlobal('localStorage', {
-      getItem: vi.fn((key: string) => storage.get(key) ?? null),
-      setItem,
-      removeItem
-    });
-
-    expect(createIconThemePreferenceService().theme.value).toBe('mar');
-    expect(localStorage.getItem).toHaveBeenCalledExactlyOnceWith('mar.icon-theme.v2');
-    expect(setItem).not.toHaveBeenCalled();
-    expect(removeItem).not.toHaveBeenCalled();
-  });
-
-  it.each([null, '', 'unknown', 'mar', 'seti', 'material'])(
-    'Restore the icon theme from stored value %s without overwriting it',
-    (stored) => {
-      const storage = new Map<string, string>();
-      if (stored !== null) storage.set(ICON_THEME_STORAGE_KEY, stored);
-      vi.stubGlobal('localStorage', {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => storage.set(key, value)
-      });
-
-      const service = createIconThemePreferenceService();
-
-      expect(service.theme.value).toBe('mar');
-      expect(storage.get(ICON_THEME_STORAGE_KEY)).toBe(stored ?? undefined);
-    }
-  );
-
+describe('Bundled MAR file icons', () => {
   it('Matches MAR icons by exact name, longest suffix, ordinary suffix and fallback', () => {
-    const mar = resolveIconTheme('mar');
     for (const [name, icon] of [
       ['AGENTS.MD', 'agent'],
       ['nested.dir/AGENTS.MD', 'agent'],
@@ -114,7 +62,6 @@ describe('File Icon Theme Preferences', () => {
   });
 
   it('Shares a stylesheet icon across CSS and its preprocessor formats', () => {
-    const mar = resolveIconTheme('mar');
     const css = mar.resolveFile('theme.css', true);
     expect(css).toMatchObject({ kind: 'sprite', href: expect.stringMatching(/#mar-file-style$/u) });
     for (const extension of ['SCSS', 'sass', 'less', 'styl', 'stylus', 'sss', 'pcss']) {
@@ -123,7 +70,6 @@ describe('File Icon Theme Preferences', () => {
   });
 
   it('Shares the C icon with generic headers and reserves C++ for its own suffixes', () => {
-    const mar = resolveIconTheme('mar');
     for (const [name, id] of [
       ['main.c', 'c'],
       ['main.cpp', 'cpp'],
@@ -171,7 +117,6 @@ describe('File Icon Theme Preferences', () => {
   });
 
   it.each([true, false])('Uses blue only for AGENTS.md among robot icons (light=%s)', (light) => {
-    const mar = resolveIconTheme('mar');
     const agents = mar.resolveFile('docs/AGENTS.md', light);
     const claude = mar.resolveFile('CLAUDE.md', light);
     expect(agents).toMatchObject({ kind: 'sprite', color: light ? '#0069e8' : '#59a9ff' });
@@ -189,7 +134,6 @@ describe('File Icon Theme Preferences', () => {
   });
 
   it('Resolves folders independently and reuses geometry across light and dark colors', () => {
-    const mar = resolveIconTheme('mar');
     const light = mar.resolveFolder(true, 'SRC');
     const dark = mar.resolveFolder(false, 'src');
     expect(light).toMatchObject({ kind: 'sprite', href: expect.stringMatching(/#mar-file-src$/u) });
@@ -200,7 +144,6 @@ describe('File Icon Theme Preferences', () => {
   });
 
   it('Marks only source and conventional test directories in MAR', () => {
-    const mar = resolveIconTheme('mar');
     for (const name of ['test', 'tests', 'nested/__TESTS__']) {
       expect(mar.resolveFolder(true, name)).toMatchObject({
         kind: 'sprite',
@@ -210,34 +153,5 @@ describe('File Icon Theme Preferences', () => {
     for (const name of ['.agents', '.git', 'data', 'docs', 'dist', 'node_modules', 'assets']) {
       expect(mar.resolveFolder(true, name)).toEqual(mar.resolveFolder(true));
     }
-  });
-
-  it('Registers only MAR File Icons', () => {
-    expect(iconThemes).toEqual([resolveIconTheme('mar')]);
-    expect(isIconThemeId('mar')).toBe(true);
-    expect(isIconThemeId('seti')).toBe(false);
-    expect(isIconThemeId('material')).toBe(false);
-  });
-
-  it('keeps the default on storage failure and confirms a later successful write', () => {
-    const storage = new Map<string, string>();
-    const failure = new Error('Storage unavailable');
-    const setItem = vi.fn((key: string, value: string) => storage.set(key, value));
-    setItem.mockImplementationOnce(() => {
-      throw failure;
-    });
-    vi.stubGlobal('localStorage', {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem
-    });
-    const service = createIconThemePreferenceService();
-
-    expect(() => service.setTheme('mar')).toThrow(failure);
-    expect(service.theme.value).toBe('mar');
-    expect(storage.has(ICON_THEME_STORAGE_KEY)).toBe(false);
-
-    service.setTheme('mar');
-    expect(storage.get(ICON_THEME_STORAGE_KEY)).toBe('mar');
-    expect(createIconThemePreferenceService().theme.value).toBe('mar');
   });
 });

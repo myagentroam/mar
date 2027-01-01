@@ -11,9 +11,9 @@ import { commonMessages } from '../../src/i18n/messages.js';
 import type { SettingsSection } from '../../src/model/settings.js';
 import InteractiveSettingsContent from '../../src/view/settings/SettingsContent.vue?unit-render';
 import {
-  ICON_THEME_STORAGE_KEY,
-  iconThemePreferenceService
-} from '../../src/service/icon-theme-preference-service.js';
+  THEME_STORAGE_KEY,
+  themePreferenceService
+} from '../../src/service/theme-preference-service.js';
 import { showMessage } from '../../src/service/message-feedback-service.js';
 import {
   flushComponent,
@@ -149,15 +149,15 @@ describe('Shared personal settings components', () => {
   });
 
   it.each(['en-US', 'zh-CN'] as const)(
-    'reports each failed file icon preference save and allows retry: %s',
+    'reports each failed color theme preference save and allows retry: %s',
     async (locale) => {
       localePreferenceService().setLocale(locale);
-      const service = iconThemePreferenceService();
-      service.setTheme('mar');
+      const service = themePreferenceService();
+      service.setTheme('dark');
       const setItem = vi.fn((key: string): void => {
-        if (key === ICON_THEME_STORAGE_KEY) throw new Error('Storage unavailable');
+        if (key === THEME_STORAGE_KEY) throw new Error('Storage unavailable');
       });
-      vi.stubGlobal('localStorage', { getItem: () => 'mar', setItem });
+      vi.stubGlobal('localStorage', { getItem: () => 'dark', setItem });
       const view = renderComponent(InteractiveSettingsContent, {
         section: 'appearance',
         webVersion: 'test-version',
@@ -175,12 +175,12 @@ describe('Shared personal settings components', () => {
       });
       try {
         const select = () =>
-          view.findAll('MarSelect').find((node) => node.props['id'] === 'appearance-icon-theme')!;
-        expect(select().props['modelValue']).toBe('mar');
+          view.findAll('MarSelect').find((node) => node.props['id'] === 'appearance-theme')!;
+        expect(select().props['modelValue']).toBe('dark');
         for (let attempt = 1; attempt <= 2; attempt += 1) {
-          await trigger(select(), 'onUpdate:modelValue', 'mar');
-          expect(service.theme.value).toBe('mar');
-          expect(select().props['modelValue']).toBe('mar');
+          await trigger(select(), 'onUpdate:modelValue', 'daylight');
+          expect(service.theme.value).toBe('dark');
+          expect(select().props['modelValue']).toBe('dark');
           expect(showMessage).toHaveBeenCalledTimes(attempt);
           expect(showMessage).toHaveBeenLastCalledWith(
             commonMessages[locale].settings.storageFailed,
@@ -188,9 +188,9 @@ describe('Shared personal settings components', () => {
           );
         }
         setItem.mockImplementation(() => undefined);
-        await trigger(select(), 'onUpdate:modelValue', 'mar');
-        expect(setItem).toHaveBeenLastCalledWith(ICON_THEME_STORAGE_KEY, 'mar');
-        expect(select().props['modelValue']).toBe('mar');
+        await trigger(select(), 'onUpdate:modelValue', 'daylight');
+        expect(setItem).toHaveBeenLastCalledWith(THEME_STORAGE_KEY, 'daylight');
+        expect(select().props['modelValue']).toBe('daylight');
         expect(showMessage).toHaveBeenCalledTimes(2);
       } finally {
         view.unmount();
@@ -306,8 +306,32 @@ describe('Shared personal settings components', () => {
         expect(sections[index]?.[2]).toContain(commonMessages[locale].keyboardShortcuts[example]);
         expect(sections[index]?.[2]?.match(/<dd\b[^>]*>/g)).toHaveLength(count);
       }
-      // The same catalog also contains compact action hints, not reference rows.
+      // App binding controls and compact action hints are not built-in reference rows.
       const {
+        pasteAttachment,
+        updated,
+        configure,
+        apps,
+        separate,
+        unset,
+        local,
+        page,
+        global,
+        paused,
+        unavailable,
+        record,
+        hint,
+        warning,
+        invalid,
+        inUse,
+        failed,
+        denied,
+        recovering,
+        busy,
+        clearKey,
+        applyKey,
+        retryKey,
+        cancelKey,
         actionHint,
         focusContentSearch,
         focusSessionHistorySearch,

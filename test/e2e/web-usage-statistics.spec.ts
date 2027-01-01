@@ -263,7 +263,9 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     if (locale === 'zh-CN') await selectMobileMode(page, '设置');
     await page.getByRole('button', { name: labels.title, exact: true }).click();
     const panel = page.getByTestId('usage-statistics');
-    await expect(panel.getByRole('heading', { name: labels.title, exact: true })).toBeVisible();
+    const header = page.locator('.workbench-header');
+    const title = header.getByRole('heading', { level: 1, name: labels.title, exact: true });
+    await expect(title).toBeVisible();
     const filterSelects = panel.locator('.filter-selects .mar-ui-select');
     await expect(filterSelects).toHaveCount(4);
     const filterBounds = () =>
@@ -315,9 +317,9 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     await expect(recordsTable).toHaveAttribute('aria-busy', 'false');
     await expect(tableLoading).toHaveCount(0);
     await expect(recordsTable.getByRole('columnheader').getByRole('button')).toHaveCount(0);
-    await expect(panel.getByRole('heading', { name: labels.title, exact: true })).toBeVisible();
+    await expect(title).toBeVisible();
     await expect(panel.locator('header').getByRole('status')).toBeEmpty();
-    const refreshButton = panel.getByRole('button', { name: labels.refresh, exact: true });
+    const refreshButton = header.getByRole('button', { name: labels.refresh, exact: true });
     await expect(refreshButton).toHaveText('');
     await expect(refreshButton.locator('svg')).toHaveCount(1);
     const summary = panel
@@ -613,17 +615,13 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
       await expect(pager.locator('.mar-ui-pagination')).toHaveCount(0);
       for (const expected of [40, 60]) {
         // Each automatic append requires a new intersection with the pagination boundary.
-        await panel
-          .getByRole('heading', { name: labels.title, exact: true })
-          .scrollIntoViewIfNeeded();
+        await summary.scrollIntoViewIfNeeded();
         await expect(pager).not.toBeInViewport();
         await pager.scrollIntoViewIfNeeded();
         if (expected === 40) nextMobilePage.resolve();
         await expect(rows).toHaveCount(expected);
       }
-      await panel
-        .getByRole('heading', { name: labels.title, exact: true })
-        .scrollIntoViewIfNeeded();
+      await summary.scrollIntoViewIfNeeded();
       await expect(pager).not.toBeInViewport();
       await pager.scrollIntoViewIfNeeded();
       await expect(recordsTable).toHaveAttribute('aria-busy', 'false');
@@ -761,7 +759,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     failedRefresh.resolve();
     const failureNotice = page
       .getByRole('alert')
-      .filter({ hasText: 'Usage is temporarily unavailable.' });
+      .filter({ hasText: locale === 'en-US' ? 'Refresh failed' : '刷新失败' });
     await expect(failureNotice).toBeVisible();
     await expect(rows).toHaveCount(20);
     await expect(rows.first()).toContainText('2026-10-14 09:44:04');
@@ -819,7 +817,7 @@ function usageStatisticsCase(locale: 'en-US' | 'zh-CN') {
     });
     const pickerBox = await picker.boundingBox();
     expect(pickerBox!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
-    await panel.getByRole('heading', { name: labels.title, exact: true }).click();
+    await title.click();
 
     const beforeInvalidCategory = requests.length;
     await clickPurpose(purposeNames[1]);

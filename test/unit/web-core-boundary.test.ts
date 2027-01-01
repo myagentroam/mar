@@ -384,7 +384,7 @@ describe('single shared Web implementation', () => {
       expectSharedEntry(entry);
   });
 
-  it('shares file navigation, icon preferences and local assets without private copies', () => {
+  it('shares file navigation, file icons and local assets without private copies', () => {
     for (const entry of [
       'FileTypeIcon.vue',
       'WorkspaceFileTree.vue',
@@ -392,7 +392,10 @@ describe('single shared Web implementation', () => {
       'ComposerReferencePicker.vue'
     ])
       expectSharedEntry(entry);
-    expectSharedEntry('icon-theme-preference');
+    expect(dependencies(`${root}/src/view/workspace/FileTypeIcon.vue`)).toContain(
+      expectSharedEntry('icon-themes').replace('.ts', '.js')
+    );
+    expect(manifest.exports).not.toHaveProperty(['./icon-theme-preference']);
     expectSharedEntry('workspace-file-tree');
     expect(dependencies(`${root}/src/view/workspace/WorkspaceFilesPanel.vue`)).toContain(
       `${root}/src/view/workspace/WorkspaceFileTree.vue`

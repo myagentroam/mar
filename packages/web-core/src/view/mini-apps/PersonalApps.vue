@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onMounted, shallowRef } from 'vue';
-import { translate as t } from '../../service/locale-preference-service.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 import { submissionError } from '../../service/dialog-submission.js';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -33,9 +32,6 @@ onMounted(() => {
 </script>
 <template>
   <section class="mar-settings-page" data-testid="personal-apps">
-    <header class="mar-settings-heading">
-      <h2 class="mar-settings-page-title">{{ t('miniApps.mine') }}</h2>
-    </header>
     <MiniAppPersonal
       :pending="pending"
       @enable="setEnabled"

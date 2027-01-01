@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ManagementReadFailure from './ManagementReadFailure.vue';
 import './settings-layout.css';
+import { settingsHeaderActions } from './settings-header-actions.js';
 import { MarDatePicker } from '@myagentroam/mar-ui/date-picker';
 import { MarRadioButton, MarRadioGroup } from '@myagentroam/mar-ui/radio';
 import { MarTag, type TagProps } from '@myagentroam/mar-ui/tag';
@@ -17,7 +18,17 @@ import { MarSegmented } from '@myagentroam/mar-ui/segmented';
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { hasPointerFocus } from '@myagentroam/mar-ui/surface-focus';
 import { MarTooltip } from '@myagentroam/mar-ui/tooltip';
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, useId, watch } from 'vue';
+import {
+  computed,
+  inject,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  shallowRef,
+  useId,
+  watch
+} from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   personalUsageQuerySchema,
@@ -38,6 +49,7 @@ const props = defineProps<{
   request: <T>(path: string, init?: RequestInit) => Promise<T>;
 }>();
 const { t, locale } = useI18n();
+const headerActions = props.deployment ? null : inject(settingsHeaderActions, null);
 const trendId = useId();
 const service = new UsageStatisticsService(
   props.request,
@@ -370,25 +382,27 @@ onUnmounted(() => {
   >
     <div class="usage-content mar-settings-page mar-settings-wide">
       <header>
-        <div class="mar-settings-heading">
-          <h2 class="mar-settings-page-title">
+        <div :class="{ 'mar-settings-heading': !headerActions }">
+          <h2 v-if="!headerActions" class="mar-settings-page-title">
             {{ t(deployment ? 'usageStatistics.deploymentScope' : 'usageStatistics.title') }}
           </h2>
           <div class="refresh-actions">
             <span class="metadata" role="status">
               {{ state.refreshFailed ? t('usageStatistics.refreshDelayed') : '' }}
             </span>
-            <MarButton
-              v-tooltip="t('usageStatistics.refresh')"
-              class="mar-icon-action"
-              text
-              circle
-              :icon="marIcon('refresh')"
-              :loading="state.loading && readAction === 'refresh'"
-              :disabled="state.loading"
-              :aria-label="t('usageStatistics.refresh')"
-              @click="refresh()"
-            />
+            <Teleport :to="headerActions ?? 'body'" :disabled="!headerActions">
+              <MarButton
+                v-tooltip="t('usageStatistics.refresh')"
+                class="mar-icon-action"
+                text
+                circle
+                :icon="marIcon('refresh')"
+                :loading="state.loading && readAction === 'refresh'"
+                :disabled="state.loading"
+                :aria-label="t('usageStatistics.refresh')"
+                @click="refresh()"
+              />
+            </Teleport>
           </div>
         </div>
         <p v-if="!deployment" class="mar-settings-page-summary">
@@ -964,6 +978,7 @@ onUnmounted(() => {
 }
 .usage--deployment .usage-content {
   --settings-inset: 0px;
+  padding-block-start: 0;
 }
 @container usage (width >= 48rem) {
   .usage--deployment .distributions {

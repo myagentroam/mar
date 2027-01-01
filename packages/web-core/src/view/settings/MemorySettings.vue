@@ -70,7 +70,8 @@ onMounted(load);
         ? 'project-memory'
         : 'full mar-settings-page mar-settings-grouped-page memory-settings'
     "
-    :aria-labelledby="titleId"
+    :aria-labelledby="projectId ? titleId : undefined"
+    :aria-label="projectId ? undefined : t('memory.title')"
   >
     <p v-if="projectId" :id="titleId" class="mar-settings-group-help">
       {{
@@ -83,9 +84,6 @@ onMounted(load);
         )
       }}
     </p>
-    <header v-else class="mar-settings-heading">
-      <h1 :id="titleId" class="mar-settings-page-title">{{ t('memory.title') }}</h1>
-    </header>
     <div v-if="data && !projectId" class="memory-preference">
       <div>
         <label :for="switchId">{{ t('memory.personal') }}</label>

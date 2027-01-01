@@ -425,8 +425,6 @@ export const zhCN = {
     theme: personalSettingsZhCN.settings.theme,
     light: personalSettingsZhCN.settings.light,
     dark: personalSettingsZhCN.settings.dark,
-    iconTheme: personalSettingsZhCN.settings.iconTheme,
-    iconThemeMar: fileNavigationZhCN.settings.iconThemeMar,
     defaultFileMode: personalSettingsZhCN.settings.defaultFileMode,
     fileModeEdit: personalSettingsZhCN.settings.fileModeEdit,
     fileModeReadOnly: personalSettingsZhCN.settings.fileModeReadOnly

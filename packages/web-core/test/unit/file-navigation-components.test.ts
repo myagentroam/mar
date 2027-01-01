@@ -14,7 +14,7 @@ import {
 import WorkspaceFileTree from '../../src/view/workspace/WorkspaceFileTree.vue';
 import InteractiveWorkspaceFileTree from '../../src/view/workspace/WorkspaceFileTree.vue?unit-render';
 import { consoleKeyboardShortcutService } from '../../src/service/console-keyboard-shortcut-service.js';
-import { ICON_THEME_STORAGE_KEY } from '../../src/service/icon-theme-preference-service.js';
+const legacyIconPreference = 'mar.icon-theme.v2';
 import { renderComponent, trigger } from './support/component-renderer.js';
 
 async function render(component: Component, props: Record<string, unknown>): Promise<string> {
@@ -88,10 +88,7 @@ function colorFromIconMarkup(html: string): string | undefined {
 async function renderFileTypeIcon(surfaceTheme: 'daylight' | 'dark'): Promise<string> {
   vi.resetModules();
   const { default: FileTypeIcon } = await import('../../src/view/workspace/FileTypeIcon.vue');
-  const { iconThemePreferenceService } =
-    await import('../../src/service/icon-theme-preference-service.js');
   const { themePreferenceService } = await import('../../src/service/theme-preference-service.js');
-  iconThemePreferenceService().setTheme('mar');
   themePreferenceService().setTheme(surfaceTheme);
   return render(FileTypeIcon, { name: 'unrecognized.fixture' });
 }
@@ -103,7 +100,6 @@ const FILE_NAVIGATION_SOURCES = [
 ] as const;
 
 const requiredFileNavigationMessageKeys = [
-  'settings.iconThemeMar',
   'generated.quickOpenDialog.quickOpen',
   'generated.quickOpenDialog.resultTypes',
   'generated.quickOpenDialog.all',
@@ -265,22 +261,13 @@ describe('Quick Open candidate ranking', () => {
 
 describe('public file navigation components', () => {
   describe('icon theme preference and file type rendering', () => {
-    it('reads browser preferences only when the shared icon theme service is first requested', async () => {
+    it('does not read or write legacy preferences when rendering a file', async () => {
       const browser = stubBrowserEnvironment();
-      browser.storage.set(ICON_THEME_STORAGE_KEY, 'seti');
-      vi.resetModules();
-
-      const { iconThemePreferenceService } =
-        await import('../../src/service/icon-theme-preference-service.js');
-
-      expect(browser.getItem).not.toHaveBeenCalled();
-
-      const shared = iconThemePreferenceService();
-      expect(browser.getItem).toHaveBeenCalledTimes(1);
-      expect(shared.theme.value).toBe('mar');
-      expect(iconThemePreferenceService()).toBe(shared);
-
-      expect(browser.getItem).toHaveBeenCalledTimes(1);
+      browser.storage.set(legacyIconPreference, 'seti');
+      expect(await renderFileTypeIcon('dark')).toContain('mar-file-icon');
+      expect(browser.getItem).not.toHaveBeenCalledWith(legacyIconPreference);
+      expect(browser.setItem).not.toHaveBeenCalledWith(legacyIconPreference, expect.anything());
+      expect(browser.storage.get(legacyIconPreference)).toBe('seti');
     });
 
     it('renders MAR icons consistently for both console surface themes', async () => {
@@ -295,8 +282,8 @@ describe('public file navigation components', () => {
       expect(dark).toContain('mar-file-icon');
       expect(colorFromIconMarkup(dark)).toBeDefined();
       expect(colorFromIconMarkup(dark)).not.toBe(colorFromIconMarkup(daylight));
-      expect(darkBrowser.storage.get(ICON_THEME_STORAGE_KEY)).toBe('mar');
-      expect(daylightBrowser.storage.get(ICON_THEME_STORAGE_KEY)).toBe('mar');
+      expect(darkBrowser.storage.has(legacyIconPreference)).toBe(false);
+      expect(daylightBrowser.storage.has(legacyIconPreference)).toBe(false);
     });
   });
 

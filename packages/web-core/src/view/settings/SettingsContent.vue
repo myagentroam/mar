@@ -20,7 +20,7 @@ import type { WorkbenchIdentityView } from '../../service/admin-auth-service.js'
 
 import { marIcon } from '@myagentroam/mar-ui/icons';
 import { MarMessageBox } from '../../service/message-box-service.js';
-import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { defineAsyncComponent, computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useDocumentationAvailability } from '../../service/documentation-availability.js';
 import {
   activityToggleKeys,
@@ -36,11 +36,9 @@ import {
   shortcutKeysLabel,
   workspaceKeys
 } from '../../service/console-shortcut-keys.js';
-import { iconThemes, type IconThemeId } from '../../icon-themes/index.js';
 import type { UserSessionSummary } from '../../model/workbench.js';
 import type { SettingsSection } from '../../model/settings.js';
 import DeveloperSettings from './DeveloperSettings.vue';
-import { iconThemePreferenceService } from '../../service/icon-theme-preference-service.js';
 import {
   fileEditorPreferenceService,
   type FileEditorDefaultMode
@@ -77,7 +75,6 @@ const documentationAvailable = useDocumentationAvailability();
 const PersonalModelOrder = defineAsyncComponent(() => import('./PersonalModelOrder.vue'));
 const PersonalApps = defineAsyncComponent(() => import('../mini-apps/PersonalApps.vue'));
 
-const notificationTitleId = useId();
 const props = defineProps<{
   readonly section: SettingsSection;
   readonly managementWritable?: boolean | undefined;
@@ -115,8 +112,6 @@ const dialogSignal = useMessageBoxSignal(() => props.section);
 const passwordDialogOpen = ref(false);
 const themeService = themePreferenceService();
 const theme = themeService.theme;
-const iconThemeService = iconThemePreferenceService();
-const iconTheme = iconThemeService.theme;
 const fileEditorService = fileEditorPreferenceService();
 const fileEditorMode = fileEditorService.mode;
 const localeService = localePreferenceService();
@@ -141,13 +136,6 @@ onBeforeUnmount(() => removeDisplayModeListener?.());
 function setTheme(value: ThemePreference): void {
   try {
     themeService.setTheme(value);
-  } catch {
-    showMessage(t('settings.storageFailed'), 'error');
-  }
-}
-function setIconTheme(value: IconThemeId): void {
-  try {
-    iconThemeService.setTheme(value);
   } catch {
     showMessage(t('settings.storageFailed'), 'error');
   }
@@ -275,11 +263,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
     <UsageStatisticsSettings v-if="section === 'usage'" :request="request" />
     <PersonalGitSettings v-else-if="section === 'git'" :request="request" />
     <section v-if="section === 'account'" class="full settings-panel mar-settings-page">
-      <header class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">
-          {{ translate('generated.settingsContent.accountSecurity') }}
-        </h2>
-      </header>
       <p class="account-summary">
         {{
           translate('generated.settingsContent.currentAccountUpTo5Devices', {
@@ -428,9 +411,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
     </section>
     <DeveloperSettings v-else-if="section === 'developer'" />
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
-      <header class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">{{ t('settings.appearance') }}</h2>
-      </header>
       <p class="account-summary">{{ t('settings.appearanceSummary') }}</p>
       <div class="appearance-options">
         <div class="mar-settings-option-row">
@@ -462,24 +442,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
           </MarSelect>
         </div>
         <div class="mar-settings-option-row">
-          <label id="appearance-icon-theme-label" for="appearance-icon-theme">{{
-            t('settings.iconTheme')
-          }}</label>
-          <MarSelect
-            id="appearance-icon-theme"
-            :model-value="iconTheme"
-            aria-labelledby="appearance-icon-theme-label"
-            @update:model-value="setIconTheme($event as IconThemeId)"
-          >
-            <MarOption
-              v-for="option in iconThemes"
-              :key="option.id"
-              :label="t(option.labelKey)"
-              :value="option.id"
-            />
-          </MarSelect>
-        </div>
-        <div class="mar-settings-option-row">
           <label id="appearance-language-label" for="appearance-language">{{
             t('common.language')
           }}</label>
@@ -504,14 +466,9 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
     <section
       v-else-if="section === 'notifications'"
       class="notification-settings mar-settings-page mar-settings-grouped-page"
-      :aria-labelledby="notificationTitleId"
+      :aria-label="t('workbenchNotificationCenter.preferences.title')"
     >
       <header>
-        <div class="mar-settings-heading">
-          <h1 :id="notificationTitleId" class="mar-settings-page-title">
-            {{ t('workbenchNotificationCenter.preferences.title') }}
-          </h1>
-        </div>
         <p class="mar-settings-page-summary">
           {{ t('workbenchNotificationCenter.preferences.summary') }}
         </p>
@@ -534,11 +491,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
       :request="request"
     />
     <section v-else-if="section === 'shortcuts'" class="full settings-panel mar-settings-page">
-      <header class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">
-          {{ translate('generated.settingsContent.keyboardShortcuts') }}
-        </h2>
-      </header>
       <p class="account-summary">
         {{ translate('generated.settingsContent.theFollowingShortcutsAreAvailableInThe') }}
       </p>
@@ -820,9 +772,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
       v-else-if="section === 'about'"
       class="about-settings full settings-panel mar-settings-page"
     >
-      <header class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">{{ t('settings.about') }}</h2>
-      </header>
       <div class="system-brand" :aria-label="t('settings.about')">
         <img :src="logoIcon" alt="" />
         <div>

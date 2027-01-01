@@ -431,8 +431,6 @@ export const enUS = {
     theme: personalSettingsEnUS.settings.theme,
     light: personalSettingsEnUS.settings.light,
     dark: personalSettingsEnUS.settings.dark,
-    iconTheme: personalSettingsEnUS.settings.iconTheme,
-    iconThemeMar: fileNavigationEnUS.settings.iconThemeMar,
     defaultFileMode: personalSettingsEnUS.settings.defaultFileMode,
     fileModeEdit: personalSettingsEnUS.settings.fileModeEdit,
     fileModeReadOnly: personalSettingsEnUS.settings.fileModeReadOnly

@@ -26,9 +26,6 @@ import FilePreviewLoading from '../../src/view/workspace/FilePreviewLoading.vue'
 vi.mock('../../src/service/theme-preference-service.js', () => ({
   themePreferenceService: () => ({ baseTheme: { value: 'dark' } })
 }));
-vi.mock('../../src/service/icon-theme-preference-service.js', () => ({
-  iconThemePreferenceService: () => ({ theme: { value: 'mar' } })
-}));
 
 async function render(
   component: Component,

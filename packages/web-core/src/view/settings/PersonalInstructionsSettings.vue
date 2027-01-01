@@ -247,9 +247,6 @@ async function clear(): Promise<void> {
     :aria-busy="loading"
   >
     <header>
-      <div class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">{{ translate('personalInstructions.title') }}</h2>
-      </div>
       <p class="mar-settings-page-summary">{{ translate('personalInstructions.scopeHelp') }}</p>
     </header>
     <div

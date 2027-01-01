@@ -18,11 +18,8 @@ const emit = defineEmits<{ refresh: []; create: [] }>();
 </script>
 
 <template>
-  <div class="mar-settings-list mar-settings-page">
+  <div class="mar-settings-list mar-settings-page" :aria-label="title" role="group">
     <header>
-      <div class="mar-settings-heading">
-        <h2 class="mar-settings-page-title">{{ title }}</h2>
-      </div>
       <p class="mar-settings-page-summary">{{ summary }}</p>
     </header>
     <div class="mar-settings-list-toolbar mar-settings-actions">
