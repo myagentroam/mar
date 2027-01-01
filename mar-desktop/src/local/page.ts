@@ -4,6 +4,7 @@ import { tooltips } from './tooltips.ts';
 import { MarCheckbox } from '@myagentroam/mar-ui/checkbox';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { createApp, h, nextTick, shallowRef, type VNode } from 'vue';
+import { MarTooltip } from '@myagentroam/mar-ui/tooltip';
 import { MarDialog } from '@myagentroam/mar-ui/dialog';
 import { marUiLocaleKey } from '@myagentroam/mar-ui/locale';
 import en from '@myagentroam/mar-ui/locale/en';
@@ -473,5 +474,29 @@ async function start() {
   };
 }
 if (location.hash === '#actions') renderHostActions(applyTheme);
-else if (location.hash === '#permission') void start().catch(() => host.dismiss());
+else if (location.hash === '#hint') {
+  document.body.className = 'host-actions';
+  const hint = shallowRef<{ text: string; center: number }>();
+  const bridge = window as Window & {
+    onCaptionHint?: (fn: (text: string, center: number, colors?: Palette) => void) => void;
+  };
+  bridge.onCaptionHint!((text, center, colors) => {
+    applyTheme(colors);
+    hint.value = text ? { text, center } : undefined;
+  });
+  createApp(() => {
+    const value = hint.value;
+    return (
+      value &&
+      h(
+        MarTooltip,
+        {
+          placement: 'bottom',
+          anchor: { getBoundingClientRect: () => new DOMRect(value.center - 1, -1, 2, 1) }
+        },
+        () => value.text
+      )
+    );
+  }).mount(document.body.appendChild(document.createElement('div')));
+} else if (location.hash === '#permission') void start().catch(() => host.dismiss());
 else void start();

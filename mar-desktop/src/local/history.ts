@@ -83,8 +83,9 @@ export function serverHistory(
         const row = content.querySelector<HTMLElement>('[role=option]');
         if (!row) return resize(0);
         const cap = inset + 6 * row.offsetHeight;
+        const gap = parseFloat(list.style.getPropertyValue('--mar-ui-popup-anchor-gap'));
         const panel =
-          Math.min(content.scrollHeight, cap) + list.offsetHeight - content.clientHeight;
+          gap + Math.min(content.scrollHeight, cap) + list.offsetHeight - content.clientHeight;
         if (form.closest('dialog')) {
           mount.style.paddingBottom = panel + 'px';
           return;
@@ -139,7 +140,7 @@ export function serverHistory(
                   {
                     type: 'button',
                     tabindex: -1,
-                    class: 'mar-icon-action mar-icon-button',
+                    class: 'mar-icon-action mar-icon-action--inline mar-icon-button',
                     onVnodeMounted: (node: import('vue').VNode) =>
                       tooltips.update(node.el as Element, state.t.removeRecent),
                     'aria-label': state.t.removeRecent + ' ' + url,

@@ -66,6 +66,7 @@ export function usePopup(
     }
     const { style } = surface;
     const gap = offset ?? (point ? 4 : arrow ? 12 : 6);
+    style.setProperty('--mar-ui-popup-anchor-gap', `${gap}px`);
     style.setProperty('--mar-ui-popup-anchor-width', `${rect.width}px`);
     style.setProperty('--mar-ui-popup-max-width', `${Math.max(0, width - 2 * edge)}px`);
     const below = height - rect.bottom - gap - edge;

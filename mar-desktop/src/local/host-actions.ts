@@ -1,4 +1,5 @@
-import { createApp, h, shallowRef, ref } from 'vue';
+import { createApp, h, shallowRef, ref, watch, type VNode } from 'vue';
+import { tooltips } from './tooltips.ts';
 import { MarButton } from '@myagentroam/mar-ui/button';
 import { MarIcon } from '@myagentroam/mar-ui/icons';
 import { messages } from '../messages.ts';
@@ -17,10 +18,25 @@ export function renderHostActions(theme: (palette?: Palette) => void) {
     window as Window & {
       hostActions?: {
         listen: (fn: (state: State) => void) => void;
+        hint: (content?: string, center?: number) => void;
+        onDismissHint: (close: () => void) => void;
         open: (kind: string, keyboard: boolean) => void;
       };
     }
   ).hostActions!;
+  host.onDismissHint(tooltips.close);
+  watch(tooltips.active, (active) => {
+    const rect = active?.target.getBoundingClientRect();
+    host.hint(
+      active?.content,
+      rect
+        ? innerWidth -
+            (current.value?.loading ? current.value.inset : 0) -
+            rect.left -
+            rect.width / 2
+        : undefined
+    );
+  });
   const current = shallowRef<State>();
   const system = matchMedia('(prefers-color-scheme: dark)');
   system.addEventListener('change', () => theme(current.value?.colors));
@@ -34,6 +50,11 @@ export function renderHostActions(theme: (palette?: Palette) => void) {
     const s = current.value;
     if (!s) return null;
     const t = messages[s.locale];
+    const hint = (label: string, keys: string) => {
+      const content = s.locale === 'zh-CN' ? `${label}（${keys}）` : `${label} (${keys})`;
+      const update = (node: VNode) => tooltips.update(node.el as Element, content);
+      return { onVnodeMounted: update, onVnodeUpdated: update };
+    };
     const label = [
       t.downloads,
       s.status.active && t.progressing,
@@ -68,7 +89,7 @@ export function renderHostActions(theme: (palette?: Palette) => void) {
               class: 'desktop-downloads',
               'aria-label': label,
               'aria-keyshortcuts': 'Control+j',
-              title: label + ' (Ctrl+J)',
+              ...hint(label, 'Ctrl+J'),
               onClick: () => host.open('downloads', false)
             },
             () => [
@@ -93,7 +114,7 @@ export function renderHostActions(theme: (palette?: Palette) => void) {
             'aria-haspopup': 'menu',
             'aria-label': t.more,
             'aria-keyshortcuts': 'Alt',
-            title: t.more + ' (Alt)',
+            ...hint(t.more, 'Alt'),
             onClick: (e: MouseEvent) => host.open('more', e.detail === 0)
           })
         ]

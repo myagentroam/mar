@@ -5,7 +5,13 @@ if (process.isMainFrame && location.protocol === 'file:' && location.hash === '#
     listen: (render: (value: unknown) => void) => {
       ipcRenderer.on('actions:state', (_, state) => render(state));
     },
+    hint: (text?: string, center?: number) => ipcRenderer.send('actions:hint', text, center),
+    onDismissHint: (close: () => void) => ipcRenderer.on('actions:dismiss-hint', () => close()),
     open: (kind: string, keyboard: boolean) => ipcRenderer.send('actions:open', kind, keyboard)
+  });
+} else if (process.isMainFrame && location.protocol === 'file:' && location.hash === '#hint') {
+  contextBridge.exposeInMainWorld('onCaptionHint', (show: (...args: unknown[]) => void) => {
+    ipcRenderer.on('actions:paint', (_, ...args) => show(...args));
   });
 } else if (process.isMainFrame && location.protocol === 'file:') {
   // Capture attachment even when IPC arrives before the initial snapshot resolves.

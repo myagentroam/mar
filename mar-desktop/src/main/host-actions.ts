@@ -29,6 +29,56 @@ export function hostActions(
   let status: DownloadStatus = { active: false, failed: false };
   let right = 0,
     bottom = 0;
+  // Resizing the button view under the pointer generates spurious leave/enter events.
+  // Attach a read-only surface below it only for the lifetime of a visible hint.
+  let bubble: ReturnType<typeof surface> | undefined;
+  let hint: { text: string; center: number } | undefined;
+  function hideHint() {
+    if (!hint) return;
+    hint = undefined;
+    if (bubble && !win.isDestroyed()) {
+      if (!bubble.webContents.isDestroyed()) bubble.webContents.send('actions:paint', '');
+      win.contentView.removeChildView(bubble);
+    }
+  }
+  function dismissHint() {
+    if (!hint) return false;
+    hideHint();
+    if (ready && !web.isDestroyed()) web.send('actions:dismiss-hint');
+    return true;
+  }
+  function paintHint() {
+    if (!bubble || !hint || win.isDestroyed() || !view.getVisible()) return;
+    const width = Math.min(right, 360);
+    bubble.setBounds({ x: right - width, y: bottom, width, height: 96 });
+    win.contentView.addChildView(bubble);
+    bubble.webContents.send('actions:paint', hint.text, width - hint.center, colors);
+  }
+  web.ipc.on('actions:hint', (e, text, center) => {
+    if (!ready || e.senderFrame !== web.mainFrame || web.getURL() !== url) return;
+    if (!text) return hideHint();
+    if (
+      typeof text !== 'string' ||
+      text.length > 256 ||
+      !Number.isFinite(center) ||
+      !view.getVisible()
+    )
+      return;
+    hint = { text, center };
+    if (!bubble) {
+      bubble = surface(win, 'local.cjs', 'window');
+      bubble.webContents.once('render-process-gone', () => bubble?.webContents.close());
+      bubble.webContents.once('destroyed', () => {
+        bubble = undefined;
+      });
+      void bubble.webContents
+        .loadFile(path, { hash: 'hint' })
+        .then(paintHint)
+        .catch(() => bubble?.webContents.close());
+    } else if (!bubble.webContents.isLoading()) paintHint();
+  });
+  win.on('blur', dismissHint);
+  web.on('render-process-gone', hideHint);
   function render(event?: DownloadStatus['event']) {
     if (win.isDestroyed() || web.isDestroyed()) return;
     const [width, height] = win.getContentSize();
@@ -43,6 +93,7 @@ export function hostActions(
       loading ? { x: 0, y: 0, width, height } : { x: right - w, y: bottom - h, width: w, height: h }
     );
     view.setVisible(loading || fused || !full);
+    if (!view.getVisible()) dismissHint();
     if (ready)
       web.send('actions:state', {
         locale,
@@ -53,7 +104,10 @@ export function hostActions(
         status: { ...status, event }
       });
   }
-  const resize = () => render();
+  const resize = () => {
+    dismissHint();
+    render();
+  };
   win.on('resize', resize);
   web.once('destroyed', () => win.off('resize', resize));
   function downloadAnchor() {
@@ -94,6 +148,7 @@ export function hostActions(
   });
   return {
     web,
+    dismissHint,
     downloadAnchor,
     language(value = commands.locale) {
       locale = value;
@@ -112,6 +167,7 @@ export function hostActions(
     appearance(value?: Palette) {
       colors = value;
       render();
+      if (hint && !bubble?.webContents.isLoading()) paintHint();
     },
     downloads(value: DownloadStatus) {
       status = { active: value.active, failed: value.failed };

@@ -532,45 +532,26 @@ main:has(> #setup:not([hidden])) {
 #server-address * {
   box-sizing: border-box;
 }
-#server-address .mar-ui-select__field:has([aria-expanded='true']) {
-  border-end-start-radius: 0;
-  border-end-end-radius: 0;
-  box-shadow:
-    inset 1px 1px var(--mar-ui-form-border-focus),
-    inset -1px 0 var(--mar-ui-form-border-focus),
-    inset 0 -1px var(--mar-ui-border-default);
-}
+/* Keep desktop option density even in the narrow standalone connection window. */
 #server-address .mar-ui-select__popup {
-  --mar-ui-popup-height-cap: calc(6 * var(--mar-ui-compact-control-size));
-  --mar-ui-popup-padding: 0 5px;
-  border: none;
-  border-radius: 0 0 var(--mar-ui-radius-control) var(--mar-ui-radius-control);
-  background: var(--mar-ui-bg-panel);
-  box-shadow:
-    inset 1px -1px var(--mar-ui-form-border-focus),
-    inset -1px 0 var(--mar-ui-form-border-focus);
-  transition: none;
-  translate: none;
-  --mar-ui-menu-inset: 4px;
-  --mar-ui-menu-row-padding: 3px 0;
-  --mar-ui-menu-row-height: var(--mar-ui-compact-control-size);
-  --mar-ui-popup-radius: var(--mar-ui-radius-control);
-  font-size: var(--mar-ui-font-size-control);
+  --mar-ui-radius-surface: 12px;
+  --mar-ui-menu-row-height: 32px;
+  --mar-ui-popup-height-cap: calc(
+    6 * var(--mar-ui-menu-row-height) + 2 * var(--mar-ui-menu-inset) + 2px
+  );
   width: var(--mar-ui-popup-anchor-width);
-}
-/* The joined surface uses an inset stroke, not the popup's two physical borders. */
-#server-address .mar-ui-select__popup > .mar-ui-popup__content {
-  max-height: var(--mar-ui-popup-height);
-}
-#server-address .mar-icon-button {
-  min-height: 24px;
-  width: 24px;
-  margin-inline-end: -4px;
 }
 #server-address .mar-ui-option__content {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--mar-ui-menu-row-gap);
+}
+#server-address .mar-icon-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
 }
 #server-address .server-url {
   flex: 1;

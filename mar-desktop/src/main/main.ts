@@ -222,6 +222,19 @@ function start() {
         alt = false;
         return;
       }
+      // A hovered caption hint does not take keyboard focus from the workbench.
+      if (
+        input.type === 'keyDown' &&
+        input.key === 'Escape' &&
+        !input.isComposing &&
+        main?.win === win &&
+        source === main.web &&
+        main.actions.dismissHint()
+      ) {
+        alt = false;
+        event.preventDefault();
+        return;
+      }
       if (reloadShortcut(input) && filePage(web)) {
         event.preventDefault();
         if (!input.isAutoRepeat) web.send('desktop:reload');

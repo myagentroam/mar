@@ -143,18 +143,11 @@ const {
   show: showCollapsedTags,
   close: closeCollapsedTags
 } = usePopup(() => {}, { arrow: false });
-const { open, show, close } = usePopup(
-  () => {
-    active.value = undefined;
-    pointerDriven.value = false;
-    if (!editable.value) query.value = '';
-  },
-  {
-    get arrow() {
-      return !editable.value;
-    }
-  }
-);
+const { open, show, close } = usePopup(() => {
+  active.value = undefined;
+  pointerDriven.value = false;
+  if (!editable.value) query.value = '';
+});
 
 // v-model commits composed input as a whole. Closing also resets the remote filter.
 watch(query, (text) => {
@@ -389,7 +382,7 @@ function expand(key?: string) {
       : current;
   closeCollapsedTags();
   if (editable.value && !items.length) return;
-  show(field.value, list.value, editable.value ? { offset: 0 } : undefined);
+  show(field.value, list.value);
   if (open.value) void nextTick(revealActive);
 }
 

@@ -548,6 +548,57 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   });
   await expect.poll(() => offset(page)).toBe(0);
   await expect(captionMenu).toHaveCount(1);
+  await page.evaluate(() => (document.documentElement.lang = 'zh-CN'));
+  await expect(captionMenu).toHaveAccessibleName('更多');
+  const captionDownloads = hostActions.locator('.desktop-downloads');
+  await expect(hostActions.locator('button[title]')).toHaveCount(0);
+  const hintPage = client.waitForEvent('window', {
+    predicate: (w) => w.url().endsWith('#hint'),
+    timeout: 4000
+  });
+  await captionDownloads.hover();
+  const hintView = await hintPage;
+  const hint = hintView.getByRole('tooltip');
+  await expect(hint).toHaveText('下载管理（Ctrl+J）');
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await expect(hint).toHaveCSS('opacity', '1');
+  await hostActions.screenshot({ path: join('test/runs', id, 'host-actions.png') });
+  await hintView.screenshot({ path: join('test/runs', id, 'downloads-hint.png') });
+  await page.evaluate(() => {
+    document.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key === 'Escape') document.body.dataset.escape = 'received';
+      },
+      { once: true }
+    );
+  });
+  // CDP keyboard injection bypasses Electron's before-input-event.
+  const escape = () =>
+    client.evaluate(({ BrowserWindow }) => {
+      const web = BrowserWindow.getFocusedWindow().webContents;
+      for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode: 'Escape' });
+    });
+  await escape();
+  await expect(hint).toHaveCount(0);
+  await expect(captionDownloads).not.toHaveAttribute('aria-describedby');
+  await expect(page.locator('body')).not.toHaveAttribute('data-escape');
+  await escape();
+  await expect(page.locator('body')).toHaveAttribute('data-escape', 'received');
+  await captionMenu.hover();
+  await expect(hint).toHaveText('更多（Alt）');
+  await hostActions.mouse.move(34, 10);
+  await expect(hint).toHaveCount(0);
+  await page.evaluate(() => (document.documentElement.lang = 'en-US'));
+  await expect
+    .poll(() =>
+      client.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows().some((w) =>
+          w.contentView.children.some((v) => v.webContents?.getURL().endsWith('#hint'))
+        )
+      )
+    )
+    .toBe(false);
   await expect(page.locator('.mar-caption-menu')).toHaveCount(0);
   if (process.platform === 'win32') {
     const top = await page.evaluate(() => {
@@ -976,6 +1027,8 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const height = () =>
     expanded.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height));
   const baseHeight = await height();
+  // Anchor gap, two inset edges and a one-pixel border on each side.
+  const historyHeight = (rows) => baseHeight + 12 + 2 * (5 + 1) + rows * 32;
   await expect(expanded.locator('.mar-ui-dialog__footer')).toHaveCSS('border-top-style', 'solid');
   await addressField.click();
   await expect(addressField).toHaveAttribute('aria-expanded', 'false');
@@ -1019,7 +1072,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await checkPrimary();
   await expanded.mouse.move(10, 10);
   await addressField.press('ArrowUp');
-  await expect.poll(height).toBe(baseHeight + 26);
+  await expect.poll(height).toBe(historyHeight(1));
   await expect(addressField).toHaveAttribute('aria-expanded', 'true');
   await addressField.press('Escape');
   await expect.poll(height).toBe(baseHeight);
@@ -1028,7 +1081,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   assert.equal(await height(), baseHeight);
   await addressField.press('ArrowDown');
   await expect(expanded.getByRole('option')).toHaveText(url);
-  await expect.poll(height).toBe(baseHeight + 26);
+  await expect.poll(height).toBe(historyHeight(1));
   await addressField.press('Escape');
   await expect.poll(height).toBe(baseHeight);
   await expect(addressField).toHaveValue('http');
@@ -1058,12 +1111,12 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await addressField.fill(url);
   await expanded.locator('.mar-ui-select__suffix').click();
   await expect(expanded.getByRole('listbox')).toBeVisible();
-  await expect.poll(height).toBe(baseHeight + 26);
+  await expect.poll(height).toBe(historyHeight(1));
   await expect
     .poll(async () => {
       const field = await expanded.locator('.mar-ui-select__field').boundingBox();
       return Math.abs(
-        (await expanded.getByRole('listbox').boundingBox()).y - field.y - field.height
+        (await expanded.getByRole('listbox').boundingBox()).y - field.y - field.height - 12
       );
     })
     .toBeLessThan(1);
@@ -1071,8 +1124,10 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const fieldBounds = await expanded.locator('.mar-ui-select__field').boundingBox();
   assert.equal(listBounds.x, fieldBounds.x);
   assert.equal(listBounds.width, fieldBounds.width);
-  assert.ok(Math.abs(listBounds.y - fieldBounds.y - fieldBounds.height) < 1);
-  assert.equal(listBounds.height, fieldBounds.height);
+  assert.ok(Math.abs(listBounds.y - fieldBounds.y - fieldBounds.height - 12) < 1);
+  assert.equal(listBounds.height, 44);
+  await expect(expanded.getByRole('listbox')).toHaveAttribute('data-arrow', '');
+  await expect(expanded.getByRole('listbox')).toHaveCSS('border-radius', '12px');
   assert.ok(listBounds.y + listBounds.height < (await expanded.locator('#cancel').boundingBox()).y);
   await expect(expanded.locator('#connection-status')).toBeVisible();
   await addressField.press('Escape');
@@ -1082,7 +1137,7 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   await expanded.locator('button[type=submit]').click({ trial: true });
   await expect(addressField).toHaveValue(url);
   await addressField.press('ArrowDown');
-  await expect.poll(height).toBe(baseHeight + 26);
+  await expect.poll(height).toBe(historyHeight(1));
   await expanded.keyboard.press('Escape');
   await expect.poll(height).toBe(baseHeight);
   await expect(expanded.getByRole('combobox')).toHaveValue(url);
@@ -1154,20 +1209,90 @@ test('setup, isolated workbench and named popup', { timeout: 45000 }, async (t) 
   const switchTo = async (target, fromHistory = false) => {
     const setup = await show();
     if (fromHistory) {
+      await client
+        .windows()
+        .find((w) => w.url().startsWith('http:') && !w.isClosed())
+        .evaluate(() =>
+          window.marDesktop.appearance({
+            dark: true,
+            page: '#211b20',
+            panel: '#2a2228',
+            chrome: '#352b31',
+            text: '#fcf5f0',
+            accent: '#ffab96',
+            ui: {
+              '--mar-ui-fill-row-hover': '#50363a',
+              '--mar-ui-border-default': '#6b555d',
+              '--mar-ui-overlay-border': '#65535c',
+              '--mar-ui-primary-button-bg': '#ffab96',
+              '--mar-ui-primary-button-fg': '#30140e',
+              '--mar-ui-primary-button-border': '#00000000'
+            }
+          })
+        );
+      await expect(setup.locator('html')).toHaveAttribute('data-theme', 'dark');
       await setup.locator('.mar-ui-select__suffix').click();
       await expect(setup.getByRole('option')).toHaveCount(2);
       await expect
         .poll(() =>
           setup.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height))
         )
-        .toBe(baseHeight + 52);
+        .toBe(historyHeight(2));
+      const first = setup.getByRole('option').first();
+      const capture = async (name) => {
+        await setup.evaluate(
+          () =>
+            new Promise((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve(null)))
+            )
+        );
+        const clip = await setup.locator('.mar-ui-dialog').evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const padding = Math.floor(Math.min(40, rect.x, rect.y));
+          return {
+            x: Math.floor(rect.x) - padding,
+            y: Math.floor(rect.y) - padding,
+            width: Math.ceil(rect.width) + 2 * padding,
+            height: Math.ceil(rect.height) + 2 * padding
+          };
+        });
+        const png = await client.evaluate(
+          async ({ webContents }, { clip, url }) => {
+            const view = webContents.getAllWebContents().find((w) => w.getURL() === url);
+            return (await view.capturePage(clip)).toPNG().toString('base64');
+          },
+          { clip, url: setup.url() }
+        );
+        await writeFile(join('test/runs', id, `history-${name}.png`), Buffer.from(png, 'base64'));
+      };
+      await setup.mouse.move(1, 1);
+      await expect(setup.getByRole('listbox')).toHaveCSS('opacity', '1');
+      await capture('open');
+      await expect(first).toHaveCSS('border-radius', '6px');
+      await expect(first).toHaveCSS('border-block-start-width', '1px');
+      await expect(first).toHaveCSS('border-block-end-width', '1px');
+      await expect(first).toHaveCSS('background-clip', 'padding-box');
+      await first.locator('.server-url').hover();
+      await expect(first).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      const fill = await first.evaluate((el) => getComputedStyle(el).backgroundColor);
+      assert.notEqual(fill, 'rgba(0, 0, 0, 0)');
+      const remove = first.getByRole('button');
+      const resting = await remove.evaluate((el) => getComputedStyle(el).color);
+      await capture('row');
+      await remove.hover();
+      await expect(first).toHaveCSS('background-color', fill);
+      await expect(remove).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(remove).not.toHaveCSS('color', resting);
+      await expect(setup.getByRole('tooltip')).toBeInViewport({ ratio: 1 });
+      await expect(setup.getByRole('tooltip')).toHaveCSS('opacity', '1');
+      await capture('hover');
       await setup.getByRole('combobox').fill('other/console');
       await expect(setup.getByRole('option')).toHaveCount(1);
       await expect
         .poll(() =>
           setup.locator('main').evaluate((el) => Math.round(el.getBoundingClientRect().height))
         )
-        .toBe(baseHeight + 26);
+        .toBe(historyHeight(1));
       await setup.getByText(target, { exact: true }).click({ timeout: 3000 });
     } else {
       await setup.fill('input', target);
@@ -1298,7 +1423,7 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
   const field = setup.getByRole('combobox');
   await field.press('ArrowDown');
   const height = () => setup.evaluate(() => innerHeight);
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(238);
   const forget = setup.getByRole('button', { name: /Remove from history|从历史记录移除/ });
   await forget.hover({ timeout: 3000 });
   await expect(setup.getByRole('tooltip')).toHaveText(/Remove from history|从历史记录移除/);
@@ -1310,7 +1435,7 @@ test('only a successful retry enters the server history', { timeout: 20000 }, as
   await expect(field).toHaveAttribute('aria-expanded', 'false');
   await expect.poll(height).toBe(196);
   await field.press('ArrowDown');
-  await expect.poll(height).toBe(208);
+  await expect.poll(height).toBe(238);
   await field.press('Escape');
   await expect.poll(height).toBe(196);
   await expect(field).toHaveValue(url);

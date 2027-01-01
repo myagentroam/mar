@@ -67,6 +67,8 @@ test('The advertised Mac model shortcut opens the menu without inserting the Opt
   });
   await page.goto(`${fixture.url}workbench-style.html?composer=1&locale=en-US`);
   const model = page.locator('.composer-model-effort-select [role=combobox]');
+  // The profile label changes the trigger width after the initial placeholder renders.
+  await expect(model).toHaveText('Fixture model Medium');
   await model.hover();
   await expect(page.getByRole('tooltip')).toContainText('Option+M');
   const composer = page.locator('.composer textarea');
