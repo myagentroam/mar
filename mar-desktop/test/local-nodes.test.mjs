@@ -1514,10 +1514,11 @@ $oldAuto=$true
 $oldAdmin=$false
 $request=@{op='settings';server='server';nodeId='node';runtime='node-v24.24.0-win-x64';settings=@{admin=$true}}
 $task=@{State='Ready'}
-$global:changes=@()
+$changes=[Collections.Generic.List[string]]::new()
 # Load the task constructors first so module auto-loading cannot replace the registration stub.
 Import-Module ScheduledTasks -ErrorAction Stop
-function Register-ScheduledTask($Action,$Principal,$Trigger) {
+function Register-ScheduledTask($TaskName,$TaskPath,$Action,$Principal,$Trigger,$Settings,[switch]$Force) {
+  if ($TaskName -ne 'mock' -or !$Force) {throw 'Bad task target'}
   if (!$Trigger -or $Principal.RunLevel -ne 'Limited') {throw 'Bad registration'}
   $text=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Action.Arguments -split ' ')[-1]))
   [void][scriptblock]::Create($text)
@@ -1525,26 +1526,26 @@ function Register-ScheduledTask($Action,$Principal,$Trigger) {
     if ($text -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)') {throw 'Missing launch'}
     [void][scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])))
   }
-  $global:changes += $Action.Id
+  $changes.Add($Action.Id)
 }
-function StopInstance { $global:changes+='stop' }
-function StartInstance($elevate) { $global:changes+='start'; if($elevate){ throw 'Denied' } }
+function StopInstance { $changes.Add('stop') }
+function StartInstance($elevate) { $changes.Add('start'); if($elevate){ throw 'Denied' } }
 $operation=[scriptblock]::Create($program.Substring($program.IndexOf('switch ($request.op)')))
 if ((& $operation | ConvertFrom-Json).restarted) {throw 'Unexpected restart'}
-if (($global:changes -join ',') -ne 'RunAs') {throw 'Unexpected start'}
+if (($changes -join ',') -ne 'RunAs') {throw "Unexpected stopped task operations: [$($changes -join ',')]"}
 $task.State='Running'
-$global:changes=@()
+$changes.Clear()
 $request.settings.roots=@('D:\New')
 try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Denied') {throw} }
-if (($global:changes -join ',') -ne 'stop,RunAs,start,Standard,start') {throw 'Bad rollback'}
+if (($changes -join ',') -ne 'stop,RunAs,start,Standard,start') {throw "Bad rollback: [$($changes -join ',')]"}
 if ((ReadInstanceConfig).allowedRoots[0] -ne 'C:\Work') {throw 'Bad config rollback'}
 $request.op='start'
-$global:changes=@()
+$changes.Clear()
 foreach ($state in 'Running','Queued') {
   $task.State=$state
   try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Node already starting or running') {throw} }
 }
-if ($global:changes.Count) {throw 'Interrupted existing task'}
+if ($changes.Count) {throw 'Interrupted existing task'}
 `;
     execFileSync(
       join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
