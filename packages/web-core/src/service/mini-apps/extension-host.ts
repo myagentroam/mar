@@ -30,7 +30,8 @@ export function sameTarget(a: ExtensionTarget, b: ExtensionTarget) {
 export function createExtensionHost(
   state: Ref<WorkbenchState>,
   paletteChanged: () => void,
-  catalog: Pick<ReturnType<typeof createMiniAppCatalogService>, 'http' | 'live'>
+  catalog: Pick<ReturnType<typeof createMiniAppCatalogService>, 'http' | 'live'>,
+  serviceAccount?: Readonly<Ref<string>>
 ) {
   const failures = new Map<string, Pick<Instance, 'target' | 'stage'>>();
   const running = new Map<string, Instance>();
@@ -91,6 +92,24 @@ export function createExtensionHost(
     }
     const module = await import(/* @vite-ignore */ url);
     signal.throwIfAborted();
+    // Import in parallel with authentication, but activate only when the same
+    // account exposes its service directory. Reconciliation aborts stale mounts.
+    if (serviceAccount && serviceAccount.value !== accountScope) {
+      await new Promise<void>((resolve, reject) => {
+        const stop = watch(serviceAccount, (current) => {
+          if (current !== accountScope) return;
+          stop();
+          signal.removeEventListener('abort', cancel);
+          resolve();
+        });
+        function cancel() {
+          stop();
+          reject(signal.reason);
+        }
+        signal.addEventListener('abort', cancel, { once: true });
+      });
+      signal.throwIfAborted();
+    }
     const getState = () => Object.freeze({ ...state.value });
     const workbench = {
       getState,
@@ -138,7 +157,7 @@ export function createExtensionHost(
       () => {
         if (running.get(id) === i) {
           update(id, 'active');
-          // A resumed script can finish before the account exposes workbench services.
+          // Script-owned styles can change the palette without adding a host link.
           if (!i.link && target.resumeGeneration !== undefined) paletteChanged();
         } else throw new DOMException('Cancelled', 'AbortError');
       },

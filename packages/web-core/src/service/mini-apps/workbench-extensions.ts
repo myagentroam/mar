@@ -41,7 +41,7 @@ export function installExtensions(
   paletteChanged: () => void,
   identityReady?: Ref<boolean>
 ) {
-  const host = createExtensionHost(state, paletteChanged, catalog);
+  const host = createExtensionHost(state, paletteChanged, catalog, account);
   const active = new Map<string, Preview>(),
     pending = new Map<string, Preview>();
   const updates = new Map<string, LocalRelease>();

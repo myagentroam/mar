@@ -116,7 +116,7 @@ test('cached loading color covers the initial canvas as well as the spinner surf
 
 // @test-covers packages/web-core/src/service/mini-apps/extension-host.ts
 // @test-covers packages/web-core/src/App.vue
-test('Workbench waits for script-owned styles and resumes before identity without duplicate activation', async ({
+test('Workbench preloads scripts before identity and activates once with workbench services', async ({
   page
 }) => {
   const fixture = await startCustomThemeFixture('test/e2e/support/new-session-group.html');
@@ -136,6 +136,7 @@ test('Workbench waits for script-owned styles and resumes before identity withou
   let gate = Promise.resolve();
   let requests = 0;
   let confirm: (() => void) | undefined;
+  let releaseCatalog!: () => void;
   try {
     await mockConsoleApi(page, 'MANAGED', ['history.read'], []);
     await page.route('**/api/auth/me', (route) =>
@@ -166,7 +167,19 @@ test('Workbench waits for script-owned styles and resumes before identity withou
     await page.route('**/extensions/1/published1/published/extension.js*', (route) =>
       route.fulfill({
         contentType: 'text/javascript',
-        body: `export default async function(){
+        body: `window.imported = true;
+      export default async function({ signal }){
+      const host = window.marServices;
+      window.subscriptions = [];
+      if (host) {
+        for (const [key, source] of Object.entries({
+          runs: host.notifications.recentRuns, live: host.live.connected, activity: [host.notifications.notifications, host.notifications.notificationRevision]
+        })) {
+          if (![source].flat().every(Boolean)) throw Error('Missing service: ' + key);
+          const stop = host.watch(source, () => window.subscriptions.push(key), { immediate: true });
+          signal.addEventListener('abort', stop, { once: true });
+        }
+      }
       await fetch('/paint-settings');
       const node = document.createElement('style');
       node.textContent='html.console-ui:root { --mar-ui-bg-page: #123456; --mar-ui-control-primary-bg: #aaccee; }';
@@ -197,13 +210,35 @@ test('Workbench waits for script-owned styles and resumes before identity withou
       await identity;
       await route.fallback();
     });
+    async function holdCatalog() {
+      const gate = Promise.withResolvers<void>();
+      releaseCatalog = gate.resolve;
+      await page.route(
+        '**/api/experimental/apps',
+        async (route) => {
+          await gate.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+    }
+    await holdCatalog();
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await expect.poll(() => requests).toBe(2);
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'imported'))).toBe(true);
+    expect(
+      await page.evaluate(() => 'subscriptions' in window || !!Reflect.get(window, 'marServices'))
+    ).toBe(false);
+    expect(requests).toBe(1);
     await expect(root).toHaveAttribute('data-mar-palette', 'pending', { timeout: 1000 });
     await expect(splash).toHaveCSS('background-color', 'rgb(18, 52, 86)');
     await expect(page.locator('.mar-bootstrap__trace')).toHaveCSS('color', 'rgb(170, 204, 238)');
     await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#123456');
     confirm!();
+    await expect.poll(() => requests).toBe(2);
+    expect(await page.evaluate(() => Reflect.get(window, 'subscriptions'))).toEqual(
+      expect.arrayContaining(['runs', 'live', 'activity'])
+    );
+    releaseCatalog();
     unblock();
     await expect(root).toHaveAttribute('data-mar-palette', 'ready');
     await expect(splash).toHaveCount(0);
@@ -223,7 +258,30 @@ test('Workbench waits for script-owned styles and resumes before identity withou
     await expect(root).toHaveAttribute('data-mar-palette', 'ready');
     await expect(splash).toHaveCount(0);
     expect(requests).toBe(beforeSafe);
+    // An early module imported for the previous account must never run for the next one.
+    const switchIdentity = Promise.withResolvers<void>();
+    confirm = switchIdentity.resolve;
+    await page.evaluate(() => localStorage.setItem('mar.extensionAccount', '1'));
+    await page.route(
+      '**/api/auth/me',
+      async (route) => {
+        await switchIdentity.promise;
+        await json(route, { authenticated: true, userId: 2, username: 'other', isAdmin: true });
+      },
+      { times: 1 }
+    );
+    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'imported'))).toBe(true);
+    switchIdentity.resolve();
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('mar.extensionAccount')))
+      .toBe('2');
+    await expect(root).toHaveAttribute('data-mar-palette', 'ready');
+    expect(await page.evaluate(() => 'subscriptions' in window)).toBe(false);
+    expect(requests).toBe(beforeSafe);
+    await page.evaluate(() => localStorage.setItem('mar.extensionAccount', '1'));
     // A failed speculative activation can retry after directory verification, not on identity alone.
+    await holdCatalog();
     let attempts = 0;
     let allowIdentity!: () => void;
     const blocked = new Promise<void>((resolve) => {
@@ -237,7 +295,7 @@ test('Workbench waits for script-owned styles and resumes before identity withou
     await page.route('**/extensions/1/published1/published/extension.js*', (r) =>
       r.fulfill({
         contentType: 'text/javascript',
-        body: `export default function({signal}){
+        body: `window.failureImported = true; export default function({signal}){
           window.attempts = (window.attempts ?? 0) + 1;
           signal.addEventListener('abort',()=>{void fetch('/failed-activation')});
           throw Error('failed');
@@ -249,8 +307,12 @@ test('Workbench waits for script-owned styles and resumes before identity withou
       return r.fulfill({ body: 'failed' });
     });
     await page.goto(url);
-    await expect.poll(() => attempts).toBe(1);
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'failureImported'))).toBe(true);
+    expect(attempts).toBe(0);
     allowIdentity();
+    await expect.poll(() => attempts).toBe(1);
+    expect(await page.evaluate(() => Reflect.get(window, 'attempts'))).toBe(1);
+    releaseCatalog();
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem('mar.extensionPaint.1')))
       .toBeNull();
@@ -265,6 +327,7 @@ test('Workbench waits for script-owned styles and resumes before identity withou
     await expect(splash).toHaveCount(0);
     await expect(root).not.toHaveCSS('background-color', 'rgb(18, 52, 86)');
   } finally {
+    releaseCatalog?.();
     confirm?.();
     unblock?.();
     await fixture.close();
