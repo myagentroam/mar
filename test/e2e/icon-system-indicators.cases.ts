@@ -965,8 +965,8 @@ for (const theme of ['dark', 'light']) {
         (await tree.locator('.tree-node').boundingBox())!.x
       );
       await expect(expand.locator('svg')).toHaveCSS('width', '12px');
-      const rowHeight = 30;
-      const rowMargin = width >= 768 ? '1px' : '2px';
+      const rowHeight = width >= 768 ? 28 : 30;
+      const rowMargin = '1px';
       for (const row of [
         tree.locator('.tree-node-row'),
         tree.locator('.node-expand-button'),
@@ -978,7 +978,7 @@ for (const theme of ['dark', 'light']) {
       }
       await expect(plain.locator('..')).toHaveCSS('margin-top', rowMargin);
       await expect(plain.locator('..')).toHaveCSS('margin-bottom', rowMargin);
-      if (width >= 768) await expect(plain).toHaveCSS('font-size', '13px');
+      await expect(plain).toHaveCSS('font-size', '14px');
       await expect(tree.locator('.tree-node-icon')).toHaveCSS('height', '16px');
       expect((await grouped.boundingBox())!.x - (await plain.boundingBox())!.x).toBeCloseTo(16, 0);
       const selected = plain.locator('..');

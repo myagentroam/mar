@@ -872,6 +872,13 @@ for (const { theme, width } of [
       'color',
       secondary
     );
+    await expect(list.locator('.session-row').last()).toHaveCSS(
+      'height',
+      width < 768 ? '32px' : '30px'
+    );
+    for (const row of [tree.locator('.tree-node-row').first(), group, plain]) {
+      await expect(row).toHaveCSS('height', width < 768 ? '30px' : '28px');
+    }
     await expect(group).toHaveCSS('color', secondary);
     await expect(group.locator('.tree-type-icon')).toHaveCSS('color', secondary);
     await expect(plain).toHaveCSS('color', primary);
@@ -1106,7 +1113,11 @@ for (const [theme, width] of [
     );
     await expect(page.locator('.conversation-ungrouped-group .conversation-section-add')).toHaveCSS(
       'height',
-      (await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) ? '40px' : '32px'
+      (await page.evaluate(() => matchMedia('(pointer: coarse)').matches))
+        ? '40px'
+        : width < 768
+          ? '32px'
+          : '30px'
     );
     await expect(textbox).toHaveCSS('font-size', font);
     expect(await textbox.evaluate((el) => getComputedStyle(el, '::placeholder').fontSize)).toBe(
@@ -1116,6 +1127,10 @@ for (const [theme, width] of [
     const selected = list.getByRole('button', { name: 'Current conversation', exact: true });
     const idle = list.getByRole('button', { name: 'Other conversation', exact: true });
     await expect(selected).toHaveAttribute('aria-current', 'page');
+    await expect(list.locator('article').first()).toHaveCSS(
+      'height',
+      width < 768 ? '32px' : '30px'
+    );
     await expect(selected.getByText('Current conversation', { exact: true })).toBeVisible();
     await expect(idle.getByText('Other conversation', { exact: true })).toBeVisible();
     await selected.focus();

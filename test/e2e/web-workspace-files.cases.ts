@@ -930,12 +930,15 @@ test('File navigation uses rounded selection and the editor fills its surface wi
     .getByRole('button', { name: /node-1/ })
     .click();
   await page.locator('.workspace-tree').getByRole('button', { name: 'project' }).click();
+  await page.getByRole('tab', { name: '文件', exact: true }).click();
   const file = page.getByRole('treeitem', { name: 'src/main.ts', exact: true });
   await expect(file).toContainText('main.ts');
-  await expect(page.locator('.workspace-tree .tree-node').first()).toHaveCSS('font-weight', '400');
+  const nodeName = page.locator('.workspace-tree .tree-node').first();
+  await expect(nodeName).toHaveCSS('font-weight', '400');
+  await expect(nodeName).toHaveCSS('font-size', '14px');
   const workspaceName = page.locator('.workspace-tree .workspace-branch-button').first();
   await expect(workspaceName).toHaveCSS('font-weight', '400');
-  await expect(workspaceName).toHaveCSS('font-size', '13px');
+  await expect(workspaceName).toHaveCSS('font-size', '14px');
   await expect(page.locator('.workbench-aside-tabs').getByRole('tab').first()).toHaveCSS(
     'font-size',
     '12px'

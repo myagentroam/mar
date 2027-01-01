@@ -4,7 +4,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  min-block-size: 32px;
+  min-block-size: var(--mar-session-row-min-height);
 }
 .conversation-project-directory-toggle,
 .conversation-project-toggle,
@@ -14,7 +14,7 @@
   display: flex;
   align-items: center;
   min-inline-size: 0;
-  min-block-size: 32px;
+  min-block-size: var(--mar-session-row-min-height);
   flex: 1;
   gap: 6px;
   margin: 0;
@@ -79,8 +79,8 @@
 .conversation-history .conversation-project-start,
 .conversation-history .conversation-section-add {
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: var(--mar-session-row-min-height);
+  height: var(--mar-session-row-min-height);
   color: var(--mar-text-secondary);
 }
 @media (pointer: coarse) {

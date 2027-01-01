@@ -537,6 +537,11 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
           @click="toggleOwner(owner)"
         >
           <MarIcon name="chevron-right" class="tree-chevron" />
+          <MarIcon
+            :name="owner === 'PERSONAL' ? 'user' : 'organization'"
+            :size="16"
+            aria-hidden="true"
+          />
           {{
             translate(
               owner === 'PERSONAL'
@@ -1022,7 +1027,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
   align-items: center;
   gap: 6px;
   width: 100%;
-  min-height: 32px;
+  min-height: var(--mar-session-row-min-height);
   padding: 4px 8px;
   border: 0;
   border-radius: var(--mar-radius-selection);
@@ -1058,7 +1063,7 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 }
 .node-tree {
   --workspace-tree-row-height: 30px;
-  --workspace-tree-row-margin: 2px;
+  --workspace-tree-row-margin: 1px;
   --workspace-tree-row-padding: 4px;
   --workspace-tree-indent: 16px;
   --node-toggle-size: 24px;
@@ -1086,6 +1091,12 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 .workspace-branches > li.workspace-group:hover {
   background: transparent;
+}
+
+.tree-node,
+.workspace-group-toggle,
+.workspace-branch-button {
+  font-size: var(--mar-font-size-body);
 }
 
 .workspace-group-toggle {
@@ -1325,13 +1336,8 @@ function selectWorkspace(nodeId: string, workspaceId: string): void {
 
 @media (min-width: 768px) {
   .node-tree {
-    --workspace-tree-row-height: 30px;
-    --workspace-tree-row-margin: 1px;
+    --workspace-tree-row-height: 28px;
     --workspace-tree-row-padding: 2px;
-  }
-
-  .workspace-branches .workspace-branch-button {
-    font-size: calc(var(--mar-font-size-body) - 1px);
   }
 }
 

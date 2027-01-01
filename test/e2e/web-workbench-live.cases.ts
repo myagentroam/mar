@@ -934,7 +934,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(page.locator('.workspace-tab.active .tab-close')).toHaveCSS('cursor', 'pointer');
   await expect(page.locator('.new-session-button')).toHaveCSS('justify-content', 'center');
   await expect(page.locator('.new-session-button')).toHaveCSS('height', '30px');
-  await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '32px');
+  await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '30px');
   const searchSessionsButton = page.getByRole('button', { name: '刷新当前工作区会话' });
   await expect(searchSessionsButton).toHaveCSS('height', '30px');
   await expect(searchSessionsButton).toHaveAttribute('type', 'submit');
@@ -1052,7 +1052,7 @@ test('Admin Console renders controlled Sessions, Runs, approvals, and text event
   await expect(composerActivity.locator('.composer-busy-indicator')).toHaveCount(0);
   await expect(composerActivity.locator('.composer-elapsed')).toHaveCount(0);
   await expect(page.locator('.session-link-content').first()).toHaveCSS('display', 'grid');
-  await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '32px');
+  await expect(page.locator('.session-link').first()).toHaveCSS('min-height', '30px');
   await expect(page.locator('.session-list .session-link').first()).toHaveCSS('cursor', 'pointer');
   const firstSessionTitle = page.locator('.session-link-content strong').first();
   await expect(firstSessionTitle).toHaveText(existingSessionTitle);

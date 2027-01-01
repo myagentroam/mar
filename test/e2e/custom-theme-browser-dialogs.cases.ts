@@ -612,7 +612,7 @@ for (const scheme of ['Light', 'Dark']) {
           '--mar-font-size-control': mobile ? '0.8125rem' : '12px',
           '--mar-compact-control-size': mobile ? '32px' : '26px',
           '--mar-utility-control-size': mobile ? '28px' : '24px',
-          '--mar-session-row-min-height': mobile ? '34px' : '32px',
+          '--mar-session-row-min-height': mobile ? '32px' : '30px',
           '--mar-workbench-sidebar-width': mobile ? '222px' : width <= 860 ? '220px' : '244px'
         };
         const actual = await page.locator('html').evaluate((element, names) => {

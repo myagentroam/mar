@@ -86,12 +86,12 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     const row = page.locator('.conversation-sidebar .session-row').first();
     await row.locator('..').evaluate((item) => item.after(item.cloneNode(true)));
     const nextRow = page.locator('.conversation-sidebar .session-row').nth(1);
-    await expect(row).toHaveCSS('height', '32px');
+    await expect(row).toHaveCSS('height', '30px');
     const bounds = (await row.boundingBox())!;
     const nextBounds = (await nextRow.boundingBox())!;
     expect(nextBounds.y - (bounds.y + bounds.height)).toBe(2);
     await row.hover();
-    await expect(row).toHaveCSS('height', '32px');
+    await expect(row).toHaveCSS('height', '30px');
     const more = row.locator('.session-more-button');
     await expect(more).toHaveCSS('height', '24px');
     await more.click();
@@ -114,13 +114,13 @@ test('Session rows keep their desktop and mobile density', async ({ page }, test
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 390, height: 850 });
     await expect(groups).toHaveCount(0);
-    await expect(row).toHaveCSS('height', '34px');
+    await expect(row).toHaveCSS('height', '32px');
     const mobileBounds = (await row.boundingBox())!;
     const nextMobileBounds = (await nextRow.boundingBox())!;
     expect(nextMobileBounds.y - (mobileBounds.y + mobileBounds.height)).toBe(2);
     await row.hover();
-    await expect(row).toHaveCSS('height', '34px');
-    await expect(row.locator('.session-link')).toHaveCSS('height', '34px');
+    await expect(row).toHaveCSS('height', '32px');
+    await expect(row.locator('.session-link')).toHaveCSS('height', '32px');
   } finally {
     await fixture.close();
   }
@@ -138,7 +138,7 @@ test('Mobile session rows remain selectable by touch', async ({ browser }) => {
     const sidebar = page.locator('.conversation-sidebar');
     await expect(sidebar.getByRole('radiogroup')).toHaveCount(0);
     const row = sidebar.locator('.session-row').first();
-    await expect(row).toHaveCSS('height', '34px');
+    await expect(row).toHaveCSS('height', '32px');
     await expect(page.locator('.conversation')).toContainText('child');
     await row.locator('.session-link').tap();
     await expect(page.locator('.conversation')).toContainText('main');
