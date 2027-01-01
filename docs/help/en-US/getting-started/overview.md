@@ -59,8 +59,6 @@ Sign-in and extension approvals are separate from your browser. Enable system no
 
 Installation and repair require server version 0.20.10 or later and a published node package. The package must share the server’s major version and be at least 0.20.10 but no newer than the server.
 
-**Upgrading Desktop?** This version does not import nodes installed in the old locations. Their Windows tasks can still start. Before installing another node, check the old tasks in Task Scheduler and stop or disable them as needed. Back up the node data before adjusting the old installation.
-
 **Only use a trusted server.** Authorized users can run commands and access files outside the folders you select. **Run as administrator** is off by default. Enabling it allows terminals and agents to change system files. Check the server and use the same Windows account to approve prompts. Windows may ask for approval each time the node starts (including at sign-in) or stops. The node validates its own connection and may reject a certificate accepted by Desktop.
 
 1. Sign in and open **More → Local nodes → Install node**. To manage existing installations without signing in, open **Local nodes** in the startup window before your first connection or after a connection failure.
@@ -79,7 +77,7 @@ In **Local nodes**, select a registered node and choose **Edit settings**. You c
 
 Save your work first. Changing folders or privileges restarts a running node and interrupts its tasks. Stopped nodes stay stopped. Check the server and account, choose **Save changes** and approve the Windows prompt with the same account. Changing privileges keeps the node registration and location. If the result is unclear, refresh the list and reopen **Edit settings** before retrying.
 
-**Local nodes** lists installations made by the new Desktop version for this Windows user across servers. **Running** describes the local process, not connectivity. Exiting Desktop does not stop installed nodes; signing out of Windows ends the interactive session. Save your work before stopping, repairing or uninstalling a node. You can uninstall locally even when the original server is unavailable. This removes the startup task and credentials but keeps project folders. Erasing runtime data and removing the server registration are separate options. The latter requires access to the original server and permission to manage the node. If the result is unclear, check **Management → Nodes** on that server.
+**Local nodes** lists the nodes Desktop manages for the current Windows user across servers. **Running** describes the local process, not connectivity. Exiting Desktop does not stop installed nodes; signing out of Windows ends the interactive session. Save your work before stopping, repairing or uninstalling a node. You can uninstall locally even when the original server is unavailable. This removes the startup task and credentials but keeps project folders. Erasing runtime data and removing the server registration are separate options. The latter requires access to the original server and permission to manage the node. If the result is unclear, check **Management → Nodes** on that server.
 
 ## Installation, interface caching, and updates
 
