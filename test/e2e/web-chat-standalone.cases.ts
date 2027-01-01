@@ -1156,13 +1156,13 @@ test('Standalone chat reuses scrolling, Composer, and mobile history through one
     .toBeLessThanOrEqual(28);
 
   await page
-    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…')
+    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问...')
     .fill('继续检查测试结果。');
   await expect(page.getByRole('button', { name: '选择环境', exact: true })).toContainText(
     '代码审查'
   );
   await page
-    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…')
+    .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问...')
     .press('Control+Enter');
 
   await expect

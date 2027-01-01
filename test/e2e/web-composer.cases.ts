@@ -914,7 +914,7 @@ test('New sessions open Composer directly and submit settings with the first mes
   );
   await expect(page.getByRole('textbox', { name: '输入消息' })).toHaveAttribute(
     'placeholder',
-    '输入 / 调用命令、# 使用快捷提示词、@ 提及文件或会话、$ 引用密钥，向 Codex 提问…'
+    '输入 / 调用命令、# 使用快捷提示词、@ 提及文件或会话、$ 引用密钥，向 Codex 提问...'
   );
   await expect(page.getByRole('button', { name: '添加附件' })).toContainText('');
   await expect(page.getByRole('button', { name: '添加附件' })).toHaveCSS('cursor', 'pointer');

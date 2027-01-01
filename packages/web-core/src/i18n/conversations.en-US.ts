@@ -164,7 +164,7 @@ export const conversationsEnUS = {
     watchFailed: 'Unable to establish realtime conversation updates.',
     projectChatPlaceholder: 'Start a new chat in “{name}”',
     messagePlaceholder:
-      "Type {'@'} to mention files or folders, or $ to reference secrets and ask MAR Agent…",
+      "Type {'@'} to mention files or folders, or $ to reference secrets and ask MAR Agent...",
     fileReferenceAfterCreation: 'Send your first message before referencing chat files.',
     sending: 'Sending',
     running: 'MAR Agent is running',

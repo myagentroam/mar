@@ -150,7 +150,7 @@ export const conversationsZhCN = {
     watchExpired: '对话实时订阅已过期，请重新打开对话。',
     watchFailed: '无法建立对话实时订阅。',
     projectChatPlaceholder: '在“{name}”中新建对话',
-    messagePlaceholder: "输入 {'@'} 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…",
+    messagePlaceholder: "输入 {'@'} 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问...",
     fileReferenceAfterCreation: '发送首条消息后即可引用对话文件。',
     sending: '正在发送',
     running: 'MAR Agent 正在运行',

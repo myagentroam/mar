@@ -538,7 +538,7 @@ for (const width of [1280, 390]) {
       });
       await page.goto(`${fixture.url}conversation-entry.html?existing=1&theme=${theme}`);
       const textarea = page.getByPlaceholder(
-        'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent…'
+        'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent...'
       );
       await expect(textarea).toBeEnabled();
       await textarea.fill('Keep this unsent draft');
@@ -1631,7 +1631,7 @@ test('Hosted Composer keeps draft mentions local and supports secrets before cre
 }) => {
   const f = await openEntry(page);
   const input = page.getByPlaceholder(
-    'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent…'
+    'Type @ to mention files or folders, or $ to reference secrets and ask MAR Agent...'
   );
   await input.fill('@notes');
   await expect(

@@ -106,7 +106,7 @@ export const workbenchPageZhCN = {
       agentConversation: 'Agent 对话',
       run: '执行 /{value0}',
       typeForCommandsToReferenceWorkspaceFiles:
-        "输入 / 调用命令、# 使用快捷提示词、{'@'} 提及文件或会话、$ 引用密钥，向 {value0} 提问…",
+        "输入 / 调用命令、# 使用快捷提示词、{'@'} 提及文件或会话、$ 引用密钥，向 {value0} 提问...",
       readOnlyInspector: '只读检查器',
       workspace: '工作区'
     },

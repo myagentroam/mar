@@ -389,12 +389,24 @@ test('Official Notes restores edits, persists widget size and syncs with a mobil
       await expect(mobile.locator('.ProseMirror')).toBeFocused();
     }
     await expect(mobile.locator('output')).toHaveText('已同步');
+    const visual = mobile.locator('.ProseMirror');
+    const hint = () => visual.evaluate((el) => getComputedStyle(el, '::before').content);
+    await expect.poll(hint).toBe('"写点什么…"');
+    if (dir) await phone.screenshot({ path: dir + '/placeholder.png', animations: 'disabled' });
+    await visual.pressSequentially('draft');
+    await visual.press('Shift+Enter');
+    await expect(visual).toContainText('draft');
+    await expect.poll(hint).toBe('none');
+    await visual.fill('');
+    await expect.poll(hint).toBe('"写点什么…"');
     await mobile.locator('#mode').click();
+    await expect(mobile.locator('#body')).toHaveAttribute('placeholder', '写点什么…');
+    await expect(mobile.locator('#body')).toHaveValue('');
     await expect(mobile.locator('#body')).not.toHaveCSS('user-select', 'none');
     await mobile.locator('#body').fill('**mobile**');
     await mobile.locator('#mode').click();
     await expect(mobile.locator('.ProseMirror strong')).toHaveText('mobile');
-    const visual = mobile.locator('.ProseMirror');
+    await expect.poll(hint).toBe('none');
     await visual.fill('last edit');
     await visual.evaluate((el) => el.setAttribute('data-test-mounted', 'yes'));
     await mobile.getByRole('tab', { name: '项目笔记' }).click();

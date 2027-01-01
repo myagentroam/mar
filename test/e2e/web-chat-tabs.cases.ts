@@ -237,7 +237,9 @@ test('Running hosted chats synchronize automatic titles before interruption and 
   await expect(breadcrumb.locator('.workspace-tab-running')).toHaveCount(0);
   expect(watchRequests.filter((request) => request['mode'] === 'initial')).toHaveLength(1);
   await expect(rollbackButton).toBeVisible();
-  const composer = page.getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…');
+  const composer = page.getByPlaceholder(
+    '输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问...'
+  );
   await composer.fill('未发送草稿');
 
   await rollbackButton.click();
@@ -567,7 +569,7 @@ for (const mobile of [false, true])
     await expect(page.locator('.conversation-timeline-scroll')).toBeVisible();
     const text = page
       .locator('.conversation-main')
-      .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问…');
+      .getByPlaceholder('输入 @ 提及文件或文件夹、$ 引用密钥，向 MAR Agent 提问...');
     await expect(text).toBeEnabled();
     const header = page.locator('.chat-main-title');
     const titleButton = header.locator('.conversation-title-button');
