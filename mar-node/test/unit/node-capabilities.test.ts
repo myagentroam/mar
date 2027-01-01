@@ -64,6 +64,7 @@ describe('Node capability version reporting', () => {
     });
     const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
 
+    vi.stubEnv('ComSpec', 'cmd.exe');
     vi.doMock('node:child_process', () => ({ execFile }));
     Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' });
     try {
@@ -80,6 +81,7 @@ describe('Node capability version reporting', () => {
       expect(gitInvocation?.[1]).toEqual(['/d', '/s', '/c', 'git --version']);
     } finally {
       if (platformDescriptor) Object.defineProperty(process, 'platform', platformDescriptor);
+      vi.unstubAllEnvs();
       vi.doUnmock('node:child_process');
       vi.resetModules();
     }
@@ -103,7 +105,75 @@ describe('Node capability version reporting', () => {
     expect(reportedPlatform('darwin')).toBe('macos');
   });
 
-  it('reprobes every 60 seconds, reports only capability changes, and clears the timer on stop', async () => {
+  it('skips hosting probes when shutdown interrupts desktop discovery', async () => {
+    const initial = unavailableCapabilities();
+    const connector = new NodeConnector({
+      reconnect: false,
+      capabilities: initial,
+      capabilityDetector: () => initial
+    });
+    const internal = connector as unknown as {
+      connectionLifecycle: { refreshCapabilities(): Promise<void>; stopCapabilityRefresh(): void };
+      initializeDesktopRuntime(): Promise<void>;
+      conversationHosting: { project(input: NodeCapabilities): Promise<NodeCapabilities> };
+    };
+    const project = vi.spyOn(internal.conversationHosting, 'project').mockResolvedValue(initial);
+    const discover = vi.spyOn(internal, 'initializeDesktopRuntime').mockImplementation(async () => {
+      internal.connectionLifecycle.stopCapabilityRefresh();
+    });
+    try {
+      await internal.connectionLifecycle.refreshCapabilities();
+      expect(discover).toHaveBeenCalledOnce();
+      expect(project).not.toHaveBeenCalled();
+    } finally {
+      await connector.stop();
+    }
+  });
+
+  it('publishes connector changes immediately without probing unrelated CLIs', async () => {
+    const initial = unavailableCapabilities();
+    const detect = vi.fn(() => initial);
+    const connector = new NodeConnector({
+      reconnect: false,
+      capabilities: initial,
+      capabilityDetector: detect
+    });
+    const { connectorSync } = connector as unknown as {
+      connectorSync: {
+        options: { onCapabilityChange: () => void };
+        capability: () => NodeCapabilities['connectors'];
+      };
+    };
+    const sent: NodeCapabilities[] = [];
+    try {
+      connectTestSocket(connector, {
+        readyState: 1,
+        OPEN: 1,
+        send(raw: string) {
+          const message = JSON.parse(raw);
+          if (message.type === 'capabilities') sent.push(message.payload);
+        },
+        close() {}
+      });
+      sent.length = 0;
+      const snapshot = {
+        apiVersion: 1 as const,
+        packages: [],
+        failures: [{ id: 'example', code: 'UNAVAILABLE' }]
+      };
+      vi.spyOn(connectorSync, 'capability').mockReturnValue(snapshot);
+      connectorSync.options.onCapabilityChange();
+      connectorSync.options.onCapabilityChange();
+      expect(detect).not.toHaveBeenCalled();
+      expect(sent).toEqual([
+        expect.objectContaining({ connectors: snapshot, codex: initial.codex })
+      ]);
+    } finally {
+      await connector.stop();
+    }
+  });
+
+  it('reprobes at the platform interval, reports only capability changes, and clears the timer on stop', async () => {
     vi.useFakeTimers();
     try {
       const initial = detectCapabilities({
@@ -146,11 +216,12 @@ describe('Node capability version reporting', () => {
       sent.length = 0;
       (connector as unknown as { startCapabilityRefresh: () => void }).startCapabilityRefresh();
 
-      await vi.advanceTimersByTimeAsync(59_999);
+      const windows = process.platform === 'win32';
+      await vi.advanceTimersByTimeAsync(windows ? 239_999 : 59_999);
       expect(sent).toHaveLength(0);
 
       current = { ...initial, codex: { available: true, version: 'codex 1.0.0' } };
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(windows ? 60_001 : 1);
       await vi.waitFor(() =>
         expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1)
       );
@@ -162,7 +233,7 @@ describe('Node capability version reporting', () => {
         }
       });
 
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(windows ? 300_000 : 60_000);
       expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1);
 
       disconnectTestSocket(connector);
@@ -183,7 +254,7 @@ describe('Node capability version reporting', () => {
 
       await connector.stop();
       current = { ...current, claudeCode: { available: true, version: 'claude 1.0.0' } };
-      await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(windows ? 300_000 : 60_000);
       expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1);
     } finally {
       vi.useRealTimers();

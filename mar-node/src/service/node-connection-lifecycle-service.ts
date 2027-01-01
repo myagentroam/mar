@@ -3,12 +3,19 @@ import { saveNodeConfig, type NodeConfig } from '../config.js';
 import type { NodeMetrics } from '../operational.js';
 import type { NodeControlChannel } from './node-control-channel.js';
 
+/** Pick once per instance so co-located Windows nodes do not poll in lockstep. */
+export function capabilityRefreshInterval(platform = process.platform): number {
+  return platform === 'win32' ? 4 * 60_000 + Math.floor(Math.random() * 60_000) : 60_000;
+}
+
 interface NodeConnectionLifecycleServiceOptions {
   readonly config: () => NodeConfig | undefined;
   readonly setConfig: (config: NodeConfig) => void;
   readonly configPath: string | undefined;
   readonly capabilities: () => NodeCapabilities;
-  readonly detectCapabilities: () => NodeCapabilities | Promise<NodeCapabilities>;
+  readonly detectCapabilities: (
+    signal: AbortSignal
+  ) => NodeCapabilities | Promise<NodeCapabilities>;
   readonly capabilitiesProvided: boolean;
   readonly stopped: () => boolean;
   readonly setCapabilities: (capabilities: NodeCapabilities) => void;
@@ -30,7 +37,7 @@ interface NodeConnectionLifecycleServiceOptions {
 export class NodeConnectionLifecycleService {
   private heartbeat: NodeJS.Timeout | undefined;
   private refreshTimer: NodeJS.Timeout | undefined;
-  private refreshing = false;
+  private refresh: AbortController | undefined;
 
   constructor(private readonly options: NodeConnectionLifecycleServiceOptions) {}
 
@@ -44,11 +51,17 @@ export class NodeConnectionLifecycleService {
     this.refreshTimer = setInterval(() => void this.refreshCapabilities(), this.options.refreshMs);
   }
 
-  stop(): void {
-    if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+  /** Freeze queued probes before shutdown drains sessions, without cutting off heartbeats. */
+  stopCapabilityRefresh(): void {
+    this.refresh?.abort();
     if (this.refreshTimer !== undefined) clearInterval(this.refreshTimer);
-    this.heartbeat = undefined;
     this.refreshTimer = undefined;
+  }
+
+  stop(): void {
+    this.stopCapabilityRefresh();
+    if (this.heartbeat !== undefined) clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
   }
 
   async register(
@@ -92,13 +105,24 @@ export class NodeConnectionLifecycleService {
     onConnectionReady?.();
   }
 
+  /** Reconcile live local state without spawning CLI probes or waiting for an active round. */
+  publishCapabilities(detected = this.options.capabilities()): void {
+    if (this.options.stopped()) return;
+    const current = this.options.capabilities();
+    const next = this.options.mergeCapabilities?.(detected, current) ?? detected;
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    this.options.setCapabilities(next);
+    this.options.control.send('capabilities', next);
+  }
+
   async refreshCapabilities(): Promise<void> {
-    if (this.options.stopped() || this.refreshing) return;
-    this.refreshing = true;
+    if (this.options.stopped() || this.refresh) return;
+    const round = new AbortController();
+    this.refresh = round;
     try {
       let next: NodeCapabilities;
       try {
-        next = await this.options.detectCapabilities();
+        next = await this.options.detectCapabilities(round.signal);
       } catch {
         next = {
           ...this.options.capabilities(),
@@ -107,16 +131,11 @@ export class NodeConnectionLifecycleService {
           openCode: { available: false }
         };
       }
-      next = this.options.mergeCapabilities?.(next, this.options.capabilities()) ?? next;
-      if (
-        this.options.stopped() ||
-        JSON.stringify(next) === JSON.stringify(this.options.capabilities())
-      )
-        return;
-      this.options.setCapabilities(next);
-      this.options.control.send('capabilities', next);
+      if (!round.signal.aborted) this.publishCapabilities(next);
     } finally {
-      this.refreshing = false;
+      // A rejected parallel probe can leave the other lane with queued commands.
+      round.abort();
+      this.refresh = undefined;
     }
   }
 }

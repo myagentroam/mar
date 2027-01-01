@@ -187,7 +187,10 @@ import { workbenchPayloadSessionId } from './service/workbench-event-projection.
 import { NodeWorkspaceCoordinator } from './service/node-workspace-coordinator.js';
 import { FakeManagedRunService } from './service/fake-managed-run-service.js';
 import { ManagedRunnerSessionService } from './service/managed-runner-session-service.js';
-import { NodeConnectionLifecycleService } from './service/node-connection-lifecycle-service.js';
+import {
+  capabilityRefreshInterval,
+  NodeConnectionLifecycleService
+} from './service/node-connection-lifecycle-service.js';
 import {
   NodeUpgradeCoordinator,
   upgradeMetadata,
@@ -211,7 +214,6 @@ import { MarAgentModelTransportTestService } from './service/mar-agent-model-tra
 import { ChatgptLoginService } from './service/chatgpt-login-service.js';
 
 const HEARTBEAT_MS = 15_000;
-const CAPABILITY_REFRESH_MS = 60_000;
 const RETRY_MIN_MS = 500;
 const RETRY_MAX_MS = 30_000;
 const CLAUDE_APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -359,7 +361,9 @@ export class NodeConnector {
   private readonly capabilitiesProvided: boolean;
   private capabilities: NodeCapabilities;
   private readonly systemStatus = new SystemStatusReporter();
-  private readonly capabilityDetector: () => NodeCapabilities | Promise<NodeCapabilities>;
+  private readonly capabilityDetector: (
+    signal: AbortSignal
+  ) => NodeCapabilities | Promise<NodeCapabilities>;
   private readonly conversationHostingProbe: ConversationHostingProbe;
   private readonly conversationHosting: ConversationHostingLifecycleService;
   private readonly configPath: string | undefined;
@@ -631,7 +635,7 @@ export class NodeConnector {
     this.connectorSync = new ConnectorSyncService({
       config: () => this.config,
       ...(this.configPath === undefined ? {} : { configPath: this.configPath }),
-      onCapabilityChange: () => void this.connectionLifecycle?.refreshCapabilities()
+      onCapabilityChange: () => this.connectionLifecycle.publishCapabilities()
     });
     const connectorLoader = new ConnectorExecutionLoader({
       credentialIpc: this.connectorIpc,
@@ -806,24 +810,23 @@ export class NodeConnector {
       ...this.capabilities,
       metadata: projectUpgradeMetadata(this.capabilities.metadata)
     };
-    const detect = options.capabilityDetector ?? detectCapabilitiesAsync;
-    this.capabilityDetector = async () => {
-      const { browser: _reportedBrowser, ...capabilities } = await detect();
+    const detect = options.capabilityDetector;
+    this.capabilityDetector = async (signal) => {
+      const { browser: _reportedBrowser, ...capabilities } = await (detect
+        ? detect()
+        : detectCapabilitiesAsync({}, signal));
+      signal.throwIfAborted();
       if (!this.stopped) await this.initializeDesktopRuntime();
-      return this.projectRemoteDesktopCapability(
-        this.projectComputerUseCapability(
-          await this.conversationHosting.project({
-            ...capabilities,
-            ...this.browserCapability(),
-            miniApps: { apiVersion: miniAppsApiVersion },
-            automationExecution: {
-              apiVersion: automationExecutionApiVersion,
-              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
-            },
-            metadata: projectUpgradeMetadata(capabilities.metadata)
-          })
-        )
-      );
+      signal.throwIfAborted();
+      return this.conversationHosting.project({
+        ...capabilities,
+        ...this.browserCapability(),
+        miniApps: { apiVersion: miniAppsApiVersion },
+        automationExecution: {
+          apiVersion: automationExecutionApiVersion,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+        }
+      });
     };
     this.reconnect = options.reconnect ?? true;
     const composedRunners = composeRunners(options);
@@ -2223,21 +2226,19 @@ export class NodeConnector {
       detectCapabilities: this.capabilityDetector,
       capabilitiesProvided: this.capabilitiesProvided,
       stopped: () => this.stopped,
-      setCapabilities: (capabilities) =>
-        (this.capabilities = this.projectRemoteDesktopCapability({
-          ...capabilities,
-          metadata: projectUpgradeMetadata(capabilities.metadata)
-        })),
-      mergeCapabilities: (detected) => ({
-        ...detected,
-        ...(this.directTransferService && { conversationDirectGeneration: this.nodeGeneration }),
-        connectors: this.connectorSync.capability(),
-        systemStatus: { apiVersion: 1 }
-      }),
+      setCapabilities: (capabilities) => (this.capabilities = capabilities),
+      mergeCapabilities: (detected) =>
+        this.projectComputerUseCapability({
+          ...detected,
+          ...(this.directTransferService && { conversationDirectGeneration: this.nodeGeneration }),
+          connectors: this.connectorSync.capability(),
+          systemStatus: { apiVersion: 1 },
+          metadata: projectUpgradeMetadata(detected.metadata)
+        }),
       control: this.controlChannel,
       metrics: this.metrics,
       heartbeatMs: HEARTBEAT_MS,
-      refreshMs: CAPABILITY_REFRESH_MS,
+      refreshMs: capabilityRefreshInterval(),
       onRegistered: async () => {
         await this.conversationHosting.initialize();
         this.capabilities = await this.conversationHosting.project(this.capabilities);
@@ -2522,6 +2523,7 @@ export class NodeConnector {
     this.lifecycle = new NodeLifecycle(
       () => this.startResources(),
       () => {
+        this.connectionLifecycle.stopCapabilityRefresh();
         this.continuousRunCoordinator.suspend();
         this.goalCoordinator.freeze();
         void this.workspaceSessionService.stop();

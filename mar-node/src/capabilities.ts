@@ -1,7 +1,7 @@
 import { release, version } from 'node:os';
 import nodePackage from '../package.json' with { type: 'json' };
 import type { NodeCapabilities } from '@myagentroam/protocol';
-import { probeClaudeCode, probeClaudeCodeAsync } from './runner/claude/claude-agent-sdk.js';
+import { probeClaudeCode, probeClaudeCodeVersion } from './runner/claude/claude-agent-sdk.js';
 import { probeCodex, probeCodexAsync } from './runner/codex/codex-app-server.js';
 import { probeOpenCode, probeOpenCodeAsync } from './opencode-runtime.js';
 import { detectRuntimeCommands } from './runtime-command-detector.js';
@@ -128,18 +128,35 @@ export async function detectCapabilitiesAsync(
     readonly codex?: string;
     readonly claudeCode?: string;
     readonly openCode?: string;
-  } = {}
+  } = {},
+  signal?: AbortSignal
 ): Promise<NodeCapabilities> {
   if (!isSupportedPlatform()) {
     throw new Error('NODE_PLATFORM_UNSUPPORTED');
   }
-  const [codex, claudeCode, openCode, runtimeCommands, desktopSession] = await Promise.all([
-    probeCodexAsync(commands.codex),
-    probeClaudeCodeAsync(commands.claudeCode),
-    probeOpenCodeAsync(commands.openCode),
-    detectRuntimeCommands(),
-    detectDesktopSession()
+  signal?.throwIfAborted();
+  // Windows CLI shims can spawn their own process trees. Keep one lane for
+  // runners and desktop discovery, and one for the runtime commands.
+  async function probeEnvironment() {
+    const codex = () => probeCodexAsync(commands.codex);
+    const claude = () => probeClaudeCodeVersion(commands.claudeCode);
+    const openCode = () => probeOpenCodeAsync(commands.openCode);
+    if (process.platform === 'win32') {
+      const codexResult = await codex();
+      signal?.throwIfAborted();
+      const claudeResult = await claude();
+      signal?.throwIfAborted();
+      const openCodeResult = await openCode();
+      signal?.throwIfAborted();
+      return [codexResult, claudeResult, openCodeResult, await detectDesktopSession()] as const;
+    }
+    return Promise.all([codex(), claude(), openCode(), detectDesktopSession()]);
+  }
+  const [[codex, claudeCode, openCode, desktopSession], runtimeCommands] = await Promise.all([
+    probeEnvironment(),
+    detectRuntimeCommands(signal)
   ]);
+  signal?.throwIfAborted();
   return {
     platform: reportedPlatform(),
     architecture: process.arch,

@@ -324,33 +324,20 @@ export function probeClaudeCode(command = 'claude'): ClaudeCodeProbe {
   };
 }
 
-export async function probeClaudeCodeAsync(command = 'claude'): Promise<ClaudeCodeProbe> {
+/** Capability snapshots report compatibility, not account state. */
+export async function probeClaudeCodeVersion(
+  command = 'claude'
+): Promise<Omit<ClaudeCodeProbe, 'authenticated'>> {
   const versionInvocation = platformCliInvocation(command, ['--version']);
   const versionResult = await runRunnerProbe(versionInvocation.command, versionInvocation.args, {
     env: minimalRunnerEnvironment(),
     timeoutMs: 3_000
   });
   const version = versionResult.status === 0 ? versionResult.stdout.trim() : undefined;
-  const authInvocation = platformCliInvocation(command, ['auth', 'status', '--json']);
-  const authResult = await runRunnerProbe(authInvocation.command, authInvocation.args, {
-    env: minimalRunnerEnvironment(),
-    timeoutMs: 3_000,
-    logStderr: false
-  });
-  let authenticated = false;
-  if (authResult.status === 0) {
-    try {
-      const parsed = JSON.parse(authResult.stdout) as { loggedIn?: unknown };
-      authenticated = parsed.loggedIn === true;
-    } catch {
-      authenticated = false;
-    }
-  }
   return {
     available: version !== undefined,
     compatible: version !== undefined && /^2\.1\./.test(version),
-    ...(version === undefined ? {} : { version }),
-    authenticated
+    ...(version === undefined ? {} : { version })
   };
 }
 

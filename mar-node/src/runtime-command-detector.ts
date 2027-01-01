@@ -15,31 +15,39 @@ const COMMANDS: readonly {
   { id: 'pip', candidates: ['pip3', 'pip'], versionArguments: ['--version'] }
 ];
 
-export async function detectRuntimeCommands(): Promise<RuntimeCommand[]> {
-  return Promise.all(COMMANDS.map(detectCommand));
+export async function detectRuntimeCommands(signal?: AbortSignal): Promise<RuntimeCommand[]> {
+  if (process.platform !== 'win32')
+    return Promise.all(COMMANDS.map((command) => detectCommand(command, signal)));
+  // This is one Windows probe lane; each version check and where.exe starts a process.
+  const commands: RuntimeCommand[] = [];
+  for (const descriptor of COMMANDS) commands.push(await detectCommand(descriptor, signal));
+  return commands;
 }
 
-async function detectCommand(descriptor: (typeof COMMANDS)[number]): Promise<RuntimeCommand> {
+async function detectCommand(
+  descriptor: (typeof COMMANDS)[number],
+  signal?: AbortSignal
+): Promise<RuntimeCommand> {
   for (const command of descriptor.candidates) {
-    try {
-      const [{ stdout, stderr }, path] = await Promise.all([
-        executeVersion(command, descriptor.versionArguments),
-        resolveCommandPath(command)
-      ]);
-      const version = normalizeVersion(
-        descriptor.id,
-        `${stdout}${stderr}`.trim().split(/\r?\n/u)[0]?.trim() ?? ''
-      );
-      return {
-        id: descriptor.id,
-        command,
-        available: true,
-        ...(version === undefined || version === '' ? {} : { version }),
-        ...(path === undefined ? {} : { path })
-      };
-    } catch {
-      // Try the platform-compatible fallback command name.
-    }
+    signal?.throwIfAborted();
+    const result = await executeVersion(command, descriptor.versionArguments).catch(
+      () => undefined
+    );
+    signal?.throwIfAborted();
+    if (!result) continue;
+    const { stdout, stderr } = result;
+    const path = await resolveCommandPath(command);
+    const version = normalizeVersion(
+      descriptor.id,
+      `${stdout}${stderr}`.trim().split(/\r?\n/u)[0]?.trim() ?? ''
+    );
+    return {
+      id: descriptor.id,
+      command,
+      available: true,
+      ...(version === undefined || version === '' ? {} : { version }),
+      ...(path === undefined ? {} : { path })
+    };
   }
   return {
     id: descriptor.id,
