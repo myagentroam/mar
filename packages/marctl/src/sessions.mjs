@@ -3,6 +3,7 @@ import { watchCommand, prepareWorkCommand } from './work-args.mjs';
 import { commands } from './session-commands.mjs';
 import { prepareAgentNetworkRequest, prepareSessionRequest } from './session-prepare.mjs';
 import { waitForSessionRun } from './session-wait.mjs';
+import { citation } from './session-citation.mjs';
 import { searchSessionHistory } from './session-search.mjs';
 
 export function isSessionWrite(action) {
@@ -18,6 +19,16 @@ export async function runSessionCommand({
   translate,
   signal
 }) {
+  const address = args.cite
+    ? (args.target ?? { nodeId: env.MAR_CTL_NODE_ID, workspaceId: env.MAR_CTL_WORKSPACE_ID })
+    : undefined;
+  if (args.action === 'history' && args.runner)
+    return client.sessionCommand({
+      action: 'history.start',
+      workspaceTarget: args.target,
+      runner: args.runner,
+      clientMessageId: args.clientMessageId
+    });
   const special = await prepareWorkCommand(args, stdin);
   if (special)
     return submit({ action: 'collaboration', command: special }, special.clientMessageId);
@@ -32,8 +43,30 @@ export async function runSessionCommand({
         transport.sessionCommand({ ...command, workspaceTarget: args.target }, options)
     };
   }
-  if (args.action === 'search')
-    return searchSessionHistory({ args, client, env, translate, signal });
+  if (args.action === 'search') {
+    const page = await searchSessionHistory({ args, client, env, translate, signal });
+    if (!args.cite) return page;
+    const hit = page.matches[args.cite - 1];
+    if (!hit)
+      return {
+        reference: null,
+        available: page.matches.length,
+        partial: page.partial,
+        truncated: page.truncated
+      };
+    const { snippet } = hit;
+    return {
+      reference: citation(
+        address,
+        hit.sessionId,
+        hit.title,
+        hit,
+        args.excerpt ? snippet.before + snippet.match + snippet.after : undefined
+      ),
+      partial: page.partial,
+      truncated: page.truncated
+    };
+  }
   const targeted = commands[args.action].target !== 'workspace';
   const sessionId =
     args.sessionId ??
@@ -42,6 +75,14 @@ export async function runSessionCommand({
     throw new MarctlError(translate('errors.sessionContextRequired'), {
       code: 'MARCTL_SESSION_CONTEXT_REQUIRED'
     });
+  if (args.cite === 'session') {
+    const { session } = await client.sessionCommand({ action: 'show', sessionId });
+    if (session?.id !== sessionId)
+      throw new MarctlError(translate('errors.serverInvalidJson'), {
+        code: 'MARCTL_RESPONSE_INVALID'
+      });
+    return { reference: citation(address, sessionId, session.title) };
+  }
   if (args.action === 'wait' && args.runId !== undefined)
     return waitForSessionRun({
       client,
@@ -57,6 +98,21 @@ export async function runSessionCommand({
   const body = network
     ? await prepareAgentNetworkRequest({ args, stdin, translate, sessionId })
     : await prepareSessionRequest({ args, env, stdin, translate, sessionId, targeted });
+  if (args.cite) {
+    const hit = await client.sessionCommand(
+      { ...body, cite: args.cite === 'anchor' ? true : Number(args.cite) },
+      { timeoutMs: 35000 }
+    );
+    return {
+      ...(args.query === undefined ? {} : { queryMatched: hit.queryMatched }),
+      reference: citation(
+        address,
+        sessionId,
+        hit.title,
+        args.messageRef ? { ...hit, messageRef: args.messageRef } : hit
+      )
+    };
+  }
   const id = network ? body.command.input.clientMessageId : body.clientMessageId;
   return submit(
     args.wake ? { action: 'collaboration', command: watchCommand(args, body.command.input) } : body,
@@ -75,7 +131,18 @@ export async function runSessionCommand({
             ? { timeoutMs: 35_000 }
             : undefined
       );
-      if (body.action === 'collaboration') return result;
+      if (
+        args.action === 'send' &&
+        result?.message?.status === 'unknown' &&
+        args.target &&
+        clientMessageId
+      )
+        return { ...result, clientMessageId, recovery: recoveryArgs(args, clientMessageId) };
+      if (body.action === 'collaboration') {
+        if (result?.duplicate && result.bound === false && !result.settled && clientMessageId)
+          return { ...result, recovery: recoveryArgs(args, clientMessageId) };
+        return result;
+      }
       return {
         ...result,
         ...(typeof result?.session?.id === 'string' ? { sessionId: result.session.id } : {}),
@@ -93,9 +160,33 @@ export async function runSessionCommand({
         error.code = 'MARCTL_OUTCOME_UNKNOWN';
         error.message = translate('errors.sessionOutcomeUnknown');
       }
+      if (sessionExitCode(error) === 6) error.recovery = recoveryArgs(args, clientMessageId);
       throw error;
     }
   }
+}
+// Return argv, not an interpolated shell command: IDs are opaque user input.
+export function recoveryArgs(args, id) {
+  if (
+    !args?.target ||
+    !id ||
+    !['start', 'send'].includes(args.action) ||
+    (args.action === 'send' && args.message === undefined && args.messageFile === undefined)
+  )
+    return;
+  return [
+    'marctl',
+    'agents',
+    'history',
+    '--node',
+    args.target.nodeId,
+    '--workspace',
+    args.target.workspaceId,
+    ...(args.action === 'start' ? ['--runner', args.runner] : ['--session', args.sessionId]),
+    '--input',
+    id,
+    '--json'
+  ];
 }
 // Keep completed steps in stdout even when another step lost its acknowledgement.
 export function sessionResultExitCode(action, result) {

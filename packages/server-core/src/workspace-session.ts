@@ -1,6 +1,6 @@
 import { NodeRequestError } from './node-request-error.js';
-import { dispatchWithReceipt, type ReceiptRequest } from './work-dispatch.js';
-import { randomUUID } from 'node:crypto';
+import { confirmedStart, dispatchWithReceipt, type ReceiptRequest } from './work-dispatch.js';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   runnerNameSchema,
@@ -40,13 +40,14 @@ import {
   prepareSessionExecutionContext
 } from './session-execution-context.js';
 import { runtimeModelPayload } from './run-model-payload.js';
-import { historySearchCommandSchema, historyWindowCommandSchema } from './marctl-history.js';
+import {
+  historyPageCommandSchema,
+  historyPageFields as page,
+  historySearchCommandSchema,
+  historyWindowCommandSchema
+} from './marctl-history.js';
 
 const id = z.string().min(1).max(512);
-const page = {
-  cursor: z.string().max(4096).optional(),
-  limit: z.number().int().min(1).max(100).optional()
-};
 const message = {
   sourceSessionId: id.optional(),
   content: workContentSchema
@@ -119,7 +120,12 @@ export const commandSchema = z
       query: z.string().min(1).max(256).optional()
     }),
     z.object({ action: z.literal('graph'), sessionId: id, limit: page.limit }).strict(),
-    z.object({ action: z.literal('history'), sessionId: id, ...page }).strict(),
+    historyPageCommandSchema,
+    z.strictObject({
+      action: z.literal('history.start'),
+      runner: runnerNameSchema,
+      clientMessageId: clientMessageIdSchema
+    }),
     historySearchCommandSchema,
     historyWindowCommandSchema,
     z
@@ -364,7 +370,20 @@ export class SessionRejection extends Error {
   }
 }
 type Scope = { nodeId: string; workspaceId: string };
+// Match the same authenticated source across runs, not the transient credential or
+// the triggering message. The target never needs the source's conversation IDs.
+export function startSource(
+  node: string,
+  workspace: string | undefined,
+  session: string | undefined,
+  revision: number
+) {
+  return createHash('sha256')
+    .update(JSON.stringify([node, workspace, session || null, revision]))
+    .digest('hex');
+}
 export type Actor = {
+  startSource?: string;
   user: UserNodeAuthorization;
   caller: import('./marctl-user-credentials.js').MarctlCredentialSource;
   scheduled: boolean;
@@ -565,6 +584,11 @@ export async function runNetwork(
       });
     }
   }
+  if (operation === 'start' && actor.startSource && prepared)
+    prepared = {
+      ...prepared,
+      dispatchHints: { ...prepared.dispatchHints, startSource: actor.startSource }
+    };
   const receipt =
     operation === 'start'
       ? { inputMode: 'NEW_SESSION' as const }
@@ -597,6 +621,10 @@ export async function runNetwork(
             }
           : prepared
       );
+      const started =
+        explicit && operation === 'start'
+          ? confirmedStart(result, networkInput.clientMessageId)
+          : undefined;
       if (hasMessage && receipt) {
         const outer = object(result);
         const messageResult =
@@ -634,7 +662,7 @@ export async function runNetwork(
           }
         });
       }
-      return result;
+      return { result, started };
     } catch (cause) {
       // Preparation failures never enter this dispatch boundary. Preserve explicit Node refusals.
       const error =
@@ -660,7 +688,7 @@ export async function runNetwork(
       throw error;
     }
   };
-  return receiptRequest ? dispatchWithReceipt(receiptRequest, dispatch) : dispatch();
+  return receiptRequest ? dispatchWithReceipt(receiptRequest, dispatch) : (await dispatch()).result;
 }
 
 export function isObject(value: unknown): value is Record<string, unknown> {

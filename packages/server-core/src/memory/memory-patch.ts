@@ -31,10 +31,11 @@ export class MemoryPatchError extends Error {
   readonly feedback: string;
   constructor(
     readonly code: keyof typeof corrections,
-    location = ''
+    location = '',
+    readonly facts?: Record<string, string | number>
   ) {
     super(code);
-    this.feedback = `${code}${location}: ${corrections[code]}`;
+    this.feedback = `${code}${location}: ${corrections[code]}${facts ? ` ${JSON.stringify(facts)}` : ''}`;
   }
 }
 

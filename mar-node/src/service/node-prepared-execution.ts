@@ -20,6 +20,7 @@ export function projectPreparedExecution(
   marctlCaller: unknown
 ): Record<PropertyKey, unknown> {
   const {
+    __startSource: _source,
     __delegatedWork: _delegated,
     __workWake: _wake,
     __miniAppDelivery: _miniAppDelivery,
@@ -38,6 +39,9 @@ export function projectPreparedExecution(
     __marAgentConnectors: _untrustedHostedConnectors,
     ...operationInput
   } = body;
+  const startSource = prepared?.dispatchHints?.startSource;
+  if (operation === 'session.work.receipt')
+    return { ...operationInput, __startSource: startSource };
   const workspace = isWorkspaceSessionExecution(operation);
   const hosted = HOSTED_RUNTIME_OPERATIONS.has(operation);
   const network = operation === 'agent.network';
@@ -187,6 +191,7 @@ export function projectPreparedExecution(
   return {
     ...input,
     ...replyGuidance,
+    ...(network && startSource ? { __startSource: startSource } : {}),
     ...modelResources,
     ...((network || operation === 'session.start' || operation === 'session.message') &&
     prepared?.dispatchHints?.delegatedWork

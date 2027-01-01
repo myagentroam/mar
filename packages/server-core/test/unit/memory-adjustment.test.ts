@@ -296,3 +296,56 @@ it('flags repeated unchanged previews without forcing completion or suggesting u
   expect(inputs[3].system).not.toBe(inputs[2].system);
   expect(inputs[1].messages[0].content).not.toContain('Retire invalidated candidates');
 });
+
+it('distinguishes wrong, missing, duplicate and stale IDs across no-ops without leaking arguments', async () => {
+  const edit = (section: string, replace: number[], items: string[] = []) =>
+    action('edit_items', { edits: [{ section, replace, items }] });
+  const same = edit('identity', [], ['Developer']);
+  const actions = [
+    edit('workflow', [1], ['private replacement']),
+    same,
+    edit('identity', [99]),
+    same,
+    edit('identity', [1, 1]),
+    edit('identity', [1], ['Designer']),
+    edit('identity', [1]),
+    finish
+  ];
+  const generate = vi.fn(async () => actions.shift()!);
+  const inputs: string[] = [];
+  const result = await new MemoryDreaming({
+    generate: async (...args) => {
+      inputs.push(args[2].system);
+      return { text: '', ...(await generate()) };
+    }
+  }).revise(1, 'm', AbortSignal.timeout(2000), '# About me\n- Developer', 'update', 'high');
+  expect(result).toBe('# About me\n- Designer');
+  expect(inputs[1]).toContain('wrong_section');
+  expect(inputs[1]).toContain('"owner":"identity"');
+  expect(inputs[3]).toContain('"target":99');
+  expect(inputs[3]).toContain('not_found');
+  expect(inputs[4]).toContain('4 actions without progress');
+  expect(inputs[5]).toContain('duplicate');
+  expect(inputs[6]).not.toContain('without progress');
+  expect(inputs[7]).toContain('stale');
+  expect(inputs.join('')).not.toContain('private replacement');
+});
+
+it('does not mistake cached ranking changes for new evidence', async () => {
+  const search = vi.fn(async () => []);
+  const generate = vi.fn();
+  for (const term of ['one', 'two', 'one', 'two', 'three'])
+    generate.mockResolvedValueOnce(action('search_memory', { keywords: [term] }));
+  generate.mockResolvedValueOnce(finish).mockRejectedValue(Error('unexpected turn'));
+  await new MemoryDreaming({ generate }, undefined, undefined, search).revise(
+    1,
+    'm',
+    AbortSignal.timeout(2000),
+    '',
+    'verify',
+    'high'
+  );
+  expect(search).toHaveBeenCalledTimes(3);
+  expect(generate.mock.calls[4]![2].system).toContain('2 actions without progress');
+  expect(generate.mock.calls[5]![2].system).not.toContain('without progress');
+});

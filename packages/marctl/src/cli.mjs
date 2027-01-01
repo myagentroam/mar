@@ -195,13 +195,17 @@ export async function main(
         ...(error.stage === undefined ? {} : { stage: error.stage }),
         ...(error.upstreamCode === undefined ? {} : { upstreamCode: error.upstreamCode }),
         ...(error.progress === undefined ? {} : { progress: error.progress }),
+        ...(error.recovery ? { recovery: error.recovery } : {}),
         ...(error.clientMessageId === undefined ? {} : { clientMessageId: error.clientMessageId })
       };
       if (args?.json ?? error.json) writeLine(stdout, JSON.stringify({ error: failure }));
       else {
         writeLine(stderr, program + ': ' + failure.message + ' [' + failure.code + ']');
         if (failure.clientMessageId !== undefined)
-          writeLine(stderr, JSON.stringify({ clientMessageId: failure.clientMessageId }));
+          writeLine(
+            stderr,
+            JSON.stringify({ clientMessageId: failure.clientMessageId, recovery: failure.recovery })
+          );
         if (failure.details !== undefined) writeLine(stderr, failure.details);
         if (failure.progress !== undefined)
           writeLine(stderr, JSON.stringify({ progress: failure.progress }, null, 2));

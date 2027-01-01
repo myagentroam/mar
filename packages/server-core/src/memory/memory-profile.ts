@@ -247,6 +247,8 @@ export class MemoryProfile {
   private draft: string;
   private readonly ids = new Map<string, number>();
   private nextId = 1;
+  // Ignore display-only changes (completed labels and cached search ordering).
+  progress = 0;
   // IDs are local to the latest draft, never stored or reused for another fact.
   get changed() {
     return this.draft !== this.current;
@@ -362,7 +364,8 @@ export class MemoryProfile {
           const scope = this.project ? 'project' : 'personal';
           throw new MemoryPatchError(
             error.code,
-            ` in ${scope} edit ${index + 1} of ${edits.length}`
+            ` in ${scope} edit ${index + 1} of ${edits.length}`,
+            error.facts
           );
         }
         throw error;
@@ -370,35 +373,77 @@ export class MemoryProfile {
     });
     return () => {
       this.data = data;
-      if (actions.some((a) => a.changed)) this.draft = render(data, this.language);
+      if (actions.some((a) => a.changed)) {
+        const next = render(data, this.language);
+        if (next !== this.draft) this.progress++;
+        this.draft = next;
+      }
       for (const action of actions) this.completed.add(action.label);
     };
   }
   private edit(data: Profile, args: unknown) {
     const change = itemEdit.safeParse(args);
-    if (!change.success || !this.sections.includes(change.data.section))
-      throw new MemoryPatchError('MEMORY_SECTION_INVALID');
+    if (!change.success) {
+      const [field, position] = change.error.issues[0]!.path;
+      const allowed = ['topic', 'section', 'replace', 'items', 'correction'];
+      throw new MemoryPatchError('MEMORY_SECTION_INVALID', '', {
+        reason: 'invalid_structure',
+        field: typeof field === 'string' && allowed.includes(field) ? field : 'edit',
+        ...(typeof position === 'number' ? { position: position + 1 } : {})
+      });
+    }
+    if (!this.sections.includes(change.data.section))
+      throw new MemoryPatchError('MEMORY_SECTION_INVALID', '', {
+        section: change.data.section,
+        reason: 'wrong_scope'
+      });
     const { section, topic, items, correction } = change.data;
     const previous = data.get(section)?.get(topic) ?? [];
-    const replace = change.data.replace.map((ref) => {
-      if (this.evidence && typeof ref === 'string') return ref;
-      if (this.evidence || typeof ref !== 'number')
-        throw new MemoryPatchError('MEMORY_ITEM_TARGET');
-      const line = previous.find(
-        (text) => this.ids.get(JSON.stringify([section, topic, text])) === ref
-      );
-      if (!line) throw new MemoryPatchError('MEMORY_ITEM_TARGET');
+    // Topic names and text targets can contain rejected content. Locate topics by
+    // their position in the visible draft, never by repeating a proposed name.
+    const topicIndex = (key: Section, name: string) =>
+      name
+        ? [...(this.data.get(key)?.keys() ?? [])].filter(Boolean).indexOf(name) + 1 || 'unknown'
+        : 'direct';
+    const targets = new Set<string>();
+    const replace = change.data.replace.map((ref, index) => {
+      const fail = (reason: string, extra: Record<string, string | number> = {}): never => {
+        throw new MemoryPatchError('MEMORY_ITEM_TARGET', '', {
+          section,
+          topic: topicIndex(section, topic),
+          position: index + 1,
+          ...(typeof ref === 'number' ? { target: ref } : {}),
+          reason,
+          ...extra
+        });
+      };
+      if (this.evidence !== undefined ? typeof ref !== 'string' : typeof ref !== 'number')
+        return fail('wrong_type');
+      const line =
+        typeof ref === 'string'
+          ? ref
+          : previous.find((text) => this.ids.get(JSON.stringify([section, topic, text])) === ref);
+      if (!line || !previous.includes(line)) {
+        if (typeof ref === 'number') {
+          for (const [key, id] of this.ids)
+            if (id === ref) {
+              const [owner, group] = JSON.parse(key) as [Section, string];
+              if (owner !== section || topic !== group)
+                return fail(owner !== section ? 'wrong_section' : 'wrong_topic', {
+                  owner,
+                  ownerTopic: topicIndex(owner, group)
+                });
+            }
+          return fail(ref < this.nextId ? 'stale' : 'not_found');
+        }
+        return fail('not_in_current_topic');
+      }
+      if (targets.has(line)) return fail('duplicate');
+      targets.add(line);
       return line;
     });
-    // Match the latest draft, not a shifting list position. An omitted sibling is
-    // never a deletion, and a stale target invalidates the entire edit.
-    const targets = new Set(replace);
-    if (
-      targets.size !== replace.length ||
-      replace.some((line) => !previous.includes(line)) ||
-      (!replace.length && !items.length)
-    )
-      throw new MemoryPatchError('MEMORY_ITEM_TARGET');
+    if (!replace.length && !items.length)
+      throw new MemoryPatchError('MEMORY_ITEM_TARGET', '', { section, reason: 'empty_edit' });
     if (
       section === 'directives' &&
       this.evidence &&
@@ -408,7 +453,11 @@ export class MemoryProfile {
       ) &&
       !this.evidence.some((entry) => entry.number === correction)
     )
-      throw new MemoryPatchError('MEMORY_DIRECTIVE_EVIDENCE');
+      throw new MemoryPatchError('MEMORY_DIRECTIVE_EVIDENCE', '', {
+        section,
+        reason: correction === undefined ? 'missing_correction' : 'invalid_correction',
+        ...(correction === undefined ? {} : { target: correction })
+      });
     // An already satisfied edit must not normalize the original document or
     // regroup nonadjacent lines. Real replacements start at the first target.
     const changed =
@@ -429,7 +478,9 @@ export class MemoryProfile {
     const key = JSON.stringify(terms);
     // Reserve half of this draft's actual window for result data and metadata.
     if (key.length > limit / 2) throw new MemoryPatchError('MEMORY_SEARCH_QUERY');
-    const hits = this.lookups.get(key) ?? (await this.lookup(terms, this.excluded));
+    const cached = this.lookups.get(key);
+    const hits = cached ?? (await this.lookup(terms, this.excluded));
+    if (!cached) this.progress++;
     this.lookups.delete(key);
     this.lookups.set(key, hits);
     this.completed.add('search_memory');
@@ -465,7 +516,11 @@ export class MemoryProfile {
           if (other === section) continue;
           const existing = siblings.get(topic);
           if (existing?.some((line) => added.has(line)))
-            throw new MemoryPatchError('MEMORY_PROFILE_DUPLICATE');
+            throw new MemoryPatchError('MEMORY_PROFILE_DUPLICATE', '', {
+              section,
+              owner: other,
+              position: items.findIndex((line) => added.has(line) && existing.includes(line)) + 1
+            });
         }
       }
     }

@@ -1,6 +1,6 @@
 ---
 title: Conversations, Tools, and Notifications
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # Conversations, Tools, and Notifications
@@ -79,7 +79,7 @@ In regular Workspace sessions, a `mar-session` code fence in an Agent reply can 
 ```
 ````
 
-Right-click a card with no text selected to open the same menu. It does not open Search or switch Workspaces. A reference card does not grant access. Do not include tokens, sensitive information, or full message bodies; invalid data remains a code block.
+Right-click a card with no text selected to open the same menu. Opening a reference to another Workspace switches to that Workspace after the target is verified. If it fails, check access to the original Session and whether the message still exists. A reference card does not grant access. Do not include tokens, sensitive information, or full message bodies; invalid data remains a code block.
 
 ## Cross-session messages and Agent collaboration
 

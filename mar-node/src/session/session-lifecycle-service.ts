@@ -1,3 +1,4 @@
+import { retainedTurn } from '../service/session-recent-activity.js';
 import { AgentError } from '@myagentroam/agent';
 import type {
   AutomationSessionPinRequest,
@@ -39,6 +40,7 @@ type AgentGoalStart = (
 ) => Promise<unknown>;
 
 interface SessionLifecycleServiceOptions {
+  readonly workSignals?: import('../service/work-signals.js').WorkSignals;
   readonly database: () => NodeDatabase;
   readonly runtime: NodeRuntimeState;
   readonly runners: RunnerRegistry;
@@ -57,7 +59,12 @@ interface SessionLifecycleServiceOptions {
   readonly interceptedSessionId: (clientMessageId: string) => string | undefined;
 }
 
+function startKey(input: Record<string, unknown>) {
+  return JSON.stringify([input.workspaceId, input.runner, input.clientMessageId]);
+}
 interface SessionStartReceipt {
+  readonly source: unknown;
+  sessionId?: string;
   readonly userId: number | undefined;
   readonly sourceId: string | undefined;
   readonly parentId: string | undefined;
@@ -76,6 +83,7 @@ export class SessionLifecycleService {
       'session.metadata.update': (data) => this.updateMetadata(record(data)),
       'session.pin.move': (data) => this.movePin(record(data)),
       'session.create': (data) => this.create(record(data)),
+      'session.work.receipt': async (data) => this.receipt(record(data)),
       'session.start': (data) => this.start(record(data)),
       'session.config.update': (data) => this.updateConfiguration(record(data))
     };
@@ -456,6 +464,40 @@ export class SessionLifecycleService {
     return { session: this.options.present(session) };
   }
 
+  // A pending promise is not proof of admission. Never await or replay the write
+  // from a read, and never substitute the latest turn for the original input.
+  private receipt(input: Record<string, unknown>) {
+    if (
+      typeof input.__startSource !== 'string' ||
+      typeof input.__requestUserId !== 'number' ||
+      typeof input.clientMessageId !== 'string'
+    )
+      throw Error('RESOURCE_ACCESS_DENIED');
+    const cached = this.starts.get(startKey(input));
+    if (
+      !cached?.sessionId ||
+      cached.source !== input.__startSource ||
+      cached.userId !== input.__requestUserId
+    )
+      return { status: 'UNKNOWN' };
+    const session = this.options.runtime.getAgentSession(cached.sessionId);
+    if (!session || session.workspaceId !== input.workspaceId) return { status: 'UNKNOWN' };
+    const clientMessageId = input.clientMessageId;
+    const turn = retainedTurn(this.options.runtime, session, { clientMessageId });
+    return {
+      accepted: true,
+      sessionId: session.id,
+      status: turn.status,
+      ...('turnId' in turn ? { turnId: turn.turnId } : {}),
+      ...(this.options.workSignals?.edited({
+        workspaceId: session.workspaceId,
+        sessionId: session.id,
+        clientMessageId
+      })
+        ? { edited: true }
+        : {})
+    };
+  }
   private async start(input: Record<string, unknown>): Promise<unknown> {
     checkSessionAdmission(input);
     const attachments = parseMessageAttachments(input.attachments);
@@ -479,15 +521,16 @@ export class SessionLifecycleService {
         ))
     )
       throw new Error('RUNNER_COMMAND_INVALID');
-    const startKey = `${input.workspaceId}\u0000${input.runner}\u0000${input.clientMessageId}`;
+    const key = startKey(input);
     const origin = isPlainRecord(input.__marctlOrigin) ? input.__marctlOrigin : undefined;
     const userId = typeof input.__requestUserId === 'number' ? input.__requestUserId : undefined;
     const sourceId = typeof origin?.sessionId === 'string' ? origin.sessionId : undefined;
     const parentId = typeof input.parentSessionId === 'string' ? input.parentSessionId : undefined;
-    const existing = this.starts.get(startKey);
+    const existing = this.starts.get(key);
     if (existing !== undefined) {
       if (
         existing.userId !== userId ||
+        existing.source !== input.__startSource ||
         existing.sourceId !== sourceId ||
         existing.parentId !== parentId
       )
@@ -501,25 +544,34 @@ export class SessionLifecycleService {
       return existing.result;
     }
     const start = this.startFresh(input);
-    this.starts.set(startKey, { userId, sourceId, parentId, result: start });
+    const receipt: SessionStartReceipt = {
+      userId,
+      sourceId,
+      parentId,
+      source: input.__startSource,
+      result: start
+    };
+    this.starts.set(key, receipt);
     try {
-      return await start;
+      const result = await start;
+      receipt.sessionId = result.auditReceipt.sessionId;
+      return result;
     } catch (error) {
       // Late retries must replay the original cancellation or uncertain write, not start a Session.
       const code = safeErrorCode(error, 'SESSION_START_FAILED');
       if (code !== 'MESSAGE_INPUT_NOT_CONFIRMED' && code !== 'MESSAGE_SEND_CANCELLED')
-        this.starts.delete(startKey);
+        this.starts.delete(key);
       throw error;
     } finally {
       while (this.starts.size > 512) {
         const oldest = this.starts.keys().next().value as string | undefined;
-        if (oldest === undefined || oldest === startKey) break;
+        if (oldest === undefined || oldest === key) break;
         this.starts.delete(oldest);
       }
     }
   }
 
-  private async startFresh(input: Record<string, unknown>): Promise<unknown> {
+  private async startFresh(input: Record<string, unknown>) {
     const created = (await this.options.execute('session.create', {
       ...input,
       bootstrapOnly: true

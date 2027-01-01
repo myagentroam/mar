@@ -556,6 +556,37 @@ export function projectPersonalAgentHistoryPage(
   };
 }
 
+/** Resolve only visible messages, using the same ordering and visibility as a history window. */
+export function historyCitation(
+  session: NodeAgentSession,
+  segments: readonly ConversationSegment[],
+  selector: number | { segmentId: string; itemId: string },
+  query?: string
+) {
+  let index = 0;
+  for (const segment of segments) {
+    if (segment.sessionId !== session.id) throw Error('NODE_RESPONSE_INVALID');
+    for (const item of segment.items) {
+      if (!isSearchableMessage(item)) continue;
+      if (
+        typeof selector === 'number'
+          ? ++index === selector
+          : segment.id === selector.segmentId && item.id === selector.itemId
+      )
+        return {
+          title: historyTitle(session),
+          ...(query === undefined
+            ? {}
+            : { queryMatched: literalHistoryPattern(query).test(searchableMessageText(item)) }),
+          segmentId: segment.id,
+          itemId: item.id,
+          timestamp: item.startedAt
+        };
+    }
+  }
+  throw Error('SESSION_HISTORY_ANCHOR_NOT_FOUND');
+}
+
 /** Share search visibility; do not forward the workbench window's structured payloads to CLI. */
 export function projectMarctlHistoryWindow(
   window: SessionHistoryWindow,

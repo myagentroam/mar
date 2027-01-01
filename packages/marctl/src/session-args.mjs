@@ -62,6 +62,8 @@ const fieldNames = {
 const searchOptions = {
   node: { type: 'string' },
   workspace: { type: 'string' },
+  cite: { type: 'string' },
+  excerpt: { type: 'boolean' },
   all: { type: 'boolean' },
   session: { type: 'string' },
   limit: { type: 'string' },
@@ -106,6 +108,12 @@ function parseSearchArgs(argv, invalid) {
     );
   const query = historyQuery(positionals[0]);
   const limit = values.limit === undefined ? undefined : positiveInteger(values.limit, 100);
+  const cite = values.cite === undefined ? undefined : positiveInteger(values.cite, limit ?? 20);
+  if ((values.cite !== undefined && !cite) || (values.excerpt && !cite))
+    throw invalid(
+      undefined,
+      'Use --cite N within the search limit; add --excerpt only for safe snippets.'
+    );
   const optionNames = tokens.filter(({ kind }) => kind === 'option').map(({ name }) => name);
   if (
     new Set(optionNames).size !== optionNames.length ||
@@ -118,6 +126,7 @@ function parseSearchArgs(argv, invalid) {
   return {
     command: 'agents',
     action: 'search',
+    ...(cite ? { cite, excerpt: values.excerpt } : {}),
     ...(target ? { target: { nodeId: values.node, workspaceId: values.workspace } } : {}),
     query,
     ...(values.session === undefined ? {} : { sessionId: values.session }),
@@ -156,6 +165,32 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
   )
     throw invalid(undefined, 'Provide a valid nonblank client message ID.');
   const { action } = args;
+  if (action === 'history' && args.cite !== undefined) {
+    const anchored = !!(args.messageRef || args.segmentId);
+    if (
+      args.page ||
+      args.turnId ||
+      args.clientMessageId ||
+      (anchored
+        ? args.cite !== 'anchor'
+        : args.cite === 'session'
+          ? args.cursor || args.limit
+          : !positiveInteger(args.cite))
+    )
+      throw invalid(
+        undefined,
+        'Use --cite N on a history page, --cite anchor with a message selector, or --cite session alone.'
+      );
+  }
+  if (
+    action === 'history' &&
+    args.runner &&
+    (!args.clientMessageId || args.sessionId || !args.nodeId)
+  )
+    throw invalid(
+      undefined,
+      'Use history --node N --workspace W --runner NAME --input ID for a start receipt.'
+    );
   if (args.nodeId !== undefined || args.workspaceId !== undefined) {
     if (!args.nodeId || !args.workspaceId)
       throw invalid(undefined, 'Specify both --node and --workspace.');
@@ -175,10 +210,16 @@ export function parseSessionArgs(argv, translate = createTranslator()) {
         code: 'MARCTL_SESSION_INPUT_INVALID'
       });
     if (action === 'current' || args.current) throw invalid();
-    if (commands[action].target === 'current' && !args.sessionId)
+    if (
+      commands[action].target === 'current' &&
+      !args.sessionId &&
+      !(action === 'history' && args.runner && args.clientMessageId)
+    )
       throw invalid(
         undefined,
-        'An explicit target has no current Session. Supply a positional ID or --session ID.'
+        action === 'history' && args.clientMessageId
+          ? 'For start supply the original --runner NAME; for send supply --session ID.'
+          : 'An explicit target has no current Session. Supply a positional ID or --session ID.'
       );
     args.target = { nodeId: args.nodeId, workspaceId: args.workspaceId };
     delete args.nodeId;

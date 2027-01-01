@@ -58,6 +58,40 @@ describe('Workspace-bound marctl agents', () => {
     ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
     expect(requestNode.mock.calls.every((c) => c[1] === 'session.cli.context')).toBe(true);
   });
+  it('does not confirm an explicit start using another input receipt', async () => {
+    const { app, headers, requestNode } = await fixture(true, false, {
+      profiles: { profiles: [{ runner: 'codex' }] }
+    });
+    const original = requestNode.getMockImplementation()!;
+    requestNode.mockImplementation(async (...args) => {
+      if (args[1] === 'session.cli.context')
+        return { workspace: { id: 'target', path: '/fixture' } };
+      if (args[1] === 'agent.network')
+        return { agentId: 'unrelated', start: { delivery: 'STARTED', clientMessageId: 'other' } };
+      return original(...args);
+    });
+    const result = await app.inject({
+      method: 'POST',
+      url: '/api/marctl/sessions',
+      headers,
+      payload: {
+        action: 'network',
+        workspaceTarget: { nodeId: 'other', workspaceId: 'target' },
+        command: {
+          operation: 'start',
+          input: {
+            content: 'Review',
+            runner: 'codex',
+            clientMessageId: 'expected',
+            modelId: 'test-model'
+          }
+        }
+      }
+    });
+    expect(result.json()).toMatchObject({ error: { code: 'MESSAGE_INPUT_NOT_CONFIRMED' } });
+    expect(result.body).not.toContain('unrelated');
+    expect(requestNode.mock.calls.filter(([, op]) => op === 'agent.network')).toHaveLength(1);
+  });
   it('takes receipt identity from the authenticated execution and denies source overrides', async () => {
     const { app, headers, collaboration } = await fixture(true, false, {
       executionSource: 'source'

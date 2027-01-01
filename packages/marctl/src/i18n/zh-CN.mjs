@@ -87,7 +87,11 @@ ${historyUsage}
   partial 表示覆盖不完整，truncated 表示输出受限。
   搜索 --help 等字面文本时，用 -- 结束选项解析；选项放在 -- 前。
   有历史锚点时，用 --query=<关键词> 保留正文片段中的匹配。
-  在回复中加入可点击的 mar-session 引用，详见 Workbench 文档。
+  --cite N 选第 N 条命中或本页公开消息（从 1 开始）。
+  精确消息用 --cite anchor，仅引用会话用 --cite session。
+  把 reference 放入 mar-session 代码块。仅在搜索摘录可安全分享时加 --excerpt。
+  引用不授予访问权。未确认时按 recovery 参数查询。
+  UNKNOWN 不等于拒绝，不要重发或改投。
   Agent 内调用 start 时，省略 --runner 则沿用调用方的 Agent 类型。
   从终端调用时须指定 --runner 或 --parent。
   省略 --runner 时继承父会话的 Agent 类型。

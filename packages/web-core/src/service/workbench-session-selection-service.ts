@@ -304,7 +304,60 @@ export function createWorkbenchSessionSelection(
   };
 }
 
+/** Resolve remote references before changing the foreground. Reuse the normal Workspace
+ * activation and pane loaders; a card carries no permission or navigation state. */
+export function createSessionReferenceOpener(ports: {
+  selection: Pick<
+    ReturnType<typeof createWorkbenchSessionSelectionService>,
+    'invalidateNavigation' | 'currentNavigationRevision' | 'openSession'
+  >;
+  workspace: Readonly<Ref<WorkspaceTarget | undefined>>;
+  lookup: (nodeId: string, id: string) => Promise<Session>;
+  activate: (target: WorkspaceTarget, aside: boolean) => Promise<boolean>;
+  visible: () => boolean;
+}): import('../util/session-reference.js').OpenSessionReference {
+  return async (target, pane) => {
+    const { selection, workspace } = ports;
+    selection.invalidateNavigation();
+    const revision = selection.currentNavigationRevision();
+    const current = workspace.value;
+    const stillCurrent = () =>
+      ports.visible() && revision === selection.currentNavigationRevision();
+    const { nodeId, workspaceId, sessionId } = target;
+    if (current?.nodeId !== nodeId || current.workspaceId !== workspaceId) {
+      const session = await ports.lookup(nodeId, sessionId);
+      if (!stillCurrent() || workspace.value !== current) return;
+      if (
+        session.workspaceId !== workspaceId ||
+        (session.id !== sessionId && session.externalSessionId !== sessionId)
+      )
+        throw new ApiError(
+          'SESSION_WORKSPACE_MISMATCH',
+          'The reference does not match its workspace.'
+        );
+      if (!(await ports.activate({ nodeId, workspaceId }, pane === 'aside'))) return;
+      if (
+        !stillCurrent() ||
+        workspace.value?.nodeId !== nodeId ||
+        workspace.value.workspaceId !== workspaceId
+      )
+        return;
+    }
+    const anchor =
+      target.messageRef !== undefined
+        ? { messageRef: target.messageRef }
+        : target.segmentId !== undefined
+          ? { segmentId: target.segmentId, itemId: target.itemId }
+          : undefined;
+    await selection.openSession(sessionId, {
+      pane,
+      ...(pane === 'main' ? { markReadAfterOpen: true } : {}),
+      ...(anchor ? { message: { anchor } } : {})
+    });
+  };
+}
 export interface WorkbenchSelectionView {
+  openReference: import('../util/session-reference.js').OpenSessionReference;
   strip: import('./workbench-tabs.js').WorkbenchStrip;
   workspaceStartupStatus: 'loading' | 'failed' | 'ready';
   retryWorkspaceStartup: () => void;

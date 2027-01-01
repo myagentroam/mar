@@ -70,7 +70,9 @@ export class MemoryDreaming {
   ) {
     let feedback = '';
     let consecutiveRejections = 0;
-    let unchanged = 0;
+    let stalled = 0;
+    const noProgress = () =>
+      ` ${++stalled} actions without progress.${stalled > 1 ? ' Isolate the failing operation, use the latest draft or seek different evidence.' : ''}`;
     let content = JSON.stringify(preview.snapshot());
     const rejected: string[] = [];
     let attempts = 1;
@@ -83,6 +85,7 @@ export class MemoryDreaming {
     try {
       while (true) {
         signal.throwIfAborted();
+        let tool = 'invalid_call';
         try {
           const result = await this.model.generate(user, model, {
             signal,
@@ -96,6 +99,8 @@ export class MemoryDreaming {
           const calls = result?.toolCalls;
           if (calls?.length !== 1 || !calls[0]) throw new MemoryPatchError('MEMORY_PATCH_RESPONSE');
           const { name, arguments: args } = calls[0];
+          if (preview.tools.some((t) => t.name === name)) tool = name;
+          const before = preview.progress;
           if (name === 'edit_cues') touched.add('extract');
           if (name === 'edit_items') touched.add('profile');
           if (name === 'search_memory') progress?.('searching');
@@ -106,15 +111,14 @@ export class MemoryDreaming {
             record('success');
             return finished;
           }
-          // Compare the exact input already needed for the next turn. Rejections
-          // never mutate the preview and must keep their own correction hint.
-          const next = JSON.stringify(preview.snapshot());
+          content = JSON.stringify(preview.snapshot());
           consecutiveRejections = 0;
-          unchanged = next === content ? unchanged + 1 : 0;
-          content = next;
-          feedback = unchanged
-            ? ` Last tool succeeded with an unchanged preview (${unchanged} consecutive no-op actions). Do not repeat it. If the task is satisfied call finish_memory; otherwise try a different action.`
-            : '';
+          if (preview.progress !== before) {
+            stalled = 0;
+            feedback = '';
+            rejected.length = 0;
+          } else
+            feedback = ` ${tool}: ${tool === 'search_memory' ? 'cached search, no new evidence' : 'unchanged preview'}.${noProgress()} If the task is satisfied call finish_memory; otherwise try a different action.`;
         } catch (error) {
           signal.throwIfAborted();
           const invalidTool =
@@ -124,10 +128,9 @@ export class MemoryDreaming {
           const failure = invalidTool ? new MemoryPatchError('MEMORY_PATCH_RESPONSE') : error;
           if (failure instanceof MemoryExtractionError || failure instanceof MemoryPatchError) {
             consecutiveRejections++;
-            unchanged = 0;
             rejected.push(failure.code);
             if (rejected.length > 4) rejected.shift();
-            feedback = ` Last action rejected: ${failure.feedback} Recent rejections: ${rejected.join(', ')}.${consecutiveRejections > 1 ? ` ${consecutiveRejections} consecutive rejections. Isolate the failing operation and use the latest draft or search hits.` : ''} Change the failed approach; the rejected action made no changes.`;
+            feedback = ` Last action rejected: ${tool} ${failure.feedback}${noProgress()} Recent rejections: ${rejected.join(', ')}.${consecutiveRejections > 1 ? ` ${consecutiveRejections} consecutive rejections.` : ''} Change the failed approach; the rejected action made no changes.`;
           } else if (!(await recoverModelStream(error, { attempts: attempts++ }, signal)))
             throw error;
           progress?.(

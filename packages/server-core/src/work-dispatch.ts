@@ -23,10 +23,20 @@ const accepted = z.object({
 });
 const created = z.object({ agentId: id, start: receipt.extend({ clientMessageId: z.string() }) });
 
+/** Check the original input before either auditing acceptance or binding a watch. */
+export function confirmedStart(raw: unknown, clientMessageId: unknown) {
+  const parsed = created.safeParse(raw);
+  if (!parsed.success || parsed.data.start.clientMessageId !== clientMessageId)
+    throw Error('MESSAGE_INPUT_NOT_CONFIRMED');
+  return parsed.data;
+}
+
 /** Decorate one prepared Network dispatch. A lost or malformed reply cannot prove rejection. */
 export async function dispatchWithReceipt(
   { command, origin, wake }: ReceiptRequest,
-  dispatch: (binding?: DelegatedWork['binding']) => Promise<unknown>
+  dispatch: (
+    binding?: DelegatedWork['binding']
+  ) => Promise<{ result: unknown; started: ReturnType<typeof confirmedStart> | undefined }>
 ) {
   const { workspaceId, nodeId, clientMessageId } = command;
   const target = {
@@ -39,9 +49,9 @@ export async function dispatchWithReceipt(
   const binding = command.wake ? await wake.register(nodeId, target) : undefined;
   if (binding && !binding.created)
     return { clientMessageId, ...watchReceipt(binding), duplicate: true };
-  let raw: unknown;
+  let response: Awaited<ReturnType<typeof dispatch>>;
   try {
-    raw = await dispatch(
+    response = await dispatch(
       binding ? { notifyId: binding.notifyId, expiresAt: binding.expiresAt } : undefined
     );
   } catch (error) {
@@ -55,13 +65,11 @@ export async function dispatchWithReceipt(
   let sessionId: string;
   let result: z.infer<typeof receipt>;
   if (command.action === 'start') {
-    const parsed = created.safeParse(raw);
-    if (!parsed.success || parsed.data.start.clientMessageId !== clientMessageId)
-      throw Error('MESSAGE_INPUT_NOT_CONFIRMED');
-    sessionId = parsed.data.agentId;
-    result = receipt.parse(parsed.data.start);
+    if (!response.started) throw Error('MESSAGE_INPUT_NOT_CONFIRMED');
+    sessionId = response.started.agentId;
+    result = response.started.start;
   } else {
-    const parsed = accepted.safeParse(raw);
+    const parsed = accepted.safeParse(response.result);
     if (!parsed.success || parsed.data.agentId !== command.sessionId)
       throw Error('MESSAGE_INPUT_NOT_CONFIRMED');
     sessionId = command.sessionId;

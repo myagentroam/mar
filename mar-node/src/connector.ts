@@ -1509,6 +1509,7 @@ export class NodeConnector {
       emitTurn: (turn) => this.emitConversationTurn(turn)
     });
     this.sessionLifecycleService = new SessionLifecycleService({
+      workSignals: this.workSignals,
       parentCleared: (session) => {
         this.recentRunProjectionService.clearSessionParent(session.workspaceId, session.id);
         const change: SessionGroupChanged = {

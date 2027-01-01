@@ -96,21 +96,7 @@ const props = defineProps<{
 }>();
 const navigateSession: OpenSessionReference = async (target, pane) => {
   try {
-    const workspace = props.page.selection.workspaceTarget;
-    if (workspace?.nodeId !== target.nodeId || workspace.workspaceId !== target.workspaceId)
-      throw new ApiError('SESSION_WORKSPACE_MISMATCH', 'The reference is not in this workspace.');
-    const anchor =
-      target.messageRef !== undefined
-        ? { messageRef: target.messageRef }
-        : target.segmentId !== undefined
-          ? { segmentId: target.segmentId, itemId: target.itemId }
-          : undefined;
-    await props.page.selection.openSession(target.sessionId, {
-      pane,
-      // Use the scoped Main opening path, not generic selection that can switch Workspaces.
-      ...(pane === 'main' ? { markReadAfterOpen: true } : {}),
-      ...(anchor === undefined ? {} : { message: { anchor } })
-    });
+    await props.page.selection.openReference(target, pane);
   } catch (failure) {
     const summary =
       errorCode(failure) === 'SESSION_HISTORY_ANCHOR_NOT_FOUND'

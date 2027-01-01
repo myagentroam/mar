@@ -10,6 +10,7 @@ export const PREPARED_MARCTL_CREDENTIAL = Symbol('prepared-marctl-credential');
 const executionReadOperations = new Set([
   'agent.network',
   'session.cli.context',
+  'session.work.receipt',
   'session.get',
   'session.list',
   'session.graph',

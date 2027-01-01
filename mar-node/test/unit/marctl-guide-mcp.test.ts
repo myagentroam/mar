@@ -103,17 +103,19 @@ it('publishes paired full MCP and Workspace Host guidance without credentials', 
     for (const guidance of [await skill.load(), marctlInstructions]) {
       expect(guidance).toContain('marctl agents history <id>');
       expect(guidance).toContain('--queue --wake');
-      expect(guidance).toContain('history S --node N --workspace W --input ID');
+      expect(guidance).toContain('recovery argv');
       expect(guidance).toContain('marctl agents search <query> [--session <id> | --all]');
-      expect(guidance).toContain('```mar-session\n{"title":"Release checklist"');
-      const example = /```mar-session\n([^\n]+)\n```/u.exec(guidance)?.[1];
-      expect(JSON.parse(example!)).toMatchObject({
-        messageRef: 'opaque-ref',
-        excerpt: expect.any(String),
-        timestamp: expect.any(Number)
-      });
-      expect(guidance).toContain('for a legacy hit copy both segmentId and itemId instead');
-      expect(guidance).toContain('printenv MAR_CTL_NODE_ID MAR_CTL_WORKSPACE_ID');
+      for (const term of [
+        '--cite N',
+        '--cite session',
+        '--cite anchor',
+        'mar-session',
+        '--excerpt',
+        'safe to share',
+        'legacy anchors',
+        'do not resend'
+      ])
+        expect(guidance).toContain(term);
       expect(guidance).toContain('agents view returns state, Goal and recent activity only');
       expect(guidance).toContain('schedule list [--current | --session <session-id>]');
       expect(guidance).toContain('no need to look up its ID or list tasks first');
@@ -139,7 +141,7 @@ it('publishes paired full MCP and Workspace Host guidance without credentials', 
       expect(guidance).not.toContain('--cron');
     }
     expect(await skill.load()).toContain(
-      'If message delivery is uncertain, inspect Session history; do not resend.'
+      'inspect Session history; do not resend, change IDs or switch targets.'
     );
     expect(client.getServerVersion()?.name).toBe('mar_cli');
     const { tools } = await client.listTools();

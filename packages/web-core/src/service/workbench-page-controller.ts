@@ -129,7 +129,10 @@ import {
 import { createWorkspaceFileWorkbenchController } from './workspace-file-workbench-controller.js';
 import { createWorkspaceFileAccessService } from './workspace-file-access-service.js';
 import { filePreviewErrorMessage } from '../util/error-presentation.js';
-import { createWorkbenchSessionSelection } from './workbench-session-selection-service.js';
+import {
+  createSessionReferenceOpener,
+  createWorkbenchSessionSelection
+} from './workbench-session-selection-service.js';
 import { createSessionDraftService } from './session-draft-service.js';
 import { automationClient } from './automation-client.js';
 import { createAutomationSessionIndicators } from './automation-session-indicators.js';
@@ -2975,6 +2978,19 @@ export function createWorkbenchPageController<
       },
       selectedSessionId,
       openSessionFromList,
+      openReference: createSessionReferenceOpener({
+        selection: workbenchSessionSelectionService,
+        workspace: workspaceTarget,
+        lookup: lookupSession,
+        visible: () => view.value === 'nodes',
+        activate: (target, aside) =>
+          workbenchWorkspaceSelectionService.select(
+            target,
+            aside ? 'behind-aside' : false,
+            'front',
+            true
+          )
+      }),
       openSession,
       openSessionGroupTarget,
       openNewSessionComposer,

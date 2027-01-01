@@ -17,6 +17,11 @@
     "access": "public"
   },
   "exports": {
+    "./session-reference": {
+      "development": "./src/session-reference.ts",
+      "types": "./dist/session-reference.d.ts",
+      "import": "./dist/session-reference.js"
+    },
     "./work-input": {
       "development": "./src/work-input.ts",
       "types": "./dist/work-input.d.ts",

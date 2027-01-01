@@ -323,6 +323,26 @@ export const personalAgentHistoryPageSchema = z.object({
   pruned: z.literal(true).optional(),
   deferredOlderHistory: z.boolean().optional()
 });
+const retainedTurnStatus = z.enum([
+  'PREPARING',
+  'RUNNING',
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELLED',
+  'INTERRUPTED',
+  'LOST'
+]);
+// Admission can be known even when the exact turn is no longer retained.
+export const workStartReceiptSchema = z.union([
+  z.object({ status: z.literal('UNKNOWN'), accepted: z.undefined().optional() }),
+  z.object({
+    accepted: z.literal(true),
+    sessionId: id,
+    status: z.union([z.literal('UNKNOWN'), z.literal('QUEUED'), retainedTurnStatus]),
+    turnId: id.optional(),
+    edited: z.literal(true).optional()
+  })
+]);
 const turnAddress = { view: z.literal('turn'), workspaceId: id, sessionId: id };
 export const personalAgentTurnSchema = z.union([
   z.object({
@@ -334,15 +354,7 @@ export const personalAgentTurnSchema = z.union([
   z.object({ ...turnAddress, status: z.literal('QUEUED'), clientMessageId: clientMessageIdSchema }),
   z.object({
     ...turnAddress,
-    status: z.enum([
-      'PREPARING',
-      'RUNNING',
-      'SUCCEEDED',
-      'FAILED',
-      'CANCELLED',
-      'INTERRUPTED',
-      'LOST'
-    ]),
+    status: retainedTurnStatus,
     turnId: id,
     clientMessageId: clientMessageIdSchema.optional(),
     edited: z.literal(true).optional(),
@@ -371,6 +383,7 @@ export function personalAgentReadOnly(command: PersonalAgentCommand) {
       [
         'history',
         'history.window',
+        'history.start',
         'search',
         'goal.get',
         'prompt.get',

@@ -23,8 +23,13 @@ export const historyUsage = `  {program} approval decide <id> --run <run-id> --a
   {program} goal get|clear <id> [--json]
   {program} goal set <id> (-m <text> | --message-file <file|->) [--json]
   {program} current | show [<id>] | graph [<id>]
-  {program} history [<id>] [--cursor <cursor>] [--limit <1..100>] [--json]
-  {program} search [--session <id> | --all] [--limit <1..100>] [--json]
+  {program} history --node N --workspace W --runner NAME --input ID
+  {program} history <id> --node N --workspace W (--input ID | --turn T)
+  {program} history [<id>] [--cursor <cursor>] [--limit <1..100>]
+    [--cite session|N] [--json]
+  {program} search [--session <id> | --all] [--limit <1..100>]
+    [--cite N [--excerpt]] [--json]
     [--] <query>
   {program} history [<id>]
-    (--message-ref <ref> | --segment-id <id> --item-id <id>) [--json]`;
+    (--message-ref <ref> | --segment-id <id> --item-id <id>)
+    [--cite anchor] [--json]`;

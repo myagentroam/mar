@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  workStartReceiptSchema,
   marctlHistorySearchInputSchema,
   marctlHistorySearchPageSchema,
   marctlHistoryQuerySchema,
@@ -9,6 +10,16 @@ import {
 } from '@myagentroam/protocol';
 import type { MarctlCredentialSource } from './marctl-user-credentials.js';
 
+export const historyPageFields = {
+  cursor: z.string().max(4096).optional(),
+  limit: z.number().int().min(1).max(100).optional()
+};
+export const historyPageCommandSchema = z.strictObject({
+  action: z.literal('history'),
+  sessionId: z.string().min(1).max(512),
+  ...historyPageFields,
+  cite: z.number().int().positive().optional()
+});
 export const historySearchCommandSchema = z.strictObject({
   action: z.literal('search'),
   query: marctlHistoryQuerySchema,
@@ -25,7 +36,11 @@ export const historySearchCommandSchema = z.strictObject({
 export const historyWindowCommandSchema = z
   .object(sessionHistoryWindowInputSchema.shape)
   .omit({ workspaceId: true, cursor: true })
-  .extend({ action: z.literal('history.window'), query: marctlHistoryQuerySchema.optional() })
+  .extend({
+    action: z.literal('history.window'),
+    cite: z.literal(true).optional(),
+    query: marctlHistoryQuerySchema.optional()
+  })
   .strict();
 
 type HistoryRelay = (
@@ -33,6 +48,47 @@ type HistoryRelay = (
   data: Record<string, unknown>,
   timeoutMs: number
 ) => Promise<unknown>;
+
+export function readStartReceipt(raw: unknown, clientMessageId: string) {
+  return { ...projection(workStartReceiptSchema, raw), clientMessageId };
+}
+
+const citationSchema = z.object({
+  title: z.string().max(256),
+  segmentId: z.string().min(1).max(256),
+  itemId: z.string().min(1).max(128),
+  queryMatched: z.boolean().optional(),
+  timestamp: z.number().int().nonnegative().nullable()
+});
+// Never fall back to a raw page from an older Node. Only the selected public anchor may pass.
+export async function relayHistoryCitation(
+  body: z.infer<typeof historyWindowCommandSchema> | z.infer<typeof historyPageCommandSchema>,
+  call: HistoryRelay
+) {
+  const { action, ...request } = body;
+  const result =
+    action === 'history'
+      ? await call(
+          'session.turns.list',
+          { ...request, unit: 'SEGMENT', limit: body.limit ?? 10 },
+          30000
+        )
+      : await call('session.history.window', { ...request, view: 'marctl' }, 30000);
+  const hit = projection(citationSchema, result);
+  if (
+    body.action === 'history.window' &&
+    body.query !== undefined &&
+    hit.queryMatched === undefined
+  )
+    throw Error('NODE_RESPONSE_INVALID');
+  if (
+    body.action === 'history.window' &&
+    body.segmentId !== undefined &&
+    (body.segmentId !== hit.segmentId || body.itemId !== hit.itemId)
+  )
+    throw Error('NODE_RESPONSE_INVALID');
+  return hit;
+}
 
 /** Map CLI history requests to the Node projections after the session route authorizes the caller. */
 export async function relayHistorySearch(

@@ -190,6 +190,7 @@ export function agentNetworkExecutionCommand(input: {
           requestUserId: data.__requestUserId,
           secretEnvironment: environment,
           runnerConfiguration: {
+            ...(data.__startSource ? { __startSource: data.__startSource } : {}),
             ...(data.__delegatedWork ? { __delegatedWork: data.__delegatedWork } : {}),
             marAgentModel: data.marAgentModel,
             marAgentModels: data.marAgentModels,

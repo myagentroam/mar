@@ -1,5 +1,6 @@
 import { clientMessageIdSchema, runnerNameSchema } from './work-input.js';
 export * from './work-input.js';
+export * from './session-reference.js';
 import { wireInteger, utcTimestamp, wireUrl } from './wire-values.js';
 import { miniAppPaletteSchema } from './mini-apps.js';
 import { miniAppsApiVersion } from './mini-app-commands.js';
@@ -4864,6 +4865,7 @@ export const workbenchNodeOperationSchema = z.enum([
   'session.unwatch',
   'session.metadata.update',
   'session.work.subscribe',
+  'session.work.receipt',
   'session.cli.context',
   'session.graph',
   'session.goal.get',

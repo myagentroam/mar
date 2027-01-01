@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ref } from 'vue';
+import { createSessionReferenceOpener } from '../../src/service/workbench-session-selection-service.js';
 import { parseSessionReference } from '../../src/util/session-reference.js';
 
 const target = {
@@ -69,4 +71,75 @@ describe('session reference source', () => {
     expect(parseSessionReference('not JSON')).toBeUndefined();
     expect(parseSessionReference(JSON.stringify([target]))).toBeUndefined();
   });
+});
+
+it('round-trips generated cards without splitting emoji or carrying extra fields', async () => {
+  const { sessionReference } = await import('@myagentroam/protocol');
+  const { title, ...address } = target;
+  const anchored = { ...address, messageRef: 'ref', secret: 'hidden' };
+  const card = sessionReference(anchored, title, 123, 'a'.repeat(419) + '🚀 more');
+  expect(parseSessionReference(JSON.stringify(card))).toEqual({
+    title,
+    target: { ...address, messageRef: 'ref' },
+    timestamp: 123,
+    excerpt: 'a'.repeat(419)
+  });
+});
+
+it('never switches workspaces on denied, mismatched or superseded lookups', async () => {
+  let revision = 0;
+  const workspace = ref({ nodeId: 'local', workspaceId: 'current' });
+  const activate = vi.fn(),
+    openSession = vi.fn(),
+    lookup = vi
+      .fn()
+      .mockRejectedValueOnce(Error('denied'))
+      .mockResolvedValueOnce({ id: target.sessionId, workspaceId: 'other' })
+      .mockResolvedValueOnce({ id: target.sessionId, workspaceId: target.workspaceId });
+  const open = createSessionReferenceOpener({
+    workspace,
+    activate,
+    lookup,
+    visible: () => true,
+    selection: {
+      invalidateNavigation: () => {
+        revision++;
+      },
+      currentNavigationRevision: () => revision,
+      openSession
+    }
+  });
+  await expect(open(target, 'aside')).rejects.toThrow('denied');
+  await expect(open(target, 'main')).rejects.toMatchObject({ code: 'SESSION_WORKSPACE_MISMATCH' });
+  const pending = open(target, 'aside');
+  revision++;
+  await pending;
+  expect(activate).not.toHaveBeenCalled();
+  expect(openSession).not.toHaveBeenCalled();
+});
+
+it('does not reopen a stale reference after a newer navigation during activation', async () => {
+  let revision = 0;
+  const workspace = ref({ nodeId: 'local', workspaceId: 'current' });
+  const openSession = vi.fn();
+  const open = createSessionReferenceOpener({
+    workspace,
+    activate: async (address) => {
+      workspace.value = address;
+      await Promise.resolve();
+      revision++;
+      return true;
+    },
+    lookup: vi.fn().mockResolvedValue({ id: target.sessionId, workspaceId: target.workspaceId }),
+    visible: () => true,
+    selection: {
+      invalidateNavigation: () => {
+        revision++;
+      },
+      currentNavigationRevision: () => revision,
+      openSession
+    }
+  });
+  await open(target, 'main');
+  expect(openSession).not.toHaveBeenCalled();
 });

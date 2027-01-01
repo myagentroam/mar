@@ -90,6 +90,16 @@ it('accepts queue provenance extensions without forwarding unrecognized data', (
   ).toBe(false);
 });
 
+it('projects only valid prepared start sources', () => {
+  const startSource = 'a'.repeat(64);
+  expect(preparedExecutionSchema.parse({ dispatchHints: { startSource, future: true } })).toEqual({
+    dispatchHints: { startSource }
+  });
+  expect(
+    preparedExecutionSchema.safeParse({ dispatchHints: { startSource: 'invalid' } }).success
+  ).toBe(false);
+});
+
 it('validates the hosted owner probe only as a trusted dispatch hint', () => {
   const dispatchHints = { conversationOwnerProbe: true };
   expect(

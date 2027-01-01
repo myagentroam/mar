@@ -881,14 +881,12 @@ describe('MAR Agent hosted conversation runtime', () => {
                 expect(context).toContain('marctl computer HOST .');
                 expect(context).toContain('marctl agents schedule list --node N --workspace W');
                 expect(context).toContain(
-                  'marctl agents send S --node N --workspace W --queue --wake --client-message-id ID'
+                  'marctl agents send S --node N --workspace W --queue --wake -m'
                 );
                 expect(context).toContain(
                   'activeTurnId` from `marctl agents view S --node N --workspace W'
                 );
-                expect(context).toContain(
-                  'marctl agents history S --node N --workspace W --input ID'
-                );
+                expect(context).toContain('use the returned recovery arguments');
                 expect(context).toContain('--steer');
                 expect(context).toContain('Acceptance is not completion');
                 expect(context).toContain('interrupt and replace');

@@ -122,7 +122,8 @@ export function createWorkbenchWorkspaceSelectionService(
   async function select(
     target: WorkspaceTarget,
     restoreSession: WorkspaceSessionRestoration = true,
-    placement: TabPlacement = 'preserve'
+    placement: TabPlacement = 'preserve',
+    waitForReady = false
   ): Promise<boolean> {
     const host = options.host(target.nodeId);
     if (host === undefined) {
@@ -172,12 +173,12 @@ export function createWorkbenchWorkspaceSelectionService(
       options.setSelectedSessionId(undefined);
       options.clearContent();
       options.selectManifestNode();
-      return true;
+      return !waitForReady;
     }
 
     options.selectManifestNode(target.nodeId);
     const restoreView = switching || !options.isCacheActive(target.nodeId, target.workspaceId);
-    if (!host.connected && !restoreView) return true;
+    if (!host.connected && !restoreView) return !waitForReady;
     const cache = options.viewCache(target.nodeId, target.workspaceId);
     if (restoreView) {
       options.activateCache(target.nodeId, target.workspaceId);
@@ -214,7 +215,7 @@ export function createWorkbenchWorkspaceSelectionService(
         }
       }
     }
-    if (!host.connected) return true;
+    if (!host.connected) return !waitForReady;
     if (restoreView && (cache.files !== undefined || cache.git !== undefined))
       options.refreshVisibleTool(target.nodeId, target.workspaceId);
     if (workspace !== undefined) void options.startWatch(target.workspaceId);
@@ -222,7 +223,10 @@ export function createWorkbenchWorkspaceSelectionService(
       void options.loadProfiles(target.nodeId);
     options.refreshTransport(target.nodeId);
     loading.value = true;
-    void refresh(selected, current, workspace === undefined);
+    const ready = refresh(selected, current, workspace === undefined);
+    // Anchored navigation needs the target manifest and catalog before opening a pane.
+    if (waitForReady) return (await ready) === true && current();
+    void ready;
     return true;
   }
 
@@ -230,7 +234,7 @@ export function createWorkbenchWorkspaceSelectionService(
     target: WorkspaceTarget,
     current: () => boolean,
     startWatch: boolean
-  ): Promise<void> {
+  ): Promise<true | undefined> {
     // One activation owns feedback for both independent metadata reads.
     const manifest = options.refreshManifest(target.nodeId).then(
       () => undefined,
@@ -259,6 +263,7 @@ export function createWorkbenchWorkspaceSelectionService(
       const failure = await manifest;
       if (!current()) return;
       if (failure !== undefined) throw failure.error;
+      return true;
     } catch (error) {
       if (!current()) return;
       if (errorCode(error) === 'NETWORK_UNAVAILABLE' && options.isNetworkUnavailable()) return;

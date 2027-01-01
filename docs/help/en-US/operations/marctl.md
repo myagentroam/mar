@@ -1,6 +1,6 @@
 ---
 title: Manage Nodes with marctl
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 ---
 
 # Manage Nodes with marctl
@@ -30,6 +30,8 @@ The targeted list defaults to active Sessions. Add `--all` to include idle Sessi
 marctl agents send S --node N --workspace W --queue --wake --client-message-id ID -m "Check the build results"
 marctl agents history S --node N --workspace W --input ID
 ```
+
+**No confirmation after a cross-Workspace write?** Use the returned `recovery` arguments from the same account and source. For a missing `start` receipt, run `marctl agents history --node N --workspace W --runner NAME --input ID` with the original `--runner` value and `clientMessageId`. This also works with `--wake`. For `send`, use the Session ID as shown above. `accepted: true` confirms acceptance only. Check `status` for progress. `edited: true` means the input changed. `UNKNOWN` means the result is still uncertain, for example after a Node restart. Check the original work or ask the recipient; do not resend, change IDs or switch targets.
 
 Acceptance is not completion. To follow work already in progress, run `marctl agents view S --node N --workspace W`. If the top-level `activeTurnId` is `null`, there is no current turn to watch. Otherwise, replace `T` with that value in `marctl subscribe --node N --workspace W --session S --turn T`. Only `bound: true` confirms a watch. If the turn has already ended, read the returned result or run `marctl agents history S --node N --workspace W --turn T` with the original turn ID, not a newer one.
 
@@ -121,7 +123,7 @@ Open a hit using its `sessionId` and `messageRef`. If the hit contains `segmentI
 
 An anchored read returns at most 4,000 UTF-16 code units per message. To view context near a match in a long message, pass the original search term with `--query`. `queryMatched: false` means the current text did not contain it, so the result starts at the beginning. `truncated` means some message text is still omitted.
 
-In a workbench Agent reply, use a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards) to link a hit. Use its `title`, `sessionId`, and message anchor along with `MAR_CTL_NODE_ID` and `MAR_CTL_WORKSPACE_ID` from the authorized environment. If safe to share, join `snippet.before`, `snippet.match`, and `snippet.after` in order as the `excerpt`, and copy the `timestamp` as-is if known. Select the Session title on the card to open the hit in Aside within the current Workspace.
+To link evidence in a Workspace reply, run `marctl agents search 'Node Connection' --all --cite 1 --json`. Place the returned `reference` object in a [`mar-session` reference card](../workbench/conversation.md#session-reference-cards). `--cite 1` selects the first hit in this search, or the first public message on a history page. Check the selection: results can move. If `reference` is `null`, check `available` for the number of hits returned. When `partial` is `true`, the search was incomplete and the message may still exist. For an exact message, use `--cite anchor` with either anchor format above. Add `--query` to check the original message. If `queryMatched` is `false`, reread the message before citing it. For the Session alone use `marctl agents history S --cite session`. Add `--node N --workspace W` for a different Workspace. No excerpt is attached by default. Add `--excerpt` to a search only if it is safe to retain the snippet in the reply.
 
 ## Automations
 

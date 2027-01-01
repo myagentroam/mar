@@ -38,10 +38,13 @@ const extractionHints = {
     'Use each existing candidate number at most once in its own group, for either rewrite or retirement.'
 };
 export class MemoryExtractionError extends Error {
-  constructor(readonly code: keyof typeof extractionHints) {
+  constructor(
+    readonly code: keyof typeof extractionHints,
+    readonly facts?: Record<string, string | number>
+  ) {
     super(code);
   }
   get feedback() {
-    return `${this.code}: ${extractionHints[this.code]}`;
+    return `${this.code}: ${extractionHints[this.code]}${this.facts ? ` ${JSON.stringify(this.facts)}` : ''}`;
   }
 }

@@ -141,39 +141,63 @@ function evidenceRange(
 }
 
 /** Resolve model-local indices against immutable input; no database IDs come from the model. */
-export function resolveCueEdit(value: unknown, batch: MemoryDreamBatch) {
+export function resolveCueEdit(
+  value: unknown,
+  batch: MemoryDreamBatch,
+  scope: 'personal' | 'project' = 'personal'
+) {
   const parsed = dreamResult.safeParse(value);
-  if (!parsed.success) throw new MemoryExtractionError('MEMORY_EXTRACT_SCHEMA');
+  if (!parsed.success) {
+    const [group, index] = parsed.error.issues[0]!.path;
+    throw new MemoryExtractionError('MEMORY_EXTRACT_SCHEMA', {
+      scope,
+      group: group === 'cues' || group === 'retire' ? group : 'input',
+      ...(typeof index === 'number' ? { position: index + 1 } : {})
+    });
+  }
   const result = parsed.data;
   const seen = new Set<number>();
-  function existing(i: number) {
+  function existing(i: number, operation: string, position: number) {
     const cue = batch.candidates[i - 1];
-    if (!cue || seen.has(i)) throw new MemoryExtractionError('MEMORY_EXTRACT_CANDIDATE');
+    if (!cue || seen.has(i))
+      throw new MemoryExtractionError('MEMORY_EXTRACT_CANDIDATE', {
+        scope,
+        operation,
+        position,
+        target: i,
+        reason: cue ? 'duplicate' : 'not_found'
+      });
     seen.add(i);
     return cue;
   }
-  const retire = result.retire.map((i) => existing(i).id);
+  const retire = result.retire.map((i, index) => existing(i, 'retire', index + 1).id);
   const update: MemoryCueChanges['update'] = [];
   const create: MemoryCueChanges['create'] = [];
   const accepted: typeof result.cues = [];
   const slots = batch.remaining + retire.length;
-  for (const cue of result.cues) {
+  let skipped = 0;
+  for (const [index, cue] of result.cues.entries()) {
+    const position = index + 1;
     const { content, keywords } = cue;
     if ('candidate' in cue) {
-      update.push({ ...existing(cue.candidate), content, keywords });
+      update.push({ ...existing(cue.candidate, 'rewrite', position), content, keywords });
       accepted.push(cue);
       continue;
     }
     const messages = [...new Set(cue.messages)];
     const refs = messages.map((i) => {
       const msg = batch.messages[i - 1];
-      if (!msg) throw new MemoryExtractionError('MEMORY_EXTRACT_MESSAGE');
+      if (!msg)
+        throw new MemoryExtractionError('MEMORY_EXTRACT_MESSAGE', { scope, position, target: i });
       return msg;
     });
     const user = refs.find((msg) => msg.role === 'user');
-    if (!user) throw new MemoryExtractionError('MEMORY_EXTRACT_EVIDENCE');
+    if (!user) throw new MemoryExtractionError('MEMORY_EXTRACT_EVIDENCE', { scope, position });
     // Keep local references for the model and durable references for settlement.
-    if (create.length >= slots) continue;
+    if (create.length >= slots) {
+      skipped++;
+      continue;
+    }
     accepted.push({ ...cue, messages });
     // Keep the ID-only request for complete short messages, including on older Nodes.
     const byMessage = Map.groupBy(refs, (msg) => msg.id);
@@ -207,6 +231,10 @@ export function resolveCueEdit(value: unknown, batch: MemoryDreamBatch) {
   return {
     requested: result.cues.length,
     change: { create, update, retire },
-    preview: { cues: accepted, retire: result.retire }
+    preview: {
+      cues: accepted,
+      retire: result.retire,
+      ...(skipped ? { skippedForCapacity: skipped } : {})
+    }
   };
 }

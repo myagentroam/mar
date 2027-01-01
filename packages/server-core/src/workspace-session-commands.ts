@@ -2,11 +2,17 @@ import { safeErrorCode } from './http-errors.js';
 import type { UserNodeAuthorization } from './node-access-contracts.js';
 import { SessionInputService, type SessionExecutionOrigin } from './session-input-service.js';
 import { prepareRunnerProfileContext } from './runner-profile-context.js';
-import { relayHistorySearch, relayHistoryWindow } from './marctl-history.js';
+import {
+  relayHistoryCitation,
+  readStartReceipt,
+  relayHistorySearch,
+  relayHistoryWindow
+} from './marctl-history.js';
 
 import {
   defaultModel,
   commandSchema,
+  startSource,
   SessionRejection,
   isManagedCommand,
   manageWorkspace,
@@ -41,6 +47,12 @@ export async function executeWorkspaceSession(
     scope,
     caller: { type: 'terminal' },
     explicit: true,
+    startSource: startSource(
+      origin.sourceNode,
+      origin.sourceWorkspace,
+      origin.conversationId,
+      origin.revision
+    ),
     channel: true,
     scheduled: false
   };
@@ -123,6 +135,21 @@ export async function executeSessionCommand(
       options.origin,
       options.receiptRequest
     );
+  }
+  if (body.action === 'history.start') {
+    if (!actor.startSource) throw new SessionRejection(400, 'MARCTL_SESSION_INPUT_INVALID');
+    const { runner, clientMessageId } = body;
+    const raw = await call(
+      'session.work.receipt',
+      { runner, clientMessageId },
+      undefined,
+      undefined,
+      { dispatchHints: { startSource: actor.startSource } }
+    );
+    return readStartReceipt(raw, clientMessageId);
+  }
+  if ((body.action === 'history' || body.action === 'history.window') && body.cite) {
+    return relayHistoryCitation(body, call);
   }
   if (body.action === 'search')
     return relayHistorySearch(

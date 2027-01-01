@@ -595,6 +595,41 @@ it('uses the trusted work channel and never replays a missing start receipt or d
     })
   );
   expect(cancel).not.toHaveBeenCalled();
+  const startSource = network.mock.calls[0]![3].preparedExecution.dispatchHints.startSource;
+  expect(startSource).toMatch(/^[a-f0-9]{64}$/);
+  const query = {
+    ...source,
+    messageId: 'next',
+    command: {
+      action: 'session' as const,
+      nodeId: 'n',
+      workspaceId: 'w',
+      command: { action: 'history.start', runner: 'mar-agent', clientMessageId: 'key' }
+    }
+  };
+  directory.requestNode.mockResolvedValueOnce({
+    accepted: true,
+    sessionId: 's',
+    status: 'SUCCEEDED',
+    turnId: 't',
+    secret: 'internal'
+  });
+  await expect(service.invoke('host', query)).resolves.toEqual({
+    clientMessageId: 'key',
+    accepted: true,
+    sessionId: 's',
+    status: 'SUCCEEDED',
+    turnId: 't'
+  });
+  expect(directory.requestNode).toHaveBeenLastCalledWith(
+    'n',
+    'session.work.receipt',
+    expect.objectContaining({ clientMessageId: 'key' }),
+    expect.objectContaining({ preparedExecution: { dispatchHints: { startSource } } })
+  );
+  directory.canUseWorkspace.mockResolvedValueOnce(false);
+  await expect(service.invoke('host', query)).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+  expect(network).toHaveBeenCalledOnce();
 });
 
 it('denies scheduled writes and remote capabilities', async () => {

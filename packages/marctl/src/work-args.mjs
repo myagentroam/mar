@@ -40,7 +40,9 @@ marctl agents list --node ID --workspace ID --all [--query NAME] [--limit 1-20] 
 marctl agents list --all [--query TEXT] [--limit 1-20]
 marctl agents view --node ID --workspace ID --session ID [--questions]
 marctl agents question answer --node ID --workspace ID --session ID --run ID --question ID (-m TEXT | --message-file PATH | --stdin)
-marctl agents search TEXT --node ID --workspace ID (--session ID | --all)
+marctl agents search TEXT --node ID --workspace ID (--session ID | --all) [--cite N [--excerpt]]
+marctl agents history --node ID --workspace ID --runner NAME --input CLIENT_MESSAGE_ID
+marctl agents history SESSION --node ID --workspace ID [--cite session|N | (--message-ref REF | --segment-id SEG --item-id ITEM) --cite anchor]
 marctl agents history --node ID --workspace ID --session ID [--cursor CURSOR | --message-ref REF | --turn ID | --input CLIENT_MESSAGE_ID]
 marctl agents approval show --node ID --workspace ID --session ID --run ID --approval ID
 marctl agents approval decide --node ID --workspace ID --session ID --run ID --approval ID --decision approve|reject
@@ -92,7 +94,7 @@ export function workHelp(args, currentWorkspace = false) {
     );
   if (path === 'agents history')
     tips.push(
-      'Choose one exact selector (--input, --turn, --message-ref) or page with --cursor and --limit. Never substitute the latest reply for a missing result.'
+      'Use --runner and --input for a lost start receipt. UNKNOWN is not rejection. Use --cite N for the Nth public message (from 1). Choose one exact selector (--input, --turn, --message-ref) or page with --cursor and --limit. Never substitute the latest reply for a missing result.'
     );
   if (!path || path === 'agents')
     tips.push(
@@ -108,7 +110,7 @@ export function workHelp(args, currentWorkspace = false) {
     );
   if (['agents start', 'agents send'].includes(path))
     tips.push(
-      'Choose a unique --client-message-id before dispatch. Acceptance is not completion. If uncertain, check history --input; do not resend.'
+      'Each dispatch gets a fresh ID by default. Acceptance is not completion. If uncertain, use recovery arguments; do not resend.'
     );
   if (path === 'agents wait')
     tips.push('Use --timeout 0ms for a snapshot. Waiting does not subscribe to later results.');

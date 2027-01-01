@@ -10,6 +10,7 @@ import { SessionInputService } from './session-input-service.js';
 import { listWorkResources, type WorkDirectory } from './work-directory.js';
 import {
   commandSchema,
+  startSource,
   explicitTarget,
   SessionRejection,
   isManagedCommand,
@@ -156,6 +157,7 @@ export function registerMarctlSessionRoutes(input: HttpDependencies) {
                 'network',
                 'history',
                 'history.window',
+                'history.start',
                 'search',
                 'goal.get',
                 'goal.clear',
@@ -181,7 +183,24 @@ export function registerMarctlSessionRoutes(input: HttpDependencies) {
           )
             return sendError(reply, 403, 'RESOURCE_ACCESS_DENIED');
         }
-        const actor = { user, explicit, scope, caller, scheduled, channel };
+        const actor = {
+          user,
+          explicit,
+          scope,
+          caller,
+          scheduled,
+          channel,
+          ...(explicit
+            ? {
+                startSource: startSource(
+                  source.nodeId,
+                  source.workspaceId,
+                  caller.type === 'execution' ? caller.sessionId : undefined,
+                  1
+                )
+              }
+            : {})
+        };
         const body = command.data;
         if (
           !explicit &&

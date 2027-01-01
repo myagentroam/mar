@@ -25,6 +25,7 @@ import {
 } from '@myagentroam/protocol';
 import type { ConversationHistoryPage } from './runner-native-session-parsers.js';
 import {
+  historyCitation,
   projectMarctlHistoryWindow,
   projectPersonalAgentHistoryPage,
   type SessionHistoryQueryService
@@ -271,6 +272,8 @@ export class SessionQueryService {
     );
     if (input.unit === 'SEGMENT') {
       const result = await this.options.segments(session, page);
+      if (typeof input.cite === 'number' && input.__marctlCaller !== undefined)
+        return historyCitation(session, result.segments, input.cite);
       return input.__personalAgentRevision !== undefined
         ? projectPersonalAgentHistoryPage(session, result)
         : result;
@@ -382,11 +385,11 @@ export class SessionQueryService {
     if (!marctl) return window;
     const { segmentId, itemId } = parsed.data;
     // A native Segment/Item pair has already been verified by the canonical window reader.
-    return projectMarctlHistoryWindow(
-      window,
-      segmentId !== undefined && itemId !== undefined ? { segmentId, itemId } : window.anchor,
-      query?.data
-    );
+    const anchor =
+      segmentId !== undefined && itemId !== undefined ? { segmentId, itemId } : window.anchor;
+    if (input.cite === true && anchor)
+      return historyCitation(session, window.segments, anchor, query?.data);
+    return projectMarctlHistoryWindow(window, anchor, query?.data);
   }
 
   private events(input: Record<string, unknown>): unknown {

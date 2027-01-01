@@ -643,6 +643,84 @@ for (const viewport of ['mobile', 'narrow desktop', 'desktop'] as const) {
   });
 }
 
+test('A remote reference switches to the verified workspace and opens the exact Aside message', async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const remote = {
+    id: 'remote-session',
+    workspaceId: 'workspace-2',
+    runner: 'codex',
+    runnerTitle: 'Remote evidence',
+    externalSessionId: 'remote-session',
+    nativeControl: 'EXTERNAL',
+    activity: 'IDLE',
+    control: { level: 'MANAGED', capabilities: ['history.read'] }
+  };
+  const card = {
+    nodeId: 'node-1',
+    workspaceId: remote.workspaceId,
+    sessionId: remote.id,
+    title: 'Remote evidence',
+    messageRef: 'remote-ref'
+  };
+  await openWorkspace(page, {
+    twoSessions: true,
+    sessionAside: true,
+    latestReply: '```mar-session\n' + JSON.stringify(card) + '\n```'
+  });
+  await page.route('**/api/workspaces?nodeId=node-1', (route) =>
+    json(route, {
+      workspaces: [
+        { id: 'workspace-1', path: '/project', kind: 'DIRECTORY' },
+        { id: 'workspace-2', path: '/remote', kind: 'DIRECTORY' }
+      ]
+    })
+  );
+  await page.route(/\/api\/agent-sessions\/remote-session\?.*$/, (route) =>
+    json(route, { session: remote })
+  );
+  await page.route(/\/api\/agent-sessions\?nodeId=node-1&.*workspaceId=workspace-2.*/, (route) =>
+    json(route, { sessions: [remote], nextCursor: null })
+  );
+  const rows = (index: number) =>
+    segments(index, index).map((segment) => ({ ...segment, sessionId: remote.id }));
+  await page.route('**/api/agent-sessions/remote-session/watch**', (route) =>
+    route.request().method() === 'DELETE'
+      ? json(route, { released: true })
+      : fulfillMockSessionWatch(page, route, remote, {
+          kind: 'session-watch-snapshot',
+          sequence: 1,
+          session: remote,
+          runs: [],
+          queue: { version: 0, paused: false, items: [] },
+          context: null,
+          conversation: {
+            unit: 'SEGMENT',
+            snapshotSequence: 1,
+            nextCursor: null,
+            segments: rows(17)
+          }
+        })
+  );
+  await page.route('**/api/agent-sessions/remote-session/history/window?**', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('workspaceId')).toBe('workspace-2');
+    expect(params.get('messageRef')).toBe('remote-ref');
+    return json(route, {
+      segments: rows(7),
+      anchor: { segmentId: 'segment-7', itemId: 'item-7' },
+      beforeCursor: null,
+      afterCursor: null
+    });
+  });
+  await page.locator('.session-row').filter({ hasText: 'Release planning' }).click();
+  await page.getByRole('button', { name: 'Remote evidence：在侧栏打开原消息' }).click();
+  await expect(
+    page.locator('.workspace-aside').getByText(historyText(7), { exact: true })
+  ).toBeInViewport();
+});
+
 test('Interrupted history search keeps early hits and retries from the start after reconnect', async ({
   page
 }) => {

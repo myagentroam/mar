@@ -113,6 +113,10 @@ export class MemoryPreview {
   private readonly batch?: MemoryDreamBatch;
   private readonly context: object;
   private cuePreview: unknown;
+  private cueRevision = 0;
+  get progress() {
+    return this.personal.progress + (this.local?.progress ?? 0) + this.cueRevision;
+  }
   private personalChange = noChange();
   private projectChange = noChange();
   constructor(
@@ -194,23 +198,35 @@ export class MemoryPreview {
     if (!parsed.success) throw new MemoryExtractionError('MEMORY_EXTRACT_SCHEMA');
     const personal = resolveCueEdit(parsed.data.personal, batch);
     const local = this.project
-      ? resolveCueEdit(parsed.data.project, { ...this.project, messages: batch.messages })
+      ? resolveCueEdit(
+          parsed.data.project,
+          { ...this.project, messages: batch.messages },
+          'project'
+        )
       : undefined;
     if (personal.requested + (local?.requested ?? 0) > cueLimits.changes)
-      throw new MemoryExtractionError('MEMORY_EXTRACT_LIMIT');
+      throw new MemoryExtractionError('MEMORY_EXTRACT_LIMIT', {
+        limit: cueLimits.changes,
+        requested: personal.requested + (local?.requested ?? 0)
+      });
     if (this.project) for (const cue of personal.change.create) cue.ranges = null;
     // No draft or cache mutation until both groups have passed validation.
+    const projectChange = local?.change ?? noChange();
+    if (
+      JSON.stringify(personal.change) !== JSON.stringify(this.personalChange) ||
+      JSON.stringify(projectChange) !== JSON.stringify(this.projectChange)
+    )
+      this.cueRevision++;
     this.personalChange = personal.change;
-    this.projectChange = local?.change ?? noChange();
+    this.projectChange = projectChange;
     const hidden = (change: MemoryCueChanges) => [
       ...change.retire,
       ...change.update.map((c) => c.id)
     ];
     this.personal.excludeFromSearch(hidden(this.personalChange));
     this.local?.excludeFromSearch(hidden(this.projectChange));
-    this.cuePreview = local
-      ? { personal: personal.preview, project: local.preview }
-      : personal.preview;
+    const next = local ? { personal: personal.preview, project: local.preview } : personal.preview;
+    this.cuePreview = next;
   }
   async act(name: string, args: unknown): Promise<MemoryResult | undefined> {
     if (name === 'edit_cues' && this.batch) {

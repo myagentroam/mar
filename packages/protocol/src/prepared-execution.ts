@@ -45,6 +45,10 @@ export const preparedExecutionSchema = z.object({
     .object({
       searchBackendAvailable: z.boolean().optional(),
       browserUseEnabled: z.boolean().optional(),
+      startSource: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/u)
+        .optional(),
       delegatedWork: delegatedWorkSchema.optional(),
       workWake: workWakeSchema.optional(),
       miniAppDelivery: miniAppDeliveryHintSchema.optional(),

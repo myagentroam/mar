@@ -3,6 +3,7 @@ import manifest from '../package.json' with { type: 'json' };
 import { remote } from './sandbox-remote.mjs';
 import { parseArgs } from './command-args.mjs';
 import {
+  recoveryArgs,
   runRelaySession,
   isSessionWrite,
   sessionExitCode,
@@ -13,6 +14,7 @@ import { createTranslator } from './i18n/index.mjs';
 // Every call uses the Agent Run's endpoint; no shell command is interpreted by the relay.
 let submittedId;
 let submittedAction;
+let recovery;
 let jsonOutput;
 async function main() {
   const { request } = await import('node:http');
@@ -79,6 +81,7 @@ async function main() {
     translate: createTranslator(),
     call: async (command) => {
       submittedId = command.clientMessageId ?? command.command?.command?.input?.clientMessageId;
+      recovery = recoveryArgs(args, submittedId);
       return JSON.parse(await call(command));
     }
   });
@@ -107,7 +110,7 @@ function commandFailure(error) {
   }
   return {
     error: 'MARCTL_UNAVAILABLE',
-    message: 'Result not confirmed. Check the target before retrying.'
+    message: 'Result not confirmed. Check the original target; do not resend.'
   };
 }
 main().catch((error) => {
@@ -122,6 +125,7 @@ main().catch((error) => {
     )
       failure.error = 'MARCTL_OUTCOME_UNKNOWN';
     process.exitCode = sessionExitCode({ code: failure.error });
+    if (process.exitCode === 6 && recovery) failure.recovery = recovery;
   }
   if (jsonOutput ?? error.json) {
     const { error: code, ...details } = failure;

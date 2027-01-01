@@ -1,6 +1,6 @@
 ---
 title: 使用 marctl 管理节点
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 ---
 
 # 使用 marctl 管理节点
@@ -30,6 +30,8 @@ marctl agents schedule list --node N --workspace W
 marctl agents send S --node N --workspace W --queue --wake --client-message-id ID -m "检查构建结果"
 marctl agents history S --node N --workspace W --input ID
 ```
+
+**跨工作区派发后没有确认？** 请从原账号和原调用位置按返回的 `recovery` 参数查询。若 `start` 未返回会话 ID，用 `marctl agents history --node N --workspace W --runner NAME --input ID`，将 `NAME` 和 `ID` 换成原来的 `--runner` 值与 `clientMessageId`。使用 `--wake` 时也可这样查询。`send` 则按上例指定原会话。`accepted: true` 只证明已接纳，进度看 `status`。`edited: true` 表示输入已修改。`UNKNOWN` 表示仍无法确认，例如节点已重启。请核实原任务或询问接收方，不要重发、换 ID 或改投。
 
 接纳不代表完成。要关注正在执行的任务，先运行 `marctl agents view S --node N --workspace W`。若顶层的 `activeTurnId` 为 `null`，当前没有可关注的轮次。否则用这个值替换 `T`，运行 `marctl subscribe --node N --workspace W --session S --turn T`。只有 `bound: true` 才表示已关注。若订阅时该轮次已经结束，可直接查看返回的结果或用 `marctl agents history S --node N --workspace W --turn T` 核实原轮次，不要改用新轮次的 ID。
 
@@ -121,7 +123,7 @@ marctl agents history '<session-id>' --message-ref '<ref>' --query='Node Connect
 
 定位读取每条消息最多返回 4,000 个 UTF-16 单元。要查看长消息中搜索词附近的内容，请用 `--query` 传入原搜索词。`queryMatched: false` 表示当前消息正文未找到该词，因此返回正文开头；`truncated` 表示仍有正文未显示。
 
-在工作台的 Agent 回复中，可把命中写成 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。使用命中的 `title`、`sessionId` 和消息锚点，以及当前授权环境的 `MAR_CTL_NODE_ID`、`MAR_CTL_WORKSPACE_ID`。可按 `snippet.before`、`snippet.match`、`snippet.after` 的顺序合成安全的 `excerpt`，并原样带上已知的 `timestamp`。点击卡片上的会话标题，可在当前工作区的侧栏中定位到该消息。
+在工作区回复里引用证据，可运行 `marctl agents search 'Node Connection' --all --cite 1 --json`，将返回的 `reference` 对象放入 [`mar-session` 引用卡](../workbench/conversation.md#会话引用卡)。`--cite 1` 选择本次搜索的第一条命中，用于历史分页时选择本页第一条公开消息。结果顺序可能变化，请核对所选消息。若 `reference` 为 `null`，请查看本次返回的命中数 `available`；`partial: true` 表示搜索不完整，不能据此判断消息不存在。要精确引用某条消息，请用上文任一锚点加 `--cite anchor`。同时加 `--query` 可核对原消息；若 `queryMatched: false`，请先重读原消息再引用。仅引用会话用 `marctl agents history S --cite session`。跨工作区时加 `--node N --workspace W`。默认不附摘录；只有确定片段适合随回复保存和分享时，才在搜索中加 `--excerpt`。
 
 ## 自动化
 

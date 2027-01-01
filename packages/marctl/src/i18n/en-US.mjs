@@ -91,7 +91,11 @@ Input and results:
   and truncated indicate incomplete coverage and omitted hits.
   Put options before -- when searching for a literal such as --help.
   With a history anchor, --query=<query> keeps the match in the excerpt.
-  See the Workbench docs for clickable mar-session references in replies.
+  --cite N selects one hit or public page message (from 1). Use --cite anchor
+  for an exact message or --cite session alone. Put reference in a mar-session
+  fence. Use --excerpt only with safe search snippets. A card grants no access.
+  Lost a start receipt? Use recovery arguments with the original runner and ID.
+  UNKNOWN is not rejection. Do not resend or change targets.
   From an Agent, omit --runner to use the calling Agent's type.
   From a terminal, specify --runner or --parent.
   Without --runner, the parent Session supplies the Agent type.
@@ -270,7 +274,7 @@ No configuration, authorization, or Server connection is required.`
   tcpForwardBackgroundReady: 'Forwarding is ready on {address} in the background (PID {pid}).',
   errors: Object.freeze({
     sessionOutcomeUnknown:
-      'The delivery outcome is unknown. Inspect Session state/history before retrying.',
+      'The delivery outcome is unknown. Inspect Session state/history. Do not resend.',
     sessionMessageInvalid:
       'The message must be non-empty and within the length limit; input files must be readable UTF-8.',
     sessionWaitUnknown: 'The specified Run could not be confirmed. Inspect Session state/history.',

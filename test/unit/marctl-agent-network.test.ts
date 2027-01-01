@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import type { Pool } from 'mysql2/promise';
 import { describe, expect, it, vi } from 'vitest';
 import { acquireSandboxMarctl } from '../../mar-node/src/service/sandbox-marctl.js';
+import { projectPreparedExecution } from '../../mar-node/src/service/node-prepared-execution.js';
 import { NodeConnector } from '../../mar-node/src/connector.js';
 import { NodeDatabase } from '../../mar-node/src/database.js';
 import type { NodeRuntimeState } from '../../mar-node/src/runtime-state.js';
@@ -145,12 +146,21 @@ async function fixture(title?: string) {
     ownsWorkbenchConnection: (_hash, connectionId) => connectionId === 'network-connection',
     requestNode: async (_node, operation, data, user) =>
       node.executeNodeOperation(operation, {
-        ...data,
+        ...projectPreparedExecution(operation, data, user.preparedExecution, user.marctlCaller),
         __requestUserId: user.userId,
         __marctlCaller: user.marctlCaller
       }),
     secrets: { resolve: async () => ({}) }
   };
+  let dropStart = false;
+  app.addHook('onSend', async (request, reply, payload) => {
+    const body = request.body as { command?: { operation?: string } };
+    if (dropStart && body?.command?.operation === 'start' && reply.statusCode === 200) {
+      dropStart = false;
+      reply.raw.destroy();
+    }
+    return payload;
+  });
   registerMarctlSessionRoutes(routeOptions);
   const relay = executeWorkspaceSession.bind(undefined, routeOptions);
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
@@ -182,6 +192,9 @@ async function fixture(title?: string) {
     });
   return {
     directory,
+    loseStart: () => {
+      dropStart = true;
+    },
     relay,
     schedules,
     node,
@@ -240,7 +253,9 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
         '--model-id',
         'gpt-5.6-terra',
         '-m',
-        'Review target'
+        'Review target',
+        '--client-message-id',
+        'recover-1'
       );
       expect(h.node.runtime.getAgentSession(agentId)).toMatchObject({
         workspaceId: h.other.id,
@@ -248,6 +263,17 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
       });
       await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
       const activeTurnId = h.node.runtime.conversationTail(agentId).at(-1)!.id;
+      const query = ['history', ...target, '--runner', 'codex', '--input', 'recover-1'];
+      expect(await run(...query)).toMatchObject({
+        accepted: true,
+        sessionId: agentId,
+        turnId: activeTurnId,
+        status: 'RUNNING'
+      });
+      expect(await h.command(...query)).toEqual({
+        clientMessageId: 'recover-1',
+        status: 'UNKNOWN'
+      });
       for (const invoke of [run, h.command]) {
         const view = await invoke('view', agentId, ...target);
         expect(view).toMatchObject({ activeTurnId });
@@ -278,6 +304,38 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
       await h.close();
     }
   });
+  it('reconciles a lost HTTP reply against the accepted input without a second write', async () => {
+    const h = await fixture();
+    try {
+      const scope = ['--node', 'node', '--workspace', h.other.id, '--runner', 'codex'];
+      h.loseStart();
+      await expect(
+        h.command(
+          'start',
+          ...scope,
+          '--client-message-id',
+          'lost',
+          '--model-id',
+          'gpt-5.6-terra',
+          '-m',
+          'One dispatch'
+        )
+      ).rejects.toThrow('MARCTL_OUTCOME_UNKNOWN');
+      const read = () => h.command('history', ...scope, '--input', 'lost');
+      const [first, second] = await Promise.all([read(), read()]);
+      expect(first).toEqual({
+        clientMessageId: 'lost',
+        sessionId: expect.any(String),
+        accepted: true,
+        turnId: expect.any(String),
+        status: 'RUNNING'
+      });
+      expect(second).toEqual(first);
+      expect(h.startTurn).toHaveBeenCalledOnce();
+    } finally {
+      await h.close();
+    }
+  });
   it('requires an explicit pair and keeps remote start, list, send, wait and stop in the selected workspace', async () => {
     const h = await fixture();
     try {
@@ -292,21 +350,88 @@ describe('marctl Agent network over isolated CLI, HTTP and Node', () => {
         'RESOURCE_ACCESS_DENIED'
       );
       await expect(h.command('view', h.session.id, ...scope)).rejects.toThrow('SESSION_NOT_FOUND');
-      const { agentId } = await h.command(
-        'start',
-        ...scope,
-        '--runner',
-        'codex',
-        '--model-id',
-        'gpt-5.6-terra',
-        '-m',
-        'Review other workspace'
-      );
+      const submit = () =>
+        h.command(
+          'start',
+          ...scope,
+          '--runner',
+          'codex',
+          '--model-id',
+          'gpt-5.6-terra',
+          '-m',
+          'Review other workspace',
+          '--client-message-id',
+          'ordinary'
+        );
+      const [{ agentId }, duplicate] = await Promise.all([submit(), submit()]);
+      expect(duplicate.agentId).toBe(agentId);
+      const sessionCard = await h.command('history', agentId, ...scope, '--cite', 'session');
+      expect(sessionCard.reference).toEqual({
+        nodeId: 'node',
+        workspaceId: h.other.id,
+        sessionId: agentId,
+        title: expect.any(String)
+      });
       expect(h.node.runtime.getAgentSession(agentId)).toMatchObject({
         workspaceId: h.other.id,
         parentSessionId: null
       });
       await vi.waitFor(() => expect(h.startTurn).toHaveBeenCalledOnce());
+      const lookup = ['history', ...scope, '--runner', 'codex', '--input', 'ordinary'];
+      expect(await h.command(...lookup)).toMatchObject({ accepted: true, sessionId: agentId });
+      await expect(
+        h.command(
+          'history',
+          '--node',
+          'node',
+          '--workspace',
+          'denied',
+          '--runner',
+          'codex',
+          '--input',
+          'ordinary'
+        )
+      ).rejects.toThrow('RESOURCE_ACCESS_DENIED');
+      expect(h.startTurn).toHaveBeenCalledOnce();
+      const page = await h.command('history', agentId, ...scope, '--cite', '1');
+      expect(page.reference).toMatchObject({
+        nodeId: 'node',
+        workspaceId: h.other.id,
+        sessionId: agentId,
+        segmentId: expect.any(String),
+        itemId: expect.any(String)
+      });
+      const exact = await h.command(
+        'history',
+        agentId,
+        ...scope,
+        '--segment-id',
+        page.reference.segmentId,
+        '--item-id',
+        page.reference.itemId,
+        '--cite',
+        'anchor'
+      );
+      expect(exact).toEqual(page);
+      for (const [query, queryMatched] of [
+        ['Review other workspace', true],
+        ['missing keyword', false]
+      ] as const) {
+        const focused = await h.command(
+          'history',
+          agentId,
+          ...scope,
+          '--segment-id',
+          page.reference.segmentId,
+          '--item-id',
+          page.reference.itemId,
+          '--cite',
+          'anchor',
+          '--query',
+          query
+        );
+        expect(focused).toEqual({ ...page, queryMatched });
+      }
       expect(await h.command('list', ...scope)).toMatchObject({
         scope: 'active',
         sessions: [{ id: agentId }]
