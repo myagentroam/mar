@@ -135,24 +135,23 @@ export async function detectCapabilitiesAsync(
     throw new Error('NODE_PLATFORM_UNSUPPORTED');
   }
   signal?.throwIfAborted();
-  // Windows CLI shims can spawn their own process trees. Keep one lane for
-  // runners and desktop discovery, and one for the runtime commands.
+  // Each lane runs one external command at a time, including display and path lookups.
   async function probeEnvironment() {
-    const codex = () => probeCodexAsync(commands.codex);
-    const claude = () => probeClaudeCodeVersion(commands.claudeCode);
-    const openCode = () => probeOpenCodeAsync(commands.openCode);
-    if (process.platform === 'win32') {
-      const codexResult = await codex();
-      signal?.throwIfAborted();
-      const claudeResult = await claude();
-      signal?.throwIfAborted();
-      const openCodeResult = await openCode();
-      signal?.throwIfAborted();
-      return [codexResult, claudeResult, openCodeResult, await detectDesktopSession()] as const;
-    }
-    return Promise.all([codex(), claude(), openCode(), detectDesktopSession()]);
+    const codex = await probeCodexAsync(commands.codex);
+    signal?.throwIfAborted();
+    const claudeCode = await probeClaudeCodeVersion(commands.claudeCode);
+    signal?.throwIfAborted();
+    const openCode = await probeOpenCodeAsync(commands.openCode);
+    signal?.throwIfAborted();
+    const desktopSession = await detectDesktopSession(
+      process.platform,
+      process.env,
+      undefined,
+      signal
+    );
+    return { codex, claudeCode, openCode, desktopSession };
   }
-  const [[codex, claudeCode, openCode, desktopSession], runtimeCommands] = await Promise.all([
+  const [{ codex, claudeCode, openCode, desktopSession }, runtimeCommands] = await Promise.all([
     probeEnvironment(),
     detectRuntimeCommands(signal)
   ]);

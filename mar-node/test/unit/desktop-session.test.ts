@@ -30,6 +30,45 @@ describe('Node desktop session', () => {
     ).resolves.toBe('AVAILABLE');
   });
 
+  it('does not infer access from an inherited Wayland socket or probe it by name', async () => {
+    const command = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 1 })
+      .mockResolvedValueOnce({ stdout: '' });
+    const env = { WAYLAND_SOCKET: '3', WAYLAND_DISPLAY: 'wayland-1' };
+    await expect(detectDesktopSession('linux', env, command)).resolves.toBe('UNKNOWN');
+    expect(command).not.toHaveBeenCalled();
+    const mixed = { ...env, DISPLAY: ':1' };
+    await expect(detectDesktopSession('linux', mixed, command)).resolves.toBe('UNKNOWN');
+    await expect(detectDesktopSession('linux', mixed, command)).resolves.toBe('AVAILABLE');
+    expect(command.mock.calls.map(([file]) => file)).toEqual(['xdpyinfo', 'xdpyinfo']);
+  });
+
+  it('preserves an inconclusive X11 result when Wayland is unavailable', async () => {
+    const command = vi
+      .fn()
+      .mockRejectedValueOnce({ code: 'ENOENT' })
+      .mockRejectedValueOnce({ code: 1 });
+    await expect(
+      detectDesktopSession('linux', { DISPLAY: ':1', WAYLAND_DISPLAY: 'wayland-1' }, command)
+    ).resolves.toBe('UNKNOWN');
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not launch Wayland after cancellation during X11 discovery', async () => {
+    const cancel = new AbortController();
+    const command = vi.fn().mockRejectedValue({ code: 1 });
+    const pending = detectDesktopSession(
+      'linux',
+      { DISPLAY: ':1', WAYLAND_DISPLAY: 'wayland-1' },
+      command,
+      cancel.signal
+    );
+    cancel.abort();
+    await pending;
+    expect(command).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ['win32', 'True', 'AVAILABLE'],
     ['win32', 'False', 'UNAVAILABLE'],

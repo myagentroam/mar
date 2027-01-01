@@ -3,9 +3,9 @@ import { saveNodeConfig, type NodeConfig } from '../config.js';
 import type { NodeMetrics } from '../operational.js';
 import type { NodeControlChannel } from './node-control-channel.js';
 
-/** Pick once per instance so co-located Windows nodes do not poll in lockstep. */
-export function capabilityRefreshInterval(platform = process.platform): number {
-  return platform === 'win32' ? 4 * 60_000 + Math.floor(Math.random() * 60_000) : 60_000;
+/** Pick once per instance so co-located nodes do not poll in lockstep. */
+export function capabilityRefreshInterval(): number {
+  return 4 * 60_000 + Math.floor(Math.random() * 60_000);
 }
 
 interface NodeConnectionLifecycleServiceOptions {

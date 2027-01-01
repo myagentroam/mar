@@ -17,7 +17,8 @@ const run: ProbeCommand = (file, args, env) =>
 export async function detectDesktopSession(
   platform = process.platform,
   env = process.env,
-  command: ProbeCommand = run
+  command: ProbeCommand = run,
+  signal?: AbortSignal
 ): Promise<DesktopSession> {
   try {
     if (platform === 'win32') {
@@ -46,19 +47,19 @@ export async function detectDesktopSession(
     }
     if (platform !== 'linux') return 'UNKNOWN';
 
-    const displays: Promise<DesktopSession>[] = [];
-    if (env['DISPLAY'])
-      displays.push(checkDisplay('xdpyinfo', ['-display', env['DISPLAY']], env, command));
-    if (env['WAYLAND_SOCKET']) displays.push(Promise.resolve('UNKNOWN'));
-    else if (
+    const x11 = env['DISPLAY']
+      ? await checkDisplay('xdpyinfo', ['-display', env['DISPLAY']], env, command)
+      : 'UNAVAILABLE';
+    if (x11 === 'AVAILABLE' || signal?.aborted) return x11;
+    // An inherited socket descriptor is not proof that a child can reach the display.
+    if (env['WAYLAND_SOCKET']) return 'UNKNOWN';
+    const hasWayland =
       env['WAYLAND_DISPLAY'] ||
       env['XDG_SESSION_TYPE'] === 'wayland' ||
-      (env['XDG_RUNTIME_DIR'] && !env['DISPLAY'])
-    )
-      displays.push(checkDisplay('wayland-info', [], env, command));
-    const states = await Promise.all(displays);
-    if (states.includes('AVAILABLE')) return 'AVAILABLE';
-    return states.includes('UNKNOWN') ? 'UNKNOWN' : 'UNAVAILABLE';
+      (env['XDG_RUNTIME_DIR'] && !env['DISPLAY']);
+    if (!hasWayland) return x11;
+    const wayland = await checkDisplay('wayland-info', [], env, command);
+    return wayland === 'UNAVAILABLE' ? x11 : wayland;
   } catch {
     return 'UNKNOWN';
   }

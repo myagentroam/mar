@@ -173,7 +173,7 @@ describe('Node capability version reporting', () => {
     }
   });
 
-  it('reprobes at the platform interval, reports only capability changes, and clears the timer on stop', async () => {
+  it('reprobes at the staggered interval, reports only capability changes, and clears the timer on stop', async () => {
     vi.useFakeTimers();
     try {
       const initial = detectCapabilities({
@@ -216,12 +216,11 @@ describe('Node capability version reporting', () => {
       sent.length = 0;
       (connector as unknown as { startCapabilityRefresh: () => void }).startCapabilityRefresh();
 
-      const windows = process.platform === 'win32';
-      await vi.advanceTimersByTimeAsync(windows ? 239_999 : 59_999);
+      await vi.advanceTimersByTimeAsync(239_999);
       expect(sent).toHaveLength(0);
 
       current = { ...initial, codex: { available: true, version: 'codex 1.0.0' } };
-      await vi.advanceTimersByTimeAsync(windows ? 60_001 : 1);
+      await vi.advanceTimersByTimeAsync(60_001);
       await vi.waitFor(() =>
         expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1)
       );
@@ -233,7 +232,7 @@ describe('Node capability version reporting', () => {
         }
       });
 
-      await vi.advanceTimersByTimeAsync(windows ? 300_000 : 60_000);
+      await vi.advanceTimersByTimeAsync(300_000);
       expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1);
 
       disconnectTestSocket(connector);
@@ -254,7 +253,7 @@ describe('Node capability version reporting', () => {
 
       await connector.stop();
       current = { ...current, claudeCode: { available: true, version: 'claude 1.0.0' } };
-      await vi.advanceTimersByTimeAsync(windows ? 300_000 : 60_000);
+      await vi.advanceTimersByTimeAsync(300_000);
       expect(sent.filter((message) => message.type === 'capabilities')).toHaveLength(1);
     } finally {
       vi.useRealTimers();

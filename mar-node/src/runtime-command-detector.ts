@@ -16,9 +16,6 @@ const COMMANDS: readonly {
 ];
 
 export async function detectRuntimeCommands(signal?: AbortSignal): Promise<RuntimeCommand[]> {
-  if (process.platform !== 'win32')
-    return Promise.all(COMMANDS.map((command) => detectCommand(command, signal)));
-  // This is one Windows probe lane; each version check and where.exe starts a process.
   const commands: RuntimeCommand[] = [];
   for (const descriptor of COMMANDS) commands.push(await detectCommand(descriptor, signal));
   return commands;
