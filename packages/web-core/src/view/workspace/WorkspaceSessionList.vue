@@ -29,7 +29,7 @@ import { marIcon } from '@myagentroam/mar-ui/icons';
 
 import WorkspaceMenuItems from './WorkspaceMenuItems.vue';
 import { workspaceMenuKey } from './workspace-menu.js';
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import type { Session, Workspace } from '../../model/workbench.js';
 import { createEffectiveWorkspaceSkillService } from '../../service/effective-workspace-skill-service.js';
 import { createMcpCenterService } from '../../service/mcp-center-service.js';
@@ -237,6 +237,7 @@ const sessionReorderSnapshot = computed(() => ({
 const dragOverPinnedSessionId = ref<string>();
 const dragOverPinnedPosition = ref<'before' | 'after'>('before');
 const openSessionActionsId = ref<string>();
+const searchField = ref<InstanceType<typeof MarInput>>();
 const searchInput = ref(props.searchQuery);
 const hasSearchTerm = computed(() => searchInput.value.trim() !== '');
 const pendingSearch = computed(
@@ -388,6 +389,20 @@ function openSession(sessionId: string): void {
   emit('open', sessionId);
 }
 
+async function exitSessionSearch(event: MouseEvent): Promise<void> {
+  emit('search', '');
+  if (event.detail !== 0) return;
+
+  // The exit button disappears. Resume keyboard navigation without changing selection.
+  await nextTick();
+  const list = sessionListElement.value;
+  const target =
+    list?.querySelector<HTMLButtonElement>('.session-link[aria-current]') ??
+    list?.querySelector<HTMLButtonElement>('.session-link');
+  if (target) target.focus();
+  else searchField.value?.focus();
+}
+
 function submitSessionSearch(): void {
   if (!props.nodeReady || props.searching || props.refreshing) return;
   if (hasSearchTerm.value) {
@@ -478,6 +493,7 @@ function submitSessionSearch(): void {
       @submit.prevent="submitSessionSearch"
     >
       <MarInput
+        ref="searchField"
         v-model="searchInput"
         :maxlength="workspaceSessionSearchMaxLength"
         prefix-icon="search"
@@ -514,6 +530,12 @@ function submitSessionSearch(): void {
         @click="emit('create')"
       >
         {{ translate('generated.workspaceSessionList.newSession') }}
+      </MarButton>
+    </div>
+    <div v-if="searchQuery" class="session-search-status">
+      <span>{{ translate('workspaceSessions.searchResults') }}</span>
+      <MarButton text size="small" icon="close" @click="exitSessionSearch">
+        {{ translate('workspaceSessions.exitSearch') }}
       </MarButton>
     </div>
     <div
@@ -925,6 +947,17 @@ function submitSessionSearch(): void {
 
 .new-session-form {
   margin-bottom: 10px;
+}
+
+.session-search-status {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 4px;
+  color: var(--mar-text-secondary);
+  font-size: var(--mar-font-size-meta);
 }
 
 .session-search .session-search-button:disabled,

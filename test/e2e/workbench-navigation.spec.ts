@@ -12,7 +12,9 @@ test.afterAll(async () => {
 test('An unsubmitted session search belongs to its Node and Workspace', async ({ page }) => {
   await page.goto(`${fixture.url}workbench-navigation.html`);
   const field = page.locator('.session-search input');
+  const exit = page.getByRole('button', { name: 'Exit search' });
   await field.fill('private draft');
+  await expect(exit).toBeHidden();
   await page.getByRole('tab', { name: 'Protocol', exact: true }).click();
   await expect(field).toHaveValue('');
   await field.press('Enter');
@@ -20,9 +22,27 @@ test('An unsubmitted session search belongs to its Node and Workspace', async ({
   await field.fill('keyboard');
   await field.press('Enter');
   await expect(page.locator('.session-row')).toHaveCount(1);
+  await expect(exit).toBeVisible();
+  await page.locator('.session-link').click();
   await field.fill('different draft');
+  await expect(exit).toBeVisible();
   await page.getByRole('tab', { name: 'Documentation', exact: true }).click();
   await expect(field).toHaveValue('keyboard');
+  await field.fill('no matching title');
+  await field.press('Enter');
+  await expect(page.locator('.session-row')).toHaveCount(0);
+  await exit.press('Enter');
+  await expect(exit).toBeHidden();
+  await expect(field).toHaveValue('');
+  await expect(page.locator('.session-row')).toHaveCount(5);
+  const selected = page.locator('.session-link.selected');
+  await expect(selected).toContainText(/keyboard/i);
+  await expect(selected).toBeFocused();
+  await field.fill('keyboard');
+  await field.press('Enter');
+  await exit.click();
+  await expect(exit).toBeHidden();
+  await expect(selected).not.toBeFocused();
 });
 
 test('A primary click activates the target workspace and dismisses its context menu', async ({

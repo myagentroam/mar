@@ -1,6 +1,6 @@
 ---
 title: Create and Manage Sessions
-lastUpdated: 2026-12-30
+lastUpdated: 2027-01-01
 ---
 
 # Create and Manage Sessions
@@ -55,7 +55,7 @@ A turn can contain collapsible **Work processes**, showing public reasoning, too
 
 Scroll to the top of the conversation to load earlier messages. They appear above while your current reading position is preserved. If the top marker is still visible after the initial load, at most one additional page loads automatically; history is not fetched continuously. A failed load does not clear displayed messages; select **Failed to load. Retry**. **Sending** means the message is being submitted, not that the Agent has started. Run status comes from Node; when no specific action is available, the page shows **Running**. Duration uses reliable Run start and end times, includes waits and continuation in that Run, and is omitted when timestamps are unavailable.
 
-Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find main sessions in the current Workspace even if they have not been loaded into the list. Clear the search to restore the normal list. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
+Use the session list to reopen, rename, pin, reorder, or delete sessions. On supported Nodes, title search can find main sessions in the current Workspace even if they have not been loaded into the list. Opening a result keeps the list filtered. Select **Exit search** above the list to clear the search and restore the normal list without switching sessions. Search and pagination stay within the selected Workspace. Deleting a session also permanently deletes all of its child sessions at every level. This cannot be undone, but it does not delete Workspace files.
 
 Working sessions hide Delete. If a session starts working during deletion confirmation, the operation is not submitted. After a delete request is sent, message submission for that session is blocked for up to eight seconds. The timeout does not cancel the delete request. Rename and Pin remain available.
 

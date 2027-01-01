@@ -437,6 +437,8 @@ export const workbenchShellZhCN = {
   workspaceSessions: {
     searchPlaceholder: '搜索会话标题',
     searchLabel: '搜索工作区会话',
+    searchResults: '搜索结果',
+    exitSearch: '退出搜索',
     refreshResults: '刷新搜索结果',
     searchAction: '搜索会话'
   }

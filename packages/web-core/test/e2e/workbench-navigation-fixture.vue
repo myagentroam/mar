@@ -124,6 +124,7 @@ const response = wideContent
         :cleanup-sessions-supported="false"
         :search-supported="true"
         :search-query="search"
+        :search-ready="Boolean(search)"
         :searching="false"
         :refreshing="false"
         :workspace-manageable="true"

@@ -447,6 +447,8 @@ export const workbenchShellEnUS = {
   workspaceSessions: {
     searchPlaceholder: 'Search session titles',
     searchLabel: 'Search Workspace sessions',
+    searchResults: 'Search results',
+    exitSearch: 'Exit search',
     refreshResults: 'Refresh search results',
     searchAction: 'Search sessions'
   }
