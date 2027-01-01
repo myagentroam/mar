@@ -413,3 +413,82 @@ test('Mobile Workspace Tabs keep the resource drawer closed and reveal the targe
   const row = (await target.boundingBox())!;
   expect(row.y + row.height).toBeLessThanOrEqual(bounds.y + bounds.height + 1);
 });
+
+for (const width of [1280, 390]) {
+  test(`Node sections align tree rows and animate disclosure at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.goto(
+      `${fixture.url}workbench-mobile-drawer.html?tree-reveal&tree-owners&locale=en-US`
+    );
+    await page.getByRole('tab', { name: 'Plain', exact: true }).click();
+    if (width < 768) await selectMobileMode(page, 'Work');
+    const tree = page.locator('.node-tree-container');
+    const personal = tree.getByRole('button', { name: 'Personal Nodes' });
+    const org = tree.getByRole('button', { name: 'Organization Nodes' });
+    const plain = tree.getByRole('button', { name: '/plain', exact: true });
+    await expect(plain).toBeVisible();
+    await tree.getByRole('button', { name: 'Expand Workspace group Team', exact: true }).click();
+    const grouped = tree.getByRole('button', { name: '/target', exact: true });
+    await expect(grouped).toBeVisible();
+    await expect(tree.locator('.workspace-branch-enter-active')).toHaveCount(0);
+    expect((await grouped.boundingBox())!.x - (await plain.boundingBox())!.x).toBeCloseTo(16, 0);
+    const directory = page.locator('.work-tree-scroll');
+    const bounds = (await directory.boundingBox())!;
+    for (const row of [
+      personal,
+      org,
+      tree.locator('.tree-node-row').first(),
+      tree.locator('.workspace-group-toggle.expanded'),
+      grouped.locator('..'),
+      plain.locator('..')
+    ]) {
+      const box = (await row.boundingBox())!;
+      expect(box.x - bounds.x).toBeCloseTo(8, 0);
+      expect(bounds.x + bounds.width - box.x - box.width).toBeCloseTo(8, 0);
+    }
+    const sibling = tree.getByRole('button', { name: '/folder-0', exact: true }).locator('..');
+    await sibling.hover({ position: { x: 3, y: 12 } });
+    await expect(sibling).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    if (width >= 768) {
+      const row = (await sibling.boundingBox())!;
+      await page.mouse.click(bounds.x + 4, row.y + row.height / 2, { button: 'right' });
+      const refresh = page.getByRole('menuitem', { name: 'Refresh workspaces', exact: true });
+      await expect(refresh).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(refresh).toBeHidden();
+    }
+    await tree.evaluate((el) => {
+      el.addEventListener('transitionrun', (event) => {
+        if (
+          event instanceof TransitionEvent &&
+          event.propertyName === 'height' &&
+          event.target instanceof HTMLElement &&
+          event.target.matches('.node-section-list')
+        ) {
+          el.setAttribute(event.target.inert ? 'data-closed' : 'data-opened', 'yes');
+        }
+      });
+    });
+    await personal.click();
+    await expect(tree).toHaveAttribute('data-closed', 'yes');
+    await expect(tree.locator('.node-section-list')).toHaveCount(1);
+    await expect(org).toHaveAttribute('aria-expanded', 'true');
+    await personal.click();
+    await expect(tree).toHaveAttribute('data-opened', 'yes');
+    await expect(plain).toBeVisible();
+    await expect(tree.locator('.workspace-branch-enter-active')).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await tree.evaluate((el) => {
+      el.removeAttribute('data-closed');
+      el.removeAttribute('data-opened');
+    });
+    await personal.click();
+    await expect(tree.locator('.node-section-list')).toHaveCount(1);
+    await personal.click();
+    await expect(plain).toBeVisible();
+    await expect(tree.locator('[inert], .workspace-branch-enter-active')).toHaveCount(0);
+    await expect(tree).not.toHaveAttribute('data-closed');
+    await expect(tree).not.toHaveAttribute('data-opened');
+  });
+}

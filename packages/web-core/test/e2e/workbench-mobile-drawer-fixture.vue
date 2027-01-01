@@ -314,6 +314,13 @@ const treeTarget = ref<WorkspaceTarget>({ nodeId: 'node', workspaceId: 'plain' }
 const treeNodes = ['node', 'other'].map(
   (id) => ({ id, connected: true, disabled: false }) as NodeSummary
 );
+if (previewQuery.has('tree-owners')) {
+  treeNodes[0] = { ...treeNodes[0]!, ownership: { ownerType: 'PERSONAL', ownerUserId: 1 } };
+  treeNodes[1] = {
+    ...treeNodes[1]!,
+    ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
+  };
+}
 tree.cacheWorkspaces('node', [
   { id: 'plain', path: '/plain', kind: 'DIRECTORY' },
   ...Array.from({ length: 35 }, (_, index) => ({
