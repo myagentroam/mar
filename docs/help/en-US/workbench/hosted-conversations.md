@@ -1,6 +1,6 @@
 ---
 title: Choose an Environment and Start a Chat
-lastUpdated: 2026-12-31
+lastUpdated: 2027-01-01
 ---
 
 # Choose an Environment and Start a Chat
@@ -235,7 +235,7 @@ A project is a private group that syncs across your devices. A chat can belong t
 
 When no chat is selected, the most recently active chat opens. Opening a chat in a project expands **Projects** and the project itself. Opening an ungrouped chat expands **Chats**. Reloading the page reveals the current chat’s group again without restoring which groups you manually expanded or collapsed.
 
-Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned chats appear in order of most recent activity. Hover over the elapsed time next to a title to see the exact date and time. Sending a message or receiving a reply can move a chat up. Unpinned projects remain in creation order, newest first.
+Projects appear above chats outside projects. Collapse the section to reach conversations outside projects. Pinning a project moves it above other projects. Pinning a conversation moves it to the top of its own list. New pins go to the top by default. Unpinned chats appear in order of most recent activity. To see the date and time of a chat’s last activity, hover over its title or press Tab to focus the chat in the list. Sending a message or receiving a reply can move a chat up. Unpinned projects remain in creation order, newest first.
 
 To reorder pins, clear the search field. On desktop, drag a pinned project above or below another pinned project and release when the insertion line appears. You can reorder pinned chats the same way within one project or within the ungrouped list. Dropping a chat on a project name moves it into that project. You can also choose **… → Move up** or **Move down**.
 
