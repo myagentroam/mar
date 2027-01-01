@@ -4,7 +4,7 @@ import { desktopHost } from '../../service/desktop-host.js';
 import { showMessage } from '../../service/message-feedback-service.js';
 
 import { formatDateTime } from '../../util/time-presentation.js';
-import { computed } from 'vue';
+import { computed, h } from 'vue';
 
 import { useI18n } from 'vue-i18n';
 import type { createWebPerformanceDiagnostics } from '../../service/web-performance-diagnostic-service.js';
@@ -96,6 +96,11 @@ function lastMessageLabel(): string {
   return formatDateTime(snapshot.value.lastMessageAt);
 }
 
+function MetricParts({ value }: { value: string }) {
+  // Flex gaps separate phrases visually; retain whitespace for plain text as well.
+  return value.split(' · ').map((part, index) => h('span', index ? ' ' + part : part));
+}
+
 async function copyDiagnostics(): Promise<void> {
   try {
     const report = JSON.stringify(props.diagnostics.detail(), null, 2);
@@ -134,18 +139,22 @@ async function copyDiagnostics(): Promise<void> {
       <dd>{{ pingLatencyLabel() }}</dd>
       <dt>{{ t('performanceDiagnostics.lastMessage') }}</dt>
       <dd>{{ lastMessageLabel() }}</dd>
+    </dl>
+    <dl>
       <dt>{{ t('performanceDiagnostics.messageRate') }}</dt>
-      <dd>
-        {{
-          t('performanceDiagnostics.rateValue', {
-            current: snapshot.messagesPerSecond,
-            peak: snapshot.peakMessagesPerSecond,
-            contentLength: contentLengthLabel(snapshot.contentLengthPerSecond)
-          })
-        }}
+      <dd class="metric-values">
+        <MetricParts
+          :value="
+            t('performanceDiagnostics.rateValue', {
+              current: snapshot.messagesPerSecond,
+              peak: snapshot.peakMessagesPerSecond,
+              contentLength: contentLengthLabel(snapshot.contentLengthPerSecond)
+            })
+          "
+        />
       </dd>
       <dt>{{ t('performanceDiagnostics.categories') }}</dt>
-      <dd class="category-values">
+      <dd class="metric-values">
         <template v-if="visibleCategories.length">
           <span v-for="entry in visibleCategories" :key="entry.category">
             {{ t(`performanceDiagnostics.category.${entry.category}`) }} {{ entry.count }}/s
@@ -155,15 +164,19 @@ async function copyDiagnostics(): Promise<void> {
       </dd>
       <dt>{{ t('performanceDiagnostics.activeRunSessions') }}</dt>
       <dd>{{ snapshot.activeRunSessions }}</dd>
+    </dl>
+    <dl>
       <dt>{{ t('performanceDiagnostics.processing') }}</dt>
-      <dd>
-        {{
-          t('performanceDiagnostics.processingValue', {
-            average: decimal(snapshot.processing.averageMs),
-            p95: decimal(snapshot.processing.p95Ms),
-            maximum: decimal(snapshot.processing.maxMs)
-          })
-        }}
+      <dd class="metric-values">
+        <MetricParts
+          :value="
+            t('performanceDiagnostics.processingValue', {
+              average: decimal(snapshot.processing.averageMs),
+              p95: decimal(snapshot.processing.p95Ms),
+              maximum: decimal(snapshot.processing.maxMs)
+            })
+          "
+        />
       </dd>
       <dt>{{ t('performanceDiagnostics.longTasks') }}</dt>
       <dd>
@@ -177,35 +190,45 @@ async function copyDiagnostics(): Promise<void> {
         }}
       </dd>
       <dt>{{ t('performanceDiagnostics.mainThreadDelay') }}</dt>
-      <dd>
-        {{
-          t('performanceDiagnostics.delayValue', {
-            current: decimal(snapshot.eventLoopDelayMs),
-            peak: decimal(snapshot.peakEventLoopDelayMs)
-          })
-        }}
+      <dd class="metric-values">
+        <MetricParts
+          :value="
+            t('performanceDiagnostics.delayValue', {
+              current: decimal(snapshot.eventLoopDelayMs),
+              peak: decimal(snapshot.peakEventLoopDelayMs)
+            })
+          "
+        />
       </dd>
       <dt>{{ t('performanceDiagnostics.slowFrames') }}</dt>
-      <dd>
-        {{
-          snapshot.slowFrames
-            ? t('performanceDiagnostics.slowFrameValue', {
-                count: snapshot.slowFrames.count,
-                max: decimal(snapshot.slowFrames.maxMs)
-              })
-            : t('common.unavailable')
-        }}
+      <dd class="metric-values">
+        <MetricParts
+          :value="
+            snapshot.slowFrames
+              ? t('performanceDiagnostics.slowFrameValue', {
+                  count: snapshot.slowFrames.count,
+                  max: decimal(snapshot.slowFrames.maxMs)
+                })
+              : t('common.unavailable')
+          "
+        />
       </dd>
       <dt>{{ t('performanceDiagnostics.worstInteraction') }}</dt>
-      <dd>{{ interactionLabel }}</dd>
+      <dd class="metric-values">
+        <MetricParts :value="interactionLabel" />
+      </dd>
+    </dl>
+    <dl>
       <dt>{{ t('performanceDiagnostics.pageScale') }}</dt>
-      <dd>
-        {{
-          t('performanceDiagnostics.pageScaleValue', {
-            dom: snapshot.domNodes,
-            messages: snapshot.messageCards
-          })
-        }}
+      <dd class="metric-values">
+        <MetricParts
+          :value="
+            t('performanceDiagnostics.pageScaleValue', {
+              dom: snapshot.domNodes,
+              messages: snapshot.messageCards
+            })
+          "
+        />
       </dd>
       <dt>{{ t('performanceDiagnostics.jsHeap') }}</dt>
       <dd>{{ memoryLabel() }}</dd>
@@ -251,30 +274,32 @@ async function copyDiagnostics(): Promise<void> {
 .web-performance-panel dl {
   display: grid;
   grid-template-columns: 6.3rem minmax(0, 1fr);
-  column-gap: 0.5rem;
+  gap: 0.5rem;
   margin: 0;
+  padding-block: 0.65rem;
+  line-height: 1.5;
+}
+.web-performance-panel dl + dl {
+  border-top: 1px solid var(--mar-border-subtle);
+}
+.web-performance-panel dl:last-child {
+  padding-bottom: 0;
 }
 .web-performance-panel dt,
 .web-performance-panel dd {
   min-width: 0;
   margin: 0;
-  border-bottom: 1px solid var(--mar-border-medium);
-  padding: 0.4rem 0;
+  overflow-wrap: anywhere;
 }
 .web-performance-panel dt {
   color: var(--mar-text-secondary);
 }
 .web-performance-panel dd {
-  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
-.category-values {
+.metric-values {
   display: flex;
   flex-wrap: wrap;
   gap: 0.2rem 0.55rem;
-}
-.web-performance-panel dt:last-of-type,
-.web-performance-panel dd:last-of-type {
-  border-bottom: 0;
-  padding-bottom: 0;
 }
 </style>

@@ -582,6 +582,32 @@ test('Performance details toggle on click without a tooltip or arrow', async ({ 
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(panel).toBeHidden();
 });
+test('Performance metrics keep readable values and separate groups rather than cells', async ({
+  page
+}) => {
+  await page.goto(fixture.url + 'visual-alignment.html?performance=1&locale=en-US');
+  await page.locator('.web-performance-indicator').click();
+  const panel = page.locator('.web-performance-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('dd').filter({ hasText: 'P95' })).toHaveText(/ms P95 .* ms max /);
+  const groups = panel.locator('dl');
+  await expect(groups).toHaveCount(4);
+  for (const group of (await groups.all()).slice(1)) {
+    await expect(group).toHaveCSS('border-top-width', '1px');
+  }
+  expect(
+    await panel
+      .locator('dt, dd')
+      .evaluateAll((cells) =>
+        cells.every(
+          (cell) =>
+            getComputedStyle(cell).borderBottomWidth === '0px' &&
+            cell.scrollWidth <= cell.clientWidth
+        )
+      )
+  ).toBe(true);
+});
+
 test('Performance diagnostics copy uses a compact independent hover surface', async ({
   page
 }, testInfo) => {
