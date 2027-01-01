@@ -376,8 +376,8 @@ test('Resource tree distinguishes inserting a workspace from moving it into a gr
       };
     }, edge);
   const inactive = { width: '0px', style: 'none' };
-  const active = { style: 'solid', color: 'rgb(23, 78, 158)' };
-  expect(await marker(row, 'top')).toEqual({ ...active, width: '2px' });
+  const active = { style: 'solid', color: 'rgb(0, 95, 214)' };
+  expect(await marker(row, 'top')).toEqual({ ...active, width: '1px' });
   expect(await marker(row, 'bottom')).toMatchObject(inactive);
   await group.dispatchEvent('dragenter');
   await row.dispatchEvent('dragleave', { relatedTarget: await group.elementHandle() });
@@ -417,7 +417,7 @@ for (const { sourceId, targetId, after, expected } of [
         side
       );
     expect(await marker(after ? 'bottom' : 'top')).toBe(
-      after ? '1px solid rgb(117, 183, 255)' : '1px solid rgb(23, 78, 158)'
+      after ? '1px solid rgb(77, 163, 255)' : '1px solid rgb(0, 95, 214)'
     );
     expect(await marker(after ? 'top' : 'bottom')).toMatch(/^0px none /u);
     expect(await target.evaluate((row) => row.classList.contains('drag-over-pinned-after'))).toBe(

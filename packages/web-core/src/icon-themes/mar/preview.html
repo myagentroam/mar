@@ -205,6 +205,8 @@
       }
 
       :root {
+        --mar-drop-indicator-width: 1px;
+        --mar-drop-import-width: 2px;
         --mar-compact-overlay-shadow: var(--mar-ui-overlay-shadow);
         --mar-control-shadow-light: 0 0.375rem 1rem var(--mar-shadow-soft);
         --mar-font-sans: var(--mar-ui-font-sans);
@@ -278,13 +280,12 @@
         --mar-button-primary-border: var(--mar-ui-primary-button-border);
 
         --mar-control-focus: var(--mar-ui-control-focus);
-        --mar-drop-indicator: #174e9e;
+        --mar-drop-indicator: var(--mar-palette-blue-activity);
         --mar-control-link-text: var(--mar-ui-control-link-text);
         --mar-control-link-hover: var(--mar-ui-control-link-hover);
         --mar-link-text: var(--mar-ui-link-text-color);
         --mar-link-hover: var(--mar-ui-link-hover-text-color);
         --mar-control-color-success: var(--mar-ui-control-color-success);
-        --mar-palette-amber-emphasis: #a56000;
         --mar-control-color-warning: var(--mar-ui-control-color-warning);
         --mar-control-color-danger: var(--mar-ui-control-color-danger);
         --mar-palette-green-fg: #006b34;
@@ -292,7 +293,7 @@
         --mar-color-success-bg: var(--mar-ui-color-success-bg);
         --mar-palette-amber-fg: #854a00;
         --mar-color-warning-text: var(--mar-ui-color-warning-text);
-        --mar-color-warning-accent: var(--mar-palette-amber-emphasis);
+        --mar-color-warning-accent: #a56000;
         --mar-color-warning-bg: var(--mar-ui-color-warning-bg);
         --mar-palette-red-fg: #b42332;
         --mar-color-danger-text: var(--mar-ui-color-danger-text);
@@ -331,7 +332,6 @@
         --mar-brand-logo-size: 26px;
         --mar-rail-item-height: 46px;
         --mar-settings-row-height: 34px;
-        --mar-compact-option-padding-inline: var(--mar-ui-compact-option-padding-inline);
         --mar-sidebar-header-height: 62px;
         --mar-activity-rail-width: 48px;
         --mar-workbench-sidebar-width: 222px;
@@ -396,23 +396,13 @@
         --mar-reply-meta: #a3a3a3;
         --mar-reply-code-bg: #222222;
         --mar-palette-blue-activity: #4da3ff;
-        --mar-conversation-activity-fg: var(--mar-palette-blue-activity);
         --mar-conversation-activity-fill: #2472d4;
 
-        --mar-drop-indicator: #75b7ff;
-
-        --mar-palette-amber-emphasis: #ffc14d;
-
         --mar-palette-green-fg: #71e49a;
-
         --mar-palette-amber-fg: #f8cb72;
-
-        --mar-color-warning-accent: var(--mar-palette-amber-emphasis);
-
         --mar-palette-red-fg: #ff8087;
-
         --mar-palette-cyan-fg: #59d5ea;
-
+        --mar-color-warning-accent: #ffc14d;
         --mar-color-accent-bg: #192b31;
         --mar-color-git-graph-main: #529bee;
         --mar-color-diff-add-text: #9bd7ab;
@@ -475,7 +465,6 @@
           --mar-workbench-sidebar-total-width: calc(
             var(--mar-activity-rail-width) + var(--mar-workbench-sidebar-width)
           );
-          --mar-workbench-header-height: 44px;
           --mar-session-sidebar-width: 262px;
           --mar-inspector-min-width: 275px;
           --mar-terminal-font-size: 13;

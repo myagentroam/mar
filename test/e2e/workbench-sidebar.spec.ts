@@ -888,7 +888,7 @@ for (const theme of ['daylight', 'dark']) {
       .toEqual([
         '2px',
         'dashed',
-        theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)',
+        theme === 'daylight' ? 'rgb(0, 95, 214)' : 'rgb(77, 163, 255)',
         'none'
       ]);
     expect(await upload.boundingBox()).toEqual(restingBox);

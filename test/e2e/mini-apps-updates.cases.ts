@@ -397,6 +397,21 @@ test('Official extensions load together in the workbench and are skipped on safe
     await settings.getByRole('button', { name: '保存', exact: true }).click();
     await expect(background).toHaveCSS('background-image', new RegExp(skin + '[.]webp'));
     await expect(page.locator('html')).toHaveCSS('color-scheme', skin === 'day' ? 'light' : 'dark');
+    const expected = {
+      day: 'rgb(20, 90, 183)',
+      night: 'rgb(144, 186, 255)',
+      newyear: 'rgb(255, 168, 149)'
+    }[skin];
+    const colors = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.borderTop = 'var(--mar-drop-indicator-width) solid var(--mar-drop-indicator)';
+      probe.style.color = 'var(--mar-conversation-activity-fg)';
+      document.body.append(probe);
+      const { borderTop, color } = getComputedStyle(probe);
+      probe.remove();
+      return { borderTop, color };
+    });
+    expect(colors).toEqual({ borderTop: `1px solid ${expected}`, color: expected });
     await background.evaluate(async (el) => {
       const img = new Image();
       img.src = getComputedStyle(el).backgroundImage.slice(5, -2);

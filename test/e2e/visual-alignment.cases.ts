@@ -1174,12 +1174,12 @@ test('Workspace tab drag shows the insertion edge on the hovered half', async ({
       property
     );
   expect(await marker('radius')).toBe('0px');
-  expect(await marker('left')).toBe('1px solid rgb(23, 78, 158)');
+  expect(await marker('left')).toBe('1px solid rgb(0, 95, 214)');
   expect(await marker('right')).toMatch(/^0px /u);
   await page.mouse.move(box.x + (box.width * 3) / 4, box.y + box.height / 2);
   await expect(target).toHaveAttribute('data-drop-edge', 'after');
   expect(await marker('radius')).toBe('0px');
-  expect(await marker('right')).toBe('1px solid rgb(23, 78, 158)');
+  expect(await marker('right')).toBe('1px solid rgb(0, 95, 214)');
   expect(await marker('left')).toMatch(/^0px /u);
   const next = strip.getByRole('tab', { name: 'Workspace 2', exact: true }).locator('..');
   const nextBox = (await next.boundingBox())!;

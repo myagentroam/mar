@@ -620,7 +620,7 @@ for (const theme of ['daylight', 'dark']) {
 
     await shell.dispatchEvent('dragenter');
     await expect(shell).toHaveCSS('outline-style', 'dashed');
-    const dropColor = theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)';
+    const dropColor = theme === 'daylight' ? 'rgb(0, 95, 214)' : 'rgb(77, 163, 255)';
     await expect(shell).toHaveCSS('outline-color', dropColor);
     await expect(shell).toHaveCSS('border-top-color', 'rgb(153, 153, 153)');
     await expect(shell).toHaveCSS('box-shadow', 'none');
@@ -631,6 +631,15 @@ for (const theme of ['daylight', 'dark']) {
     await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
     await expect(shell).toHaveCSS('box-shadow', 'none');
     await expect(status).toHaveCSS('border-top-width', '0px');
+    await page
+      .locator('html')
+      .evaluate((root) => root.style.setProperty('--mar-palette-blue-activity', '#ffab85'));
+    await expect(shell).toHaveCSS('outline-color', 'rgb(255, 171, 133)');
+    await page
+      .locator('html')
+      .evaluate((root) => root.style.setProperty('--mar-drop-indicator', '#94edca'));
+    await expect(shell).toHaveCSS('outline-color', 'rgb(148, 237, 202)');
+    await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');
     await shell.dispatchEvent('dragleave');
     await expect(input).toBeFocused();
     await expect(shell).toHaveCSS('border-top-color', 'rgb(255, 0, 255)');

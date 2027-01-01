@@ -391,6 +391,7 @@ async function palette(page: Page) {
       secondary: resolve('--mar-text-secondary'),
       muted: resolve('--mar-text-muted'),
       drop: resolve('--mar-drop-indicator'),
+      activity: resolve('--mar-palette-blue-activity'),
       inputBorder: resolve('--mar-input-border'),
       inputBorderHover: resolve('--mar-input-border-hover'),
       inputBorderFocus: resolve('--mar-input-border-focus'),
@@ -453,8 +454,8 @@ for (const theme of ['light', 'dark', 'custom']) {
       `${fixture.url}visual-alignment.html?utility-interaction&queue-count=3&theme=${theme === 'light' ? 'daylight' : 'dark'}`
     );
     const colors = theme === 'custom' ? await customPalette(page) : await palette(page);
-    if (theme === 'custom') expect(colors.drop).not.toBe(colors.focus);
-    else expect(colors.drop).toBe(colors.focus);
+    expect(colors.drop).toBe(colors.activity);
+    expect(colors.drop).not.toBe(colors.focus);
     const rows = page.locator('.composer-queue .queue-item');
     const marker = page.locator('.composer-queue [data-drop-edge]');
     const events = page.getByTestId('events');
