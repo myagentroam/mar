@@ -83,7 +83,6 @@ import type {
   ConversationTurn
 } from '../../model/workbench.js';
 import { conversationItemText } from '../../util/conversation-presentation.js';
-import { formatRelativeSessionActivity } from '../../util/session-list.js';
 import { absoluteSessionTime } from '../../util/time-presentation.js';
 import '../session/session-list-title.css';
 import { errorMessage } from '../../util/error-presentation.js';
@@ -123,7 +122,6 @@ const props = defineProps<{
   readonly browser?: WorkbenchBrowserService;
   readonly browserResume?: { id: string | undefined } | undefined;
   readonly browserConnected?: boolean;
-  readonly activityNow?: number;
   readonly automationOwner?: number | undefined;
   readonly automationInvalidation?: AutomationInvalidation | undefined;
   readonly connected?: boolean;
@@ -1315,6 +1313,16 @@ function conversationKey(conversation: Pick<ConversationSummary, 'nodeId' | 'id'
   return `${conversation.nodeId}\0${conversation.id}`;
 }
 
+function historyTooltip(conversation: Conversation): string {
+  const time = translate('presentation.lastActivity', {
+    value: absoluteSessionTime(conversation.lastActivityAt)
+  });
+  // The tooltip's aria-describedby takes precedence over the row's aria-description.
+  return [conversationTitle(conversation), historyActivityLabel(conversation.activity.status), time]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function historyActivityLabel(status: Conversation['activity']['status']): string | undefined {
   return status === 'IDLE'
     ? undefined
@@ -2428,6 +2436,7 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                       "
                     >
                       <button
+                        v-tooltip="historyTooltip(conversation)"
                         class="history-open"
                         type="button"
                         :aria-label="
@@ -2475,31 +2484,12 @@ const timeline = computed<WindowTimeline | undefined>(() => {
                             aria-hidden="true"
                             ><i
                           /></span>
-                          <strong
-                            v-tooltip="{
-                              content: conversationTitle(conversation),
-                              overflowOnly: true
-                            }"
-                            >{{ conversationTitle(conversation) }}</strong
-                          >
+                          <strong>{{ conversationTitle(conversation) }}</strong>
                           <NotificationUnreadBadge
                             class="history-unread-label"
                             :kind="conversationUnreadKind(conversation.nodeId, conversation.id)"
                           />
                         </span>
-                        <time
-                          v-tooltip="{
-                            content: translate('presentation.lastActivity', {
-                              value: absoluteSessionTime(conversation.lastActivityAt)
-                            }),
-                            touch: true
-                          }"
-                          class="mar-session-list-meta"
-                          :datetime="new Date(conversation.lastActivityAt).toISOString()"
-                          >{{
-                            formatRelativeSessionActivity(conversation.lastActivityAt, activityNow)
-                          }}</time
-                        >
                       </button>
                       <MarDropdown
                         v-if="conversationActionsVisible(conversationKey(conversation))"
@@ -3123,14 +3113,13 @@ p.history-empty-text {
 
 .history-open {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   min-height: calc(var(--mar-session-row-min-height) - 2px);
   border-radius: inherit;
   width: 100%;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 6px;
   border: 0;
   background: transparent;
   padding: var(--mar-session-row-padding-block) 10px;
@@ -3155,14 +3144,6 @@ p.history-empty-text {
 .history-title-row strong {
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-open time {
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

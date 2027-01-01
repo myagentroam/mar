@@ -7,13 +7,13 @@ import {
   makeConversationDirectoryPage
 } from './support/conversation-directory-fixture.js';
 import { json } from './support/web-console-api.js';
-async function expectCompactRowAction(link: Locator, more: Locator) {
+async function expectCompactRowAction(trailing: Locator, more: Locator) {
   await expect(more).toBeVisible();
-  const time = (await link.locator('time').boundingBox())!;
+  const content = (await trailing.boundingBox())!;
   const button = (await more.boundingBox())!;
   expect(button.width).toBeGreaterThanOrEqual(24);
   expect(button.height).toBeGreaterThanOrEqual(24);
-  const gap = button.x - time.x - time.width;
+  const gap = button.x - content.x - content.width;
   expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThanOrEqual(3);
 }
@@ -836,11 +836,10 @@ for (const { theme, width } of [
       .locator('.conversation-sidebar');
     const search = sidebar.locator('.session-search .mar-ui-input');
     const create = sidebar.locator('.new-session-button');
-    const groups = sidebar.getByRole('radiogroup');
+    await expect(sidebar.getByRole('radiogroup')).toHaveCount(0);
     for (const control of [
       search,
       create,
-      groups,
       sidebar.locator('.session-search-button'),
       sidebar.locator('.workspace-more-button')
     ]) {
@@ -849,17 +848,11 @@ for (const { theme, width } of [
     }
     await expect(search.getByRole('textbox')).toHaveCSS('font-size', '13px');
     await expect(create).toHaveCSS('font-size', '13px');
-    await expect(groups).toHaveCSS('font-size', '13px');
     const field = (await search.boundingBox())!;
     const action = (await create.boundingBox())!;
     expect(action.x).toBeCloseTo(field.x, 1);
     expect(action.width).toBeCloseTo(field.width, 1);
     expect(action.y - field.y - field.height).toBeCloseTo(8, 1);
-    const options = groups.getByRole('radio');
-    await expect(options).toHaveCount(2);
-    for (const option of await options.all()) {
-      await expect(option).toHaveCSS('height', width < 768 ? '28px' : '26px');
-    }
     const list = sidebar.locator('.session-list');
     await expect(list.locator('strong')).toHaveText([
       'Scheduled',
@@ -951,7 +944,7 @@ for (const { theme, width } of [
       // This fixture uses a mouse even at narrow viewport widths.
       await session.hover();
       const more = session.locator('..').locator('.session-more-button');
-      await expectCompactRowAction(session, more);
+      await expectCompactRowAction(session.locator('time'), more);
       await more.click();
       const unpin = page.locator('.session-action-menu:visible').getByRole('menuitem', {
         name: 'Unpin',
@@ -1026,11 +1019,18 @@ for (const [theme, width] of [
   ['daylight', 390],
   ['dark', 390]
 ] as const) {
-  test(`Hosted history follows session title, pin and time colors in ${theme} at ${width}px`, async ({
+  test(`Hosted history keeps title and pin colors and shows activity on demand in ${theme} at ${width}px`, async ({
     page
   }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
-    const at = Date.now();
+    const [at, currentActivity, otherActivity] = await page.evaluate(
+      () =>
+        [
+          new Date(2026, 0, 10, 9, 0, 0).getTime(),
+          new Date(2026, 0, 12, 12, 34, 56).getTime(),
+          new Date(2026, 0, 11, 10, 5, 3).getTime()
+        ] as const
+    );
     const conversation = {
       id: 'current',
       nodeId: 'node',
@@ -1045,7 +1045,7 @@ for (const [theme, width] of [
       modelId: 'model',
       createdAt: at,
       updatedAt: at,
-      lastActivityAt: at,
+      lastActivityAt: currentActivity,
       projectId: null,
       directoryVersion: 1
     };
@@ -1075,7 +1075,8 @@ for (const [theme, width] of [
     );
     let other = makeConversation(snapshot.conversation, {
       id: 'other',
-      title: 'Other conversation'
+      title: 'Other conversation',
+      lastActivityAt: otherActivity
     });
     await page.route(/\/api\/conversations(?:\?.*)?$/, (route) =>
       route.fulfill({ json: makeConversationDirectoryPage([snapshot.conversation, other]) })
@@ -1118,7 +1119,10 @@ for (const [theme, width] of [
     await expect(selected.getByText('Current conversation', { exact: true })).toBeVisible();
     await expect(idle.getByText('Other conversation', { exact: true })).toBeVisible();
     await selected.focus();
-    await expectCompactRowAction(selected, selected.locator('..').locator('.history-more-button'));
+    await expectCompactRowAction(
+      selected.locator('.history-title-row'),
+      selected.locator('..').locator('.history-more-button')
+    );
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(selected).toBeFocused();
@@ -1129,8 +1133,14 @@ for (const [theme, width] of [
       theme === 'daylight' ? 'rgb(23, 78, 158)' : 'rgb(117, 183, 255)'
     );
     await expect(selected).toHaveCSS('outline-offset', '-2px');
+    await expect(page.getByRole('tooltip')).toHaveText(
+      'Current conversation · Last activity: 2026-01-12 12:34:56'
+    );
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await expect(selected).toBeFocused();
     await selected.blur();
-    const { primary, secondary, meta, fontSize } = await sessionListColors(list);
+    const { primary, secondary, fontSize } = await sessionListColors(list);
     for (const [row, title, color] of [
       [selected, 'Current conversation', primary],
       [idle, 'Other conversation', secondary]
@@ -1140,12 +1150,18 @@ for (const [theme, width] of [
       await expect(rowTitle).toHaveCSS('font-size', fontSize);
       await expect(rowTitle).toHaveCSS('font-weight', '400');
       await expect(row.getByRole('img', { name: 'Pinned', exact: true })).toHaveCSS('color', color);
-      await expect(row.locator('time')).toHaveCSS('color', meta);
+      await expect(row.locator('time')).toHaveCount(0);
+      await expect(row).toHaveText(title);
     }
     if (width >= 768) {
+      await idle.locator('strong').hover();
+      await expect(page.getByRole('tooltip')).toHaveText(
+        'Other conversation · Last activity: 2026-01-11 10:05:03'
+      );
       await idle.click({ button: 'right', position: { x: 32, y: 10 } });
       const menu = page.getByRole('menu');
       await expect(menu).toBeVisible();
+      await expect(menu).not.toContainText('Last activity:');
       await expect(menu).not.toHaveAttribute('data-arrow');
       expect(
         Math.abs((await menu.boundingBox())!.x - (await idle.boundingBox())!.x - 32)

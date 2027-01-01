@@ -2896,7 +2896,6 @@ export function createWorkbenchPageController<
       terminalReady
     }),
     conversation: proxyRefs({
-      sessionActivityClockNow,
       clearConversation,
       conversationMobileFilesOpen,
       conversationWorkspace,

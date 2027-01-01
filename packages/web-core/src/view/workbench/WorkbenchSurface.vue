@@ -1494,7 +1494,6 @@ onBeforeUnmount(mobileToolsFocus.dispose);
       v-if="chatMounted"
       :active="page.application.view === 'conversations'"
       :directory-open="directoryOpen"
-      :activity-now="page.conversation.sessionActivityClockNow"
       :strip="page.selection.strip"
       :browser="page.browser"
       :browser-connected="page.browserConnectionReady()"

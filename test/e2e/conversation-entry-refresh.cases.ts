@@ -488,11 +488,17 @@ test('Hosted history uses green dots for running and stopping, with no idle dot'
   );
   await page.goto(`${fixture.url}conversation-entry.html?workspace-page=1&theme=dark`);
   for (const [index, state] of states.entries()) {
-    const row = page.getByRole('button', { name: new RegExp(`Conversation ${index + 1}`) });
+    const row = page.getByRole('button', { name: `Conversation ${index + 1}`, exact: true });
     await expect(row).toBeVisible();
     const marker = row.locator('.history-run-indicator');
     if (state.color) {
       await expect(marker.locator('i')).toHaveCSS('background-color', state.color);
+      await expect(row).toHaveAccessibleDescription(state.label);
+      await row.locator('strong').hover();
+      await expect(page.getByRole('tooltip')).toContainText('Last activity:');
+      await expect(row).toHaveAccessibleDescription(new RegExp(state.label));
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
       await expect(row).toHaveAccessibleDescription(state.label);
       await marker.hover();
       await expect(page.getByRole('tooltip')).toHaveText(state.label);
