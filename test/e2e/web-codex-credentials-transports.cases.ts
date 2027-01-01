@@ -870,8 +870,13 @@ test('Enterprise model grants preserve existing credentials and new subscription
   ]);
   await grantDialog.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
   await expect(row).toContainText('公共');
+  const managementScope = page.getByRole('radiogroup', { name: '管理范围', exact: true });
+  await managementScope.getByRole('radio', { name: '组织模型' }).check();
   await page.getByRole('tab', { name: 'OAuth 凭据', exact: true }).click();
-  await page.getByRole('radio', { name: '组织凭据' }).check();
+  await expect(
+    page.locator('.mar-ui-table__row').filter({ hasText: 'My subscription' })
+  ).toBeVisible();
+  await expect(managementScope).toHaveCount(0);
   await page
     .locator('.mar-ui-table__row')
     .filter({ hasText: shared.name })

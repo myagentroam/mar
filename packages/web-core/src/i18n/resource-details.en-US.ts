@@ -202,7 +202,6 @@ export const resourceDetailsEnUS = {
         ALL: 'All workspaces'
       },
       model: { PERSONAL: 'My models', ORGANIZATION: 'Organization models' },
-      credential: { PERSONAL: 'My credentials', ORGANIZATION: 'Organization credentials' },
       connector: { PERSONAL: 'My connectors', ORGANIZATION: 'Organization connectors' },
       proxy: { PERSONAL: 'My proxies', ORGANIZATION: 'Organization proxies' },
       secret: { PERSONAL: 'My secrets', ORGANIZATION: 'Organization secrets' },

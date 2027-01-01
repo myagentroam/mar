@@ -5,16 +5,7 @@ import { translate } from '../../service/locale-preference-service.js';
 // This is a filter on one list, not a second set of panels or a permission check.
 const props = defineProps<{
   resource:
-    | 'node'
-    | 'workspace'
-    | 'model'
-    | 'credential'
-    | 'connector'
-    | 'proxy'
-    | 'secret'
-    | 'app'
-    | 'skill'
-    | 'mcp';
+    'node' | 'workspace' | 'model' | 'connector' | 'proxy' | 'secret' | 'app' | 'skill' | 'mcp';
   scopes: readonly Scope[];
 }>();
 const selection = defineModel<Scope>({ required: true });

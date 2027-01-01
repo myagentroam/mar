@@ -195,7 +195,6 @@ export const resourceDetailsZhCN = {
       node: { PERSONAL: '我的节点', ORGANIZATION: '组织节点', ALL: '全部节点' },
       workspace: { PERSONAL: '我的工作区', ORGANIZATION: '组织工作区', ALL: '全部工作区' },
       model: { PERSONAL: '我的模型', ORGANIZATION: '组织模型' },
-      credential: { PERSONAL: '我的凭据', ORGANIZATION: '组织凭据' },
       connector: { PERSONAL: '我的连接器', ORGANIZATION: '组织连接器' },
       proxy: { PERSONAL: '我的代理', ORGANIZATION: '组织代理' },
       secret: { PERSONAL: '我的密钥', ORGANIZATION: '组织密钥' },

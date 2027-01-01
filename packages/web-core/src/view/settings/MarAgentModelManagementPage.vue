@@ -1703,11 +1703,6 @@ onBeforeUnmount(() => {
         </MarTable>
       </MarTabPane>
       <MarTabPane :label="translate('marAgentModels.codexCredentialsTab')" name="codexCredentials">
-        <ManagementScope
-          v-model="managementScope"
-          resource="credential"
-          :scopes="managementScopes"
-        />
         <div class="mar-table-actions">
           <MarButton
             :icon="marIcon('refresh')"
@@ -1735,7 +1730,7 @@ onBeforeUnmount(() => {
         </p>
         <MarTable
           class="clickable-rows"
-          :data="credentials.filter(matches)"
+          :data="credentials"
           :aria-busy="credentialLoading"
           @row-click="openCredentialDetails"
         >
