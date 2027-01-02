@@ -8,7 +8,23 @@
  
      JSModuleNormalizeFunc *module_normalize_func;
      BOOL module_loader_has_attr;
-@@ -2452,9 +2453,41 @@
+@@ -671,6 +672,7 @@
+     uint8_t is_const : 1;
+     uint8_t is_lexical : 1;
+     uint8_t is_captured : 1; /* XXX: could remove and use a var_ref_idx value */
++    uint8_t cell_binding : 1; /* lexical slot of the outer MAR wrapper */
+     uint8_t has_scope: 1; /* true if JSVarDef.scope_level != 0 */
+     uint8_t var_kind : 4; /* see JSVarKindEnum */
+     /* If is_captured = TRUE, provides, the index of the corresponding
+@@ -708,6 +710,7 @@
+     uint8_t arguments_allowed : 1;
+     uint8_t has_debug : 1;
+     uint8_t read_only_bytecode : 1;
++    uint8_t cell_root : 1;
+     uint8_t is_direct_or_indirect_eval : 1; /* used by JS_GetScriptOrModuleName() */
+     /* XXX: 10 bits available */
+     uint8_t *byte_code_buf; /* (self pointer) */
+@@ -2452,9 +2455,41 @@
      return JS_EnqueueJob2(ctx, job_func, argc, argv, FALSE);
  }
  
@@ -51,7 +67,7 @@
  }
  
  /* return < 0 if exception, 0 if no job pending, 1 if a job was
-@@ -2469,14 +2502,14 @@
+@@ -2469,14 +2504,14 @@
      JSValue res;
      int i, ret;
  
@@ -68,11 +84,71 @@
      list_del(&e->link);
      ctx = e->realm;
      res = e->job_func(ctx, e->argc, (JSValueConst *)e->argv);
-@@ -22983,7 +23016,35 @@
+@@ -22162,6 +22197,39 @@
+     return JS_UNDEFINED;
+ }
+ 
++/* A cell owns a fresh realm. Expose its live lexical slots to functions
++   compiled later in that realm, not to the global object or another cell.
++   Normal async frame/closure ownership detaches them on return or throw. */
++static int mar_bind_cell(JSContext *ctx, JSStackFrame *sf)
++{
++    JSFunctionBytecode *b = JS_VALUE_GET_OBJ(sf->cur_func)->u.func.function_bytecode;
++    JSObject *env = JS_VALUE_GET_OBJ(ctx->global_var_obj);
++    int i;
++
++    if (!b->cell_root)
++        return 0;
++    for (i = 0; i < b->var_count; i++) {
++        JSBytecodeVarDef *v = &b->vardefs[b->arg_count + i];
++        JSProperty *pr;
++        JSVarRef *ref;
++        if (!v->cell_binding || !v->var_name || find_own_property(&pr, env, v->var_name))
++            continue;
++        ref = get_var_ref(ctx, sf, i, FALSE);
++        if (!ref)
++            return -1;
++        ref->is_lexical = TRUE;
++        ref->is_const = v->is_const;
++        pr = add_property(ctx, env, v->var_name, JS_PROP_ENUMERABLE | JS_PROP_VARREF |
++                          (v->is_const ? 0 : JS_PROP_WRITABLE));
++        if (!pr) {
++            free_var_ref(ctx->rt, ref);
++            return -1;
++        }
++        pr->u.var_ref = ref;
++    }
++    return 0;
++}
++
+ static JSValue js_async_function_call(JSContext *ctx, JSValueConst func_obj,
+                                       JSValueConst this_obj,
+                                       int argc, JSValueConst *argv, int flags)
+@@ -22173,6 +22241,10 @@
+     if (!s)
+         return JS_EXCEPTION;
+ 
++    if (mar_bind_cell(ctx, &s->frame)) {
++        async_func_free(ctx->rt, s);
++        return JS_EXCEPTION;
++    }
+     promise = JS_NewPromiseCapability(ctx, s->resolving_funcs);
+     if (JS_IsException(promise)) {
+         async_func_free(ctx->rt, s);
+@@ -22854,6 +22926,7 @@
+     struct list_head child_list; /* list of JSFunctionDef.link */
+     struct list_head link;
+ 
++    BOOL cell_root;
+     BOOL is_eval; /* TRUE if eval code */
+     int eval_type; /* only valid if is_eval = TRUE */
+     BOOL is_global_var; /* TRUE if variables are not defined locally:
+@@ -22983,7 +23056,37 @@
      } u;
  } JSToken;
  
 +/* MAR Cell syntax is opt-in per compilation, never a realm setting. */
++#define JS_EVAL_FLAG_REPL (1 << 10)
 +#define JS_EVAL_FLAG_CELL (1 << 8)
 +#define JS_EVAL_FLAG_TRACE (1 << 9)
 +
@@ -97,6 +173,7 @@
 +} CellLine;
 +
  typedef struct JSParseState {
++    BOOL repl;
 +    BOOL cell;
 +    CellTrace *trace;
 +    CellLine *lines;
@@ -104,7 +181,7 @@
      JSContext *ctx;
      const char *filename;
      JSToken token;
-@@ -23189,6 +23250,10 @@
+@@ -23189,6 +23292,10 @@
  {
      JSContext *ctx = s->ctx;
      int line_num, col_num;
@@ -115,7 +192,7 @@
      line_num = get_line_col(&col_num, s->buf_start, ptr - s->buf_start);
      JS_ThrowError2(ctx, JS_SYNTAX_ERROR, fmt, ap, FALSE);
      build_backtrace(ctx, ctx->rt->current_exception, s->filename,
-@@ -23218,6 +23283,252 @@
+@@ -23218,6 +23325,252 @@
      return ret;
  }
  
@@ -368,7 +445,7 @@
  static int js_parse_expect(JSParseState *s, int tok)
  {
      if (s->token.val != tok) {
-@@ -23304,6 +23615,7 @@
+@@ -23304,6 +23657,7 @@
      return 0;
  
   unexpected_eof:
@@ -376,7 +453,7 @@
      js_parse_error(s, "unexpected end of string");
   fail:
      string_buffer_free(b);
-@@ -23440,8 +23752,10 @@
+@@ -23440,8 +23794,10 @@
          js_parse_error(s, "invalid UTF-8 sequence");
      goto fail;
   invalid_char:
@@ -388,7 +465,7 @@
   fail:
      string_buffer_free(b);
      return -1;
-@@ -23471,6 +23785,7 @@
+@@ -23471,6 +23827,7 @@
      for(;;) {
          if (p >= s->buf_end) {
          eof_error:
@@ -396,7 +473,7 @@
              js_parse_error(s, "unexpected end of regexp");
              goto fail;
          }
-@@ -23514,6 +23829,7 @@
+@@ -23514,6 +23871,7 @@
              /* LS or PS are considered as line terminator */
              if (c == CP_LS || c == CP_PS) {
              eol_error:
@@ -404,7 +481,7 @@
                  js_parse_error_pos(s, p - 1, "unexpected line terminator in regexp");
                  goto fail;
              }
-@@ -24123,7 +24439,8 @@
+@@ -24123,7 +24481,8 @@
          break;
      }
      s->buf_ptr = p;
@@ -414,7 +491,7 @@
      //    dump_token(s, &s->token);
      return 0;
  
-@@ -25376,6 +25693,8 @@
+@@ -25376,6 +25735,8 @@
      depth = 0;
      while (s->token.val == TOK_TEMPLATE) {
          const uint8_t *p = s->token.ptr + 1;
@@ -423,7 +500,7 @@
          cooked = s->token;
          if (call) {
              if (JS_DefinePropertyValueUint32(ctx, raw_array, depth,
-@@ -25445,6 +25764,8 @@
+@@ -25445,6 +25806,8 @@
          s->got_lf = FALSE;
          if (js_parse_template_part(s, s->buf_ptr))
              return -1;
@@ -432,7 +509,7 @@
      }
      return js_parse_expect(s, TOK_TEMPLATE);
  
-@@ -25601,10 +25922,13 @@
+@@ -25601,10 +25964,13 @@
  typedef struct JSParsePos {
      BOOL got_lf;
      const uint8_t *ptr;
@@ -446,7 +523,7 @@
      sp->ptr = s->token.ptr;
      sp->got_lf = s->got_lf;
      return 0;
-@@ -25612,9 +25936,16 @@
+@@ -25612,9 +25978,16 @@
  
  static __exception int js_parse_seek_token(JSParseState *s, const JSParsePos *sp)
  {
@@ -464,7 +541,7 @@
  }
  
  /* return TRUE if a regexp literal is allowed after this token */
-@@ -25666,6 +25997,7 @@
+@@ -25666,6 +26039,7 @@
      size_t level = 0;
      JSParsePos pos;
      int last_tok, tok = TOK_EOF;
@@ -472,7 +549,7 @@
      int c, tok_len, bits = 0;
      const uint8_t *last_token_ptr;
      
-@@ -25673,6 +26005,8 @@
+@@ -25673,6 +26047,8 @@
      state[level++] = 0;
  
      js_parse_get_pos(s, &pos);
@@ -481,7 +558,7 @@
      last_tok = 0;
      for (;;) {
          switch(s->token.val) {
-@@ -25733,6 +26067,11 @@
+@@ -25733,6 +26109,11 @@
              bits |= SKIP_HAS_ASSIGNMENT;
              break;
  
@@ -493,7 +570,7 @@
          case TOK_DIV_ASSIGN:
              tok_len = 2;
              goto parse_regexp;
-@@ -25748,6 +26087,18 @@
+@@ -25748,6 +26129,18 @@
              }
              break;
          }
@@ -512,7 +589,7 @@
          /* last_tok is only used to recognize regexps */
          if (s->token.val == TOK_IDENT &&
              (token_is_pseudo_keyword(s, JS_ATOM_of) ||
-@@ -25771,6 +26122,7 @@
+@@ -25771,6 +26164,7 @@
          }
      }
   done:
@@ -520,7 +597,7 @@
      if (pbits) {
          *pbits = bits;
      }
-@@ -27773,6 +28125,12 @@
+@@ -27773,6 +28167,12 @@
          if (js_parse_template(s, 0, NULL))
              return -1;
          break;
@@ -533,17 +610,61 @@
      case TOK_STRING:
          if (emit_push_const(s, s->token.u.str.str, 1))
              return -1;
-@@ -38703,6 +39061,9 @@
+@@ -37520,6 +37920,16 @@
+     int closure_var_offset, vardefs_offset;
+     BOOL strip_var_debug;
+     
++    /* Capture wrapper declarations like ordinary closures, before resolving
++       locals. Never export block-scoped temporaries or nested function locals. */
++    if (fd->cell_root) {
++        for (idx = 0; idx < fd->var_count; idx++) {
++            JSVarDef *vd = &fd->vars[idx];
++            if (vd->var_name && (vd->scope_level == fd->body_scope || !vd->scope_level)
++                && capture_var(fd, vd))
++                goto fail;
++        }
++    }
+     /* recompute scope linkage */
+     for (scope = 0; scope < fd->scope_count; scope++) {
+         fd->scopes[scope].first = -1;
+@@ -37660,6 +38070,8 @@
+         for(i = 0; i < fd->var_count; i++) {
+             JSVarDef *vd = &fd->vars[i];
+             JSBytecodeVarDef *vd1 = &b->vardefs[i + fd->arg_count];
++            vd1->cell_binding = fd->cell_root && vd->is_captured &&
++                (vd->scope_level == fd->body_scope || !vd->scope_level);
+             if (strip_var_debug) {
+                 JS_FreeAtom(ctx, vd->var_name);
+                 vd1->var_name = JS_ATOM_NULL;
+@@ -37740,6 +38152,7 @@
+     b->has_simple_parameter_list = fd->has_simple_parameter_list;
+     b->js_mode = fd->js_mode;
+     b->is_derived_class_constructor = fd->is_derived_class_constructor;
++    b->cell_root = fd->cell_root;
+     b->func_kind = fd->func_kind;
+     b->need_home_object = (fd->home_object_var_idx >= 0 ||
+                            fd->need_home_object);
+@@ -38371,6 +38784,8 @@
+     fd->in_function_body = TRUE;
+     if (push_scope(s) < 0)  /* enter body scope */
+         goto fail;
++    fd->cell_root = s->repl && fd->parent && fd->parent->is_eval &&
++                    func_type == JS_PARSE_FUNC_ARROW && func_kind == JS_FUNC_ASYNC;
+     fd->body_scope = fd->scope_level;
+ 
+     if (s->token.val == TOK_ARROW && func_type == JS_PARSE_FUNC_ARROW) {
+@@ -38703,6 +39118,10 @@
      JSModuleDef *m;
  
      js_parse_init(ctx, s, input, input_len, filename);
++    s->repl = (flags & JS_EVAL_FLAG_REPL) != 0;
 +    s->cell = (flags & JS_EVAL_FLAG_CELL) != 0;
 +    if (flags & JS_EVAL_FLAG_TRACE)
 +        s->trace = JS_GetContextOpaque(ctx);
      skip_shebang(&s->buf_ptr, s->buf_end);
  
      eval_type = flags & JS_EVAL_TYPE_MASK;
-@@ -38771,6 +39132,7 @@
+@@ -38771,6 +39190,7 @@
      fd->body_scope = fd->scope_level;
  
      err = js_parse_program(s);
@@ -551,7 +672,7 @@
      if (err) {
      fail:
          free_token(s, &s->token);
-@@ -66228,3 +66590,52 @@
+@@ -66228,3 +66648,135 @@
      JS_FreeValue(ctx, obj);
      return 0;
  }
@@ -596,6 +717,89 @@
 +
 +/* Borrow a NUL-terminated UTF-8 buffer. Return an owned QTS handle. */
 +extern JSValue *jsvalue_to_heap(JSValueConst value);
++/* The private encoder must identify proxies without triggering traps,
++   including when a proxy is nested in a restored array or object. */
++static JSValue mar_is_proxy(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
++{
++    return JS_NewBool(ctx, argc && JS_IsObject(argv[0]) &&
++                      JS_VALUE_GET_OBJ(argv[0])->class_id == JS_CLASS_PROXY);
++}
++
++JSValue *MAR_ProxyCheck(JSContext *ctx)
++{
++    JSValue fn = JS_NewCFunction(ctx, mar_is_proxy, "isProxy", 1);
++    JSValue *result = jsvalue_to_heap(fn);
++    if (!result)
++        JS_FreeValue(ctx, fn);
++    return result;
++}
++
++/* Return a copy, never the lexical environment itself. Skip TDZ slots.
++   A private capture cannot be reconstructed from source. Mark that binding
++   unavailable rather than silently rebinding its free name to unrelated data. */
++static BOOL mar_private_capture(JSObject *env, JSValueConst value)
++{
++    JSObject *fn;
++    JSFunctionBytecode *b;
++    int i;
++    if (!JS_IsObject(value))
++        return FALSE;
++    fn = JS_VALUE_GET_OBJ(value);
++    if (!js_class_has_bytecode(fn->class_id))
++        return FALSE;
++    b = fn->u.func.function_bytecode;
++    for (i = 0; i < b->closure_var_count; i++) {
++        JSClosureVar *cv = &b->closure_var[i];
++        JSProperty *pr;
++        if (cv->closure_type == JS_CLOSURE_GLOBAL_REF || cv->closure_type == JS_CLOSURE_GLOBAL)
++            continue;
++        if (!find_own_property(&pr, env, cv->var_name) || pr->u.var_ref != fn->u.func.var_refs[i])
++            return TRUE;
++    }
++    return FALSE;
++}
++
++JSValue *MAR_CellBindings(JSContext *ctx, JSValueConst *assignments)
++{
++    JSObject *env = JS_VALUE_GET_OBJ(ctx->global_var_obj);
++    JSValue out = JS_NewObjectProto(ctx, JS_NULL);
++    JSObject *sources[] = {JS_VALUE_GET_OBJ(*assignments), env};
++    uint32_t i, j;
++    JSValue *result;
++    /* Ordinary writes to a previous binding stay local until the same
++       checkpoint as new declarations. Both require the same capture check. */
++    for (j = 0; j < 2 && !JS_IsException(out); j++) {
++        JSObject *obj = sources[j];
++        for (i = 0; i < obj->shape->prop_count; i++) {
++            JSShapeProperty *prop = &get_shape_prop(obj->shape)[i];
++            JSValue val;
++            if (!prop->atom)
++                continue;
++            if (obj == env) {
++                if ((prop->flags & JS_PROP_TMASK) != JS_PROP_VARREF)
++                    continue;
++                val = *obj->prop[i].u.var_ref->pvalue;
++            } else {
++                val = obj->prop[i].u.value; /* private data properties only */
++            }
++            if (JS_IsUninitialized(val))
++                continue;
++            if ((JS_IsObject(val) && JS_VALUE_GET_OBJ(val)->class_id == JS_CLASS_PROXY) ||
++                mar_private_capture(env, val))
++                val = JS_UNDEFINED;
++            if (JS_DefinePropertyValue(ctx, out, prop->atom, JS_DupValue(ctx, val), JS_PROP_C_W_E) < 0) {
++                JS_FreeValue(ctx, out);
++                out = JS_EXCEPTION;
++                break;
++            }
++        }
++    }
++    result = jsvalue_to_heap(out);
++    if (!result)
++        JS_FreeValue(ctx, out);
++    return result;
++}
++
 +JSValue *MAR_ParseJSON(JSContext *ctx, const char *buf, size_t size)
 +{
 +    JSValue value = JS_ParseJSON(ctx, buf, size, "<json>");

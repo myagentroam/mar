@@ -481,14 +481,14 @@ describe('restricted Code Mode engine', () => {
         const observations: string[] = [];
         const result = await executeFull(
           `
-          const before = await tools.echo({ before: true });
+          { const before = await tools.echo({ before: true });
           if ('image' in observe) throw Error('Unexpected image helper');
           observe.${method}(before);
           ${allocate}
           observe.text(items.length);
           observe.${method}(before);
           observe.${method}(await tools.echo({ after: true }));
-          state.set('done', true);
+          state.set('done', true); }
         `,
           {
             limits,
@@ -1290,7 +1290,7 @@ describe('restricted Code Mode engine', () => {
 
   it('reuses functions within a cell until replacement or deletion, never across cells', async () => {
     const first = await executeFull(`
-      state.set('fn', x => x + 1);
+      { state.set('fn', x => x + 1);
       const fn = state.get('fn');
       observe.text(fn === state.get('fn'));
       state.set('fn', x => x + 2);
@@ -1298,7 +1298,7 @@ describe('restricted Code Mode engine', () => {
       state.delete('fn');
       observe.text(state.get('fn') === undefined);
       state.set('fn', x => x + 3);
-      state.get('fn').local = 1;
+      state.get('fn').local = 1; }
     `);
     expect(first.output).toEqual(['true', '[true,5]', 'true']);
     const last = first.stateMutations.at(-1);
@@ -1355,7 +1355,7 @@ describe('restricted Code Mode engine', () => {
 
   it('drops nested closures on suspension without detaching live aliases', async () => {
     const first = await executeFull(`
-      const localOnly = 1;
+      { const localOnly = 1;
       const makeProbe = () => () => typeof localOnly;
       state.job = { rows: [{}] };
       const job = state.job, row = job.rows[0];
@@ -1366,7 +1366,7 @@ describe('restricted Code Mode engine', () => {
       const stable = job.probe;
       row.probe = makeProbe();
       await cell.sleep(1);
-      observe.text([stable === job.probe, row.probe()]);
+      observe.text([stable === job.probe, row.probe()]); }
     `);
     expect(first.output).toEqual(['[true,true,"undefined","undefined"]', '[true,"undefined"]']);
     const state = applyCodeModeStateMutations([], first.stateMutations);
@@ -1378,13 +1378,13 @@ describe('restricted Code Mode engine', () => {
   it('restores only new function slots without rewriting unrelated state properties', async () => {
     expect(
       await execute(`
-      const localOnly = 1;
+      { const localOnly = 1;
       state.job = { config: { value: 1 }, rows: [] };
       const job = state.job;
       Object.freeze(job.config);
       job.rows[2] = () => typeof localOnly;
       await cell.sleep(1);
-      observe.text([job.rows[2](), 0 in job.rows, job.config.value]);
+      observe.text([job.rows[2](), 0 in job.rows, job.config.value]); }
     `)
     ).toEqual(['["undefined",false,1]']);
   });
@@ -1422,7 +1422,7 @@ describe('restricted Code Mode engine', () => {
 
   it('keeps source-like data inert and only serializes genuine standalone functions', async () => {
     const result = await executeFull(`
-      const source = 'observe.text("unexpected")';
+      { const source = 'observe.text("unexpected")';
       state.set('str', source);
       state.set('obj', { kind: 'function', value: source });
       const fn = x => x + 1;
@@ -1434,7 +1434,7 @@ describe('restricted Code Mode engine', () => {
         Function('return 1;' + ' '.repeat(65536))]) {
         try { state.set('fn', invalid); } catch (error) { observe.text(error.code); }
       }
-      observe.text(state.get('fn')(4));
+      observe.text(state.get('fn')(4)); }
     `);
     expect(result.output).toEqual([
       '[true,true,4]',
@@ -1461,8 +1461,8 @@ describe('restricted Code Mode engine', () => {
       state.get('k0');
       state.set('k1', 123);
       state.has('k2'); state.get('missing');
-      const keys = state.keys();
-      observe.text([keys[0], keys.slice(-2)]);
+      { const keys = state.keys();
+      observe.text([keys[0], keys.slice(-2)]); }
       state.set('extra', 1);
       observe.text([state.keys().length, state.has('k2'), state.keys().slice(0,3), state.get('k0')]);
       state.delete('k255');
@@ -1580,8 +1580,8 @@ describe('restricted Code Mode engine', () => {
         state.set("count", 2);
         state.set("nested", { ok: true });
         observe.text([state.has("count"), state.get("count"), state.delete("missing")]);
-        const copy = state.get("nested");
-        copy.ok = false;
+        { const copy = state.get("nested");
+        copy.ok = false; }
         observe.text([state.get("missing") === undefined, state.get("nested").ok]);
         state.delete("old");
       `,
@@ -1637,5 +1637,215 @@ describe('restricted Code Mode engine', () => {
       10
     );
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+});
+describe('Session REPL', () => {
+  it('detaches old aliases when replacing a restored binding before yielding', async () => {
+    const state = [{ key: 'data', value: { v: 1 } }];
+    const run = await executeFull(
+      `
+      {const old=data; data={v:2}; old.v=3; await cell.sleep(1);observe.text([data.v,old.v]);}
+    `,
+      { state }
+    );
+    expect(run.output).toEqual(['[2,3]']);
+    expect(run.stateMutations).toEqual([{ operation: 'set', key: 'data', value: { v: 2 } }]);
+  });
+
+  it('keeps assigned values live until checkpoint, even if they cannot be restored', async () => {
+    const state = [
+      { key: 'x', value: 1 },
+      { key: 'f', value: 2 },
+      { key: 'r', value: 3 }
+    ];
+    const run = await executeFull(
+      `
+      x=Promise.resolve(7);
+      f=((n)=>()=>n)(9);
+      r=await tools.echo({ok:true});
+      observe.text([await x,f(),r.data.ok]);
+      observe.result(r);
+    `,
+      { state }
+    );
+    expect(run.output).toEqual(['[7,9,true]']);
+    expect(applyCodeModeStateMutations(state, run.stateMutations)).toEqual([
+      { key: 'r', value: { content: 'echo', data: { ok: true } } }
+    ]);
+  });
+
+  it('does not turn unsupported mutations of a restored object into empty records', async () => {
+    const state = [{ key: 'obj', value: { x: 1 } }];
+    const run = await executeFull(
+      'obj.value=Promise.resolve(4); await cell.sleep(1); observe.text(await obj.value)',
+      { state }
+    );
+    expect(run.output).toEqual(['4']);
+    expect(applyCodeModeStateMutations(state, run.stateMutations)).toEqual([]);
+  });
+
+  it('restores an assigned standalone function against the next cell rather than its old values', async () => {
+    const state = [{ key: 'f', value: 0 }];
+    const run = await executeFull('let n=2; f=()=>++n; await cell.sleep(1); observe.text(f())', {
+      state
+    });
+    expect(run.output).toEqual(['3']);
+    expect(
+      await execute('observe.text(f())', {
+        state: applyCodeModeStateMutations(state, run.stateMutations)
+      })
+    ).toEqual(['4']);
+  });
+
+  it('charges terminal binding serialization against the cell budget', async () => {
+    await expect(
+      execute(`
+      state.value = {}; state.value.nested = new Proxy({}, { ownKeys() {
+        const end = Date.now() + 300;
+        while (Date.now() < end) {}
+        return [];
+      }});
+    `)
+    ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_TIMEOUT' });
+  });
+
+  it('blocks host effects during suspension checkpoints but restores them on resume', async () => {
+    const onYield = vi.fn();
+    const onToolCall = vi.fn(async () => ({ content: 'ok' }));
+    const result = await executeFull(
+      `
+      obj.extra = new Proxy({}, {ownKeys() {
+        Promise.resolve().then(()=>observe.text('deferred')); observe.text('implicit'); cell.yield_control(); tools.echo({implicit:true}); return [];
+      }});
+      await cell.sleep(1);
+      delete obj.extra;
+      observe.text((await tools.echo({explicit:true})).content);
+      cell.yield_control();
+    `,
+      { state: [{ key: 'obj', value: {} }], onToolCall, onYield }
+    );
+    expect(result.output).toEqual(['ok']);
+    expect(onToolCall).toHaveBeenCalledOnce();
+    expect(onYield).toHaveBeenCalledOnce();
+  });
+
+  it('never runs tools or emits output during terminal binding capture', async () => {
+    const onToolCall = vi.fn();
+    const result = await executeFull(
+      `
+      state.legacy = {}; state.legacy.trap = new Proxy({}, {ownKeys(){observe.text('legacy');tools.echo({});return []}});
+      const hidden = { nested: new Proxy({}, { ownKeys() {
+        observe.text("unexpected"); tools.echo({}); return [];
+      }}) };
+      const proxy = new Proxy({}, {});const invalid = NaN; const ok = 4;
+    `,
+      { onToolCall }
+    );
+    expect(onToolCall).not.toHaveBeenCalled();
+    expect(result.output).toEqual([]);
+    expect(result.stateMutations.map((change) => change.key)).not.toContain('invalid');
+    expect(result.stateMutations.map((change) => change.key)).not.toContain('proxy');
+    expect(result.stateMutations.map((change) => change.key)).not.toContain('hidden');
+    expect(result.stateMutations).toContainEqual({ operation: 'set', key: 'ok', value: 4 });
+  });
+
+  it('uses real reads for LRU and discards unsupported nested values', async () => {
+    const state = Array.from({ length: 256 }, (_, i) => ({ key: 'k' + i, value: i }));
+    const result = await executeFull(
+      'observe.text(k0); const extra=1; const unsupported={p:Promise.resolve(2)};',
+      { state }
+    );
+    expect(result.stateMutations).toEqual([
+      { operation: 'set', key: 'extra', value: 1, evictedKey: 'k1' }
+    ]);
+  });
+  it('resolves restored helpers against the current tool directory, never saved handles', async () => {
+    const first = await executeFull(
+      'async function call(){return (await tools.echo({n:1})).content}'
+    );
+    const state = applyCodeModeStateMutations([], first.stateMutations);
+    expect(await execute('observe.text(await call())', { state })).toEqual(['echo']);
+    const invoke = vi.fn();
+    expect(
+      await execute('try{await call()}catch(e){observe.text(e.code)}', {
+        state,
+        tools: [],
+        onToolCall: invoke
+      })
+    ).toEqual(['MAR_AGENT_TOOL_NOT_AVAILABLE']);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('continues ordinary variables and edits through waits and fresh contexts', async () => {
+    const first = await executeFull(`
+      const prefix = 'item'; let count = 0; var rows = []; const config = {nested:{enabled:true}};
+      function append() { if (config.nested.enabled) rows.push(prefix + ++count); }
+    `);
+    let state = applyCodeModeStateMutations([], first.stateMutations);
+    const second = await executeFull(
+      'append(); await cell.sleep(1); config.nested.enabled=false; append()',
+      { state }
+    );
+    state = applyCodeModeStateMutations(state, second.stateMutations);
+    const third = await executeFull(
+      `
+      observe.text([count, rows, config.nested.enabled]);
+      count += 3; rows = []; config.nested.enabled=true; await cell.sleep(1); append();
+    `,
+      { state }
+    );
+    expect(third.output).toEqual(['[1,["item1"],false]']);
+    state = applyCodeModeStateMutations(state, third.stateMutations);
+    expect(
+      await execute('append(); observe.text([count, rows, config.nested.enabled])', { state })
+    ).toEqual(['[6,["item5","item6"],true]']);
+  });
+
+  it('resolves live top-level bindings, including destructuring, across fresh engines', async () => {
+    const first = await executeFull(`
+      const {base} = {base: 2}; let [n] = [1]; var bag = {items: []};
+      {const local = 42;}
+      function sum() { return base + n; }
+      const double = x => x * 2;
+      async function calc() { return double(sum()); }
+    `);
+    const state = applyCodeModeStateMutations([], first.stateMutations);
+    const second = await executeFull(
+      `
+      const base = 6; n++; bag.items.push(await calc());
+      observe.text([sum(), typeof local, bag.items]);
+    `,
+      { state }
+    );
+    expect(second.output).toEqual(['[8,"undefined",[16]]']);
+    expect(
+      await execute('observe.text([await calc(),bag.items])', {
+        state: applyCodeModeStateMutations(state, second.stateMutations)
+      })
+    ).toEqual(['[16,[16]]']);
+  });
+
+  it('checkpoints initialized bindings on throw without rerunning the cell', async () => {
+    const saved = vi.fn();
+    await expect(
+      execute('const n = 5; function inc(x){return n+x} throw Error("stop"); const later=2;', {
+        onFailureState: saved
+      })
+    ).rejects.toThrow('stop');
+    const state = applyCodeModeStateMutations([], saved.mock.calls[0]![0].stateMutations);
+    expect(await execute('observe.text([inc(3),typeof later])', { state })).toEqual([
+      '[8,"undefined"]'
+    ]);
+  });
+
+  it('does not resurrect old values when a replacement cannot persist', async () => {
+    const prior = [{ key: 'result', value: 1 }];
+    const next = await executeFull(
+      'const result = Promise.resolve(42); const large="x".repeat(66000); const f=((a)=>()=>a)(1); const ok=3;',
+      { state: prior }
+    );
+    expect(applyCodeModeStateMutations(prior, next.stateMutations)).toEqual([
+      { key: 'ok', value: 3 }
+    ]);
   });
 });

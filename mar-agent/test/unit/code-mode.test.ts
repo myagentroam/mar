@@ -457,15 +457,14 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('shows the original tool output or caught tool error');
     expect(description).toContain('registering one does not trigger a new model request');
     expect(description).toContain('JavaScript return values are not emitted as observations');
-    expect(description).toContain('state.n = 2');
-    expect(description).toContain('state.add = x => x + state.n');
-    expect(description).toContain('state.add(3)');
-    expect(description).toContain('share data and define reusable helper functions across cells');
-    expect(description).toContain('State changes survive cell failures.');
-    expect(description).not.toContain('Object.keys(state)');
-    expect(description).not.toContain('delete state.');
-    expect(description).toContain('Edit nested objects and arrays directly');
-    expect(description).toContain("Stored functions don't capture local variables.");
+    expect(description).toContain('persistent Session REPL');
+    expect(description).toContain('top-level variables and functions by name');
+    expect(description).toContain('You can redeclare them');
+    expect(description).toContain('initialized bindings can remain');
+    expect(description).toContain('cannot keep private variables');
+    expect(description).toContain('least recently used');
+    expect(description).toContain('two methods only');
+    expect(description).not.toMatch(/state\.|Globals do not persist|observe\.json/u);
     expect(description).not.toContain('this in a regular function');
     expect(description).toContain('cell.yield_control(): void');
     expect(description).not.toContain('await cell.yield_control()');
@@ -490,6 +489,94 @@ describe('QuickJS Code Mode', () => {
     expect(applyPatchToolDefinition.description).toContain('data.files');
     expect(applyPatchToolDefinition.description).toContain('data.totals');
     expect(applyPatchToolDefinition.description).not.toContain('resolves on success');
+  });
+
+  it('passes Python regex escapes through a nested shell heredoc without JavaScript decoding', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    try {
+      const ctx = context();
+      const invoke = vi.fn(async () => ({ content: 'ok' }));
+      ctx.codeMode = { tools: [execToolDefinition], invoke };
+      const script = String.raw`python3 - <<'PY'
+import re
+print(re.search(r'\b(\d+)\.\1\b', '42.42'))
+PY
+`;
+      const code = `await tools.run_command({command: <<'SH'
+${script}SH
+});`;
+      await host.executeTool({ name: 'run_code', arguments: code }, ctx);
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ name: 'run_command', arguments: { command: script } }),
+        expect.any(AbortSignal)
+      );
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it('runs the patch example from the tool description with literal backticks and interpolation', async () => {
+    const { home, workspace } = await fixture();
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    try {
+      const ctx = context();
+      ctx.codeMode = {
+        tools: [applyPatchToolDefinition],
+        invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
+      };
+      const description = codeModeToolDefinition.description;
+      expect(description).toContain('Use Code Mode heredocs');
+      const patch = description.match(
+        /^const patch = <<'HDOC_PATCH'[\s\S]*?^HDOC_PATCH\nawait tools[.]apply_patch[(]patch[)];/mu
+      );
+      expect(patch).not.toBeNull();
+      await host.executeTool({ name: 'run_code', arguments: patch![0] }, ctx);
+      expect(await readFile(join(workspace, 'example.md'), 'utf8')).toContain(
+        'Run `npm test` before ${action}.'
+      );
+    } finally {
+      await host.dispose();
+    }
+  });
+
+  it('shows a working cross-cell helper only when read is available', async () => {
+    const project = (resident: ClientToolDefinition[]) =>
+      projectCodeModeTools([codeModeToolDefinition], resident)[0]!.description;
+    const description = project([readToolDefinition]);
+    expect(project([])).not.toContain('tools.read(');
+    const example = description.match(
+      /Example: (async function lines[^\n]+\n[^\n]+)\n\s*Later cell: ([^\n]+)/u
+    );
+    expect(example).toBeTruthy();
+    const { home, workspace } = await fixture();
+    await mkdir(join(workspace, 'src'));
+    await writeFile(
+      join(workspace, 'src/main.ts'),
+      ['first', ...Array(118).fill('middle'), 'last'].join('\n')
+    );
+    const host = new LocalAgentHost({ homeDirectory: home, workspace });
+    const input = context();
+    input.codeMode = {
+      tools: [readToolDefinition],
+      invoke: (call, signal) => host.executeTool(call, { ...input, signal })
+    };
+    try {
+      for (const [index, marker] of ['first', 'last'].entries()) {
+        const result = await host.executeTool(
+          { name: 'run_code', arguments: example![index + 1]! },
+          input
+        );
+        expect(result.observations).toMatchObject([
+          {
+            type: 'value',
+            value: expect.stringContaining(marker)
+          }
+        ]);
+      }
+    } finally {
+      await host.dispose();
+    }
   });
 
   it('shows where to find selectable output in the programmatic tool directory', () => {
@@ -657,10 +744,10 @@ describe('QuickJS Code Mode', () => {
     try {
       expect(
         await run(`
-        const local = <<'HDOC_OUTER'
+        { const local = <<'HDOC_OUTER'
 not captured
 HDOC_OUTER
-        state.set('scope', function scope() { return typeof local; });
+        state.set('scope', function scope() { return typeof local; }); }
         state.set('read', async (value) => {
           const prefix = <<'HDOC_TEXT'
 item
@@ -686,6 +773,7 @@ HDOC_TEXT
         observe.text([state.n, state.n += 2, state.n++, state.n]);
       `)
       ).toBe('[4,6,6,7]');
+      await run('const prefix = "ok"; function format(n){return prefix + n}');
       await store.compact(session.id, { summary: 'Keep the helpers' });
       await store.compact(session.id, { summary: 'Keep them again', automatic: true });
       await expect(
@@ -700,7 +788,9 @@ HDOC_TEXT
         )
       ).toBe('[2,11]');
       expect(await run('observe.text(state.add(2)); delete state.n; delete state.add;')).toBe('9');
-      expect(await run('observe.text(state.keys());')).toBe('["scope","read"]');
+      expect(await run('observe.text([format(2),state.keys()])')).toBe(
+        '["ok2",["scope","read","format","prefix"]]'
+      );
       await expect(
         run(`state.temporary = () => 0; throw new Error('stop');`)
       ).rejects.toMatchObject({ code: 'MAR_AGENT_CODE_FAILED' });

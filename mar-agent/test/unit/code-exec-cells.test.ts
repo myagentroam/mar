@@ -110,45 +110,6 @@ describe('Code Mode heredocs', () => {
     );
   });
 
-  it('passes Python regex escapes through a nested shell heredoc without JavaScript decoding', async () => {
-    const host = await fixture();
-    const ctx = context();
-    const invoke = vi.fn(async () => ({ content: 'ok' }));
-    ctx.codeMode = { tools: [execToolDefinition], invoke };
-    const script = String.raw`python3 - <<'PY'
-import re
-print(re.search(r'\b(\d+)\.\1\b', '42.42'))
-PY
-`;
-    const code = `await tools.run_command({command: <<'SH'
-${script}SH
-});`;
-    await host.executeTool({ name: 'run_code', arguments: code }, ctx);
-    expect(invoke).toHaveBeenCalledWith(
-      expect.objectContaining({ name: 'run_command', arguments: { command: script } }),
-      expect.any(AbortSignal)
-    );
-  });
-
-  it('runs the patch example from the tool description with literal backticks and interpolation', async () => {
-    const host = await fixture();
-    const ctx = context();
-    ctx.codeMode = {
-      tools: [applyPatchToolDefinition],
-      invoke: (call, signal) => host.executeTool(call, { ...ctx, signal })
-    };
-    const description = codeModeToolDefinition.description;
-    expect(description).toContain('Use Code Mode heredocs');
-    const patch = description.match(
-      /^await tools[.]apply_patch[(]<<'HDOC_PATCH'[\s\S]*?^HDOC_PATCH\n[)];/mu
-    );
-    expect(patch).not.toBeNull();
-    await host.executeTool({ name: 'run_code', arguments: patch![0] }, ctx);
-    expect(await readFile(join(roots[0]!, 'workspace', 'example.md'), 'utf8')).toContain(
-      'Run `npm test` before ${action}.'
-    );
-  });
-
   it('preserves multiple literal blocks, exact delimiters and the submitted source across a wait', async () => {
     const host = await fixture();
     const pre = 'import json\r\n\r\n';

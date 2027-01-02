@@ -4,6 +4,8 @@ import { sourcePreview } from '../input-diagnostics/source-preview.js';
 
 // JS_EVAL_FLAG_CELL is local to a compilation. Setup, eval and Function remain ES.
 const CELL_FLAGS = 1 << 8;
+// Only the submitted wrapper owns REPL slots, never setup or restored source.
+const REPL_FLAGS = CELL_FLAGS | (1 << 10);
 const COMPILER_ERROR = 'MAR_AGENT_CODE_SYNTAX_ERROR';
 
 // This trusted module runs only in the Host-managed worker, never in the model's JS context.
@@ -76,6 +78,7 @@ function createCell(quickjs, Scope, shared, retained = false) {
         runtime.setInterruptHandler(() => shared.interrupt?.() ?? false);
       }
       let checkpointOnly = false;
+      let recovering = false;
       let executionMs = 0;
       let executionStarted;
       const budgetExceeded = () =>
@@ -85,7 +88,8 @@ function createCell(quickjs, Scope, shared, retained = false) {
         diagnostic('MAR_AGENT_CODE_TIMEOUT', 'JavaScript execution exceeded its execution budget.');
       // Charge only synchronous guest work, including reentrant bridge calls, not async waiting.
       const runGuest = (run) => {
-        if (checkpointOnly) return run();
+        // Only failure cleanup has its own bounded interrupt handler.
+        if (recovering) return run();
         input.signal.throwIfAborted();
         if (budgetExceeded()) throw executionTimeout();
         const outermost = executionStarted === undefined;
@@ -260,22 +264,25 @@ function createCell(quickjs, Scope, shared, retained = false) {
       };
       // The pinned FFI returns an owned QTS handle; resolve exceptions before
       // publishing it. The UTF-8 buffer never becomes a guest string.
+      const ownedValue = (result) => {
+        const { ctx, ffi } = vm.memory;
+        if (!result) throw new Error('Cannot allocate QuickJS handle.');
+        const error = ffi.QTS_ResolveException(ctx.value, result);
+        if (error) {
+          ffi.QTS_FreeValuePointer(ctx.value, result);
+          fail(vm.memory.heapValueHandle(error));
+        }
+        return vm.memory.heapValueHandle(result);
+      };
       const parse = (value) =>
         runGuest(() => {
-          const { module, ctx, ffi } = vm.memory;
+          const { module, ctx } = vm.memory;
           const bytes = Buffer.from(JSON.stringify(value) + '\0');
           const ptr = module._malloc(bytes.length);
           if (!ptr) throw new Error('Cannot allocate JSON buffer.');
           try {
             module.HEAPU8.set(bytes, ptr);
-            const result = module._MAR_ParseJSON(ctx.value, ptr, bytes.length - 1);
-            if (!result) throw new Error('Cannot allocate JSON handle.');
-            const error = ffi.QTS_ResolveException(ctx.value, result);
-            if (error) {
-              ffi.QTS_FreeValuePointer(ctx.value, result);
-              fail(vm.memory.heapValueHandle(error));
-            }
-            return vm.memory.heapValueHandle(result);
+            return ownedValue(module._MAR_ParseJSON(ctx.value, ptr, bytes.length - 1));
           } finally {
             module._free(ptr);
           }
@@ -571,21 +578,48 @@ function createCell(quickjs, Scope, shared, retained = false) {
         return restoreFunction(parsed, vm.typeof(handle) === 'function' ? handle : undefined);
       });
       const bind = vm.unwrapResult(evalGuest(`(${bindCellState.toString()})`));
-      const sync = vm.unwrapResult(callGuest(bind, vm.undefined, shared.store, compile));
+      const assignments = vm.newObject(vm.null);
+      const sync = Scope.withScope((scope) => {
+        const isProxy = scope.manage(ownedValue(runtime.module._MAR_ProxyCheck(vm.ctx.value)));
+        return vm.unwrapResult(
+          callGuest(bind, vm.undefined, shared.store, compile, assignments, isProxy)
+        );
+      });
       bind.dispose();
       compile.dispose();
       let active = true;
-      const synchronize = (flush) => {
+      const syncState = (flush, terminal) => {
         // Retry an interrupted flush, not a rejected encoding: a second walk
         // could run proxy traps again and commit a previously invalid value.
         interrupted = false;
-        const result = callGuest(sync, vm.undefined, flush ? vm.true : vm.false);
+        // Do not publish a suspended frame. A terminal snapshot also covers
+        // initialized locals on a throw, but never uninitialized declarations.
+        const result = Scope.withScope((scope) => {
+          const bindings = terminal
+            ? scope.manage(
+                runGuest(() =>
+                  ownedValue(runtime.module._MAR_CellBindings(vm.ctx.value, assignments.value))
+                )
+              )
+            : vm.undefined;
+          return callGuest(sync, vm.undefined, flush ? vm.true : vm.false, bindings);
+        });
         if (result.error) {
           active = flush && interrupted;
           fail(result.error);
         }
         result.value.dispose();
         active = !flush;
+      };
+      // Neither suspension nor final snapshots are user-initiated calls.
+      // Also guard compatibility state encoders and reconciliation on resume.
+      const synchronize = (flush, terminal = false) => {
+        checkpointOnly = true;
+        try {
+          syncState(flush, terminal);
+        } finally {
+          checkpointOnly = false;
+        }
       };
       const suspend = async (wait) => {
         synchronize(true);
@@ -728,7 +762,7 @@ function createCell(quickjs, Scope, shared, retained = false) {
         const evaluated = evalGuest(
           `(async () => {\n${input.code}\n})()`,
           'code-mode.js',
-          CELL_FLAGS
+          REPL_FLAGS
         );
         if (evaluated.error) fail(evaluated.error, true);
         main = evaluated.value;
@@ -766,7 +800,8 @@ function createCell(quickjs, Scope, shared, retained = false) {
                 'MAR_AGENT_CODE_INCOMPLETE',
                 'Tool calls must be awaited; completed tool operations are not rolled back.'
               );
-            synchronize(true);
+            synchronize(true, true);
+            if (budgetExceeded()) throw executionTimeout();
             return checkpoint();
           }
           if (runtime.hasPendingJob()) {
@@ -790,11 +825,11 @@ function createCell(quickjs, Scope, shared, retained = false) {
         // yielding. Allow only a bounded final encoding pass, never resume jobs
         // or let a proxy trap start a tool, sleep or emit output during cleanup.
         if (active) {
-          checkpointOnly = true;
+          recovering = true;
           const deadline = performance.now() + 100;
           shared.interrupt = () => performance.now() >= deadline;
           try {
-            synchronize(true);
+            synchronize(true, true);
           } catch {
             /* Preserve the original diagnostic. */
           }
@@ -810,6 +845,7 @@ function createCell(quickjs, Scope, shared, retained = false) {
         for (const timer of sleepTimers) clearTimeout(timer);
         main?.dispose();
         for (const deferred of deferreds) if (deferred.alive) deferred.dispose();
+        assignments.dispose();
         sync.dispose();
         isClass.dispose();
         quoteStateString.dispose();
