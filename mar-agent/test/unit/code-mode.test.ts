@@ -440,8 +440,9 @@ describe('QuickJS Code Mode', () => {
       'result.data.results[0].text'
     ])
       expect(description).not.toContain(removed);
-    expect(description).toContain('Keep related calls in one cell');
-    expect(description).toContain('Process results in JavaScript and observe only what you need.');
+    expect(description).toContain('process results in JavaScript');
+    expect(description).toContain('use result fields as inputs to other tools in the same cell');
+    expect(description).toContain('emit selected values');
     expect(description).toContain('returns an awaitable');
     expect(description).toContain('unconsumed tool calls or pending operations');
     expect(description).not.toContain(
@@ -459,10 +460,14 @@ describe('QuickJS Code Mode', () => {
     expect(description).toContain('JavaScript return values are not emitted as observations');
     expect(description).toContain('persistent Session REPL');
     expect(description).toContain('top-level variables and functions by name');
+    expect(description).toContain('without redefining them');
     expect(description).toContain('You can redeclare them');
+    expect(description).toContain('Assignments and object edits');
     expect(description).toContain('initialized bindings can remain');
-    expect(description).toContain('cannot keep private variables');
-    expect(description).toContain('least recently used');
+    expect(description).toContain('JSON values and standalone functions carry over');
+    expect(description).toContain(
+      'cannot retain private variables from enclosing functions across cells'
+    );
     expect(description).toContain('two methods only');
     expect(description).not.toMatch(/state\.|Globals do not persist|observe\.json/u);
     expect(description).not.toContain('this in a regular function');
@@ -537,6 +542,19 @@ ${script}SH
       );
     } finally {
       await host.dispose();
+    }
+  });
+
+  it('keeps storage policy and workflow advice out of the projected REPL guidance', () => {
+    for (const tools of [[], [readToolDefinition]]) {
+      const projected = projectCodeModeTools([codeModeToolDefinition], tools)[0]!.description;
+      const guidance = projected.split('Programmatic tools:')[0]!;
+      expect(guidance).toContain('only what this cell will do');
+      expect(guidance).toContain('without redefining them');
+      expect(guidance).toContain('private variables');
+      expect(guidance).not.toMatch(
+        /small JSON|large (?:or .*? )?bindings|least recently used|\bLRU\b|binding limits|define a function once|Keep related calls|observe only what you need/iu
+      );
     }
   });
 
@@ -1086,7 +1104,15 @@ HDOC_TEXT
     expect(outer.inputMode).toBe('json');
     expect(outer.inputSchema).toMatchObject({
       required: ['activity', 'code'],
-      properties: { activity: { type: 'string', minLength: 1 } }
+      properties: {
+        activity: {
+          type: 'string',
+          minLength: 1,
+          description: expect.stringContaining(
+            "in the user's language for the action this cell performs"
+          )
+        }
+      }
     });
     expect(Object.keys(outer.inputSchema.properties as object)).toEqual(['activity', 'code']);
     expect(definitions.find((tool) => tool.name === direct.name)).toEqual(direct);

@@ -51,16 +51,14 @@ function codeModeDescription(hasRead: boolean): string {
   const path = "src/main.ts"; const file = await lines(path, 1); observe.text([file.path, file.content]);
   Later cell: const part = await lines(path, 120); observe.text([part.path, part.content]);`
     : '';
-  return `Run JavaScript with programmatic tools in a persistent Session REPL. Describe the goal in \`activity\` before writing \`code\`.
+  return `Run JavaScript with programmatic tools in a persistent Session REPL. Describe only what this cell will do in \`activity\` before writing \`code\`.
 
-- Reuse top-level variables and functions by name in later cells. You can redeclare them. Assignments and object edits carry over too. Wait for a cell to finish before relying on its declarations.
-- For work you expect to repeat, define a function once and call it in later cells.${example}
-- Small JSON values and standalone functions carry over. A function can use shared names and current tools, but cannot keep private variables from an enclosing function. Large or least recently used bindings may be lost.
-- Keep related calls in one cell when the script can decide what comes next.
+- After a cell finishes, later cells can use its top-level variables and functions by name without redefining them. You can redeclare them. Assignments and object edits persist.
+- JSON values and standalone functions carry over. Functions can use shared names and current tools, but cannot retain private variables from enclosing functions across cells.${example}
 
 Tool calls:
 - tools.NAME(input) returns an awaitable. Only parameterless tools accept omitted input. Input signatures are API docs, not code: ? marks optional fields; objects in signatures allow only listed keys unless additional keys are indicated. Write JavaScript.
-- Process results in JavaScript and observe only what you need.
+- You can process results in JavaScript, use result fields as inputs to other tools in the same cell, or emit selected values.
 - Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams an initial {channel, text} prefix. Use the final result for the full visible range; do not count the prefix twice. Breaking doesn't cancel the call.
 - Read structured fields from result.data. Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
 - A cell cannot finish successfully with unconsumed tool calls or pending operations.
@@ -113,7 +111,7 @@ export const codeModeToolDefinition: ClientToolDefinition = {
       activity: {
         type: 'string',
         minLength: 1,
-        description: "A short action title in the user's language describing the goal of this call."
+        description: "A short title in the user's language for the action this cell performs."
       },
       code: {
         type: 'string',
