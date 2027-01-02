@@ -92,7 +92,10 @@ defineProps<{
     <MarDropdownItem @click="actions.editConversationTitle(conversation)"
       ><MarIcon name="edit" />{{ translate('conversations.editTitle') }}</MarDropdownItem
     >
-    <OperatorMenuItem v-if="surface === 'title'" :conversation-id="conversation.id" />
+    <OperatorMenuItem
+      :list="surface === 'history'"
+      :target="{ nodeId: conversation.nodeId, conversationId: conversation.id }"
+    />
     <template v-if="surface === 'history'">
       <MarDropdownItem
         v-if="conversation.projectId !== null"

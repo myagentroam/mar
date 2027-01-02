@@ -687,6 +687,7 @@ function submitSessionSearch(): void {
             </button>
             <template #dropdown>
               <WorkspaceSessionActionsMenu
+                :node-id="nodeId"
                 :session="session"
                 :list-context="{ sessions, canDelete: canDeleteSession?.(session) !== false }"
                 :can-navigate="asideSupported === true"

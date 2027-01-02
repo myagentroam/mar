@@ -50,7 +50,6 @@ const menus = [
       ['账户安全', 'user'],
       ['用量统计', 'bar-chart'],
       ['个人 API Key', 'key'],
-      ['开发者模式', 'settings'],
       ['关于', 'info']
     ]
   },

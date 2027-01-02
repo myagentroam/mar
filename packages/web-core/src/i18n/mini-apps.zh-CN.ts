@@ -38,8 +38,6 @@ export const miniAppsZhCN = {
     requesting: '申请中',
     switching: '切换中'
   },
-  developer: '开发者模式',
-  debugTitle: '工作台调试',
   debugWork: '工作 · {workspace}',
   debugChat: '对话',
   debugChanged: '目标会话已变更，请重新选择。',
@@ -47,19 +45,10 @@ export const miniAppsZhCN = {
   stopDebug: '撤销调试授权',
   operatorRisk:
     '此 Agent 可读取当前工作台内容、连续截取可见区域并保存至工作区（不再逐次确认）、执行 JavaScript、操作界面，并加载未发布的扩展。它可能以你的身份调用接口、修改或发送真实数据。请仅在信任该 Agent 时开启。',
-  debugUnbound: '未绑定到此页',
-  debugBind: '绑定到此页',
-  debugBound: '已绑定到此页',
-  debugConnecting: '正在连接',
-  debugOffline: '连接已断开',
-  debugConflict: '此会话已绑定到其他标签页。请先关闭原标签页，再绑定到此页。',
   debugActive: 'Agent 操作中 · {name}',
   nextRun:
     '授权在此浏览器对当前账号和此会话长期有效。操作范围是整个工作台标签页，切换页面后仍可操作。请在此会话再发一条消息。撤销不会回滚已执行的操作。',
-  noTarget: '此浏览器尚无已授权的会话。请点击会话标题，选择「允许调试工作台」。',
-  debugFailed: '无法连接工作台调试，请检查节点连接和会话访问权限。',
   revokeDebug: '撤销授权',
-  debugSaved: '以下会话已获此浏览器的长期授权。撤销授权会立即结束调试，但不会回滚已执行的操作。',
   debugStorage: '无法更新调试授权，请检查浏览器的站点存储权限。',
   enableColumn: '启用',
   appEntry: '应用',

@@ -1,6 +1,6 @@
 import { createApp, h, provide, ref } from 'vue';
 import '../../src/styles.css';
-import '../../src/view/settings/settings-layout.css';
+
 import { i18n, localePreferenceService } from '../../src/service/locale-preference-service.js';
 import { createWorkbenchHttpService } from '../../src/service/workbench-http-service.js';
 import {
@@ -9,7 +9,7 @@ import {
 } from '../../src/service/mini-apps/mini-app-catalog-service.js';
 import { installExtensions } from '../../src/service/mini-apps/workbench-extensions.js';
 import { installOperator } from '../../src/service/operator/workbench-operator.js';
-import DeveloperSettings from '../../src/view/settings/DeveloperSettings.vue';
+import OperatorMenuItem from '../../src/view/workbench/OperatorMenuItem.vue';
 import ExtensionPreviewBar from '../../src/view/mini-apps/ExtensionPreviewBar.vue';
 localePreferenceService().setLocale('en-US');
 createApp({
@@ -81,7 +81,14 @@ createApp({
           ...operator.targets.value.map((choice) =>
             h('button', { onClick: () => operator.enable(choice) }, choice.title)
           ),
-          h('div', { class: 'settings-content' }, [h(DeveloperSettings)]),
+          ...operator.targets.value
+            .filter(operator.has)
+            .map(({ target, title }) =>
+              h('div', { class: 'authorized-target', role: 'menu' }, [
+                h('strong', title),
+                h(OperatorMenuItem, { target })
+              ])
+            ),
           h(ExtensionPreviewBar)
         ]
       );

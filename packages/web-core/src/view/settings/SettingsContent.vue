@@ -38,7 +38,6 @@ import {
 } from '../../service/console-shortcut-keys.js';
 import type { UserSessionSummary } from '../../model/workbench.js';
 import type { SettingsSection } from '../../model/settings.js';
-import DeveloperSettings from './DeveloperSettings.vue';
 import {
   fileEditorPreferenceService,
   type FileEditorDefaultMode
@@ -409,7 +408,6 @@ const assigned = computed(() => appShortcuts?.rows.value.filter((row) => row.bin
         >
       </MarDialog>
     </section>
-    <DeveloperSettings v-else-if="section === 'developer'" />
     <section v-else-if="section === 'appearance'" class="full settings-panel mar-settings-page">
       <p class="account-summary">{{ t('settings.appearanceSummary') }}</p>
       <div class="appearance-options">

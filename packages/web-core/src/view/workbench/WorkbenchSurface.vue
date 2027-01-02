@@ -687,6 +687,7 @@ function titleMenuBindings(session: Session) {
   const { sessionList, aside, resources } = props.page;
   return {
     session,
+    nodeId: props.page.selection.workspaceTarget?.nodeId,
     automationEnabled: automationEnabled.value,
     canNavigate: aside.asideSupported,
     collaborationEnabled: collaborationEnabled.value,

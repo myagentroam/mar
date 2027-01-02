@@ -877,6 +877,12 @@ test('Workbench debugging grants share a page across navigation and reject concu
       .filter({ hasText: 'Operator sample' })
       .click({ timeout: 5000 });
     const title = page.locator('.conversation-title-button').filter({ hasText: 'Operator sample' });
+    const peerRow = page.locator('.session-list .session-link').filter({ hasText: 'Review notes' });
+    await peerRow.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '允许调试工作台' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Review notes');
+    await page.getByRole('dialog').getByRole('button', { name: '取消' }).click();
+    await expect(title).toBeVisible();
     await title.click();
     const allow = page.getByRole('menuitem', { name: '允许调试工作台' });
     await allow.click();
@@ -1090,7 +1096,9 @@ test('Workbench debugging grants share a page across navigation and reject concu
       const reconnect = bound();
       channel.connection().terminate();
       await reconnect;
-      expect((await cli('describe')).authorized).toEqual(target);
+      await test.step('Node reconnect', async () => {
+        expect((await cli('describe')).authorized).toEqual(target);
+      });
       const [recovered] = await Promise.all([
         bound(),
         page.evaluate(() =>
@@ -1099,13 +1107,17 @@ test('Workbench debugging grants share a page across navigation and reject concu
       ]);
       const oldBinding = (await recovered.json()).bindingId;
       expect(oldBinding).toBeTruthy();
-      expect((await cli('describe')).authorized).toEqual(target);
+      await test.step('Workbench reconnect', async () => {
+        expect((await cli('describe')).authorized).toEqual(target);
+      });
       expect(second.events).toEqual([]);
       const [refreshed] = await Promise.all([bound(), page.reload()]);
       expect(refreshed.request().postDataJSON().terminalId).toBe(terminal);
       expect((await refreshed.json()).bindingId).not.toBe(oldBinding);
       await page.request.delete(path + '/' + oldBinding, { headers: await owner.headers() });
-      expect((await cli('describe')).authorized).toEqual(target);
+      await test.step('Tab reload', async () => {
+        expect((await cli('describe')).authorized).toEqual(target);
+      });
       await title.click();
       await expect(page.getByRole('menuitem', { name: '撤销调试授权' })).toBeVisible();
       await page.keyboard.press('Escape');
@@ -1147,19 +1159,30 @@ test('Workbench debugging grants share a page across navigation and reject concu
         const exit = page.locator('.preview-controls').getByRole('button', { name: '退出预览' });
         await expect(exit).toBeVisible();
         await capture('preview');
-        await secondPage.getByRole('button', { name: '设置', exact: true }).first().click();
-        await secondPage.getByRole('button', { name: '开发者模式', exact: true }).click();
-        const developer = secondPage.locator('.settings-panel').filter({ hasText: '工作台调试' });
-        await expect(developer.getByRole('tab', { name: '工作台调试' })).toBeVisible();
-        await expect(developer.getByText('Operator sample', { exact: true })).toBeVisible();
-        await expect(developer).not.toContainText(session.id);
-        await expect(developer.getByRole('button', { name: '允许调试工作台' })).toHaveCount(0);
-        await developer.getByRole('button', { name: '撤销授权' }).click();
+        const otherTree = secondPage.locator('.workspace-tree');
+        const otherNode = otherTree.getByRole('button', { name: 'Operator test', exact: true });
+        if ((await otherNode.getAttribute('aria-expanded')) !== 'true') await otherNode.click();
+        await otherTree.getByRole('button', { name: 'project', exact: true }).click();
+        const row = secondPage
+          .locator('.session-list .session-link')
+          .filter({ hasText: 'Operator sample' });
+        await row.click({ button: 'right' });
+        const menu = secondPage.getByRole('menu').filter({ hasText: '撤销调试授权' });
+        await expect(menu).not.toContainText(session.id);
+        await expect(menu.getByRole('menuitem', { name: '允许调试工作台' })).toHaveCount(0);
+        await menu.getByRole('menuitem', { name: '撤销调试授权' }).click();
         await expect(cli('describe')).rejects.toThrow('revoked');
         await title.click();
         await expect(allow).toBeVisible();
         await page.keyboard.press('Escape');
-        await expect(developer).not.toContainText('Operator sample');
+        await row.click({ button: 'right' });
+        await expect(secondPage.getByRole('menuitem', { name: '允许调试工作台' })).toBeVisible();
+        await secondPage.keyboard.press('Escape');
+        // Both tabs share the last workspace selection. Restore the same session before reload.
+        await row.click();
+        await expect(secondPage.locator('.conversation-title-button')).toContainText(
+          'Operator sample'
+        );
         await expect
           .poll(
             async () =>

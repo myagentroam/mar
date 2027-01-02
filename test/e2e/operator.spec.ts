@@ -12,7 +12,7 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
   const { appId, first, second, broken, js, control, acquire } = await attachOperator(page, work);
   try {
     await page.goto(vite.url + 'operator.html?chat');
-    const choices = page.locator('.mar-settings-option-row');
+    const choices = page.locator('.authorized-target');
     await expect(choices).toHaveCount(0);
     await page.getByRole('button', { name: 'Example chat' }).click();
     const confirm = page.getByRole('dialog');
@@ -186,7 +186,7 @@ test('Workbench Operator applies exact preview versions and rejects stale stops 
       await release();
       expect((await cli('describe')).extensions).toEqual([]);
       await cli('extension', 'preview', appId, '--snapshot', js);
-      await choices.getByRole('button', { name: 'Revoke access' }).click();
+      await choices.getByRole('menuitem', { name: 'Revoke debugging access' }).click();
       await expect(cli('describe')).rejects.toThrow();
       await expect(page.locator('body')).toHaveAttribute('data-sample', 'work');
       await exit.click();
@@ -435,10 +435,15 @@ test('A tab restores all operators from existing grants independently of the vis
     await expect(status).toHaveAttribute('data-bound', 'Example chat|Example session');
     await page.goto(vite.url + 'operator.html');
     await expect(status).toHaveAttribute('data-bound', 'Example chat|Example session');
-    const row = page.locator('.mar-settings-option-row').filter({ hasText: 'Example session' });
-    await row.getByRole('button', { name: 'Revoke access' }).click();
+    const row = page.locator('.authorized-target').filter({ hasText: 'Example session' });
+    await row.getByRole('menuitem', { name: 'Revoke debugging access' }).click();
     await expect(status).toHaveAttribute('data-bound', 'Example chat');
-    await expect(page.locator('.mar-settings-option-row')).toHaveCount(1);
+    await expect(page.locator('.authorized-target')).toHaveCount(0);
+    expect(
+      await page.evaluate(() =>
+        Object.keys(localStorage).filter((key) => key.startsWith('mar.operator.v1.1.'))
+      )
+    ).toEqual(['mar.operator.v1.1.["test","synthetic-chat-id"]']);
     expect(bindings.slice(0, 2)).toEqual(['sample', 'synthetic-chat-id']);
     expect(bindings.slice(2).sort()).toEqual(['sample', 'synthetic-chat-id']);
   } finally {
@@ -470,28 +475,30 @@ test('An older confirmation cannot replace a grant made in another tab', async (
     const older = await prompt(page);
     await (await prompt(other)).click();
     await expect(other.locator('main')).toHaveAttribute('data-bound', 'Example session');
-    await expect(page.locator('.mar-settings-option-row')).toContainText('Not bound to this tab');
+    await expect(page.locator('.authorized-target')).toContainText('Revoke debugging access');
+    await expect(page.locator('main[data-bound]')).toHaveCount(0);
     await older.click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('.mar-settings-option-row')).toContainText('Not bound to this tab');
+    await expect(page.locator('.authorized-target')).toContainText('Revoke debugging access');
+    await expect(page.locator('main[data-bound]')).toHaveCount(0);
     await expect(other.locator('main')).toHaveAttribute('data-bound', 'Example session');
     expect(binds).toHaveLength(1);
     await other
-      .locator('.mar-settings-option-row')
-      .getByRole('button', { name: 'Revoke access' })
+      .locator('.authorized-target')
+      .getByRole('menuitem', { name: 'Revoke debugging access' })
       .click();
-    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    await expect(page.locator('.authorized-target')).toHaveCount(0);
     const pending = await prompt(page);
     await (await prompt(other)).click();
-    await expect(page.locator('.mar-settings-option-row')).toHaveCount(1);
+    await expect(page.locator('.authorized-target')).toHaveCount(1);
     await other
-      .locator('.mar-settings-option-row')
-      .getByRole('button', { name: 'Revoke access' })
+      .locator('.authorized-target')
+      .getByRole('menuitem', { name: 'Revoke debugging access' })
       .click();
-    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    await expect(page.locator('.authorized-target')).toHaveCount(0);
     await pending.click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.locator('.mar-settings-option-row')).toHaveCount(0);
+    await expect(page.locator('.authorized-target')).toHaveCount(0);
     expect(binds).toHaveLength(2);
   } finally {
     await other.close();
@@ -548,8 +555,9 @@ test('A standby tab does not claim another tab’s grant after reconnect or rapi
       }
       return route.fulfill({ json: { items: [] } });
     });
+    await page.clock.install();
     await page.goto(vite.url + 'operator.html');
-    const row = page.locator('.mar-settings-option-row');
+    const row = page.locator('.authorized-target');
     await page.evaluate(() => {
       const key = 'mar.operator.v1.1.["test","example","sample"]';
       const value = JSON.stringify({
@@ -562,14 +570,16 @@ test('A standby tab does not claim another tab’s grant after reconnect or rapi
         new StorageEvent('storage', { key, newValue: value, storageArea: localStorage })
       );
     });
-    await expect(row).toContainText('Not bound to this tab');
+    await expect(row).toContainText('Revoke debugging access');
+    await expect(page.locator('main[data-bound]')).toHaveCount(0);
     await page.evaluate(() =>
       (window as unknown as { connectOperator(id: string): void }).connectOperator('second')
     );
-    await expect(row).toContainText('Not bound to this tab');
+    await expect(row).toContainText('Revoke debugging access');
+    await expect(page.locator('main[data-bound]')).toHaveCount(0);
     expect(requests).toEqual([]);
-    await row.getByRole('button', { name: 'Bind to this tab' }).click();
-    await expect(row).toContainText('Bound to this tab');
+    await page.clock.fastForward(60000);
+    expect(requests).toEqual([]);
     await page.evaluate(() => {
       const key = 'mar.operator.v1.1.["test","example","sample"]';
       const value = localStorage.getItem(key);
@@ -577,9 +587,12 @@ test('A standby tab does not claim another tab’s grant after reconnect or rapi
       for (const newValue of [null, value])
         dispatchEvent(new StorageEvent('storage', { key, newValue, storageArea: localStorage }));
     });
-    await expect(row).toContainText('Not bound to this tab');
+    await expect(row).toContainText('Revoke debugging access');
     await expect(page.locator('main[data-bound]')).toHaveCount(0);
-    expect(requests).toEqual(['second']);
+    await page.clock.fastForward(60000);
+    expect(requests).toEqual([]);
+    await row.getByRole('menuitem', { name: 'Revoke debugging access' }).click();
+    await expect(row).toHaveCount(0);
   } finally {
     await vite.close();
   }
@@ -609,7 +622,7 @@ test('Debugging access survives browser restart but not account changes or revoc
         });
         await page.goto(vite.url + 'operator.html?account=' + (phase === 'other' ? '2' : '1'));
         const status = page.locator('main[data-bound]');
-        await expect(page.getByRole('tab', { name: 'Workbench debugging' })).toBeVisible();
+        await expect(page.getByRole('button', { name: 'Example session' })).toBeVisible();
         if (phase === 'authorize') {
           await page.getByRole('button', { name: 'Example session' }).click();
           await page
@@ -631,19 +644,20 @@ test('Debugging access survives browser restart but not account changes or revoc
               );
             await connect();
             await expect(status).toHaveCount(0);
-            await expect(page.locator('.mar-settings-option-row')).toContainText('Example session');
+            await expect(page.locator('.authorized-target')).toContainText('Example session');
             await connect('replacement');
             await expect(status).toHaveAttribute('data-bound', 'Example session');
             expect(bindings).toEqual(['sample', 'sample']);
-            const revoke = page.getByRole('button', { name: 'Revoke access', exact: true });
+            const revoke = page.getByRole('menuitem', {
+              name: 'Revoke debugging access',
+              exact: true
+            });
             await page.setViewportSize({ width: 360, height: 780 });
             await expect(revoke.locator('svg')).toBeVisible();
-            const info = await page.locator('.mar-settings-option-row > div').boundingBox();
+            const info = await page.locator('.authorized-target strong').boundingBox();
             const action = await revoke.boundingBox();
-            expect(action!.x).toBeGreaterThanOrEqual(info!.x + info!.width);
-            expect(
-              Math.abs(action!.y + action!.height / 2 - info!.y - info!.height / 2)
-            ).toBeLessThan(1);
+            expect(action!.y).toBeGreaterThanOrEqual(info!.y + info!.height - 1);
+            expect(action!.x).toBeGreaterThanOrEqual(0);
             expect(action!.x + action!.width).toBeLessThanOrEqual(360);
             await page.evaluate(() => {
               const original = Storage.prototype.removeItem;
@@ -655,12 +669,12 @@ test('Debugging access survives browser restart but not account changes or revoc
             await revoke.click();
             await expect(status).toHaveCount(0);
             await expect(revoke).toBeVisible();
-            await expect(page.locator('.mar-settings-option-row')).toContainText('Example session');
+            await expect(page.locator('.authorized-target')).toContainText('Example session');
             await revoke.click();
             await expect(status).toHaveCount(0);
           }
         } else {
-          await expect(page.locator('.settings-panel')).toContainText('No sessions authorized');
+          await expect(page.locator('.authorized-target')).toHaveCount(0);
           expect(bindings).toEqual([]);
         }
       } finally {

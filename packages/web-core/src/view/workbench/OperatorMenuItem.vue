@@ -3,14 +3,19 @@ import { computed } from 'vue';
 import { MarDropdownItem } from '@myagentroam/mar-ui/dropdown';
 import { translate as t } from '../../service/locale-preference-service.js';
 import { useOperator } from '../../service/operator/workbench-operator.js';
-const props = defineProps<{ sessionId?: string; conversationId?: string }>();
+import type { OperatorTarget } from '@myagentroam/protocol';
+import { targetKey } from '../../service/operator/operator-permissions.js';
+const props = defineProps<{ list?: boolean; target: OperatorTarget }>();
 const operator = useOperator();
+// The menu may unmount before confirmation. Capture its target, not the active pane.
+const row = computed(() => {
+  const target = props.target;
+  return props.list ? () => operator?.directoryChoice?.(target) : undefined;
+});
 const choice = computed(() =>
-  operator?.targets.value.find(({ target }) =>
-    'sessionId' in target
-      ? target.sessionId === props.sessionId
-      : target.conversationId === props.conversationId
-  )
+  row.value
+    ? row.value()
+    : operator?.targets.value.find(({ target }) => targetKey(target) === targetKey(props.target))
 );
 </script>
 <template>
@@ -22,7 +27,7 @@ const choice = computed(() =>
       v-else-if="operator.page.value"
       icon="terminal"
       :disabled="operator.busy.value"
-      @click="operator.enable(choice)"
+      @click="operator.enable(choice, row)"
       >{{ t('miniApps.allowDebug') }}</MarDropdownItem
     >
   </template>

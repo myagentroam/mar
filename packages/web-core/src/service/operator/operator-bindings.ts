@@ -8,7 +8,7 @@ export const root = '/api/workbench/operator';
 type Entry = {
   choice: OperatorChoice;
   bindingId?: string;
-  issue?: string;
+  issue?: 'conflict' | 'offline';
 };
 // A new tab can inherit sessionStorage from its opener. Only a reload keeps the terminal.
 function workbenchTerminal() {
@@ -49,26 +49,18 @@ export function operatorBindings(
   function reset(notify = true) {
     for (const key of entries.keys()) remove(key, notify);
   }
-  function status(choice: OperatorChoice) {
-    const entry = entries.get(targetKey(choice.target));
-    return !entry
-      ? page.value
-        ? 'miniApps.debugUnbound'
-        : 'miniApps.debugOffline'
-      : (entry.issue ?? (entry.bindingId ? 'miniApps.debugBound' : 'miniApps.debugConnecting'));
-  }
-  function canRetry(choice: OperatorChoice) {
-    const entry = entries.get(targetKey(choice.target));
-    return (
-      !!page.value &&
-      (!entry || !!entry.issue) &&
-      allowed.value.some((item) => targetKey(item.target) === targetKey(choice.target))
-    );
-  }
   async function bind(choice: OperatorChoice) {
     const connectionId = page.value,
       key = targetKey(choice.target);
-    if (!connectionId || !canRetry(choice)) return;
+    const prior = entries.get(key);
+    if (
+      !connectionId ||
+      (prior && !prior.issue) ||
+      !allowed.value.some(
+        (item) => targetKey(item.target) === key && item.decisionId === choice.decisionId
+      )
+    )
+      return;
     const entry: Entry = { choice };
     entries.set(key, entry);
     try {
@@ -89,27 +81,15 @@ export function operatorBindings(
     } catch (e) {
       if (entries.get(key) !== entry) return;
       const code = e instanceof ApiError ? e.code : '';
-      entries.set(key, {
-        ...entry,
-        issue:
-          code === 'CONFLICT'
-            ? 'miniApps.debugConflict'
-            : code === 'NODE_OFFLINE' || code === 'NETWORK_UNAVAILABLE'
-              ? 'miniApps.debugOffline'
-              : 'miniApps.debugFailed'
-      });
+      entries.set(key, { choice, issue: code === 'CONFLICT' ? 'conflict' : 'offline' });
     }
   }
   function resume(nodeId?: string) {
     for (const { choice, issue } of entries.values())
-      if (
-        issue &&
-        issue !== 'miniApps.debugConflict' &&
-        (!nodeId || choice.target.nodeId === nodeId)
-      )
+      if (issue && issue !== 'conflict' && (!nodeId || choice.target.nodeId === nodeId))
         void bind(choice);
   }
-  // A grant made in another tab is listed here but must not race its author.
+  // A grant made in another tab can be revoked here but must not race its author.
   watch(
     allowed,
     (list) => {
@@ -127,12 +107,12 @@ export function operatorBindings(
       const restore =
         user !== previousUser
           ? allowed.value.map((choice) => ({ choice }))
-          : [...entries.values()].filter((entry) => entry.issue !== 'miniApps.debugConflict');
+          : [...entries.values()].filter((entry) => entry.issue !== 'conflict');
       reset(user !== previousUser);
       for (const { choice } of restore) {
         entries.set(targetKey(choice.target), {
           choice,
-          issue: 'miniApps.debugOffline'
+          issue: 'offline'
         });
         if (connection) void bind(choice);
       }
@@ -150,10 +130,10 @@ export function operatorBindings(
     if (previous && reason === 'disconnected') {
       entries.set(key, {
         choice,
-        issue: 'miniApps.debugOffline'
+        issue: 'offline'
       });
       void bind(choice);
     }
   }
-  return { entries, bind, status, canRetry, stopped, nodeReady: resume };
+  return { entries, bind, stopped, nodeReady: resume };
 }

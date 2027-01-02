@@ -1,19 +1,21 @@
 ---
 title: Authorize workbench debugging
-lastUpdated: 2026-12-25
+lastUpdated: 2027-01-02
 ---
 
 # Authorize workbench debugging
 
 Only authorize an Agent you trust. It can read and repeatedly capture the visible workbench, execute JavaScript, operate controls and load unpublished code. It can change or transmit real data as you.
 
-1. In Work, open a MAR Agent session. In Chat, open the conversation you want to authorize.
-2. Click the session title above the messages and choose **Allow workbench debugging**. Check the title and confirm.
-3. Send another message in that session. Access covers the entire tab. Even after you switch workspaces, chats, management pages or apps, the Agent can use the visible interface, including reading other sessions and sending messages.
+Access covers the entire workbench tab, not just the selected session. Even after you switch workspaces, chats, management pages or apps, the Agent can use the visible interface, including reading other sessions and sending messages. Access persists for this account and session in this browser until you revoke it or clear site data.
 
-A highlighted border and the session name at the top right indicate activity. Click **Revoke access** to stop further actions by that session. This does not undo previous actions. You can also choose **Revoke debugging access** from the session title menu or review and revoke access under **Settings → Developer mode → Workbench debugging**. Clearing site data removes saved access in this browser.
+1. In Work, find a MAR Agent session. In Chat, find the conversation you want to authorize.
+2. Open the row’s **More** menu or click the title above the messages. Choose **Allow workbench debugging**, check the session name and confirm.
+3. Send another message in that session.
 
-Several sessions can take turns using the same tab. On `OPERATOR_BUSY`, wait for the current command to finish and check the page again. A session can control only one tab. To switch tabs, close the original tab and choose **Bind to this tab** in the new tab’s debugging settings. After a reload or brief disconnect, the running Agent can continue when the original tab reconnects. If you move control to a different tab, send a new message in the original session. On `OPERATOR_UNAVAILABLE`, check access and connection status in settings. If the outcome is unclear, check the page before sending anything again.
+To stop further actions, choose **Revoke debugging access** from either menu. During an operation, a highlighted border and the session name appear. You can also click **Revoke access** at the top right. Revoking access applies across tabs in this browser and does not undo previous actions.
+
+Several sessions can take turns using the same tab. On `OPERATOR_BUSY`, wait for the current command to finish and check the page again. A session can control only one tab at a time. Other open tabs do not take over automatically. To switch tabs, close the original tab, reload the intended tab and send a new message in the session. A reload or brief disconnect in the original tab can resume the running operation. On `OPERATOR_UNAVAILABLE`, check the session menu for **Revoke debugging access** to verify access is saved. If the outcome is unclear, check the page before sending anything again.
 
 ```sh
 mar-workbench --help

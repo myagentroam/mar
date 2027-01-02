@@ -58,7 +58,6 @@ const settingsIcons = {
   'api-keys': 'key',
   usage: 'bar-chart',
   memory: 'document',
-  developer: 'settings',
   appearance: 'sun',
   notifications: 'notification',
   'quick-prompts': 'quick-prompt',

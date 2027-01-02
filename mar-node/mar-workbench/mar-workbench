@@ -194,7 +194,7 @@ main().catch(async (e) => {
             : code === 'OUTPUT_EXISTS'
               ? 'Choose a new PNG path.'
               : code === 'OPERATOR_UNAVAILABLE'
-                ? 'No Run channel. If not authorized, ask the user to allow debugging from the session title. Otherwise check the tab binding in Developer mode and send a new message.'
+                ? 'No Run channel. If not authorized, ask the user to allow debugging from the session title. Otherwise send a new message in the authorized session. To switch tabs, close the original tab and reload the intended tab first.'
                 : 'Recheck state with mar-workbench describe. Do not replay uncertain actions.'
       }
     })

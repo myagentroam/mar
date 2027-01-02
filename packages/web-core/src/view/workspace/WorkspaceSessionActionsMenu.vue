@@ -8,6 +8,7 @@ import SessionNavigationMenu from '../session/SessionNavigationMenu.vue';
 
 const props = defineProps<{
   session: Session;
+  nodeId?: string | undefined;
   listContext?: { sessions: readonly Session[]; canDelete: boolean };
   canNavigate: boolean;
   automationEnabled?: boolean;
@@ -101,7 +102,11 @@ function canMove(sessions: readonly Session[], direction: 'up' | 'down'): boolea
       >
         <MarIcon name="automation" />{{ translate('generated.automation.title') }}
       </MarDropdownItem>
-      <OperatorMenuItem v-if="!listContext" :session-id="session.id" />
+      <OperatorMenuItem
+        v-if="nodeId && session.runner === 'mar-agent'"
+        :list="!!listContext"
+        :target="{ nodeId, sessionId: session.id, workspaceId: session.workspaceId }"
+      />
     </template>
     <template #destructive>
       <MarDropdownItem

@@ -87,11 +87,16 @@ export function operatorPermissions(
     }
   }
   let invalidatePrompt: (() => void) | undefined;
-  async function enable(choice: OperatorChoice) {
+  async function enable(choice: OperatorChoice, row?: () => OperatorChoice | undefined) {
     if (!page.value || busy.value || has(choice)) return;
     const id = key(choice);
     // A decision in another tab invalidates this prompt, even if revoked again before confirmation.
-    const present = () => !has(choice) && targets.value.some((item) => key(item) === id);
+    const present = () => {
+      if (has(choice) || key(choice) !== id) return false;
+      if (!row) return targets.value.some((item) => key(item) === id);
+      const current = row();
+      return !!current && key(current) === id;
+    };
     if (!present()) return;
     // A round trip to the same target must not revive an earlier confirmation.
     let valid = true;

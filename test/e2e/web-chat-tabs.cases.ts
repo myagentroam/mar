@@ -550,12 +550,18 @@ for (const mobile of [false, true])
     });
     await more.click();
     const historyActions = page.getByRole('menu');
-    for (const name of ['取消置顶', '上移', '下移', '移动到项目', '删除']) {
+    for (const name of ['取消置顶', '上移', '下移', '允许调试工作台', '移动到项目', '删除']) {
       await expect(historyActions.getByRole('menuitem', { name, exact: true })).toBeVisible();
     }
     await page.keyboard.press('Escape');
     await expect(historyActions).toHaveCount(0);
     await expect(more).toBeFocused();
+    await more.click();
+    await historyActions.getByRole('menuitem', { name: '允许调试工作台' }).click();
+    const grant = page.getByRole('dialog').filter({ hasText: '允许调试工作台' });
+    await expect(grant).toContainText(conversation.title);
+    await grant.getByRole('button', { name: '取消' }).click();
+    expect(starts).toEqual([]);
     await row(conversation.title).click();
     const tab = page.locator('[data-type=chat]').filter({ hasText: conversation.title });
     await expect(page.locator('.workspace-tab').first()).toContainText(conversation.title);

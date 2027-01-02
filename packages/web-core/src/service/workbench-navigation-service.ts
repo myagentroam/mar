@@ -290,11 +290,6 @@ export function createWorkbenchNavigationPresentation<ManagementSection extends 
       groupKey: 'navigation.groups.identity'
     },
     {
-      id: 'developer' as const,
-      label: translate('miniApps.developer'),
-      groupKey: 'navigation.groups.other'
-    },
-    {
       id: 'about' as const,
       label: translate('navigation.about'),
       groupKey: 'navigation.groups.other'

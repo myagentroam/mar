@@ -2829,7 +2829,28 @@ export function createWorkbenchPageController<
     extensions,
     readyWorkbenchConnectionId,
     operatorMenuChoices,
-    extensionAccount
+    extensionAccount,
+    // Directory rows need not be open. Keep them out of the operator's visible panes.
+    (row) => {
+      if ('conversationId' in row) {
+        const chat = conversationWorkspace.findConversation(row.nodeId, row.conversationId);
+        return chat && { target: row, title: conversationTitle(chat) };
+      }
+      const workspace = selectedWorkspace.value;
+      const nodeId = workspaceNodeId.value;
+      if (
+        nodeId !== row.nodeId ||
+        !workspace ||
+        workspace.id !== row.workspaceId ||
+        workspace.id !== activeWorkspaceId.value
+      )
+        return;
+      const session = visibleWorkspaceSessions.value.find(
+        (item) => item.id === row.sessionId && item.workspaceId === row.workspaceId
+      );
+      if (session?.runner !== 'mar-agent') return;
+      return { target: row, workspace: workspaceTabLabel(workspace), title: sessionTitle(session) };
+    }
   );
   const browserQuoteTarget = computed(() => {
     const draft = draftTarget.value;

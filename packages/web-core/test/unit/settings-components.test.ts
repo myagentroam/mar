@@ -399,11 +399,9 @@ describe('Shared personal settings components', () => {
   );
 
   it.each(['en-US', 'zh-CN'] as const)(
-    'shows developer risk guidance without authorizing a session: %s',
+    'shows workbench debugging risk guidance without authorizing a session: %s',
     async (locale) => {
       localePreferenceService().setLocale(locale);
-      const result = await render('developer');
-      expect(result.html).toContain(commonMessages[locale].miniApps.noTarget);
       const choice = {
         title: 'Review',
         target: { nodeId: 'node-a', conversationId: 'conversation-a' }
@@ -438,7 +436,6 @@ describe('Shared personal settings components', () => {
       } finally {
         confirm.mockRestore();
       }
-      expect(result.request).not.toHaveBeenCalled();
     }
   );
 

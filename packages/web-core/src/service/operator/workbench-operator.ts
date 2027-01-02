@@ -8,7 +8,12 @@ import {
   type InjectionKey,
   type Ref
 } from 'vue';
-import { operatorRequestSchema, operatorLimit, type OperatorRequest } from '@myagentroam/protocol';
+import {
+  operatorRequestSchema,
+  operatorLimit,
+  type OperatorRequest,
+  type OperatorTarget
+} from '@myagentroam/protocol';
 import { createDocumentOperator } from './document.js';
 import { collectDiagnostics } from './diagnostics.js';
 import type { installExtensions } from '../mini-apps/workbench-extensions.js';
@@ -24,7 +29,8 @@ export function installOperator(
   extensions: ReturnType<typeof installExtensions>,
   connection: () => string | undefined,
   targets: Ref<OperatorChoice[]>,
-  account: Ref<string>
+  account: Ref<string>,
+  directoryChoice?: (target: OperatorTarget) => OperatorChoice | undefined
 ) {
   const busy = shallowRef(false);
   const page = computed(() => (extensions.available.value ? connection() : undefined));
@@ -167,9 +173,7 @@ export function installOperator(
   onBeforeUnmount(() => clearTimeout(idle));
   const api = {
     ...permissions,
-    bind: bindings.bind,
-    status: bindings.status,
-    canRetry: bindings.canRetry,
+    directoryChoice,
     targets,
     bound,
     active,

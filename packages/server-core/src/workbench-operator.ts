@@ -202,7 +202,7 @@ export function registerWorkbenchOperator(
     ) {
       fail(
         'OPERATOR_UNAVAILABLE',
-        'No matching binding. Check saved access and bind this session in Developer mode, then send a new message.'
+        'No matching binding. Check access in the session menu, keep the intended workbench tab open, and send a new message.'
       );
       return;
     }

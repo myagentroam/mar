@@ -5,7 +5,6 @@ export type SettingsSection =
   | 'api-keys'
   | 'usage'
   | 'memory'
-  | 'developer'
   | 'appearance'
   | 'notifications'
   | 'quick-prompts'
