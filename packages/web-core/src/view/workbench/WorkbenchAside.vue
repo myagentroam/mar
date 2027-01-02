@@ -300,12 +300,12 @@ onBeforeUnmount(() => {
       <button
         v-if="mobile"
         type="button"
-        class="workbench-aside-back mar-icon-action mar-workbench-action"
+        class="workbench-aside-back mar-icon-action mar-tab-action mar-workbench-tab-back"
         v-tooltip="closeSurfaceLabel"
         :aria-label="closeSurfaceLabel"
         @click="emit('closeSurface')"
       >
-        <MarIcon name="chevron-left" />
+        <MarIcon name="chevron-left" :size="18" />
       </button>
       <MarTabs
         mode="strip"
@@ -436,7 +436,7 @@ onBeforeUnmount(() => {
 }
 .workbench-aside-back {
   align-self: center;
-  margin-inline: 4px;
+  margin-inline: 6px;
 }
 .workbench-aside-content {
   display: flex;

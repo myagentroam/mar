@@ -112,17 +112,24 @@ test('Aside back button keeps its hover surface clear of the header edges and ta
           tabs.left - bounds.right
         ];
       });
-      expect(Math.min(...gaps), `${theme} header gutters`).toBeGreaterThan(0);
+      expect(Math.min(...gaps), `${theme} header gutters`).toBeGreaterThanOrEqual(2);
       const overlay = await actionHoverOverlay(back);
       await back.hover();
       await expect(back).toHaveCSS('background-color', overlay);
       await expect(back).toHaveCSS('outline-style', 'none');
       await expect(back).not.toHaveCSS('color', idleColor);
       await expect(selectedSurface).toHaveCSS('background-color', tabBackground);
+      await page.locator('.workbench-aside-header').screenshot({
+        path: test.info().outputPath(`aside-back-${theme}.png`)
+      });
       await page.mouse.move(639, 739);
       await page.keyboard.press('Tab');
       await expect(back).toBeFocused();
       await expect(back).toHaveCSS('outline-style', 'solid');
+      await page.setViewportSize({ width: 800, height: 740 });
+      await expect(back).toHaveCSS('height', '26px');
+      await expect(back.locator('..')).toHaveCSS('height', '32px');
+      await page.setViewportSize({ width: 640, height: 740 });
     }
   } finally {
     await fixture.close();
@@ -798,13 +805,24 @@ test('Aside tool tabs keep balanced label spacing on touch screens', async ({ br
             const tabs = element
               .parentElement!.querySelector('[role="tablist"]')!
               .getBoundingClientRect();
+            const x = button.left + button.width / 2;
+            const y = button.top + button.height / 2;
+            const hits = (offset: number) => [
+              element.contains(document.elementFromPoint(x + offset, y)),
+              element.contains(document.elementFromPoint(x, y + offset))
+            ];
             return {
-              button: { width: button.width, right: button.right },
+              button: { width: button.width, height: button.height, right: button.right },
+              inside: [...hits(-16), ...hits(15)],
+              outside: [...hits(-17), ...hits(16)],
               icon: { left: icon.left, right: icon.right },
               tabsLeft: tabs.left
             };
           });
-          expect(headerGeometry.button.width).toBe(32);
+          expect(headerGeometry.button.width).toBe(28);
+          expect(headerGeometry.button.height).toBe(28);
+          expect(headerGeometry.inside).toEqual([true, true, true, true]);
+          expect(headerGeometry.outside).toEqual([false, false, false, false]);
           expect(headerGeometry.tabsLeft).toBeGreaterThan(headerGeometry.button.right);
           expect(headerGeometry.icon.right).toBeLessThanOrEqual(headerGeometry.button.right);
           await expect(tabs.getByRole('tab').first()).toHaveCSS('font-size', '13px');
