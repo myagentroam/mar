@@ -40,17 +40,30 @@ for (const [label, networkProxy, socks5Url] of [
 ] as const) {
   const scenario = networkProxy?.status ?? (socks5Url ? 'inline proxy' : 'no proxy');
   test(`OAuth credential details use consistent typography for ${scenario}`, async ({ page }) => {
-    const item = socks5Url
-      ? credential({
-          proxy: { configured: true, host: 'proxy.invalid', port: 1080, hasUsername: false }
-        })
-      : credential();
-    await page.route('**/api/**', (route) => {
+    let savedUrl: string | null = socks5Url;
+    let delay: Promise<void> | undefined;
+    const item = credential();
+    const details = () => ({
+      credential: savedUrl
+        ? credential({
+            proxy: {
+              configured: true,
+              host: new URL(savedUrl).hostname,
+              port: 1080,
+              hasUsername: false
+            }
+          })
+        : item,
+      networkProxy,
+      socks5Url: savedUrl
+    });
+    await page.route('**/api/**', async (route) => {
+      if (delay) await delay;
       const path = new URL(route.request().url()).pathname;
       const json = path.endsWith('/models')
         ? { models: [] }
         : path.endsWith(`/${item.id}`)
-          ? { details: { credential: item, networkProxy, socks5Url } }
+          ? { details: details() }
           : { credentials: [item] };
       return route.fulfill({ json });
     });
@@ -58,7 +71,9 @@ for (const [label, networkProxy, socks5Url] of [
     await page.getByText('OAuth 凭据', { exact: true }).first().click();
     await page.getByText(item.name, { exact: true }).click();
     const dialog = page.getByRole('dialog');
-    const proxy = dialog.getByText(label, { exact: true });
+    const proxy = socks5Url
+      ? dialog.locator('input[readonly]')
+      : dialog.getByText(label, { exact: true });
     await expect(proxy).toBeVisible();
     const body = await dialog.getByText(item.name, { exact: true }).evaluate((el) => {
       const { fontFamily, fontSize } = getComputedStyle(el);
@@ -70,6 +85,48 @@ for (const [label, networkProxy, socks5Url] of [
     expect(mono).not.toBe(body.fontFamily);
     await expect(proxy).toHaveCSS('font-family', socks5Url ? mono : body.fontFamily);
     await expect(proxy).toHaveCSS('font-size', body.fontSize);
+    if (socks5Url) {
+      await expect(dialog).not.toContainText(socks5Url);
+      await expect(proxy).toHaveAttribute('type', 'password');
+      await expect(proxy).toHaveValue(socks5Url);
+      await dialog.getByRole('button', { name: '显示密码' }).click();
+      await expect(proxy).toHaveAttribute('type', 'text');
+      const relogin = dialog.getByRole('button', { name: '重新登录' });
+      await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {} }), {
+        times: 1
+      });
+      await relogin.click();
+      await expect(dialog.getByRole('alert')).toBeVisible();
+      await expect(proxy).toHaveValue(socks5Url);
+      savedUrl = 'socks5://updated.invalid:1080';
+      await dialog.getByRole('button', { name: '重新登录' }).click();
+      const editor = dialog.locator('.network-proxy-field input[type=password]');
+      await expect(editor).toHaveValue(savedUrl);
+      await editor.fill(socks5Url);
+      const mode = dialog.locator('.network-proxy-field').getByRole('combobox').first();
+      await mode.click();
+      await page.getByRole('option', { name: '不使用代理' }).click();
+      await mode.click();
+      await page.getByRole('option', { name: '自定义 SOCKS5 地址' }).click();
+      await expect(editor).toHaveValue(socks5Url);
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await page.getByText(item.name, { exact: true }).click();
+      await expect(proxy).toHaveAttribute('type', 'password');
+      await expect(proxy).toHaveValue(savedUrl);
+      const gate = Promise.withResolvers<void>();
+      delay = gate.promise;
+      const request = page.waitForRequest(`**/${item.id}`);
+      await relogin.click();
+      const pending = await request;
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      gate.resolve();
+      await (await pending.response())?.finished();
+      await page.getByText(item.name, { exact: true }).click();
+      await expect(proxy).toHaveValue(savedUrl);
+      await expect(dialog).toHaveCount(1);
+    }
   });
 }
 
@@ -264,7 +321,14 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
         'placeholder',
         locale === 'zh-CN' ? 'socks5://主机:端口' : 'socks5://host:port'
       );
-      await expect(proxyField.getByRole('button')).toHaveCount(0);
+      const toggle = proxyField.getByRole('button', {
+        name: locale === 'zh-CN' ? '显示密码' : 'Show password'
+      });
+      await toggle.click();
+      await expect(input).toHaveAttribute('type', 'text');
+      await expect(input).toHaveValue(proxy);
+      await toggle.click();
+      await expect(input).toHaveAttribute('type', 'password');
       await expect(input).toHaveAccessibleDescription('');
       await input.fill('http://proxy.invalid:1080');
       await dialog.getByRole('button', { name: save, exact: true }).click();
@@ -599,6 +663,12 @@ test('network proxy management previews impact and requires confirmation', async
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('名称', { exact: true }).fill('团队共享出口');
   await dialog.locator('input[type=password]').fill(draftUrl);
+  const reveal = dialog.getByRole('button', { name: '显示密码' });
+  await reveal.click();
+  await expect(dialog.locator('input[type=password]')).toHaveCount(0);
+  await expect(reveal).toHaveAttribute('aria-pressed', 'true');
+  await reveal.click();
+  await expect(dialog.locator('input[type=password]')).toHaveValue(draftUrl);
   const testDraft = dialog.getByRole('button', { name: '测试', exact: true });
   await expect(testDraft).toBeVisible();
   await expect(testDraft.locator('svg')).toHaveCount(0);
@@ -734,8 +804,7 @@ test('model and OAuth share the proxy picker and retain a deleted reference unti
   expect(saves).toHaveLength(0);
   await field.getByRole('combobox').first().click();
   await page.getByRole('option', { name: '使用网络代理' }).click();
-  await field.getByRole('combobox').last().click();
-  await page.getByRole('option', { name: /新加坡/ }).click();
+  await expect(field).toContainText('新加坡');
   await dialog.getByText('保存', { exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(saves[0]).toMatchObject({ networkProxyId: 'p1', socks5Url: null });

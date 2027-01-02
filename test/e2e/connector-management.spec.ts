@@ -239,7 +239,9 @@ for (const locale of ['zh-CN', 'en-US'] as const) {
       'placeholder',
       locale === 'zh-CN' ? 'socks5://主机:端口' : 'socks5://host:port'
     );
-    await expect(proxyField.getByRole('button')).toHaveCount(0);
+    await proxyField.getByRole('button', { name: labels.reveal }).click();
+    await expect(proxy).toHaveAttribute('type', 'text');
+    await expect(proxy).toHaveValue(savedProxy);
     await expect(proxy).toHaveAccessibleDescription('');
     await proxy.fill('socks5://unsaved.test:1080');
     await expect(
@@ -951,6 +953,40 @@ test('an uploaded schema selects dependent options without carrying secrets betw
     preset: 'Beta custom',
     route: proxy
   });
+});
+
+test('switching connector templates discards inactive proxy drafts with the same field name', async ({
+  page
+}) => {
+  const other = { ...template, id: 'other-image', name: 'connectors.mediaTools.name' };
+  await page.route('**/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({
+      json: path.endsWith('/catalog')
+        ? { catalog: [template, other] }
+        : path.endsWith('/instances')
+          ? { instances: [] }
+          : { credentials: [] }
+    });
+  });
+  await page.goto(fixture.url + 'connector-management.html?locale=en-US');
+  await page.getByText('Add connector', { exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const kind = dialog.getByRole('combobox').first();
+  const field = dialog.locator('.network-proxy-field');
+  const choose = async (control: typeof kind, name: string) => {
+    await control.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await choose(kind, 'Image generation');
+  const mode = field.getByRole('combobox').first();
+  await choose(mode, 'Custom SOCKS5 URL');
+  const input = field.locator('input[type=password]');
+  await input.fill('socks5://first.invalid:1080');
+  await choose(mode, 'No proxy');
+  await choose(kind, 'Media Tools');
+  await choose(mode, 'Custom SOCKS5 URL');
+  await expect(input).toHaveValue('');
 });
 
 test('ImageGen submits a resource binding instead of the proxy URL', async ({ page }, testInfo) => {

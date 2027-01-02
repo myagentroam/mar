@@ -85,6 +85,7 @@ import {
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
 import { protocolLabel } from './model-protocol-label.js';
 import { useOrderLeave } from '../../service/settings-navigation.js';
+import { socks5InputProps } from '../../util/socks5-input.js';
 import NetworkProxyField from './NetworkProxyField.vue';
 import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
@@ -1027,55 +1028,41 @@ function resetCredentialDetails(): void {
   selectedCredentialUsage.value = undefined;
 }
 
-async function openCredentialLogin(credential?: CodexCredentialSummary): Promise<void> {
-  const sequence = ++credentialEditSequence;
-  try {
-    const details = credential
-      ? selectedCredentialDetails.value?.credential.id === credential.id
-        ? selectedCredentialDetails.value
-        : await credentialService.credentialDetails(credential.id)
-      : undefined;
-    if (sequence !== credentialEditSequence) return;
-    credentialOwnershipValue.value = details?.credential.ownership ?? { ownerType: 'PERSONAL' };
-    credentialDetailOpen.value = false;
-    credentialEditId.value = undefined;
-    Object.assign(credentialDraft, emptyCredentialDraft(), {
-      name: credential?.name ?? '',
-      type: credential?.type ?? 'CODEX_OAUTH',
-      proxySelection:
-        details === undefined ? { kind: 'DIRECT' } : networkProxySelectionFrom(details),
-      targetCredentialId: credential?.id
-    });
-    credentialDialog.value = true;
-  } catch (error) {
-    if (sequence === credentialEditSequence)
-      showCodexRequestError(error, 'marAgentModels.codexLoginFailed');
-  }
+function openCredentialLogin(): void {
+  credentialEditSequence++;
+  credentialOwnershipValue.value = { ownerType: 'PERSONAL' };
+  credentialEditId.value = undefined;
+  Object.assign(credentialDraft, emptyCredentialDraft(), { targetCredentialId: undefined });
+  credentialDialog.value = true;
 }
 
 async function openCredentialEdit(
   credential: CodexCredentialSummary,
-  loadedDetails?: CodexCredentialDetails
+  mode: 'edit' | 'relogin' = 'edit'
 ): Promise<void> {
   if (!beginCredentialAction(credential.id, 'EDIT')) return;
   const sequence = ++credentialEditSequence;
+  const detailSequence = credentialDetailSequence;
+  const current = () =>
+    sequence === credentialEditSequence &&
+    detailSequence === credentialDetailSequence &&
+    (mode === 'edit' || credentialDetailOpen.value);
   try {
-    const details = loadedDetails ?? (await credentialService.credentialDetails(credential.id));
-    if (sequence !== credentialEditSequence) return;
+    // A refresh updates only the summary. Both forms need a fresh, authorized proxy snapshot.
+    const details = await credentialService.credentialDetails(credential.id);
+    if (!current()) return;
     credentialOwnershipValue.value = details.credential.ownership;
-    credentialEditId.value = credential.id;
-    Object.assign(credentialDraft, {
+    credentialEditId.value = mode === 'edit' ? credential.id : undefined;
+    Object.assign(credentialDraft, emptyCredentialDraft(), {
       name: details.credential.name,
       type: details.credential.type,
-      nodeId: '',
       proxySelection: networkProxySelectionFrom(details),
-      targetCredentialId: undefined
+      targetCredentialId: mode === 'relogin' ? credential.id : undefined
     });
     credentialDetailOpen.value = false;
     credentialDialog.value = true;
   } catch (error) {
-    if (sequence === credentialEditSequence)
-      showCodexRequestError(error, 'marAgentModels.codexCredentialDetailsLoadFailed');
+    if (current()) showCodexRequestError(error, 'marAgentModels.codexCredentialDetailsLoadFailed');
   } finally {
     finishCredentialAction(credential.id, 'EDIT');
   }
@@ -2563,9 +2550,14 @@ onBeforeUnmount(() => {
                 ? selectedCredentialDetails.networkProxy.name
                 : translate('errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status)
             }}</template>
-            <code v-else-if="selectedCredentialDetails.socks5Url">{{
-              selectedCredentialDetails.socks5Url
-            }}</code>
+            <MarInput
+              v-else-if="selectedCredentialDetails.socks5Url"
+              class="credential-proxy-url"
+              readonly
+              v-bind="socks5InputProps()"
+              :aria-label="translate('marAgentModels.codexProxy')"
+              :model-value="selectedCredentialDetails.socks5Url"
+            />
             <template v-else>{{ translate('networkProxyManagement.noProxy') }}</template>
           </MarDescriptionsItem>
         </MarDescriptions>
@@ -2698,7 +2690,9 @@ onBeforeUnmount(() => {
             >
             <MarButton
               :icon="marIcon('key')"
-              @click="openCredentialLogin(selectedCredentialDetails.credential)"
+              :loading="credentialActionIs(selectedCredentialDetails.credential.id, 'EDIT')"
+              :disabled="credentialActionBusy(selectedCredentialDetails.credential.id)"
+              @click="openCredentialEdit(selectedCredentialDetails.credential, 'relogin')"
               >{{ translate('marAgentModels.codexRelogin') }}</MarButton
             >
             <MarButton
@@ -2932,6 +2926,10 @@ onBeforeUnmount(() => {
 .dialog-footer-summary {
   margin-inline-end: auto;
   color: var(--mar-text-secondary);
+}
+.credential-proxy-url :deep(input) {
+  font-family: var(--mar-font-mono);
+  font-size: var(--mar-ui-font-size-body);
 }
 .credential-detail-actions {
   display: flex;

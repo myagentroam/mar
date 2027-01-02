@@ -59,14 +59,23 @@ watch(
   },
   { immediate: true }
 );
+// Keep inactive choices only for this field's lifetime. Only the active choice is emitted.
+let inlineUrl = '';
+let resource: Extract<NetworkProxySelection, { kind: 'RESOURCE' }> | undefined;
 function changeMode(value: string) {
-  if (value === props.modelValue.kind) return;
+  const current = props.modelValue;
+  if (value === current.kind) return;
+  if (current.kind === 'INLINE') inlineUrl = current.socks5Url;
+  if (current.kind === 'RESOURCE') resource = current;
   if (value === 'RESOURCE')
-    emit('update:modelValue', { kind: 'RESOURCE', reference: { id: '', status: 'AVAILABLE' } });
+    emit(
+      'update:modelValue',
+      resource ?? { kind: 'RESOURCE', reference: { id: '', status: 'AVAILABLE' } }
+    );
   else
     emit(
       'update:modelValue',
-      value === 'INLINE' ? { kind: 'INLINE', socks5Url: '' } : { kind: 'DIRECT' }
+      value === 'INLINE' ? { kind: 'INLINE', socks5Url: inlineUrl } : { kind: 'DIRECT' }
     );
 }
 function select(id: string) {

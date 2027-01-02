@@ -216,7 +216,7 @@ describe('Model management component behavior', () => {
         const input = control(view, labels.codexProxy, 'MarInput');
         expect(input.props['modelValue']).toBe(proxy);
         expect(input.props['type']).toBe('password');
-        expect(input.props['showPassword']).toBeFalsy();
+        expect(input.props['showPassword']).toBe(true);
         const rule = (
           view.findAll('MarForm')[0]!.props['rules'] as Record<
             string,
@@ -1115,7 +1115,7 @@ describe('Model management component behavior', () => {
       );
       const proxy = control(view, messages.codexProxy, 'MarInput');
       expect(proxy.props['type']).toBe('password');
-      expect(proxy.props['showPassword']).toBeFalsy();
+      expect(proxy.props['showPassword']).toBe(true);
       expect(proxy.props['placeholder']).toBe(messages.codexProxyPlaceholder);
       expect(textContent(view.findAll('MarDialog')[0]!)).toContain(messages.grokExperimentalHint);
       await trigger(
@@ -1770,6 +1770,11 @@ describe('Model management component behavior', () => {
       });
       await old;
       expect(textContent(view.findAll('MarDialog')[0]!)).not.toContain('old.invalid');
+      expect(
+        view
+          .findAll('MarInput')
+          .some((node) => String(node.props.modelValue).includes('old.invalid'))
+      ).toBe(false);
       expect(textContent(view.findAll('MarDialog')[0]!)).toContain('Fixture XAI_OAUTH');
       const query = trigger(button(view, messages.codexQueryUsage), 'onClick');
       await flushComponent();

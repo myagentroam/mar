@@ -114,6 +114,7 @@ test('Codex credentials appear only after device login and support refresh, test
   const modelUpdateBodies: unknown[] = [];
   const loginBodies: unknown[] = [];
   const credentialUpdateBodies: unknown[] = [];
+  let savedProxy = 'socks5://proxy-user:proxy-password@proxy.example.test:1080';
   let finishCredentialTest!: () => void;
   const credentialTestPending = new Promise<void>((resolve) => {
     finishCredentialTest = resolve;
@@ -154,14 +155,16 @@ test('Codex credentials appear only after device login and support refresh, test
               proxy: {
                 configured: true,
                 host: 'proxy.example.test',
-                port: 1080,
+                port: Number(new URL(savedProxy).port),
                 hasUsername: true
               }
             },
-            socks5Url: 'socks5://proxy-user:proxy-password@proxy.example.test:1080'
+            socks5Url: savedProxy
           }
         });
-      credentialUpdateBodies.push(route.request().postDataJSON());
+      const update = route.request().postDataJSON();
+      credentialUpdateBodies.push(update);
+      savedProxy = update.socks5Url;
       return json(route, { credential: credentials[0] });
     }
   );
@@ -325,11 +328,11 @@ test('Codex credentials appear only after device login and support refresh, test
   const credentialDetails = page.getByRole('dialog', { name: 'OAuth 凭据详情' });
   await expect(credentialDetails.getByText('OAuth 凭据 ID', { exact: true })).toBeVisible();
   await expect(credentialDetails.getByText('account-secret', { exact: true })).toBeVisible();
-  await expect(
-    credentialDetails.getByText('socks5://proxy-user:proxy-password@proxy.example.test:1080', {
-      exact: true
-    })
-  ).toBeVisible();
+  const detailProxy = credentialDetails.locator('input[readonly]');
+  await expect(detailProxy).toHaveAttribute('type', 'password');
+  await credentialDetails.getByRole('button', { name: '显示密码' }).click();
+  await expect(detailProxy).toHaveAttribute('type', 'text');
+  await expect(detailProxy).toHaveValue('socks5://next-user:next-password@proxy.example.test:2080');
   await expect(credentialDetails.getByText('自定义元数据', { exact: true })).toHaveCount(0);
   await expect(credentialDetails.getByText('已导入模型', { exact: true })).toHaveCount(0);
   const expiry = credentialDetails
@@ -475,6 +478,8 @@ test('Codex credentials appear only after device login and support refresh, test
   expect(loginBodies[2]).toMatchObject({
     name: 'Team Codex',
     ownership: { ownerType: 'PERSONAL', ownerUserId: 1 },
+    socks5Url: 'socks5://next-user:next-password@proxy.example.test:2080',
+    networkProxyId: null,
     targetCredentialId: credentialId
   });
   expect(credentialUpdateBodies).toEqual([

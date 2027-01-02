@@ -98,6 +98,8 @@ const openingId = ref<string>();
 // Keep sensitive baselines local to the current editor, never on a row or details object.
 let savedProxies: Record<string, string> = {};
 let savedReferences: Record<string, NetworkProxyReference> = {};
+// A new template, owner or authentication branch must not reuse inactive proxy drafts.
+const configEpoch = ref(0);
 const selections = ref<Record<string, NetworkProxySelection>>({});
 const proxyOwnership = computed(() => {
   try {
@@ -303,6 +305,7 @@ async function load(afterWrite = false): Promise<void> {
 }
 
 function clearDraft(): void {
+  configEpoch.value++;
   updatingId.value = undefined;
   draft.kind = '';
   savedProxies = {};
@@ -343,6 +346,7 @@ watch(
   },
   () => {
     if (!dialog.value || editing.value || !selectedTemplate.value) return;
+    configEpoch.value++;
     for (const [key, field] of activeFields.value) {
       if (field.writeOnly || field.format === 'codex-credential') {
         delete draft.config[key];
@@ -353,6 +357,7 @@ watch(
   }
 );
 function restoreProxies() {
+  configEpoch.value++;
   selections.value = {};
   for (const [key, field] of activeFields.value) {
     if (field.format === 'socks5-url' && configuredFields.value[key])
@@ -889,6 +894,7 @@ onBeforeUnmount(() => {
         </MarFormItem>
         <ConnectorConfigEditor
           v-if="configSchema"
+          :key="configEpoch"
           v-model="draft.config"
           :request="request"
           :ownership="proxyOwnership"
