@@ -81,7 +81,7 @@ export function createSessionState(initial, order, limits) {
   }
   // Walk descriptors rather than invoking toJSON or accessors. Paths are a
   // side table: even data shaped like a function marker stays inert.
-  function encode(value, restored, plain, isProxy) {
+  function encode(value, restored) {
     const slots = [],
       paths = [],
       seen = new Set();
@@ -89,7 +89,6 @@ export function createSessionState(initial, order, limits) {
     function visit(v, path, parent) {
       if (++nodes > limits.stateValueBytes) invalid('State value is too large.');
       if (typeof v === 'function') {
-        if (plain) invalid('Automatic data bindings cannot contain functions.');
         const source = Function.prototype.toString.call(v);
         if (restored)
           slots.push({
@@ -101,23 +100,13 @@ export function createSessionState(initial, order, limits) {
         paths.push(path);
         return source;
       }
-      if (plain && typeof v === 'number' && !Number.isFinite(v))
-        invalid('Expected a finite number.');
       if (v === null || typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number')
         return v;
       if (typeof v !== 'object') invalid('State cannot store ' + typeof v + '.');
-      if (plain && isProxy(v)) invalid('Automatic data bindings cannot contain proxies.');
       if (seen.has(v)) invalid('State cannot store circular references.');
       seen.add(v);
       const array = Array.isArray(v);
       const copy = array ? [] : Object.create(null);
-      if (
-        plain &&
-        !array &&
-        Object.getPrototypeOf(v) !== plain &&
-        Object.getPrototypeOf(v) !== null
-      )
-        invalid('Only plain data objects can be retained.');
       if (array && v.length > limits.stateValueBytes) invalid('State value is too large.');
       if (array) copy.length = v.length;
       for (const name of Object.keys(v)) {
@@ -177,7 +166,7 @@ export function createSessionState(initial, order, limits) {
 
 // Runs inside each cell, not Node. Only JSON and source strings enter this
 // realm. Recompile here so functions resolve tools and globals of the caller.
-export function bindCellState(owner, compile, assignments, isProxy) {
+export function bindCellState(owner, compile) {
   'use strict';
   const { parse, stringify } = JSON;
   const { keys, defineProperty, getOwnPropertyDescriptor: descriptor, hasOwn } = Object;
@@ -259,7 +248,7 @@ export function bindCellState(owner, compile, assignments, isProxy) {
     }
     return prior;
   }
-  function read(key, automatic = false) {
+  function read(key) {
     const item = invoke('read', key);
     if (!item) {
       delete cache[key];
@@ -267,18 +256,18 @@ export function bindCellState(owner, compile, assignments, isProxy) {
     }
     if (cache[key]?.item !== item) {
       const value = unpack(item.raw, item.entry.kind);
-      cache[key] = { item, value, automatic: automatic && !item.entry.kind };
+      cache[key] = { item, value };
     }
     return cache[key].value;
   }
-  function write(key, value, dataPrototype) {
+  function write(key, value) {
     let raw, kind;
     if (typeof value === 'function') {
       kind = 'function';
       raw = stringify(source(value));
       value = compile(value);
     } else {
-      ({ raw, kind } = invoke('encode', value, undefined, dataPrototype, isProxy));
+      ({ raw, kind } = invoke('encode', value));
       if (kind) value = reconcile(value, unpack(raw, kind));
     }
     const item = invoke('put', key, kind, raw);
@@ -301,8 +290,6 @@ export function bindCellState(owner, compile, assignments, isProxy) {
     }
   });
   const has = (key) => typeof key === 'string' && legacy.has(key);
-  // Existing stored functions may reference the old explicit API. It is
-  // not needed to declare, read, or update ordinary REPL bindings.
   globalThis.state = new Proxy(Object.create(null), {
     __proto__: null,
     get: (_, key) => {
@@ -331,44 +318,7 @@ export function bindCellState(owner, compile, assignments, isProxy) {
     preventExtensions: () => false,
     setPrototypeOf: () => false
   });
-  // Accessors are lazy: enumerating bindings on startup must neither touch
-  // the LRU nor compile old functions. Never shadow runtime capabilities.
-  const plain = Object.prototype;
-  const reserved = new Set([
-    ...Object.getOwnPropertyNames(globalThis),
-    'tools',
-    'observe',
-    'cell',
-    'state'
-  ]);
-  const isReserved = reserved.has.bind(reserved);
-  const usable = (key) => !isReserved(key) && key[0] !== '<' && key[0] !== '@';
-  const retain = (key, value) => {
-    try {
-      write(key, value, plain);
-    } catch (error) {
-      // Non-portable or oversize locals remain usable in this cell. A
-      // redeclaration must not bring back a previous value on the next cell.
-      if (error.code !== 'MAR_AGENT_TOOL_INPUT_INVALID') throw error;
-      if (owner.peek(key)) legacy.delete(key);
-    }
-  };
-  for (const key of legacy.keys()) {
-    if (!usable(key)) continue;
-    defineProperty(globalThis, key, {
-      __proto__: null,
-      // Keep the actual JS value (including a Promise, closure or original
-      // tool result) until the cell ends. Only the checkpoint is portable.
-      get: () => (hasOwn(assignments, key) ? assignments[key] : read(key, true)),
-      set: (value) => {
-        // The old object may still have local aliases. Do not flush their
-        // later edits into the shared slot on a subsequent suspension.
-        delete cache[key];
-        assignments[key] = value;
-      }
-    });
-  }
-  return (flush, bindings) => {
+  return (flush) => {
     const names = keys(cache);
     let failure;
     for (let i = 0; i < names.length; i++) {
@@ -390,13 +340,7 @@ export function bindCellState(owner, compile, assignments, isProxy) {
       }
       if (local.item !== item) continue;
       try {
-        const { raw, kind, slots } = invoke(
-          'encode',
-          local.value,
-          restored,
-          local.automatic ? plain : undefined,
-          isProxy
-        );
+        const { raw, kind, slots } = invoke('encode', local.value, restored);
         const changed = raw !== item.raw || kind !== item.entry.kind;
         for (let j = 0; j < slots.length; j++) {
           const slot = slots[j];
@@ -413,19 +357,9 @@ export function bindCellState(owner, compile, assignments, isProxy) {
         if (!changed) continue;
         if (owner.peek(key) === item) local.item = invoke('put', key, kind, raw, item.id);
       } catch (error) {
-        if (local.automatic && error.code === 'MAR_AGENT_TOOL_INPUT_INVALID') {
-          // Unsupported edits can still be used or repaired after an await.
-          if (bindings && owner.peek(key) === item) legacy.delete(key);
-        } else failure ??= error;
+        failure ??= error;
       }
     }
     if (failure) throw failure;
-    if (bindings) {
-      const declared = keys(bindings);
-      for (let i = 0; i < declared.length; i++) {
-        const name = declared[i];
-        if (usable(name)) retain(name, bindings[name]);
-      }
-    }
   };
 }

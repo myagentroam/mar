@@ -42,37 +42,18 @@ import { failedToolResultExtensions } from '../result-extensions.js';
 
 const cellWaitDescription = `Zero returns an immediate snapshot. Positive waits have a ${limits.minYieldMs} ms floor plus ${limits.codeYieldGraceMs} ms grace, capped at ${limits.maxYieldMs} ms total.`;
 
-// Keep REPL semantics on the tool, not in the system prompt. Only demonstrate
-// an operation in the current directory; callers choose what to display.
-function codeModeDescription(hasRead: boolean): string {
-  const example = hasRead
-    ? `
-  Example: async function lines(path, offset, limit = 40) { const r = await tools.read({ reads: [{ path, offset, limit }] }); return r.data.results[0] }
-  const path = "src/main.ts"; const file = await lines(path, 1); observe.text([file.path, file.content]);
-  Later cell: const part = await lines(path, 120); observe.text([part.path, part.content]);`
-    : '';
-  return `Run JavaScript with programmatic tools in a persistent Session REPL. Describe only what this cell will do in \`activity\` before writing \`code\`.
+export const codeModeToolDefinition: ClientToolDefinition = {
+  name: 'run_code',
+  description: `Run JavaScript with programmatic tools. Describe the goal in \`activity\` before writing \`code\`.
+- Each cell uses a fresh restricted ECMAScript context with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Globals do not persist between cells. Module imports, filesystem and network APIs are unavailable.
+- Avoid control characters as placeholders. Never pass literal NUL to run_command.
 
-- After a cell finishes, later cells can use its top-level variables and functions by name without redefining them. You can redeclare them. Assignments and object edits persist.
-- JSON values and standalone functions carry over. Functions can use shared names and current tools, but cannot retain private variables from enclosing functions across cells.${example}
-
-Tool calls:
-- tools.NAME(input) returns an awaitable. Only parameterless tools accept omitted input. Input signatures are API docs, not code: ? marks optional fields; objects in signatures allow only listed keys unless additional keys are indicated. Write JavaScript.
-- You can process results in JavaScript, use result fields as inputs to other tools in the same cell, or emit selected values.
-- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams an initial {channel, text} prefix. Use the final result for the full visible range; do not count the prefix twice. Breaking doesn't cancel the call.
-- Read structured fields from result.data. Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
-- A cell cannot finish successfully with unconsumed tool calls or pending operations.
-- Tool execution errors reject with code/message and optional public data. On failure, emitted output and initialized bindings can remain; completed tool effects are not rolled back.
-- Call a known tool by name without searching first. Use tools.tool_search if available to look up a missing schema.
-
-Output (two methods only):
-- observe.text(value) emits strings or JSON values directly. Use it for saved data from earlier cells, which is a snapshot. Label source excerpts with paths and line numbers.
-- observe.result(result) shows the original tool output or caught tool error from this cell. Passing an original result to either method includes its media. Pass a field or derived value for partial output. JavaScript receives media metadata only.
-- Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
+Orchestration:
+- Keep related calls in one cell when the script can decide what comes next.
 
 Use Code Mode heredocs for multiline commands, embedded scripts, patches and escape-heavy text. Write backticks, backslashes, quotes and \${...} directly in the body without JavaScript escaping or placeholders. Use template literals when JavaScript interpolation is needed.
 
-Assign <<'TAG' to a variable, then pass the string to the tool. End with the same tag alone, unindented, on a line that does not occur in the body. The final newline is preserved.
+Use <<'TAG' as a string expression, including in helper arguments. End with the same tag alone, unindented, on a line that does not occur in the body. The final newline is preserved.
 
 const cmd = <<'HDOC_SH'
 python3 - <<'PY'
@@ -83,27 +64,35 @@ HDOC_SH
 await tools.run_command({command: cmd});
 // ...
 
-const patch = <<'HDOC_PATCH'
+await tools.apply_patch(<<'HDOC_PATCH'
 *** Begin Patch
 *** Add File: example.md
 +Run \`npm test\` before \${action}.
 *** End Patch
 HDOC_PATCH
-await tools.apply_patch(patch);
+);
 
-Execution environment:
-- Code runs in a restricted ECMAScript context with standard built-ins (including eval and Function) and top-level await, not Node.js or a browser. Module imports, filesystem and network APIs are unavailable.
-- Avoid control characters as placeholders. Never pass literal NUL to run_command.
+Tool calls:
+- tools.NAME(input) returns an awaitable. Only parameterless tools accept omitted input. Input signatures are API docs, not code: ? marks optional fields; objects in signatures allow only listed keys unless additional keys are indicated. Write JavaScript.
+- Process results in JavaScript and observe only what you need.
+- Optional: for await (const e of tools.NAME.stream(input)) { ... } yields {type:'data', data} events, then {type:'result', result}. run_command streams an initial {channel, text} prefix. Use the final result for the full visible range; do not count the prefix twice. Breaking doesn't cancel the call.
+- Results use the MAR envelope: { content?: string, data?: unknown, images?: Array<{mimeType:string,byteSize?:number}>, truncated?: boolean }. Redundant JSON content is omitted when it exactly renders data; independent rendered text remains in content.
+- A cell cannot finish successfully with unconsumed tool calls or pending operations.
+- Tool execution errors reject with code/message and optional public data. A failed cell preserves already emitted output alongside its status and error; completed tool effects are not rolled back.
+- Call a known tool by name without searching first. Use tools.tool_search when you need its schema.
+
+Built-in namespaces:
+- observe.result(result) shows the original tool output or caught tool error. Use it on each original media result to see images, video samples or audio. JavaScript receives metadata only, not media bytes.
+- observe.text(value) emits text/JSON; label source excerpts with paths and line numbers. Passing an original result includes its media; pass a field or derived value for partial output.
+- Observations are returned in registration order; registering one does not trigger a new model request. JavaScript return values are not emitted as observations.
+- Use state to share data and define reusable helper functions across cells in this Session. State changes survive cell failures.
+  Example: state.n = 2; state.add = x => x + state.n; observe.text(state.add(3));
+  Edit nested objects and arrays directly. Stored functions don't capture local variables.
 - await cell.sleep(ms) performs a cancellable delay; ms is an integer from 0 to ${limits.codeSleepMaxMs}.
 - cell.yield_control(): void lets the outer wait return with accumulated output while the cell continues running.
 - Optionally start source with // @options: {"yieldMs": ${limits.defaultYieldMs}}. yieldMs sets only this wait (0..${limits.maxYieldMs} ms, default ${limits.defaultYieldMs}), not nested waits or timeouts. ${cellWaitDescription}
 - status shows the cell state; waitOutcome shows why the wait ended. A wait timeout or steer (waitOutcome=interrupted, reason=steer) leaves the cell and nested waits running.
-- Cells can keep running after your turn ends or is cancelled. Use run_code_wait with cellId to poll or cancel. Processes can outlive the cell; cancel them separately with run_command_wait.`;
-}
-
-export const codeModeToolDefinition: ClientToolDefinition = {
-  name: 'run_code',
-  description: codeModeDescription(false),
+- Cells can keep running after your turn ends or is cancelled. Use run_code_wait with cellId to poll or cancel. Processes can outlive the cell; cancel them separately with run_command_wait.`,
   inputMode: 'json',
   inputSchema: {
     type: 'object',
@@ -111,12 +100,9 @@ export const codeModeToolDefinition: ClientToolDefinition = {
       activity: {
         type: 'string',
         minLength: 1,
-        description: "A short title in the user's language for the action this cell performs."
+        description: "A short action title in the user's language describing the goal of this call."
       },
-      code: {
-        type: 'string',
-        description: 'JavaScript for this REPL cell.'
-      }
+      code: { type: 'string', description: 'JavaScript source for orchestrating tool calls.' }
     },
     required: ['activity', 'code'],
     additionalProperties: false
@@ -128,7 +114,7 @@ export const codeModeToolDefinition: ClientToolDefinition = {
 export const codeExecWaitToolDefinition: ClientToolDefinition = {
   name: 'run_code_wait',
   description:
-    'Call directly to poll or cancel a cell. Poll returns only new output. Repeat reads may replay a bounded final result marked cached. Running cells cannot resume after a restart.',
+    'Call directly to poll or cancel a cell. Poll returns only new output. Repeat reads may replay a bounded final result marked cached. Cells do not survive a restart.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -200,7 +186,7 @@ export function projectCodeModeTools(
     tool.name === 'run_code'
       ? {
           ...tool,
-          description: `${codeModeDescription(programmatic.some((entry) => entry.name === 'read'))}\nProgrammatic tools:\n${directory}`
+          description: `${codeModeToolDefinition.description}\nProgrammatic tools:\n${directory}`
         }
       : tool
   );
