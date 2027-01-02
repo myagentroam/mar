@@ -1,10 +1,21 @@
 import { buildKeys } from '../scripts/build-keys.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { appKeyStore, appKeys, validBinding } from '../src/main/app-keys.ts';
+import { windowsTools } from '../src/main/windows-tools.ts';
+
+test('Windows helpers resolve outside the packaged archive without rewriting development paths', () => {
+  const root = String.raw`C:\MAR Desktop\resources`;
+  assert.equal(windowsTools(root + '\\app.asar\\dist'), root + '\\app.asar.unpacked\\dist');
+  const dev = root + '\\app.asar.dev\\dist';
+  assert.equal(windowsTools(dev), dev);
+});
+
 test('accepts browser combinations and number keys without admitting malformed chords', () => {
   for (const key of ['Ctrl+Shift+T', 'Ctrl+Shift+5'])
     assert.ok(validBinding({ key, separate: true }));
@@ -128,22 +139,52 @@ test('clearing a shortcut waits for the system to release the key', async () => 
   assert.ok(finished);
 });
 
+test('missing shortcut helper settles all pending registrations and reports one loss', async (t) => {
+  const { windowsKeys } = await import('../src/main/windows-keys.ts');
+  const directory = mkdtempSync(join(tmpdir(), 'mar-missing-keys-'));
+  const losses = [];
+  const adapter = windowsKeys((reason) => losses.push(reason), directory);
+  t.after(() => {
+    adapter.dispose();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const idle = () => assert.fail('unexpected input');
+  const results = await Promise.all([
+    adapter.register('Ctrl+Alt+Q', idle),
+    adapter.register('Ctrl+Alt+Y', idle)
+  ]);
+  assert.deepEqual(results, [false, false]);
+  assert.deepEqual(losses, ['process or pipe closed']);
+});
+
 test(
   'Windows releases a real registration before the next owner claims it',
   { skip: process.platform !== 'win32' },
   async (t) => {
     const { windowsKeys } = await import('../src/main/windows-keys.ts');
     const directory = mkdtempSync(join(tmpdir(), 'mar-keys-'));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const adapters = [];
+    t.after(async () => {
+      // Windows holds the executable open until both children have exited.
+      for (const adapter of adapters) adapter.dispose();
+      await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    });
     buildKeys(directory);
+    const helper = join(directory, 'app-keys.exe');
+    const image = readFileSync(helper);
+    // The PE subsystem must be Windows GUI, with only redirected pipes for I/O.
+    assert.equal(image.readUInt16LE(image.readUInt32LE(0x3c) + 24 + 68), 2);
+    const reply = execFileSync(helper, [String(process.pid)], {
+      input: '',
+      encoding: 'ascii',
+      timeout: 10000
+    });
+    assert.equal(reply.trim(), 'ready');
     const create = () =>
       windowsKeys((reason) => assert.fail('adapter exited unexpectedly: ' + reason), directory);
     const first = create(),
       second = create();
-    t.after(() => {
-      first.dispose();
-      second.dispose();
-    });
+    adapters.push(first, second);
     const key = 'Ctrl+Alt+Shift+Q';
     const idle = () => assert.fail('unexpected input');
     assert.ok(await first.register(key, idle));

@@ -2,7 +2,7 @@
 using System;
 using System.Threading;
 using System.Runtime.InteropServices;
-public static class AppKeys {
+internal static class AppKeys {
     [StructLayout(LayoutKind.Sequential)]
     struct Message { public IntPtr hwnd; public uint id; public UIntPtr w; public IntPtr l; public uint time; public int x,y; public uint extra; }
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hwnd,int id,uint mods,uint key);
@@ -12,21 +12,32 @@ public static class AppKeys {
     [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread,uint msg,UIntPtr w,IntPtr l);
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-    public static void Run(uint desktop) {
+    private static int Main(string[] args) {
+        uint desktop;
+        if (args.Length != 1 || !uint.TryParse(args[0], out desktop) || desktop == 0) return 1;
+        try { Run(desktop); return 0; }
+        catch (System.IO.IOException) { return 1; }
+    }
+    private static void Run(uint desktop) {
         Message msg;
         PeekMessage(out msg,IntPtr.Zero,0,0,0);
         uint thread=GetCurrentThreadId();
-        // Use the redirected byte streams, independent of the PowerShell console host.
+        // The GUI executable communicates only through its inherited pipes.
         var input = new System.IO.StreamReader(Console.OpenStandardInput(), System.Text.Encoding.ASCII, false);
         var output = new System.IO.StreamWriter(Console.OpenStandardOutput(), System.Text.Encoding.ASCII);
         output.AutoFlush = true;
         var reader=new Thread(()=>{
-            string line;
-            while((line=input.ReadLine())!=null){
-                var parts=line.Split(' ');
-                if(parts.Length!=2 || !PostThreadMessage(thread,0x8001,new UIntPtr(uint.Parse(parts[0])),new IntPtr(int.Parse(parts[1]))))break;
-            }
-            PostThreadMessage(thread,0x12,UIntPtr.Zero,IntPtr.Zero);
+            try {
+                string line;
+                while((line=input.ReadLine())!=null){
+                    var parts=line.Split(' ');
+                    uint id;
+                    int code;
+                    if(parts.Length!=2 || !uint.TryParse(parts[0],out id) || !int.TryParse(parts[1],out code))break;
+                    if(!PostThreadMessage(thread,0x8001,new UIntPtr(id),new IntPtr(code)))break;
+                }
+            } catch (System.IO.IOException) { /* Desktop closed the pipe. */ }
+            finally { PostThreadMessage(thread,0x12,UIntPtr.Zero,IntPtr.Zero); }
         });
         reader.IsBackground=true;
         reader.Start();

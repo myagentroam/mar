@@ -4,14 +4,14 @@ import { fileURLToPath } from 'node:url';
 
 // Compile once on Windows. The running adapter must never share its input pipe with a compiler.
 export function buildKeys(directory) {
-  compile(directory, 'library', 'app-keys.dll', 'app-keys.cs');
+  compile(directory, 'app-keys.exe', 'app-keys.cs');
 }
 
 export function buildLauncher(directory) {
-  compile(directory, 'winexe', 'node-launcher.exe', 'local-node/node-launcher.cs');
+  compile(directory, 'node-launcher.exe', 'local-node/node-launcher.cs');
 }
 
-function compile(directory, target, output, source) {
+function compile(directory, output, source) {
   const compiler = join(
     process.env.SystemRoot,
     'Microsoft.NET',
@@ -23,7 +23,7 @@ function compile(directory, target, output, source) {
     compiler,
     [
       '/nologo',
-      '/target:' + target,
+      '/target:winexe',
       '/optimize+',
       '/out:' + join(directory, output),
       fileURLToPath(new URL('../src/main/' + source, import.meta.url))

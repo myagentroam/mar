@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { windowsTools } from '../windows-tools.ts';
 import { randomUUID } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { shell } from 'electron';
@@ -19,12 +20,7 @@ export function windows(
     'v1.0',
     'powershell.exe'
   );
-  // Keep management commands readable and independent of user input. Only the GUI
-  // launcher needs a real filesystem path outside the application archive.
-  const tools = join(
-    dirname(__dirname).replace(/([\\/])app\.asar$/, '$1app.asar.unpacked'),
-    'dist'
-  );
+  const tools = windowsTools(__dirname);
   async function adapter(input: object) {
     const command = await readFile(join(__dirname, 'windows.ps1'), 'utf8');
     return run(powershell, ['-NoProfile', '-NonInteractive', '-Command', command], {

@@ -1588,12 +1588,7 @@ Write-Output 'settings-verified'
 `;
     const result = execFileSync(
       join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(source, 'utf16le').toString('base64')
-      ],
+      ['-NoProfile', '-NonInteractive', '-Command', source],
       { windowsHide: true, env: { ...process.env, MAR_SETTINGS_TEST_ROOT: root } }
     );
     assert.equal(result.toString().trim(), 'settings-verified');

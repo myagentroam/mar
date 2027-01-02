@@ -10,6 +10,7 @@ if (process.platform === 'win32') {
   buildKeys('dist');
   buildLauncher('dist');
 }
+await rm('dist/app-keys.dll', { force: true });
 await rm('dist/first-paint.cjs', { force: true });
 for (const ext of ['html', 'css']) await rm('dist/frame.' + ext, { force: true });
 await build({

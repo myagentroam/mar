@@ -28,6 +28,7 @@
       "dist/**"
     ],
     "asarUnpack": [
+      "dist/app-keys.exe",
       "dist/node-launcher.exe"
     ],
     "extraResources": [

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { readFileSync } from 'node:fs';
+import { windowsTools } from './windows-tools.ts';
 import { join } from 'node:path';
 
 // The bundled adapter receives numeric registration IDs and virtual keys only.
@@ -32,37 +32,15 @@ export function windowsKeys(lost: (reason: string) => void, resources = __dirnam
     }, 10000);
   }
   function start() {
-    const exe = join(
-      process.env.SystemRoot!,
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe'
-    );
-    const assembly = readFileSync(join(resources, 'app-keys.dll')).toString('base64');
-    const script =
-      "$ErrorActionPreference='Stop';[void][Reflection.Assembly]::Load([Convert]::FromBase64String($env:MAR_DESKTOP_KEYS));[AppKeys]::Run([uint32]$env:MAR_DESKTOP_PID)";
-    const worker = spawn(
-      exe,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(script, 'utf16le').toString('base64')
-      ],
-      {
-        windowsHide: true,
-        cwd: process.env.SystemRoot,
-        env: {
-          SystemRoot: process.env.SystemRoot,
-          TEMP: process.env.TEMP,
-          TMP: process.env.TMP,
-          PATH: process.env.PATH,
-          MAR_DESKTOP_KEYS: assembly,
-          MAR_DESKTOP_PID: String(process.pid)
-        }
+    const worker = spawn(join(windowsTools(resources), 'app-keys.exe'), [String(process.pid)], {
+      windowsHide: true,
+      cwd: process.env.SystemRoot,
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP
       }
-    );
+    });
     pending = [];
     function failed() {
       if (child !== worker) return;
