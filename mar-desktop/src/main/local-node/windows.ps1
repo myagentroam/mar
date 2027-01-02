@@ -1,5 +1,9 @@
 # Only the Desktop host supplies the fixed operation and public instance metadata.
 $ErrorActionPreference = 'Stop'
+$tools = $env:MAR_DESKTOP_NODE_TOOLS
+$request = $env:MAR_DESKTOP_NODE_REQUEST | ConvertFrom-Json
+$env:MAR_DESKTOP_NODE_REQUEST = $null
+$env:MAR_DESKTOP_NODE_TOOLS = $null
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ProgressPreference = 'SilentlyContinue'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -47,8 +51,9 @@ function StopNodeProcess {{ {3} }}
 function StopRunning {{ {4} }}
 StopRunning
 '@ -f $sid,$request.runtime,$id,${function:StopNodeProcess},${function:StopRunning}
-    $command = EncodeCommand $source
-    $child = Start-Process -FilePath $ps -ArgumentList "-NoProfile -NonInteractive -EncodedCommand $command" -Verb RunAs -Wait -PassThru
+    # Start-Process joins its argument list into one Win32 command line.
+    $arguments = '-NoProfile -NonInteractive -Command "' + $source.Replace('"','\"') + '"'
+    $child = Start-Process -FilePath $ps -ArgumentList $arguments -WindowStyle Hidden -Verb RunAs -Wait -PassThru
     if ($child.ExitCode -ne 0) { throw 'Stop unconfirmed' }
     return
   }
@@ -74,51 +79,24 @@ function StopRunning {
 # targeting writable code. Ask Windows at launch, including sign-in launches.
 $system = [Environment]::GetFolderPath('System')
 $ps = Join-Path $system 'WindowsPowerShell\v1.0\powershell.exe'
-function EncodeCommand([string]$text) {
-  [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($text))
-}
-function SetLaunch([bool]$admin, [bool]$auto) {
+function SetLaunch([bool]$admin, [bool]$auto, [bool]$reuseLauncher = $false) {
   $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
-  $launch = @'
-$ErrorActionPreference = 'Stop'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-# Reject another account without triggering automatic UAC retries.
-if ($identity.User.Value -ne '{0}') {{ exit 0 }}
-$base = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'MyAgentRoam-{0}\Nodes'
-$dir = Join-Path $base 'instances\{1}'
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $base 'browsers'
-$entry = Join-Path $dir 'installation\node_modules\@myagentroam\node\dist\main.js'
-$config = Join-Path $dir 'mar-node.json'
-$argsLine = '"' + $entry + '" supervise --private-runtime --config "' + $config + '"'
-$process = Start-Process -FilePath (Join-Path $base '{2}\node.exe') -ArgumentList $argsLine -WorkingDirectory $dir -NoNewWindow -PassThru
-# Never acknowledge a wrapper with an unavailable or immediately failing Supervisor.
-if ($process.WaitForExit(500)) {{ exit $process.ExitCode }}
-# A sign-in launch has no waiting Desktop process.
-try {{
-  $ready = [Threading.EventWaitHandle]::OpenExisting('Local\MAR-Launch-{0}-{1}')
-  $ready.Set() | Out-Null
-  $ready.Dispose()
-}} catch [Threading.WaitHandleCannotBeOpenedException] {{}}
-$process.WaitForExit()
-exit $process.ExitCode
-'@ -f $sid,$id,$request.runtime
-  if ($admin) {
-    $child = EncodeCommand $launch
-    $launch = @'
-$ErrorActionPreference = 'Stop'
-try {{
-  $p = Start-Process -FilePath "$PSHOME\powershell.exe" -WorkingDirectory ([Environment]::GetFolderPath('System')) -ArgumentList '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand {0}' -Verb RunAs -PassThru
-}} catch {{
-  # A declined prompt must not trigger Task Scheduler's restart policy.
-  exit 0
-}}
-$p.WaitForExit()
-exit $p.ExitCode
-'@ -f $child
+  # Keep the launcher with the instance so Desktop updates never lock its installation.
+  # An auto-start-only edit must not replace a running image or restart the node.
+  $launcher = Join-Path $dir 'node-launcher.exe'
+  if (!$reuseLauncher -or !(Test-Path -LiteralPath $launcher)) {
+    $staged = "$launcher.tmp"
+    try {
+      [IO.File]::Copy((Join-Path $tools 'node-launcher.exe'),$staged,$true)
+      if (Test-Path -LiteralPath $launcher) { [IO.File]::Replace($staged,$launcher,[NullString]::Value) }
+      else { [IO.File]::Move($staged,$launcher) }
+    } finally {
+      Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    }
   }
-  $arguments = '-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ' + (EncodeCommand $launch)
   $mode = if ($admin) { 'RunAs' } else { 'Standard' }
-  $action = New-ScheduledTaskAction -Execute $ps -Argument $arguments -WorkingDirectory $system
+  $arguments = "$mode $sid $id $($request.runtime)"
+  $action = New-ScheduledTaskAction -Execute $launcher -Argument $arguments -WorkingDirectory $system
   # The Windows PowerShell constructor can return an empty Id even with -Id.
   # Task status reads this marker to recover the configured elevation mode.
   $action.Id = $mode
@@ -266,6 +244,8 @@ switch ($request.op) {
     $restart = ($changeRoots -or $admin -ne $oldAdmin) -and $task.State -in 'Running','Queued'
     $backup = "$config.previous"
     $replaced = $false
+    $registered = $false
+    $reuseLauncher = !$restart -and $task.State -in 'Running','Queued'
     if ($restart) { StopInstance }
     try {
       if ($changeRoots) {
@@ -277,12 +257,17 @@ switch ($request.op) {
         [IO.File]::Replace("$config.tmp",$config,$backup)
         $replaced = $true
       }
-      if ($changeTask) { SetLaunch $admin $auto }
+      # A roots-only restart must not reuse an older launch action.
+      if ($changeTask -or $restart) {
+        SetLaunch $admin $auto $reuseLauncher
+        $registered = $true
+      }
       if ($restart) { StartInstance $admin }
     } catch {
       # Windows PowerShell converts $null to an empty path for string arguments.
       if ($replaced) { [IO.File]::Replace($backup,$config,[NullString]::Value) }
-      if ($changeTask) { SetLaunch $oldAdmin $oldAuto }
+      # On staging failure the previous task is intact; do not repeat the failed copy.
+      if ($registered -and $changeTask) { SetLaunch $oldAdmin $oldAuto $true }
       if ($restart) { StartInstance $oldAdmin }
       throw
     } finally {

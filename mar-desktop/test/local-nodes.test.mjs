@@ -1458,29 +1458,41 @@ test(
     const { execFileSync } = await import('node:child_process');
     const { fileURLToPath } = await import('node:url');
     const script = fileURLToPath(new URL('../src/main/local-node/windows.ps1', import.meta.url));
-    const source = `$ErrorActionPreference='Stop'
-  $adapter = [scriptblock]::Create([IO.File]::ReadAllText($env:MAR_LOCATION_TEST_SCRIPT))
-  $common = [Environment]::GetFolderPath('CommonApplicationData')
-  $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-  $env:ProgramFiles='C:\\other'
-  $env:LOCALAPPDATA='C:\\elsewhere'
-  $env:ProgramData='C:\\otherdata'
-  foreach ($admin in $false,$true) {
-    $request=@{op='locations';admin=$admin}
-    $paths = (& $adapter) | ConvertFrom-Json
-    $base = Join-Path $common "MyAgentRoam-$sid\\Nodes"
-    if ($paths.sid -ne $sid -or $paths.base -ne $base) {exit 1}
-  }`;
-    execFileSync(
-      join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    const source = await readFile(script, 'utf8');
+    const args = ['-NoProfile', '-NonInteractive', '-Command', source];
+    const powershell = join(
+      process.env.SystemRoot,
+      'System32',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe'
+    );
+    const expected = execFileSync(
+      powershell,
       [
         '-NoProfile',
         '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(source, 'utf16le').toString('base64')
+        '-Command',
+        '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;Join-Path ([Environment]::GetFolderPath(\'CommonApplicationData\')) ("MyAgentRoam-$sid\\Nodes")'
       ],
-      { windowsHide: true, env: { ...process.env, MAR_LOCATION_TEST_SCRIPT: script } }
-    );
+      { encoding: 'utf8', windowsHide: true }
+    ).trim();
+    for (const admin of [false, true]) {
+      const output = execFileSync(powershell, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: {
+          ...process.env,
+          ProgramFiles: 'C:\\other',
+          LOCALAPPDATA: 'C:\\elsewhere',
+          ProgramData: 'C:\\otherdata',
+          MAR_DESKTOP_NODE_REQUEST: JSON.stringify({ op: 'locations', admin })
+        }
+      });
+      const paths = JSON.parse(output);
+      assert.equal(paths.base, expected);
+      assert.ok(expected.endsWith('MyAgentRoam-' + paths.sid + '\\Nodes'));
+    }
   }
 );
 
@@ -1491,6 +1503,18 @@ test(
     const { execFileSync } = await import('node:child_process');
     const root = await mkdtemp(join(tmpdir(), 'mar-launch-'));
     t.after(() => rm(root, { recursive: true, force: true }));
+    const { buildLauncher } = await import('../scripts/build-keys.mjs');
+    buildLauncher(root);
+    const launcher = join(root, 'node-launcher.exe');
+    const image = await readFile(launcher);
+    // PE optional header: Windows GUI subsystem, not a console application.
+    assert.equal(image.readUInt16LE(image.readUInt32LE(0x3c) + 24 + 68), 2);
+    execFileSync(launcher, [
+      'Standard',
+      'S-1-0-0',
+      '00000000-0000-4000-8000-000000000001',
+      'node-v24.24.0-win-x64'
+    ]);
     const source = String.raw`$ErrorActionPreference='Stop'
 $program=[IO.File]::ReadAllText((Resolve-Path 'src/main/local-node/windows.ps1'))
 # Only run the production settings branch against this fixture's private config.
@@ -1501,7 +1525,9 @@ if ($errors.Count) {throw $errors[0]}
 foreach ($fn in $ast.FindAll({param($a) $a -is [Management.Automation.Language.FunctionDefinitionAst]},$false)) {
   . ([scriptblock]::Create($fn.Extent.Text))
 }
-$dir=$env:MAR_SETTINGS_TEST_ROOT
+$tools=$env:MAR_SETTINGS_TEST_ROOT
+$dir=Join-Path $tools 'instance with spaces'
+[void][IO.Directory]::CreateDirectory($dir)
 $config=Join-Path $dir 'mar-node.json'
 [IO.File]::WriteAllText($config,'{"nodeId":"node","serverUrl":"server","allowedRoots":["C:\\Work"]}')
 $name='mock'
@@ -1521,12 +1547,9 @@ function RecordRegistration($TaskName,$TaskPath,$Action,$Principal,$Trigger,$Set
   if ($TaskName -ne 'mock' -or !$Force) {throw 'Bad task target'}
   if (!$Trigger -or $Principal.RunLevel -ne 'Limited') {throw 'Bad registration'}
   if (!$Action.Id) {throw "Missing action ID: $($Action.GetType().Name), expected $mode"}
-  $text=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($Action.Arguments -split ' ')[-1]))
-  [void][scriptblock]::Create($text)
-  if ($Action.Id -eq 'RunAs') {
-    if ($text -notmatch '-EncodedCommand ([A-Za-z0-9+/=]+)') {throw 'Missing launch'}
-    [void][scriptblock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])))
-  }
+  if ($Action.Execute -ne (Join-Path $dir 'node-launcher.exe') -or !(Test-Path -LiteralPath $Action.Execute)) {throw 'Bad launcher'}
+  if ($Action.Arguments -cne "$($Action.Id) $sid $id $($request.runtime)") {throw 'Bad arguments'}
+  if ($Action.WorkingDirectory -ne $system) {throw 'Bad working directory'}
   $changes.Add($Action.Id)
 }
 Set-Alias -Name Register-ScheduledTask -Value RecordRegistration -Scope Local -Option ReadOnly
@@ -1541,6 +1564,18 @@ $request.settings.roots=@('D:\New')
 try { & $operation; throw 'Expected failure' } catch { if ($_.Exception.Message -ne 'Denied') {throw} }
 if (($changes -join ',') -ne 'stop,RunAs,start,Standard,start') {throw "Bad rollback: [$($changes -join ',')]"}
 if ((ReadInstanceConfig).allowedRoots[0] -ne 'C:\Work') {throw 'Bad config rollback'}
+# Changing roots alone must also upgrade a legacy task on restart.
+$changes.Clear()
+$request.settings=@{roots=@('D:\New')}
+if (!(& $operation | ConvertFrom-Json).restarted) {throw 'Missing restart'}
+if (($changes -join ',') -ne 'stop,Standard,start') {throw 'Legacy action reused'}
+# A missing bundled launcher must not prevent restarting the prior registered action.
+$changes.Clear()
+$request.settings=@{admin=$true;roots=@('D:\Other')}
+$tools=Join-Path $dir 'absent'
+try { & $operation; throw 'Expected copy failure' } catch { if ($_.Exception.Message -eq 'Expected copy failure') {throw} }
+if (($changes -join ',') -ne 'stop,start') {throw 'Original task not restarted'}
+if ((ReadInstanceConfig).allowedRoots[0] -ne 'D:\New') {throw 'Roots not restored'}
 $request.op='start'
 $changes.Clear()
 foreach ($state in 'Running','Queued') {

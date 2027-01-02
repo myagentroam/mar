@@ -27,6 +27,9 @@
     "files": [
       "dist/**"
     ],
+    "asarUnpack": [
+      "dist/node-launcher.exe"
+    ],
     "extraResources": [
       "LICENSE",
       "NOTICE",

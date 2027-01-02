@@ -9,6 +9,9 @@ if (Test-Path $root) { throw 'Install directory in use' }
 $install = Start-Process $installer.FullName -ArgumentList "/S /D=$root" -PassThru -Wait
 if ($install.ExitCode -ne 0) { throw 'Installation failed' }
 $app = Join-Path $root 'MAR Desktop.exe'
+if (!(Test-Path -LiteralPath (Join-Path $root 'resources/app.asar.unpacked/dist/node-launcher.exe'))) {
+  throw 'Missing node launcher'
+}
 # Check the installed executable's PE machine, not the architecture of the NSIS stub.
 $reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($app))
 try {
