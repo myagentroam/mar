@@ -158,7 +158,7 @@ describe('Retired Smart Compact wire fields', () => {
       openCode: { available: false },
       marAgent: { available: true, version: '0.17.0' },
       promptCompletion: { apiVersion: 1, contextVersion: 3, automaticTriggers: true },
-      chatgptLogin: { apiVersion: 1, loopback: true },
+      chatgptLogin: { apiVersion: 3, loopback: true },
       workspaceDirectTransfer: {
         apiVersion: 3,
         transport: true,
@@ -1185,26 +1185,45 @@ describe('MAR Agent dynamic credential shared protocol', () => {
   });
 });
 
-it('negotiates callback-only ChatGPT and rejects secrets on the closed channel', () => {
-  const cap = { apiVersion: 2, loopback: true };
+it('negotiates Node exchange without forwarding authorization codes or PKCE secrets', () => {
+  const cap = { apiVersion: 3, loopback: true };
   expect(chatgptLoginCapabilitySchema.parse({ ...cap, extra: true })).toEqual(cap);
-  expect(chatgptLoginCapabilitySchema.safeParse({ ...cap, apiVersion: 3 }).success).toBe(false);
+  for (const apiVersion of [1, 2, 4])
+    expect(chatgptLoginCapabilitySchema.safeParse({ ...cap, apiVersion }).success).toBe(false);
   const start = {
     attemptId: 'id',
     nonce: 'n'.repeat(32),
     hostId: 'urn:uuid:test',
-    codeChallenge: 'A'.repeat(43)
+    socks5Url: 'socks5://127.0.0.1:1080'
   };
   expect(chatgptLoginStartSchema.parse(start)).toEqual(start);
   for (const extra of [
     { hostId: undefined },
     { codeChallenge: 'short' },
-    { socks5Url: 'socks5://private' },
+    { socks5Url: 'invalid' },
     { verifier: 'private' }
   ])
     expect(chatgptLoginStartSchema.safeParse({ ...start, ...extra }).success).toBe(false);
-  const result = { attemptId: 'id', clientId: 'client', code: 'auth-code' };
+  const result = {
+    attemptId: 'id',
+    clientId: 'client',
+    exchangedAt: 1800000000000,
+    tokens: {
+      access_token: 'access',
+      refresh_token: 'refresh',
+      id_token: 'id-token',
+      token_type: 'Bearer',
+      expires_in: 60,
+      scope: 'openid'
+    }
+  };
   expect(chatgptLoginResultSchema.parse(result)).toEqual(result);
-  for (const extra of [{ code: '' }, { tokens: {} }, { hostId: 'different' }])
+  for (const extra of [
+    { exchangedAt: undefined },
+    { exchangedAt: -1 },
+    { code: 'auth-code' },
+    { tokens: {} },
+    { hostId: 'different' }
+  ])
     expect(chatgptLoginResultSchema.safeParse({ ...result, ...extra }).success).toBe(false);
 });

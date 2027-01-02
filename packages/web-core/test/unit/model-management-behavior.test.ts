@@ -1076,19 +1076,19 @@ describe('Model management component behavior', () => {
         displayName: 'Ready local Node',
         connected: true,
         disabled: false,
-        capabilities: { chatgptLogin: { apiVersion: 2, loopback: true } }
+        capabilities: { chatgptLogin: { apiVersion: 3, loopback: true } }
       },
       {
         id: 'offline',
         connected: false,
         disabled: false,
-        capabilities: { chatgptLogin: { apiVersion: 2, loopback: true } }
+        capabilities: { chatgptLogin: { apiVersion: 3, loopback: true } }
       },
       {
         id: 'legacy',
         connected: true,
         disabled: false,
-        capabilities: { chatgptLogin: { apiVersion: 1, loopback: true } }
+        capabilities: { chatgptLogin: { apiVersion: 2, loopback: true } }
       },
       { id: 'unsupported', connected: true, disabled: false, capabilities: {} }
     ];

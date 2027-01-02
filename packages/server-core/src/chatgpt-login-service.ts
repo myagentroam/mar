@@ -1,9 +1,7 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import {
   CHATGPT_JWKS_ENDPOINT,
-  CHATGPT_RESOURCE,
-  CHATGPT_TOKEN_ENDPOINT,
-  chatgptTokenResponseSchema,
   CHATGPT_ISSUER,
   chatgptNodeLoginStatusSchema,
   codexLoginAttemptSchema,
@@ -31,7 +29,6 @@ interface ChatgptLoginAttemptRecord {
   readonly nodeId: string;
   readonly nonce: string;
   readonly hostId: string;
-  verifier: string;
   readonly abort: AbortController;
   readonly targetRevision?: number | undefined;
   readonly clientId?: string | undefined;
@@ -67,10 +64,7 @@ export class ChatgptLoginService {
     private readonly scopes: CredentialScopePolicy,
     private readonly request: (
       url: string,
-      method: string,
       proxy: string | undefined,
-      headers: Record<string, string>,
-      body: string | undefined,
       signal: AbortSignal
     ) => Promise<Response>,
     private readonly mutate: <T>(
@@ -109,7 +103,6 @@ export class ChatgptLoginService {
     if (this.attempts.get(attempt.id) !== attempt) return;
     this.attempts.delete(attempt.id);
     clearTimeout(attempt.timer);
-    attempt.verifier = '';
     attempt.abort.abort();
     if (!attempt.terminal)
       await this.node!(attempt.actor, attempt.nodeId, 'chatgpt.login.cancel', {
@@ -137,7 +130,6 @@ export class ChatgptLoginService {
       nonce,
       // Registration follows the credential, not the machine accepting the callback.
       hostId: target?.chatgpt?.hostId ?? 'urn:uuid:' + randomUUID(),
-      verifier: randomBytes(48).toString('base64url'),
       abort: new AbortController(),
       expiresAt,
       timer,
@@ -153,8 +145,8 @@ export class ChatgptLoginService {
           attemptId: id,
           nonce,
           hostId: attempt.hostId,
-          codeChallenge: createHash('sha256').update(attempt.verifier).digest('base64url'),
-          ...(attempt.clientId ? { clientId: attempt.clientId } : {})
+          ...(attempt.clientId ? { clientId: attempt.clientId, subject: attempt.subject } : {}),
+          ...(draft.socks5Url ? { socks5Url: draft.socks5Url } : {})
         })
       );
       if (status.status !== 'PENDING') throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
@@ -215,7 +207,6 @@ export class ChatgptLoginService {
       return codexLoginAttemptSchema.parse({ id, type: 'CHATGPT_OAUTH', status: 'EXPIRED' });
     if (attempt.flight) return attempt.flight;
     attempt.flight = this.#completeChatgptLogin(attempt, validateCommit).finally(() => {
-      if (attempt.terminal) attempt.verifier = '';
       attempt.flight = undefined;
     });
     return attempt.flight;
@@ -242,39 +233,16 @@ export class ChatgptLoginService {
         throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
       if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
         throw new Error('CHATGPT_LOGIN_EXPIRED');
-      // Bind the exchange to the validated start URL, never a callback-supplied redirect.
-      const redirect = new URL('/auth/callback', attempt.pending!.verificationUri!);
+      // Independently verify the Node handoff against the Server-owned attempt.
       const { signal } = attempt.abort;
-      const response = await this.request(
-        CHATGPT_TOKEN_ENDPOINT,
-        'POST',
-        attempt.draft.socks5Url,
-        { 'content-type': 'application/x-www-form-urlencoded' },
-        new URLSearchParams({
-          grant_type: 'authorization_code',
-          client_id: result.clientId,
-          code: result.code,
-          code_verifier: attempt.verifier,
-          redirect_uri: redirect.href,
-          resource: CHATGPT_RESOURCE
-        }).toString(),
-        signal
-      );
-      if (!response.ok) throw new Error('CHATGPT_TOKEN_EXCHANGE_FAILED');
-      const parsed = chatgptTokenResponseSchema.safeParse(await safeJson(response));
-      if (!parsed.success || !parsed.data.id_token)
-        throw new Error('CHATGPT_TOKEN_RESPONSE_INVALID');
-      const tokens = parsed.data;
-      const idToken = parsed.data.id_token;
-      signal.throwIfAborted();
-      const jwks = await this.request(
-        CHATGPT_JWKS_ENDPOINT,
-        'GET',
-        attempt.draft.socks5Url,
-        {},
-        undefined,
-        signal
-      );
+      const { tokens } = result;
+      // Polling and JWKS verification must not restart the token lifetime.
+      const receivedAt = this.now();
+      const exchangedAt = Math.min(result.exchangedAt, receivedAt);
+      const accessTokenExpiresAt = exchangedAt + tokens.expires_in * 1000;
+      if (accessTokenExpiresAt <= receivedAt) throw new Error('CHATGPT_TOKEN_EXPIRED');
+      const idToken = tokens.id_token;
+      const jwks = await this.request(CHATGPT_JWKS_ENDPOINT, attempt.draft.socks5Url, signal);
       if (!jwks.ok) throw new Error('CHATGPT_IDENTITY_INVALID');
       const identity = await verifyChatgptIdentity(idToken, await safeJson(jwks), {
         clientId: result.clientId,
@@ -290,10 +258,10 @@ export class ChatgptLoginService {
         ownership: attempt.draft.ownership,
         status: 'ACTIVE',
         accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token ?? '',
+        refreshToken: tokens.refresh_token,
         accountId: identity.subject,
-        accessTokenExpiresAt: this.now() + tokens.expires_in * 1000,
-        lastRefreshAt: this.now(),
+        accessTokenExpiresAt,
+        lastRefreshAt: exchangedAt,
         lastCheckedAt: this.now(),
         proxy:
           attempt.draft.networkProxyId === undefined ? (attempt.draft.socks5Url ?? null) : null,
@@ -320,12 +288,7 @@ export class ChatgptLoginService {
           attemptId: attempt.id
         })
       );
-      if (
-        currentStatus.status !== 'SUCCEEDED' ||
-        currentStatus.result.attemptId !== result.attemptId ||
-        currentStatus.result.clientId !== result.clientId ||
-        currentStatus.result.code !== result.code
-      )
+      if (currentStatus.status !== 'SUCCEEDED' || !isDeepStrictEqual(currentStatus.result, result))
         throw new Error('CHATGPT_LOGIN_RESPONSE_INVALID');
       const saved = await this.mutate(
         async (document, connection) => {
@@ -388,6 +351,7 @@ export class ChatgptLoginService {
           validateCommit?.();
           if (this.attempts.get(attempt.id) !== attempt || this.now() >= attempt.expiresAt)
             throw new Error('CHATGPT_LOGIN_EXPIRED');
+          if (accessTokenExpiresAt <= this.now()) throw new Error('CHATGPT_TOKEN_EXPIRED');
         },
         candidate.ownership
       );

@@ -295,8 +295,8 @@ export class CodexCredentialService {
       (actor, raw, type) => this.#prepareLoginDraft(actor, raw, type),
       (userId, id) => this.#requireManagedCredential(userId, id),
       this.#scopes,
-      (url, method, proxy, headers, body, signal) =>
-        this.#requestWithProxy(url, method, proxy, headers, body, {
+      (url, proxy, signal) =>
+        this.#requestWithProxy(url, 'GET', proxy, {}, undefined, {
           maxResponseBytes: 512 * 1024,
           signal
         }),

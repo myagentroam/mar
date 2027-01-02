@@ -246,7 +246,7 @@ export async function composeServerApplication(
       database,
       now,
       chatgptNodeRequest: async (actor, nodeId, operation, data) => {
-        if (nodeControl.nodeCapabilities(nodeId)?.chatgptLogin?.apiVersion !== 2)
+        if (nodeControl.nodeCapabilities(nodeId)?.chatgptLogin?.apiVersion !== 3)
           throw new Error('CHATGPT_LOGIN_UNAVAILABLE');
         return nodeControl.requestNode(
           nodeId,

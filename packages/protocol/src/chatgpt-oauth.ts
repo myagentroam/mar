@@ -11,11 +11,12 @@ export const CHATGPT_REQUESTED_SCOPE =
   'openid profile email offline_access resource.invoke chatgpt.tokens.use.direct';
 
 const identifier = z.string().min(1).max(512);
+const tokenValue = z.string().min(1).max(131_072);
 export const chatgptTokenResponseSchema = z
   .object({
-    access_token: z.string().min(1).max(131_072),
-    refresh_token: z.string().min(1).max(131_072).optional(),
-    id_token: z.string().min(1).max(131_072).optional(),
+    access_token: tokenValue,
+    refresh_token: tokenValue.optional(),
+    id_token: tokenValue.optional(),
     token_type: z.literal('Bearer'),
     expires_in: z.number().int().positive().max(86_400),
     scope: z.string().max(8192),
@@ -29,14 +30,20 @@ export const chatgptLoginStartSchema = z
     nonce: z.string().min(32).max(256),
     clientId: identifier.optional(),
     hostId: identifier,
-    codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/u)
+    subject: identifier.optional(),
+    socks5Url: wireUrl.max(2048).optional()
   })
   .strict();
+export const chatgptLoginTokensSchema = chatgptTokenResponseSchema.extend({
+  id_token: tokenValue,
+  refresh_token: tokenValue
+});
 export const chatgptLoginResultSchema = z
   .object({
     attemptId: identifier,
     clientId: identifier,
-    code: z.string().min(1).max(8192)
+    exchangedAt: wireInteger.positive().max(Number.MAX_SAFE_INTEGER),
+    tokens: chatgptLoginTokensSchema.strict()
   })
   .strict();
 export type ChatgptLoginResult = z.infer<typeof chatgptLoginResultSchema>;
@@ -54,7 +61,7 @@ export const chatgptNodeLoginStatusSchema = z.discriminatedUnion('status', [
     .strict()
 ]);
 export const chatgptLoginCapabilitySchema = z.object({
-  apiVersion: z.union([z.literal(1), z.literal(2)]),
+  apiVersion: z.literal(3),
   loopback: z.literal(true)
 });
 

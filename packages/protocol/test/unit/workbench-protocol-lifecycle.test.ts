@@ -127,7 +127,7 @@ describe('Workbench protocol contracts', () => {
         capacity: 'AVAILABLE'
       },
       promptCompletion: { apiVersion: 1 },
-      chatgptLogin: { apiVersion: 1, loopback: true },
+      chatgptLogin: { apiVersion: 3, loopback: true },
       workspaceDirectTransfer: {
         apiVersion: 3,
         transport: true,

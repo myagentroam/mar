@@ -1,10 +1,15 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
+import { requestHttp } from '@myagentroam/agent/host/network';
 import {
   CHATGPT_ISSUER,
   CHATGPT_RESOURCE,
+  CHATGPT_TOKEN_ENDPOINT,
+  CHATGPT_JWKS_ENDPOINT,
   CHATGPT_REQUESTED_SCOPE,
   chatgptLoginStartSchema,
+  chatgptLoginTokensSchema,
+  verifyChatgptIdentity,
   type ChatgptLoginResult
 } from '@myagentroam/protocol';
 
@@ -16,14 +21,18 @@ interface Attempt {
   nonce: string;
   state: string;
   entry: string;
-  codeChallenge: string;
+  verifier: string;
   clientId?: string | undefined;
+  subject?: string | undefined;
   hostId: string;
+  proxy?: string | undefined;
   expiresAt: number;
   redirectUri: string;
   server: Server;
+  abort: AbortController;
   timer: NodeJS.Timeout;
   started: boolean;
+  exchanging: boolean;
   result?: ChatgptLoginResult | undefined;
   error?: string | undefined;
 }
@@ -34,10 +43,25 @@ interface StartingAttempt {
   flight?: Promise<void>;
 }
 
-/** One-shot loopback relay. Only the Server holds the verifier and exchanges the code. */
+/** Temporary, loopback-only OAuth provider. Only the Server may consume token results. */
 export class ChatgptLoginService {
   private readonly attempts = new Map<string, Attempt>();
   private readonly starting = new Map<string, StartingAttempt>();
+  constructor(
+    private readonly request: (
+      url: string,
+      init: RequestInit,
+      proxy?: string,
+      signal?: AbortSignal
+    ) => Promise<Response> = (url, init, proxy, signal) =>
+      requestHttp(
+        url,
+        { request: init, httpVersion: '1.1', ...(proxy ? { socks5Url: proxy } : {}) },
+        signal ?? AbortSignal.timeout(30_000),
+        30_000
+      )
+  ) {}
+
   operations() {
     return {
       'chatgpt.login.start': (raw: unknown) => this.start(raw),
@@ -62,6 +86,8 @@ export class ChatgptLoginService {
     }
     if (this.attempts.size + this.starting.size >= 64)
       throw new Error('CHATGPT_LOGIN_LIMIT_REACHED');
+    if (input.socks5Url !== undefined && new URL(input.socks5Url).protocol !== 'socks5:')
+      throw new Error('CHATGPT_LOGIN_INPUT_INVALID');
     const pending: StartingAttempt = { userId, session, cancelled: false };
     this.starting.set(input.attemptId, pending);
     pending.flight = this.openAttempt(input, pending);
@@ -110,13 +136,17 @@ export class ChatgptLoginService {
       nonce: input.nonce,
       state: randomBytes(32).toString('base64url'),
       entry: randomBytes(32).toString('base64url'),
-      codeChallenge: input.codeChallenge,
+      verifier: randomBytes(48).toString('base64url'),
       clientId: input.clientId,
+      subject: input.subject,
+      proxy: input.socks5Url,
       hostId: input.hostId,
       server,
       expiresAt: Date.now() + TTL_MS,
       redirectUri: `http://127.0.0.1:${address.port}/auth/callback`,
+      abort: new AbortController(),
       started: false,
+      exchanging: false,
       timer: setTimeout(() => this.clear(input.attemptId), TTL_MS)
     };
     attempt.timer.unref();
@@ -164,9 +194,11 @@ export class ChatgptLoginService {
     if (!attempt) return;
     this.attempts.delete(id);
     clearTimeout(attempt.timer);
+    attempt.abort.abort();
     attempt.server.close();
     attempt.server.closeAllConnections();
     attempt.result = undefined;
+    attempt.verifier = '';
     attempt.entry = '';
   }
 
@@ -200,6 +232,43 @@ export class ChatgptLoginService {
     )
       throw new Error('CHATGPT_LOGIN_NOT_FOUND');
     return attempt;
+  }
+
+  private async json(url: string, init: RequestInit, attempt: Attempt): Promise<unknown> {
+    const signal = AbortSignal.any([attempt.abort.signal, AbortSignal.timeout(30_000)]);
+    const response = await this.request(url, { ...init, redirect: 'error' }, attempt.proxy, signal);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('CHATGPT_TOKEN_EXCHANGE_FAILED');
+    }
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('CHATGPT_TOKEN_RESPONSE_INVALID');
+    let length = 0;
+    const chunks: Uint8Array[] = [];
+    // The transport releases its abort listener at headers. We own the body from here.
+    const stopReading = () => void reader.cancel().catch(() => undefined);
+    signal.addEventListener('abort', stopReading, { once: true });
+    try {
+      signal.throwIfAborted();
+      for (;;) {
+        const { done, value } = await reader.read();
+        signal.throwIfAborted();
+        if (done) break;
+        length += value.length;
+        if (length > 524_288) throw new Error('CHATGPT_TOKEN_RESPONSE_INVALID');
+        chunks.push(value);
+      }
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.length;
+      }
+      return JSON.parse(new TextDecoder().decode(bytes));
+    } finally {
+      signal.removeEventListener('abort', stopReading);
+      await reader.cancel().catch(() => undefined);
+    }
   }
 
   private async handle(id: string, req: IncomingMessage, res: ServerResponse) {
@@ -239,7 +308,7 @@ export class ChatgptLoginService {
         state: attempt.state,
         nonce: attempt.nonce,
         code_challenge_method: 'S256',
-        code_challenge: attempt.codeChallenge,
+        code_challenge: createHash('sha256').update(attempt.verifier).digest('base64url'),
         ...(attempt.clientId ? {} : { agent_name_hint: 'MyAgentRoam' })
       }).toString();
       res.writeHead(302, { location: authorize.href });
@@ -249,6 +318,7 @@ export class ChatgptLoginService {
     if (
       url.pathname !== '/auth/callback' ||
       !attempt.started ||
+      attempt.exchanging ||
       attempt.result ||
       attempt.error ||
       url.searchParams.getAll('state').length !== 1 ||
@@ -258,6 +328,7 @@ export class ChatgptLoginService {
       res.end('Invalid login callback.');
       return;
     }
+    attempt.exchanging = true;
     try {
       if (url.searchParams.has('error')) throw new Error('CHATGPT_AUTHORIZATION_DENIED');
       const callbackClient = url.searchParams.get('client_id');
@@ -274,8 +345,42 @@ export class ChatgptLoginService {
         (attempt.clientId && clientId !== attempt.clientId)
       )
         throw new Error('CHATGPT_CALLBACK_INVALID');
-      attempt.result = { attemptId: id, clientId, code };
-      res.end('Callback received. Return to MyAgentRoam to finish signing in.');
+      const raw = await this.json(
+        CHATGPT_TOKEN_ENDPOINT,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'authorization_code',
+            client_id: clientId,
+            code,
+            code_verifier: attempt.verifier,
+            redirect_uri: attempt.redirectUri,
+            resource: CHATGPT_RESOURCE
+          }).toString()
+        },
+        attempt
+      );
+      const exchangedAt = Date.now();
+      const parsed = chatgptLoginTokensSchema.safeParse(raw);
+      if (!parsed.success) throw new Error('CHATGPT_TOKEN_RESPONSE_INVALID');
+      attempt.abort.signal.throwIfAborted();
+      const jwks = await this.json(CHATGPT_JWKS_ENDPOINT, { method: 'GET' }, attempt);
+      await verifyChatgptIdentity(parsed.data.id_token, jwks, {
+        clientId,
+        nonce: attempt.nonce,
+        subject: attempt.subject
+      });
+      if (this.attempts.get(id) !== attempt || attempt.abort.signal.aborted)
+        throw new Error('CHATGPT_LOGIN_CANCELLED');
+      // Only the token set crosses the authenticated channel; registration belongs to Server.
+      attempt.result = {
+        attemptId: id,
+        clientId,
+        exchangedAt,
+        tokens: parsed.data
+      };
+      res.end('Login completed. Return to MyAgentRoam to save the credential.');
     } catch (error) {
       attempt.error =
         error instanceof Error && /^CHATGPT_[A-Z0-9_]+$/u.test(error.message)
@@ -284,6 +389,8 @@ export class ChatgptLoginService {
       res.writeHead(400);
       res.end('Login failed. Return to MyAgentRoam to retry.');
     } finally {
+      attempt.verifier = '';
+      attempt.proxy = undefined;
       attempt.server.close();
     }
   }

@@ -550,7 +550,7 @@ describe('public Node identity connection lifecycle', () => {
 
   it('persists and projects the local ChatGPT login capability across reconnection', async () => {
     const { control, store, attach } = fixture();
-    const chatgptLogin = { apiVersion: 1, loopback: true };
+    const chatgptLogin = { apiVersion: 3, loopback: true };
     try {
       const socket = attach();
       socket.receive('authenticate', { nodeId: 'node-1', credential: 'fixture' });

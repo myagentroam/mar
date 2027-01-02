@@ -1,4 +1,4 @@
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import type { Pool } from 'mysql2/promise';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -84,13 +84,6 @@ function fixture(earliestRefreshAt?: number) {
   const request = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url === CHATGPT_JWKS_ENDPOINT) return Response.json({ keys: [key] });
-    if (
-      url === CHATGPT_TOKEN_ENDPOINT &&
-      new URLSearchParams(String(init?.body)).get('grant_type') === 'authorization_code'
-    ) {
-      const code = new URLSearchParams(String(init?.body)).get('code')!;
-      return Response.json({ ...tokens, id_token: jwt(nonces.get(code)) });
-    }
     if (url === CHATGPT_TOKEN_ENDPOINT)
       return (
         refreshResponse ??
@@ -158,7 +151,8 @@ function fixture(earliestRefreshAt?: number) {
         result: {
           attemptId: (raw as { attemptId: string }).attemptId,
           clientId: 'issued-client',
-          code: (raw as { attemptId: string }).attemptId
+          exchangedAt: NOW,
+          tokens: { ...tokens, id_token: jwt(nonces.get((raw as { attemptId: string }).attemptId)) }
         }
       };
     if (operation === 'chatgpt.login.ack' || operation === 'chatgpt.login.cancel')
@@ -587,16 +581,12 @@ describe('Server-managed ChatGPT OAuth credentials', () => {
       name: 'ChatGPT',
       ownership: { ownerType: 'ORGANIZATION', ownerOrganizationId: 1 }
     });
-    f.request.mockResolvedValueOnce(
-      Response.json({
-        access_token: 'forged-access',
-        refresh_token: 'forged-refresh',
-        token_type: 'Bearer',
-        expires_in: 3600,
-        scope: CHATGPT_PLAN_SCOPE,
-        id_token: jwt('wrong-nonce')
-      })
-    );
+    const original = f.node.getMockImplementation()!;
+    f.node.mockImplementationOnce(async (...args) => {
+      const reply = await original(...args);
+      if (reply.result) reply.result.tokens.id_token = jwt('wrong-nonce');
+      return reply;
+    });
     expect(await f.service.loginAttempt(actor, attempt.id)).toMatchObject({
       status: 'FAILED',
       code: 'CHATGPT_IDENTITY_INVALID'
@@ -604,7 +594,56 @@ describe('Server-managed ChatGPT OAuth credentials', () => {
     expect(f.document().credentials).toEqual([]);
   });
 
-  it('owns PKCE and host identity across Nodes and keeps the proxy off the callback channel', async () => {
+  it.each([
+    [-180_000, 3600],
+    [60_000, 3600],
+    [-180_000, 120]
+  ])('accounts for delayed handoff (offset %i, lifetime %i)', async (offset, lifetime) => {
+    const f = fixture();
+    const original = f.node.getMockImplementation()!;
+    f.node.mockImplementation(async (...args) => {
+      const reply = await original(...args);
+      if (reply.result) {
+        reply.result.exchangedAt = NOW + offset;
+        reply.result.tokens.expires_in = lifetime;
+      }
+      return reply;
+    });
+    const { result } = await f.login();
+    const base = NOW + Math.min(0, offset);
+    if (base + lifetime * 1000 <= NOW) {
+      expect(result).toMatchObject({ status: 'FAILED', code: 'CHATGPT_TOKEN_EXPIRED' });
+      expect(f.document().credentials).toEqual([]);
+    } else {
+      expect(result.status).toBe('SUCCEEDED');
+      expect(f.document().credentials[0]).toMatchObject({
+        accessTokenExpiresAt: base + lifetime * 1000,
+        lastRefreshAt: base
+      });
+    }
+  });
+
+  it('refuses a token that expires while waiting for the locked write', async () => {
+    const f = fixture();
+    const original = f.node.getMockImplementation()!;
+    f.node.mockImplementation(async (...args) => {
+      const reply = await original(...args);
+      if (reply.result) reply.result.tokens.expires_in = 10;
+      return reply;
+    });
+    const write = f.documentStore.writeLocked.bind(f.documentStore);
+    vi.spyOn(f.documentStore, 'writeLocked').mockImplementationOnce(async (...args) => {
+      f.setNow(NOW + 10_000);
+      return write(...args);
+    });
+    expect((await f.login()).result).toMatchObject({
+      status: 'FAILED',
+      code: 'CHATGPT_TOKEN_EXPIRED'
+    });
+    expect(f.document().credentials).toEqual([]);
+  });
+
+  it('owns registration across Nodes and independently checks identity without exchanging codes', async () => {
     const f = fixture();
     const { result } = await f.login();
     const first = chatgptLoginStartSchema.parse(f.node.mock.calls[0]![3]);
@@ -623,23 +662,14 @@ describe('Server-managed ChatGPT OAuth credentials', () => {
     });
     const input = chatgptLoginStartSchema.parse(f.node.mock.calls.at(-1)![3]);
     expect(input).toMatchObject({ hostId: first.hostId, clientId: 'issued-client' });
-    expect(input.codeChallenge).not.toBe(first.codeChallenge);
+    expect(input.socks5Url).toBe(draft.socks5Url);
+    expect(input).not.toHaveProperty('codeChallenge');
     expect(await f.service.loginAttempt(actor, retry.id)).toMatchObject({ status: 'SUCCEEDED' });
-    const calls = f.request.mock.calls.slice(-2);
-    expect(calls.map((c) => c[0])).toEqual([CHATGPT_TOKEN_ENDPOINT, CHATGPT_JWKS_ENDPOINT]);
-    for (const [, init] of calls) expect(init).toHaveProperty('dispatcher');
-    const body = new URLSearchParams(String(calls[0]![1]?.body));
-    expect(Object.fromEntries(body)).toMatchObject({
-      grant_type: 'authorization_code',
-      code: retry.id,
-      client_id: 'issued-client',
-      redirect_uri: 'http://127.0.0.1:1455/auth/callback',
-      resource: CHATGPT_RESOURCE
-    });
-    expect(createHash('sha256').update(body.get('code_verifier')!).digest('base64url')).toBe(
-      input.codeChallenge
-    );
-    expect(JSON.stringify(f.node.mock.calls)).not.toContain(body.get('code_verifier')!);
+    expect(f.request.mock.calls.map((c) => c[0])).toEqual([
+      CHATGPT_JWKS_ENDPOINT,
+      CHATGPT_JWKS_ENDPOINT
+    ]);
+    expect(f.request.mock.calls.at(-1)![1]).toHaveProperty('dispatcher');
     await f.service.startLogin(actor, { ...draft, name: 'Other' });
     expect(chatgptLoginStartSchema.parse(f.node.mock.calls.at(-1)![3]).hostId).not.toBe(
       first.hostId
@@ -647,7 +677,7 @@ describe('Server-managed ChatGPT OAuth credentials', () => {
   });
 
   it.each(['cancel', 'expire', 'close'])(
-    'aborts an in-flight exchange on %s without requesting keys or saving',
+    'aborts in-flight identity verification on %s without saving',
     async (action) => {
       vi.useFakeTimers();
       try {
@@ -694,7 +724,7 @@ describe('Server-managed ChatGPT OAuth credentials', () => {
     f.node.mockImplementation(async (...args) => {
       const reply = await original(...args);
       if (args[2] === 'chatgpt.login.status' && ++statuses === 2 && reply.result)
-        reply.result.code = 'different';
+        reply.result.tokens.refresh_token = 'different';
       return reply;
     });
     const { result } = await f.login();
