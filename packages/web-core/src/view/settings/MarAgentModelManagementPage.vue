@@ -85,7 +85,6 @@ import {
 import { codexUsageTokenCountLabel, errorMessage } from '../../util/workbench-presentation';
 import { protocolLabel } from './model-protocol-label.js';
 import { useOrderLeave } from '../../service/settings-navigation.js';
-import { socks5InputProps } from '../../util/socks5-input.js';
 import NetworkProxyField from './NetworkProxyField.vue';
 import ModelPreferenceForm from './ModelPreferenceForm.vue';
 import ChatGPTManageUsageButton from './ChatGPTManageUsageButton.vue';
@@ -292,6 +291,7 @@ const credentialActions = ref(new Map<string, CredentialAction>());
 const selectedCredentialDetails = ref<CodexCredentialDetails>();
 const selectedCredentialUsage = ref<CodexCredentialUsage>();
 const credentialDetailOpen = ref(false);
+const credentialProxyVisible = ref(false);
 const credentialDetailLoading = ref(false);
 const credentialUsageLoading = ref(false);
 let credentialDetailSequence = 0;
@@ -980,6 +980,7 @@ function openModelDetails(model: ModelSummary): void {
 
 async function openCredentialDetails(credential: CodexCredentialSummary): Promise<void> {
   const sequence = ++credentialDetailSequence;
+  credentialProxyVisible.value = false;
   credentialDetailOpen.value = true;
   credentialDetailLoading.value = true;
   credentialUsageLoading.value = false;
@@ -2550,14 +2551,20 @@ onBeforeUnmount(() => {
                 ? selectedCredentialDetails.networkProxy.name
                 : translate('errors.NETWORK_PROXY_' + selectedCredentialDetails.networkProxy.status)
             }}</template>
-            <MarInput
-              v-else-if="selectedCredentialDetails.socks5Url"
-              class="credential-proxy-url"
-              readonly
-              v-bind="socks5InputProps()"
-              :aria-label="translate('marAgentModels.codexProxy')"
-              :model-value="selectedCredentialDetails.socks5Url"
-            />
+            <div v-else-if="selectedCredentialDetails.socks5Url" class="credential-proxy-url">
+              <code>{{
+                credentialProxyVisible ? selectedCredentialDetails.socks5Url : '••••••••'
+              }}</code>
+              <button
+                class="mar-icon-button mar-icon-action mar-icon-action--inline"
+                type="button"
+                :aria-label="translate('marAgentModels.showPassword')"
+                :aria-pressed="credentialProxyVisible"
+                @click="credentialProxyVisible = !credentialProxyVisible"
+              >
+                <MarIcon :name="credentialProxyVisible ? 'view' : 'view-off'" />
+              </button>
+            </div>
             <template v-else>{{ translate('networkProxyManagement.noProxy') }}</template>
           </MarDescriptionsItem>
         </MarDescriptions>
@@ -2927,9 +2934,15 @@ onBeforeUnmount(() => {
   margin-inline-end: auto;
   color: var(--mar-text-secondary);
 }
-.credential-proxy-url :deep(input) {
-  font-family: var(--mar-font-mono);
-  font-size: var(--mar-ui-font-size-body);
+.credential-proxy-url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.credential-proxy-url code {
+  font-size: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .credential-detail-actions {
   display: flex;

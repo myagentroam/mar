@@ -328,11 +328,10 @@ test('Codex credentials appear only after device login and support refresh, test
   const credentialDetails = page.getByRole('dialog', { name: 'OAuth 凭据详情' });
   await expect(credentialDetails.getByText('OAuth 凭据 ID', { exact: true })).toBeVisible();
   await expect(credentialDetails.getByText('account-secret', { exact: true })).toBeVisible();
-  const detailProxy = credentialDetails.locator('input[readonly]');
-  await expect(detailProxy).toHaveAttribute('type', 'password');
+  const detailProxy = 'socks5://next-user:next-password@proxy.example.test:2080';
+  await expect(credentialDetails).not.toContainText(detailProxy);
   await credentialDetails.getByRole('button', { name: '显示密码' }).click();
-  await expect(detailProxy).toHaveAttribute('type', 'text');
-  await expect(detailProxy).toHaveValue('socks5://next-user:next-password@proxy.example.test:2080');
+  await expect(credentialDetails.getByText(detailProxy, { exact: true })).toBeVisible();
   await expect(credentialDetails.getByText('自定义元数据', { exact: true })).toHaveCount(0);
   await expect(credentialDetails.getByText('已导入模型', { exact: true })).toHaveCount(0);
   const expiry = credentialDetails

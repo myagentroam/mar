@@ -72,7 +72,7 @@ for (const [label, networkProxy, socks5Url] of [
     await page.getByText(item.name, { exact: true }).click();
     const dialog = page.getByRole('dialog');
     const proxy = socks5Url
-      ? dialog.locator('input[readonly]')
+      ? dialog.locator('.credential-proxy-url code')
       : dialog.getByText(label, { exact: true });
     await expect(proxy).toBeVisible();
     const body = await dialog.getByText(item.name, { exact: true }).evaluate((el) => {
@@ -87,17 +87,22 @@ for (const [label, networkProxy, socks5Url] of [
     await expect(proxy).toHaveCSS('font-size', body.fontSize);
     if (socks5Url) {
       await expect(dialog).not.toContainText(socks5Url);
-      await expect(proxy).toHaveAttribute('type', 'password');
-      await expect(proxy).toHaveValue(socks5Url);
-      await dialog.getByRole('button', { name: '显示密码' }).click();
-      await expect(proxy).toHaveAttribute('type', 'text');
+      await expect(dialog.locator('.credential-proxy-url input')).toHaveCount(0);
+      const eye = dialog.getByRole('button', { name: '显示密码' });
+      await expect(eye).toHaveAttribute('aria-pressed', 'false');
+      await eye.click();
+      await expect(proxy).toHaveText(socks5Url);
+      await expect(eye).toHaveAttribute('aria-pressed', 'true');
+      await eye.press('Space');
+      await expect(dialog).not.toContainText(socks5Url);
+      await eye.press('Enter');
       const relogin = dialog.getByRole('button', { name: '重新登录' });
       await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {} }), {
         times: 1
       });
       await relogin.click();
       await expect(dialog.getByRole('alert')).toBeVisible();
-      await expect(proxy).toHaveValue(socks5Url);
+      await expect(proxy).toHaveText(socks5Url);
       savedUrl = 'socks5://updated.invalid:1080';
       await dialog.getByRole('button', { name: '重新登录' }).click();
       const editor = dialog.locator('.network-proxy-field input[type=password]');
@@ -112,8 +117,10 @@ for (const [label, networkProxy, socks5Url] of [
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await page.getByText(item.name, { exact: true }).click();
-      await expect(proxy).toHaveAttribute('type', 'password');
-      await expect(proxy).toHaveValue(savedUrl);
+      await expect(eye).toHaveAttribute('aria-pressed', 'false');
+      await expect(proxy).not.toContainText(savedUrl);
+      await eye.click();
+      await expect(proxy).toHaveText(savedUrl);
       const gate = Promise.withResolvers<void>();
       delay = gate.promise;
       const request = page.waitForRequest(`**/${item.id}`);
@@ -124,7 +131,9 @@ for (const [label, networkProxy, socks5Url] of [
       gate.resolve();
       await (await pending.response())?.finished();
       await page.getByText(item.name, { exact: true }).click();
-      await expect(proxy).toHaveValue(savedUrl);
+      await expect(proxy).not.toContainText(savedUrl);
+      await eye.click();
+      await expect(proxy).toHaveText(savedUrl);
       await expect(dialog).toHaveCount(1);
     }
   });
