@@ -516,11 +516,10 @@ function runBlankMenuCommand(command: string): void {
               { value: 'conversations', label: $t('navigation.conversations') }
             ]"
           >
-            <template #prefix="{ value, selected }">
+            <template #prefix="{ value }">
               <MarIcon
                 :name="value === 'nodes' ? 'workspace' : 'conversation'"
                 :size="16"
-                :class="{ 'directory-active-icon': selected }"
                 aria-hidden="true"
               />
             </template>
@@ -689,9 +688,6 @@ function runBlankMenuCommand(command: string): void {
 }
 .work-directory-switch .mar-workbench-control {
   line-height: 1;
-}
-.directory-active-icon {
-  color: var(--mar-link-text);
 }
 .work-tree-scroll,
 #work-conversation-directory {
