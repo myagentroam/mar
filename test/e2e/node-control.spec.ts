@@ -545,6 +545,8 @@ async function exerciseUpgrade(managed: boolean) {
   const nodeUpgrades = new NodeUpgradeService('0.17.41', async (specifier) =>
     specifier === '@myagentroam/node' ? ['0.17.42', '0.17.40', '0.17.39'] : undefined
   );
+  const registry = 'https://mirror.example/npm/';
+  nodeUpgrades.setRegistry(registry);
   const app = createServerApp({
     databasePath: join(directory, 'server.sqlite'),
     secureCookies: false,
@@ -619,7 +621,11 @@ async function exerciseUpgrade(managed: boolean) {
         {
           cwd: process.cwd(),
           stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-          env: { ...process.env, MAR_NODE_SUPERVISED: '1' }
+          env: {
+            ...process.env,
+            MAR_NODE_SUPERVISED: '1',
+            MAR_NODE_UPGRADE_REGISTRY_SUPPORTED: managed ? '1' : '0'
+          }
         }
       );
     nodeProcess = startNode();
@@ -650,24 +656,27 @@ async function exerciseUpgrade(managed: boolean) {
     }>().nodes[0]!;
     const nodeId = node.id;
     expect(node.upgradeAvailability).toEqual({ state: 'AVAILABLE', targetVersion: '0.17.40' });
-    const push = () =>
+    const push = (targetVersion = node.upgradeAvailability.targetVersion) =>
       app.inject({
         method: 'POST',
         url: managed ? `/api/management/nodes/${nodeId}/upgrade` : `/api/nodes/${nodeId}/upgrade`,
-        payload: { targetVersion: node.upgradeAvailability.targetVersion },
+        payload: { targetVersion, npmRegistry: 'https://ignored.example/' },
         headers: { cookie, 'x-csrf-token': csrf }
       });
+    const stale = await push('0.17.39');
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json().error.code).toBe('NODE_UPGRADE_TARGET_CHANGED');
     const response = await push();
     expect(response.statusCode).toBe(202);
     expect(response.json()).toMatchObject({ status: 'ACCEPTED', targetVersion: '0.17.40' });
     await expect
       .poll(() => readFile(join(directory, 'upgrade-request.json'), 'utf8').catch(() => ''))
       .toContain('"targetVersion":"0.17.40"');
+    const intent = JSON.parse(await readFile(join(directory, 'upgrade-request.json'), 'utf8'));
+    expect(intent.npmRegistry).toBe(managed ? registry : undefined);
     if (managed) {
       await expect.poll(() => accepted).toBe(true);
-      const { attemptId } = JSON.parse(
-        await readFile(join(directory, 'upgrade-request.json'), 'utf8')
-      );
+      const { attemptId } = intent;
       await stopNode();
       await writeFile(
         join(directory, 'upgrade-result.json'),

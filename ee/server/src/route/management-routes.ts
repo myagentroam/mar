@@ -1,6 +1,6 @@
 import { registerConversationHostingRoutes } from '@myagentroam/server-core/conversation-hosting-routes';
 import { registerComputerUseRoutes } from '@myagentroam/server-core/computer-use-routes';
-import { definiteNodeRejection } from '@myagentroam/server-core/node-request-error';
+import { dispatchManualNodeUpgrade } from '@myagentroam/server-core/node-upgrade-routes';
 import {
   ManagementQueryError,
   managementPageQuery
@@ -24,7 +24,6 @@ import {
   positiveId,
   protectedManagementAdmin,
   publicNode,
-  requestUserNode,
   sendError,
   validCsrf
 } from '../util/http-request.js';
@@ -340,7 +339,7 @@ export function registerManagementRoutes(input: {
         : sendError(reply, 404, 'NODE_NOT_FOUND');
     }
   );
-  app.post<{ Params: { nodeId: string } }>(
+  app.post<{ Params: { nodeId: string }; Body: { targetVersion?: unknown } }>(
     '/api/management/nodes/:nodeId/upgrade',
     async (request, reply) => {
       if (!isAllowedOrigin(request, publicOrigin))
@@ -355,62 +354,17 @@ export function registerManagementRoutes(input: {
         );
         if (node === undefined) return sendError(reply, 404, 'NODE_NOT_FOUND');
         if (!node.connected || node.disabled) return sendError(reply, 409, 'NODE_OFFLINE');
-        const projection = publicNode(node) as {
-          readonly nodeAppVersion: string;
-          readonly metadata?: { readonly supervisedUpgrade?: boolean };
-        };
-        const availability = await nodeUpgrades.availability(
-          projection.nodeAppVersion,
-          projection.metadata?.supervisedUpgrade === true
+        return await dispatchManualNodeUpgrade(
+          {
+            nodeControl,
+            nodeUpgrades,
+            ...(input.nodeUpgradeProgress ? { progress: input.nodeUpgradeProgress } : {})
+          },
+          admin,
+          node,
+          request.body?.targetVersion,
+          reply
         );
-        if (availability.state !== 'AVAILABLE')
-          return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
-        const pending = await input.nodeUpgradeProgress?.snapshot(node.id);
-        if (pending?.state === 'WAITING_FOR_RUNS' || pending?.state === 'UPGRADING') {
-          if (pending.targetVersion !== availability.targetVersion)
-            return sendError(reply, 409, 'NODE_UPGRADE_ALREADY_IN_PROGRESS');
-          return reply.code(202).send({
-            status: pending.requestAccepted ? 'ALREADY_PENDING' : 'PENDING_CONFIRMATION',
-            targetVersion: pending.targetVersion,
-            attemptId: pending.attemptId
-          });
-        }
-        const supportsProgress =
-          nodeControl.nodeCapabilities(node.id)?.metadata?.upgradeProgress?.apiVersion === 1;
-        const attempt = supportsProgress
-          ? await input.nodeUpgradeProgress?.begin(
-              node.id,
-              availability.targetVersion,
-              {
-                userId: admin.userId,
-                sessionHash: admin.sessionHash
-              },
-              { origin: 'MANUAL', sourceVersion: projection.nodeAppVersion }
-            )
-          : undefined;
-        if (attempt?.existing)
-          return reply.code(202).send({
-            status: (await input.nodeUpgradeProgress!.snapshot(node.id))?.requestAccepted
-              ? 'ALREADY_PENDING'
-              : 'PENDING_CONFIRMATION',
-            targetVersion: availability.targetVersion,
-            attemptId: attempt.attemptId
-          });
-        let result: unknown;
-        try {
-          result = await requestUserNode(nodeControl, admin, node.id, 'node.upgrade.request', {
-            targetVersion: availability.targetVersion,
-            ...(attempt === undefined ? {} : { attemptId: attempt.attemptId })
-          });
-        } catch (error) {
-          const code = definiteNodeRejection(error);
-          if (attempt !== undefined && code !== undefined)
-            await input.nodeUpgradeProgress!.failBeforeHandoff(node.id, attempt.attemptId, code);
-          throw error;
-        }
-        if (attempt !== undefined)
-          await input.nodeUpgradeProgress!.markAccepted(node.id, attempt.attemptId);
-        return reply.code(202).send(result);
       } catch (error) {
         return databaseError(reply, error);
       }

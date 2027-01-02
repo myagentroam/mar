@@ -4,6 +4,7 @@ import {
   protectedAdmin,
   protectedManagementAdmin,
   validCsrf,
+  type CurrentUserSession,
   type SessionLookup
 } from './session.js';
 import { sendError } from './http-errors.js';
@@ -47,7 +48,7 @@ const reportSchema = z
       (value.result !== 'INSTALLED' || value.step === 'WAITING_FOR_ONLINE') &&
       (value.operationEnded !== true || value.result === 'FAILED')
   );
-export function registerNodeUpgradeRoutes(input: {
+interface UpgradeRoutes {
   app: FastifyInstance;
   database: SessionLookup;
   nodeControl: Pick<SessionRunNodeControl, 'requestNode'> & {
@@ -61,9 +62,101 @@ export function registerNodeUpgradeRoutes(input: {
   publicOrigin: string | undefined;
   authorize(userId: number, nodeId: string): Promise<void>;
   databaseError(reply: FastifyReply, error: unknown): FastifyReply;
-}): void {
-  const { app, database, nodeControl, nodeUpgrades, publicOrigin, authorize, databaseError } =
-    input;
+}
+
+/** Both HTTP entry points authorize the caller and target before handing off selection and dispatch. */
+export async function dispatchManualNodeUpgrade(
+  input: Pick<UpgradeRoutes, 'nodeControl' | 'nodeUpgrades' | 'progress'>,
+  admin: CurrentUserSession,
+  node: Parameters<typeof publicNode>[0],
+  confirmedVersion: unknown,
+  reply: FastifyReply
+) {
+  const { nodeControl, nodeUpgrades } = input;
+  const projection = publicNode(node) as {
+    readonly nodeAppVersion: string;
+    readonly metadata?: { readonly supervisedUpgrade?: boolean };
+  };
+  const metadata = nodeControl.nodeCapabilities?.(node.id)?.metadata;
+  const availability = await nodeUpgrades.availability(
+    projection.nodeAppVersion,
+    projection.metadata?.supervisedUpgrade === true,
+    metadata?.upgradeRegistry === true
+  );
+  if (availability.state !== 'AVAILABLE')
+    return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
+  // The confirmed version is a precondition, never a package selector.
+  if (confirmedVersion !== availability.targetVersion)
+    return sendError(reply, 409, 'NODE_UPGRADE_TARGET_CHANGED', {
+      message: 'The upgrade target changed. Refresh and confirm the version again.'
+    });
+  const pending = await input.progress?.snapshot(node.id);
+  if (pending?.state === 'WAITING_FOR_RUNS' || pending?.state === 'UPGRADING') {
+    if (pending.targetVersion !== availability.targetVersion)
+      return sendError(reply, 409, 'NODE_UPGRADE_ALREADY_IN_PROGRESS');
+    return reply.code(202).send({
+      status: pending.requestAccepted ? 'ALREADY_PENDING' : 'PENDING_CONFIRMATION',
+      targetVersion: pending.targetVersion,
+      attemptId: pending.attemptId
+    });
+  }
+  const supportsProgress = metadata?.upgradeProgress?.apiVersion === 1;
+  const attempt = supportsProgress
+    ? await input.progress?.begin(
+        node.id,
+        availability.targetVersion,
+        {
+          userId: admin.userId,
+          sessionHash: admin.sessionHash
+        },
+        { origin: 'MANUAL', sourceVersion: projection.nodeAppVersion }
+      )
+    : undefined;
+  if (attempt?.existing)
+    return reply.code(202).send({
+      status: (await input.progress!.snapshot(node.id))?.requestAccepted
+        ? 'ALREADY_PENDING'
+        : 'PENDING_CONFIRMATION',
+      targetVersion: availability.targetVersion,
+      attemptId: attempt.attemptId
+    });
+  // Selection and reservation can outlive the authenticated capability report.
+  // The broker pins the socket synchronously when requestUserNode starts.
+  const current = nodeControl.nodeCapabilities?.(node.id);
+  if (
+    (current?.metadata?.upgradeRegistry === true) !== (metadata?.upgradeRegistry === true) ||
+    (current?.metadata?.upgradeProgress?.apiVersion === 1) !== supportsProgress ||
+    (current?.nodeAppVersion !== undefined &&
+      current.nodeAppVersion !== projection.nodeAppVersion) ||
+    (metadata?.supervisedUpgrade === true && current?.metadata?.supervisedUpgrade !== true)
+  ) {
+    if (attempt) await input.progress!.discardBusy(node.id, attempt.attemptId);
+    return sendError(reply, 409, 'NODE_UPGRADE_TARGET_CHANGED', {
+      message: 'The upgrade target changed. Refresh and confirm the version again.'
+    });
+  }
+  let result: unknown;
+  try {
+    result = await requestUserNode(nodeControl, admin, node.id, 'node.upgrade.request', {
+      targetVersion: availability.targetVersion,
+      ...(availability.npmRegistry ? { npmRegistry: availability.npmRegistry } : {}),
+      ...(attempt === undefined ? {} : { attemptId: attempt.attemptId })
+    });
+  } catch (error) {
+    const code = definiteNodeRejection(error);
+    if (attempt !== undefined && code !== undefined) {
+      if (code === 'NODE_UPGRADE_BUSY')
+        await input.progress!.discardBusy(node.id, attempt.attemptId);
+      else await input.progress!.failBeforeHandoff(node.id, attempt.attemptId, code);
+    }
+    throw error;
+  }
+  if (attempt !== undefined) await input.progress!.markAccepted(node.id, attempt.attemptId);
+  return reply.code(202).send(result);
+}
+
+export function registerNodeUpgradeRoutes(input: UpgradeRoutes): void {
+  const { app, database, nodeControl, publicOrigin, authorize, databaseError } = input;
   if (input.progress !== undefined) {
     const progress = input.progress;
     app.post<{ Params: { nodeId: string } }>(
@@ -137,87 +230,13 @@ export function registerNodeUpgradeRoutes(input: {
             if (current) await input.progress?.cancel(node.id, current.attemptId);
             return reply.send(result);
           }
-          const projection = publicNode(node) as {
-            readonly nodeAppVersion: string;
-            readonly metadata?: { readonly supervisedUpgrade?: boolean };
-          };
-          const metadata = nodeControl.nodeCapabilities?.(node.id)?.metadata;
-          const availability = await nodeUpgrades.availability(
-            projection.nodeAppVersion,
-            projection.metadata?.supervisedUpgrade === true,
-            metadata?.upgradeRegistry === true
+          return await dispatchManualNodeUpgrade(
+            input,
+            admin,
+            node,
+            request.body?.targetVersion,
+            reply
           );
-          if (availability.state !== 'AVAILABLE')
-            return sendError(reply, 409, `NODE_UPGRADE_${availability.state}`);
-          // The confirmed version is a precondition, never a package selector.
-          if (request.body?.targetVersion !== availability.targetVersion)
-            return sendError(reply, 409, 'NODE_UPGRADE_TARGET_CHANGED', {
-              message: 'The upgrade target changed. Refresh and confirm the version again.'
-            });
-          const pending = await input.progress?.snapshot(node.id);
-          if (pending?.state === 'WAITING_FOR_RUNS' || pending?.state === 'UPGRADING') {
-            if (pending.targetVersion !== availability.targetVersion)
-              return sendError(reply, 409, 'NODE_UPGRADE_ALREADY_IN_PROGRESS');
-            return reply.code(202).send({
-              status: pending.requestAccepted ? 'ALREADY_PENDING' : 'PENDING_CONFIRMATION',
-              targetVersion: pending.targetVersion,
-              attemptId: pending.attemptId
-            });
-          }
-          const supportsProgress = metadata?.upgradeProgress?.apiVersion === 1;
-          const attempt = supportsProgress
-            ? await input.progress?.begin(
-                node.id,
-                availability.targetVersion,
-                {
-                  userId: admin.userId,
-                  sessionHash: admin.sessionHash
-                },
-                { origin: 'MANUAL', sourceVersion: projection.nodeAppVersion }
-              )
-            : undefined;
-          if (attempt?.existing)
-            return reply.code(202).send({
-              status: (await input.progress!.snapshot(node.id))?.requestAccepted
-                ? 'ALREADY_PENDING'
-                : 'PENDING_CONFIRMATION',
-              targetVersion: availability.targetVersion,
-              attemptId: attempt.attemptId
-            });
-          // Selection and reservation can outlive the authenticated capability report.
-          // The broker pins the socket synchronously when requestUserNode starts.
-          const current = nodeControl.nodeCapabilities?.(node.id);
-          if (
-            (current?.metadata?.upgradeRegistry === true) !==
-              (metadata?.upgradeRegistry === true) ||
-            (current?.metadata?.upgradeProgress?.apiVersion === 1) !== supportsProgress ||
-            (current?.nodeAppVersion !== undefined &&
-              current.nodeAppVersion !== projection.nodeAppVersion) ||
-            (metadata?.supervisedUpgrade === true && current?.metadata?.supervisedUpgrade !== true)
-          ) {
-            if (attempt) await input.progress!.discardBusy(node.id, attempt.attemptId);
-            return sendError(reply, 409, 'NODE_UPGRADE_TARGET_CHANGED', {
-              message: 'The upgrade target changed. Refresh and confirm the version again.'
-            });
-          }
-          let result: unknown;
-          try {
-            result = await requestUserNode(nodeControl, admin, node.id, 'node.upgrade.request', {
-              targetVersion: availability.targetVersion,
-              ...(availability.npmRegistry ? { npmRegistry: availability.npmRegistry } : {}),
-              ...(attempt === undefined ? {} : { attemptId: attempt.attemptId })
-            });
-          } catch (error) {
-            const code = definiteNodeRejection(error);
-            if (attempt !== undefined && code !== undefined) {
-              if (code === 'NODE_UPGRADE_BUSY')
-                await input.progress!.discardBusy(node.id, attempt.attemptId);
-              else await input.progress!.failBeforeHandoff(node.id, attempt.attemptId, code);
-            }
-            throw error;
-          }
-          if (attempt !== undefined) await input.progress!.markAccepted(node.id, attempt.attemptId);
-          return reply.code(202).send(result);
         } catch (error) {
           return databaseError(reply, error);
         }
